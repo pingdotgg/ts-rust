@@ -9,7 +9,7 @@
 
 use crate::project::prelude::*;
 
-// Go: project/configfileregistry.go:15 ConfigFileRegistry
+// Go: project/configfileregistry.go:17 ConfigFileRegistry
 #[derive(Clone, Default)]
 pub struct ConfigFileRegistry {
     // configs is a map of config file paths to their entries.
@@ -57,7 +57,7 @@ pub fn content_mapper_selector_pattern(include: &str, extension: &str) -> Option
     Some(pattern)
 }
 
-// Go: project/configfileregistry.go:61 contentMapperSelector (ts#65047)
+// Go: project/configfileregistry.go:60 contentMapperSelector (ts#65047)
 pub fn content_mapper_selector(
     base: &str,
     pattern: &str,
@@ -78,7 +78,7 @@ pub fn content_mapper_selector(
     selector
 }
 
-// Go: project/configfileregistry.go:74 collectConfiguredContentMappers (tsgo#4712, ts#65047)
+// Go: project/configfileregistry.go:73 collectConfiguredContentMappers (tsgo#4712, ts#65047)
 pub fn collect_configured_content_mappers<'a>(
     command_lines: impl IntoIterator<Item = &'a tsoptions::ParsedCommandLine>,
 ) -> Rc<ConfiguredContentMappers> {
@@ -126,7 +126,7 @@ pub fn extension_selector(extension: &str) -> ContentMapperSelector {
     }
 }
 
-// Go: project/configfileregistry.go:61 configFileEntry
+// Go: project/configfileregistry.go:118 configFileEntry
 pub struct ConfigFileEntry {
     pub file_name: String,
     pub pending_reload: PendingReload,
@@ -155,7 +155,7 @@ pub struct ConfigFileEntry {
     pub root_files_watch: Option<Rc<WatchedFiles<PatternsAndIgnored>>>,
 }
 
-// Go: project/configfileregistry.go:88 newConfigFileEntry
+// Go: project/configfileregistry.go:145 newConfigFileEntry
 pub fn new_config_file_entry(
     has_relative_pattern_capability: bool,
     file_name: &str,
@@ -183,7 +183,7 @@ pub fn new_config_file_entry(
     }))
 }
 
-// Go: project/configfileregistry.go:101 newExtendedConfigFileEntry
+// Go: project/configfileregistry.go:158 newExtendedConfigFileEntry
 pub fn new_extended_config_file_entry(
     file_name: &str,
     extending_config_path: tspath::Path,
@@ -202,7 +202,7 @@ pub fn new_extended_config_file_entry(
 }
 
 impl ConfigFileEntry {
-    // Go: project/configfileregistry.go:109 configFileEntry.Clone
+    // Go: project/configfileregistry.go:166 configFileEntry.Clone
     // PORT: Go `Clone()` is `clone_` (dirty decision 3).
     pub fn clone_(&self) -> Rc<RefCell<ConfigFileEntry>> {
         Rc::new(RefCell::new(ConfigFileEntry {
@@ -219,7 +219,7 @@ impl ConfigFileEntry {
     }
 }
 
-// Go: project/configfileregistry.go:109 configFileEntry.Clone (dirty.Cloneable)
+// Go: project/configfileregistry.go:166 configFileEntry.Clone (dirty.Cloneable)
 impl dirty::Cloneable for Rc<RefCell<ConfigFileEntry>> {
     fn clone_(&self) -> Self {
         self.borrow().clone_()
@@ -227,7 +227,7 @@ impl dirty::Cloneable for Rc<RefCell<ConfigFileEntry>> {
 }
 
 impl ConfigFileRegistry {
-    // Go: project/configfileregistry.go:123 ConfigFileRegistry.GetConfig
+    // Go: project/configfileregistry.go:180 ConfigFileRegistry.GetConfig
     pub fn get_config(&self, path: &tspath::Path) -> Option<Rc<tsoptions::ParsedCommandLine>> {
         if let Some(entry) = self.configs.get(path) {
             return entry.borrow().command_line.clone();
@@ -235,12 +235,12 @@ impl ConfigFileRegistry {
         None
     }
 
-    // Go: project/configfileregistry.go:130 ConfigFileRegistry.isTracked
+    // Go: project/configfileregistry.go:187 ConfigFileRegistry.isTracked
     pub fn is_tracked(&self, path: &tspath::Path) -> bool {
         self.configs.contains_key(path)
     }
 
-    // Go: project/configfileregistry.go:135 ConfigFileRegistry.GetConfigFileName
+    // Go: project/configfileregistry.go:192 ConfigFileRegistry.GetConfigFileName
     pub fn get_config_file_name(&self, path: &tspath::Path) -> String {
         if let Some(entry) = self.config_file_names.get(path) {
             return entry.borrow().nearest_config_file_name.clone();
@@ -248,7 +248,7 @@ impl ConfigFileRegistry {
         String::new()
     }
 
-    // Go: project/configfileregistry.go:142 ConfigFileRegistry.GetAncestorConfigFileName
+    // Go: project/configfileregistry.go:199 ConfigFileRegistry.GetAncestorConfigFileName
     pub fn get_ancestor_config_file_name(
         &self,
         path: &tspath::Path,
@@ -265,7 +265,7 @@ impl ConfigFileRegistry {
         String::new()
     }
 
-    // Go: project/configfileregistry.go:150 ConfigFileRegistry.clone
+    // Go: project/configfileregistry.go:207 ConfigFileRegistry.clone
     // clone creates a shallow copy of the configFileRegistry.
     // PORT: named `clone_` like the Go `Clone` methods, so it is not taken
     // for `std::clone::Clone::clone`.
@@ -278,7 +278,7 @@ impl ConfigFileRegistry {
         }
     }
 
-    // Go: project/configfileregistry.go:48 ConfigFileRegistry.contentMappers (tsgo#4712)
+    // Go: project/configfileregistry.go:105 ConfigFileRegistry.contentMappers (tsgo#4712)
     // PORT: Go map order is random; the result is sorted and has no
     // duplicates, so the order of the configs does not change it.
     pub fn content_mappers(&self) -> Rc<ConfiguredContentMappers> {
@@ -293,7 +293,7 @@ impl ConfigFileRegistry {
         collect_configured_content_mappers(command_lines.iter().map(|c| &**c))
     }
 
-    // Go: project/configfileregistry.go:168 ConfigFileRegistry.ForEachTestConfigEntry
+    // Go: project/configfileregistry.go:225 ConfigFileRegistry.ForEachTestConfigEntry
     // For testing
     // PORT: Go checks for a nil receiver, so `c` is an `Option`.
     pub fn for_each_test_config_entry(
@@ -316,7 +316,7 @@ impl ConfigFileRegistry {
         }
     }
 
-    // Go: project/configfileregistry.go:182 ConfigFileRegistry.GetTestConfigEntry
+    // Go: project/configfileregistry.go:239 ConfigFileRegistry.GetTestConfigEntry
     // For testing
     // PORT: Go checks for a nil receiver, so `c` is an `Option`.
     pub fn get_test_config_entry(
@@ -337,7 +337,7 @@ impl ConfigFileRegistry {
         None
     }
 
-    // Go: project/configfileregistry.go:202 ConfigFileRegistry.ForEachTestConfigFileNamesEntry
+    // Go: project/configfileregistry.go:259 ConfigFileRegistry.ForEachTestConfigFileNamesEntry
     // For testing
     // PORT: Go checks for a nil receiver, so `c` is an `Option`.
     pub fn for_each_test_config_file_names_entry(
@@ -358,7 +358,7 @@ impl ConfigFileRegistry {
         }
     }
 
-    // Go: project/configfileregistry.go:214 ConfigFileRegistry.GetTestConfigFileNamesEntry
+    // Go: project/configfileregistry.go:271 ConfigFileRegistry.GetTestConfigFileNamesEntry
     // For testing
     // PORT: Go checks for a nil receiver, so `c` is an `Option`.
     pub fn get_test_config_file_names_entry(
@@ -378,7 +378,7 @@ impl ConfigFileRegistry {
     }
 }
 
-// Go: project/configfileregistry.go:160 TestConfigEntry
+// Go: project/configfileregistry.go:217 TestConfigEntry
 // For testing
 // PORT: Go `iter.Seq[tspath.Path]` over a live map is the collected keys.
 #[derive(Clone, Debug, Default)]
@@ -389,7 +389,7 @@ pub struct TestConfigEntry {
     pub retaining_configs: Vec<tspath::Path>,
 }
 
-// Go: project/configfileregistry.go:196 TestConfigFileNamesEntry
+// Go: project/configfileregistry.go:253 TestConfigFileNamesEntry
 // PORT: Go shares the entry's `ancestors` map; the port copies it.
 #[derive(Clone, Debug, Default)]
 pub struct TestConfigFileNamesEntry {
@@ -397,7 +397,7 @@ pub struct TestConfigFileNamesEntry {
     pub ancestors: FxHashMap<String, String>,
 }
 
-// Go: project/configfileregistry.go:226 configFileNames
+// Go: project/configfileregistry.go:283 configFileNames
 #[derive(Clone, Debug, Default)]
 pub struct ConfigFileNames {
     // nearestConfigFileName is the file name of the nearest ancestor config file.
@@ -414,7 +414,7 @@ pub struct ConfigFileNames {
 }
 
 impl ConfigFileNames {
-    // Go: project/configfileregistry.go:239 configFileNames.Clone
+    // Go: project/configfileregistry.go:296 configFileNames.Clone
     // PORT: Go `Clone()` is `clone_` (dirty decision 3).
     pub fn clone_(&self) -> Rc<RefCell<ConfigFileNames>> {
         Rc::new(RefCell::new(ConfigFileNames {
@@ -424,7 +424,7 @@ impl ConfigFileNames {
     }
 }
 
-// Go: project/configfileregistry.go:239 configFileNames.Clone (dirty.Cloneable)
+// Go: project/configfileregistry.go:296 configFileNames.Clone (dirty.Cloneable)
 impl dirty::Cloneable for Rc<RefCell<ConfigFileNames>> {
     fn clone_(&self) -> Self {
         self.borrow().clone_()

@@ -385,7 +385,7 @@ fn test_type_eraser_js_doc_export_assignment() {
     t.finish();
 }
 
-// Go: typeeraser_test.go:39 TestTypeEraserJSDocWrappedTypes
+// Go: typeeraser_test.go:37 TestTypeEraserJSDocWrappedTypes
 #[test]
 fn test_type_eraser_js_doc_wrapped_types() {
     let mut t = Subtests::new("TestTypeEraserJSDocWrappedTypes");

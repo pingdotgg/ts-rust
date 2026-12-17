@@ -3,7 +3,7 @@
 //!
 //! PORT: Go's module specifier lookups read package.json files through the
 //! program's resolver, whose file system is the watcher's tracking file
-//! system (module/resolver.go:1755 getPackageJsonInfo). So a package.json
+//! system (module/resolver.go:2051 getPackageJsonInfo). So a package.json
 //! that only such a lookup read is a seen file, and a change to it starts
 //! a full build (execute/watcher.go:326). The port makes these lookups on
 //! the checker threads on the OS file system (modulespecifiers/host.rs),

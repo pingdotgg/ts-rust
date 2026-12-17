@@ -7,7 +7,7 @@ use goport_util::packed::FEATURE_MAP;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-// Go: checker/utilities.go:1049 isValidNumberString
+// Go: checker/utilities.go:1077 isValidNumberString
 pub fn is_valid_number_string(s: &str, round_trip_only: bool) -> bool {
     if s.is_empty() {
         return false;
@@ -16,7 +16,7 @@ pub fn is_valid_number_string(s: &str, round_trip_only: bool) -> bool {
     !n.is_nan() && !n.is_infinite() && (!round_trip_only || n.to_string() == s)
 }
 
-// Go: checker/utilities.go:1057 isValidBigIntString
+// Go: checker/utilities.go:1085 isValidBigIntString
 pub fn is_valid_big_int_string(s: &str, round_trip_only: bool) -> bool {
     if s.is_empty() {
         return false;
@@ -57,7 +57,7 @@ pub fn is_valid_big_int_string(s: &str, round_trip_only: bool) -> bool {
             )))
 }
 
-// Go: checker/utilities.go:1083 isValidESSymbolDeclaration
+// Go: checker/utilities.go:1111 isValidESSymbolDeclaration
 pub fn is_valid_es_symbol_declaration(node: Node) -> bool {
     if is_variable_declaration(node) {
         return is_var_const(node)
@@ -70,13 +70,13 @@ pub fn is_valid_es_symbol_declaration(node: Node) -> bool {
     is_property_signature_declaration(node) && has_readonly_modifier(node)
 }
 
-// Go: checker/utilities.go:1093 isVariableDeclarationInVariableStatement
+// Go: checker/utilities.go:1121 isVariableDeclarationInVariableStatement
 pub fn is_variable_declaration_in_variable_statement(node: Node) -> bool {
     is_variable_declaration_list(node.parent()) && is_variable_statement(node.parent().parent())
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1097 IsKnownSymbol
+    // Go: checker/utilities.go:1125 IsKnownSymbol
     // PERF: A name that is not internal is not late bound,
     // with no text read.
     pub fn is_known_symbol(&self, symbol: SymbolId) -> bool {
@@ -84,7 +84,7 @@ impl Checker {
         name.is_internal() && is_late_bound_name(name)
     }
 
-    // Go: checker/utilities.go:1101 IsPrivateIdentifierSymbol
+    // Go: checker/utilities.go:1129 IsPrivateIdentifierSymbol
     pub fn is_private_identifier_symbol(&self, symbol: SymbolId) -> bool {
         if symbol.is_nil() {
             return false;
@@ -101,7 +101,7 @@ pub fn is_internal_name(name: &str) -> bool {
     name.as_bytes().first() == INTERNAL_SYMBOL_NAME_PREFIX.as_bytes().first()
 }
 
-// Go: checker/utilities.go:1108 isLateBoundName
+// Go: checker/utilities.go:1136 isLateBoundName
 // PORT: Go checks `name[0] == '\xfe' && name[1] == '@'`. The byte 0xFE is
 // INTERNAL_SYMBOL_NAME_PREFIX in the port form (see `ast::misc`), so this
 // checks for that prefix followed by the byte '@'.
@@ -113,14 +113,14 @@ pub fn is_late_bound_name(name: &str) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1112 isObjectOrArrayLiteralType
+    // Go: checker/utilities.go:1140 isObjectOrArrayLiteralType
     pub fn is_object_or_array_literal_type(&self, t: TypeId) -> bool {
         t.object_flags()
             .intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
     }
 }
 
-// Go: checker/utilities.go:1116 getContainingClassExcludingClassDecorators
+// Go: checker/utilities.go:1144 getContainingClassExcludingClassDecorators
 pub fn get_containing_class_excluding_class_decorators(node: Node) -> Node {
     let decorator = find_ancestor_or_quit(node.parent(), |n: Node| {
         if is_class_like(n) {
@@ -141,13 +141,13 @@ pub fn get_containing_class_excluding_class_decorators(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1135 isThisTypeParameter
+    // Go: checker/utilities.go:1163 isThisTypeParameter
     pub fn is_this_type_parameter(&self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.is_this_type()
     }
 }
 
-// Go: checker/utilities.go:1139 isClassInstanceProperty
+// Go: checker/utilities.go:1167 isClassInstanceProperty
 pub fn is_class_instance_property(node: Node) -> bool {
     if is_in_js_file(node) && is_expando_property_declaration(node) {
         let left = node.left();
@@ -161,7 +161,7 @@ pub fn is_class_instance_property(node: Node) -> bool {
         && !has_accessor_modifier(node)
 }
 
-// Go: checker/utilities.go:1148 isThisInitializedObjectBindingExpression
+// Go: checker/utilities.go:1176 isThisInitializedObjectBindingExpression
 pub fn is_this_initialized_object_binding_expression(node: Node) -> bool {
     node.is_some()
         && (is_shorthand_property_assignment(node) || is_property_assignment(node))
@@ -170,7 +170,7 @@ pub fn is_this_initialized_object_binding_expression(node: Node) -> bool {
         && node.parent().parent().right().kind() == SyntaxKind::ThisKeyword
 }
 
-// Go: checker/utilities.go:1154 isThisInitializedDeclaration
+// Go: checker/utilities.go:1182 isThisInitializedDeclaration
 pub fn is_this_initialized_declaration(node: Node) -> bool {
     node.is_some()
         && is_variable_declaration(node)
@@ -178,13 +178,13 @@ pub fn is_this_initialized_declaration(node: Node) -> bool {
         && node.initializer().kind() == SyntaxKind::ThisKeyword
 }
 
-// Go: checker/utilities.go:1158 isInfinityOrNaNString
+// Go: checker/utilities.go:1186 isInfinityOrNaNString
 pub fn is_infinity_or_nan_string(name: &str) -> bool {
     name == "Infinity" || name == "-Infinity" || name == "NaN"
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1162 isConstantVariable
+    // Go: checker/utilities.go:1190 isConstantVariable
     pub fn is_constant_variable(&mut self, symbol: SymbolId) -> bool {
         symbol.flags().intersects(SymbolFlags::VARIABLE)
             && self
@@ -192,7 +192,7 @@ impl Checker {
                 .intersects(NodeFlags::CONSTANT)
     }
 
-    // Go: checker/utilities.go:1166 isParameterOrMutableLocalVariable
+    // Go: checker/utilities.go:1194 isParameterOrMutableLocalVariable
     pub fn is_parameter_or_mutable_local_variable(&self, symbol: SymbolId) -> bool {
         // Return true if symbol is a parameter, a catch clause variable, or a mutable local variable
         let value_declaration = symbol.value_declaration();
@@ -207,7 +207,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/utilities.go:1175 isMutableLocalVariableDeclaration
+    // Go: checker/utilities.go:1203 isMutableLocalVariableDeclaration
     pub fn is_mutable_local_variable_declaration(&self, declaration: Node) -> bool {
         // Return true if symbol is a non-exported and non-global `let` variable
         declaration.parent().flags().intersects(NodeFlags::LET)
@@ -217,20 +217,22 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1180 isInAmbientOrTypeNode
+// Go: checker/utilities.go:1208 isInAmbientOrTypeNode
 pub fn is_in_ambient_or_type_node(node: Node) -> bool {
+    let is_type_node = |n: Node| {
+        matches!(
+            n.kind(),
+            SyntaxKind::InterfaceDeclaration
+                | SyntaxKind::TypeAliasDeclaration
+                | SyntaxKind::JsTypeAliasDeclaration
+                | SyntaxKind::TypeLiteral
+        )
+    };
     node.flags().intersects(NodeFlags::AMBIENT)
+        // The name of the declaration has no mark (`may_be_in`).
+        || is_type_node(node.parent())
         || may_be_in(node, NodeFlags::IN_TYPE_OR_PROPERTY)
-            && find_ancestor(node, |n| {
-                matches!(
-                    n.kind(),
-                    SyntaxKind::InterfaceDeclaration
-                        | SyntaxKind::TypeAliasDeclaration
-                        | SyntaxKind::JsTypeAliasDeclaration
-                        | SyntaxKind::TypeLiteral
-                )
-            })
-            .is_some()
+            && find_ancestor(node, is_type_node).is_some()
 }
 
 /// PERF (not in Go): false when `node` is not in one of the nodes that
@@ -247,7 +249,7 @@ pub fn may_be_in(node: Node, context: NodeFlags) -> bool {
     ) || node.pos() < 0
 }
 
-// Go: checker/utilities.go:1186 isLiteralExpressionOfObject
+// Go: checker/utilities.go:1214 isLiteralExpressionOfObject
 pub fn is_literal_expression_of_object(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -259,7 +261,7 @@ pub fn is_literal_expression_of_object(node: Node) -> bool {
     )
 }
 
-// Go: checker/utilities.go:1195 canHaveFlowNode
+// Go: checker/utilities.go:1223 canHaveFlowNode
 // PORT: Go `node.FlowNodeData() != nil`. That is non-nil exactly for node
 // kinds whose Go data struct embeds `FlowNodeBase` (directly or through
 // StatementBase, IterationStatementBase or AccessorDeclarationBase, see
@@ -327,23 +329,23 @@ pub fn can_have_flow_node(node: Node) -> bool {
     )
 }
 
-// Go: checker/utilities.go:1199 isNonNullAccess
+// Go: checker/utilities.go:1227 isNonNullAccess
 pub fn is_non_null_access(node: Node) -> bool {
     is_access_expression(node) && is_non_null_expression(node.expression())
 }
 
-// Go: checker/utilities.go:1203 getBindingElementPropertyName
+// Go: checker/utilities.go:1231 getBindingElementPropertyName
 pub fn get_binding_element_property_name(node: Node) -> Node {
     node.property_name_or_name()
 }
 
-// Go: checker/utilities.go:1207 isCallChain
+// Go: checker/utilities.go:1235 isCallChain
 pub fn is_call_chain(node: Node) -> bool {
     is_call_expression(node) && node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1211 callLikeExpressionMayHaveTypeArguments
+    // Go: checker/utilities.go:1239 callLikeExpressionMayHaveTypeArguments
     pub fn call_like_expression_may_have_type_arguments(&self, node: Node) -> bool {
         is_call_or_new_expression(node)
             || is_tagged_template_expression(node)
@@ -351,7 +353,7 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1219 getMembersOfDeclaration
+// Go: checker/utilities.go:1247 getMembersOfDeclaration
 pub fn get_members_of_declaration(node: Node) -> NodeSlice {
     match node.kind() {
         SyntaxKind::InterfaceDeclaration
@@ -363,7 +365,7 @@ pub fn get_members_of_declaration(node: Node) -> NodeSlice {
     }
 }
 
-// Go: checker/utilities.go:1229 isInRightSideOfImportOrExportAssignment
+// Go: checker/utilities.go:1257 isInRightSideOfImportOrExportAssignment
 pub fn is_in_right_side_of_import_or_export_assignment(mut node: Node) -> bool {
     let mut parent = node.parent();
     while parent.kind() == SyntaxKind::QualifiedName {
@@ -378,13 +380,13 @@ pub fn is_in_right_side_of_import_or_export_assignment(mut node: Node) -> bool {
     }
 }
 
-// Go: checker/utilities.go:1238 isJsxIntrinsicTagName
+// Go: checker/utilities.go:1266 isJsxIntrinsicTagName
 pub fn is_jsx_intrinsic_tag_name(tag_name: Node) -> bool {
     is_identifier(tag_name) && is_intrinsic_jsx_name(&tag_name.text())
         || is_jsx_namespaced_name(tag_name)
 }
 
-// Go: checker/utilities.go:1242 getContainingObjectLiteral
+// Go: checker/utilities.go:1270 getContainingObjectLiteral
 pub fn get_containing_object_literal(f: Node) -> Node {
     if (f.kind() == SyntaxKind::MethodDeclaration
         || f.kind() == SyntaxKind::GetAccessor
@@ -400,7 +402,7 @@ pub fn get_containing_object_literal(f: Node) -> Node {
     Node::NIL
 }
 
-// Go: checker/utilities.go:1253 isImportTypeQualifierPart
+// Go: checker/utilities.go:1281 isImportTypeQualifierPart
 pub fn is_import_type_qualifier_part(mut node: Node) -> Node {
     let mut parent = node.parent();
     while parent.kind() == SyntaxKind::QualifiedName {
@@ -415,7 +417,7 @@ pub fn is_import_type_qualifier_part(mut node: Node) -> Node {
     Node::NIL
 }
 
-// Go: checker/utilities.go:1267 isInNameOfExpressionWithTypeArgumentsOrHeritageTypeReference
+// Go: checker/utilities.go:1295 isInNameOfExpressionWithTypeArgumentsOrHeritageTypeReference
 pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(
     mut node: Node,
 ) -> bool {
@@ -432,7 +434,7 @@ pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(
         || is_name_of_heritage_clause_type_reference(node)
 }
 
-// Go: checker/utilities.go:1282 expressionResultIsUnused
+// Go: checker/utilities.go:1310 expressionResultIsUnused
 // Indicates whether the result of an `Expression` will be unused.
 // NOTE: This requires a node with a valid `parent` pointer.
 pub fn expression_result_is_unused(mut node: Node) -> bool {
@@ -465,12 +467,12 @@ pub fn expression_result_is_unused(mut node: Node) -> bool {
     }
 }
 
-// Go: checker/utilities.go:1307 pseudoBigIntToString
+// Go: checker/utilities.go:1335 pseudoBigIntToString
 pub fn pseudo_big_int_to_string(value: &PseudoBigInt) -> String {
     value.to_string()
 }
 
-// Go: checker/utilities.go:1343 forEachYieldExpression
+// Go: checker/utilities.go:1371 forEachYieldExpression
 pub fn for_each_yield_expression(body: Node, visitor: &mut dyn FnMut(Node) -> bool) -> bool {
     fn traverse(node: Node, visitor: &mut dyn FnMut(Node) -> bool) -> bool {
         match node.kind() {
@@ -513,7 +515,7 @@ pub fn for_each_yield_expression(body: Node, visitor: &mut dyn FnMut(Node) -> bo
     traverse(body, visitor)
 }
 
-// Go: checker/utilities.go:1377 getEnclosingContainer
+// Go: checker/utilities.go:1405 getEnclosingContainer
 pub fn get_enclosing_container(node: Node) -> Node {
     find_ancestor(node.parent(), |n: Node| {
         get_container_flags(n).intersects(ContainerFlags::IS_CONTAINER)
@@ -521,7 +523,7 @@ pub fn get_enclosing_container(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1383 getDeclarationsOfKind
+    // Go: checker/utilities.go:1411 getDeclarationsOfKind
     pub fn get_declarations_of_kind(&self, symbol: SymbolId, kind: SyntaxKind) -> Vec<Node> {
         symbol
             .declarations()
@@ -532,13 +534,13 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1387 hasType
+// Go: checker/utilities.go:1415 hasType
 pub fn has_type(node: Node) -> bool {
     node.type_().is_some()
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1391 getNonRestParameterCount
+    // Go: checker/utilities.go:1419 getNonRestParameterCount
     pub fn get_non_rest_parameter_count(&self, sig: SignatureId) -> i32 {
         sig.parameters().len() as i32
             - if self.signature_has_rest_parameter(sig) {
@@ -549,14 +551,14 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1410 FeatureMapEntry
+// Go: checker/utilities.go:1438 FeatureMapEntry
 pub struct FeatureMapEntry {
     pub lib: &'static str,
     /// The property names, with spaces between them.
     pub props: &'static str,
 }
 
-// Go: checker/utilities.go:1415 getFeatureMap
+// Go: checker/utilities.go:1443 getFeatureMap
 /// The entries of the type `name` in the Go map, in Go order.
 // SIZE: the Go map literal is 17 KB of code here, so the entries are lines of
 // `feature_map.txt`. Only the diagnostic for a missing name reads them: a
@@ -570,7 +572,7 @@ pub fn get_feature_map_entries(name: &str) -> impl Iterator<Item = FeatureMapEnt
     })
 }
 
-// Go: checker/utilities.go:1688 rangeOfTypeParameters
+// Go: checker/utilities.go:1716 rangeOfTypeParameters
 pub fn range_of_type_parameters(source_file: Node, type_parameters: NodeList) -> TextRange {
     let text = source_file_text(source_file);
     TextRange::new(
@@ -579,7 +581,7 @@ pub fn range_of_type_parameters(source_file: Node, type_parameters: NodeList) ->
     )
 }
 
-// Go: checker/utilities.go:1692 tryGetPropertyAccessOrIdentifierToString
+// Go: checker/utilities.go:1720 tryGetPropertyAccessOrIdentifierToString
 // PORT: Go `entityNameToString` here is the checker package function
 // (utilities.go), which is `ast.EntityNameToString(name, scanner.GetTextOfNode)`.
 // The ast version is called directly with the same text getter.
@@ -607,7 +609,7 @@ pub fn try_get_property_access_or_identifier_to_string(expr: Node) -> String {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1712 allDeclarationsInSameSourceFile
+    // Go: checker/utilities.go:1740 allDeclarationsInSameSourceFile
     pub fn all_declarations_in_same_source_file(&self, symbol: SymbolId) -> bool {
         let declarations = &symbol.declarations();
         if declarations.len() > 1 {
@@ -623,7 +625,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/utilities.go:1726 containsNonMissingUndefinedType
+    // Go: checker/utilities.go:1754 containsNonMissingUndefinedType
     pub fn contains_non_missing_undefined_type(&self, t: TypeId) -> bool {
         let candidate = if t.flags().intersects(TypeFlags::UNION) {
             t.types()[0]
@@ -634,7 +636,7 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1736 getAnyImportSyntax
+// Go: checker/utilities.go:1764 getAnyImportSyntax
 pub fn get_any_import_syntax(node: Node) -> Node {
     let import_node = match node.kind() {
         SyntaxKind::ImportEqualsDeclaration => node,
@@ -646,7 +648,7 @@ pub fn get_any_import_syntax(node: Node) -> Node {
     import_node
 }
 
-// Go: checker/utilities.go:1756 isReservedMemberName
+// Go: checker/utilities.go:1784 isReservedMemberName
 // A reserved member name consists of the byte 0xFE (which is an invalid UTF-8 encoding) followed by one or more
 // characters where the first character is not '@' or '#'. The '@' character indicates that the name is denoted by
 // a well known ES Symbol instance and the '#' character indicates that the name is a PrivateIdentifier.
@@ -660,7 +662,7 @@ pub fn is_reserved_member_name(name: &str) -> bool {
     }
 }
 
-// Go: checker/utilities.go:1760 introducesArgumentsExoticObject
+// Go: checker/utilities.go:1788 introducesArgumentsExoticObject
 pub fn introduces_arguments_exotic_object(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -675,7 +677,7 @@ pub fn introduces_arguments_exotic_object(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1769 symbolsToArray
+    // Go: checker/utilities.go:1797 symbolsToArray
     pub fn symbols_to_array(&self, symbols: SymbolTable) -> Vec<SymbolId> {
         let mut result = Vec::new();
         for (id, symbol) in symbols.iter() {
@@ -686,7 +688,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/utilities.go:1779 SkipAlias
+    // Go: checker/utilities.go:1807 SkipAlias
     pub fn skip_alias(&mut self, symbol: SymbolId) -> SymbolId {
         if symbol.flags().intersects(SymbolFlags::ALIAS) {
             return self.get_aliased_symbol(symbol);
@@ -694,13 +696,13 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/utilities.go:1787 IsExternalModuleSymbol
+    // Go: checker/utilities.go:1815 IsExternalModuleSymbol
     // True if the symbol is for an external module, as opposed to a namespace.
     pub fn is_external_module_symbol(&self, module_symbol: SymbolId) -> bool {
         module_symbol.is_external_module()
     }
 
-    // Go: checker/utilities.go:1791 isCanceled
+    // Go: checker/utilities.go:1819 isCanceled
     // PORT: also when the pass of fast mode has ended (`is_stopped`), when the
     // check of this file begins again, and when it costs too much.
     pub fn is_canceled(&self) -> bool {
@@ -711,7 +713,7 @@ impl Checker {
             || self.is_over_budget()
     }
 
-    // Go: checker/utilities.go:1795 checkNotCanceled
+    // Go: checker/utilities.go:1823 checkNotCanceled
     pub fn check_not_canceled(&self) {
         if self.was_canceled {
             // PORT: fast mode has ended its pass while this job made the outputs
@@ -723,7 +725,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/utilities.go:1801 getPackagesMap
+    // Go: checker/utilities.go:1829 getPackagesMap
     // PORT: the Go field is a nil-able map. The Rust field is a plain
     // `FxHashMap`, so an empty map means "not computed yet". An empty computed
     // map is recomputed to the same empty result, so behavior is the same.
@@ -737,7 +739,7 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1828 ValueToString
+// Go: checker/utilities.go:1856 ValueToString
 // PORT: Go takes `any` and panics on other types. `LiteralValue` is closed
 // over the four handled types, so the panic case cannot happen.
 pub fn value_to_string(value: &LiteralValue) -> String {
@@ -751,7 +753,7 @@ pub fn value_to_string(value: &LiteralValue) -> String {
     }
 }
 
-// Go: checker/utilities.go:1842 nodeStartsNewLexicalEnvironment
+// Go: checker/utilities.go:1870 nodeStartsNewLexicalEnvironment
 pub fn node_starts_new_lexical_environment(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -768,7 +770,7 @@ pub fn node_starts_new_lexical_environment(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1856 isUncheckedJSSuggestion
+    // Go: checker/utilities.go:1884 isUncheckedJSSuggestion
     // Determines whether a did-you-mean error should be a suggestion in an unchecked JS file.
     // Only applies to unchecked JS files without checkJS, // @ts-check or // @ts-nocheck
     // It does not suggest when the suggestion:
@@ -819,7 +821,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/utilities.go:1886 isJSLiteralType
+    // Go: checker/utilities.go:1914 isJSLiteralType
     // Returns if a type is or consists of a JSLiteral object type
     // In addition to objects which are directly literals,
     // * unions where every element is a jsliteral
@@ -851,7 +853,7 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1909 DiagnosticDetails
+// Go: checker/utilities.go:1937 DiagnosticDetails
 // DiagnosticDetails holds a resolved diagnostic message and its arguments,
 // used for sharing diagnostic chain computation between the checker and incremental builder.
 // PORT: Go `Args []any` holds only strings here, so the port uses
@@ -862,7 +864,7 @@ pub struct DiagnosticDetails {
     pub args: Vec<String>,
 }
 
-// Go: checker/utilities.go:1918 CreateModuleNotFoundChain
+// Go: checker/utilities.go:1946 CreateModuleNotFoundChain
 // CreateModuleNotFoundChain computes the diagnostic message and arguments for a module-not-found
 // error chain entry. This is shared between the checker (initial diagnostic creation) and the
 // incremental builder (repopulation of cached diagnostics).
@@ -943,7 +945,7 @@ pub fn create_module_not_found_chain_with<M: std::borrow::Borrow<FxHashMap<Strin
     }
 }
 
-// Go: checker/utilities.go:1954 CreateModeMismatchDetails
+// Go: checker/utilities.go:1982 CreateModeMismatchDetails
 // CreateModeMismatchDetails computes the diagnostic message and arguments for a mode-mismatch
 // error chain entry. This is shared between the checker (initial diagnostic creation) and the
 // incremental builder (repopulation of cached diagnostics).
@@ -987,7 +989,7 @@ pub fn create_mode_mismatch_details(_program: &GoProgram, file: Node) -> Diagnos
     }
 }
 
-// Go: checker/utilities.go:1985 walkUpOuterExpressions
+// Go: checker/utilities.go:2013 walkUpOuterExpressions
 pub fn walk_up_outer_expressions(node: Node) -> Node {
     let mut parent = node.parent();
     while parent.is_some() && is_outer_expression(parent, OuterExpressionKinds::OEK_ALL) {
@@ -996,7 +998,7 @@ pub fn walk_up_outer_expressions(node: Node) -> Node {
     parent
 }
 
-// Go: checker/utilities.go:1993 GetSetAccessorValueParameter
+// Go: checker/utilities.go:2021 GetSetAccessorValueParameter
 pub fn get_set_accessor_value_parameter(accessor: Node) -> Node {
     let parameters = accessor.parameters();
     if !parameters.is_empty() {

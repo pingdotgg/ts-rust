@@ -18,7 +18,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::SystemTime;
 
-// Go: ls/autoimport/util.go:24 tryGetModuleIDAndFileNameOfModuleSymbol
+// Go: ls/autoimport/util.go:23 tryGetModuleIDAndFileNameOfModuleSymbol
 pub fn try_get_module_id_and_file_name_of_module_symbol(
     symbol: SymbolId,
 ) -> (ModuleID, String, bool) {
@@ -42,7 +42,7 @@ pub fn try_get_module_id_and_file_name_of_module_symbol(
     (ModuleID::default(), String::new(), false)
 }
 
-// Go: ls/autoimport/util.go:68 wordIndices
+// Go: ls/autoimport/util.go:67 wordIndices
 // wordIndices splits an identifier into its constituent words based on camelCase and snake_case conventions
 // by returning the starting byte indices of each word. The first index is always 0.
 //   - CamelCase
@@ -86,7 +86,7 @@ fn rune_of(r: i32) -> char {
     char::from_u32(r as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
-// Go: ls/autoimport/util.go:88 getPackageNamesInNodeModules
+// Go: ls/autoimport/util.go:87 getPackageNamesInNodeModules
 // PORT: Go returns a non-nil `*collections.Set[string]`; the port returns the set.
 pub fn get_package_names_in_node_modules(
     node_modules_dir: &str,
@@ -127,7 +127,7 @@ pub fn get_package_names_in_node_modules(
     package_names
 }
 
-// Go: ls/autoimport/util.go:118 getDefaultLikeExportNameFromDeclaration
+// Go: ls/autoimport/util.go:117 getDefaultLikeExportNameFromDeclaration
 pub fn get_default_like_export_name_from_declaration(symbol: SymbolId) -> String {
     for d in symbol.declarations() {
         // "export default" in this case. See `ExportAssignment`for more details.
@@ -162,7 +162,7 @@ pub fn get_default_like_export_name_from_declaration(symbol: SymbolId) -> String
     String::new()
 }
 
-// Go: ls/autoimport/util.go:145 getResolvedPackageNames
+// Go: ls/autoimport/util.go:144 getResolvedPackageNames
 // PORT: Go returns a non-nil `*collections.Set[string]`; the port returns the
 // set. Go ranges over map keys in random order; the port uses map order
 // (the results go into a set).
@@ -215,7 +215,7 @@ pub fn get_resolved_package_names(
     resolved_package_names
 }
 
-// Go: ls/autoimport/util.go:183 addProjectReferenceOutputMappings
+// Go: ls/autoimport/util.go:182 addProjectReferenceOutputMappings
 // addProjectReferenceOutputMappings adds output .d.ts to source file mappings
 // from a program's project references to the provided map.
 // This is used during node_modules bucket building to redirect extraction
@@ -242,7 +242,7 @@ pub fn add_project_reference_output_mappings(
     }
 }
 
-// Go: ls/autoimport/util.go:199 createCheckerPool
+// Go: ls/autoimport/util.go:198 createCheckerPool
 // PORT: Go makes up to GOMAXPROCS new checkers with `checker.NewChecker(program,
 // nil)` over any `checker.Program`. Here `program` is a `NewProgram` and each
 // checker is `ls_program::new_checker(program)` (contract C3): a new checker
@@ -324,7 +324,7 @@ pub fn create_checker_pool(
     (get_checker, close_pool, get_created_count)
 }
 
-// Go: ls/autoimport/util.go:234 addPackageJsonDependencies
+// Go: ls/autoimport/util.go:233 addPackageJsonDependencies
 // addPackageJsonDependencies adds all dependencies and peerDependencies from a package.json
 // to the given set, canonicalizing @types package names to their base names.
 pub fn add_package_json_dependencies(
@@ -360,18 +360,11 @@ pub fn get_package_realpath_funcs(
     let real_package_dir = fs.realpath(package_dir);
     let is_symlinked = real_package_dir != package_dir;
     // Go `fileName.RelativeTo(directory)` (rooted_path.go:422, case sensitive
-    // below the root) and `RootedDirectoryPath.ResolveRelativeFile`
-    // (rooted_path.go:746). ts#64159 replaces ts#64544's replacePrefix
-    // (at 59f5b0233 util.go:256) with them.
+    // below the root). ts#64159 replaces ts#64544's replacePrefix (at
+    // 59f5b0233 util.go:256) with it and `ResolveRelativeFile`.
     fn relative_to(file_name: &str, directory: &str) -> Option<String> {
         tspath::relative_path_within_directory(directory, file_name, true)
             .map(|relative| relative.into_owned())
-    }
-    fn resolve_relative_file(directory: &str, relative: &str) -> String {
-        if relative.is_empty() {
-            return directory.to_string();
-        }
-        tspath::combine_paths(directory, &[relative])
     }
     // Cache of package-directory-level symlink→realpath prefix mappings for
     // external packages encountered via re-exports. Keyed by the node_modules
@@ -389,7 +382,7 @@ pub fn get_package_realpath_funcs(
                 // ts#64544: only at a component boundary, so a sibling "pkg2"
                 // of "pkg" is not inside the package.
                 if let Some(relative) = relative_to(file_name, &package_dir) {
-                    return resolve_relative_file(&real_package_dir, &relative);
+                    return tspath::resolve_relative_file(&real_package_dir, &relative);
                 }
             }
             // Files outside the package (e.g. re-exports into symlinked deps):
@@ -411,7 +404,7 @@ pub fn get_package_realpath_funcs(
                     return file_name.to_string();
                 }
                 let relative = relative_to(file_name, &file_package_dir).unwrap_or_default();
-                return resolve_relative_file(&real_dir, &relative);
+                return tspath::resolve_relative_file(&real_dir, &relative);
             }
             let real_dir = fs.realpath(&file_package_dir);
             dir_cache
@@ -421,7 +414,7 @@ pub fn get_package_realpath_funcs(
                 return file_name.to_string();
             }
             let relative = relative_to(file_name, &file_package_dir).unwrap_or_default();
-            resolve_relative_file(&real_dir, &relative)
+            tspath::resolve_relative_file(&real_dir, &relative)
         })
     };
     if !is_symlinked {
@@ -439,7 +432,7 @@ pub fn get_package_realpath_funcs(
         Rc::new(move |file_name: &str| -> String {
             // ts#64159: only at a component boundary, as in `to_realpath`.
             if let Some(relative) = relative_to(file_name, &real_package_dir) {
-                return resolve_relative_file(&package_dir, &relative);
+                return tspath::resolve_relative_file(&package_dir, &relative);
             }
             file_name.to_string()
         })
@@ -447,7 +440,7 @@ pub fn get_package_realpath_funcs(
     (to_realpath, to_symlink)
 }
 
-// Go: ls/autoimport/util.go:302 resolutionHost
+// Go: ls/autoimport/util.go:312 resolutionHost
 // PORT: private like Go; the trait is `module::ResolutionHost`.
 struct ResolutionHost {
     fs: Rc<dyn vfs::Fs>,
@@ -456,12 +449,12 @@ struct ResolutionHost {
 
 // Go: ls/autoimport/util.go:307 var _ module.ResolutionHost = (*resolutionHost)(nil)
 impl module::ResolutionHost for ResolutionHost {
-    // Go: ls/autoimport/util.go:309 GetCurrentDirectory
+    // Go: ls/autoimport/util.go:319 GetCurrentDirectory
     fn get_current_directory(&self) -> &str {
         &self.current_directory
     }
 
-    // Go: ls/autoimport/util.go:313 FS
+    // Go: ls/autoimport/util.go:323 FS
     fn fs(&self) -> &dyn vfs::Fs {
         &*self.fs
     }

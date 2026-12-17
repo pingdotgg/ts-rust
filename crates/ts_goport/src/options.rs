@@ -290,7 +290,7 @@ pub struct CompilerOptions {
 static EMPTY_COMPILER_OPTIONS: goport_cell::once::OnceLock<CompilerOptions> =
     goport_cell::once::OnceLock::new();
 
-// Go: core/compileroptions.go:178 EmptyCompilerOptions
+// Go: core/compileroptions.go:21 EmptyCompilerOptions
 #[must_use]
 pub fn empty_compiler_options() -> &'static CompilerOptions {
     EMPTY_COMPILER_OPTIONS.get_or_init(CompilerOptions::default)
@@ -307,7 +307,7 @@ impl CompilerOptions {
                 == other.paths.as_ref().map(IndexMap::as_slice)
     }
 
-    // Go: core/compileroptions.go:199 GetEmitScriptTarget
+    // Go: core/compileroptions.go:23 GetEmitScriptTarget
     #[must_use]
     pub fn get_emit_script_target(&self) -> ScriptTarget {
         if self.target != ScriptTarget::NONE {
@@ -316,7 +316,7 @@ impl CompilerOptions {
         ScriptTarget::LATEST_STANDARD
     }
 
-    // Go: core/compileroptions.go:206 GetEmitModuleKind
+    // Go: core/compileroptions.go:30 GetEmitModuleKind
     #[must_use]
     pub fn get_emit_module_kind(&self) -> ModuleKind {
         if self.module != ModuleKind::NONE {
@@ -339,7 +339,7 @@ impl CompilerOptions {
         ModuleKind::COMMON_JS
     }
 
-    // Go: core/compileroptions.go:227 GetModuleResolutionKind
+    // Go: core/compileroptions.go:51 GetModuleResolutionKind
     #[must_use]
     pub fn get_module_resolution_kind(&self) -> ModuleResolutionKind {
         match self.module_resolution {
@@ -356,7 +356,7 @@ impl CompilerOptions {
         }
     }
 
-    // Go: core/compileroptions.go:243 GetEmitModuleDetectionKind
+    // Go: core/compileroptions.go:67 GetEmitModuleDetectionKind
     #[must_use]
     pub fn get_emit_module_detection_kind(&self) -> ModuleDetectionKind {
         if self.module_detection != ModuleDetectionKind::NONE {
@@ -369,32 +369,32 @@ impl CompilerOptions {
         ModuleDetectionKind::AUTO
     }
 
-    // Go: core/compileroptions.go:254 GetResolvePackageJsonExports
+    // Go: core/compileroptions.go:78 GetResolvePackageJsonExports
     #[must_use]
     pub fn get_resolve_package_json_exports(&self) -> bool {
         self.resolve_package_json_exports.is_true_or_unknown()
     }
 
-    // Go: core/compileroptions.go:258 GetResolvePackageJsonImports
+    // Go: core/compileroptions.go:82 GetResolvePackageJsonImports
     #[must_use]
     pub fn get_resolve_package_json_imports(&self) -> bool {
         self.resolve_package_json_imports.is_true_or_unknown()
     }
 
-    // Go: core/compileroptions.go:262 GetAllowImportingTsExtensions
+    // Go: core/compileroptions.go:86 GetAllowImportingTsExtensions
     #[must_use]
     pub fn get_allow_importing_ts_extensions(&self) -> bool {
         self.allow_importing_ts_extensions.is_true()
             || self.rewrite_relative_import_extensions.is_true()
     }
 
-    // Go: core/compileroptions.go:266 AllowImportingTsExtensionsFrom
+    // Go: core/compileroptions.go:90 AllowImportingTsExtensionsFrom
     #[must_use]
     pub fn allow_importing_ts_extensions_from(&self, file_name: &str) -> bool {
         self.get_allow_importing_ts_extensions() || tspath_is_declaration_file_name(file_name)
     }
 
-    // Go: core/compileroptions.go:270 GetResolveJsonModule
+    // Go: core/compileroptions.go:94 GetResolveJsonModule
     #[must_use]
     pub fn get_resolve_json_module(&self) -> bool {
         if self.resolve_json_module != Tristate::Unknown {
@@ -408,13 +408,13 @@ impl CompilerOptions {
         self.get_module_resolution_kind() == ModuleResolutionKind::BUNDLER
     }
 
-    // Go: core/compileroptions.go:282 ShouldPreserveConstEnums
+    // Go: core/compileroptions.go:106 ShouldPreserveConstEnums
     #[must_use]
     pub fn should_preserve_const_enums(&self) -> bool {
         self.preserve_const_enums == Tristate::True || self.get_isolated_modules()
     }
 
-    // Go: core/compileroptions.go:286 GetAllowJS
+    // Go: core/compileroptions.go:110 GetAllowJS
     #[must_use]
     pub fn get_allow_js(&self) -> bool {
         if self.allow_js != Tristate::Unknown {
@@ -423,14 +423,14 @@ impl CompilerOptions {
         self.check_js == Tristate::True
     }
 
-    // Go: core/compileroptions.go:293 GetJSXTransformEnabled
+    // Go: core/compileroptions.go:117 GetJSXTransformEnabled
     #[must_use]
     pub fn get_jsx_transform_enabled(&self) -> bool {
         let jsx = self.jsx;
         jsx == JsxEmit::REACT || jsx == JsxEmit::REACT_JSX || jsx == JsxEmit::REACT_JSX_DEV
     }
 
-    // Go: core/compileroptions.go:298 GetStrictOptionValue
+    // Go: core/compileroptions.go:122 GetStrictOptionValue
     #[must_use]
     pub fn get_strict_option_value(&self, value: Tristate) -> bool {
         if value != Tristate::Unknown {
@@ -439,7 +439,7 @@ impl CompilerOptions {
         self.strict != Tristate::False
     }
 
-    // Go: core/compileroptions.go:305 GetEffectiveTypeRoots
+    // Go: core/compileroptions.go:129 GetEffectiveTypeRoots
     /// Returns `(result, fromConfig)`.
     #[must_use]
     pub fn get_effective_type_roots(&self, current_directory: &str) -> (Vec<String>, bool) {
@@ -468,33 +468,33 @@ impl CompilerOptions {
         (type_roots, false)
     }
 
-    // Go: core/compileroptions.go:330 UsesWildcardTypes
+    // Go: core/compileroptions.go:154 UsesWildcardTypes
     // UsesWildcardTypes returns true if this option's types array includes "*"
     #[must_use]
     pub fn uses_wildcard_types(&self) -> bool {
         self.types.iter().flatten().any(|t| t == "*")
     }
 
-    // Go: core/compileroptions.go:334 GetIsolatedModules
+    // Go: core/compileroptions.go:158 GetIsolatedModules
     #[must_use]
     pub fn get_isolated_modules(&self) -> bool {
         self.isolated_modules == Tristate::True || self.verbatim_module_syntax == Tristate::True
     }
 
-    // Go: core/compileroptions.go:338 IsIncremental
+    // Go: core/compileroptions.go:162 IsIncremental
     #[must_use]
     pub fn is_incremental(&self) -> bool {
         self.incremental.is_true() || self.composite.is_true()
     }
 
-    // Go: core/compileroptions.go:342 GetEmitStandardClassFields
+    // Go: core/compileroptions.go:166 GetEmitStandardClassFields
     #[must_use]
     pub fn get_emit_standard_class_fields(&self) -> bool {
         self.use_define_for_class_fields != Tristate::False
             && self.get_emit_script_target() >= ScriptTarget::ES2022
     }
 
-    // Go: core/compileroptions.go:346 GetUseDefineForClassFields
+    // Go: core/compileroptions.go:170 GetUseDefineForClassFields
     #[must_use]
     pub fn get_use_define_for_class_fields(&self) -> bool {
         if self.use_define_for_class_fields == Tristate::Unknown {
@@ -503,19 +503,19 @@ impl CompilerOptions {
         self.use_define_for_class_fields == Tristate::True
     }
 
-    // Go: core/compileroptions.go:353 GetEmitDeclarations
+    // Go: core/compileroptions.go:177 GetEmitDeclarations
     #[must_use]
     pub fn get_emit_declarations(&self) -> bool {
         self.declaration.is_true() || self.composite.is_true()
     }
 
-    // Go: core/compileroptions.go:357 GetAreDeclarationMapsEnabled
+    // Go: core/compileroptions.go:181 GetAreDeclarationMapsEnabled
     #[must_use]
     pub fn get_are_declaration_maps_enabled(&self) -> bool {
         self.declaration_map == Tristate::True && self.get_emit_declarations()
     }
 
-    // Go: core/compileroptions.go:369 GetPathsBasePath
+    // Go: core/compileroptions.go:197 GetPathsBasePath
     #[must_use]
     pub fn get_paths_base_path(&self, current_directory: &str) -> String {
         // Go `Paths.Size()` is 0 for a nil map.
@@ -530,20 +530,20 @@ impl CompilerOptions {
 }
 
 impl ModuleKind {
-    // Go: core/compileroptions.go:430 ResolutionModeESM
+    // Go: core/compileroptions.go:230 ResolutionModeESM
     // PORT: Go `ResolutionMode` is an alias of `ModuleKind`, so
     // `core.ResolutionModeESM` is also reachable as `ResolutionMode::ESM`.
     // `ResolutionModeNone` and `ResolutionModeCommonJS` are
     // `ResolutionMode::NONE` and `ResolutionMode::COMMON_JS`.
     pub const ESM: Self = Self::ES_NEXT;
 
-    // Go: core/compileroptions.go:415 IsNonNodeESM
+    // Go: core/compileroptions.go:207 IsNonNodeESM
     #[must_use]
     pub fn is_non_node_esm(self) -> bool {
         self >= ModuleKind::ES2015 && self <= ModuleKind::ES_NEXT
     }
 
-    // Go: core/compileroptions.go:419 SupportsImportAttributes
+    // Go: core/compileroptions.go:211 SupportsImportAttributes
     #[must_use]
     pub fn supports_import_attributes(self) -> bool {
         ModuleKind::NODE18 <= self && self <= ModuleKind::NODE_NEXT
@@ -594,14 +594,14 @@ impl std::fmt::Display for ModuleKind {
 }
 
 /// Go `core.ResolutionMode` (`ModuleKindNone | ModuleKindCommonJS | ModuleKindESNext`).
-// Go: core/compileroptions.go:425 ResolutionMode
+// Go: core/compileroptions.go:225 ResolutionMode
 pub type ResolutionMode = ModuleKind;
 
-// Go: core/compileroptions.go:428 ResolutionModeNone
+// Go: core/compileroptions.go:228 ResolutionModeNone
 pub const RESOLUTION_MODE_NONE: ResolutionMode = ModuleKind::NONE;
-// Go: core/compileroptions.go:429 ResolutionModeCommonJS
+// Go: core/compileroptions.go:229 ResolutionModeCommonJS
 pub const RESOLUTION_MODE_COMMON_JS: ResolutionMode = ModuleKind::COMMON_JS;
-// Go: core/compileroptions.go:430 ResolutionModeESM
+// Go: core/compileroptions.go:230 ResolutionModeESM
 pub const RESOLUTION_MODE_ESM: ResolutionMode = ModuleKind::ES_NEXT;
 
 // Go: core/compileroptions.go:451 ModuleKindToModuleResolutionKind
@@ -646,7 +646,7 @@ impl std::fmt::Display for ModuleResolutionKind {
     }
 }
 
-// Go: core/compileroptions.go:490 GetNewLineKind
+// Go: core/compileroptions.go:233 GetNewLineKind
 #[must_use]
 pub fn get_new_line_kind(s: &str) -> NewLineKind {
     match s {
@@ -657,7 +657,7 @@ pub fn get_new_line_kind(s: &str) -> NewLineKind {
 }
 
 impl NewLineKind {
-    // Go: core/compileroptions.go:501 GetNewLineCharacter
+    // Go: core/compileroptions.go:244 GetNewLineCharacter
     #[must_use]
     pub fn get_new_line_character(self) -> &'static str {
         match self {
@@ -800,7 +800,7 @@ fn tspath_is_declaration_file_name(file_name: &str) -> bool {
     !tspath_get_declaration_file_extension(file_name).is_empty()
 }
 
-// Go: tspath/path.go:1116 ForEachAncestorDirectory
+// Go: tspath/path.go:1163 ForEachAncestorDirectory
 // PORT: the callback returns only `stop`; the only caller here has no result.
 fn tspath_for_each_ancestor_directory(
     directory: &str,

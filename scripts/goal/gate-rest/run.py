@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""run.py: the stages of gate-rest.sh. It runs on a Boat box from the snapshot goal-gate72 (setup.sh makes it).
+"""run.py: the stages of gate-rest.sh. It runs on a Boat box from the snapshot <prefix>-gate72 (setup.sh makes it).
 
 usage: run.py --bin NAME=DIR [--bin NAME=DIR...] [--stages typesyms,build,editor] [--out DIR] [--no-fast] [-j N] [TEXT...]
        run.py --golden     writes the answers of Go for the stage typesyms again (setup.sh does it)

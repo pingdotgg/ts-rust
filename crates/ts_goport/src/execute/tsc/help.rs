@@ -557,7 +557,7 @@ pub(super) fn format_value_v(value: &CompilerOptionsValue) -> String {
         // PORT: Go writes 1e6 and more as `1e+06`. No default is a float.
         CompilerOptionsValue::Number(value) => crate::jsnum::Number(*value).to_string(),
         CompilerOptionsValue::String(value) => value.clone(),
-        // Go: diagnostics/diagnostics.go:63 (*Message).String
+        // Go: diagnostics/diagnostics.go:61 (*Message).String
         CompilerOptionsValue::Message(message) => message.text().to_string(),
         CompilerOptionsValue::Tristate(value) => value.string(),
         CompilerOptionsValue::ScriptTarget(value) => value.string(),

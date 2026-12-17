@@ -12,7 +12,7 @@ use goport_cell::heap::{after, units};
 use goport_cell::list::{Grow, Word};
 
 goport_cell::heap_struct! {
-    // Go: checker/checker.go:279 InferenceContext
+    // Go: checker/checker.go:280 InferenceContext
     /// Go `*InferenceContext`. It starts with its two mappers (Go
     /// `mapperStorage`), and its inferences are behind its last field.
     // PERF: so a context is one allocation. A run of typebox makes about 3.9
@@ -47,7 +47,7 @@ goport_cell::heap_struct! {
         context, set_context: InferenceContextId = 4;
     }
 
-    // Go: checker/checker.go:293 InferenceInfo
+    // Go: checker/checker.go:294 InferenceInfo
     /// Go `*InferenceInfo`.
     pub struct InferenceInfo: (24) [
         /// Cache for resolved inferred type
@@ -68,7 +68,7 @@ goport_cell::heap_struct! {
         is_fixed, set_is_fixed: bool = 23;
     }
 
-    // Go: checker/checker.go:325 IntraExpressionInferenceSite
+    // Go: checker/checker.go:326 IntraExpressionInferenceSite
     pub struct IntraExpressionInferenceSite: (8) {
         node, set_node: Node = 0;
         t, set_t: TypeId = 4;

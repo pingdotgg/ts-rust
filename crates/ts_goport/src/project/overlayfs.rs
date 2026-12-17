@@ -175,7 +175,7 @@ impl dirty::Cloneable for Rc<RefCell<CachedFile>> {
     }
 }
 
-// Go: project/overlayfs.go:96 `var _ FileHandle = (*cachedFile)(nil)`
+// Go: project/overlayfs.go:94 `var _ FileHandle = (*cachedFile)(nil)`
 // PORT: the methods of `fileBase` are promoted through the embedding.
 impl FileContent for RefCell<CachedFile> {
     fn shared_content(&self) -> Arc<str> {
@@ -277,7 +277,7 @@ impl Overlay {
     }
 }
 
-// Go: project/overlayfs.go:116 `var _ FileHandle = (*Overlay)(nil)`
+// Go: project/overlayfs.go:121 `var _ FileHandle = (*Overlay)(nil)`
 // PORT: the methods of `fileBase` are promoted through the embedding.
 impl FileContent for Overlay {
     fn shared_content(&self) -> Arc<str> {
@@ -560,7 +560,7 @@ impl FileHandleSource for OverlayFS {
     }
 }
 
-// Go: project/overlayfs.go:219 `_ LayeredFileSystem = (*overlayFS)(nil)`
+// Go: project/overlayfs.go:217 `_ LayeredFileSystem = (*overlayFS)(nil)`
 impl LayeredFileSystem for OverlayFS {
     fn overlays(&self) -> Rc<IndexMap<tspath::Path, Rc<Overlay>>> {
         OverlayFS::overlays(self)
@@ -673,7 +673,7 @@ impl vfs::Fs for OverlayFS {
         entries
     }
 
-    // Go: project/overlayfs.go:347 overlayFS.Stat
+    // Go: project/overlayfs.go:350 overlayFS.Stat
     fn stat(&self, path: &str) -> Option<vfs::FileInfo> {
         let canonical_path = (self.to_path)(path);
         let overlay = self.overlays.borrow().get(&canonical_path).cloned();
@@ -690,7 +690,7 @@ impl vfs::Fs for OverlayFS {
         self.host.stat(path)
     }
 
-    // Go: project/overlayfs.go:362 overlayFS.Realpath
+    // Go: project/overlayfs.go:365 overlayFS.Realpath
     fn realpath(&self, path: &str) -> String {
         self.host.realpath(path)
     }
@@ -701,7 +701,7 @@ impl vfs::Fs for OverlayFS {
     }
 }
 
-// Go: project/overlayfs.go:366 overlayFileInfo (ts#64291)
+// Go: project/overlayfs.go:369 overlayFileInfo (ts#64291)
 // PORT: Go `vfs.FileInfo` is the `vfs::FileInfo` value of the Go methods:
 // Name, Size, Mode 0o444, zero ModTime.
 pub fn overlay_file_info(overlay: &Overlay) -> vfs::FileInfo {
@@ -713,7 +713,7 @@ pub fn overlay_file_info(overlay: &Overlay) -> vfs::FileInfo {
     }
 }
 
-// Go: project/overlayfs.go:377 overlayDirectoryInfo (ts#64291)
+// Go: project/overlayfs.go:380 overlayDirectoryInfo (ts#64291)
 // PORT: Mode is `ModeDir | 0o555`, zero ModTime.
 pub fn overlay_directory_info(name: String) -> vfs::FileInfo {
     vfs::FileInfo {
@@ -724,7 +724,7 @@ pub fn overlay_directory_info(name: String) -> vfs::FileInfo {
     }
 }
 
-// Go: project/overlayfs.go:388 createOverlayDirectories (ts#64291)
+// Go: project/overlayfs.go:391 createOverlayDirectories (ts#64291)
 // PORT: Go ranges over the overlay map (random order); the IndexMap order
 // here. It is the insertion order of each directory map
 // (`OverlayDirectories`), so a directory lists its open files in the order
@@ -757,7 +757,7 @@ pub fn create_overlay_directories(
 }
 
 impl OverlayFS {
-    // Go: project/overlayfs.go:411 overlayFS.processChanges
+    // Go: project/overlayfs.go:414 overlayFS.processChanges
     // PORT: Go takes the slice; here a borrowed slice. The per-file events
     // keep references into it where Go keeps pointers to copies. Go ranges
     // over `fileEventMap` (random order); the port keeps the order in which

@@ -9,7 +9,7 @@ use crate::frontend::bundled;
 use std::io::Write;
 use std::sync::Arc;
 
-// Go: cmd/tsc/api.go:19 apiFlags (tsgo#4712)
+// Go: cmd/tsc/api.go:17 apiFlags (tsgo#4712)
 struct ApiFlags {
     cwd: String,
     pipe_path: String,
@@ -21,7 +21,7 @@ struct ApiFlags {
     run_external_code: bool,
 }
 
-// Go: cmd/tsc/api.go:29 parseAPIFlags (tsgo#4712, ts#64818)
+// Go: cmd/tsc/api.go:27 parseAPIFlags (tsgo#4712, ts#64818)
 // PORT: Go `StringVar` and `BoolVar` write into `result` as the flags are
 // parsed. The port's flag set has only `String` and `Bool`, so the values
 // are read into the result after the parse. The flag order and texts are
@@ -88,7 +88,7 @@ impl contentmapper::Spawner for OsSystemSpawner {
     }
 }
 
-// Go: cmd/tsc/api.go:45 runAPI
+// Go: cmd/tsc/api.go:43 runAPI
 pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
     let Ok(flags) = parse_api_flags(args) else {
         return 2;

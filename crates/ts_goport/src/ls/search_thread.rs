@@ -17,15 +17,16 @@
 //!   (`WorkerHost`) that reads the text of a program file from its
 //!   `SourceFile`, which is the snapshot's text of that file.
 //! - The reads that this data does not hold (files outside the program,
-//!   directories, triple-slash resolutions) go to the dispatch thread
-//!   (`HostQuery`). It answers them from the item's language service while it
-//!   waits for the results (`answer_query`).
+//!   directories, triple-slash resolutions, the symlink cache) go to the
+//!   dispatch thread (`HostQuery`). It answers them from the item's language
+//!   service while it waits for the results (`answer_query`).
 //! - No `Rc` value and no checker crosses threads.
 
 use crate::ls::prelude::*;
 
 use crate::frontend::json_ext::AnyValue;
 use goport_cell::channel as chan;
+use std::cell::OnceCell;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -144,6 +145,8 @@ pub enum HostQuery {
         source_file: Node,
         position: i32,
     },
+    /// Go `Program.GetSymlinkCache`, which makes the cache at its first use.
+    SymlinkCache,
 }
 
 /// The dispatch thread's answer to a `HostQuery`.
@@ -154,6 +157,7 @@ pub enum HostAnswer {
     Strings(Vec<String>),
     FileReferences(Vec<FileReference>),
     RefInfo(Option<RefInfo>),
+    SymlinkCache(Arc<crate::modulespecifiers::symlinks::KnownSymlinks>),
     /// The read panicked on the dispatch thread; the search panics again
     /// with the same payload, so a Go panic (`core::GoPanic`) stays one.
     Panic(Box<dyn std::any::Any + Send>),
@@ -332,6 +336,7 @@ pub fn answer_query(ls: &LanguageService, query: HostQuery) -> HostAnswer {
             position,
             &ls.program,
         )),
+        HostQuery::SymlinkCache => HostAnswer::SymlinkCache(crate::program::get_symlink_cache()),
     }));
     answered.unwrap_or_else(HostAnswer::Panic)
 }
@@ -344,7 +349,7 @@ fn spawn_search_thread(program: &compiler::NewProgram) -> chan::Sender<Job> {
     let data = Arc::new(SearchProgramData::new(program));
     let seed = {
         let _program = ls_program::enter(program);
-        crate::program::WorkerSeed::take()
+        crate::program::WorkerSeed::take_unbuilt()
     };
     let (jobs, receiver) = chan::channel::<Job>();
     crate::core::GoThread::new()
@@ -366,6 +371,15 @@ fn search_thread_main(
     seed.install();
     let _program = ls_program::enter_version(data.version);
     let view = Rc::new(SearchView::new(data));
+    let asks = Rc::downgrade(&view);
+    ls_program::ask_for_symlink_cache(move || {
+        let view = asks.upgrade();
+        match view.map(|view| view.query(HostQuery::SymlinkCache)) {
+            Some(HostAnswer::SymlinkCache(symlinks)) => symlinks,
+            // The result of the search is dropped.
+            _ => Arc::default(),
+        }
+    });
     loop {
         let job = if view.has_checker() {
             match jobs.recv_timeout(CHECKER_IDLE_TIMEOUT) {
@@ -492,7 +506,17 @@ struct JobHost {
     query: QueryFn,
     /// Files outside the program that the job read through the dispatch
     /// thread (the item's snapshot does not change during the job).
-    files: RefCell<FxHashMap<String, (FileText, bool)>>,
+    files: RefCell<FxHashMap<String, Rc<OtherFile>>>,
+}
+
+/// A file outside the program.
+// Go: project/overlayfs.go fileBase
+struct OtherFile {
+    text: FileText,
+    exists: bool,
+    /// A source map asks for them once for each of its mappings.
+    line_map: OnceCell<Rc<lsconv::LSPLineMap>>,
+    line_info: OnceCell<Rc<sourcemap::lineinfo::ECMALineInfo>>,
 }
 
 impl SearchView {
@@ -549,7 +573,8 @@ impl SearchView {
     }
 
     /// The program file named `file_name`, if the program has a file with
-    /// that path (not a redirect to another path).
+    /// that path (not a redirect to another path). The snapshot has the text
+    /// of the file itself, not the text that a content mapper made from it.
     fn program_file(&self, file_name: &str) -> Option<&SourceFile> {
         let path = self.to_path(file_name);
         let file = self.data.files_by_path.get(&path)?;
@@ -559,22 +584,31 @@ impl SearchView {
     // Go: project/snapshot.go ReadFile
     fn read_file(&self, file_name: &str) -> (FileText, bool) {
         match self.program_file(file_name) {
-            Some(file) => (file.text.clone(), true),
-            None => self.read_other_file(file_name),
+            Some(file) => (source_file_original_text(file.root), true),
+            None => {
+                let file = self.read_other_file(file_name);
+                (file.text.clone(), file.exists)
+            }
         }
     }
 
     /// A file outside the program, from the item's snapshot.
-    fn read_other_file(&self, file_name: &str) -> (FileText, bool) {
+    fn read_other_file(&self, file_name: &str) -> Rc<OtherFile> {
         if let Some(job) = &*self.job.borrow()
             && let Some(file) = job.files.borrow().get(file_name)
         {
             return file.clone();
         }
-        let file = match self.query(HostQuery::ReadFile(file_name.to_string())) {
+        let (text, exists) = match self.query(HostQuery::ReadFile(file_name.to_string())) {
             HostAnswer::File(text, ok) => (text, ok),
             _ => (FileText::default(), false),
         };
+        let file = Rc::new(OtherFile {
+            text,
+            exists,
+            line_map: OnceCell::new(),
+            line_info: OnceCell::new(),
+        });
         if let Some(job) = &*self.job.borrow() {
             job.files
                 .borrow_mut()
@@ -583,19 +617,22 @@ impl SearchView {
         file
     }
 
-    // Go: project/snapshot.go:97 (*Snapshot).LSPLineMap
+    // Go: project/snapshot.go:221 (*Snapshot).LSPLineMap
     fn lsp_line_map(&self, file_name: &str) -> Option<Rc<lsconv::LSPLineMap>> {
         if let Some(file) = self.program_file(file_name) {
             let line_map = self
                 .line_maps
                 .borrow_mut()
                 .entry(file.root)
-                .or_insert_with(|| lsconv::compute_lsp_line_starts(&file.text))
+                .or_insert_with(|| {
+                    lsconv::compute_lsp_line_starts(&source_file_original_text(file.root))
+                })
                 .clone();
             return Some(line_map);
         }
-        let (text, ok) = self.read_other_file(file_name);
-        ok.then(|| lsconv::compute_lsp_line_starts(&text))
+        let file = self.read_other_file(file_name);
+        let line_map = || lsconv::compute_lsp_line_starts(&file.text);
+        (file.exists).then(|| file.line_map.get_or_init(line_map).clone())
     }
 
     // Go: project/snapshot.go GetECMALineInfo
@@ -611,12 +648,12 @@ impl SearchView {
                 .line_infos
                 .borrow_mut()
                 .entry(file.root)
-                .or_insert_with(|| line_info(&file.text))
+                .or_insert_with(|| line_info(&source_file_original_text(file.root)))
                 .clone();
             return Some(line_info);
         }
-        let (text, ok) = self.read_other_file(file_name);
-        ok.then(|| line_info(&text))
+        let file = self.read_other_file(file_name);
+        (file.exists).then(|| (file.line_info.get_or_init(|| line_info(&file.text))).clone())
     }
 
     fn query_bool(&self, query: HostQuery) -> bool {

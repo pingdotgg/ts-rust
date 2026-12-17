@@ -3,10 +3,12 @@
 use std::rc::Rc;
 
 use ts_goport::lsp::lsproto;
+use ts_goport::program::ls_program;
 use ts_goport::project::{Kind, Session};
 
 use super::projecttestutil::{self, FileMap, files};
 use super::util::*;
+use crate::support::vfstest;
 
 const MAIN: &str = "/user/username/projects/myproject/src/main.ts";
 const MAIN_URI: &str = "file:///user/username/projects/myproject/src/main.ts";
@@ -67,7 +69,7 @@ impl Opened {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:28 TestProjectCollectionBuilder/does not rebuild later references after loading the default project
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/does not rebuild later references after loading the default project
     // PORT: Go `synctest.Wait` is `wait_for_background_tasks`.
     fn does_not_rebuild_later_references_after_loading_the_default_project() {
         let t = Opened::new(files(&[
@@ -103,7 +105,7 @@ child_test! {
     }
 }
 
-/// Go: projectcollectionbuilder_test.go:66 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection (the body of the table)
+/// Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection (the body of the table)
 fn selects_project(first_config: &str, want: &str) {
     let t = Opened::new(files(&[
         (
@@ -122,21 +124,21 @@ fn selects_project(first_config: &str, want: &str) {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:73 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/first direct match
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/first direct match
     fn selection_first_direct_match() {
         selects_project(r#"{"files": ["src/main.ts"]}"#, "/project/first.json");
     }
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:74 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/first match through import
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/first match through import
     fn selection_first_match_through_import() {
         selects_project(r#"{"files": ["entry.ts"]}"#, "/project/first.json");
     }
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:75 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/later direct match before deeper reference
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/later direct match before deeper reference
     fn selection_later_direct_match_before_deeper_reference() {
         selects_project(
             r#"{"files": [], "references": [{"path": "./deep.json"}]}"#,
@@ -145,7 +147,7 @@ child_test! {
     }
 }
 
-/// Go: projectcollectionbuilder_test.go:98 TestProjectCollectionBuilder/cached matches do not change project selection (the body of the table)
+/// Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/cached matches do not change project selection (the body of the table)
 fn selects_project_with_cached_match(
     first_config: &str,
     warm_file: &str,
@@ -178,7 +180,7 @@ fn selects_project_with_cached_match(
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:109 TestProjectCollectionBuilder/cached matches do not change project selection/earlier candidate wins over cached later match
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/cached matches do not change project selection/earlier candidate wins over cached later match
     fn cached_match_earlier_candidate_wins_over_cached_later_match() {
         selects_project_with_cached_match(
             r#"{"files": ["main.ts"]}"#,
@@ -190,7 +192,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:115 TestProjectCollectionBuilder/cached matches do not change project selection/config change invalidates cached match
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/cached matches do not change project selection/config change invalidates cached match
     fn cached_match_config_change_invalidates_cached_match() {
         selects_project_with_cached_match(
             r#"{"files": ["entry.ts", "main.ts"]}"#,
@@ -202,7 +204,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:123 TestProjectCollectionBuilder/cached matches do not change project selection/source change invalidates cached match
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/cached matches do not change project selection/source change invalidates cached match
     fn cached_match_source_change_invalidates_cached_match() {
         selects_project_with_cached_match(
             r#"{"files": ["entry.ts"]}"#,
@@ -213,7 +215,7 @@ child_test! {
     }
 }
 
-/// Go: projectcollectionbuilder_test.go:166 TestProjectCollectionBuilder/mixed find and create requests preserve project selection (the body of the table)
+/// Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/mixed find and create requests preserve project selection (the body of the table)
 fn selects_project_with_mixed_requests(loaded: bool, updated_b_config: Option<&str>, want: &str) {
     let c_config = if loaded {
         r#"{"files": ["main.ts", "c.ts"]}"#
@@ -263,21 +265,21 @@ fn selects_project_with_mixed_requests(loaded: bool, updated_b_config: Option<&s
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:174 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/loaded project keeps its earlier find position
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/loaded project keeps its earlier find position
     fn mixed_requests_loaded_project_keeps_its_earlier_find_position() {
         selects_project_with_mixed_requests(true, None, "/project/b.json");
     }
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:175 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/unloaded project can still be created
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/unloaded project can still be created
     fn mixed_requests_unloaded_project_can_still_be_created() {
         selects_project_with_mixed_requests(false, None, "/project/b.json");
     }
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:176 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/dirty project keeps its earlier position after refresh
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/dirty project keeps its earlier position after refresh
     fn mixed_requests_dirty_project_keeps_its_earlier_position_after_refresh() {
         selects_project_with_mixed_requests(
             true,
@@ -288,14 +290,14 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:177 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/dirty project loses stale match
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/dirty project loses stale match
     fn mixed_requests_dirty_project_loses_stale_match() {
         selects_project_with_mixed_requests(true, Some(r#"{"files": ["b.ts"]}"#), "/project/c.json");
     }
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:233 TestProjectCollectionBuilder/registered but unbuilt project waits for its create position
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/registered but unbuilt project waits for its create position
     fn registered_but_unbuilt_project_waits_for_its_create_position() {
         let t = Opened::new(files(&[
             (
@@ -334,7 +336,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:262 TestProjectCollectionBuilder/cached source redirect does not prune a later direct match
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/cached source redirect does not prune a later direct match
     fn cached_source_redirect_does_not_prune_a_later_direct_match() {
         let t = Opened::new(files(&[
             (
@@ -375,7 +377,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:26 TestProjectCollectionBuilder/when project found is solution referencing default project directly
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when project found is solution referencing default project directly
     fn when_project_found_is_solution_referencing_default_project_directly() {
         let files = files_for_solution_config_file(&["./tsconfig-src.json"], "", &[]);
         let (session, _) = projecttestutil::setup(files.clone());
@@ -406,7 +408,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:62 TestProjectCollectionBuilder/when project found is solution referencing default project indirectly
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when project found is solution referencing default project indirectly
     fn when_project_found_is_solution_referencing_default_project_indirectly() {
         let mut files = files_for_solution_config_file(
             &["./tsconfig-indirect1.json", "./tsconfig-indirect2.json"],
@@ -443,7 +445,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:102 TestProjectCollectionBuilder/when project found is solution with disableReferencedProjectLoad referencing default project directly
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when project found is solution with disableReferencedProjectLoad referencing default project directly
     fn when_project_found_is_solution_with_disable_referenced_project_load_referencing_default_project_directly() {
         let files = files_for_solution_config_file(
             &["./tsconfig-src.json"],
@@ -475,7 +477,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:137 TestProjectCollectionBuilder/when project found is solution referencing default project indirectly through disableReferencedProjectLoad
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when project found is solution referencing default project indirectly through disableReferencedProjectLoad
     fn when_project_found_is_solution_referencing_default_project_indirectly_through_disable_referenced_project_load() {
         let mut files = files_for_solution_config_file(&["./tsconfig-indirect1.json"], "", &[]);
         apply_indirect_project_files(&mut files, 1, r#""disableReferencedProjectLoad": true"#);
@@ -509,7 +511,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:175 TestProjectCollectionBuilder/when project found is solution referencing default project indirectly through disableReferencedProjectLoad in one but without it in another
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when project found is solution referencing default project indirectly through disableReferencedProjectLoad in one but without it in another
     fn when_project_found_is_solution_referencing_default_project_indirectly_through_disable_referenced_project_load_in_one_but_without_it_in_another() {
         let mut files = files_for_solution_config_file(
             &["./tsconfig-indirect1.json", "./tsconfig-indirect2.json"],
@@ -547,7 +549,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:216 TestProjectCollectionBuilder/when project found is project with own files referencing the file from referenced project
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when project found is project with own files referencing the file from referenced project
     fn when_project_found_is_project_with_own_files_referencing_the_file_from_referenced_project() {
         let mut files = files_for_solution_config_file(&["./tsconfig-src.json"], "", &[r#""./own/main.ts""#]);
         files.insert(
@@ -585,7 +587,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:258 TestProjectCollectionBuilder/when file is not part of first config tree found, looks into ancestor folder and its references to find default project
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when file is not part of first config tree found, looks into ancestor folder and its references to find default project
     fn when_file_is_not_part_of_first_config_tree_found_looks_into_ancestor_folder_and_its_references_to_find_default_project() {
         let demos = "
                 import * as helpers from 'demos/helpers';
@@ -668,7 +670,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:338 TestProjectCollectionBuilder/when dts file is next to ts file and included as root in referenced project
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/when dts file is next to ts file and included as root in referenced project
     fn when_dts_file_is_next_to_ts_file_and_included_as_root_in_referenced_project() {
         let index_dts = "
                  declare global {
@@ -725,7 +727,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:397 TestProjectCollectionBuilder/#1630
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/#1630
     fn issue_1630() {
         let files = files(&[
             (
@@ -763,7 +765,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:428 TestProjectCollectionBuilder/inferred project root files are in stable order
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/inferred project root files are in stable order
     fn inferred_project_root_files_are_in_stable_order() {
         let (session, _) = projecttestutil::setup(files(&[
             ("/project/a.ts", "export const a = 1;"),
@@ -791,7 +793,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:457 TestProjectCollectionBuilder/project lookup terminates
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/project lookup terminates
     fn project_lookup_terminates() {
         let (session, _) = projecttestutil::setup(files(&[
             (
@@ -844,7 +846,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:500 TestProjectCollectionBuilder/file moves to inferred project after import is deleted
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/file moves to inferred project after import is deleted
     fn file_moves_to_inferred_project_after_import_is_deleted() {
         let (session, _) = projecttestutil::setup(files(&[
             ("/project/tsconfig.json", r#"{"compilerOptions": {"strict": true}}"#),
@@ -893,7 +895,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectcollectionbuilder_test.go:544 TestProjectCollectionBuilder/should update project on package.json change
+    // Go: projectcollectionbuilder_test.go:21 TestProjectCollectionBuilder/should update project on package.json change
     fn should_update_project_on_package_json_change() {
         let index = r##"import { add } from "#utils";"##;
         let (session, utils) = projecttestutil::setup(files(&[
@@ -1109,7 +1111,7 @@ child_test! {
         edit(&session, A_URI, 2, (0, 0), (0, 0), "// edited\n");
         // ts#64642: a request that also loads the project trees ends with
         // the inferred project's roots, the open files not in a configured
-        // project (projectcollectionbuilder.go:763 cleanupInferredProject),
+        // project (projectcollectionbuilder.go:640 cleanupInferredProject),
         // which drops the closed b.ts again. So the clone asks for the two
         // documents only (Go `ResourceRequest{Documents: uris}`).
         session.get_snapshot(
@@ -1148,11 +1150,11 @@ child_test! {
 }
 
 child_test! {
-    // PORT: Go builds the symlink cache on first use (compiler/program.go:2330),
+    // Go builds the symlink cache on first use (compiler/program.go:2616),
     // after the project host is frozen (project/compilerhost.go:57), so the
     // resolution of a package.json dependency that is not installed is not
     // tracked. A Created event for node_modules/<dependency> then does not
-    // mark the project dirty (projectcollectionbuilder.go:1574, editfuzz3 H3).
+    // mark the project dirty (projectcollectionbuilder.go:1574).
     fn created_dependency_directory_keeps_program() {
         let index = "export const x = 1;";
         let (session, _) = projecttestutil::setup(files(&[
@@ -1185,16 +1187,13 @@ child_test! {
 
 child_test! {
     env &[("GOPORT_BIND_THREADS", "2")];
-    // PORT: when one clone makes the program and builds its auto-import
+    // When one clone makes the program and builds its auto-import
     // bucket, Go's registry makes the first use of the symlink cache
     // (ls/autoimport/registry.go:1256) before the host is frozen
     // (project/snapshot.go:662, then :711). That build tracks the missing
     // node_modules/<dependency> directory, so a Created event for it marks
-    // the project dirty (projectcollectionbuilder.go:1574). The parallel
-    // bind (2 threads) first builds the checkers' copy with the tracking
-    // paused (H3); the registry's build of the program's own value then
-    // reads the directory again (module/resolver.go:1061, no cache in
-    // `resolvePackageDirectoryOnly`), with the tracking on.
+    // the project dirty (projectcollectionbuilder.go:1574).
+    // PORT: the parallel bind (2 threads) must not build the cache.
     fn created_dependency_directory_rebuilds_after_auto_imports_before_freeze() {
         let index = "export const x = 1;";
         let (session, _) = projecttestutil::setup(files(&[
@@ -1235,7 +1234,51 @@ child_test! {
     }
 }
 
-// Go: projectcollectionbuilder_test.go:602 filesForSolutionConfigFile
+child_test! {
+    env &[("GOPORT_BIND_THREADS", "2")];
+    // PORT: no Go test. Go builds the symlink cache on first use, with a new
+    // resolver (compiler/program.go:2616), so it sees a link in node_modules
+    // that points to another folder since the load. An API emit reads the
+    // cache on threads of its own.
+    fn symlink_cache_sees_a_link_changed_after_the_load() {
+        const LINK: &str = "/home/projects/myproject/node_modules/pkg";
+        let index = "export const x = 1;";
+        let mut disk = files(&[
+            ("/home/projects/myproject/tsconfig.json", r#"{ "include": ["src"] }"#),
+            (
+                "/home/projects/myproject/package.json",
+                r#"{ "name": "myproject", "dependencies": { "pkg": "*" } }"#,
+            ),
+            ("/home/projects/old/package.json", r#"{ "name": "pkg" }"#),
+            ("/home/projects/new/package.json", r#"{ "name": "pkg" }"#),
+            ("/home/projects/myproject/src/index.ts", index),
+            ("/home/projects/myproject/src/other.ts", "export const y = 2;"),
+        ]);
+        disk.insert(LINK.to_string(), vfstest::symlink("/home/projects/old"));
+        let (session, _) = projecttestutil::setup(disk);
+        let index_uri = "file:///home/projects/myproject/src/index.ts";
+        open(&session, index_uri, index);
+        let program = program(&session, index_uri);
+        ls_program::bind_source_files(&program);
+
+        let fs = projecttestutil::current_map_fs_for_test();
+        let link = LINK.trim_start_matches('/');
+        fs.remove(link).unwrap();
+        fs.add_symlink(link, "home/projects/new");
+
+        let _scope = ls_program::enter(&program);
+        let of_emit = ts_goport::program::spawn_seeded_thread(ts_goport::program::get_symlink_cache)
+            .join()
+            .expect("a seeded thread reads the cache");
+        let symlinks = ts_goport::program::get_symlink_cache();
+        assert!(std::sync::Arc::ptr_eq(&of_emit, &symlinks));
+        let links = symlinks.directories().values().flatten();
+        let real: Vec<_> = links.map(|link| link.real.as_str()).collect();
+        assert_eq!(real, ["/home/projects/new/"]);
+    }
+}
+
+// Go: projectcollectionbuilder_test.go:859 filesForSolutionConfigFile
 fn files_for_solution_config_file(
     solution_refs: &[&str],
     compiler_options: &str,
@@ -1293,12 +1336,12 @@ fn files_for_solution_config_file(
     ])
 }
 
-// Go: projectcollectionbuilder_test.go:638 applyIndirectProjectFiles
+// Go: projectcollectionbuilder_test.go:895 applyIndirectProjectFiles
 fn apply_indirect_project_files(files: &mut FileMap, project_index: i32, compiler_options: &str) {
     files.extend(files_for_indirect_project(project_index, compiler_options));
 }
 
-// Go: projectcollectionbuilder_test.go:642 filesForIndirectProject
+// Go: projectcollectionbuilder_test.go:899 filesForIndirectProject
 fn files_for_indirect_project(project_index: i32, compiler_options: &str) -> FileMap {
     let tsconfig = format!(
         r#"{{

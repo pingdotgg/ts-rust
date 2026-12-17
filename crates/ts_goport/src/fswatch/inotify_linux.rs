@@ -299,7 +299,7 @@ impl WatcherImpl for InotifyBackend {
         Ok(())
     }
 
-    // Go: inotify_linux.go:399 inotifyBackend.closeWatch
+    // Go: inotify_linux.go:401 inotifyBackend.closeWatch
     /// closeWatch mirrors `inotifyBackend::closeWatch`. Iterates every wd that
     /// referenced w and removes the matching subscriptions. If a kernel
     /// InotifyRmWatch fails we keep processing remaining wds and return the
@@ -469,7 +469,7 @@ impl InotifyBackend {
         Ok(())
     }
 
-    // Go: inotify_linux.go:314 inotifyBackend.handleEvent
+    // Go: inotify_linux.go:316 inotifyBackend.handleEvent
     /// handleEvent mirrors `inotifyBackend::handleEvent`.
     pub fn handle_event(
         &self,
@@ -502,7 +502,7 @@ impl InotifyBackend {
         }
     }
 
-    // Go: inotify_linux.go:330 inotifyBackend.handleSubscription
+    // Go: inotify_linux.go:332 inotifyBackend.handleSubscription
     /// handleSubscription mirrors `inotifyBackend::handleSubscription`.
     pub fn handle_subscription(
         &self,

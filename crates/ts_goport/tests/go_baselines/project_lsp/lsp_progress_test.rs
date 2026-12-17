@@ -122,7 +122,7 @@ fn reporter() -> (Arc<FakeProgressReporter>, context::CancelFunc) {
     )
 }
 
-// Go: progress_test.go:72 TestProgress/StartFinishBeforeDelay
+// Go: progress_test.go:69 TestProgress/StartFinishBeforeDelay
 #[test]
 fn start_finish_before_delay() {
     let (reporter, cancel) = reporter();
@@ -149,7 +149,7 @@ fn start_finish_before_delay() {
     cancel();
 }
 
-// Go: progress_test.go:100 TestProgress/ShowsAfterDelay
+// Go: progress_test.go:69 TestProgress/ShowsAfterDelay
 #[test]
 fn shows_after_delay() {
     let (reporter, cancel) = reporter();
@@ -193,7 +193,7 @@ fn shows_after_delay() {
     cancel();
 }
 
-// Go: progress_test.go:143 TestProgress/ReportsMultipleOperations
+// Go: progress_test.go:69 TestProgress/ReportsMultipleOperations
 #[test]
 fn reports_multiple_operations() {
     let (reporter, cancel) = reporter();
@@ -248,7 +248,7 @@ fn reports_multiple_operations() {
     cancel();
 }
 
-// Go: progress_test.go:202 TestProgress/RefCounting
+// Go: progress_test.go:69 TestProgress/RefCounting
 #[test]
 fn ref_counting() {
     let (reporter, cancel) = reporter();
@@ -287,7 +287,7 @@ fn ref_counting() {
     cancel();
 }
 
-// Go: progress_test.go:243 TestProgress/NewTokenAfterEnd
+// Go: progress_test.go:69 TestProgress/NewTokenAfterEnd
 #[test]
 fn new_token_after_end() {
     let (reporter, cancel) = reporter();
@@ -333,7 +333,7 @@ fn new_token_after_end() {
     cancel();
 }
 
-// Go: progress_test.go:291 TestProgress/StartBeforeDelayThenMoreAfterDelay
+// Go: progress_test.go:69 TestProgress/StartBeforeDelayThenMoreAfterDelay
 #[test]
 fn start_before_delay_then_more_after_delay() {
     let (reporter, cancel) = reporter();
@@ -373,7 +373,7 @@ fn start_before_delay_then_more_after_delay() {
     cancel();
 }
 
-// Go: progress_test.go:331 TestProgress/FinishWithNoActiveToken
+// Go: progress_test.go:69 TestProgress/FinishWithNoActiveToken
 #[test]
 fn finish_with_no_active_token() {
     let (reporter, cancel) = reporter();
@@ -393,7 +393,7 @@ fn finish_with_no_active_token() {
     cancel();
 }
 
-// Go: progress_test.go:352 TestProgress/ShutdownDuringStartAndFinish
+// Go: progress_test.go:69 TestProgress/ShutdownDuringStartAndFinish
 #[test]
 fn shutdown_during_start_and_finish() {
     let (reporter, cancel) = reporter();
@@ -420,7 +420,7 @@ fn shutdown_during_start_and_finish() {
     p.finish(diag::Project_0, args("proj"));
 }
 
-// Go: progress_test.go:375 TestProgress/ShutdownWithActiveTimer
+// Go: progress_test.go:69 TestProgress/ShutdownWithActiveTimer
 #[test]
 fn shutdown_with_active_timer() {
     let (reporter, cancel) = reporter();
@@ -435,7 +435,7 @@ fn shutdown_with_active_timer() {
     settle();
 }
 
-// Go: progress_test.go:392 TestProgress/ZeroDelay
+// Go: progress_test.go:69 TestProgress/ZeroDelay
 #[test]
 fn zero_delay() {
     let (reporter, cancel) = reporter();
@@ -475,7 +475,7 @@ fn zero_delay() {
     cancel();
 }
 
-// Go: progress_test.go:432 TestProgress/FinishBeforeDelayNoBegun
+// Go: progress_test.go:69 TestProgress/FinishBeforeDelayNoBegun
 #[test]
 fn finish_before_delay_no_begun() {
     let (reporter, cancel) = reporter();

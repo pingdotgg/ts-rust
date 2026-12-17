@@ -35,7 +35,7 @@ impl FileHandle {
     }
 }
 
-// Go: fixtures.go:29 ProjectFileHandle
+// Go: fixtures.go:31 ProjectFileHandle
 // ProjectFileHandle adds export metadata for TypeScript source files.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectFileHandle {
@@ -50,7 +50,7 @@ impl std::ops::Deref for ProjectFileHandle {
     }
 }
 
-// Go: fixtures.go:35 NodeModulesPackageHandle
+// Go: fixtures.go:37 NodeModulesPackageHandle
 // NodeModulesPackageHandle describes a generated package under node_modules.
 #[derive(Clone, Debug, Default)]
 pub struct NodeModulesPackageHandle {
@@ -69,7 +69,7 @@ impl NodeModulesPackageHandle {
     }
 }
 
-// Go: fixtures.go:46 MonorepoHandle
+// Go: fixtures.go:48 MonorepoHandle
 // MonorepoHandle exposes the generated monorepo layout including root and packages.
 #[derive(Clone, Debug, Default)]
 pub struct MonorepoHandle {
@@ -107,7 +107,7 @@ impl MonorepoHandle {
     }
 }
 
-// Go: fixtures.go:71 ProjectHandle
+// Go: fixtures.go:73 ProjectHandle
 // ProjectHandle exposes the generated project layout for a fixture project root.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectHandle {
@@ -148,7 +148,7 @@ impl ProjectHandle {
     }
 }
 
-// Go: fixtures.go:103 Fixture
+// Go: fixtures.go:107 Fixture
 // Fixture encapsulates a fully-initialized auto import lifecycle test session.
 pub struct Fixture {
     session: Rc<Session>,
@@ -176,7 +176,7 @@ impl Fixture {
     }
 }
 
-// Go: fixtures.go:122 MonorepoFixture
+// Go: fixtures.go:125 MonorepoFixture
 // MonorepoFixture encapsulates a fully-initialized monorepo lifecycle test session.
 pub struct MonorepoFixture {
     session: Rc<Session>,
@@ -207,7 +207,7 @@ impl MonorepoFixture {
     }
 }
 
-// Go: fixtures.go:146 MonorepoPackageTemplate
+// Go: fixtures.go:150 MonorepoPackageTemplate
 // MonorepoPackageTemplate captures the reusable settings for a package.json scope:
 // the node_modules packages that exist alongside the package.json and the dependency
 // names that should be written into that package.json. When DependencyNames is empty,
@@ -219,7 +219,7 @@ pub struct MonorepoPackageTemplate {
     pub dependency_names: Vec<String>,
 }
 
-// Go: fixtures.go:157 MonorepoSetupConfig
+// Go: fixtures.go:161 MonorepoSetupConfig
 // MonorepoSetupConfig describes the monorepo root and packages to create.
 #[derive(Clone, Debug, Default)]
 pub struct MonorepoSetupConfig {
@@ -230,14 +230,14 @@ pub struct MonorepoSetupConfig {
     pub symlinks: Vec<SymlinkSpec>,
 }
 
-// Go: fixtures.go:165 MonorepoPackageConfig
+// Go: fixtures.go:169 MonorepoPackageConfig
 #[derive(Clone, Debug, Default)]
 pub struct MonorepoPackageConfig {
     pub file_count: usize,
     pub template: MonorepoPackageTemplate,
 }
 
-// Go: fixtures.go:171 TextFileSpec
+// Go: fixtures.go:175 TextFileSpec
 // TextFileSpec describes an additional file to place in the fixture.
 #[derive(Clone, Debug, Default)]
 pub struct TextFileSpec {
@@ -245,7 +245,7 @@ pub struct TextFileSpec {
     pub content: String,
 }
 
-// Go: fixtures.go:177 SymlinkSpec
+// Go: fixtures.go:181 SymlinkSpec
 // SymlinkSpec describes a symlink to create in the fixture.
 #[derive(Clone, Debug, Default)]
 pub struct SymlinkSpec {
@@ -253,7 +253,7 @@ pub struct SymlinkSpec {
     pub target: String,
 }
 
-// Go: fixtures.go:202 SetupMonorepoLifecycleSession
+// Go: fixtures.go:204 SetupMonorepoLifecycleSession
 // SetupMonorepoLifecycleSession builds a monorepo workspace with root-level node_modules
 // and multiple packages, each potentially with their own node_modules.
 pub fn setup_monorepo_lifecycle_session(config: MonorepoSetupConfig) -> MonorepoFixture {
@@ -366,7 +366,7 @@ pub fn setup_monorepo_lifecycle_session(config: MonorepoSetupConfig) -> Monorepo
     }
 }
 
-// Go: fixtures.go:294 SetupLifecycleSession
+// Go: fixtures.go:296 SetupLifecycleSession
 // SetupLifecycleSession builds a basic single-project workspace configured with the
 // requested number of TypeScript files and a single synthetic node_modules package.
 pub fn setup_lifecycle_session(project_root: &str, file_count: usize) -> Fixture {
@@ -383,7 +383,7 @@ pub fn setup_lifecycle_session(project_root: &str, file_count: usize) -> Fixture
     }
 }
 
-// Go: fixtures.go:305 fileMapBuilder
+// Go: fixtures.go:312 fileMapBuilder
 #[derive(Default)]
 struct FileMapBuilder {
     files: FileMap,
@@ -392,7 +392,7 @@ struct FileMapBuilder {
     projects: BTreeMap<String, ProjectRecord>,
 }
 
-// Go: fixtures.go:312 projectRecord
+// Go: fixtures.go:319 projectRecord
 #[derive(Default)]
 struct ProjectRecord {
     root: String,
@@ -403,7 +403,7 @@ struct ProjectRecord {
     dependencies: Vec<String>,
 }
 
-// Go: fixtures.go:321 projectFile
+// Go: fixtures.go:328 projectFile
 struct ProjectFile {
     file_name: String,
     export_identifier: String,
@@ -411,7 +411,7 @@ struct ProjectFile {
 }
 
 impl FileMapBuilder {
-    // Go: fixtures.go:346 ensureProjectRecord
+    // Go: fixtures.go:348 ensureProjectRecord
     fn ensure_project_record(&mut self, root: &str) -> &mut ProjectRecord {
         self.projects
             .entry(root.to_string())
@@ -421,7 +421,7 @@ impl FileMapBuilder {
             })
     }
 
-    // Go: fixtures.go:355 projectHandles
+    // Go: fixtures.go:357 projectHandles
     fn project_handles(&self) -> Vec<ProjectHandle> {
         self.projects
             .values()
@@ -429,18 +429,18 @@ impl FileMapBuilder {
             .collect()
     }
 
-    // Go: fixtures.go:387 Files
+    // Go: fixtures.go:391 Files
     fn files(&self) -> FileMap {
         self.files.clone()
     }
 
-    // Go: fixtures.go:391 AddTextFile
+    // Go: fixtures.go:395 AddTextFile
     fn add_text_file(&mut self, path: &str, contents: &str) {
         self.files
             .insert(normalize_absolute_path(path), MapFile::from(contents));
     }
 
-    // Go: fixtures.go:398 AddSymlink
+    // Go: fixtures.go:402 AddSymlink
     // AddSymlink creates a symlink from linkPath to targetPath.
     fn add_symlink(&mut self, link_path: &str, target_path: &str) {
         self.files.insert(
@@ -449,7 +449,7 @@ impl FileMapBuilder {
         );
     }
 
-    // Go: fixtures.go:403 AddNodeModulesPackages
+    // Go: fixtures.go:407 AddNodeModulesPackages
     fn add_node_modules_packages(
         &mut self,
         node_modules_dir: &str,
@@ -460,7 +460,7 @@ impl FileMapBuilder {
             .collect()
     }
 
-    // Go: fixtures.go:411 AddNodeModulesPackagesWithNames
+    // Go: fixtures.go:415 AddNodeModulesPackagesWithNames
     fn add_node_modules_packages_with_names(
         &mut self,
         node_modules_dir: &str,
@@ -472,12 +472,12 @@ impl FileMapBuilder {
             .collect()
     }
 
-    // Go: fixtures.go:422 AddNodeModulesPackage
+    // Go: fixtures.go:426 AddNodeModulesPackage
     fn add_node_modules_package(&mut self, node_modules_dir: &str) -> NodeModulesPackageHandle {
         self.add_named_node_modules_package(node_modules_dir, "")
     }
 
-    // Go: fixtures.go:426 AddNamedNodeModulesPackage
+    // Go: fixtures.go:430 AddNamedNodeModulesPackage
     fn add_named_node_modules_package(
         &mut self,
         node_modules_dir: &str,
@@ -525,7 +525,7 @@ impl FileMapBuilder {
         package_handle
     }
 
-    // Go: fixtures.go:457 AddLocalProject
+    // Go: fixtures.go:461 AddLocalProject
     fn add_local_project(&mut self, project_dir: &str, file_count: usize) {
         let dir = normalize_absolute_path(project_dir);
         self.ensure_project_record(&dir);
@@ -556,7 +556,7 @@ impl FileMapBuilder {
         record.source_files.extend(source_files);
     }
 
-    // Go: fixtures.go:478 AddPackageJSONWithDependencies
+    // Go: fixtures.go:482 AddPackageJSONWithDependencies
     fn add_package_json_with_dependencies(
         &mut self,
         project_dir: &str,
@@ -567,7 +567,7 @@ impl FileMapBuilder {
         self.add_package_json_with_dependencies_named(project_dir, &name, deps)
     }
 
-    // Go: fixtures.go:483 AddPackageJSONWithDependenciesNamed
+    // Go: fixtures.go:487 AddPackageJSONWithDependenciesNamed
     fn add_package_json_with_dependencies_named(
         &mut self,
         project_dir: &str,
@@ -607,7 +607,7 @@ impl FileMapBuilder {
         package_handle
     }
 
-    // Go: fixtures.go:517 addRootPackageJSON
+    // Go: fixtures.go:521 addRootPackageJSON
     // addRootPackageJSON creates a root package.json for a monorepo without creating a project record.
     fn add_root_package_json(
         &mut self,
@@ -645,7 +645,7 @@ impl FileMapBuilder {
 }
 
 impl ProjectRecord {
-    // Go: fixtures.go:365 toHandles
+    // Go: fixtures.go:369 toHandles
     fn to_handles(&self) -> ProjectHandle {
         let files = self
             .source_files
@@ -669,7 +669,7 @@ impl ProjectRecord {
     }
 }
 
-// Go: fixtures.go:544 selectPackagesByName
+// Go: fixtures.go:548 selectPackagesByName
 fn select_packages_by_name(
     available: &[NodeModulesPackageHandle],
     names: &[String],
@@ -689,12 +689,12 @@ fn select_packages_by_name(
         .collect()
 }
 
-// Go: fixtures.go:565 packageNames
+// Go: fixtures.go:569 packageNames
 fn package_names(deps: &[NodeModulesPackageHandle]) -> Vec<String> {
     deps.iter().map(|dep| dep.name.clone()).collect()
 }
 
-// Go: fixtures.go:576 sanitizeIdentifier
+// Go: fixtures.go:580 sanitizeIdentifier
 fn sanitize_identifier(name: &str) -> String {
     let sanitized: String = name
         .chars()
@@ -710,7 +710,7 @@ fn sanitize_identifier(name: &str) -> String {
     sanitized
 }
 
-// Go: fixtures.go:604 normalizeAbsolutePath
+// Go: fixtures.go:608 normalizeAbsolutePath
 fn normalize_absolute_path(path: &str) -> String {
     let normalized = tspath::normalize_path(path);
     if !tspath::path_is_absolute(&normalized) {

@@ -10,6 +10,9 @@
 //! The fact of such a value has the number of the cost as its word. These
 //! numbers are next to `BUSY`, larger than all handles. So the fast path of a
 //! read has no test more, and the slow one finds the value in the cost.
+//!
+//! In the same way a value says what its computation has asked for, when the
+//! reader must know that. Such a cost can have no steps.
 
 use crate::fact::{BUSY, NIL};
 use crate::store_only::HAS_STORE;
@@ -40,6 +43,8 @@ pub struct Cost {
     pub parts: Box<[u32]>,
     /// `total_of(parts)`.
     total: u32,
+    /// What the computation has asked for, as in `Frames::asks`.
+    pub asks: u32,
     /// `has_finds(parts)`.
     pub has_finds: bool,
 }
@@ -117,6 +122,13 @@ type Chunk = Box<[OnceLock<Cost>]>;
 static COSTS: [OnceLock<Chunk>; CHUNKS] = [const { OnceLock::new() }; CHUNKS];
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// Does this process have few costs left? None is free again before its end. So
+/// after some hundred rebuilds of a `--watch`, a program must do without them.
+#[must_use]
+pub fn are_scarce() -> bool {
+    HAS_STORE && NEXT.load(Relaxed) > LEN / 2
+}
+
 impl CostId {
     /// `None` after some millions of them: then the value has no cost.
     ///
@@ -124,7 +136,7 @@ impl CostId {
     ///
     /// When `value` is nil.
     #[must_use]
-    pub fn new(value: u32, slot: u64, parts: Vec<u32>) -> Option<Self> {
+    pub fn new(value: u32, slot: u64, parts: Vec<u32>, asks: u32) -> Option<Self> {
         assert!(value != NIL && value < FIRST, "only a value has a cost");
         let total = total_of(parts.iter().copied());
         let has_finds = has_finds(parts.iter().copied());
@@ -140,6 +152,7 @@ impl CostId {
             slot,
             parts: parts.into(),
             total,
+            asks,
             has_finds,
         };
         chunk[at % CHUNK].set(cost).expect("each number comes once");
@@ -187,13 +200,13 @@ mod tests {
 
     #[test]
     fn a_fact_with_a_cost_has_its_value() {
-        let part = CostId::new(7, 1, vec![100]).unwrap();
-        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 10]).unwrap();
+        let part = CostId::new(7, 1, vec![100], 0).unwrap();
+        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 10], 3).unwrap();
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
         assert_eq!((id.get().total, part.get().total), (160, 100));
-        let found = CostId::new(8, 3, vec![id.word(), FINDS]).unwrap();
-        let outer = CostId::new(8, 4, vec![100, found.word()]).unwrap();
+        let found = CostId::new(8, 3, vec![id.word(), FINDS], 0).unwrap();
+        let outer = CostId::new(8, 4, vec![100, found.word()], 0).unwrap();
         assert_eq!((id.get().has_finds, found.get().has_finds), (false, true));
         assert!(outer.get().has_finds, "a part of it has found something");
         let many = [id.word(), part.word(), MANY - 160];

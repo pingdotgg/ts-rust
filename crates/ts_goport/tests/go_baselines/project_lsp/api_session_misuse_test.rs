@@ -332,7 +332,7 @@ impl Api {
 
 child_test! {
     // optapifuzz1 D: a type getter on the wrong type kind. A cast to a
-    // concrete struct (`castType`, types.go:820) panics with Go's text. A
+    // concrete struct (`castType`, types.go:827) panics with Go's text. A
     // cast to an embedded struct returns nil, and the caller dereferences it
     // (checker.go:22353 for getTypeArguments). The port panicked with its own
     // text for both.
@@ -473,7 +473,7 @@ child_test! {
     // directory and kept the URL names.
     // api round 3: the listed child directories (requestfilesystem.go:172)
     // and the listing names (:501, :573, :579) resolve with
-    // `RootedDirectoryPath.ResolveDirectory` (rooted_path.go:784), which
+    // `RootedDirectoryPath.ResolveDirectory` (rooted_path.go:787), which
     // panics on a relative name with a query or fragment in a URL
     // directory (:791) and on a URL result with one (:803). The port
     // joined them with `combine_paths`.

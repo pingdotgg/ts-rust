@@ -48,7 +48,7 @@ const SELECTOR_TEST: SelectorTest = SelectorTest {
     without_source_file: false,
 };
 
-/// Go: configfileregistry_test.go:34 TestContentMapperSelectorIncludes (the body of the table)
+/// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes (the body of the table)
 fn has_selector(test: &SelectorTest) {
     const PACKAGE_JSON: &str = r#"{
 					"name": "mapper", "typescript": {"contentMapper": {"exec": ["run"], "extensions": [".toml"]}}
@@ -112,7 +112,7 @@ fn has_selector(test: &SelectorTest) {
     );
 }
 
-// Go: configfileregistry_test.go:41 TestContentMapperSelectorIncludes/configDir
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/configDir
 #[test]
 fn selector_include_config_dir() {
     has_selector(&SelectorTest {
@@ -122,7 +122,7 @@ fn selector_include_config_dir() {
     });
 }
 
-// Go: configfileregistry_test.go:42 TestContentMapperSelectorIncludes/inherited
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/inherited
 #[test]
 fn selector_include_inherited() {
     has_selector(&SelectorTest {
@@ -133,7 +133,7 @@ fn selector_include_inherited() {
     });
 }
 
-// Go: configfileregistry_test.go:43 TestContentMapperSelectorIncludes/rooted
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/rooted
 #[test]
 fn selector_include_rooted() {
     has_selector(&SelectorTest {
@@ -143,7 +143,7 @@ fn selector_include_rooted() {
     });
 }
 
-// Go: configfileregistry_test.go:44 TestContentMapperSelectorIncludes/without source file
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/without source file
 #[test]
 fn selector_include_without_source_file() {
     has_selector(&SelectorTest {
@@ -154,7 +154,7 @@ fn selector_include_without_source_file() {
     });
 }
 
-// Go: configfileregistry_test.go:45 TestContentMapperSelectorIncludes/Windows
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/Windows
 #[test]
 fn selector_include_windows() {
     has_selector(&SelectorTest {
@@ -165,7 +165,7 @@ fn selector_include_windows() {
     });
 }
 
-// Go: configfileregistry_test.go:46 TestContentMapperSelectorIncludes/Windows separators
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/Windows separators
 #[test]
 fn selector_include_windows_separators() {
     has_selector(&SelectorTest {
@@ -176,7 +176,7 @@ fn selector_include_windows_separators() {
     });
 }
 
-// Go: configfileregistry_test.go:47 TestContentMapperSelectorIncludes/current directory
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/current directory
 #[test]
 fn selector_include_current_directory() {
     has_selector(&SelectorTest {
@@ -186,7 +186,7 @@ fn selector_include_current_directory() {
     });
 }
 
-// Go: configfileregistry_test.go:48 TestContentMapperSelectorIncludes/trailing current directory
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/trailing current directory
 #[test]
 fn selector_include_trailing_current_directory() {
     has_selector(&SelectorTest {
@@ -196,7 +196,7 @@ fn selector_include_trailing_current_directory() {
     });
 }
 
-// Go: configfileregistry_test.go:49 TestContentMapperSelectorIncludes/filesystem root
+// Go: configfileregistry_test.go:33 TestContentMapperSelectorIncludes/filesystem root
 #[test]
 fn selector_include_filesystem_root() {
     has_selector(&SelectorTest {

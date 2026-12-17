@@ -2,7 +2,7 @@
 # box.sh: one Boat build box per lane (16 vCPU, 32 GB) with this repo and a warm incremental target dir.
 #
 # usage: scripts/goal/box.sh [-l LANE] <command> [args]
-#   new <lane> [snapshot]    make the box (default snapshot: goal-test72) and save its id in target/goal/boxes/<lane>.
+#   new <lane> [snapshot]    make the box (default snapshot: <prefix>-test72) and save its id in target/goal/boxes/<lane>.
 #                            It takes the fastest of up to 5 hosts. It lives 4 hours (BOX_TTL=<seconds>, or `extend`)
 #   push [<lane>] [<tree>]   copy the worktree to the box. Only changed files are written, so builds stay incremental.
 #                            <tree>: default the tree of the last push, else target/wt/<lane>, else the tree of the cwd
@@ -17,13 +17,15 @@
 #   extend <hours>           set the remaining life of the box
 #   list                     the lanes, their boxes and trees
 #   delete <lane>            delete the box
-#   snapshot build|test      make the snapshot goal-build (from public sources and `main`) or goal-test72 (from
-#                            goal-build, public sources and the tree of this script) again
+#   snapshot build|test      make the snapshot <prefix>-build (from public sources and `main`) or <prefix>-test72 (from
+#                            <prefix>-build, public sources and the tree of this script) again
 #                            (5 and 12 minutes: run it in the background)
 # LANE: -l, else BOX_LANE, else the lane whose tree is the tree of the cwd.
 #
 # The Go version is the `target` of UPSTREAM.json, or GOPORT_PIN=<key>: GOPORT_PIN=3e9236361fa9 is TypeScript 7.1.0-beta
-# with the snapshot goal-test. Every command on the box gets it as GOPORT_PIN and TS_GO_REPO.
+# with the snapshot <prefix>-test. Every command on the box gets it as GOPORT_PIN and TS_GO_REPO.
+#
+# <prefix> is the text of target/goal/boxes/prefix, or `ts-rust` without this file. The other scripts here use it too.
 #
 # example: box.sh new types && box.sh push types && box.sh -l types check && box.sh -l types build
 #
@@ -37,12 +39,13 @@ self=$(realpath -- "${BASH_SOURCE[0]}")
 tree=$(git -C "$(dirname "$self")" rev-parse --show-toplevel)
 main=$(dirname "$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)")
 boxes=$main/target/goal/boxes
+prefix=$(cat "$boxes/prefix" 2>/dev/null || echo ts-rust)
 repo=/home/theo/Code/sandbox/ts-rust
 export PATH="$HOME/.local/bin:$HOME/.ascii/bin:$PATH" BOAT_NO_UPDATE=1
 
 fail() { echo "box.sh: $*" >&2; exit 2; }
 pin=$(python3 "$tree/scripts/upstream/pin.py" show "${GOPORT_PIN:-target}" | jq -er 'select(.boat != null)') || fail "no snapshots for this Go version"
-test_snapshot=goal-test$(jq -r .boat <<< "$pin")
+test_snapshot=$prefix-test$(jq -r .boat <<< "$pin")
 pin_env=$(jq -r '"export GOPORT_PIN=\(.key) TS_GO_REPO=\(.goCheckout)"' <<< "$pin")
 usage() { sed -n '2,/^set -euo/p' "$self" | sed '$d; s/^# \{0,1\}//'; }
 
@@ -131,7 +134,7 @@ create() {
   id='' new=''
   trap drop EXIT
   for try in 1 2 3 4 5; do
-    new=$(boat new --name "goal-$1" --type xlarge --from "$2" --ttl "${BOX_TTL:-14400}" --json | jq -r 'select(.event == "ready").id')
+    new=$(boat new --name "$prefix-$1" --type xlarge --from "$2" --ttl "${BOX_TTL:-14400}" --json | jq -r 'select(.event == "ready").id')
     [[ $new == bx_* ]] || fail "boat new --from $2 gave no box"
     speed=$(probe "$new")
     echo "$1, try $try: $new, ${speed:=9999 ms, no answer}" >&2
@@ -182,7 +185,7 @@ push() {
 
 # ---- snapshots -----------------------------------------------------------------------------------------------
 
-# goal-build, on a box from `rust-dev`: packages, toolchains and binaryen.
+# <prefix>-build, on a box from `rust-dev`: packages, toolchains and binaryen.
 provision_build() { cat << 'EOF'
 set -euo pipefail
 sudo install -d -o user -g user /home/theo
@@ -207,7 +210,7 @@ wasm-opt --version
 EOF
 }
 
-# $test_snapshot, on a box from goal-build: what goport-tests.sh needs, from public sources.
+# $test_snapshot, on a box from <prefix>-build: what goport-tests.sh needs, from public sources.
 provision_test() { cat << 'EOF'
 set -euo pipefail
 . /home/theo/env.sh
@@ -239,7 +242,7 @@ script() {
 snapshot() {
   local tmp
   [[ $1 == build || $1 == test ]] || fail "snapshot build or snapshot test"
-  BOX_TTL=7200 create "snapshot-$1" "$([[ $1 == build ]] && echo rust-dev || echo goal-build)"
+  BOX_TTL=7200 create "snapshot-$1" "$([[ $1 == build ]] && echo rust-dev || echo "$prefix-build")"
   if [[ $1 == build ]]; then
     boat ssh "$id" -- 'sudo install -d -o user -g user /home/theo && touch /home/theo/env.sh'
     provision_build | script packages /
@@ -271,7 +274,7 @@ EOF
   # A restore rounds the times of directories down to seconds. Cargo then sees a dependency that is newer than its
   # user and builds again. With one time for all of target nothing is newer.
   on 'find target -exec touch -hd "@$(date +%s)" {} +; sync; du -sh target; df -h / | tail -1'
-  boat snapshot "$id" "$([[ $1 == build ]] && echo goal-build || echo "$test_snapshot")" --json | tail -1
+  boat snapshot "$id" "$([[ $1 == build ]] && echo "$prefix-build" || echo "$test_snapshot")" --json | tail -1
 }
 
 # ---- commands -------------------------------------------------------------------------------------------------

@@ -33,7 +33,7 @@ fn config_files() -> FileMap {
 const INDEX: &str = r#"console.log("Hello, world!");"#;
 
 child_test! {
-    // Go: configfilechanges_test.go:32 TestConfigFileChanges/should update program options on config file change
+    // Go: configfilechanges_test.go:14 TestConfigFileChanges/should update program options on config file change
     fn should_update_program_options_on_config_file_change() {
         let (session, utils) = projecttestutil::setup(config_files());
         open(&session, "file:///src/index.ts", INDEX);
@@ -53,7 +53,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: configfilechanges_test.go:51 TestConfigFileChanges/should update project on extended config file change
+    // Go: configfilechanges_test.go:14 TestConfigFileChanges/should update project on extended config file change
     fn should_update_project_on_extended_config_file_change() {
         let (session, utils) = projecttestutil::setup(config_files());
         open(&session, "file:///src/index.ts", INDEX);
@@ -70,7 +70,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: configfilechanges_test.go:70 TestConfigFileChanges/should update project on doubly extended config file change
+    // Go: configfilechanges_test.go:14 TestConfigFileChanges/should update project on doubly extended config file change
     fn should_update_project_on_doubly_extended_config_file_change() {
         let (session, utils) = projecttestutil::setup(config_files());
         open(&session, "file:///src/index.ts", INDEX);
@@ -90,7 +90,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: configfilechanges_test.go:89 TestConfigFileChanges/should update project on referenced config file change
+    // Go: configfilechanges_test.go:14 TestConfigFileChanges/should update project on referenced config file change
     fn should_update_project_on_referenced_config_file_change() {
         let (session, utils) = projecttestutil::setup(config_files());
         open(&session, "file:///src/index.ts", INDEX);
@@ -115,7 +115,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: configfilechanges_test.go:110 TestConfigFileChanges/should close project on config file deletion
+    // Go: configfilechanges_test.go:14 TestConfigFileChanges/should close project on config file deletion
     fn should_close_project_on_config_file_deletion() {
         let (session, utils) = projecttestutil::setup(config_files());
         open(&session, "file:///src/index.ts", INDEX);
@@ -130,7 +130,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: configfilechanges_test.go:131 TestConfigFileChanges/config file creation then deletion
+    // Go: configfilechanges_test.go:14 TestConfigFileChanges/config file creation then deletion
     fn config_file_creation_then_deletion() {
         let (session, utils) = projecttestutil::setup(config_files());
         open(&session, "file:///src/subfolder/foo.ts", r#"export const foo = "bar";"#);
@@ -161,7 +161,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: configfilechanges_test.go:171 TestConfigFileChanges/should update project when missing extended config is created
+    // Go: configfilechanges_test.go:14 TestConfigFileChanges/should update project when missing extended config is created
     fn should_update_project_when_missing_extended_config_is_created() {
         // Start with a project whose tsconfig extends a base config that doesn't exist yet
         let mut missing_base_files = config_files();

@@ -19,9 +19,9 @@ pub struct AutoImportBuilderFS {
     pub untracked_files: RefCell<FxHashMap<tspath::Path, Option<Rc<dyn FileHandle>>>>,
 }
 
-// Go: project/autoimport.go:20 `var _ FileSource = (*autoImportBuilderFS)(nil)`
+// Go: project/autoimport.go:21 `var _ FileSource = (*autoImportBuilderFS)(nil)`
 impl FileSource for AutoImportBuilderFS {
-    // Go: project/autoimport.go:23 FS
+    // Go: project/autoimport.go:24 FS
     // FS implements FileSource.
     fn fs(&self) -> Rc<dyn vfs::Fs> {
         self.snapshot_fs_builder.fs.clone()
@@ -98,6 +98,8 @@ pub struct AutoImportRegistryCloneHost {
 
     pub files: RefCell<Vec<ParseCacheKey>>,
     pub kept_files: Rc<AutoImportParseKeys>,
+    /// From `note_full_build`.
+    full_builds: RefCell<FxHashSet<tspath::Path>>,
 }
 
 // Go: project/autoimport.go:72 newAutoImportRegistryCloneHost
@@ -124,13 +126,14 @@ pub fn new_auto_import_registry_clone_host(
         current_directory: current_directory.to_string(),
         files: RefCell::new(Vec::new()),
         kept_files,
+        full_builds: RefCell::default(),
     })
 }
 
 // PORT: Go `autoimport.RegistryCloneHost` embeds `module.ResolutionHost`;
 // its `FS` and `GetCurrentDirectory` are this supertrait.
 impl module::ResolutionHost for AutoImportRegistryCloneHost {
-    // Go: project/autoimport.go:95 FS
+    // Go: project/autoimport.go:85 FS
     // FS implements autoimport.RegistryCloneHost.
     fn fs(&self) -> &dyn vfs::Fs {
         &*self.fs
@@ -143,7 +146,7 @@ impl module::ResolutionHost for AutoImportRegistryCloneHost {
     }
 }
 
-// Go: project/autoimport.go:77 `var _ autoimport.RegistryCloneHost = (*autoImportRegistryCloneHost)(nil)`
+// Go: project/autoimport.go:70 `var _ autoimport.RegistryCloneHost = (*autoImportRegistryCloneHost)(nil)`
 impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
     // Go: project/autoimport.go:90 GetDefaultProject
     // GetDefaultProject implements autoimport.RegistryCloneHost.
@@ -242,23 +245,61 @@ impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
 
     // Go: project/autoimport.go:164 Dispose
     // Dispose implements autoimport.RegistryCloneHost.
-    // PORT: Go derefs every key, and its GC frees the parses. Here the first
-    // parse of a path is kept for good (`ast/file_version.rs`), so a
-    // released entry only makes the next clone parse and bind the same file
-    // again. An idle warm that the next edit cancels
-    // then kept about 870 node_modules files (about 155 MiB) per edit. So the
-    // session keeps one reference per path, for the newest key, and a newer
-    // key for the same path releases the older one. A later clone gets the
-    // same parse from the cache. A parse depends only on its key, so no
-    // result changes.
+    // PORT: Go derefs every key, so each build parses its files again. Here a
+    // build runs on the dispatch thread, and the next message cancels an idle
+    // warm, which can need about 870 node_modules files. So the session keeps
+    // one reference per path, for the newest key, and the next build goes on
+    // with these parses. A newer key for the same path releases the older
+    // one, and `release_older_files` releases what the last complete build of
+    // a bucket did not read. A parse depends only on its key, so no result
+    // changes.
     fn dispose(&self) {
         // Go: a.filesMu.Lock(); defer a.filesMu.Unlock() (PORT: no lock).
         let mut kept = self.kept_files.borrow_mut();
         for key in self.files.take() {
             // For the same key, this releases the clone's extra reference.
-            if let Some(older) = kept.insert(key.options.path.clone(), key) {
+            if let Some(older) = kept.insert(key.options.path.clone(), key.clone()) {
                 self.parse_cache.deref(&older);
+                if older != key {
+                    crate::ast::release_file_version_pins_later();
+                }
             }
         }
+    }
+
+    fn note_full_build(&self, directory: &tspath::Path) {
+        self.full_builds.borrow_mut().insert(directory.clone());
+    }
+}
+
+impl AutoImportRegistryCloneHost {
+    /// Releases the files that older clones kept, except those that the next
+    /// build of a bucket of `registry` reads again: the files in its
+    /// node_modules directory, but after a full build only the files that this
+    /// clone read. So a package that is gone goes. It does nothing when this
+    /// clone read no file. Call it before `dispose`.
+    // PORT: no Go counterpart (see `dispose`).
+    pub fn release_older_files(&self, registry: &autoimport::Registry) {
+        let files = self.files.borrow();
+        if files.is_empty() {
+            return;
+        }
+        let read: FxHashSet<&tspath::Path> = files.iter().map(|key| &key.options.path).collect();
+        let full_builds = self.full_builds.borrow();
+        self.kept_files.borrow_mut().retain(|path, key| {
+            let is_live = read.contains(path)
+                || path
+                    .split_once("/node_modules/")
+                    .and_then(|(directory, _)| tspath::Path::find(directory))
+                    .is_some_and(|directory| {
+                        registry.node_modules.contains_key(&directory)
+                            && !full_builds.contains(&directory)
+                    });
+            if !is_live {
+                self.parse_cache.deref(key);
+                crate::ast::release_file_version_pins_later();
+            }
+            is_live
+        });
     }
 }

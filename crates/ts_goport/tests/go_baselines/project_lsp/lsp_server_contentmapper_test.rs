@@ -659,43 +659,133 @@ fn run_external_code_server_option_and_initialization_option(
 }
 
 child_test! {
-    // Go: server_contentmapper_test.go:346 TestRunExternalCodeServerOptionAndInitializationOption/neither (ts#65849)
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/neither (ts#65849)
     fn run_external_code_neither() {
         run_external_code_server_option_and_initialization_option(false, None, false);
     }
 }
 
 child_test! {
-    // Go: server_contentmapper_test.go:347 TestRunExternalCodeServerOptionAndInitializationOption/initialization option false (ts#65849)
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/initialization option false (ts#65849)
     fn run_external_code_initialization_option_false() {
         run_external_code_server_option_and_initialization_option(false, Some(false), false);
     }
 }
 
 child_test! {
-    // Go: server_contentmapper_test.go:348 TestRunExternalCodeServerOptionAndInitializationOption/server option (ts#65849)
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/server option (ts#65849)
     fn run_external_code_server_option() {
         run_external_code_server_option_and_initialization_option(true, None, true);
     }
 }
 
 child_test! {
-    // Go: server_contentmapper_test.go:349 TestRunExternalCodeServerOptionAndInitializationOption/initialization option (ts#65849)
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/initialization option (ts#65849)
     fn run_external_code_initialization_option() {
         run_external_code_server_option_and_initialization_option(false, Some(true), true);
     }
 }
 
 child_test! {
-    // Go: server_contentmapper_test.go:350 TestRunExternalCodeServerOptionAndInitializationOption/both (ts#65849)
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/both (ts#65849)
     fn run_external_code_both() {
         run_external_code_server_option_and_initialization_option(true, Some(true), true);
     }
 }
 
 child_test! {
-    // Go: server_contentmapper_test.go:351 TestRunExternalCodeServerOptionAndInitializationOption/server option with initialization option false (ts#65849)
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/server option with initialization option false (ts#65849)
     fn run_external_code_server_option_with_initialization_option_false() {
         run_external_code_server_option_and_initialization_option(true, Some(false), true);
+    }
+}
+
+child_test! {
+    // PORT: not in Go. The search of another project runs on a search thread
+    // (`ls/search_thread.rs`). It gave the places of the text that the mapper
+    // made, so the rename changed the wrong text of the component.
+    fn cross_project_rename_in_content_mapped_file() {
+        const LIB: &str = "export const title = \"Profile\";\n";
+        const COMPONENT: &str = "<template><h1>Card</h1></template>\n<script lang=\"ts\">\nimport { title } from \"../lib/title\";\ntitle.length;\n</script>";
+        const APP_CONFIG: &str = r#"{
+			"compilerOptions": { "composite": true, "module": "esnext", "moduleResolution": "bundler" },
+			"contentMappers": [ { "package": "mapper", "extensions": [".vue"] } ],
+			"files": ["Card.vue"],
+			"references": [{ "path": "../lib" }]
+		}"#;
+        let mapper = contentmappertest::package_json(contentmappertest::COMPONENT_MAPPER);
+        let mut setup = lsptestutil::server_setup(
+            "/root",
+            files(&[
+                (
+                    "/root/tsconfig.json",
+                    r#"{ "files": [], "references": [{ "path": "./lib" }, { "path": "./app" }] }"#,
+                ),
+                (
+                    "/root/lib/tsconfig.json",
+                    r#"{ "compilerOptions": { "composite": true }, "files": ["title.ts"] }"#,
+                ),
+                ("/root/lib/title.ts", LIB),
+                ("/root/app/tsconfig.json", APP_CONFIG),
+                ("/root/app/Card.vue", COMPONENT),
+                ("/root/node_modules/mapper/package.json", mapper.as_str()),
+            ]),
+        );
+        setup.spawner = Some(contentmappertest::new_spawner);
+        let client = lsptestutil::new_lsp_client(setup, None, None);
+        let (message, _) = client.send_request(
+            &lsproto::INITIALIZE_INFO,
+            lsproto::InitializeParams {
+                capabilities: Some(lsproto::ClientCapabilities::default()),
+                root_uri: lsproto::DocumentUriOrNull {
+                    document_uri: Some(uri("file:///root")),
+                },
+                initialization_options: Some(lsproto::InitializationOptionsOrNull {
+                    initialization_options: Some(lsproto::InitializationOptions {
+                        run_external_code: Some(true),
+                        ..Default::default()
+                    }),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(message.error.is_none(), "{:?}", message.error);
+        client.send_notification(
+            &lsproto::INITIALIZED_INFO,
+            lsproto::InitializedParams::default(),
+        );
+        let lib = uri("file:///root/lib/title.ts");
+        client.send_notification(
+            &lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+            lsproto::DidOpenTextDocumentParams {
+                text_document: Some(lsproto::TextDocumentItem {
+                    uri: lib.clone(),
+                    language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                    text: LIB.to_string(),
+                    ..Default::default()
+                }),
+            },
+        );
+        let (message, rename) = client.send_request(
+            &lsproto::TEXT_DOCUMENT_RENAME_INFO,
+            lsproto::RenameParams {
+                text_document: document(&lib),
+                position: lsproto::Position { line: 0, character: 13 },
+                new_name: "heading".to_string(),
+                ..Default::default()
+            },
+        );
+        assert!(message.error.is_none(), "{:?}", message.error);
+        let changes = rename
+            .and_then(|rename| rename.workspace_edit)
+            .and_then(|edit| edit.changes)
+            .expect("the edits of the rename");
+        let mut places: Vec<(u32, u32)> = changes[&uri("file:///root/app/Card.vue")]
+            .iter()
+            .flatten()
+            .map(|edit| (edit.range.start.line, edit.range.start.character))
+            .collect();
+        places.sort_unstable();
+        assert_eq!(places, [(2, 9), (3, 0)]);
     }
 }

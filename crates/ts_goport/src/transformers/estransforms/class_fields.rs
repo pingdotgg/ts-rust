@@ -1757,7 +1757,7 @@ impl ClassFieldsTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/estransforms/classfields.go:1338 classFieldsTransformer.visitTaggedTemplateExpression
+    // Go: transformers/estransforms/classfields.go:1339 classFieldsTransformer.visitTaggedTemplateExpression
     pub(super) fn visit_tagged_template_expression(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -1815,7 +1815,7 @@ impl ClassFieldsTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/estransforms/classfields.go:1386 classFieldsTransformer.transformClassStaticBlockDeclaration
+    // Go: transformers/estransforms/classfields.go:1389 classFieldsTransformer.transformClassStaticBlockDeclaration
     pub(super) fn transform_class_static_block_declaration(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -1861,7 +1861,7 @@ impl ClassFieldsTransformer<'_> {
         Node::NIL
     }
 
-    // Go: transformers/estransforms/classfields.go:1424 classFieldsTransformer.setCurrentClassElementAndVisitStatements
+    // Go: transformers/estransforms/classfields.go:1427 classFieldsTransformer.setCurrentClassElementAndVisitStatements
     pub(super) fn set_current_class_element_and_visit_statements(
         &mut self,
         class_element: Node,
@@ -1874,7 +1874,7 @@ impl ClassFieldsTransformer<'_> {
         result
     }
 
-    // Go: transformers/estransforms/classfields.go:1432 classFieldsTransformer.isAnonymousClassNeedingAssignedNameWorker
+    // Go: transformers/estransforms/classfields.go:1435 classFieldsTransformer.isAnonymousClassNeedingAssignedNameWorker
     pub(super) fn is_anonymous_class_needing_assigned_name_worker(&self, node: Node) -> bool {
         if is_class_expression(node) && node.name().is_nil() {
             let static_properties_or_class_static_blocks =
@@ -1898,7 +1898,7 @@ impl ClassFieldsTransformer<'_> {
         false
     }
 
-    // Go: transformers/estransforms/classfields.go:1452 classFieldsTransformer.visitBinaryExpression
+    // Go: transformers/estransforms/classfields.go:1455 classFieldsTransformer.visitBinaryExpression
     pub(super) fn visit_binary_expression(&mut self, mut node: Node, discarded: bool) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -2078,7 +2078,7 @@ impl ClassFieldsTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/estransforms/classfields.go:1614 classFieldsTransformer.visitParenthesizedExpression
+    // Go: transformers/estransforms/classfields.go:1617 classFieldsTransformer.visitParenthesizedExpression
     pub(super) fn visit_parenthesized_expression(&mut self, node: Node, discarded: bool) -> Node {
         // 8.4.5 RS: NamedEvaluation
         //   ParenthesizedExpression : `(` Expression `)`
@@ -2098,14 +2098,14 @@ impl ClassFieldsTransformer<'_> {
     }
 }
 
-// Go: transformers/estransforms/classfields.go:3396 isStaticPropertyDeclarationOrClassStaticBlock
+// Go: transformers/estransforms/classfields.go:3416 isStaticPropertyDeclarationOrClassStaticBlock
 pub(super) fn is_static_property_declaration_or_class_static_block(node: Node) -> bool {
     is_class_static_block_declaration(node)
         || (is_property_declaration(node) && has_static_modifier(node))
 }
 
-// Go: transformers/estransforms/classfields.go:3548 flattenCommaList
-// Go: transformers/estransforms/classfields.go:3554 flattenCommaListWorker
+// Go: transformers/estransforms/classfields.go:3568 flattenCommaList
+// Go: transformers/estransforms/classfields.go:3574 flattenCommaListWorker
 /// flattenCommaList decomposes a comma expression tree into a sequence of expressions.
 // PORT: Go returns an `iter.Seq`; every caller consumes it fully, so this
 // adds the sequence to `result`.
@@ -2120,7 +2120,7 @@ fn flatten_comma_list(f: &NodeFactory, node: Node, result: &mut Nodes) {
     }
 }
 
-// Go: transformers/estransforms/classfields.go:3565 findComputedPropertyNameCacheAssignment
+// Go: transformers/estransforms/classfields.go:3585 findComputedPropertyNameCacheAssignment
 pub(super) fn find_computed_property_name_cache_assignment(
     _emit_context: &EmitContext,
     name: Node,
@@ -2142,7 +2142,7 @@ pub(super) fn find_computed_property_name_cache_assignment(
     Node::NIL
 }
 
-// Go: transformers/estransforms/classfields.go:3581 expandPreOrPostfixIncrementOrDecrementExpression
+// Go: transformers/estransforms/classfields.go:3601 expandPreOrPostfixIncrementOrDecrementExpression
 pub(super) fn expand_pre_or_postfix_increment_or_decrement_expression(
     factory: &crate::printer::factory::NodeFactory,
     emit_context: &EmitContext,

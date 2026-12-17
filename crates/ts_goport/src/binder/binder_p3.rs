@@ -4,13 +4,13 @@
 use super::binder_p1::note_parse_error;
 use crate::prelude::*;
 
-// Go: binder/binder.go:1818 isLogicalAssignmentExpression
+// Go: binder/binder.go:1846 isLogicalAssignmentExpression
 pub(super) fn is_logical_assignment_expression(node: Node) -> bool {
     is_logical_or_coalescing_assignment_expression(skip_parentheses(node))
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:1822 bindAssignmentTargetFlow
+    // Go: binder/binder.go:1850 bindAssignmentTargetFlow
     pub(super) fn bind_assignment_target_flow(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::ArrayLiteralExpression => {
@@ -47,7 +47,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1850 bindDestructuringTargetFlow
+    // Go: binder/binder.go:1878 bindDestructuringTargetFlow
     pub(super) fn bind_destructuring_target_flow(&mut self, node: Node) {
         if is_binary_expression(node) && node.operator_token().kind() == SyntaxKind::EqualsToken {
             self.bind_assignment_target_flow(node.left());
@@ -56,7 +56,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1858 bindWhileStatement
+    // Go: binder/binder.go:1886 bindWhileStatement
     pub(super) fn bind_while_statement(&mut self, node: Node) {
         let pre_while_label = self.set_continue_target(node, self.create_loop_label());
         let pre_body_label = self.create_branch_label();
@@ -70,7 +70,7 @@ impl Binder<'_> {
         self.current_flow = self.finish_flow_label(post_while_label);
     }
 
-    // Go: binder/binder.go:1872 bindDoStatement
+    // Go: binder/binder.go:1900 bindDoStatement
     pub(super) fn bind_do_statement(&mut self, node: Node) {
         let pre_do_label = self.create_loop_label();
         let pre_condition_label = self.create_branch_label();
@@ -85,7 +85,7 @@ impl Binder<'_> {
         self.current_flow = self.finish_flow_label(post_do_label);
     }
 
-    // Go: binder/binder.go:1886 bindForStatement
+    // Go: binder/binder.go:1914 bindForStatement
     pub(super) fn bind_for_statement(&mut self, node: Node) {
         self.bind(node.initializer());
         if self.current_flow == self.unreachable_flow {
@@ -115,7 +115,7 @@ impl Binder<'_> {
         self.current_flow = self.finish_flow_label(post_loop_label);
     }
 
-    // Go: binder/binder.go:1916 bindForInOrForOfStatement
+    // Go: binder/binder.go:1944 bindForInOrForOfStatement
     pub(super) fn bind_for_in_or_for_of_statement(&mut self, node: Node) {
         self.bind(node.expression());
         if self.current_flow == self.unreachable_flow {
@@ -145,7 +145,7 @@ impl Binder<'_> {
         self.current_flow = self.finish_flow_label(post_loop_label);
     }
 
-    // Go: binder/binder.go:1946 bindIfStatement
+    // Go: binder/binder.go:1974 bindIfStatement
     pub(super) fn bind_if_statement(&mut self, node: Node) {
         let then_label = self.create_branch_label();
         let else_label = self.create_branch_label();
@@ -160,7 +160,7 @@ impl Binder<'_> {
         self.current_flow = self.finish_flow_label(post_if_label);
     }
 
-    // Go: binder/binder.go:1961 bindReturnStatement
+    // Go: binder/binder.go:1989 bindReturnStatement
     pub(super) fn bind_return_statement(&mut self, node: Node) {
         self.bind(node.expression());
         if self.current_return_target.is_some() {
@@ -171,21 +171,21 @@ impl Binder<'_> {
         self.has_flow_effects = true;
     }
 
-    // Go: binder/binder.go:1971 bindThrowStatement
+    // Go: binder/binder.go:1999 bindThrowStatement
     pub(super) fn bind_throw_statement(&mut self, node: Node) {
         self.bind(node.expression());
         self.current_flow = self.unreachable_flow;
         self.has_flow_effects = true;
     }
 
-    // Go: binder/binder.go:1977 bindBreakStatement
+    // Go: binder/binder.go:2005 bindBreakStatement
     pub(super) fn bind_break_statement(&mut self, node: Node) {
         self.bind_break_or_continue_statement(node.label(), self.current_break_target, |label| {
             label.break_target
         });
     }
 
-    // Go: binder/binder.go:1981 bindContinueStatement
+    // Go: binder/binder.go:2009 bindContinueStatement
     pub(super) fn bind_continue_statement(&mut self, node: Node) {
         self.bind_break_or_continue_statement(
             node.label(),
@@ -194,7 +194,7 @@ impl Binder<'_> {
         );
     }
 
-    // Go: binder/binder.go:1985 bindBreakOrContinueStatement
+    // Go: binder/binder.go:2013 bindBreakOrContinueStatement
     fn bind_break_or_continue_statement(
         &mut self,
         label: Node,
@@ -211,7 +211,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1998 findActiveLabel
+    // Go: binder/binder.go:2026 findActiveLabel
     fn find_active_label(&mut self, name: Name) -> Option<&mut ActiveLabel> {
         self.active_labels
             .iter_mut()
@@ -219,7 +219,7 @@ impl Binder<'_> {
             .find(|label| label.name == name)
     }
 
-    // Go: binder/binder.go:2007 bindBreakOrContinueFlow
+    // Go: binder/binder.go:2035 bindBreakOrContinueFlow
     pub(super) fn bind_break_or_continue_flow(&mut self, flow_label: FlowNodeId) {
         if flow_label.is_some() {
             self.add_antecedent(flow_label, self.current_flow);
@@ -228,7 +228,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2015 bindTryStatement
+    // Go: binder/binder.go:2043 bindTryStatement
     pub(super) fn bind_try_statement(&mut self, node: Node) {
         // We conservatively assume that *any* code in the try block can cause an exception, but we only need
         // to track code that causes mutations (because only mutations widen the possible control flow type of
@@ -280,10 +280,12 @@ impl Binder<'_> {
             // set of antecedents for the pre-finally label. As control flow analysis passes by a ReduceLabel
             // node, the pre-finally label is temporarily switched to the reduced antecedent set.
             let finally_label = self.create_branch_label();
+            // PORT: not in Go. A reduce label can change this one (`MetLoops::meets_finally`).
+            finally_label.set_flags(finally_label.flags() | FlowFlags::REDUCE_LABEL);
             let normal_exit_antecedents = normal_exit_label.antecedents();
             let exception_antecedents = exception_label.antecedents();
             let return_antecedents = return_label.antecedents();
-            // Go: binder/binder.go:527 combineFlowLists
+            // Go: binder/binder.go:537 combineFlowLists
             let all = [
                 normal_exit_antecedents,
                 exception_antecedents,
@@ -340,7 +342,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2096 bindSwitchStatement
+    // Go: binder/binder.go:2124 bindSwitchStatement
     pub(super) fn bind_switch_statement(&mut self, node: Node) {
         let post_switch_label = self.create_branch_label();
         self.bind(node.expression());
@@ -366,7 +368,7 @@ impl Binder<'_> {
         self.current_flow = self.finish_flow_label(post_switch_label);
     }
 
-    // Go: binder/binder.go:2117 bindCaseBlock
+    // Go: binder/binder.go:2145 bindCaseBlock
     pub(super) fn bind_case_block(&mut self, node: Node) {
         let switch_statement = node.parent();
         let clauses = node.clauses().nodes();
@@ -408,7 +410,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2148 bindCaseOrDefaultClause
+    // Go: binder/binder.go:2176 bindCaseOrDefaultClause
     pub(super) fn bind_case_or_default_clause(&mut self, node: Node) {
         if node.expression().is_some() {
             let save_current_flow = self.current_flow;
@@ -419,13 +421,13 @@ impl Binder<'_> {
         self.bind_each(node.statements());
     }
 
-    // Go: binder/binder.go:2159 bindExpressionStatement
+    // Go: binder/binder.go:2187 bindExpressionStatement
     pub(super) fn bind_expression_statement(&mut self, node: Node) {
         self.bind(node.expression());
         self.maybe_bind_expression_flow_if_call(node.expression());
     }
 
-    // Go: binder/binder.go:2165 maybeBindExpressionFlowIfCall
+    // Go: binder/binder.go:2193 maybeBindExpressionFlowIfCall
     pub(super) fn maybe_bind_expression_flow_if_call(&mut self, node: Node) {
         // A top level or comma expression call expression with a dotted function name and at least one argument
         // is potentially an assertion and is therefore included in the control flow.
@@ -437,7 +439,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2175 bindLabeledStatement
+    // Go: binder/binder.go:2203 bindLabeledStatement
     pub(super) fn bind_labeled_statement(&mut self, node: Node) {
         let label = node.label();
         let post_statement_label = self.create_branch_label();
@@ -461,7 +463,7 @@ impl Binder<'_> {
         self.current_flow = self.finish_flow_label(post_statement_label);
     }
 
-    // Go: binder/binder.go:2196 bindPrefixUnaryExpressionFlow
+    // Go: binder/binder.go:2224 bindPrefixUnaryExpressionFlow
     pub(super) fn bind_prefix_unary_expression_flow(&mut self, node: Node) {
         let operator = node.operator();
         if operator == SyntaxKind::ExclamationToken {
@@ -479,7 +481,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2213 bindPostfixUnaryExpressionFlow
+    // Go: binder/binder.go:2241 bindPostfixUnaryExpressionFlow
     pub(super) fn bind_postfix_unary_expression_flow(&mut self, node: Node) {
         let operator = node.operator();
         self.bind_each_child(node);
@@ -488,7 +490,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2221 bindDestructuringAssignmentFlow
+    // Go: binder/binder.go:2249 bindDestructuringAssignmentFlow
     pub(super) fn bind_destructuring_assignment_flow(&mut self, node: Node) {
         if self.in_assignment_pattern {
             self.in_assignment_pattern = false;
@@ -508,7 +510,7 @@ impl Binder<'_> {
         self.bind_assignment_target_flow(node.left());
     }
 
-    // Go: binder/binder.go:2241 bindBinaryExpressionFlow
+    // Go: binder/binder.go:2269 bindBinaryExpressionFlow
     // PORT: Go binds the left operand by recursion, 3 to 5 calls for each level
     // of a chain, and a long chain of BinaryExpressions overflows a small stack
     // (wasm, issue #99). Here a BinaryExpression whose left operand is another
@@ -716,7 +718,7 @@ impl Binder<'_> {
         );
     }
 
-    // Go: binder/binder.go:2303 bindDeleteExpressionFlow
+    // Go: binder/binder.go:2361 bindDeleteExpressionFlow
     pub(super) fn bind_delete_expression_flow(&mut self, node: Node) {
         self.bind_each_child(node);
         if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
@@ -724,7 +726,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2311 bindConditionalExpressionFlow
+    // Go: binder/binder.go:2369 bindConditionalExpressionFlow
     pub(super) fn bind_conditional_expression_flow(&mut self, node: Node) {
         let true_label = self.create_branch_label();
         let false_label = self.create_branch_label();
@@ -749,7 +751,7 @@ impl Binder<'_> {
         self.has_flow_effects |= save_has_flow_effects;
     }
 
-    // Go: binder/binder.go:2336 bindVariableDeclarationFlow
+    // Go: binder/binder.go:2394 bindVariableDeclarationFlow
     pub(super) fn bind_variable_declaration_flow(&mut self, node: Node) {
         self.bind_each_child(node);
         if node.initializer().is_some() || is_for_in_or_of_statement(node.parent().parent()) {
@@ -757,7 +759,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2343 bindInitializedVariableFlow
+    // Go: binder/binder.go:2401 bindInitializedVariableFlow
     pub(super) fn bind_initialized_variable_flow(&mut self, node: Node) {
         let name = node.name();
         if name.is_some() && is_binding_pattern(name) {
@@ -770,7 +772,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2360 bindAccessExpressionFlow
+    // Go: binder/binder.go:2418 bindAccessExpressionFlow
     pub(super) fn bind_access_expression_flow(&mut self, node: Node) {
         if is_optional_chain(node) {
             self.bind_optional_chain_flow(node);
@@ -779,7 +781,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2368 bindOptionalChainFlow
+    // Go: binder/binder.go:2426 bindOptionalChainFlow
     pub(super) fn bind_optional_chain_flow(&mut self, node: Node) {
         if is_top_level_logical_expression(node) {
             let post_expression_label = self.create_branch_label();
@@ -797,7 +799,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2385 bindOptionalChain
+    // Go: binder/binder.go:2443 bindOptionalChain
     pub(super) fn bind_optional_chain(
         &mut self,
         node: Node,
@@ -833,7 +835,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2412 bindOptionalExpression
+    // Go: binder/binder.go:2470 bindOptionalExpression
     pub(super) fn bind_optional_expression(
         &mut self,
         node: Node,
@@ -846,7 +848,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2420 bindOptionalChainRest
+    // Go: binder/binder.go:2478 bindOptionalChainRest
     pub(super) fn bind_optional_chain_rest(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::PropertyAccessExpression => {
@@ -866,7 +868,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2436 bindCallExpressionFlow
+    // Go: binder/binder.go:2494 bindCallExpressionFlow
     pub(super) fn bind_call_expression_flow(&mut self, node: Node) {
         let call_expression = node.expression();
         if is_optional_chain(node) {
@@ -902,7 +904,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2464 bindNonNullExpressionFlow
+    // Go: binder/binder.go:2522 bindNonNullExpressionFlow
     pub(super) fn bind_non_null_expression_flow(&mut self, node: Node) {
         if is_optional_chain(node) {
             self.bind_optional_chain_flow(node);
@@ -911,7 +913,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2472 bindBindingElementFlow
+    // Go: binder/binder.go:2530 bindBindingElementFlow
     pub(super) fn bind_binding_element_flow(&mut self, node: Node) {
         // When evaluating a binding pattern, the initializer is evaluated before the binding pattern, per:
         // - https://tc39.es/ecma262/#sec-destructuring-binding-patterns-runtime-semantics-iteratorbindinginitialization
@@ -924,7 +926,7 @@ impl Binder<'_> {
         self.bind(node.name());
     }
 
-    // Go: binder/binder.go:2485 bindParameterFlow
+    // Go: binder/binder.go:2543 bindParameterFlow
     pub(super) fn bind_parameter_flow(&mut self, node: Node) {
         self.bind_modifiers(node.modifiers());
         self.bind(node.dot_dot_dot_token());
@@ -934,7 +936,7 @@ impl Binder<'_> {
         self.bind(node.name());
     }
 
-    // Go: binder/binder.go:2496 bindInitializer
+    // Go: binder/binder.go:2554 bindInitializer
     // a BindingElement/Parameter does not have side effects if initializers are not evaluated and used. (see GH#49759)
     pub(super) fn bind_initializer(&mut self, node: Node) {
         if node.is_nil() {
@@ -995,13 +997,13 @@ impl LogicalFrame {
     }
 }
 
-// Go: binder/binder.go:2531 isGeneratorFunctionExpression
+// Go: binder/binder.go:2589 isGeneratorFunctionExpression
 pub(super) fn is_generator_function_expression(node: Node) -> bool {
     is_function_expression(node) && node.asterisk_token().is_some()
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:2535 addToContainerChain
+    // Go: binder/binder.go:2593 addToContainerChain
     pub(super) fn add_to_container_chain(&mut self, next: Node) {
         if self.last_container.is_some() {
             self.last_container.set_next_container(next);
@@ -1009,7 +1011,7 @@ impl Binder<'_> {
         self.last_container = next;
     }
 
-    // Go: binder/binder.go:2542 addDeclarationToSymbol
+    // Go: binder/binder.go:2600 addDeclarationToSymbol
     pub(super) fn add_declaration_to_symbol(
         &mut self,
         symbol: SymbolId,
@@ -1068,7 +1070,7 @@ impl Binder<'_> {
     }
 }
 
-// Go: binder/binder.go:2560 SetValueDeclaration
+// Go: binder/binder.go:2618 SetValueDeclaration
 pub fn set_value_declaration(heap: &Bump, symbol: SymbolId, node: Node) {
     let value_declaration = symbol.value_declaration();
     if value_declaration.is_nil()
@@ -1082,7 +1084,7 @@ pub fn set_value_declaration(heap: &Bump, symbol: SymbolId, node: Node) {
     }
 }
 
-// Go: binder/binder.go:2580 GetContainerFlags
+// Go: binder/binder.go:2638 GetContainerFlags
 // PERF: the binder asks for each inner node, so the kinds have a table.
 pub fn get_container_flags(node: Node) -> ContainerFlags {
     static FLAGS: [u16; 512] = {
@@ -1180,7 +1182,7 @@ const fn container_flags_of_kind(kind: SyntaxKind) -> ContainerFlags {
     }
 }
 
-// Go: binder/binder.go:2624 isNarrowingExpression
+// Go: binder/binder.go:2682 isNarrowingExpression
 pub(super) fn is_narrowing_expression(expr: Node) -> bool {
     match expr.kind() {
         SyntaxKind::Identifier | SyntaxKind::ThisKeyword => true,
@@ -1200,7 +1202,7 @@ pub(super) fn is_narrowing_expression(expr: Node) -> bool {
     }
 }
 
-// Go: binder/binder.go:2642 containsNarrowableReference
+// Go: binder/binder.go:2700 containsNarrowableReference
 fn contains_narrowable_reference(expr: Node) -> bool {
     if is_narrowable_reference(expr) {
         return true;
@@ -1230,7 +1232,7 @@ pub(super) fn is_narrowable_access(node: Node) -> bool {
     }
 }
 
-// Go: binder/binder.go:2655 isNarrowableReference
+// Go: binder/binder.go:2713 isNarrowableReference
 pub(super) fn is_narrowable_reference(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::Identifier
@@ -1254,14 +1256,14 @@ pub(super) fn is_narrowable_reference(node: Node) -> bool {
     }
 }
 
-// Go: binder/binder.go:2673 hasNarrowableArgument
+// Go: binder/binder.go:2731 hasNarrowableArgument
 fn has_narrowable_argument(expr: Node) -> bool {
     expr.arguments().iter().any(contains_narrowable_reference)
         || is_property_access_expression(expr.expression())
             && contains_narrowable_reference(expr.expression().expression())
 }
 
-// Go: binder/binder.go:2688 isNarrowingBinaryExpression
+// Go: binder/binder.go:2746 isNarrowingBinaryExpression
 fn is_narrowing_binary_expression(expr: Node) -> bool {
     match expr.operator_token().kind() {
         SyntaxKind::EqualsToken
@@ -1287,7 +1289,7 @@ fn is_narrowing_binary_expression(expr: Node) -> bool {
     }
 }
 
-// Go: binder/binder.go:2708 isNarrowableOperand
+// Go: binder/binder.go:2766 isNarrowableOperand
 fn is_narrowable_operand(expr: Node) -> bool {
     match expr.kind() {
         SyntaxKind::ParenthesizedExpression => return is_narrowable_operand(expr.expression()),
@@ -1301,7 +1303,7 @@ fn is_narrowable_operand(expr: Node) -> bool {
     contains_narrowable_reference(expr)
 }
 
-// Go: binder/binder.go:2724 isNarrowingTypeOfOperands
+// Go: binder/binder.go:2782 isNarrowingTypeOfOperands
 fn is_narrowing_type_of_operands(expr1: Node, expr2: Node) -> bool {
     is_type_of_expression(expr1)
         && is_narrowable_operand(expr1.expression())
@@ -1309,7 +1311,7 @@ fn is_narrowing_type_of_operands(expr1: Node, expr2: Node) -> bool {
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:2728 errorOnNode
+    // Go: binder/binder.go:2786 errorOnNode
     pub(super) fn error_on_node(
         &mut self,
         node: Node,
@@ -1319,7 +1321,7 @@ impl Binder<'_> {
         self.add_diagnostic(self.create_diagnostic_for_node(node, message, args));
     }
 
-    // Go: binder/binder.go:2732 errorOnFirstToken
+    // Go: binder/binder.go:2790 errorOnFirstToken
     pub(super) fn error_on_first_token(
         &mut self,
         node: Node,
@@ -1330,7 +1332,7 @@ impl Binder<'_> {
         self.add_diagnostic(new_diagnostic(self.file, span, message, args));
     }
 
-    // Go: binder/binder.go:2740 createDiagnosticForNode
+    // Go: binder/binder.go:2798 createDiagnosticForNode
     // Inside the binder, we may create a diagnostic for an as-yet unbound node (with potentially no parent pointers, implying no accessible source file)
     // If so, the node _must_ be in the current file (as that's the only way anything could have traversed to it to yield it as the error node)
     // This version of `createDiagnosticForNode` uses the binder's context to account for this, and always yields correct diagnostics even in these situations.
@@ -1348,13 +1350,13 @@ impl Binder<'_> {
         )
     }
 
-    // Go: binder/binder.go:2744 addDiagnostic
+    // Go: binder/binder.go:2802 addDiagnostic
     pub(super) fn add_diagnostic(&mut self, diagnostic: Diagnostic) {
         self.file_bind.bind_diagnostics.push(diagnostic);
     }
 }
 
-// Go: binder/binder.go:2756 getOptionalSymbolFlagForNode
+// Go: binder/binder.go:2814 getOptionalSymbolFlagForNode
 pub(super) fn get_optional_symbol_flag_for_node(node: Node) -> SymbolFlags {
     if node.postfix_token().kind() == SyntaxKind::QuestionToken {
         SymbolFlags::OPTIONAL
@@ -1363,7 +1365,7 @@ pub(super) fn get_optional_symbol_flag_for_node(node: Node) -> SymbolFlags {
     }
 }
 
-// Go: binder/binder.go:2777 isStatementCondition
+// Go: binder/binder.go:2835 isStatementCondition
 fn is_statement_condition(node: Node) -> bool {
     let parent = node.parent();
     match parent.kind() {
@@ -1375,7 +1377,7 @@ fn is_statement_condition(node: Node) -> bool {
     }
 }
 
-// Go: binder/binder.go:2789 isTopLevelLogicalExpression
+// Go: binder/binder.go:2847 isTopLevelLogicalExpression
 fn is_top_level_logical_expression(mut node: Node) -> bool {
     while is_parenthesized_expression(node.parent())
         || is_prefix_unary_expression(node.parent())
@@ -1388,7 +1390,7 @@ fn is_top_level_logical_expression(mut node: Node) -> bool {
         && !(is_optional_chain(node.parent()) && node.parent().expression() == node)
 }
 
-// Go: binder/binder.go:2796 isAssignmentDeclaration
+// Go: binder/binder.go:2854 isAssignmentDeclaration
 pub fn is_assignment_declaration(decl: Node) -> bool {
     is_binary_expression(decl)
         || is_access_expression(decl)
@@ -1396,7 +1398,7 @@ pub fn is_assignment_declaration(decl: Node) -> bool {
         || is_call_expression(decl)
 }
 
-// Go: binder/binder.go:2800 isEffectiveModuleDeclaration
+// Go: binder/binder.go:2858 isEffectiveModuleDeclaration
 fn is_effective_module_declaration(node: Node) -> bool {
     is_module_declaration(node) || is_identifier(node)
 }

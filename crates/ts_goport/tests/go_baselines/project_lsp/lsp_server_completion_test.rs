@@ -16,7 +16,7 @@ use ts_goport::lsp::lsproto;
 use super::lsptestutil::{self, LspClient, result_response};
 use super::projecttestutil::files;
 
-// Go: server_completion_test.go:19 initCompletionClient
+// Go: server_completion_test.go:20 initCompletionClient
 pub(super) fn init_completion_client(cwd: &str, entries: &[(&str, &str)]) -> LspClient {
     let on_server_request: lsptestutil::ServerRequestHandler = Arc::new(|req| {
         if req.method == lsproto::Method::WORKSPACE_CONFIGURATION {
@@ -61,7 +61,7 @@ pub(super) fn init_completion_client(cwd: &str, entries: &[(&str, &str)]) -> Lsp
     client
 }
 
-// Go: server_completion_test.go:65 completionItems
+// Go: server_completion_test.go:66 completionItems
 fn completion_items(resp: Option<lsproto::CompletionResponse>) -> Vec<lsproto::CompletionItem> {
     let Some(resp) = resp else {
         return Vec::new();
@@ -72,7 +72,7 @@ fn completion_items(resp: Option<lsproto::CompletionResponse>) -> Vec<lsproto::C
     resp.items.unwrap_or_default()
 }
 
-// Go: server_completion_test.go:75 findCompletionItem
+// Go: server_completion_test.go:76 findCompletionItem
 fn find_completion_item<'a>(
     items: &'a [lsproto::CompletionItem],
     label: &str,
@@ -137,7 +137,7 @@ fn assert_some_var_auto_import(
 const TSCONFIG: &str = r#"{"compilerOptions": {"module": "esnext", "target": "esnext"}}"#;
 
 child_test! {
-    // Go: server_completion_test.go:86 TestCompletionAfterFileClose
+    // Go: server_completion_test.go:87 TestCompletionAfterFileClose
     fn completion_after_file_close() {
         let client = init_completion_client(
             "/home/projects",
@@ -161,7 +161,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:131 TestCompletionWithConcurrentFileClose
+    // Go: server_completion_test.go:132 TestCompletionWithConcurrentFileClose
     fn completion_with_concurrent_file_close() {
         let client = init_completion_client(
             "/home/projects",
@@ -188,7 +188,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:176 TestCompletionForUnopenedFile
+    // Go: server_completion_test.go:177 TestCompletionForUnopenedFile
     fn completion_for_unopened_file() {
         let client = init_completion_client(
             "/home/projects",
@@ -206,7 +206,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:200 TestAutoImportCompletionForUnopenedFile
+    // Go: server_completion_test.go:201 TestAutoImportCompletionForUnopenedFile
     fn auto_import_completion_for_unopened_file() {
         let client = init_completion_client(
             "/home/projects",
@@ -224,7 +224,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:235 TestCompletionSnapshotFreezing
+    // Go: server_completion_test.go:236 TestCompletionSnapshotFreezing
     fn completion_snapshot_freezing() {
         let client = init_completion_client(
             "/home/projects",

@@ -43,7 +43,7 @@ fn file_text(files: &FileMap, path: &str) -> String {
     String::from_utf8(files[path].data.clone()).expect("FileMap value is text")
 }
 
-// Go: tscbuild_test.go:1914 TestBuildProgramUpdates
+// Go: tscbuild_test.go:3170 TestBuildProgramUpdates
 fn program_updates_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -643,9 +643,9 @@ fn build_program_updates_watch() {
     );
 }
 
-// Go: tscbuild_test.go:2406 TestBuildProjectsBuilding
+// Go: tscbuild_test.go:3679 TestBuildProjectsBuilding
 fn projects_building_inputs() -> Vec<TscInput> {
-    // Go: tscbuild_test.go:2408 addPackageFiles
+    // Go: tscbuild_test.go:3681 addPackageFiles
     fn add_package_files(files: &mut FileMap, index: usize) {
         files.insert(
             go_sprintf(
@@ -675,7 +675,7 @@ fn projects_building_inputs() -> Vec<TscInput> {
             .into(),
         );
     }
-    // Go: tscbuild_test.go:2420 addSolution
+    // Go: tscbuild_test.go:3693 addSolution
     fn add_solution(files: &mut FileMap, count: usize) {
         let mut pkg_references = Vec::new();
         for i in 0..count {
@@ -696,7 +696,7 @@ fn projects_building_inputs() -> Vec<TscInput> {
             .into(),
         );
     }
-    // Go: tscbuild_test.go:2433 files
+    // Go: tscbuild_test.go:1251 files
     fn files(count: usize) -> FileMap {
         let mut files = FileMap::new();
         for i in 0..count {
@@ -706,7 +706,7 @@ fn projects_building_inputs() -> Vec<TscInput> {
         files
     }
 
-    // Go: tscbuild_test.go:2442 getTestCases
+    // Go: tscbuild_test.go:3715 getTestCases
     fn get_test_cases(pkg_count: usize, builders: usize) -> Vec<TscInput> {
         let edits = vec![
             TscEdit {
@@ -801,10 +801,10 @@ fn build_projects_building_watch() {
     );
 }
 
-// Go: tscbuild_test.go:2503 TestBuildProjectReferenceWithRootDirInParent
+// Go: tscbuild_test.go:3776 TestBuildProjectReferenceWithRootDirInParent
 #[test]
 fn build_project_reference_with_root_dir_in_parent() {
-    // Go: tscbuild_test.go:2505 getBuildProjectReferenceWithRootDirInParentFileMap
+    // Go: tscbuild_test.go:3778 getBuildProjectReferenceWithRootDirInParentFileMap
     fn get_build_project_reference_with_root_dir_in_parent_file_map(
         modify: Option<fn(&mut FileMap)>,
     ) -> FileMap {
@@ -1017,7 +1017,7 @@ fn build_project_reference_with_root_dir_in_parent() {
     );
 }
 
-// Go: tscbuild_test.go:2655 TestBuildReexport
+// Go: tscbuild_test.go:3928 TestBuildReexport
 // PORT: every input of this Go test is a watch input, so there is no
 // non-watch test.
 fn reexport_inputs() -> Vec<TscInput> {
@@ -1098,7 +1098,7 @@ fn build_reexport_watch() {
     run_tsc_inputs("reexport", reexport_inputs(), WatchFilter::WatchOnly);
 }
 
-// Go: tscbuild_test.go:2724 TestBuildResolveJsonModule
+// Go: tscbuild_test.go:3997 TestBuildResolveJsonModule
 #[test]
 fn build_resolve_json_module() {
     // Go: tscbuild_test.go:2726 buildResolveJsonModuleScenario
@@ -1111,7 +1111,7 @@ fn build_resolve_json_module() {
         modify_files: Option<fn(&mut FileMap)>,
         edits: Vec<TscEdit>,
     }
-    // Go: tscbuild_test.go:2734 getBuildResolveJsonModuleFileMap
+    // Go: tscbuild_test.go:4007 getBuildResolveJsonModuleFileMap
     fn get_build_resolve_json_module_file_map(
         composite: bool,
         s: &BuildResolveJsonModuleScenario,
@@ -1153,7 +1153,7 @@ fn build_resolve_json_module() {
         }
         files
     }
-    // Go: tscbuild_test.go:2768 getBuildResolveJsonModuleTestCases
+    // Go: tscbuild_test.go:4041 getBuildResolveJsonModuleTestCases
     fn get_build_resolve_json_module_test_cases(
         scenarios: &[BuildResolveJsonModuleScenario],
     ) -> Vec<TscInput> {
@@ -1352,9 +1352,9 @@ fn build_resolve_json_module() {
     run_tsc_inputs("resolveJsonModule", test_cases, WatchFilter::NonWatch);
 }
 
-// Go: tscbuild_test.go:2924 TestBuildRoots
+// Go: tscbuild_test.go:4197 TestBuildRoots
 fn roots_inputs() -> Vec<TscInput> {
-    // Go: tscbuild_test.go:2926 getBuildRootsFromProjectReferencedProjectFileMap
+    // Go: tscbuild_test.go:4199 getBuildRootsFromProjectReferencedProjectFileMap
     fn get_build_roots_from_project_referenced_project_file_map(server_first: bool) -> FileMap {
         let include = if server_first {
             r#""src/**/*.ts", "../shared/src/**/*.ts""#
@@ -1412,7 +1412,7 @@ fn roots_inputs() -> Vec<TscInput> {
 			}"#, &[&include])),
         }
     }
-    // Go: tscbuild_test.go:2979 getBuildRootsFromProjectReferencedProjectTestEdits
+    // Go: tscbuild_test.go:4252 getBuildRootsFromProjectReferencedProjectTestEdits
     fn get_build_roots_from_project_referenced_project_test_edits() -> Vec<TscEdit> {
         vec![
             no_change(),
@@ -1626,9 +1626,9 @@ fn build_roots_watch() {
     run_tsc_inputs("roots", roots_inputs(), WatchFilter::WatchOnly);
 }
 
-// Go: tscbuild_test.go:3149 TestBuildSample
+// Go: tscbuild_test.go:4422 TestBuildSample
 fn sample_inputs() -> Vec<TscInput> {
-    // Go: tscbuild_test.go:3152 getLogicConfig
+    // Go: tscbuild_test.go:4425 getLogicConfig
     fn get_logic_config() -> String {
         dedent(
             r#"
@@ -1646,7 +1646,7 @@ fn sample_inputs() -> Vec<TscInput> {
         )
     }
 
-    // Go: tscbuild_test.go:3167 getBuildSampleFileMap
+    // Go: tscbuild_test.go:4440 getBuildSampleFileMap
     fn get_build_sample_file_map(modify: Option<fn(&mut FileMap)>) -> FileMap {
         let mut files = file_map! {
             "/user/username/projects/sample1/core/tsconfig.json" => dedent(r#"
@@ -1703,7 +1703,7 @@ fn sample_inputs() -> Vec<TscInput> {
         }
         files
     }
-    // Go: tscbuild_test.go:3223 getStopBuildOnErrorTests
+    // Go: tscbuild_test.go:4496 getStopBuildOnErrorTests
     // PORT: Go `options == nil` is `options.is_none()`.
     fn get_stop_build_on_error_tests(options: Option<Vec<String>>) -> Vec<TscInput> {
         let no_change = if options.is_none() {
@@ -1794,7 +1794,7 @@ fn sample_inputs() -> Vec<TscInput> {
             },
         ]
     }
-    // Go: tscbuild_test.go:3280 getBuildSampleCoreChangeEdits
+    // Go: tscbuild_test.go:4553 getBuildSampleCoreChangeEdits
     fn get_build_sample_core_change_edits() -> Vec<TscEdit> {
         vec![
             TscEdit {
@@ -1822,7 +1822,7 @@ class someClass2 { }",
             no_change(),
         ]
     }
-    // Go: tscbuild_test.go:3305 getBuildSampleWatchDtsChangingEdits
+    // Go: tscbuild_test.go:4578 getBuildSampleWatchDtsChangingEdits
     fn get_build_sample_watch_dts_changing_edits() -> Vec<TscEdit> {
         vec![
             TscEdit {
@@ -1862,7 +1862,7 @@ class someClass2 { }",
             },
         ]
     }
-    // Go: tscbuild_test.go:3328 getBuildSampleWatchNonDtsChangingEdits
+    // Go: tscbuild_test.go:4601 getBuildSampleWatchNonDtsChangingEdits
     fn get_build_sample_watch_non_dts_changing_edits() -> Vec<TscEdit> {
         vec![TscEdit {
             caption: "Make local change to core".into(),
@@ -1875,7 +1875,7 @@ class someClass2 { }",
             ..Default::default()
         }]
     }
-    // Go: tscbuild_test.go:3338 getBuildSampleWatchNewFileEdits
+    // Go: tscbuild_test.go:4611 getBuildSampleWatchNewFileEdits
     fn get_build_sample_watch_new_file_edits() -> Vec<TscEdit> {
         vec![
             TscEdit {
@@ -1900,7 +1900,7 @@ class someClass2 { }",
             },
         ]
     }
-    // Go: tscbuild_test.go:3354 makeCircularReferences
+    // Go: tscbuild_test.go:4627 makeCircularReferences
     fn make_circular_references(files: &mut FileMap) {
         files.insert(
             "/user/username/projects/sample1/core/tsconfig.json".into(),
@@ -1919,7 +1919,7 @@ class someClass2 { }",
             .into(),
         );
     }
-    // Go: tscbuild_test.go:3366 getIncrementalErrorTest
+    // Go: tscbuild_test.go:4639 getIncrementalErrorTest
     fn get_incremental_error_test(sub_scenario: &str, options: &[&str]) -> TscInput {
         let mut expected_diff_with_logic_error = String::new();
         if options.contains(&"--stopBuildOnErrors") {
@@ -2730,10 +2730,10 @@ fn build_sample_watch() {
     run_tsc_inputs("sample", sample_inputs(), WatchFilter::WatchOnly);
 }
 
-// Go: tscbuild_test.go:3973 TestBuildTransitiveReferences
+// Go: tscbuild_test.go:5246 TestBuildTransitiveReferences
 #[test]
 fn build_transitive_references() {
-    // Go: tscbuild_test.go:3976 getBuildTransitiveReferencesFileMap
+    // Go: tscbuild_test.go:5249 getBuildTransitiveReferencesFileMap
     fn get_build_transitive_references_file_map(modify: Option<fn(&mut FileMap)>) -> FileMap {
         let mut files = file_map! {
             "/user/username/projects/transitiveReferences/refs/a.d.ts" => dedent(r"
@@ -2825,7 +2825,7 @@ export const b = new A();".into(),
     run_tsc_inputs("transitiveReferences", test_cases, WatchFilter::NonWatch);
 }
 
-// Go: tscbuild_test.go:4061 TestBuildSolutionProject
+// Go: tscbuild_test.go:5334 TestBuildSolutionProject
 #[test]
 fn build_solution_project() {
     let test_cases = vec![
@@ -2998,7 +2998,7 @@ fn build_solution_project() {
     run_tsc_inputs("solution", test_cases, WatchFilter::NonWatch);
 }
 
-// Go: tscbuild_test.go:4225 TestBuildProjectReferenceRedirectWithMultipleSubProjects
+// Go: tscbuild_test.go:5498 TestBuildProjectReferenceRedirectWithMultipleSubProjects
 #[test]
 fn build_project_reference_redirect_with_multiple_sub_projects() {
     let test_cases = vec![TscInput {

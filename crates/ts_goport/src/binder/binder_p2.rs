@@ -16,7 +16,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:914 bindFunctionExpression
+    // Go: binder/binder.go:924 bindFunctionExpression
     pub(super) fn bind_function_expression(&mut self, node: Node) {
         self.note_async_function(node);
         node.set_flow_node(self.current_flow);
@@ -107,7 +107,7 @@ impl Binder<'_> {
         prototype_symbol.set_parent(symbol);
     }
 
-    // Go: binder/binder.go:979 bindPropertyOrMethodOrAccessor
+    // Go: binder/binder.go:1002 bindPropertyOrMethodOrAccessor
     pub(super) fn bind_property_or_method_or_accessor(
         &mut self,
         node: Node,
@@ -127,7 +127,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:993 bindFunctionOrConstructorType
+    // Go: binder/binder.go:1016 bindFunctionOrConstructorType
     pub(super) fn bind_function_or_constructor_type(&mut self, node: Node) {
         // For a given function symbol "<...>(...) => T" we want to generate a symbol identical
         // to the one we would get for: { <...>(...): T }
@@ -146,7 +146,7 @@ impl Binder<'_> {
         type_literal_symbol.set_members(&self.heap, members);
     }
 
-    // Go: binder/binder.go:1008 addLateBoundAssignmentDeclarationToSymbol
+    // Go: binder/binder.go:1031 addLateBoundAssignmentDeclarationToSymbol
     fn add_late_bound_assignment_declaration_to_symbol(&mut self, node: Node, symbol: SymbolId) {
         let exports = get_exports(&self.heap, symbol);
         let mut assignment_symbol = exports.get(INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION);
@@ -184,7 +184,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1027 bindExpandoPropertyAssignment
+    // Go: binder/binder.go:1050 bindExpandoPropertyAssignment
     pub(super) fn bind_expando_property_assignment(&mut self, node: Node) {
         self.expando_assignments.push(ExpandoAssignmentInfo {
             node,
@@ -193,7 +193,7 @@ impl Binder<'_> {
         });
     }
 
-    // Go: binder/binder.go:1035 bindDeferredExpandoAssignments
+    // Go: binder/binder.go:1058 bindDeferredExpandoAssignments
     pub(super) fn bind_deferred_expando_assignments(&mut self) {
         for info in std::mem::take(&mut self.expando_assignments) {
             self.container = info.container;
@@ -202,7 +202,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1046 bindCommonJSTypeExports
+    // Go: binder/binder.go:1069 bindCommonJSTypeExports
     // If the given module symbol has an export= symbol, promote exports with a type or namespace meaning
     // from the module symbol onto the export= symbol and, if any such exports exist, mark the export=
     // symbol as a namespace module.
@@ -274,7 +274,7 @@ impl Binder<'_> {
     }
 }
 
-// Go: binder/binder.go:1078 getParentOfPropertyAssignment
+// Go: binder/binder.go:1098 getParentOfPropertyAssignment
 fn get_parent_of_property_assignment(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::BinaryExpression => node.left().expression(),
@@ -283,7 +283,7 @@ fn get_parent_of_property_assignment(node: Node) -> Node {
     }
 }
 
-// Go: binder/binder.go:1096 getInitializerSymbol
+// Go: binder/binder.go:1116 getInitializerSymbol
 fn get_initializer_symbol(symbol: SymbolId) -> SymbolId {
     let declaration = symbol.value_declaration();
     if declaration.is_nil() {
@@ -312,7 +312,7 @@ fn get_initializer_symbol(symbol: SymbolId) -> SymbolId {
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:1123 bindThisPropertyAssignment
+    // Go: binder/binder.go:1143 bindThisPropertyAssignment
     pub(super) fn bind_this_property_assignment(&mut self, node: Node) {
         if !is_in_js_file(node) {
             return;
@@ -358,7 +358,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1145 getThisClassAndSymbolTable
+    // Go: binder/binder.go:1165 getThisClassAndSymbolTable
     fn get_this_class_and_symbol_table(&self) -> (SymbolId, SymbolTable) {
         let this_container = self.this_container;
         match this_container.kind() {
@@ -382,7 +382,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1164 bindEnumDeclaration
+    // Go: binder/binder.go:1184 bindEnumDeclaration
     pub(super) fn bind_enum_declaration(&mut self, node: Node) {
         let (flags, excludes) = if is_enum_const(node) {
             (SymbolFlags::CONST_ENUM, SymbolFlags::CONST_ENUM_EXCLUDES)
@@ -395,7 +395,7 @@ impl Binder<'_> {
         self.bind_block_scoped_declaration(node, flags, excludes);
     }
 
-    // Go: binder/binder.go:1172 bindVariableDeclarationOrBindingElement
+    // Go: binder/binder.go:1192 bindVariableDeclarationOrBindingElement
     pub(super) fn bind_variable_declaration_or_binding_element(&mut self, node: Node) {
         let name = node.name();
         self.check_strict_mode_eval_or_arguments(node, name);
@@ -437,7 +437,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1197 bindParameter
+    // Go: binder/binder.go:1217 bindParameter
     pub(super) fn bind_parameter(&mut self, node: Node) {
         let name = node.name();
         let parent = node.parent();
@@ -484,7 +484,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1219 bindFunctionDeclaration
+    // Go: binder/binder.go:1239 bindFunctionDeclaration
     pub(super) fn bind_function_declaration(&mut self, node: Node) {
         self.note_async_function(node);
         self.check_strict_mode_function_name(node);
@@ -495,7 +495,7 @@ impl Binder<'_> {
         );
     }
 
-    // Go: binder/binder.go:1238 bindAnonymousDeclaration
+    // Go: binder/binder.go:1258 bindAnonymousDeclaration
     pub(super) fn bind_anonymous_declaration(
         &mut self,
         node: Node,
@@ -509,7 +509,7 @@ impl Binder<'_> {
         self.add_declaration_to_symbol(symbol, node, symbol_flags);
     }
 
-    // Go: binder/binder.go:1246 bindBlockScopedDeclaration
+    // Go: binder/binder.go:1266 bindBlockScopedDeclaration
     pub(super) fn bind_block_scoped_declaration(
         &mut self,
         node: Node,
@@ -532,7 +532,7 @@ impl Binder<'_> {
         );
     }
 
-    // Go: binder/binder.go:1261 bindTypeParameter
+    // Go: binder/binder.go:1281 bindTypeParameter
     pub(super) fn bind_type_parameter(&mut self, node: Node) {
         if node.parent().kind() == SyntaxKind::InferType {
             let container = get_infer_type_container(node.parent());
@@ -557,7 +557,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1274 lookupEntity
+    // Go: binder/binder.go:1294 lookupEntity
     fn lookup_entity(&self, node: Node, container: Node) -> SymbolId {
         if is_identifier(node) {
             return self.lookup_name(node.text_name(), container);
@@ -603,7 +603,7 @@ impl Binder<'_> {
         SymbolId::NIL
     }
 
-    // Go: binder/binder.go:1309 checkContextualIdentifier
+    // Go: binder/binder.go:1336 checkContextualIdentifier
     // The binder visits every node in the syntax tree so it is a convenient place to perform a single localized
     // check for reserved words used as identifiers in strict mode code, as well as `yield` or `await` in
     // [Yield] or [Await] contexts, respectively.
@@ -640,7 +640,7 @@ impl Binder<'_> {
         self.error_on_node(node, message, args![declaration_name_to_string(node)]);
     }
 
-    // Go: binder/binder.go:1331 checkPrivateIdentifier
+    // Go: binder/binder.go:1358 checkPrivateIdentifier
     pub(super) fn check_private_identifier(&mut self, node: Node) {
         // Report error only if there are no parse errors in file
         if node.text() == "#constructor" && self.info.diagnostics.is_empty() {
@@ -652,7 +652,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1340 getStrictModeIdentifierMessage
+    // Go: binder/binder.go:1367 getStrictModeIdentifierMessage
     fn get_strict_mode_identifier_message(
         &self,
         node: Node,
@@ -668,7 +668,7 @@ impl Binder<'_> {
         diag::Identifier_expected_0_is_a_reserved_word_in_strict_mode
     }
 
-    // Go: binder/binder.go:1374 checkStrictModeFunctionName
+    // Go: binder/binder.go:1401 checkStrictModeFunctionName
     fn check_strict_mode_function_name(&mut self, node: Node) {
         if !node.flags().intersects(NodeFlags::AMBIENT) {
             // It is a SyntaxError if the identifier eval or arguments appears within a FormalParameterList of a strict mode FunctionDeclaration or FunctionExpression (13.1))
@@ -676,7 +676,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1392 checkStrictModeBinaryExpression
+    // Go: binder/binder.go:1419 checkStrictModeBinaryExpression
     pub(super) fn check_strict_mode_binary_expression(&mut self, node: Node) {
         let left = node.left();
         // `bind_binary_expression` tested the operator.
@@ -687,14 +687,14 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1401 checkStrictModeCatchClause
+    // Go: binder/binder.go:1428 checkStrictModeCatchClause
     pub(super) fn check_strict_mode_catch_clause(&mut self, node: Node) {
         // It is a SyntaxError if a TryStatement with a Catch occurs within strict code and the Identifier of the
         // Catch production is eval or arguments
         self.check_strict_mode_eval_or_arguments(node, node.variable_declaration().name());
     }
 
-    // Go: binder/binder.go:1410 checkStrictModeDeleteExpression
+    // Go: binder/binder.go:1437 checkStrictModeDeleteExpression
     pub(super) fn check_strict_mode_delete_expression(&mut self, node: Node) {
         // Grammar checking
         let expression = node.expression();
@@ -709,7 +709,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1420 checkStrictModePostfixUnaryExpression
+    // Go: binder/binder.go:1447 checkStrictModePostfixUnaryExpression
     pub(super) fn check_strict_mode_postfix_unary_expression(&mut self, node: Node) {
         // Grammar checking
         // The identifier eval or arguments may not appear as the LeftHandSideExpression of an
@@ -718,7 +718,7 @@ impl Binder<'_> {
         self.check_strict_mode_eval_or_arguments(node, node.operand());
     }
 
-    // Go: binder/binder.go:1428 checkStrictModePrefixUnaryExpression
+    // Go: binder/binder.go:1455 checkStrictModePrefixUnaryExpression
     pub(super) fn check_strict_mode_prefix_unary_expression(&mut self, node: Node) {
         // Grammar checking
         let operator = node.operator();
@@ -728,7 +728,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1436 checkStrictModeWithStatement
+    // Go: binder/binder.go:1463 checkStrictModeWithStatement
     pub(super) fn check_strict_mode_with_statement(&mut self, node: Node) {
         // Grammar checking for withStatement
         self.error_on_first_token(
@@ -738,7 +738,7 @@ impl Binder<'_> {
         );
     }
 
-    // Go: binder/binder.go:1441 checkStrictModeLabeledStatement
+    // Go: binder/binder.go:1468 checkStrictModeLabeledStatement
     pub(super) fn check_strict_mode_labeled_statement(&mut self, node: Node) {
         // Grammar checking for labeledStatement
         let statement = node.statement();
@@ -747,7 +747,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1457 checkStrictModeEvalOrArguments
+    // Go: binder/binder.go:1484 checkStrictModeEvalOrArguments
     fn check_strict_mode_eval_or_arguments(&mut self, context_node: Node, name: Node) {
         if is_eval_or_arguments_identifier(name) {
             // We check first if the name is inside class declaration or class expression; if so give explicit message
@@ -773,7 +773,7 @@ impl Binder<'_> {
     }
 }
 
-// Go: binder/binder.go:1227 getInferTypeContainer
+// Go: binder/binder.go:1247 getInferTypeContainer
 fn get_infer_type_container(node: Node) -> Node {
     let extends_type = find_ancestor(node, |n| {
         let parent = n.parent();
@@ -782,7 +782,7 @@ fn get_infer_type_container(node: Node) -> Node {
     extends_type.parent()
 }
 
-// Go: binder/binder.go:1353 isUseStrictPrologueDirective
+// Go: binder/binder.go:1380 isUseStrictPrologueDirective
 // Should be called only on prologue directives (ast.IsPrologueDirective(node) should be true)
 pub fn is_use_strict_prologue_directive(source_file: Node, node: Node) -> bool {
     let node_text = get_source_text_of_node_from_source_file(
@@ -795,7 +795,7 @@ pub fn is_use_strict_prologue_directive(source_file: Node, node: Node) -> bool {
     node_text == "\"use strict\"" || node_text == "'use strict'"
 }
 
-// Go: binder/binder.go:1360 FindUseStrictPrologue
+// Go: binder/binder.go:1387 FindUseStrictPrologue
 pub fn find_use_strict_prologue(source_file: Node, statements: &[Node]) -> Node {
     statements
         .iter()
@@ -805,7 +805,7 @@ pub fn find_use_strict_prologue(source_file: Node, statements: &[Node]) -> Node 
         .unwrap_or(Node::NIL)
 }
 
-// Go: binder/binder.go:1449 isEvalOrArgumentsIdentifier
+// Go: binder/binder.go:1476 isEvalOrArgumentsIdentifier
 fn is_eval_or_arguments_identifier(node: Node) -> bool {
     is_identifier(node) && {
         let name = node.name_text().0;
@@ -814,7 +814,7 @@ fn is_eval_or_arguments_identifier(node: Node) -> bool {
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:1479 bindContainer
+    // Go: binder/binder.go:1506 bindContainer
     // All container nodes are kept on a linked list in declaration order. This list is used by
     // the getLocalNameOfContainer function in the type checker to validate that the local name
     // used for a container is unique.
@@ -978,7 +978,7 @@ impl Binder<'_> {
         self.block_scope_container = saved_block_scope_container;
     }
 
-    // Go: binder/binder.go:1628 declareCommonJSVariable
+    // Go: binder/binder.go:1656 declareCommonJSVariable
     fn declare_common_js_variable(&mut self, name: &str) {
         let locals = self.get_locals(self.file);
         if locals.get(name).is_nil() {
@@ -1005,7 +1005,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1646 bindChildren
+    // Go: binder/binder.go:1674 bindChildren
     //
     // PORT: every bind leaves `in_assignment_pattern` as it found it, and it is
     // rarely set. So only a set value is saved.
@@ -1102,29 +1102,29 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1745 bindEachChild
+    // Go: binder/binder.go:1773 bindEachChild
     pub(super) fn bind_each_child(&mut self, node: Node) {
         node.each_child(|child| self.bind(child));
     }
 
-    // Go: binder/binder.go:1749 bindEach
+    // Go: binder/binder.go:1777 bindEach
     pub(super) fn bind_each(&mut self, nodes: NodeSlice) {
         for node in nodes {
             self.bind(node);
         }
     }
 
-    // Go: binder/binder.go:1755 bindNodeList
+    // Go: binder/binder.go:1783 bindNodeList
     pub(super) fn bind_node_list(&mut self, node_list: NodeList) {
         self.bind_each(node_list.nodes());
     }
 
-    // Go: binder/binder.go:1761 bindModifiers
+    // Go: binder/binder.go:1789 bindModifiers
     pub(super) fn bind_modifiers(&mut self, modifiers: ModifierList) {
         self.bind_each(modifiers.nodes());
     }
 
-    // Go: binder/binder.go:1767 bindEachStatementFunctionsFirst
+    // Go: binder/binder.go:1795 bindEachStatementFunctionsFirst
     fn bind_each_statement_functions_first(&mut self, statements: NodeList) {
         for node in statements.nodes() {
             if node.kind() == SyntaxKind::FunctionDeclaration {
@@ -1138,7 +1138,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1780 setContinueTarget
+    // Go: binder/binder.go:1808 setContinueTarget
     pub(super) fn set_continue_target(&mut self, node: Node, target: FlowNodeId) -> FlowNodeId {
         let mut node = node.parent();
         for label in self.active_labels.iter_mut().rev() {
@@ -1151,7 +1151,7 @@ impl Binder<'_> {
         target
     }
 
-    // Go: binder/binder.go:1790 doWithConditionalBranches
+    // Go: binder/binder.go:1818 doWithConditionalBranches
     pub(super) fn do_with_conditional_branches(
         &mut self,
         action: impl FnOnce(&mut Self, Node),
@@ -1166,7 +1166,7 @@ impl Binder<'_> {
         self.current_false_target = saved_false_target;
     }
 
-    // Go: binder/binder.go:1800 bindCondition
+    // Go: binder/binder.go:1828 bindCondition
     pub(super) fn bind_condition(
         &mut self,
         node: Node,
@@ -1193,7 +1193,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1808 bindIterativeStatement
+    // Go: binder/binder.go:1836 bindIterativeStatement
     pub(super) fn bind_iterative_statement(
         &mut self,
         node: Node,

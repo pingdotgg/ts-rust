@@ -6,7 +6,7 @@ use crate::prelude::*;
 use goport_cell::small::SmallVec;
 
 impl Checker {
-    // Go: checker/checker.go:20888 reportErrorsFromWidening
+    // Go: checker/checker.go:21176 reportErrorsFromWidening
     pub fn report_errors_from_widening(
         &mut self,
         declaration: Node,
@@ -32,7 +32,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:20899 shouldReportErrorsFromWideningWithContextualSignature
+    // Go: checker/checker.go:21187 shouldReportErrorsFromWideningWithContextualSignature
     pub fn should_report_errors_from_widening_with_contextual_signature(
         &mut self,
         declaration: Node,
@@ -88,7 +88,7 @@ impl Checker {
     // are on a best effort basis. Currently, if the null or undefined that causes widening is inside
     // an object literal property (arbitrarily deeply), this function reports an error. If no error is
     // reported, reportImplicitAnyError is a suitable fallback to report a general error.
-    // Go: checker/checker.go:20933 reportWideningErrorsInType
+    // Go: checker/checker.go:21221 reportWideningErrorsInType
     pub fn report_widening_errors_in_type(&mut self, t: TypeId) -> bool {
         let mut error_reported = false;
         if t.object_flags()
@@ -146,7 +146,7 @@ impl Checker {
         error_reported
     }
 
-    // Go: checker/checker.go:20971 getTypePredicateFromBody
+    // Go: checker/checker.go:21259 getTypePredicateFromBody
     pub fn get_type_predicate_from_body(&mut self, fn_: Node) -> TypePredicateId {
         match fn_.kind() {
             SyntaxKind::Constructor | SyntaxKind::GetAccessor | SyntaxKind::SetAccessor => {
@@ -189,7 +189,7 @@ impl Checker {
         single_return
     }
 
-    // Go: checker/checker.go:21001 checkIfExpressionRefinesAnyParameter
+    // Go: checker/checker.go:21289 checkIfExpressionRefinesAnyParameter
     pub fn check_if_expression_refines_any_parameter(
         &mut self,
         fn_: Node,
@@ -224,7 +224,7 @@ impl Checker {
         TypePredicateId::NIL
     }
 
-    // Go: checker/checker.go:21021 checkIfExpressionRefinesParameter
+    // Go: checker/checker.go:21309 checkIfExpressionRefinesParameter
     pub fn check_if_expression_refines_parameter(
         &mut self,
         fn_: Node,
@@ -269,7 +269,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:21044 addOptionalTypeMarker
+    // Go: checker/checker.go:21332 addOptionalTypeMarker
     pub fn add_optional_type_marker(&mut self, t: TypeId) -> TypeId {
         if self.strict_null_checks {
             let optional_type = self.optional_type;
@@ -278,13 +278,13 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:21051 instantiateSignature
+    // Go: checker/checker.go:21339 instantiateSignature
     pub fn instantiate_signature(&mut self, sig: SignatureId, m: MapperId) -> SignatureId {
         let erase = m == self.permissive_mapper;
         self.instantiate_signature_ex(sig, m, erase /*eraseTypeParameters*/)
     }
 
-    // Go: checker/checker.go:21055 instantiateSignatureEx
+    // Go: checker/checker.go:21343 instantiateSignatureEx
     pub fn instantiate_signature_ex(
         &mut self,
         sig: SignatureId,
@@ -329,7 +329,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:21078 instantiateIndexInfo
+    // Go: checker/checker.go:21366 instantiateIndexInfo
     pub fn instantiate_index_info(&mut self, info: IndexInfoId, m: MapperId) -> IndexInfoId {
         let value_type = info.value_type();
         let new_value_type = self.instantiate_type(value_type, m);
@@ -479,7 +479,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:21174 createInstantiatedSymbolTable
+    // Go: checker/checker.go:21465 createInstantiatedSymbolTable
     pub fn create_instantiated_symbol_table(
         &mut self,
         symbols: &[SymbolId],
@@ -568,7 +568,7 @@ impl Checker {
     // feasible to perform a complete analysis in all cases. In particular, property members with types
     // inferred from their initializers and function members with inferred return types are conservatively
     // assumed not to be free of "this" references.
-    // Go: checker/checker.go:21239 isThisless
+    // Go: checker/checker.go:21517 isThisless
     pub fn is_thisless(&self, symbol: SymbolId) -> bool {
         let declarations = symbol.declarations();
         if declarations.len() == 1 {
@@ -597,7 +597,7 @@ impl Checker {
 
     /// The new symbol of Go `instantiateSymbol` for source `s`: its flags with
     /// TRANSIENT, the check flags it keeps with INSTANTIATED, and the data that
-    /// Go `newSharedDataSymbol` (checker.go:14346, #64691) shares with `s`: name,
+    /// Go `newSharedDataSymbol` (checker.go:14388, #64691) shares with `s`: name,
     /// declarations, value declaration, parent, members, exports and export
     /// symbol.
     /// PORT: Go shares one `symbolData`, so a later set on either symbol writes
@@ -622,7 +622,7 @@ impl Checker {
 
 // A variable-like declaration is free of this references if it has a type annotation
 // that is thisless, or if it has no type annotation and no initializer (and is thus of type any).
-// Go: checker/checker.go:21258 isThislessVariableLikeDeclaration
+// Go: checker/checker.go:21536 isThislessVariableLikeDeclaration
 pub fn is_thisless_variable_like_declaration(node: Node) -> bool {
     let type_node = node.type_();
     if type_node.is_some() {
@@ -634,7 +634,7 @@ pub fn is_thisless_variable_like_declaration(node: Node) -> bool {
 // A type is free of this references if it's the any, string, number, boolean, symbol, or void keyword, a string
 // literal type, an array with an element type that is free of this references, or a type reference that is
 // free of this references.
-// Go: checker/checker.go:21269 isThislessType
+// Go: checker/checker.go:21547 isThislessType
 pub fn is_thisless_type(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::AnyKeyword
@@ -658,7 +658,7 @@ pub fn is_thisless_type(node: Node) -> bool {
 // A function-like declaration is considered free of `this` references if it has a return type
 // annotation that is free of this references and if each parameter is thisless and if
 // each type parameter (if present) is thisless.
-// Go: checker/checker.go:21285 isThislessFunctionLikeDeclaration
+// Go: checker/checker.go:21563 isThislessFunctionLikeDeclaration
 pub fn is_thisless_function_like_declaration(node: Node) -> bool {
     let return_type = node.type_();
     (is_constructor_declaration(node) || return_type.is_some() && is_thisless_type(return_type))
@@ -673,14 +673,14 @@ pub fn is_thisless_function_like_declaration(node: Node) -> bool {
 }
 
 // A type parameter is thisless if its constraint is thisless, or if it has no constraint. */
-// Go: checker/checker.go:21293 isThislessTypeParameter
+// Go: checker/checker.go:21571 isThislessTypeParameter
 pub fn is_thisless_type_parameter(node: Node) -> bool {
     let constraint = node.constraint();
     constraint.is_nil() || is_thisless_type(constraint)
 }
 
 impl Checker {
-    // Go: checker/checker.go:21298 getDefaultConstructSignatures
+    // Go: checker/checker.go:21576 getDefaultConstructSignatures
     pub fn get_default_construct_signatures(&mut self, class_type: TypeId) -> Vec<SignatureId> {
         let base_constructor_type = self.get_base_constructor_type_of_class(class_type);
         let base_signatures =
@@ -768,7 +768,7 @@ impl Checker {
         self.get_property_name_from_type(t).into()
     }
 
-    // Go: checker/checker.go:21335 resolveMappedTypeMembers
+    // Go: checker/checker.go:21613 resolveMappedTypeMembers
     pub fn resolve_mapped_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         let members = SymbolTable::new(&self.heap);
         let mut index_infos: Vec<IndexInfoId> = Vec::new();
@@ -939,7 +939,7 @@ impl Checker {
         self.write_type_members_ex(resolved, members, in_order, List::NIL, 0, index_infos);
     }
 
-    // Go: checker/checker.go:21425 getTypeOfMappedSymbol
+    // Go: checker/checker.go:21703 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let slot = links.resolved_type();
@@ -1009,7 +1009,7 @@ impl Checker {
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower
     // bound includes those keys that are known to always be present, for example because
     // because of constraints on type parameters (e.g. 'keyof T' for a constrained T).
-    // Go: checker/checker.go:21462 getLowerBoundOfKeyType
+    // Go: checker/checker.go:21740 getLowerBoundOfKeyType
     pub fn get_lower_bound_of_key_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::INDEX) {
@@ -1066,7 +1066,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:21493 resolveUnionTypeMembers
+    // Go: checker/checker.go:21771 resolveUnionTypeMembers
     pub fn resolve_union_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         // The members and properties collections are empty for union types. To get all properties of a union
         // type use getPropertiesOfType (only the language service uses this).
@@ -1102,7 +1102,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/checker.go:21512 getArrayMemberCallSignatures
+    // Go: checker/checker.go:21790 getArrayMemberCallSignatures
     pub fn get_array_member_call_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
         // Check if union is exclusively instantiations of a member of the global Array or ReadonlyArray type.
         let mut member_name = Name::EMPTY;
@@ -1140,7 +1140,7 @@ impl Checker {
             .to_vec()
     }
 
-    // Go: checker/checker.go:21535 isArrayOrTupleSymbol
+    // Go: checker/checker.go:21813 isArrayOrTupleSymbol
     pub fn is_array_or_tuple_symbol(&mut self, symbol: SymbolId) -> bool {
         if symbol.is_nil() {
             return false;
@@ -1160,7 +1160,7 @@ impl Checker {
                 .is_some()
     }
 
-    // Go: checker/checker.go:21542 isReadonlyArraySymbol
+    // Go: checker/checker.go:21820 isReadonlyArraySymbol
     pub fn is_readonly_array_symbol(&mut self, symbol: SymbolId) -> bool {
         if symbol.is_nil() {
             return false;
@@ -1177,7 +1177,7 @@ impl Checker {
     // Generic signatures must match exactly, but non-generic signatures are allowed to have extra optional
     // parameters and may differ in return types. When signatures differ in return types, the resulting return
     // type is the union of the constituent return types.
-    // Go: checker/checker.go:21553 getUnionSignatures
+    // Go: checker/checker.go:21831 getUnionSignatures
     // PORT: `types` are the types that have the lists.
     pub fn get_union_signatures(
         &mut self,
@@ -1302,7 +1302,7 @@ impl Checker {
         a == b || list(a).same(list(b))
     }
 
-    // Go: checker/checker.go:21624 combineUnionOrIntersectionMemberSignatures
+    // Go: checker/checker.go:21902 combineUnionOrIntersectionMemberSignatures
     pub fn combine_union_or_intersection_member_signatures(
         &mut self,
         left: SignatureId,
@@ -1378,7 +1378,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:21663 combineUnionOrIntersectionParameters
+    // Go: checker/checker.go:21941 combineUnionOrIntersectionParameters
     pub fn combine_union_or_intersection_parameters(
         &mut self,
         left: SignatureId,
@@ -1488,7 +1488,7 @@ impl Checker {
         params
     }
 
-    // Go: checker/checker.go:21729 combineUnionOrIntersectionThisParam
+    // Go: checker/checker.go:22007 combineUnionOrIntersectionThisParam
     pub fn combine_union_or_intersection_this_param(
         &mut self,
         left: SymbolId,
@@ -1516,7 +1516,7 @@ impl Checker {
         self.create_symbol_with_type(left, this_type)
     }
 
-    // Go: checker/checker.go:21743 resolveIntersectionTypeMembers
+    // Go: checker/checker.go:22021 resolveIntersectionTypeMembers
     pub fn resolve_intersection_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         // The members and properties collections are empty for intersection types. To get all properties of an
         // intersection type use getPropertiesOfType (only the language service uses this).
@@ -1569,7 +1569,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/checker.go:21776 appendSignatures
+    // Go: checker/checker.go:22054 appendSignatures
     pub fn append_signatures(
         &mut self,
         mut signatures: Vec<SignatureId>,
@@ -1596,7 +1596,7 @@ impl Checker {
         signatures
     }
 
-    // Go: checker/checker.go:21787 appendIndexInfo
+    // Go: checker/checker.go:22065 appendIndexInfo
     pub fn append_index_info(
         &mut self,
         mut index_infos: Vec<IndexInfoId>,

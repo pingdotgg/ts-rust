@@ -16,7 +16,7 @@ use ts_goport::lsp::lsproto;
 
 use super::lsptestutil;
 
-// Go: replay_test.go:28 initialArguments
+// Go: replay_test.go:31 initialArguments
 #[derive(Default)]
 struct InitialArguments {
     root_dir_uri_placeholder: String,
@@ -28,7 +28,7 @@ goport_util::json_struct!(struct "initialArguments" InitialArguments {
     root_dir_placeholder: "rootDirPlaceholder" plain,
 });
 
-// Go: replay_test.go:33 rawMessage
+// Go: replay_test.go:36 rawMessage
 #[derive(Clone, Default)]
 struct RawMessage {
     kind: String,
@@ -48,12 +48,12 @@ fn bool_flag(name: &str) -> bool {
     matches!(flag(name).as_str(), "1" | "true")
 }
 
-// Go: replay_test.go:220 isInitializationMessage
+// Go: replay_test.go:223 isInitializationMessage
 fn is_initialization_message(msg: &RawMessage) -> bool {
     msg.method == "initialize" || msg.method == "initialized"
 }
 
-// Go: replay_test.go:224 isExitMessage
+// Go: replay_test.go:227 isExitMessage
 fn is_exit_message(msg: &RawMessage) -> bool {
     msg.method == "exit" || msg.method == "shutdown"
 }
@@ -109,7 +109,7 @@ fn super_simple_messages(messages: &[RawMessage]) -> Vec<RawMessage> {
     new_messages
 }
 
-// Go: replay_test.go:40 TestReplay
+// Go: replay_test.go:42 TestReplay
 #[test]
 fn test_replay() {
     let replay = flag("TS_GOPORT_REPLAY");

@@ -87,7 +87,7 @@ COUNTS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 MOUNT = ('mount -t overlay overlay -o "lowerdir=$1,upperdir=$2/up,workdir=$2/work,userxattr" "$1" && mount --bind "$3" "$4" '
          '&& cd "$5" && shift 5 && exec "$@"')
 ENV = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "LANG": "C.UTF-8"}
-BENCH = Path.home() / "bench"  # of the snapshot goal-bench
+BENCH = Path.home() / "bench"  # of the snapshot <prefix>-bench
 GO = BENCH / "node_modules/@typescript/typescript-linux-x64/lib/tsc"
 RIVALS = {"tsrs": [BENCH / "node_modules/@tsrs/linux-x64-gnu/tsrs"], "tsrs-fast": [BENCH / "node_modules/@tsrs/linux-x64-gnu/tsrs", "--fast"],
           "bun": [BENCH / "bun-linux-x64/bun", "check", "--no-script", "--no-pretty", "--all"]}

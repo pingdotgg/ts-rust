@@ -294,7 +294,7 @@ fn each_file_has_the_jsx_factory_of_its_pragma() {
 }
 
 /// The API `emitToString` with no `emitOnly` emits JS and d.ts together
-/// (Go api/session.go:4109 `getEmitOnly` gives `EmitAll`), and with
+/// (Go api/session.go:4709 `getEmitOnly` gives `EmitAll`), and with
 /// `emitOnly` 2 the d.ts alone.
 #[test]
 fn api_emit_to_string_matches_go() {

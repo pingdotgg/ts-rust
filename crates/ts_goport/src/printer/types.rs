@@ -369,7 +369,7 @@ pub trait EmitResolver {
 // `CaseSensitivity()` and removes `GetCurrentDirectory`. The port keeps the
 // bool and the method until the emit host lanes change this trait; no emit
 // code reads the current directory.
-// Go: printer/emithost.go:11 EmitHost
+// Go: printer/emithost.go:10 EmitHost
 pub trait EmitHost {
     fn options(&self) -> &CompilerOptions;
     fn source_files(&self) -> Vec<Node>;

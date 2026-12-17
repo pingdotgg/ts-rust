@@ -110,7 +110,7 @@ pub fn compare_text_ranges(r1: TextRange, r2: TextRange) -> i32 {
     r1.end - r2.end
 }
 
-// Go: ast/ast.go:3035 CommentRange
+// Go: ast/ast.go:3045 CommentRange
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommentRange {
     pub text_range: TextRange,

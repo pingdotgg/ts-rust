@@ -235,7 +235,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> Map<K, V> {
         self.dirty.borrow_mut().insert(key, entry);
     }
 
-    // Go: project/dirty/map.go:102 Change
+    // Go: project/dirty/map.go:98 Change
     pub fn change(&self, key: &K, apply: &mut dyn FnMut(&V)) {
         if let (Some(entry), true) = self.get(key) {
             entry.change(apply);
@@ -253,7 +253,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> Map<K, V> {
         false
     }
 
-    // Go: project/dirty/map.go:118 Delete
+    // Go: project/dirty/map.go:114 Delete
     pub fn delete(&self, key: &K) {
         if !self.try_delete(key) {
             crate::core::go_panic("tried to delete a non-existent entry".to_string());

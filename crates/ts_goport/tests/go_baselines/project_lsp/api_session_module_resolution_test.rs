@@ -53,7 +53,7 @@ impl ipc::Conn for FailingModuleResolutionConn {
         Err(ctx.err().unwrap_or_else(|| errors::new("callback error")))
     }
 
-    // Go: session_module_resolution_test.go:31 failingModuleResolutionConn.Notify
+    // Go: session_module_resolution_test.go:34 failingModuleResolutionConn.Notify
     fn notify(
         &self,
         _ctx: &Context,
@@ -91,7 +91,7 @@ fn no_lib_node_next() -> CompilerOptions {
     }
 }
 
-// Go: session_module_resolution_test.go:35 TestModuleResolverUsesSnapshotFileSystem
+// Go: session_module_resolution_test.go:38 TestModuleResolverUsesSnapshotFileSystem
 child_test! {
     fn module_resolver_uses_snapshot_file_system() {
         let (project_session, _) = projecttestutil::setup(files(&[
@@ -217,7 +217,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:108 TestContentMapperModuleResolverProjectContext (ts#65047, ts#65737)
+// Go: session_module_resolution_test.go:109 TestContentMapperModuleResolverProjectContext (ts#65047, ts#65737)
 child_test! {
     fn content_mapper_module_resolver_project_context() {
         const A: &str = "/a/tsconfig.json";
@@ -299,7 +299,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:69 TestStaticModuleResolutionSpecificityAndLifetime
+// Go: session_module_resolution_test.go:164 TestStaticModuleResolutionSpecificityAndLifetime
 child_test! {
     fn static_module_resolution_specificity_and_lifetime() {
         let (project_session, _) = projecttestutil::setup(files(&[
@@ -388,7 +388,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:132 TestCreateProgramUsesStaticModuleResolutions
+// Go: session_module_resolution_test.go:227 TestCreateProgramUsesStaticModuleResolutions
 child_test! {
     fn create_program_uses_static_module_resolutions() {
         const ROOT: &str = "/home/projects/p/src/index.ts";
@@ -474,7 +474,7 @@ impl ipc::Conn for FixedResponseConn {
     }
 }
 
-// Go: session_module_resolution_test.go:184 TestCustomModuleResolutionsSkipUnsafeRewriteDiagnostic (ts#64638)
+// Go: session_module_resolution_test.go:279 TestCustomModuleResolutionsSkipUnsafeRewriteDiagnostic (ts#64638)
 child_test! {
     fn custom_module_resolutions_skip_unsafe_rewrite_diagnostic() {
         const ROOT: &str = "/home/projects/p/src/a.ts";
@@ -549,7 +549,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:243 TestStaticModuleResolutionPreservesStaticIdentity
+// Go: session_module_resolution_test.go:338 TestStaticModuleResolutionPreservesStaticIdentity
 child_test! {
     fn static_module_resolution_preserves_static_identity() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -601,7 +601,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:287 TestModuleResolutionCallbackErrorsAreReturned
+// Go: session_module_resolution_test.go:382 TestModuleResolutionCallbackErrorsAreReturned
 // PORT: the Go test builds the unexported `moduleResolverFactory` with its
 // fields. The port's factory fields are private; the test registers the
 // same registration (id 1) and connection on the session and takes the
@@ -657,7 +657,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:319 TestModuleResolutionFactoryUsesCurrentContext (ts#64519)
+// Go: session_module_resolution_test.go:414 TestModuleResolutionFactoryUsesCurrentContext (ts#64519)
 // PORT: the factory comes from the session as in
 // `module_resolution_callback_errors_are_returned`. Go compares the context
 // values; here their Done channels (each `with_cancel` context has its own).
@@ -778,7 +778,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:388 staticResolutionEntry
+// Go: session_module_resolution_test.go:498 staticResolutionEntry
 fn static_resolution_entry(
     module_name: &str,
     directory: &str,

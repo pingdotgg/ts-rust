@@ -21,7 +21,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
-// Go: server.go:18 StdioServerOptions (ts#64818)
+// Go: server.go:19 StdioServerOptions (ts#64818)
 // StdioServerOptions configures the STDIO-based API server.
 // PORT: Go `io.ReadCloser` / `io.WriteCloser` / `io.Writer` are boxed
 // `Read` / `Write` values; a nil one is `None`. `In` and `Async` are Rust
@@ -60,7 +60,7 @@ pub struct StdioServerOptions {
     pub content_mapper_spawner: Option<Rc<dyn contentmapper::Spawner>>,
 }
 
-// Go: server.go:49 StdioServer
+// Go: server.go:56 StdioServer
 // StdioServer runs an API session over STDIO using MessagePack protocol.
 // This is the entry point for the synchronous STDIO-based API used by
 // native TypeScript tooling integration.
@@ -68,7 +68,7 @@ pub struct StdioServer {
     options: StdioServerOptions,
 }
 
-// Go: server.go:54 NewStdioServer
+// Go: server.go:61 NewStdioServer
 // NewStdioServer creates a new STDIO-based API server.
 // PORT: Go keeps the `*StdioServerOptions` pointer; the server owns the
 // options here (they hold the stdin and stdout handles).
@@ -292,6 +292,8 @@ impl StdioServer {
         // If callbacks are enabled, set the connection on the FS
         if let Some(callback_fs) = &callback_fs {
             callback_fs.set_connection(ctx, conn.clone());
+            let has_callbacks = !self.options.callbacks.is_empty();
+            session.has_callbacks.set(has_callbacks);
         }
         // ts#64299
         session.set_connection(conn.clone());
@@ -384,13 +386,13 @@ mod server_tests {
         assert!(freed.get(), "a message runs the frees that wait");
     }
 
-    // Go: api/server_test.go:14 TestServerRunError/EOF
+    // Go: api/server_test.go:90 TestServerRunError/EOF
     #[test]
     fn test_server_run_error_eof() {
         assert!(server_run_error(&context::background(), Ok(())).is_ok());
     }
 
-    // Go: api/server_test.go:19 TestServerRunError/context cancellation
+    // Go: api/server_test.go:90 TestServerRunError/context cancellation
     #[test]
     fn test_server_run_error_context_cancellation() {
         let (ctx, cancel) = context::with_cancel(&context::background());
@@ -398,7 +400,7 @@ mod server_tests {
         assert!(server_run_error(&ctx, Err(context::CANCELED.clone())).is_ok());
     }
 
-    // Go: api/server_test.go:26 TestServerRunError/unrelated cancellation
+    // Go: api/server_test.go:90 TestServerRunError/unrelated cancellation
     #[test]
     fn test_server_run_error_unrelated_cancellation() {
         let err = context::CANCELED.clone();
@@ -406,7 +408,7 @@ mod server_tests {
         assert!(result.is_err_and(|result| errors::is(&result, &err)));
     }
 
-    // Go: api/server_test.go:32 TestServerRunError/context cancellation supersedes server error
+    // Go: api/server_test.go:90 TestServerRunError/context cancellation supersedes server error
     #[test]
     fn test_server_run_error_context_cancellation_supersedes_server_error() {
         let (ctx, cancel) = context::with_cancel(&context::background());

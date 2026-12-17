@@ -57,7 +57,7 @@ pub(crate) struct VarScope {
     pub(crate) initialization_statements: Nodes,
 }
 
-// Go: printer/emitcontext.go:44 NewEmitContext
+// Go: printer/emitcontext.go:45 NewEmitContext
 /// The nodes that the context makes go to the memory of the thread
 /// (`ast/heaps.rs`).
 #[must_use]
@@ -210,7 +210,7 @@ impl EmitContext {
     /// Adds the emit nodes `nodes` (`export_parse_emit_nodes` of a JS part)
     /// to this new context of the file's d.ts part, before its declaration
     /// transforms: an update or clone in those transforms copies them
-    /// (Go `SetOriginalEx`, emitcontext.go:433), so they must be here first.
+    /// (Go `SetOriginalEx`, emitcontext.go:434), so they must be here first.
     pub fn import_parse_emit_nodes(&self, nodes: ParseEmitNodes) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         for (node, emit_node) in nodes.0 {
@@ -226,12 +226,12 @@ impl EmitContext {
         &self.factory
     }
 
-    // Go: printer/emitcontext.go:54 onUpdate
+    // Go: printer/emitcontext.go:55 onUpdate
     pub(crate) fn on_update(&self, updated: Node, original: Node) {
         self.set_original(updated, original);
     }
 
-    // Go: printer/emitcontext.go:58 onClone
+    // Go: printer/emitcontext.go:59 onClone
     pub(crate) fn on_clone(&self, updated: Node, original: Node) {
         self.set_original(updated, original);
         if is_identifier(updated) || is_private_identifier(updated) {
@@ -247,7 +247,7 @@ impl EmitContext {
     // Environment tracking
     //
 
-    // Go: printer/emitcontext.go:88 StartVariableEnvironment
+    // Go: printer/emitcontext.go:89 StartVariableEnvironment
     // Starts a new VariableEnvironment used to track hoisted `var` statements and function declarations.
     //
     // NOTE: This is the equivalent of `transformContext.startLexicalEnvironment` in Strada.
@@ -256,7 +256,7 @@ impl EmitContext {
         self.start_lexical_environment();
     }
 
-    // Go: printer/emitcontext.go:96 EndVariableEnvironment
+    // Go: printer/emitcontext.go:97 EndVariableEnvironment
     // Ends the current VariableEnvironment, returning a list of statements that should be emitted at the start of the current scope.
     //
     // NOTE: This is the equivalent of `transformContext.endLexicalEnvironment` in Strada.
@@ -285,19 +285,19 @@ impl EmitContext {
         var_statement
     }
 
-    // Go: printer/emitcontext.go:115 EndAndMergeVariableEnvironmentList
+    // Go: printer/emitcontext.go:116 EndAndMergeVariableEnvironmentList
     // Invokes c.EndVariableEnvironment() and merges the results into `statements`
     pub fn end_and_merge_variable_environment_list(&self, statements: NodeList) -> NodeList {
         self.merge_environment_list(statements, &self.end_variable_environment())
     }
 
-    // Go: printer/emitcontext.go:131 EndAndMergeVariableEnvironment
+    // Go: printer/emitcontext.go:132 EndAndMergeVariableEnvironment
     // Invokes c.EndVariableEnvironment() and merges the results into `statements`
     pub fn end_and_merge_variable_environment(&self, statements: &[Node]) -> Nodes {
         self.merge_environment(statements, &self.end_variable_environment())
     }
 
-    // Go: printer/emitcontext.go:143 AddVariableDeclaration
+    // Go: printer/emitcontext.go:144 AddVariableDeclaration
     // Adds a `var` declaration to the current VariableEnvironment
     //
     // NOTE: This is the equivalent of `transformContext.hoistVariableDeclaration` in Strada.
@@ -323,7 +323,7 @@ impl EmitContext {
         f(stack.last_mut().expect("stack is empty"))
     }
 
-    // Go: printer/emitcontext.go:168 StartLexicalEnvironment
+    // Go: printer/emitcontext.go:169 StartLexicalEnvironment
     // Starts a new LexicalEnvironment used to track block-scoped `let`, `const`, and `using` declarations.
     //
     // NOTE: This is the equivalent of `transformContext.startBlockScope` in Strada.
@@ -332,7 +332,7 @@ impl EmitContext {
         self.let_scope_stack.borrow_mut().push(VarScope::default());
     }
 
-    // Go: printer/emitcontext.go:176 EndLexicalEnvironment
+    // Go: printer/emitcontext.go:177 EndLexicalEnvironment
     // Ends the current EndLexicalEnvironment, returning a list of statements that should be emitted at the start of the current scope.
     //
     // NOTE: This is the equivalent of `transformContext.endLexicalEnvironment` in Strada.
@@ -349,7 +349,7 @@ impl EmitContext {
         )
     }
 
-    // Go: printer/emitcontext.go:216 AddLexicalDeclaration
+    // Go: printer/emitcontext.go:217 AddLexicalDeclaration
     // Adds a `let` declaration to the current LexicalEnvironment.
     pub fn add_lexical_declaration(&self, name: Node) {
         let var_decl = self.factory().new_variable_declaration(
@@ -364,7 +364,7 @@ impl EmitContext {
         scope.variables.push(self.factory(), var_decl);
     }
 
-    // Go: printer/emitcontext.go:224 MergeEnvironmentList
+    // Go: printer/emitcontext.go:225 MergeEnvironmentList
     // Merges declarations produced by c.EndVariableEnvironment() or c.EndLexicalEnvironment() into a statement list
     pub fn merge_environment_list(&self, statements: NodeList, declarations: &[Node]) -> NodeList {
         match self.merge_environment_(&statements.nodes(), declarations) {
@@ -375,7 +375,7 @@ impl EmitContext {
         }
     }
 
-    // Go: printer/emitcontext.go:234 MergeEnvironment
+    // Go: printer/emitcontext.go:235 MergeEnvironment
     // Merges declarations produced by c.EndVariableEnvironment() or c.EndLexicalEnvironment() into a slice of statements
     pub fn merge_environment(&self, statements: &[Node], declarations: &[Node]) -> Nodes {
         match self.merge_environment_(statements, declarations) {
@@ -384,7 +384,7 @@ impl EmitContext {
         }
     }
 
-    // Go: printer/emitcontext.go:239 mergeEnvironment
+    // Go: printer/emitcontext.go:240 mergeEnvironment
     /// `None`: nothing changed.
     fn merge_environment_(&self, statements: &[Node], declarations: &[Node]) -> Option<Nodes> {
         if declarations.is_empty() {
@@ -446,8 +446,8 @@ impl EmitContext {
         (merged.len() != statements.len()).then_some(merged)
     }
 
-    // Go: printer/utilities.go:706 findSpanEndWithEmitContext
-    // Go: printer/utilities.go:714 findSpanEnd
+    // Go: printer/utilities.go:736 findSpanEndWithEmitContext
+    // Go: printer/utilities.go:744 findSpanEnd
     /// Where the standard prologues, the hoisted functions, the hoisted
     /// variables and the other custom prologues of `statements` end.
     fn prologue_ends(&self, statements: &[Node]) -> [usize; 4] {
@@ -466,17 +466,17 @@ impl EmitContext {
         ]
     }
 
-    // Go: printer/emitcontext.go:333 isCustomPrologue
+    // Go: printer/emitcontext.go:334 isCustomPrologue
     fn is_custom_prologue(&self, node: Node) -> bool {
         self.emit_flags(node).intersects(EmitFlags::CUSTOM_PROLOGUE)
     }
 
-    // Go: printer/emitcontext.go:337 isHoistedFunction
+    // Go: printer/emitcontext.go:338 isHoistedFunction
     fn is_hoisted_function(&self, node: Node) -> bool {
         self.is_custom_prologue(node) && is_function_declaration(node)
     }
 
-    // Go: printer/emitcontext.go:345 isHoistedVariableStatement
+    // Go: printer/emitcontext.go:346 isHoistedVariableStatement
     fn is_hoisted_variable_statement(&self, node: Node) -> bool {
         self.is_custom_prologue(node)
             && is_variable_statement(node)
@@ -492,7 +492,7 @@ impl EmitContext {
     // Name Generation
     //
 
-    // Go: printer/emitcontext.go:356 HasAutoGenerateInfo
+    // Go: printer/emitcontext.go:357 HasAutoGenerateInfo
     // Gets whether a given name has an associated AutoGenerateInfo entry.
     #[must_use]
     pub fn has_auto_generate_info(&self, node: Node) -> bool {
@@ -512,7 +512,7 @@ impl EmitContext {
         !self.auto_generate.borrow().is_empty()
     }
 
-    // Go: printer/emitcontext.go:365 GetAutoGenerateInfo
+    // Go: printer/emitcontext.go:366 GetAutoGenerateInfo
     // Gets the associated AutoGenerateInfo entry for a given name.
     // PORT: Go returns the shared `*AutoGenerateInfo`; this returns a copy.
     #[must_use]
@@ -523,7 +523,7 @@ impl EmitContext {
         self.auto_generate.borrow().get(&name).copied()
     }
 
-    // Go: printer/emitcontext.go:373 GetNodeForGeneratedName
+    // Go: printer/emitcontext.go:374 GetNodeForGeneratedName
     // Walks the associated AutoGenerateInfo entries of a name to find the root Nopde from which the name should be generated.
     #[must_use]
     pub fn get_node_for_generated_name(&self, name: Node) -> Node {
@@ -535,7 +535,7 @@ impl EmitContext {
         }
     }
 
-    // Go: printer/emitcontext.go:380 getNodeForGeneratedNameWorker
+    // Go: printer/emitcontext.go:381 getNodeForGeneratedNameWorker
     pub(crate) fn get_node_for_generated_name_worker(
         &self,
         mut node: Node,
@@ -567,7 +567,7 @@ impl EmitContext {
     // Original Node Tracking
     //
 
-    // Go: printer/emitcontext.go:425 SetOriginal
+    // Go: printer/emitcontext.go:426 SetOriginal
     // Sets the original node for a given node.
     //
     // NOTE: This is the equivalent to `setOriginalNode` in Strada.
@@ -575,12 +575,12 @@ impl EmitContext {
         self.set_original_ex(node, original, false);
     }
 
-    // Go: printer/emitcontext.go:429 UnsetOriginal
+    // Go: printer/emitcontext.go:430 UnsetOriginal
     pub fn unset_original(&self, node: Node) {
         self.original.borrow_mut().remove(node);
     }
 
-    // Go: printer/emitcontext.go:433 SetOriginalEx
+    // Go: printer/emitcontext.go:434 SetOriginalEx
     pub fn set_original_ex(&self, node: Node, original: Node, allow_overwrite: bool) {
         if original.is_nil() {
             panic!("Original cannot be nil.");
@@ -637,7 +637,7 @@ impl EmitContext {
         self.display.borrow_mut().clear();
     }
 
-    // Go: printer/emitcontext.go:458 Original
+    // Go: printer/emitcontext.go:462 Original
     // Gets the original node for a given node.
     //
     // NOTE: This is the equivalent to reading `node.original` in Strada.
@@ -646,7 +646,7 @@ impl EmitContext {
         self.original.borrow().get(node)
     }
 
-    // Go: printer/emitcontext.go:466 MostOriginal
+    // Go: printer/emitcontext.go:470 MostOriginal
     // Gets the most original node associated with this node by walking Original pointers.
     //
     // NOTE: This method is analogous to `getOriginalNode` in the old compiler, but the name has changed to avoid accidental
@@ -663,7 +663,7 @@ impl EmitContext {
         node
     }
 
-    // Go: printer/emitcontext.go:480 ParseNode
+    // Go: printer/emitcontext.go:484 ParseNode
     // Gets the original parse tree node for a given node.
     //
     // NOTE: This is the equivalent to `getParseTreeNode` in Strada.
@@ -676,7 +676,7 @@ impl EmitContext {
         Node::NIL
     }
 
-    // Go: printer/emitcontext.go:488 IsFileLevelUniqueName
+    // Go: printer/emitcontext.go:492 IsFileLevelUniqueName
     // PORT: `source_file_has_identifier` is Go `(*SourceFile).HasIdentifier`
     // (tsgo#4731, the syntax lane's part).
     pub fn is_file_level_unique_name(
@@ -695,7 +695,7 @@ impl EmitContext {
     }
 }
 
-// Go: printer/emitcontext.go:341 isHoistedVariable
+// Go: printer/emitcontext.go:342 isHoistedVariable
 fn is_hoisted_variable(node: Node) -> bool {
     is_identifier(node.name()) && node.initializer().is_nil()
 }
@@ -753,12 +753,12 @@ pub(crate) type EmitNodeFlags = u32;
 pub(crate) const HAS_COMMENT_RANGE: EmitNodeFlags = 1 << 0;
 pub(crate) const HAS_SOURCE_MAP_RANGE: EmitNodeFlags = 1 << 1;
 
-// Go: printer/emitcontext.go:507 SnippetKind
+// Go: printer/emitcontext.go:511 SnippetKind
 go_enum!(SnippetKind, i32 {
     TAB_STOP = 0; // SnippetKindTabStop
 });
 
-// Go: printer/emitcontext.go:513 SnippetElement
+// Go: printer/emitcontext.go:517 SnippetElement
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SnippetElement {
     pub kind: SnippetKind,
@@ -807,7 +807,7 @@ impl EmitNode {
         }
     }
 
-    // Go: printer/emitcontext.go:541 copyFrom
+    // Go: printer/emitcontext.go:545 copyFrom
     // NOTE: This method is not guaranteed to be thread-safe
     // PORT: `source` is a copy (`copied_fields`), so its helper list moves
     // here; Go clones it (`slices.Clone`).
@@ -832,7 +832,7 @@ fn append_helper_if_unique(helpers: &mut Vec<EmitHelperRef>, helper: EmitHelperR
 }
 
 impl EmitContext {
-    // Go: printer/emitcontext.go:555 EmitFlags
+    // Go: printer/emitcontext.go:581 EmitFlags
     #[must_use]
     pub fn emit_flags(&self, node: Node) -> EmitFlags {
         if let Some(emit_node) = self.emit_nodes.borrow().try_get(node) {
@@ -841,19 +841,19 @@ impl EmitContext {
         EmitFlags::NONE
     }
 
-    // Go: printer/emitcontext.go:562 SetEmitFlags
+    // Go: printer/emitcontext.go:588 SetEmitFlags
     pub fn set_emit_flags(&self, node: Node, flags: EmitFlags) {
         self.emit_nodes.borrow_mut().get(node).emit_flags = flags;
     }
 
-    // Go: printer/emitcontext.go:566 AddEmitFlags
+    // Go: printer/emitcontext.go:592 AddEmitFlags
     pub fn add_emit_flags(&self, node: Node, flags: EmitFlags) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         let emit_node = emit_nodes.get(node);
         emit_node.emit_flags = emit_node.emit_flags | flags;
     }
 
-    // Go: printer/emitcontext.go:570 EmitContext.SnippetElement
+    // Go: printer/emitcontext.go:596 EmitContext.SnippetElement
     #[must_use]
     pub fn snippet_element(&self, node: Node) -> Option<SnippetElement> {
         if let Some(emit_node) = self.emit_nodes.borrow().try_get(node) {
@@ -862,12 +862,12 @@ impl EmitContext {
         None
     }
 
-    // Go: printer/emitcontext.go:577 SetSnippetElement
+    // Go: printer/emitcontext.go:603 SetSnippetElement
     pub fn set_snippet_element(&self, node: Node, snippet_element: SnippetElement) {
         self.emit_nodes.borrow_mut().get(node).snippet_element = Some(snippet_element);
     }
 
-    // Go: printer/emitcontext.go:582 CommentRange
+    // Go: printer/emitcontext.go:608 CommentRange
     // Gets the range to use for a node when emitting comments.
     #[must_use]
     pub fn comment_range(&self, node: Node) -> TextRange {
@@ -879,7 +879,7 @@ impl EmitContext {
         node.loc()
     }
 
-    // Go: printer/emitcontext.go:590 SetCommentRange
+    // Go: printer/emitcontext.go:616 SetCommentRange
     // Sets the range to use for a node when emitting comments.
     pub fn set_comment_range(&self, node: Node, loc: TextRange) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
@@ -888,13 +888,13 @@ impl EmitContext {
         emit_node.flags |= HAS_COMMENT_RANGE;
     }
 
-    // Go: printer/emitcontext.go:597 AssignCommentRange
+    // Go: printer/emitcontext.go:623 AssignCommentRange
     // Sets the range to use for a node when emitting comments.
     pub fn assign_comment_range(&self, to: Node, from: Node) {
         self.set_comment_range(to, self.comment_range(from));
     }
 
-    // Go: printer/emitcontext.go:602 SourceMapRange
+    // Go: printer/emitcontext.go:628 SourceMapRange
     // Gets the range to use for a node when emitting source maps.
     #[must_use]
     pub fn source_map_range(&self, node: Node) -> TextRange {
@@ -906,7 +906,7 @@ impl EmitContext {
         node.loc()
     }
 
-    // Go: printer/emitcontext.go:610 SetSourceMapRange
+    // Go: printer/emitcontext.go:636 SetSourceMapRange
     // Sets the range to use for a node when emitting source maps.
     pub fn set_source_map_range(&self, node: Node, loc: TextRange) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
@@ -915,13 +915,13 @@ impl EmitContext {
         emit_node.flags |= HAS_SOURCE_MAP_RANGE;
     }
 
-    // Go: printer/emitcontext.go:617 AssignSourceMapRange
+    // Go: printer/emitcontext.go:643 AssignSourceMapRange
     // Sets the range to use for a node when emitting source maps.
     pub fn assign_source_map_range(&self, to: Node, from: Node) {
         self.set_source_map_range(to, self.source_map_range(from));
     }
 
-    // Go: printer/emitcontext.go:622 AssignCommentAndSourceMapRanges
+    // Go: printer/emitcontext.go:648 AssignCommentAndSourceMapRanges
     // Sets the range to use for a node when emitting comments and source maps.
     pub fn assign_comment_and_source_map_ranges(&self, to: Node, from: Node) {
         // PORT: Go gets `emitNode` for `to` first. The Rust borrow is taken
@@ -935,7 +935,7 @@ impl EmitContext {
         emit_node.flags |= HAS_COMMENT_RANGE | HAS_SOURCE_MAP_RANGE;
     }
 
-    // Go: printer/emitcontext.go:650 AssignedName
+    // Go: printer/emitcontext.go:676 AssignedName
     #[must_use]
     pub fn assigned_name(&self, node: Node) -> Node {
         self.assigned_name
@@ -945,7 +945,7 @@ impl EmitContext {
             .unwrap_or(Node::NIL)
     }
 
-    // Go: printer/emitcontext.go:654 TextSource
+    // Go: printer/emitcontext.go:680 TextSource
     #[must_use]
     pub fn text_source(&self, node: Node) -> Node {
         self.text_source
@@ -955,12 +955,12 @@ impl EmitContext {
             .unwrap_or(Node::NIL)
     }
 
-    // Go: printer/emitcontext.go:658 SetAssignedName
+    // Go: printer/emitcontext.go:684 SetAssignedName
     pub fn set_assigned_name(&self, node: Node, name: Node) {
         self.assigned_name.borrow_mut().insert(node, name);
     }
 
-    // Go: printer/emitcontext.go:665 ClassThis
+    // Go: printer/emitcontext.go:691 ClassThis
     #[must_use]
     pub fn class_this(&self, node: Node) -> Node {
         self.class_this
@@ -970,12 +970,12 @@ impl EmitContext {
             .unwrap_or(Node::NIL)
     }
 
-    // Go: printer/emitcontext.go:669 SetClassThis
+    // Go: printer/emitcontext.go:695 SetClassThis
     pub fn set_class_this(&self, node: Node, class_this: Node) {
         self.class_this.borrow_mut().insert(node, class_this);
     }
 
-    // Go: printer/emitcontext.go:676 RequestEmitHelper
+    // Go: printer/emitcontext.go:702 RequestEmitHelper
     pub fn request_emit_helper(&self, helper: EmitHelperRef) {
         if helper.scoped {
             panic!("Cannot request a scoped emit helper");
@@ -986,12 +986,12 @@ impl EmitContext {
         append_helper_if_unique(&mut self.emit_helpers.borrow_mut(), helper);
     }
 
-    // Go: printer/emitcontext.go:686 ReadEmitHelpers
+    // Go: printer/emitcontext.go:712 ReadEmitHelpers
     pub fn read_emit_helpers(&self) -> Vec<EmitHelperRef> {
         self.emit_helpers.take()
     }
 
-    // Go: printer/emitcontext.go:692 AddEmitHelper
+    // Go: printer/emitcontext.go:718 AddEmitHelper
     pub fn add_emit_helper(&self, node: Node, helper: &[EmitHelperRef]) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         let emit_node = emit_nodes.get(node);
@@ -1000,7 +1000,7 @@ impl EmitContext {
         }
     }
 
-    // Go: printer/emitcontext.go:727 GetEmitHelpers
+    // Go: printer/emitcontext.go:753 GetEmitHelpers
     #[must_use]
     pub fn get_emit_helpers(&self, node: Node) -> Vec<EmitHelperRef> {
         if let Some(emit_node) = self.emit_nodes.borrow().try_get(node) {
@@ -1009,7 +1009,7 @@ impl EmitContext {
         Vec::new()
     }
 
-    // Go: printer/emitcontext.go:735 GetExternalHelpersModuleName
+    // Go: printer/emitcontext.go:761 GetExternalHelpersModuleName
     #[must_use]
     pub fn get_external_helpers_module_name(&self, node: Node) -> Node {
         let parse_node = self.parse_node(node);
@@ -1021,7 +1021,7 @@ impl EmitContext {
         Node::NIL
     }
 
-    // Go: printer/emitcontext.go:744 SetExternalHelpersModuleName
+    // Go: printer/emitcontext.go:770 SetExternalHelpersModuleName
     pub fn set_external_helpers_module_name(&self, node: Node, name: Node) {
         let parse_node = self.parse_node(node);
         if parse_node.is_nil() {
@@ -1036,7 +1036,7 @@ impl EmitContext {
             .external_helpers_module_name = name;
     }
 
-    // Go: printer/emitcontext.go:754 HasRecordedExternalHelpers
+    // Go: printer/emitcontext.go:780 HasRecordedExternalHelpers
     #[must_use]
     pub fn has_recorded_external_helpers(&self, node: Node) -> bool {
         let parse_node = self.parse_node(node);
@@ -1052,7 +1052,7 @@ impl EmitContext {
         false
     }
 
-    // Go: printer/emitcontext.go:762 IsCallToHelper
+    // Go: printer/emitcontext.go:788 IsCallToHelper
     #[must_use]
     pub fn is_call_to_helper(&self, first_segment: Node, helper_name: &str) -> bool {
         is_call_expression(first_segment)
@@ -1067,7 +1067,7 @@ impl EmitContext {
     // Visitor Hooks
     //
 
-    // Go: printer/emitcontext.go:773 VisitVariableEnvironment
+    // Go: printer/emitcontext.go:799 VisitVariableEnvironment
     pub fn visit_variable_environment(
         &self,
         nodes: NodeList,
@@ -1078,7 +1078,7 @@ impl EmitContext {
         self.end_and_merge_variable_environment_list(visited)
     }
 
-    // Go: printer/emitcontext.go:778 VisitParameters
+    // Go: printer/emitcontext.go:804 VisitParameters
     pub fn visit_parameters(&self, nodes: NodeList, visitor: &mut dyn NodeVisitor<'_>) -> NodeList {
         self.start_variable_environment();
         let old_flags = self.with_var_scope(|scope| {
@@ -1103,7 +1103,7 @@ impl EmitContext {
         nodes
     }
 
-    // Go: printer/emitcontext.go:799 addDefaultValueAssignmentsIfNeeded
+    // Go: printer/emitcontext.go:825 addDefaultValueAssignmentsIfNeeded
     fn add_default_value_assignments_if_needed(&self, node_list: NodeList) -> NodeList {
         if node_list.is_nil() {
             return node_list;
@@ -1127,7 +1127,7 @@ impl EmitContext {
         node_list
     }
 
-    // Go: printer/emitcontext.go:822 addDefaultValueAssignmentIfNeeded
+    // Go: printer/emitcontext.go:848 addDefaultValueAssignmentIfNeeded
     fn add_default_value_assignment_if_needed(&self, parameter: Node) -> Node {
         // A rest parameter cannot have a binding pattern or an initializer,
         // so let's just ignore it.
@@ -1145,7 +1145,7 @@ impl EmitContext {
         parameter
     }
 
-    // Go: printer/emitcontext.go:835 addDefaultValueAssignmentForBindingPattern
+    // Go: printer/emitcontext.go:861 addDefaultValueAssignmentForBindingPattern
     fn add_default_value_assignment_for_binding_pattern(&self, parameter: Node) -> Node {
         let f = self.factory();
         let init_node = if parameter.initializer().is_some() {
@@ -1185,7 +1185,7 @@ impl EmitContext {
         )
     }
 
-    // Go: printer/emitcontext.go:871 addDefaultValueAssignmentForInitializer
+    // Go: printer/emitcontext.go:897 addDefaultValueAssignmentForInitializer
     fn add_default_value_assignment_for_initializer(
         &self,
         parameter: Node,
@@ -1230,13 +1230,13 @@ impl EmitContext {
         )
     }
 
-    // Go: printer/emitcontext.go:900 AddInitializationStatement
+    // Go: printer/emitcontext.go:926 AddInitializationStatement
     pub fn add_initialization_statement(&self, node: Node) {
         self.add_emit_flags(node, EmitFlags::CUSTOM_PROLOGUE);
         self.with_var_scope(|scope| scope.initialization_statements.push(self.factory(), node));
     }
 
-    // Go: printer/emitcontext.go:909 ConvertToFunctionBlock
+    // Go: printer/emitcontext.go:935 ConvertToFunctionBlock
     pub fn convert_to_function_block(&self, node: Node, multi_line: bool) -> Node {
         if is_block(node) {
             return node;
@@ -1250,7 +1250,7 @@ impl EmitContext {
         block
     }
 
-    // Go: printer/emitcontext.go:922 VisitFunctionBody
+    // Go: printer/emitcontext.go:948 VisitFunctionBody
     pub fn visit_function_body(&self, node: Node, visitor: &mut dyn NodeVisitor<'_>) -> Node {
         // !!! c.resumeVariableEnvironment()
         let updated = visit_node(visitor, node);
@@ -1281,7 +1281,7 @@ impl EmitContext {
         )
     }
 
-    // Go: printer/emitcontext.go:951 VisitIterationBody
+    // Go: printer/emitcontext.go:977 VisitIterationBody
     pub fn visit_iteration_body(&self, body: Node, visitor: &mut dyn NodeVisitor<'_>) -> Node {
         if body.is_nil() {
             return Node::NIL;
@@ -1309,7 +1309,7 @@ impl EmitContext {
         updated
     }
 
-    // Go: printer/emitcontext.go:977 VisitEmbeddedStatement
+    // Go: printer/emitcontext.go:1003 VisitEmbeddedStatement
     pub fn visit_embedded_statement(&self, node: Node, visitor: &mut dyn NodeVisitor<'_>) -> Node {
         if node.is_nil() {
             return Node::NIL;
@@ -1325,7 +1325,7 @@ impl EmitContext {
         embedded_statement
     }
 
-    // Go: printer/emitcontext.go:992 SetSyntheticLeadingComments
+    // Go: printer/emitcontext.go:1018 SetSyntheticLeadingComments
     pub fn set_synthetic_leading_comments(
         &self,
         node: Node,
@@ -1335,7 +1335,7 @@ impl EmitContext {
         node
     }
 
-    // Go: printer/emitcontext.go:997 AddSyntheticLeadingComment
+    // Go: printer/emitcontext.go:1023 AddSyntheticLeadingComment
     pub fn add_synthetic_leading_comment(
         &self,
         node: Node,
@@ -1357,7 +1357,7 @@ impl EmitContext {
         node
     }
 
-    // Go: printer/emitcontext.go:1002 GetSyntheticLeadingComments
+    // Go: printer/emitcontext.go:1028 GetSyntheticLeadingComments
     #[must_use]
     pub fn get_synthetic_leading_comments(&self, node: Node) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().try_get(node) {
@@ -1366,7 +1366,7 @@ impl EmitContext {
         Vec::new()
     }
 
-    // Go: printer/emitcontext.go:1009 SetSyntheticTrailingComments
+    // Go: printer/emitcontext.go:1035 SetSyntheticTrailingComments
     pub fn set_synthetic_trailing_comments(
         &self,
         node: Node,
@@ -1376,7 +1376,7 @@ impl EmitContext {
         node
     }
 
-    // Go: printer/emitcontext.go:1014 AddSyntheticTrailingComment
+    // Go: printer/emitcontext.go:1040 AddSyntheticTrailingComment
     pub fn add_synthetic_trailing_comment(
         &self,
         node: Node,
@@ -1398,7 +1398,7 @@ impl EmitContext {
         node
     }
 
-    // Go: printer/emitcontext.go:1019 GetSyntheticTrailingComments
+    // Go: printer/emitcontext.go:1045 GetSyntheticTrailingComments
     #[must_use]
     pub fn get_synthetic_trailing_comments(&self, node: Node) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().try_get(node) {
@@ -1407,14 +1407,14 @@ impl EmitContext {
         Vec::new()
     }
 
-    // Go: printer/emitcontext.go:1028 SetTypeNode
+    // Go: printer/emitcontext.go:1054 SetTypeNode
     // SetTypeNode stores the original type node on a name node when the type is erased,
     // so the emitter can use the type's position for comment preservation.
     pub fn set_type_node(&self, node: Node, type_node: Node) {
         self.emit_nodes.borrow_mut().get(node).type_node = type_node;
     }
 
-    // Go: printer/emitcontext.go:1033 GetTypeNode
+    // Go: printer/emitcontext.go:1059 GetTypeNode
     // GetTypeNode gets the type node stored on a name node by the type eraser.
     #[must_use]
     pub fn get_type_node(&self, node: Node) -> Node {
@@ -1424,7 +1424,7 @@ impl EmitContext {
         Node::NIL
     }
 
-    // Go: printer/emitcontext.go:1040 NewNotEmittedStatement
+    // Go: printer/emitcontext.go:1066 NewNotEmittedStatement
     pub fn new_not_emitted_statement(&self, node: Node) -> Node {
         let statement = self.factory().new_not_emitted_statement();
         set_node_loc(statement, node.loc());

@@ -317,6 +317,7 @@ impl Checker {
             } else if flags.intersects(FlowFlags::SWITCH_CLAUSE) {
                 t = self.get_type_at_switch_clause(f, flow);
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
+                f.loops.meets_finally |= flags.intersects(FlowFlags::REDUCE_LABEL);
                 let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);
                 // PORT: Go `antecedents.Next == nil` (a one-element FlowList).
                 if antecedents.len() <= 1 {
@@ -800,7 +801,7 @@ impl Checker {
         self.new_flow_type(narrowed_type, flow_type.incomplete)
     }
 
-    // Go: checker/flow.go:377 narrowType
+    // Go: checker/flow.go:383 narrowType
     // Narrow the given type based on the given expression having the assumed boolean value. The returned type
     // will be a subtype or the same type as the argument.
     pub fn narrow_type(
@@ -879,7 +880,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/flow.go:415 narrowTypeByOptionality
+    // Go: checker/flow.go:421 narrowTypeByOptionality
     pub fn narrow_type_by_optionality(
         &mut self,
         f: &mut FlowState,
@@ -914,7 +915,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/flow.go:428 narrowTypeByTruthiness
+    // Go: checker/flow.go:434 narrowTypeByTruthiness
     pub fn narrow_type_by_truthiness(
         &mut self,
         f: &mut FlowState,
@@ -955,7 +956,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/flow.go:444 narrowTypeByCallExpression
+    // Go: checker/flow.go:450 narrowTypeByCallExpression
     pub fn narrow_type_by_call_expression(
         &mut self,
         f: &mut FlowState,
@@ -1013,7 +1014,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/flow.go:469 narrowTypeByBinaryExpression
+    // Go: checker/flow.go:475 narrowTypeByBinaryExpression
     // PORT: Go takes `*ast.BinaryExpression`; this takes the node.
     pub fn narrow_type_by_binary_expression(
         &mut self,
@@ -1186,7 +1187,7 @@ impl Checker {
 }
 
 impl Checker {
-    // Go: checker/flow.go:556 narrowTypeByEquality
+    // Go: checker/flow.go:562 narrowTypeByEquality
     pub fn narrow_type_by_equality(
         &mut self,
         t: TypeId,
@@ -1273,7 +1274,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/flow.go:614 narrowTypeByTypeof
+    // Go: checker/flow.go:620 narrowTypeByTypeof
     // PORT: Go takes `*ast.TypeOfExpression`; this takes the node.
     pub fn narrow_type_by_typeof(
         &mut self,
@@ -1311,7 +1312,7 @@ impl Checker {
     }
 }
 
-// Go: checker/flow.go:635 typeofNEFacts
+// Go: checker/flow.go:641 typeofNEFacts
 // PORT: Go package map var; read with `TYPEOF_NE_FACTS.get(name)`.
 pub static TYPEOF_NE_FACTS: LazyLock<FxHashMap<&'static str, TypeFacts>> = LazyLock::new(|| {
     let mut m = FxHashMap::default();
@@ -1327,7 +1328,7 @@ pub static TYPEOF_NE_FACTS: LazyLock<FxHashMap<&'static str, TypeFacts>> = LazyL
 });
 
 impl Checker {
-    // Go: checker/flow.go:646 narrowTypeByLiteralExpression
+    // Go: checker/flow.go:652 narrowTypeByLiteralExpression
     pub fn narrow_type_by_literal_expression(
         &mut self,
         t: TypeId,
@@ -1344,7 +1345,7 @@ impl Checker {
         self.get_adjusted_type_with_facts(t, facts)
     }
 
-    // Go: checker/flow.go:657 narrowTypeByTypeName
+    // Go: checker/flow.go:663 narrowTypeByTypeName
     pub fn narrow_type_by_type_name(&mut self, t: TypeId, type_name: &str) -> TypeId {
         match type_name {
             "string" => {
@@ -1398,7 +1399,7 @@ impl Checker {
         self.narrow_type_by_type_facts(t, implied, TypeFacts::TYPEOF_EQ_HOST_OBJECT)
     }
 
-    // Go: checker/flow.go:685 narrowTypeByTypeFacts
+    // Go: checker/flow.go:691 narrowTypeByTypeFacts
     pub fn narrow_type_by_type_facts(
         &mut self,
         t: TypeId,
@@ -1422,7 +1423,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/flow.go:702 narrowTypeByDiscriminantProperty
+    // Go: checker/flow.go:708 narrowTypeByDiscriminantProperty
     pub fn narrow_type_by_discriminant_property(
         &mut self,
         t: TypeId,
@@ -1462,7 +1463,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/flow.go:725 narrowTypeByDiscriminant
+    // Go: checker/flow.go:731 narrowTypeByDiscriminant
     pub fn narrow_type_by_discriminant(
         &mut self,
         t: TypeId,
@@ -1501,7 +1502,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/flow.go:750 isMatchingConstructorReference
+    // Go: checker/flow.go:756 isMatchingConstructorReference
     pub fn is_matching_constructor_reference(&mut self, f: &mut FlowState, expr: Node) -> bool {
         let mut name = Node::NIL;
         if is_property_access_expression(expr) {
@@ -1517,7 +1518,7 @@ impl Checker {
             && self.is_matching_reference(f.reference, expr.expression())
     }
 
-    // Go: checker/flow.go:760 narrowTypeByConstructor
+    // Go: checker/flow.go:766 narrowTypeByConstructor
     pub fn narrow_type_by_constructor(
         &mut self,
         t: TypeId,
@@ -1565,7 +1566,7 @@ impl Checker {
         self.filter_type(t, &mut |c, t| c.is_constructed_by(t, candidate))
     }
 
-    // Go: checker/flow.go:794 isConstructedBy
+    // Go: checker/flow.go:800 isConstructedBy
     pub fn is_constructed_by(&mut self, source: TypeId, target: TypeId) -> bool {
         // If either the source or target type are a class type then we need to check that they are the same exact type.
         // This is because you may have a class `A` that defines some set of properties, and another class `B`
@@ -1582,7 +1583,7 @@ impl Checker {
         self.is_type_subtype_of(source, target)
     }
 
-    // Go: checker/flow.go:806 narrowTypeByBooleanComparison
+    // Go: checker/flow.go:812 narrowTypeByBooleanComparison
     pub fn narrow_type_by_boolean_comparison(
         &mut self,
         f: &mut FlowState,
@@ -1598,7 +1599,7 @@ impl Checker {
         self.narrow_type(f, t, expr, assume_true)
     }
 
-    // Go: checker/flow.go:811 narrowTypeByInstanceof
+    // Go: checker/flow.go:817 narrowTypeByInstanceof
     // PORT: Go takes `*ast.BinaryExpression`; this takes the node.
     pub fn narrow_type_by_instanceof(
         &mut self,
@@ -1658,7 +1659,7 @@ impl Checker {
         self.get_narrowed_type(t, instance_type, assume_true, true /*checkDerived*/)
     }
 
-    // Go: checker/flow.go:846 getNarrowedType
+    // Go: checker/flow.go:852 getNarrowedType
     pub fn get_narrowed_type(
         &mut self,
         t: TypeId,

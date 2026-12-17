@@ -24,7 +24,7 @@ use super::tsoptionstest::{
 };
 use crate::support::baseline;
 
-// Go: tsconfigparsing_test.go:31 testConfig
+// Go: tsconfigparsing_test.go:35 testConfig
 #[derive(Clone)]
 struct TestConfig<'a> {
     json_text: &'a str,
@@ -35,13 +35,13 @@ struct TestConfig<'a> {
     existing_options: Option<CompilerOptions>,
 }
 
-// Go: tsconfigparsing_test.go:39 parseConfigFileTextToJsonTests (element type)
+// Go: tsconfigparsing_test.go:43 parseConfigFileTextToJsonTests (element type)
 struct ParseConfigFileTextToJsonTest {
     title: &'static str,
     input: &'static [&'static str],
 }
 
-// Go: tsconfigparsing_test.go:129 TestParseConfigFileTextToJson
+// Go: tsconfigparsing_test.go:133 TestParseConfigFileTextToJson
 #[test]
 fn parse_config_file_text_to_json() {
     let mut t = Subtests::new("TestParseConfigFileTextToJson");
@@ -87,7 +87,7 @@ fn parse_config_file_text_to_json() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:159 parseJsonConfigTestCase
+// Go: tsconfigparsing_test.go:163 parseJsonConfigTestCase
 struct ParseJsonConfigTestCase {
     title: &'static str,
     include_compiler_options: bool,
@@ -97,7 +97,7 @@ struct ParseJsonConfigTestCase {
 /// Go `func(config testConfig, host tsoptions.ParseConfigHost, basePath string) *tsoptions.ParsedCommandLine`.
 type GetParsed = fn(&TestConfig, &dyn ParseConfigHost, &str) -> ParsedCommandLine;
 
-// Go: tsconfigparsing_test.go:871 TestParseJsonConfigFileContent
+// Go: tsconfigparsing_test.go:875 TestParseJsonConfigFileContent
 #[test]
 fn parse_json_config_file_content() {
     let mut t = Subtests::new("TestParseJsonConfigFileContent");
@@ -139,7 +139,7 @@ fn parse_project_json(json: &CompilerOptionsValue, host: &VfsParseConfigHost) ->
     )
 }
 
-// Go: tsconfigparsing_test.go:881 TestParseJsonConfigFileContentAcceptsJsonRepresentations
+// Go: tsconfigparsing_test.go:885 TestParseJsonConfigFileContentAcceptsJsonRepresentations
 // PORT: `CompilerOptionsValue` has no form for a Go `map[string]any`, so the
 // "plain map" and "typed slices" cases are ordered maps in the sorted key
 // order that Go `normalizeJsonValue` gives them, and a Go `[]string` is
@@ -211,7 +211,7 @@ fn parse_json_config_file_content_accepts_json_representations() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:930 TestParseJsonConfigFileContentPreservesRaw
+// Go: tsconfigparsing_test.go:934 TestParseJsonConfigFileContentPreservesRaw
 // PORT: the Go `map[string]any` input is an ordered map in its sorted key
 // order (see above).
 #[test]
@@ -252,7 +252,7 @@ fn parse_json_config_file_content_preserves_raw() {
     assert!(raw.contains_key("customSetting"));
 }
 
-// Go: tsconfigparsing_test.go:959 TestParseJsonConfigFileContentHandlesNullArrayElements
+// Go: tsconfigparsing_test.go:963 TestParseJsonConfigFileContentHandlesNullArrayElements
 #[test]
 fn parse_json_config_file_content_handles_null_array_elements() {
     let host = new_vfs_parse_config_host(
@@ -281,7 +281,7 @@ fn parse_json_config_file_content_handles_null_array_elements() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:983 TestParseJsonConfigFileContentDefaultsCompileOnSaveToFalse
+// Go: tsconfigparsing_test.go:987 TestParseJsonConfigFileContentDefaultsCompileOnSaveToFalse
 #[test]
 fn parse_json_config_file_content_defaults_compile_on_save_to_false() {
     let host = new_vfs_parse_config_host(
@@ -436,7 +436,7 @@ fn parse_config_extends_invalid_array_elements() {
     }
 }
 
-// Go: tsconfigparsing_test.go:1002 getParsedWithJsonApi
+// Go: tsconfigparsing_test.go:1041 getParsedWithJsonApi
 fn get_parsed_with_json_api(
     config: &TestConfig,
     host: &dyn ParseConfigHost,
@@ -461,7 +461,7 @@ fn get_parsed_with_json_api(
     )
 }
 
-// Go: tsconfigparsing_test.go:1017 TestParseJsonSourceFileConfigFileContent
+// Go: tsconfigparsing_test.go:1056 TestParseJsonSourceFileConfigFileContent
 #[test]
 fn parse_json_source_file_config_file_content() {
     let mut t = Subtests::new("TestParseJsonSourceFileConfigFileContent");
@@ -479,7 +479,7 @@ fn parse_json_source_file_config_file_content() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1027 TestParseJsonSourceFileConfigFileContentReportsInvalidExtendedConfig
+// Go: tsconfigparsing_test.go:1066 TestParseJsonSourceFileConfigFileContentReportsInvalidExtendedConfig
 #[test]
 fn parse_json_source_file_config_file_content_reports_invalid_extended_config() {
     let files = file_map(&[
@@ -543,7 +543,7 @@ fn parse_json_source_file_config_file_content_reports_invalid_extended_config() 
 }
 
 // Extending an empty config file used to panic on nil Statements (#4265).
-// Go: tsconfigparsing_test.go:1071 TestParseJsonSourceFileConfigFileContentWithEmptyExtendedConfig
+// Go: tsconfigparsing_test.go:1144 TestParseJsonSourceFileConfigFileContentWithEmptyExtendedConfig
 #[test]
 fn parse_json_source_file_config_file_content_with_empty_extended_config() {
     let files = file_map(&[
@@ -646,7 +646,7 @@ fn circular_extends_leave_config_out_of_its_extended_source_files() {
     }
 }
 
-// Go: tsconfigparsing_test.go:1102 TestParseJsonSourceFileConfigFileContentDoesNotDuplicateUnquotedKeyDiagnostics
+// Go: tsconfigparsing_test.go:1175 TestParseJsonSourceFileConfigFileContentDoesNotDuplicateUnquotedKeyDiagnostics
 #[test]
 fn parse_json_source_file_config_file_content_does_not_duplicate_unquoted_key_diagnostics() {
     let parsed = get_parsed_command_line(
@@ -671,7 +671,7 @@ fn parse_json_source_file_config_file_content_does_not_duplicate_unquoted_key_di
     }
 }
 
-// Go: tsconfigparsing_test.go:1127 TestParseJsonSourceFileConfigFileContentReportsQuestionTokenDiagnostics
+// Go: tsconfigparsing_test.go:1200 TestParseJsonSourceFileConfigFileContentReportsQuestionTokenDiagnostics
 #[test]
 fn parse_json_source_file_config_file_content_reports_question_token_diagnostics() {
     let parsed = get_parsed_command_line(
@@ -699,7 +699,7 @@ fn parse_json_source_file_config_file_content_reports_question_token_diagnostics
     }
 }
 
-// Go: tsconfigparsing_test.go:1156 TestParseNullEnumCompilerOptions
+// Go: tsconfigparsing_test.go:1229 TestParseNullEnumCompilerOptions
 #[test]
 fn parse_null_enum_compiler_options() {
     let config = TestConfig {
@@ -783,7 +783,7 @@ fn parse_json_source_file_config_file_content_reports_circular_extends_chain() {
     }
 }
 
-// Go: tsconfigparsing_test.go:1187 TestContentMapperOutputExtensionsReset (ts#64581)
+// Go: tsconfigparsing_test.go:1260 TestContentMapperOutputExtensionsReset (ts#64581)
 #[test]
 fn content_mapper_output_extensions_reset() {
     struct ResetTest {
@@ -883,7 +883,7 @@ fn content_mapper_output_extensions_reset() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1245 TestContentMappers (tsgo#4712)
+// Go: tsconfigparsing_test.go:1318 TestContentMappers (tsgo#4712)
 #[test]
 fn content_mappers() {
     let config = TestConfig {
@@ -953,7 +953,7 @@ fn content_mappers() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1300 TestContentMapperOptionDiagnosticLocation (tsgo#4712)
+// Go: tsconfigparsing_test.go:1373 TestContentMapperOptionDiagnosticLocation (tsgo#4712)
 #[test]
 fn content_mapper_option_diagnostic_location() {
     let config = TestConfig {
@@ -1000,7 +1000,7 @@ fn content_mapper_option_diagnostic_location() {
     );
 }
 
-// Go: tsconfigparsing_test.go:1328 TestContentMappersAreInheritedFromExtendedConfig (tsgo#4712)
+// Go: tsconfigparsing_test.go:1401 TestContentMappersAreInheritedFromExtendedConfig (tsgo#4712)
 #[test]
 fn content_mappers_are_inherited_from_extended_config() {
     let config = TestConfig {
@@ -1116,7 +1116,7 @@ fn inherited_content_mapper_package_path_is_resolved_from_declaring_config() {
     }
 }
 
-// Go: tsconfigparsing_test.go:1359 TestContentMappersRequireFlag (tsgo#4712)
+// Go: tsconfigparsing_test.go:1484 TestContentMappersRequireFlag (tsgo#4712)
 #[test]
 fn content_mappers_require_flag() {
     let config = TestConfig {
@@ -1153,7 +1153,7 @@ fn content_mappers_require_flag() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1388 TestUnresolvedContentMapperDoesNotRegisterExtensions (tsgo#4712)
+// Go: tsconfigparsing_test.go:1513 TestUnresolvedContentMapperDoesNotRegisterExtensions (tsgo#4712)
 #[test]
 fn unresolved_content_mapper_does_not_register_extensions() {
     let config = TestConfig {
@@ -1186,7 +1186,7 @@ fn unresolved_content_mapper_does_not_register_extensions() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1415 TestContentMappersValidation (tsgo#4712, ts#64581)
+// Go: tsconfigparsing_test.go:1540 TestContentMappersValidation (tsgo#4712, ts#64581)
 #[test]
 fn content_mappers_validation() {
     struct ValidationTest {
@@ -1394,7 +1394,7 @@ fn content_mappers_validation() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1552 TestContentMapperExtensionValidationUsesHostCaseSensitivity (ts#63936)
+// Go: tsconfigparsing_test.go:1703 TestContentMapperExtensionValidationUsesHostCaseSensitivity (ts#63936)
 #[test]
 fn content_mapper_extension_validation_uses_host_case_sensitivity() {
     struct CaseTest {
@@ -1478,7 +1478,7 @@ fn content_mapper_extension_validation_uses_host_case_sensitivity() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1617 TestContentMapperCompoundExtensionValidation (ts#64581)
+// Go: tsconfigparsing_test.go:1768 TestContentMapperCompoundExtensionValidation (ts#64581)
 #[test]
 fn content_mapper_compound_extension_validation() {
     let built_in = diag::Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension.code() as i32;
@@ -1534,7 +1534,7 @@ fn content_mapper_compound_extension_validation() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1654 getParsedWithJsonSourceFileApi
+// Go: tsconfigparsing_test.go:1805 getParsedWithJsonSourceFileApi
 fn get_parsed_with_json_source_file_api(
     config: &TestConfig,
     host: &dyn ParseConfigHost,
@@ -1576,7 +1576,7 @@ fn ts_config_source_file(parsed: &SourceFile) -> TsConfigSourceFile {
     }
 }
 
-// Go: tsconfigparsing_test.go:1675 baselineParseConfigWith
+// Go: tsconfigparsing_test.go:1826 baselineParseConfigWith
 // PORT: Go `t.Fatal` and the fatal `assert.NilError` are panics; the
 // `baseline.Run` result (Go `t.Errorf`) is the returned `Err`.
 fn baseline_parse_config_with(
@@ -1668,7 +1668,7 @@ fn baseline_parse_config_with(
     )
 }
 
-// Go: tsconfigparsing_test.go:1729 writeJsonReadableText
+// Go: tsconfigparsing_test.go:1880 writeJsonReadableText
 fn write_json_readable_text<T: MarshalerTo>(
     output: &mut String,
     input: &T,
@@ -1676,14 +1676,14 @@ fn write_json_readable_text<T: MarshalerTo>(
     marshal_indent_write(output, input, "", "  ")
 }
 
-// Go: tsconfigparsing_test.go:1735 TestParseTypeAcquisition (element type of `cases`)
+// Go: tsconfigparsing_test.go:1884 TestParseTypeAcquisition (element type of `cases`)
 struct TypeAcquisitionCase {
     title: &'static str,
     config_name: &'static str,
     config: &'static str,
 }
 
-// Go: tsconfigparsing_test.go:1733 TestParseTypeAcquisition
+// Go: tsconfigparsing_test.go:1884 TestParseTypeAcquisition
 #[test]
 fn parse_type_acquisition() {
     let mut t = Subtests::new("TestParseTypeAcquisition");
@@ -1717,7 +1717,7 @@ fn parse_type_acquisition() {
     t.finish();
 }
 
-// Go: tsconfigparsing_test.go:1829 printFS
+// Go: tsconfigparsing_test.go:1980 printFS
 fn print_fs(output: &mut String, files: &dyn Fs, root: &str) -> Result<(), FsError> {
     let mut walk_fn = |path: &str, d: Option<&DirEntry>, err: Option<FsError>| {
         if let Some(err) = err {
@@ -1737,8 +1737,8 @@ fn print_fs(output: &mut String, files: &dyn Fs, root: &str) -> Result<(), FsErr
     ts_goport::frontend::vfs::walk_dir(files, root, &mut walk_fn)
 }
 
-// Go: tsconfigparsing_test.go:1871 TestParseSrcCompiler (ts#64022)
-// PORT: Go `parseSrcCompiler` (tsconfigparsing_test.go:1845) is inlined: its
+// Go: tsconfigparsing_test.go:2022 TestParseSrcCompiler (ts#64022)
+// PORT: Go `parseSrcCompiler` (tsconfigparsing_test.go:1996) is inlined: its
 // only other user is `BenchmarkParseSrcCompiler`, which is not ported.
 #[test]
 fn parse_src_compiler() {
@@ -1803,7 +1803,7 @@ fn parse_src_compiler() {
 
 // memoCache is a minimal memoizing ExtendedConfigCache used by tests to simulate
 // cache hits across multiple parses of configs that extend a common base.
-// Go: tsconfigparsing_test.go:1915 memoCache
+// Go: tsconfigparsing_test.go:2066 memoCache
 // PORT: the trait takes `&self`, so the map is in a `RefCell`.
 #[derive(Default)]
 struct MemoCache {
@@ -1811,7 +1811,7 @@ struct MemoCache {
 }
 
 impl ExtendedConfigCache for MemoCache {
-    // Go: tsconfigparsing_test.go:1919 (*memoCache).GetExtendedConfig
+    // Go: tsconfigparsing_test.go:2070 (*memoCache).GetExtendedConfig
     fn get_extended_config(
         &self,
         file_name: &str,
@@ -1837,7 +1837,7 @@ impl ExtendedConfigCache for MemoCache {
 
 // TestExtendedConfigErrorsAppearOnCacheHit verifies that diagnostics produced while parsing an
 // extended config are still reported when the extended config comes from the cache.
-// Go: tsconfigparsing_test.go:1935 TestExtendedConfigErrorsAppearOnCacheHit
+// Go: tsconfigparsing_test.go:2086 TestExtendedConfigErrorsAppearOnCacheHit
 #[test]
 fn extended_config_errors_appear_on_cache_hit() {
     let mut t = Subtests::new("TestExtendedConfigErrorsAppearOnCacheHit");
@@ -1935,7 +1935,7 @@ fn parse_config_with_cache(
     )
 }
 
-// Go: tsconfigparsing_test.go:2022 TestExtendedConfigConfigDirPathsAreNotCached
+// Go: tsconfigparsing_test.go:2173 TestExtendedConfigConfigDirPathsAreNotCached
 #[test]
 fn extended_config_config_dir_paths_are_not_cached() {
     let files = file_map(&[
@@ -1989,7 +1989,7 @@ fn extended_config_config_dir_paths_are_not_cached() {
 // Test data, generated from the Go source (tsconfigparsing_test.go).
 // ---------------------------------------------------------------------------
 
-// Go: tsconfigparsing_test.go:39 parseConfigFileTextToJsonTests
+// Go: tsconfigparsing_test.go:43 parseConfigFileTextToJsonTests
 fn parse_config_file_text_to_json_tests() -> Vec<ParseConfigFileTextToJsonTest> {
     vec![
         ParseConfigFileTextToJsonTest {
@@ -2071,7 +2071,7 @@ fn parse_config_file_text_to_json_tests() -> Vec<ParseConfigFileTextToJsonTest> 
     ]
 }
 
-// Go: tsconfigparsing_test.go:165 parseJsonConfigFileTests
+// Go: tsconfigparsing_test.go:169 parseJsonConfigFileTests
 fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
     vec![
         ParseJsonConfigTestCase {
@@ -2885,7 +2885,7 @@ export {}",
     ]
 }
 
-// Go: tsconfigparsing_test.go:836 tsconfigWithExtends
+// Go: tsconfigparsing_test.go:840 tsconfigWithExtends
 const TSCONFIG_WITH_EXTENDS: &str = r#"{
   "files": ["/src/index.ts", "/src/app.ts"],
   "include": ["/src/**/*"],
@@ -2898,21 +2898,21 @@ const TSCONFIG_WITH_EXTENDS: &str = r#"{
   }
 }"#;
 
-// Go: tsconfigparsing_test.go:848 tsconfigWithoutConfigDir
+// Go: tsconfigparsing_test.go:852 tsconfigWithoutConfigDir
 const TSCONFIG_WITHOUT_CONFIG_DIR: &str = r#"{
   "compilerOptions": {
     "outDir": "bin"
   }
 }"#;
 
-// Go: tsconfigparsing_test.go:854 tsconfigWithConfigDir
+// Go: tsconfigparsing_test.go:858 tsconfigWithConfigDir
 const TSCONFIG_WITH_CONFIG_DIR: &str = r#"{
   "compilerOptions": {
     "outDir": "${configDir}/bin"
   }
 }"#;
 
-// Go: tsconfigparsing_test.go:860 tsconfigWithExtendsAndConfigDir
+// Go: tsconfigparsing_test.go:864 tsconfigWithExtendsAndConfigDir
 const TSCONFIG_WITH_EXTENDS_AND_CONFIG_DIR: &str = r#"{
   "compilerOptions": {
     "outFile": "${configDir}/outFile",
@@ -2924,7 +2924,7 @@ const TSCONFIG_WITH_EXTENDS_AND_CONFIG_DIR: &str = r#"{
   }
 }"#;
 
-// Go: tsconfigparsing_test.go:1735 TestParseTypeAcquisition (cases)
+// Go: tsconfigparsing_test.go:1884 TestParseTypeAcquisition (cases)
 fn type_acquisition_cases() -> Vec<TypeAcquisitionCase> {
     vec![
         TypeAcquisitionCase {

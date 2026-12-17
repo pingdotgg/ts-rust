@@ -114,7 +114,7 @@ static IMPLIED_OPTIONS: [ImpliedOption; 14] = [
 // `Files` and `Include` only when they are non-empty, and `Exclude` is
 // `configFileSpecs.validatedExcludeSpecs`, which `validateSpecs`
 // (tsconfigparsing.go:1512) builds by `append` from a nil slice and
-// `getSubstitutedStringArrayWithConfigDirTemplate` (tsconfigparsing.go:1774)
+// `getSubstitutedStringArrayWithConfigDirTemplate` (tsconfigparsing.go:1902)
 // replaces only with a non-nil copy of a non-empty list. So a `Vec` is
 // empty exactly when the Go slice is nil. `CompileOnSave *bool` is
 // `Option<bool>`.
@@ -268,7 +268,7 @@ fn get_name_of_compiler_option_value(
         .to_string()
 }
 
-// Go: tsoptions/options_generated.go:1362 serializeCompilerOptions
+// Go: tsoptions/options_generated.go:1717 serializeCompilerOptions
 // serializeCompilerOptions converts CompilerOptions to an ordered map with
 // string names as keys and serialized values (enums as strings, paths as
 // relative paths, etc.) matching the output of tsc --showConfig.
@@ -437,7 +437,7 @@ fn show_config_value_as_int(value: &CompilerOptionsValue) -> Option<i64> {
 }
 
 // Go: tsoptions/showconfig.go:280 serializeEnumValue (at 673a5f17d713; removed by ts#64457; Go N' uses
-// tsoptions/options_generated.go:1704 serializeCompilerOptionEnum)
+// tsoptions/options_generated.go:2062 serializeCompilerOptionEnum)
 // serializeEnumValue converts an enum field value to its corresponding string key
 // using the option's enum map. It handles int32-based enum types.
 fn serialize_enum_value(

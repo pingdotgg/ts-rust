@@ -75,7 +75,7 @@ impl SupplementalReferencesTransformer {
         source_file
     }
 
-    // Go: transformers/declarations/supplementalreferences.go:52 (*SupplementalReferencesTransformer).GetDiagnostics
+    // Go: transformers/declarations/supplementalreferences.go:49 (*SupplementalReferencesTransformer).GetDiagnostics
     #[must_use]
     pub fn get_diagnostics(&self) -> Vec<Diagnostic> {
         Vec::new()

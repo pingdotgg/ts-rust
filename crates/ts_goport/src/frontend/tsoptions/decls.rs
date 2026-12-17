@@ -1561,7 +1561,7 @@ impl NameMap {
 // tsoptions/declsbuild.go
 // ---------------------------------------------------------------------------
 
-// Go: tsoptions/declarations_generated.go:1052 TscBuildOption
+// Go: tsoptions/declarations_generated.go:1059 TscBuildOption
 pub static TSC_BUILD_OPTION: CommandLineOption = CommandLineOption {
     name: "build",
     kind: CommandLineOptionKind::BOOLEAN,
@@ -1573,7 +1573,7 @@ pub static TSC_BUILD_OPTION: CommandLineOption = CommandLineOption {
     ..CommandLineOption::DEFAULT
 };
 
-// Go: tsoptions/declarations_generated.go:1062 OptionsForBuild
+// Go: tsoptions/declarations_generated.go:1069 OptionsForBuild
 // PORT: the Go list starts with `TscBuildOption`. It is not here: help prints
 // the others only, and `BUILD_OPTS` has it.
 pub static OPTIONS_FOR_BUILD: &[CommandLineOption] = &[
@@ -1644,7 +1644,7 @@ pub static BUILD_OPTS: LazyLock<Vec<&'static CommandLineOption>> = LazyLock::new
 // tsoptions/declstypeacquisition.go
 // ---------------------------------------------------------------------------
 
-// Go: tsoptions/declarations_generated.go:1118 typeAcquisitionDeclaration
+// Go: tsoptions/declarations_generated.go:1125 typeAcquisitionDeclaration
 pub static TYPE_ACQUISITION_DECLARATION: CommandLineOption = CommandLineOption {
     name: "typeAcquisition",
     kind: CommandLineOptionKind::OBJECT,
@@ -1655,7 +1655,7 @@ static TYPE_ACQUISITION_OPTIONS_MAP: LazyLock<CommandLineOptionNameMap> =
     LazyLock::new(|| command_line_options_to_map(&concat_options(&[TYPE_ACQUISITION_DECLS])));
 
 // Do not delete this without updating the website's tsconfig generation.
-// Go: tsoptions/declarations_generated.go:963 typeAcquisitionDecls
+// Go: tsoptions/declarations_generated.go:970 typeAcquisitionDecls
 static TYPE_ACQUISITION_DECLS: &[CommandLineOption] = &[
     CommandLineOption {
         name: "enable",
@@ -1685,7 +1685,7 @@ static TYPE_ACQUISITION_DECLS: &[CommandLineOption] = &[
 // The options of tsconfig.json
 // ---------------------------------------------------------------------------
 
-// Go: tsoptions/declarations_generated.go:1112 compilerOptionsDeclaration (ts#64457 generates it)
+// Go: tsoptions/declarations_generated.go:1119 compilerOptionsDeclaration (ts#64457 generates it)
 pub static COMPILER_OPTIONS_DECLARATION: CommandLineOption = CommandLineOption {
     name: "compilerOptions",
     kind: CommandLineOptionKind::OBJECT,
@@ -1693,7 +1693,7 @@ pub static COMPILER_OPTIONS_DECLARATION: CommandLineOption = CommandLineOption {
     ..CommandLineOption::DEFAULT
 };
 
-// Go: tsoptions/declarations_generated.go:1135 compileOnSaveCommandLineOption (ts#64457 generates it)
+// Go: tsoptions/declarations_generated.go:1142 compileOnSaveCommandLineOption (ts#64457 generates it)
 pub static COMPILE_ON_SAVE_COMMAND_LINE_OPTION: CommandLineOption = CommandLineOption {
     name: "compileOnSave",
     kind: CommandLineOptionKind::BOOLEAN,
@@ -1701,7 +1701,7 @@ pub static COMPILE_ON_SAVE_COMMAND_LINE_OPTION: CommandLineOption = CommandLineO
     ..CommandLineOption::DEFAULT
 };
 
-// Go: tsoptions/declarations_generated.go:1124 extendsOptionDeclaration (ts#64457 generates it)
+// Go: tsoptions/declarations_generated.go:1131 extendsOptionDeclaration (ts#64457 generates it)
 // The element options are for an object in the place of the list.
 pub static EXTENDS_OPTION_DECLARATION: CommandLineOption = CommandLineOption {
     name: "extends",
@@ -1713,7 +1713,7 @@ pub static EXTENDS_OPTION_DECLARATION: CommandLineOption = CommandLineOption {
 static EXTENDS_ELEMENT_OPTIONS: LazyLock<CommandLineOptionNameMap> =
     LazyLock::new(|| command_line_options_to_map(EXTENDS_OPTION_DECLARATION.elements().as_slice()));
 
-// Go: tsoptions/declarations_generated.go:1141 tsconfigRootOptionsMap (ts#64457 generates it)
+// Go: tsoptions/declarations_generated.go:1148 tsconfigRootOptionsMap (ts#64457 generates it)
 pub static TSCONFIG_ROOT_OPTIONS_MAP: CommandLineOption = CommandLineOption {
     name: "undefined", // should never be needed since this is root
     kind: CommandLineOptionKind::OBJECT,

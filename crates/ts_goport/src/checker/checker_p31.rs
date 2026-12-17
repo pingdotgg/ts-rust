@@ -6,7 +6,7 @@
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/checker.go:28590 distributeObjectOverIndexType
+    // Go: checker/checker.go:29058 distributeObjectOverIndexType
     pub fn distribute_object_over_index_type(
         &mut self,
         object_type: TypeId,
@@ -32,7 +32,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:28605 distributeIndexOverObjectType
+    // Go: checker/checker.go:29073 distributeIndexOverObjectType
     pub fn distribute_index_over_object_type(
         &mut self,
         object_type: TypeId,
@@ -63,7 +63,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:28621 getSimplifiedConditionalType
+    // Go: checker/checker.go:29089 getSimplifiedConditionalType
     pub fn get_simplified_conditional_type(&mut self, t: TypeId, writing: bool) -> TypeId {
         let slot = CachedType(CachedTypeKey {
             kind: if writing {
@@ -82,7 +82,7 @@ impl Checker {
         self.finish(frame, slot, result)
     }
 
-    // Go: checker/checker.go:28631 getSimplifiedConditionalTypeWorker
+    // Go: checker/checker.go:29099 getSimplifiedConditionalTypeWorker
     pub fn get_simplified_conditional_type_worker(&mut self, t: TypeId, writing: bool) -> TypeId {
         let check_type = t.as_conditional_type().check_type();
         let extends_type = t.extends_type();
@@ -121,7 +121,7 @@ impl Checker {
     }
 
     // Invokes union simplification logic to determine if an intersection is considered empty as a union constituent
-    // Go: checker/checker.go:28654 isIntersectionEmpty
+    // Go: checker/checker.go:29122 isIntersectionEmpty
     pub fn is_intersection_empty(&mut self, type1: TypeId, type2: TypeId) -> bool {
         let intersected = self.intersect_types(type1, type2);
         let never_type = self.never_type;
@@ -129,7 +129,7 @@ impl Checker {
         u.flags().intersects(TypeFlags::NEVER)
     }
 
-    // Go: checker/checker.go:28658 getSimplifiedTypeOrConstraint
+    // Go: checker/checker.go:29126 getSimplifiedTypeOrConstraint
     pub fn get_simplified_type_or_constraint(&mut self, t: TypeId) -> TypeId {
         let simplified = self.get_simplified_type(t, false /*writing*/);
         if simplified != t {
@@ -138,7 +138,7 @@ impl Checker {
         self.get_constraint_of_type(t)
     }
 
-    // Go: checker/checker.go:28665 getNormalizedUnionOrIntersectionType
+    // Go: checker/checker.go:29133 getNormalizedUnionOrIntersectionType
     pub fn get_normalized_union_or_intersection_type(
         &mut self,
         t: TypeId,
@@ -171,7 +171,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:28685 shouldNormalizeIntersection
+    // Go: checker/checker.go:29153 shouldNormalizeIntersection
     pub fn should_normalize_intersection(&mut self, t: TypeId) -> bool {
         let mut has_instantiable = false;
         let mut has_nullable_or_empty = false;
@@ -187,7 +187,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:28698 getNormalizedTupleType
+    // Go: checker/checker.go:29166 getNormalizedTupleType
     pub fn get_normalized_tuple_type(&mut self, t: TypeId, writing: bool) -> TypeId {
         let elements = self.get_element_types(t);
         // PORT: Go `core.SameMap` + `core.Same`.
@@ -205,7 +205,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:28712 getSingleBaseForNonAugmentingSubtype
+    // Go: checker/checker.go:29180 getSingleBaseForNonAugmentingSubtype
     pub fn get_single_base_for_non_augmenting_subtype(&mut self, t: TypeId) -> TypeId {
         if !t.object_flags().intersects(ObjectFlags::REFERENCE) {
             return TypeId::NIL;
@@ -296,7 +296,7 @@ impl Checker {
         instantiated_base
     }
 
-    // Go: checker/checker.go:28752 getModifiersTypeFromMappedType
+    // Go: checker/checker.go:29220 getModifiersTypeFromMappedType
     pub fn get_modifiers_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let mut modifiers_type = self.get(t.as_mapped_type().modifiers_type());
         if modifiers_type.is_nil() {
@@ -336,14 +336,14 @@ impl Checker {
         modifiers_type
     }
 
-    // Go: checker/checker.go:28780 extractTypesOfKind
+    // Go: checker/checker.go:29248 extractTypesOfKind
     pub fn extract_types_of_kind(&mut self, t: TypeId, kind: TypeFlags) -> TypeId {
         self.filter_type(t, &mut |c: &mut Checker, t: TypeId| {
             t.flags().intersects(kind)
         })
     }
 
-    // Go: checker/checker.go:28784 getRegularTypeOfObjectLiteral
+    // Go: checker/checker.go:29252 getRegularTypeOfObjectLiteral
     pub fn get_regular_type_of_object_literal(&mut self, t: TypeId) -> TypeId {
         if !(self.is_object_literal_type(t)
             && t.object_flags().intersects(ObjectFlags::FRESH_LITERAL))
@@ -379,7 +379,7 @@ impl Checker {
         self.finish(frame, slot, regular)
     }
 
-    // Go: checker/checker.go:28801 transformTypeOfMembers
+    // Go: checker/checker.go:29269 transformTypeOfMembers
     pub fn transform_type_of_members(
         &mut self,
         t: TypeId,
@@ -397,7 +397,7 @@ impl Checker {
         members
     }
 
-    // Go: checker/checker.go:28814 markLinkedReferences
+    // Go: checker/checker.go:29282 markLinkedReferences
     pub fn mark_linked_references(
         &mut self,
         location: Node,
@@ -650,7 +650,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:28976 isExportOrExportExpression
+// Go: checker/checker.go:29444 isExportOrExportExpression
 // PERF: the name of an export has only names in it, so the walk stops at the
 // first other parent. Go walks to the source file.
 pub fn is_export_or_export_expression(location: Node) -> bool {
@@ -671,7 +671,7 @@ pub fn is_export_or_export_expression(location: Node) -> bool {
     }
 }
 
-// Go: checker/checker.go:28991 shouldMarkIdentifierAliasReferenced
+// Go: checker/checker.go:29459 shouldMarkIdentifierAliasReferenced
 pub fn should_mark_identifier_alias_referenced(node: Node) -> bool {
     let parent = node.parent();
     // A property access expression LHS? checkPropertyAccessExpression will handle that.
@@ -687,7 +687,7 @@ pub fn should_mark_identifier_alias_referenced(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:29017 markIdentifierAliasReferenced
+    // Go: checker/checker.go:29485 markIdentifierAliasReferenced
     pub fn mark_identifier_alias_referenced(&mut self, location: Node) {
         if is_this_in_type_query(location) {
             return;
@@ -698,7 +698,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29027 markPropertyAliasReferenced
+    // Go: checker/checker.go:29495 markPropertyAliasReferenced
     // PERF: Go tests `isPartOfImportEqualsModuleReference` first, which walks to
     // the root. The tests of `left` have no effect and are cheap, so they go first.
     pub fn mark_property_alias_referenced(
@@ -799,7 +799,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:29099 isPartOfImportEqualsModuleReference
+// Go: checker/checker.go:29567 isPartOfImportEqualsModuleReference
 pub fn is_part_of_import_equals_module_reference(location: Node) -> bool {
     let import_equals = find_ancestor_kind(location, SyntaxKind::ImportEqualsDeclaration);
     if import_equals.is_nil() {
@@ -816,7 +816,7 @@ pub fn is_part_of_import_equals_module_reference(location: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:29112 markExportAssignmentAliasReferenced
+    // Go: checker/checker.go:29580 markExportAssignmentAliasReferenced
     pub fn mark_export_assignment_alias_referenced(
         &mut self,
         location: Node, /*ExportAssignment*/
@@ -837,7 +837,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29122 markJsxAliasReferenced
+    // Go: checker/checker.go:29590 markJsxAliasReferenced
     pub fn mark_jsx_alias_referenced(
         &mut self,
         node: Node, /*JsxOpeningLikeElement | JsxOpeningFragment*/
@@ -915,7 +915,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29168 markImportEqualsAliasReferenced
+    // Go: checker/checker.go:29636 markImportEqualsAliasReferenced
     pub fn mark_import_equals_alias_referenced(
         &mut self,
         location: Node, /*ImportEqualsDeclaration*/
@@ -925,7 +925,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29174 markExportSpecifierAliasReferenced
+    // Go: checker/checker.go:29642 markExportSpecifierAliasReferenced
     pub fn mark_export_specifier_alias_referenced(
         &mut self,
         location: Node, /*ExportSpecifier*/
@@ -971,7 +971,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29196 checkExternalEmitHelpers
+    // Go: checker/checker.go:29664 checkExternalEmitHelpers
     pub fn check_external_emit_helpers(&mut self, location: Node, helpers: ExternalEmitHelpers) {
         if !self.compiler_options.import_helpers.is_true() {
             return;
@@ -1060,7 +1060,7 @@ impl Checker {
         self.add_helpers(source_file, helpers, has_errors);
     }
 
-    // Go: checker/checker.go:29238 hasSignatureWithArityGreaterThan
+    // Go: checker/checker.go:29706 hasSignatureWithArityGreaterThan
     pub fn has_signature_with_arity_greater_than(&mut self, symbol: SymbolId, arity: i32) -> bool {
         for signature in self.get_signatures_of_symbol(symbol) {
             if self.get_parameter_count(signature) > arity {
@@ -1070,7 +1070,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:29247 getHelperNames
+    // Go: checker/checker.go:29715 getHelperNames
     pub fn get_helper_names(&self, helper: ExternalEmitHelpers) -> Vec<String> {
         let names: &[&str] = match helper {
             ExternalEmitHelpers::REST => &["__rest"],
@@ -1108,7 +1108,7 @@ impl Checker {
         names.iter().map(|s| (*s).to_string()).collect()
     }
 
-    // Go: checker/checker.go:29297 resolveHelpersModule
+    // Go: checker/checker.go:29765 resolveHelpersModule
     pub fn resolve_helpers_module(&mut self, file: Node, error_node: Node) -> SymbolId {
         if self.first_check(Once::HelpersModule, file) {
             let location = get_import_helpers_import_specifier(&source_file_info(file).path());
@@ -1128,7 +1128,7 @@ impl Checker {
         self.source_file_links(file).external_helpers_module
     }
 
-    // Go: checker/checker.go:29310 markDecoratorAliasReferenced
+    // Go: checker/checker.go:29778 markDecoratorAliasReferenced
     pub fn mark_decorator_alias_referenced(&mut self, node: Node /*HasDecorators*/) {
         if self
             .compiler_options
@@ -1192,7 +1192,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29358 getParameterTypeNodeForDecoratorCheck
+    // Go: checker/checker.go:29826 getParameterTypeNodeForDecoratorCheck
     pub fn get_parameter_type_node_for_decorator_check(
         &mut self,
         node: Node, /*ParameterDeclaration*/
@@ -1204,7 +1204,7 @@ impl Checker {
         type_node
     }
 
-    // Go: checker/checker.go:29366 markDecoratorMedataDataTypeNodeAsReferenced
+    // Go: checker/checker.go:29834 markDecoratorMedataDataTypeNodeAsReferenced
     pub fn mark_decorator_meda_data_type_node_as_referenced(
         &mut self,
         node: Node, /*TypeNode*/
@@ -1215,7 +1215,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29373 getEntityNameForDecoratorMetadata
+    // Go: checker/checker.go:29841 getEntityNameForDecoratorMetadata
     pub fn get_entity_name_for_decorator_metadata(&mut self, node: Node) -> Node {
         if node.is_nil() {
             return node;
@@ -1239,7 +1239,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29394 getEntityNameForDecoratorMetadataFromTypeList
+    // Go: checker/checker.go:29862 getEntityNameForDecoratorMetadataFromTypeList
     pub fn get_entity_name_for_decorator_metadata_from_type_list(
         &mut self,
         type_nodes: &[Node],
@@ -1282,7 +1282,7 @@ impl Checker {
         common_entity_name
     }
 
-    // Go: checker/checker.go:29426 markAliasReferenced
+    // Go: checker/checker.go:29894 markAliasReferenced
     pub fn mark_alias_referenced(&mut self, symbol: SymbolId, location: Node) {
         if !self.can_collect_symbol_alias_accessibility_data {
             return;
@@ -1343,7 +1343,7 @@ impl Checker {
     // When an alias symbol is referenced, we need to mark the entity it references as referenced and in turn repeat that until
     // we reach a non-alias or an exported entity (which is always considered referenced). We do this by checking the target of
     // the alias as an expression (which recursively takes us back here if the target references another alias).
-    // Go: checker/checker.go:29448 markAliasSymbolAsReferenced
+    // Go: checker/checker.go:29916 markAliasSymbolAsReferenced
     // PORT: `location` is the use, for a store.
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId, location: Node) {
         if self.is_alias_marked(symbol) {
@@ -1381,7 +1381,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29469 markExportAsReferenced
+    // Go: checker/checker.go:29937 markExportAsReferenced
     pub fn mark_export_as_referenced(
         &mut self,
         node: Node, /*ImportEqualsDeclaration | ExportSpecifier*/
@@ -1403,7 +1403,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:29481 markEntityNameOrEntityExpressionAsReference
+    // Go: checker/checker.go:29949 markEntityNameOrEntityExpressionAsReference
     pub fn mark_entity_name_or_entity_expression_as_reference(
         &mut self,
         type_name: Node, /*EntityNameOrEntityNameExpression | nil*/
@@ -1476,7 +1476,7 @@ impl Checker {
 }
 
 impl Checker {
-    // Go: checker/checker.go:29543 GetPromisedTypeOfPromise
+    // Go: checker/checker.go:30011 GetPromisedTypeOfPromise
     pub fn get_promised_type_of_promise(&mut self, t: TypeId) -> TypeId {
         self.get_promised_type_of_promise_ex(t, Node::NIL, None)
     }
@@ -1484,7 +1484,7 @@ impl Checker {
     // Gets the "promised type" of a promise.
     // @param type The type of the promise.
     // @remarks The "promised type" of a type is the type of the "value" parameter of the "onfulfilled" callback.
-    // Go: checker/checker.go:29550 getPromisedTypeOfPromiseEx
+    // Go: checker/checker.go:30018 getPromisedTypeOfPromiseEx
     // PORT: Go `thisTypeForErrorOut **Type` (nil-able out pointer) becomes
     // `Option<&mut TypeId>`.
     pub fn get_promised_type_of_promise_ex(

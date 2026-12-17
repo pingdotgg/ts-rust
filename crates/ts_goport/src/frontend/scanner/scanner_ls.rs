@@ -63,7 +63,7 @@ pub fn get_scanner_for_source_file(source_file: Node, text: &str, pos: i32) -> S
     s
 }
 
-// Go: scanner/scanner.go:2724 GetECMAPositionOfLineAndByteOffset
+// Go: scanner/scanner.go:2804 GetECMAPositionOfLineAndByteOffset
 /// GetECMAPositionOfLineAndByteOffset converts a 0-based line number and byte offset
 /// from line start back to an absolute byte position in the source text.
 /// Uses ECMAScript line separators.

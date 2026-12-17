@@ -526,7 +526,7 @@ const DECLARATIONS: usize = 12;
 const RARE: usize = 20;
 
 heap_struct! {
-    // Go: ast/symbol.go:10 Symbol
+    // Go: ast/symbol.go:18 Symbol
     /// Go `*ast.Symbol`. All checkers read a symbol that a binder made, so a
     /// checker writes only three things to it. The id and the mark of a merge
     /// (`mark_merged`) are for all. The links are for the first checker that

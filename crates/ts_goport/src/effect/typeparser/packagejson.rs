@@ -35,12 +35,17 @@ pub fn package_json_for_source_file(file: Node) -> Option<Arc<PackageJson>> {
     if file.is_nil() {
         return None;
     }
-    let directory =
-        get_source_file_meta_data(&source_file_info(file).path()).package_json_directory;
+    package_json_in(
+        &get_source_file_meta_data(source_file_info(file).path()).package_json_directory,
+    )
+}
+
+/// The `package.json` in `directory`, the `package_json_directory` of a file.
+fn package_json_in(directory: &str) -> Option<Arc<PackageJson>> {
     if directory.is_empty() {
         return None;
     }
-    let path = crate::frontend::tspath::combine_paths(&directory, &["package.json"]);
+    let path = crate::frontend::tspath::combine_paths(directory, &["package.json"]);
     ProgramHost.get_package_json_info(&path)?.contents.clone()
 }
 
@@ -64,8 +69,15 @@ impl TypeParser<'_> {
             return packages.clone();
         }
         let mut packages: Vec<DiscoveredPackage> = Vec::new();
+        // PERF: Go asks for the package.json of each file. After each edit that
+        // is a new question for all files, and the files of a package have one.
+        let mut seen = FxHashSet::default();
         for file in self.program.source_files() {
-            let Some(json) = package_json_for_source_file(file.root) else {
+            let directory = get_source_file_meta_data(file.path()).package_json_directory;
+            if !seen.insert(directory.clone()) {
+                continue;
+            }
+            let Some(json) = package_json_in(&directory) else {
                 continue;
             };
             let (name, version) = (&json.header_fields.name, &json.header_fields.version);
@@ -76,12 +88,11 @@ impl TypeParser<'_> {
                 continue;
             }
             let peers = &json.dependency_fields.peer_dependencies;
-            let meta = get_source_file_meta_data(&source_file_info(file.root).path());
             packages.push(DiscoveredPackage {
                 name: self.text(&name.value),
                 version: version.map(|version| self.text(version)),
                 depends_on_effect: peers.valid && peers.value.contains_key("effect"),
-                directory: self.text(&meta.package_json_directory),
+                directory: self.text(&directory),
             });
         }
         let packages: Rc<[DiscoveredPackage]> = packages.into();

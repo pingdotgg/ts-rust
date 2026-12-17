@@ -249,7 +249,7 @@ fn test_case_sensitivity() {
     assert_eq!(7, underlying.calls.borrow().use_case_sensitive_file_names);
 }
 
-// Go: cachedvfs_test.go:286 TestRemove
+// Go: cachedvfs_test.go:251 TestRemove
 #[test]
 fn test_remove() {
     let (underlying, cached) = setup();
@@ -279,7 +279,7 @@ fn test_remove() {
     assert_eq!(7, underlying.calls.borrow().remove.len());
 }
 
-// Go: cachedvfs_test.go:317 TestWriteFile
+// Go: cachedvfs_test.go:282 TestWriteFile
 #[test]
 fn test_write_file() {
     let (underlying, cached) = setup();

@@ -3,7 +3,7 @@
 //! Go keeps a map of the calls to their priorities. Here they are also in the
 //! order of the walk, with the calls that each action made. So the next walk
 //! can use the last one (`SecondWalk`): for each contextual return type Go
-//! walks the same two types two times (inferTypeArguments, checker.go:9612),
+//! walks the same two types two times (inferTypeArguments, checker.go:9653),
 //! and the walk from a union of 257 types to a conditional type for each of
 //! them has 300,000 calls.
 //!
@@ -363,6 +363,8 @@ pub struct LastWalk {
     pub priority: InferencePriority,
     pub contravariant: bool,
     pub visits: Visits,
+    /// `InferenceState::questions` at its end.
+    pub questions: Vec<u64>,
     /// The calls outside of all actions, as `Visit::calls`.
     calls: u32,
 }

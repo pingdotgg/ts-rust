@@ -174,7 +174,7 @@ impl ContentMapperSpawner for SystemSpawner {
     }
 }
 
-// Go: execute/tsc/compile.go:89 NewContentMapperHost
+// Go: execute/tsc/compile.go:90 NewContentMapperHost
 // NewContentMapperHost creates a content mapper host when content mappers are enabled via the
 // --runExternalCode flag, spawning mapper processes through the system's Spawn. It returns
 // nil otherwise, in which case no content-mapped files can be loaded. The caller owns the host and must
@@ -295,14 +295,14 @@ pub trait Watcher {
     fn as_any(&self) -> &dyn std::any::Any;
 }
 
-// Go: execute/tsc/compile.go:65 CommandLineResult
+// Go: execute/tsc/compile.go:66 CommandLineResult
 #[derive(Default)]
 pub struct CommandLineResult {
     pub status: ExitStatus,
     pub watcher: Option<Box<dyn Watcher>>,
 }
 
-// Go: execute/tsc/compile.go:70 CommandLineTesting
+// Go: execute/tsc/compile.go:71 CommandLineTesting
 // PORT: testing. The Go test harness hook (tsctests/sys.go `TestSys`).
 // Every real run passes `None` (Go nil), so it takes the Go nil paths. Go
 // `io.Writer` is `Writer`. Go `*collections.SyncMap[tspath.Path,
@@ -327,7 +327,7 @@ pub trait CommandLineTesting {
     fn on_program(&self, program: &crate::execute::incremental::program::Program);
 }
 
-// Go: execute/tsc/compile.go:99 CompileTimes
+// Go: execute/tsc/compile.go:100 CompileTimes
 // PORT: Go keeps `bindTime`, `checkTime`, `totalTime` and `emitTime`
 // unexported; the bins set them, so all fields are public.
 #[derive(Clone, Debug, Default)]
@@ -343,7 +343,7 @@ pub struct CompileTimes {
     pub changes_compute_time: Duration,
 }
 
-// Go: execute/tsc/compile.go:110 CompileAndEmitResult
+// Go: execute/tsc/compile.go:111 CompileAndEmitResult
 // PORT: Go `*compiler.EmitResult` is never nil after `EmitFilesAndReportErrors`,
 // so it is a value here (`Default` for the Go zero result). Go `times` is a
 // pointer shared with the caller's `CompileTimes`.
@@ -1351,7 +1351,7 @@ pub(crate) mod tests {
     use super::*;
     use std::cell::Cell;
 
-    // Go: execute/tsc/emit_test.go:296 timingTestSystem, with the fields of
+    // Go: execute/tsc/emit_test.go:257 timingTestSystem, with the fields of
     // :184 contentMapperLoggingTestSystem (tsgo#4712). Its clock stands still.
     // PORT: a test that sets no file system fails when something reads it.
     #[derive(Default)]
@@ -1416,7 +1416,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: execute/tsc/emit_test.go:201 TestContentMapperLoggerEnvironmentVariable (tsgo#4712)
+    // Go: execute/tsc/emit_test.go:192 TestContentMapperLoggerEnvironmentVariable (tsgo#4712)
     #[test]
     fn test_content_mapper_logger_environment_variable() {
         let sys = TimingTestSystem::default();
@@ -1433,7 +1433,7 @@ pub(crate) mod tests {
         assert_eq!(String::from_utf8_lossy(&stderr), "mapper log\n".repeat(10));
     }
 
-    // Go: cmd/tsc/sys_unix_test.go:20 TestChildProcessCloseDoesNotWaitForLauncherDescendants (tsgo#4712, ts#64082)
+    // Go: cmd/tsc/sys_unix_test.go:91 TestChildProcessCloseDoesNotWaitForLauncherDescendants (tsgo#4712, ts#64082)
     // PORT: Go reads the first line with `bufio.Reader`; this reads bytes
     // up to the newline. Go `syscall.Kill` is rustix `kill_process`.
     // PORT: Go N (ts#64082) runs the test binary itself as the launcher and

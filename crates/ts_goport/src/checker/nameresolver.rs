@@ -40,7 +40,7 @@ pub enum Lookup {
     Suggestion,
 }
 
-// Go: binder/nameresolver.go:10 NameResolver
+// Go: binder/nameresolver.go:9 NameResolver
 pub trait NameResolver {
     /// Go `CompilerOptions`.
     fn resolver_options(&self) -> &'static CompilerOptions;
@@ -165,7 +165,7 @@ impl NameResolver for BinderSymbols {
     }
 }
 
-// Go: checker/checker.go:1533 createNameResolver
+// Go: checker/checker.go:1547 createNameResolver
 impl NameResolver for Checker {
     #[inline(always)]
     fn resolver_options(&self) -> &'static CompilerOptions {

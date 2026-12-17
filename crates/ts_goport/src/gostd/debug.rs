@@ -72,7 +72,7 @@ pub fn fail_bad_syntax_kind(kind: SyntaxKind, message: Option<&str>) -> ! {
     ))
 }
 
-// Go: ast/kind_stringer_generated.go:369 Kind.String
+// Go: ast/kind_stringer_generated.go:371 Kind.String
 /// Go `Kind.String()` ("KindIdentifier"). Rust `{:?}` gives "Identifier".
 pub fn kind_string(kind: SyntaxKind) -> String {
     format!("Kind{}", kind.as_str())

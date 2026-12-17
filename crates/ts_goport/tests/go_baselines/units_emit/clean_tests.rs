@@ -262,7 +262,7 @@ fn new_clean_test_system() -> Rc<TestSys> {
     Rc::new(new_tsc_system(files, true, "/project"))
 }
 
-// Go: execute/build/clean_test.go:118 newCleanTestOrchestrator
+// Go: execute/build/clean_test.go:195 newCleanTestOrchestrator
 fn new_clean_test_orchestrator(sys: &Rc<TestSys>, args: &[&str]) -> Orchestrator {
     let mut command_line_args = vec!["--build".to_string()];
     command_line_args.extend(args.iter().map(|arg| arg.to_string()));

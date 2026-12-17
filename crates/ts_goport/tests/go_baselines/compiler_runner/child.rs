@@ -451,7 +451,7 @@ fn shard(prefix: &str) -> Option<(usize, usize)> {
     (n > 0 && i < n).then_some((i, n))
 }
 
-// Go: compiler_runner_test.go:20 runCompilerTests
+// Go: compiler_runner_test.go:14 runCompilerTests
 // At the merged layout Go has only `TestLocal`, which runs every case.
 pub fn run_compiler_tests(is_submodule: bool) {
     if is_submodule && crate::support::baseline::is_merged_layout() {

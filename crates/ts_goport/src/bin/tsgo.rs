@@ -28,7 +28,7 @@
 //! (`go_runtime_start`; PORTING.md "Process start").
 //! PORT: Go `core.ApplyDebugStackLimit` (`TS_GO_DEBUG_STACK_LIMIT`) is a
 //! debug setting and is skipped. The work runs on a thread with the stack
-//! size of `gostd::stack::max_stack_size` (1 GiB with no address space or
+//! size of `gostd::stack::max_stack_size` (512 MiB with no address space or
 //! data limit), like the other goport bins.
 //! PORT: Go `osSys` and `newSystem` (cmd/tsc/sys.go) are ported as
 //! `OsSystem` and `new_os_system` in execute/tsc/compile.rs.
@@ -115,7 +115,7 @@ fn main() -> MainResult {
     goport_cell::windows::enable_escape_codes();
     install_panic_hook();
     // The thread ends the process itself once `run_main` has written the
-    // output, so the exit does not wait for the thread stacks (up to 1 GiB
+    // output, so the exit does not wait for the thread stacks (up to 512 MiB
     // each, `max_stack_size`) to unmap, the thread-local destructors or the
     // join. It is the goroutine of Go's `runWithSignals`. A thread that cannot
     // start ends the process as the Go runtime does (`GoThread`).
@@ -129,12 +129,10 @@ fn main() -> MainResult {
             if result.is_err_and(|payload| print_go_panic(payload.as_ref())) {
                 exit(EXIT_GO_PANIC);
             }
-            // The write drops its
-            // error, as the panic hook's do: `eprintln!` panics when stderr
-            // is a pipe with no reader. A Go panic does not raise SIGPIPE
-            // (the runtime drops its write errors), so this keeps exit code
-            // 70 with no reader (`tests/tsgo_panic_hook.rs`). The work
-            // thread ends the process here: this thread waits for signals.
+            // The write drops its error, as the panic hook's do: `eprintln!`
+            // panics when stderr is a pipe with no reader, and the exit code
+            // must be 70 then too. The work thread ends the process here:
+            // the main thread waits for signals.
             let _ = writeln!(std::io::stderr(), "tsgo: work thread failed");
             std::process::exit(EXIT_UNPORTED)
         });
@@ -405,9 +403,11 @@ fn ignored_at_start(signal: i32) -> bool {
 /// would kill the worker, and a launcher that is pid 1 would not get SIGHUP
 /// at all (`end_by_signal`).
 /// An exec keeps an ignored signal but gives a caught one its default action.
-/// So the thread takes SIGHUP, and a SIGINT that was ignored at start, only
-/// after the worker has started: the worker then sees the caller's action
-/// (`ignored_at_start`).
+/// So the thread takes a SIGINT that was ignored at start only after the worker
+/// has started, and never a SIGHUP that was: the worker then sees the caller's
+/// action (`ignored_at_start`). The others are taken before the worker starts.
+/// The worker can write output before this thread runs, and a signal that comes
+/// then must not find the default action (a pid 1 would lose it).
 /// `launch` calls it before it starts the worker and sends the worker's pid
 /// to the returned sender; a signal that comes first waits for it. When no
 /// worker starts, `launch` drops the sender and the thread ends.
@@ -423,9 +423,9 @@ fn ignored_at_start(signal: i32) -> bool {
 #[cfg(target_os = "linux")]
 fn forward_signals() -> Option<goport_cell::channel::Sender<rustix::process::Pid>> {
     let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
-    let int = (!ignored_at_start(SIGINT)).then_some(SIGINT);
-    let mut signals =
-        signal_hook::iterator::Signals::new(thrown.chain([SIGTERM]).chain(int)).ok()?;
+    let others = [SIGTERM, SIGHUP, SIGINT].into_iter();
+    let taken = thrown.chain(others.filter(|&signal| !ignored_at_start(signal)));
+    let mut signals = signal_hook::iterator::Signals::new(taken).ok()?;
     let (send, receive) = goport_cell::channel::channel();
     ts_goport::core::GoThread::new()
         .name("forward-signals".to_string())
@@ -435,9 +435,6 @@ fn forward_signals() -> Option<goport_cell::channel::Sender<rustix::process::Pid
             };
             // The worker has started.
             let limit = own_proc().then(|| Instant::now() + HOLD_LIMIT);
-            if !ignored_at_start(SIGHUP) {
-                let _ = signals.add_signal(SIGHUP);
-            }
             let _ = signals.add_signal(SIGINT);
             // The signals that wait, in the order they came, each once.
             let mut held: Vec<rustix::process::Signal> = Vec::new();
@@ -523,10 +520,9 @@ fn caught(
 #[cfg(target_os = "linux")]
 const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Gives SIGINT, SIGTERM and the signals that Go throws (`GO_THROWN`) their
-/// default actions back when `launch` starts no worker after
-/// `forward_signals` took them: dropping its `Signals` removes their
-/// actions, not their handlers, so they would do nothing until the run
+/// Gives the signals that `forward_signals` took their default actions back
+/// when `launch` starts no worker after that: dropping its `Signals` removes
+/// their actions, not their handlers, so they would do nothing until the run
 /// sets its own handlers. A run that never was a launcher has the default
 /// actions there. Each one does its default action while `DEFAULT_ACTIONS`
 /// is set (`register_conditional_default`); `go_runtime_start` clears it once
@@ -543,7 +539,8 @@ fn restore_default_actions() {
     }
     let set = DEFAULT_ACTIONS.get_or_init(|| Arc::new(AtomicBool::new(true)));
     let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
-    for signal in thrown.chain([SIGINT, SIGTERM]) {
+    let hup = (!ignored_at_start(SIGHUP)).then_some(SIGHUP);
+    for signal in thrown.chain([SIGINT, SIGTERM]).chain(hup) {
         let _ = signal_hook::flag::register_conditional_default(signal, set.clone());
     }
 }
@@ -709,16 +706,19 @@ fn go_runtime_start() -> Option<GoSignals> {
             let hup = (!ignored_at_start(SIGHUP)).then_some(SIGHUP);
             taken.chain(thrown).chain(hup)
         };
-        let signals = GoSignals::new(taken).ok()?;
+        let signals = GoSignals::new(std::iter::empty::<i32>()).ok()?;
+        let handle = signals.handle();
         let last = Arc::new(AtomicUsize::new(0));
+        // The handler sets `last` before it writes to the pipe: a run that ends
+        // at the same time must see the signal (`end_of_run`).
         for signal in [SIGINT, SIGTERM] {
             let number = usize::try_from(signal).unwrap_or_default();
             let _ = signal_hook::flag::register_usize(signal, last.clone(), number);
         }
-        let _ = INTERRUPTS.set(Interrupts {
-            last,
-            handle: signals.handle(),
-        });
+        for signal in taken {
+            handle.add_signal(signal).ok()?;
+        }
+        let _ = INTERRUPTS.set(Interrupts { last, handle });
         #[cfg(target_os = "linux")]
         if let Some(flag) = DEFAULT_ACTIONS.get() {
             flag.store(false, Ordering::SeqCst);
@@ -751,7 +751,11 @@ struct Interrupts {
 #[cfg(unix)]
 static INTERRUPTS: goport_cell::once::OnceLock<Interrupts> = goport_cell::once::OnceLock::new();
 
-// Go: cmd/tsc/main.go:26 runWithSignals (ts#64085), the loop
+/// Completed by the main thread when the run has ended and no signal came.
+#[cfg(unix)]
+static NO_SIGNAL: std::sync::Once = std::sync::Once::new();
+
+// Go: cmd/tsc/main.go:25 runWithSignals (ts#64085), the loop
 /// Waits for the signals of `go_runtime_start` and ends the process by them.
 /// The first SIGINT or SIGTERM cancels the context of the run. The run then
 /// stops at its next step, writes its profiles and ends its content mappers,
@@ -804,24 +808,32 @@ fn wait_signals(mut signals: GoSignals, cancel: &context::CancelFunc) {
     if let Some(signal) = interrupted.or(last.filter(|&last| last != 0)) {
         die_from_signal(signal);
     }
+    NO_SIGNAL.call_once(|| ());
 }
 
-// Go: cmd/tsc/main.go:26 runWithSignals (ts#64085), the case of `done`
+// Go: cmd/tsc/main.go:25 runWithSignals (ts#64085), the case of `done`
 /// The run has ended. Returns when no SIGINT or SIGTERM came. Else the main
 /// thread ends the process by the signal, and the status is lost, as in Go.
-fn end_of_run() {
+/// A client can end a server with a signal and close its stdin at the same
+/// moment. The main thread can then have the signal while its handler has not
+/// run yet, so this thread sees nothing. For a `server` the main thread says
+/// that no signal came: it runs the handler before all else. Other runs do
+/// not wait for it (about 0.1 ms).
+fn end_of_run(server: bool) {
     #[cfg(unix)]
-    if let Some(interrupts) = INTERRUPTS.get()
-        && interrupts.last.load(Ordering::SeqCst) != 0
-    {
-        let _ = std::io::stdout().flush();
-        interrupts.handle.close();
-        loop {
-            std::thread::park();
+    if let Some(interrupts) = INTERRUPTS.get() {
+        // One that came as the run ended can still wait for its thread.
+        goport_cell::signal::take_waiting(&[SIGINT, SIGTERM]);
+        if server || interrupts.last.load(Ordering::SeqCst) != 0 {
+            let _ = std::io::stdout().flush();
+            interrupts.handle.close();
+            NO_SIGNAL.wait();
         }
     }
     #[cfg(windows)]
     interrupts_windows::end_of_run();
+    #[cfg(not(unix))]
+    let _ = server;
 }
 
 /// `wait_signals` and `end_of_run` for Windows, which has no signals: Ctrl+C,
@@ -878,7 +890,7 @@ fn throw(name: &str) -> ! {
     signal_hook::low_level::exit(EXIT_GO_PANIC)
 }
 
-// Go: osutil/signal_unix.go:16 ExitWithSignal (ts#64085)
+// Go: osutil/signal_unix.go:15 ExitWithSignal (ts#64085)
 /// Ends the process after SIGINT and SIGTERM (`wait_signals`), and after
 /// SIGHUP as the Go runtime ends it after a signal with `_SigKill` in its
 /// table when no `signal.Notify` asks for it (`dieFromSignal`). First it
@@ -1013,7 +1025,7 @@ fn send_code(worker: Worker, code: i32) {
     }
 }
 
-// Go: cmd/tsc/main.go:69 run
+// Go: cmd/tsc/main.go:64 run
 // PORT: the arguments are the port form of the Go `osutil.Args()` bytes (see
 // `scanner_util::GO_STRING_MARKER`). The system writer writes the Go bytes
 // of the output (`GoOutput`).
@@ -1022,8 +1034,14 @@ fn run_main(ctx: &Context, start: Instant) -> i32 {
 
     if let Some(first) = args.first() {
         match first.as_str() {
-            "--lsp" => return finish(catch_unwind(AssertUnwindSafe(|| run_lsp(ctx, &args[1..])))),
-            "--api" => return finish(catch_unwind(AssertUnwindSafe(|| run_api(ctx, &args[1..])))),
+            "--lsp" => {
+                let run = || run_lsp(ctx, &args[1..]);
+                return finish(catch_unwind(AssertUnwindSafe(run)), true);
+            }
+            "--api" => {
+                let run = || run_api(ctx, &args[1..]);
+                return finish(catch_unwind(AssertUnwindSafe(run)), true);
+            }
             _ => {}
         }
     }
@@ -1045,14 +1063,14 @@ fn run_main(ctx: &Context, start: Instant) -> i32 {
     // `--showConfig` output has no trailing newline, and
     // `std::process::exit` runs no destructors, so flush here.
     let _ = sys.writer().borrow_mut().flush();
-    finish(result)
+    finish(result, false)
 }
 
 /// Prints a Go panic and the unported counts and returns the exit code:
 /// `EXIT_UNPORTED` when the run panicked or reached unported code,
 /// `EXIT_GO_PANIC` after a Go panic, else `result`. When a signal came and
 /// the run ended by itself, the signal ends the process (`end_of_run`).
-fn finish(result: std::thread::Result<i32>) -> i32 {
+fn finish(result: std::thread::Result<i32>, server: bool) -> i32 {
     let ended = result.is_ok();
     let code = match result {
         Ok(code) => code,
@@ -1066,7 +1084,7 @@ fn finish(result: std::thread::Result<i32>) -> i32 {
         return EXIT_UNPORTED;
     }
     if ended {
-        end_of_run();
+        end_of_run(server);
     }
     code
 }

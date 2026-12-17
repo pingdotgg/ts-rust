@@ -220,7 +220,7 @@ impl Emitter {
         })
     }
 
-    // Go: compiler/emitter.go:70 emitter.runScriptTransformers
+    // Go: compiler/emitter.go:85 emitter.runScriptTransformers
     // ts#64649: takes the emit resolver of this emit.
     /// The transformed SourceFile of the JS output.
     pub fn run_script_transformers(
@@ -236,7 +236,7 @@ impl Emitter {
         source_file
     }
 
-    // Go: compiler/emitter.go:80 emitter.runDeclarationTransformers,
+    // Go: compiler/emitter.go:95 emitter.runDeclarationTransformers,
     // :62 emitter.getDeclarationTransformers
     // #4712: the second transformer adds the supplemental references.
     // ts#64649: takes the emit resolver of this emit.
@@ -273,7 +273,7 @@ impl Emitter {
 
     /// The tests of Go `emitJSFile` before its transforms. False when it
     /// makes no JS output.
-    // Go: compiler/emitter.go:187 emitter.emitJSFile
+    // Go: compiler/emitter.go:203 emitter.emitJSFile
     #[must_use]
     pub fn emits_js(&mut self) -> bool {
         let js_file_path = self.paths.js_file_path();
@@ -344,7 +344,7 @@ impl Emitter {
 
     /// The test of Go `emitDeclarationFile` before its transforms. False when
     /// it makes no declaration output.
-    // Go: compiler/emitter.go:225 emitter.emitDeclarationFile
+    // Go: compiler/emitter.go:243 emitter.emitDeclarationFile
     #[must_use]
     pub fn emits_declarations(&self) -> bool {
         self.source_file.is_some()
@@ -445,7 +445,7 @@ impl Emitter {
         );
     }
 
-    // Go: compiler/emitter.go:317 emitter.printSourceFile
+    // Go: compiler/emitter.go:337 emitter.printSourceFile
     fn print_source_file(
         &mut self,
         js_file_path: &str,
@@ -595,7 +595,7 @@ impl Emitter {
         self.emit_result.source_maps = js.source_maps;
     }
 
-    // Go: compiler/emitter.go:396 emitter.writeText
+    // Go: compiler/emitter.go:416 emitter.writeText
     fn write_text(
         &self,
         file_name: &str,
@@ -615,7 +615,7 @@ impl Emitter {
         }
     }
 
-    // Go: compiler/emitter.go:434 emitter.getSourceMapDirectory
+    // Go: compiler/emitter.go:454 emitter.getSourceMapDirectory
     fn get_source_map_directory(
         &self,
         map_options: &SourceMapOptions<'_>,
@@ -631,7 +631,7 @@ impl Emitter {
         get_directory_path(&normalize_path(file_path))
     }
 
-    // Go: compiler/emitter.go:444 emitter.getSourceMappingURL
+    // Go: compiler/emitter.go:464 emitter.getSourceMappingURL
     fn get_source_mapping_url(
         &self,
         map_options: &SourceMapOptions<'_>,
@@ -667,7 +667,7 @@ impl Emitter {
     }
 }
 
-// Go: compiler/emitter.go:418 emitter.getMapRootDirectory
+// Go: compiler/emitter.go:438 emitter.getMapRootDirectory
 /// The directory of the source maps: `map_root` with the directories of the
 /// sources in it. A source that is not under the common directory keeps its
 /// own directory.
@@ -700,14 +700,14 @@ struct SourceMapOptions<'a> {
     map_root: &'a str,
 }
 
-// Go: compiler/emitter.go:298 declarationMapSource
+// Go: compiler/emitter.go:318 declarationMapSource
 struct DeclarationMapSource {
     file_name: &'static str,
     text: FileText,
     line_map: Vec<i32>,
 }
 
-// Go: compiler/emitter.go:304 newDeclarationMapSource
+// Go: compiler/emitter.go:324 newDeclarationMapSource
 fn new_declaration_map_source(source_file: Node) -> DeclarationMapSource {
     let text = source_file_original_text(source_file);
     DeclarationMapSource {
@@ -717,7 +717,7 @@ fn new_declaration_map_source(source_file: Node) -> DeclarationMapSource {
     }
 }
 
-// Go: compiler/emitter.go:313 declarationMapSource.FileName, Text, ECMALineMap
+// Go: compiler/emitter.go:333 declarationMapSource.FileName, Text, ECMALineMap
 impl crate::sourcemap::source::Source for DeclarationMapSource {
     fn text(&self) -> &str {
         &self.text
@@ -732,7 +732,7 @@ impl crate::sourcemap::source::Source for DeclarationMapSource {
     }
 }
 
-// Go: compiler/emitter.go:92 getModuleTransformer
+// Go: compiler/emitter.go:107 getModuleTransformer
 fn get_module_transformer<'a>(opts: &TransformOptions<'a>) -> TransformerBox<'a> {
     use crate::transformers::moduletransforms;
     match opts.compiler_options.get_emit_module_kind() {
@@ -765,7 +765,7 @@ struct ScriptTransformChoice {
     emit_resolver_references: bool,
 }
 
-// Go: compiler/emitter.go:114 getScriptTransformers (its first lines)
+// Go: compiler/emitter.go:129 getScriptTransformers (its first lines)
 fn script_transform_choice(options: &CompilerOptions, source_file: Node) -> ScriptTransformChoice {
     // JS files don't use reference calculations as they don't do import elision, no need to calculate it
     let import_elision_enabled =
@@ -803,7 +803,7 @@ pub fn js_emit_needs_checker(source_file: Node) -> bool {
         || source_file_info(source_file).has_enum_declaration
 }
 
-// Go: compiler/emitter.go:114 getScriptTransformers
+// Go: compiler/emitter.go:129 getScriptTransformers
 // ts#64649: takes the emit resolver, and reads the emit context from it. Go
 // panics when the resolver or its context is nil; neither is nil here.
 // PORT: the options and the emit module format come from the program, as
@@ -918,13 +918,13 @@ fn trace(
     ))
 }
 
-// Go: compiler/emitter.go:403 shouldEmitSourceMaps
+// Go: compiler/emitter.go:423 shouldEmitSourceMaps
 fn should_emit_source_maps(map_options: &SourceMapOptions<'_>, source_file: Node) -> bool {
     (map_options.source_map || map_options.inline_source_map)
         && !file_extension_is(source_file_file_name(source_file), ".json")
 }
 
-// Go: compiler/emitter.go:408 getSourceRoot
+// Go: compiler/emitter.go:428 getSourceRoot
 fn get_source_root(source_root: &str) -> String {
     // Normalize source root and make sure it has trailing "/" so that it can be used to combine paths with the
     // relative paths of the sources list in the sourcemap
@@ -935,7 +935,7 @@ fn get_source_root(source_root: &str) -> String {
     source_root
 }
 
-// Go: stringutil/util.go:144 EncodeURI
+// Go: stringutil/util.go:146 EncodeURI
 // PORT: Go escapes the bytes of the Go string. `s` is a port form (see
 // `scanner_util::GO_STRING_MARKER`), so this escapes its Go bytes.
 pub fn encode_uri(s: &str) -> String {
@@ -953,7 +953,7 @@ pub fn encode_uri(s: &str) -> String {
     builder
 }
 
-// Go: stringutil/util.go:164 shouldEscapeForEncodeURI
+// Go: stringutil/util.go:166 shouldEscapeForEncodeURI
 fn should_escape_for_encode_uri(b: u8) -> bool {
     if b.is_ascii_alphanumeric() {
         return false;
@@ -982,7 +982,7 @@ fn should_escape_for_encode_uri(b: u8) -> bool {
     )
 }
 
-// Go: stringutil/util.go:215 AddUTF8ByteOrderMark
+// Go: stringutil/util.go:217 AddUTF8ByteOrderMark
 // PORT: a Rust `String` is UTF-8, so only the UTF-8 mark can be present.
 pub fn add_utf8_byte_order_mark(text: String) -> String {
     if text.starts_with('\u{FEFF}') {

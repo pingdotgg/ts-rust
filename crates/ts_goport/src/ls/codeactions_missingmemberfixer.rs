@@ -15,14 +15,14 @@ use crate::ls::prelude::*;
 
 use crate::flags_macros::go_flags;
 
-// Go: ls/codeactions_missingmemberfixer.go:18 preserveOptionalFlags
+// Go: ls/codeactions_missingmemberfixer.go:20 preserveOptionalFlags
 go_flags!(PreserveOptionalFlags, i32 {
     METHOD = 1 << 0; // preserveOptionalFlagsMethod
     PROPERTY = 1 << 1; // preserveOptionalFlagsProperty
     ALL = (1 << 0) | (1 << 1); // preserveOptionalFlagsAll
 });
 
-// Go: ls/codeactions_missingmemberfixer.go:26 missingMemberFixer
+// Go: ls/codeactions_missingmemberfixer.go:28 missingMemberFixer
 pub struct MissingMemberFixer<'a> {
     pub change_tracker: &'a mut change::Tracker,
     pub type_checker: &'a mut Checker,
@@ -32,7 +32,7 @@ pub struct MissingMemberFixer<'a> {
     pub locale: locale::Locale,
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:35 newMissingMemberFixer
+// Go: ls/codeactions_missingmemberfixer.go:37 newMissingMemberFixer
 pub fn new_missing_member_fixer<'a>(
     change_tracker: &'a mut change::Tracker,
     program: &'a compiler::NewProgram,
@@ -52,7 +52,7 @@ pub fn new_missing_member_fixer<'a>(
 }
 
 impl<'a> MissingMemberFixer<'a> {
-    // Go: ls/codeactions_missingmemberfixer.go:46 createNodeBuilder
+    // Go: ls/codeactions_missingmemberfixer.go:48 createNodeBuilder
     // PORT: Go returns `(nodeBuilder, idToSymbol)`. The builder has the map.
     fn create_node_builder(&self) -> Rc<RefCell<NodeBuilder>> {
         Rc::new(RefCell::new(new_node_builder_ex(
@@ -62,7 +62,7 @@ impl<'a> MissingMemberFixer<'a> {
         )))
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:52 createMemberFromSymbol
+    // Go: ls/codeactions_missingmemberfixer.go:54 createMemberFromSymbol
     pub fn create_member_from_symbol(
         &mut self,
         symbol: SymbolId,
@@ -306,7 +306,7 @@ impl<'a> MissingMemberFixer<'a> {
         }
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:170 getCallSignatures
+    // Go: ls/codeactions_missingmemberfixer.go:172 getCallSignatures
     fn get_call_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
         if t.is_union() {
             // PORT: Go `core.FlatMap` over `t.Types()`.
@@ -319,7 +319,7 @@ impl<'a> MissingMemberFixer<'a> {
         self.type_checker.get_call_signatures(t)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:177 createTypeNode
+    // Go: ls/codeactions_missingmemberfixer.go:179 createTypeNode
     // PORT: Go also takes `idToSymbol`, which the builder has here.
     fn create_type_node(
         &mut self,
@@ -339,7 +339,7 @@ impl<'a> MissingMemberFixer<'a> {
         self.import_type_node(type_node, node_builder)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:181 createModifiers
+    // Go: ls/codeactions_missingmemberfixer.go:183 createModifiers
     fn create_modifiers(&self, symbol: SymbolId, declaration: Node) -> ModifierList {
         let mut modifier_flags = ModifierFlags::NONE;
         if declaration.is_some() {
@@ -366,14 +366,14 @@ impl<'a> MissingMemberFixer<'a> {
         factory.new_modifier_list(&factory.new_modifiers(modifier_flags))
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:204 shouldAddOverrideKeyword
+    // Go: ls/codeactions_missingmemberfixer.go:206 shouldAddOverrideKeyword
     fn should_add_override_keyword(&self, declaration: Node) -> bool {
         declaration.is_some()
             && self.program.options().no_implicit_override.is_true()
             && has_abstract_modifier(declaration)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:208 createSignatureDeclarationFromSignature
+    // Go: ls/codeactions_missingmemberfixer.go:210 createSignatureDeclarationFromSignature
     fn create_signature_declaration_from_signature(
         &mut self,
         signature: SignatureId,
@@ -586,7 +586,7 @@ impl<'a> MissingMemberFixer<'a> {
         }
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:305 createSignatureDeclarationFromSignatures
+    // Go: ls/codeactions_missingmemberfixer.go:307 createSignatureDeclarationFromSignatures
     fn create_signature_declaration_from_signatures(
         &mut self,
         signatures: &[SignatureId],
@@ -705,7 +705,7 @@ impl<'a> MissingMemberFixer<'a> {
         )
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:359 getReturnTypeFromSignatures
+    // Go: ls/codeactions_missingmemberfixer.go:361 getReturnTypeFromSignatures
     // PORT: Go also takes `idToSymbol`, which the builder has here.
     fn get_return_type_from_signatures(
         &mut self,
@@ -737,7 +737,7 @@ impl<'a> MissingMemberFixer<'a> {
         self.import_type_node(type_node, node_builder)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:373 importTypeNode
+    // Go: ls/codeactions_missingmemberfixer.go:375 importTypeNode
     fn import_type_node(
         &mut self,
         type_node: Node,
@@ -795,7 +795,7 @@ impl<'a> MissingMemberFixer<'a> {
         type_node
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:405 getExportedSymbol
+    // Go: ls/codeactions_missingmemberfixer.go:407 getExportedSymbol
     // PORT: a Go method on the fixer that reads only `f.typeChecker`. It
     // takes the checker, so `importTypeNode` can call it while it holds the
     // import adder.
@@ -807,7 +807,7 @@ impl<'a> MissingMemberFixer<'a> {
         symbol
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:413 createIndexSignatureDeclarationFromType
+    // Go: ls/codeactions_missingmemberfixer.go:415 createIndexSignatureDeclarationFromType
     pub fn create_index_signature_declaration_from_type(
         &mut self,
         class_declaration: Node,
@@ -836,7 +836,7 @@ impl<'a> MissingMemberFixer<'a> {
             )
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:423 createBody
+    // Go: ls/codeactions_missingmemberfixer.go:425 createBody
     fn create_body(
         &self,
         body: Node,
@@ -853,7 +853,7 @@ impl<'a> MissingMemberFixer<'a> {
         body
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:434 createStubbedMethodBody
+    // Go: ls/codeactions_missingmemberfixer.go:436 createStubbedMethodBody
     fn create_stubbed_method_body(&self, quote_preference: lsutil::QuotePreference) -> Node {
         let mut token_flags = TokenFlags::NONE;
         if quote_preference == lsutil::QuotePreference::SINGLE {
@@ -879,7 +879,7 @@ impl<'a> MissingMemberFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:451 createDummyParameters
+// Go: ls/codeactions_missingmemberfixer.go:453 createDummyParameters
 fn create_dummy_parameters(
     factory: &NodeFactory,
     arg_count: i32,
@@ -989,7 +989,7 @@ fn create_property_name_from_text(
     factory.new_identifier(name)
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:505 createPropertyName
+// Go: ls/codeactions_missingmemberfixer.go:522 createPropertyName
 fn create_property_name(
     factory: &NodeFactory,
     node: Node,

@@ -224,6 +224,27 @@ pub fn has_full_file_system(file_system: Option<&dyn vfs::Fs>) -> bool {
         .is_some_and(|request_file_system| request_file_system.kind == Kind::FULL)
 }
 
+/// PORT: not in Go. Whether `file_system` is a layer that only gives files,
+/// and `visit` accepts the name of each file.
+pub fn is_layer_of_files(file_system: &dyn vfs::Fs, visit: &dyn Fn(&str) -> bool) -> bool {
+    fn has_only_files(node: &RequestPathNodeRef, visit: &dyn Fn(&str) -> bool) -> bool {
+        let node = node.borrow();
+        let is_right = match &node.entry {
+            None => true,
+            Some(RequestEntry::File(file)) => visit(&file.file_name),
+            Some(RequestEntry::Directory(directory)) => directory.listing.is_none(),
+            Some(RequestEntry::Symlink(_)) => false,
+        };
+        let mut children = node.children.iter().flat_map(FxHashMap::values);
+        is_right
+            && node.fallback != RequestFallback::Missing
+            && children.all(|child| has_only_files(child, visit))
+    }
+    request_file_system_of(file_system).is_some_and(|file_system| {
+        file_system.kind == Kind::LAYER && has_only_files(&file_system.paths, visit)
+    })
+}
+
 // Go: api/requestfilesystem/requestfilesystem.go:136 Rebase
 // Rebase reapplies fileSystem's request entries over base. baseContents is the
 // target snapshot's cached/editor view, used only to report changes relative to
@@ -416,14 +437,14 @@ impl RequestFileSystemImpl {
         fallback == RequestFallback::Missing
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:252 requestFileSystem.toAbsolutePath
+    // Go: api/requestfilesystem/requestfilesystem.go:302 requestFileSystem.toAbsolutePath
     // ts#64159: only `newRequestFileSystemWorker` calls it, for the names
     // of the request.
     fn to_absolute_path(&self, path: &str) -> String {
         self.to_absolute_path_from(path, &self.current_directory)
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:256 requestFileSystem.toAbsolutePathFrom
+    // Go: api/requestfilesystem/requestfilesystem.go:306 requestFileSystem.toAbsolutePathFrom
     // ts#64159: `tspath.ToRootedPath`, so an empty name or a URL name with
     // a query or fragment is a Go panic.
     fn to_absolute_path_from(&self, path: &str, current_directory: &str) -> String {
@@ -639,7 +660,7 @@ impl RequestFileSystemImpl {
         Some((self.base.clone(), resolved.path))
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:497 requestFileSystem.filterLocalEntries
+    // Go: api/requestfilesystem/requestfilesystem.go:547 requestFileSystem.filterLocalEntries
     // ts#64159: the names resolve with `ResolveDirectory` (:501).
     fn filter_local_entries(&self, directory_name: &str, entries: &vfs::Entries) -> vfs::Entries {
         let mut result = clone_entries(entries);
@@ -671,7 +692,7 @@ impl RequestFileSystemImpl {
         (entries, explicit, ok)
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:569 requestFileSystem.removeEntries
+    // Go: api/requestfilesystem/requestfilesystem.go:619 requestFileSystem.removeEntries
     // ts#64159: the names resolve with `ResolveDirectory` (:573, :579).
     fn remove_entries(&self, directory_name: &str, entries: &vfs::Entries) -> vfs::Entries {
         let mut result = clone_entries(entries);

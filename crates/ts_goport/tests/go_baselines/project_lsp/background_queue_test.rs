@@ -9,7 +9,7 @@ use std::rc::Rc;
 use ts_goport::gostd::context;
 use ts_goport::project::background;
 
-// Go: queue_test.go:15 TestQueue/BasicEnqueue
+// Go: queue_test.go:14 TestQueue/BasicEnqueue
 #[test]
 fn queue_basic_enqueue() {
     let q = background::new_queue();
@@ -26,7 +26,7 @@ fn queue_basic_enqueue() {
     assert!(executed.get());
 }
 
-// Go: queue_test.go:30 TestQueue/MultipleTasksExecution
+// Go: queue_test.go:14 TestQueue/MultipleTasksExecution
 #[test]
 fn queue_multiple_tasks_execution() {
     let q = background::new_queue();
@@ -47,7 +47,7 @@ fn queue_multiple_tasks_execution() {
     assert_eq!(counter.get(), num_tasks);
 }
 
-// Go: queue_test.go:49 TestQueue/NestedEnqueue
+// Go: queue_test.go:14 TestQueue/NestedEnqueue
 #[test]
 fn queue_nested_enqueue() {
     let q = background::new_queue();
@@ -71,7 +71,7 @@ fn queue_nested_enqueue() {
     assert_eq!(executed.borrow().len(), 2);
 }
 
-// Go: queue_test.go:77 TestQueue/ClosedQueueRejectsNewTasks
+// Go: queue_test.go:14 TestQueue/ClosedQueueRejectsNewTasks
 #[test]
 fn queue_closed_queue_rejects_new_tasks() {
     let q = background::new_queue();
@@ -91,7 +91,7 @@ fn queue_closed_queue_rejects_new_tasks() {
     );
 }
 
-// Go: queue_test.go:93 TestQueue/CloseWaitsForActiveTasks (ts#64544)
+// Go: queue_test.go:14 TestQueue/CloseWaitsForActiveTasks (ts#64544)
 // PORT: the Go task blocks on a channel while Close runs on another
 // goroutine. Here the task goes on after a timer (`Queue::hold`, as the
 // session's debounced tasks do), and Close must not return before it ends.

@@ -131,7 +131,7 @@ impl VirtualWriter {
         });
     }
 
-    // Go: transforming.go:113 writeAtom
+    // Go: transforming.go:114 writeAtom
     fn write_atom(&mut self, value: &str, from: usize, to: usize) {
         let virtual_start = self.virtual_.len() as i32;
         self.virtual_.push_str(value);
@@ -223,7 +223,7 @@ fn directive(policy: DiagnosticDirectivePolicy) -> contentmapper::MappedDiagnost
     }
 }
 
-// Go: transforming.go:169 diagnosticDirectives
+// Go: transforming.go:165 diagnosticDirectives
 fn diagnostic_directives(content: &str, mappings: &SpanMap) -> Option<DiagnosticDirectives> {
     const INVALID_PREFIX: &str = "// @box-invalid-directive:";
     if content.starts_with(INVALID_PREFIX) {
@@ -375,7 +375,7 @@ fn diagnostic_directives(content: &str, mappings: &SpanMap) -> Option<Diagnostic
     wrap(result, unused_diagnostics)
 }
 
-// Go: transforming.go:267 renderOption
+// Go: transforming.go:263 renderOption
 fn render_option(options: Option<&IndexMap<String, JsonValue>>, name: &str) -> String {
     if let Some(options) = options
         && let Some(value) = options.get(name)

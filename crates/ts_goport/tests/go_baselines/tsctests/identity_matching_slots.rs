@@ -6,7 +6,7 @@
 //! (checker/inference.go:381) normalizes both members of a pair again at
 //! every pair (getNormalizedType, relater.go:2654). The port keeps a member's
 //! normalized type between the pairs of one call. getIntersectionType reads
-//! IsEmptyAnonymousObjectType (checker.go:27077), which reads MembersResolved
+//! IsEmptyAnonymousObjectType (checker.go:27493), which reads MembersResolved
 //! and does not resolve. So with `X = typeof import("./types")` (a module
 //! with only type exports), `getIntersectionType([X, T])` gives `X & T`
 //! before the members of `X` are resolved and `T` after. In each case, `pre`

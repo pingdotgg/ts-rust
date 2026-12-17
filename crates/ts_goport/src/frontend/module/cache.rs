@@ -6,10 +6,10 @@ use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
 use std::sync::Arc;
 
-// Go: module/cache.go:10 ModeAwareCache
+// Go: module/cache.go:11 ModeAwareCache
 pub type ModeAwareCache<T> = FxHashMap<ModeAwareCacheKey, T>;
 
-// Go: module/cache.go:12 moduleResolutionCacheKey
+// Go: module/cache.go:13 moduleResolutionCacheKey
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleResolutionCacheKey {
     pub containing_directory: String,
@@ -89,7 +89,7 @@ impl ModuleResolutionCacheKey {
     }
 }
 
-// Go: module/cache.go:19 moduleResolutionCache
+// Go: module/cache.go:20 moduleResolutionCache
 // PORT: Go `collections.SyncMap` is a plain map behind a `RefCell`, so the
 // `DefaultResolver` methods can take `&self`. Cached Go pointers are `Arc`: parse
 // workers share them (`SharedResolutionCache`), and checker threads read
@@ -100,20 +100,20 @@ pub struct ModuleResolutionCache {
 }
 
 impl ModuleResolutionCache {
-    // Go: module/cache.go:23 moduleResolutionCache.Get
+    // Go: module/cache.go:24 moduleResolutionCache.Get
     #[must_use]
     pub fn get(&self, key: &dyn ModuleKey) -> Option<Arc<ResolvedModule>> {
         self.cache.borrow().get(key).cloned()
     }
 
-    // Go: module/cache.go:27 moduleResolutionCache.Set
+    // Go: module/cache.go:28 moduleResolutionCache.Set
     // PORT: Go `LoadOrStore`: the first stored value wins.
     pub fn set(&self, key: ModuleResolutionCacheKey, value: Arc<ResolvedModule>) {
         self.cache.borrow_mut().entry(key).or_insert(value);
     }
 }
 
-// Go: module/cache.go:31 typeRefDirectiveResolutionCacheKey
+// Go: module/cache.go:32 typeRefDirectiveResolutionCacheKey
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TypeRefDirectiveResolutionCacheKey {
     pub containing_directory: String,
@@ -123,7 +123,7 @@ pub struct TypeRefDirectiveResolutionCacheKey {
     pub from_inferred_types_containing_file: bool,
 }
 
-// Go: module/cache.go:39 typeRefDirectiveResolutionCache
+// Go: module/cache.go:40 typeRefDirectiveResolutionCache
 // PORT: see `ModuleResolutionCache`.
 #[derive(Default)]
 pub struct TypeRefDirectiveResolutionCache {
@@ -132,7 +132,7 @@ pub struct TypeRefDirectiveResolutionCache {
 }
 
 impl TypeRefDirectiveResolutionCache {
-    // Go: module/cache.go:43 typeRefDirectiveResolutionCache.Get
+    // Go: module/cache.go:44 typeRefDirectiveResolutionCache.Get
     #[must_use]
     pub fn get(
         &self,
@@ -141,7 +141,7 @@ impl TypeRefDirectiveResolutionCache {
         self.cache.borrow().get(key).cloned()
     }
 
-    // Go: module/cache.go:47 typeRefDirectiveResolutionCache.Set
+    // Go: module/cache.go:48 typeRefDirectiveResolutionCache.Set
     // PORT: Go `Store`: the last stored value wins.
     pub fn set(
         &self,
@@ -152,7 +152,7 @@ impl TypeRefDirectiveResolutionCache {
     }
 }
 
-// Go: module/cache.go:51 parsedPatternsCache
+// Go: module/cache.go:52 parsedPatternsCache
 // PORT: Go keys the `SyncMap` by the `*OrderedMap` of `paths`, and the key
 // keeps that map alive. The Rust `paths` map is a field of the
 // `CompilerOptions`, so the key is the address of that field (0 for a nil
@@ -163,7 +163,7 @@ pub struct ParsedPatternsCache {
 }
 
 impl ParsedPatternsCache {
-    // Go: module/cache.go:55 parsedPatternsCache.Get
+    // Go: module/cache.go:56 parsedPatternsCache.Get
     // PORT: Go takes `compilerOptions.Paths`; this takes the options that
     // own it (see the type).
     pub fn get(&self, compiler_options: &Arc<CompilerOptions>) -> Rc<ParsedPatterns> {
@@ -191,7 +191,7 @@ impl ParsedPatternsCache {
     }
 }
 
-// Go: module/cache.go:63 ResolutionData (ts#64519)
+// Go: module/cache.go:64 ResolutionData (ts#64519)
 /// The part of a resolver that a program keeps and that later resolvers
 /// share (`new_resolver`): the options and the package.json cache. It holds
 /// no host and no resolution caches.
@@ -211,7 +211,7 @@ pub struct ResolutionData {
     pub package_json_info_cache: Rc<InfoCache>,
 }
 
-// Go: module/cache.go:72 newResolutionData (ts#64519)
+// Go: module/cache.go:74 newResolutionData (ts#64519)
 // PORT: Go keeps a nil `CompilerOptions` and panics at its first use; this
 // panics now (as `new_resolver` did).
 pub(crate) fn new_resolution_data(opts: &ResolverOptions) -> ResolutionData {
@@ -234,7 +234,7 @@ pub(crate) fn new_resolution_data(opts: &ResolverOptions) -> ResolutionData {
     }
 }
 
-// Go: module/cache.go:86 (*ResolutionData).Clone (ts#64519)
+// Go: module/cache.go:90 (*ResolutionData).Clone (ts#64519)
 /// The same data with a copy of the package.json cache table
 /// (`InfoCache::clone`).
 impl Clone for ResolutionData {
@@ -251,9 +251,9 @@ impl Clone for ResolutionData {
 }
 
 impl ResolutionData {
-    // Go: module/cache.go:97 (*ResolutionData).PackageJsonCacheEntries (ts#64519)
-    // PORT: the loader's resolver also lists the package.json lookups of the
-    // parse worker answers that it took
+    // Go: module/cache.go:101 (*ResolutionData).PackageJsonCacheEntries (ts#64519)
+    // PORT: in `tsc`, the loader's resolver also lists the package.json lookups
+    // of the parse worker answers that it took
     // (`DefaultResolver::package_json_cache_entries`). They are in its
     // `Caches`, not here.
     pub fn package_json_cache_entries(
@@ -273,7 +273,7 @@ impl ResolutionData {
     }
 }
 
-// Go: module/resolver.go:335 DefaultResolver (the caches; ts#64519 moves
+// Go: module/resolver.go:346 DefaultResolver (the caches; ts#64519 moves
 // them there from module/cache.go:62 caches at 673a5f17d713)
 // PORT: the Go fields `moduleResolutionCache`, `typeRefDirectiveResolutionCache`
 // and `parsedPatternsForPaths` of `DefaultResolver`, with the Rust-only
@@ -508,9 +508,10 @@ impl AheadQueue {
     }
 }
 
-/// The check of a worker answer (`AheadLink::accept`): the answer and the
-/// file system calls that made it.
-pub type AheadAccept = Rc<dyn Fn(AheadAnswer<'_>, &[AheadCall]) -> bool>;
+/// The check of a worker answer (`AheadLink::accept`): the answer, the
+/// file system calls that made it, and the package.json cache of the load, which
+/// gets the lookups of an answer that passes.
+pub type AheadAccept = Rc<dyn Fn(AheadAnswer<'_>, &[AheadCall], &InfoCache) -> bool>;
 
 /// A worker answer that the loader checks (`AheadAccept`).
 #[derive(Clone, Copy)]
@@ -679,7 +680,7 @@ impl Caches {
     }
 }
 
-// Go: module/cache.go:19 moduleResolutionCache and :40
+// Go: module/cache.go:20 moduleResolutionCache and :40
 // typeRefDirectiveResolutionCache, the `SyncMap`s themselves.
 // PORT: Go shares one resolver, and so these maps, between all parse tasks
 // of a program. The Rust loader resolves on one thread with `Rc` values
@@ -778,7 +779,8 @@ pub(crate) fn shard_index(hash: u64) -> usize {
 #[derive(Clone)]
 pub struct SharedResolution<T> {
     pub value: T,
-    /// The package.json lookups of the resolution (`package_json_log`).
+    /// The package.json lookups of the resolution (`package_json_log`). Empty
+    /// from a resolve-ahead worker, whose lookups are in `ahead`.
     pub package_jsons: Arc<[PackageJsonLookup]>,
     /// The file system lookups of the resolution that the `tsc -b` host's
     /// cache did not have (`note_worker_lookup`). `None` when the worker
@@ -820,14 +822,33 @@ pub enum AheadCall {
         hash: Option<u128>,
     },
     /// The calls of Go `getPackageJsonInfo` for one package.json cache
-    /// entry (no `PackageJson` in them). One worker's answers that read the
-    /// entry share them, so the loader checks them once per load.
-    PackageJson(Arc<[AheadCall]>),
+    /// entry. One worker's answers that read the entry share them, so the
+    /// loader checks them once per load.
+    PackageJson(Arc<AheadPackageJson>),
     /// A `DirectoryExists` or `Realpath` that all the answers of the job
     /// share (compiler/resolve_ahead.rs `WorkerStats`), so the loader checks
     /// it once per load.
     Shared(Arc<AheadCall>),
 }
+
+/// A package.json cache entry of a resolve-ahead worker. Two are equal when
+/// their calls are.
+#[derive(Clone, Debug)]
+pub struct AheadPackageJson {
+    /// The path of the package.json, as the cache has it.
+    pub key: Path,
+    pub entry: Arc<InfoCacheEntry>,
+    /// The calls that made the entry, no `PackageJson` in them.
+    pub calls: Vec<AheadCall>,
+}
+
+impl PartialEq for AheadPackageJson {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.calls == other.calls
+    }
+}
+
+impl Eq for AheadPackageJson {}
 
 impl AheadCall {
     /// Calls `f` with each call of `calls`, the calls of a `PackageJson`
@@ -835,7 +856,7 @@ impl AheadCall {
     pub fn each(calls: &[AheadCall], f: &mut impl FnMut(&AheadCall)) {
         for call in calls {
             match call {
-                AheadCall::PackageJson(group) => AheadCall::each(group, f),
+                AheadCall::PackageJson(group) => AheadCall::each(&group.calls, f),
                 AheadCall::Shared(call) => AheadCall::each(std::slice::from_ref(&**call), f),
                 call => f(call),
             }
@@ -874,7 +895,7 @@ struct AheadThread {
     /// entry's address (the cache keeps each entry for the whole job).
     /// `None`: the entry's file was not read from a file that the loader
     /// can check.
-    package_jsons: FxHashMap<usize, Option<Arc<[AheadCall]>>>,
+    package_jsons: FxHashMap<usize, Option<Arc<AheadPackageJson>>>,
     /// The package.json files whose cache entries the worker kept from an
     /// earlier job (`begin_ahead_thread`).
     kept: FxHashSet<String>,
@@ -972,14 +993,17 @@ pub fn note_ahead_read(file_name: &str, hash: Option<u128>) {
 /// `Caches::log_package_json` does for the `tsc -b` lookups, as one
 /// `AheadCall::PackageJson` that the worker's answers share. A call that
 /// the worker made for this entry is then listed twice, which the loader's
-/// check and replay allow.
-fn log_ahead_package_json(entry: &InfoCacheEntry) {
+/// check and replay allow. False: this thread is no resolve-ahead worker.
+fn log_ahead_package_json(entry: &Arc<InfoCacheEntry>) -> bool {
     AHEAD.with(|ahead| {
         let mut ahead = ahead.borrow_mut();
-        let Some(state) = ahead.as_mut().filter(|state| state.calls.is_some()) else {
-            return;
+        let Some(state) = ahead.as_mut() else {
+            return false;
         };
-        let key = std::ptr::from_ref(entry) as usize;
+        if state.calls.is_none() {
+            return true;
+        }
+        let key = Arc::as_ptr(entry) as usize;
         let group = match state.package_jsons.get(&key) {
             Some(group) => group.clone(),
             None => {
@@ -994,7 +1018,8 @@ fn log_ahead_package_json(entry: &InfoCacheEntry) {
             // loader can check.
             _ => state.shareable = false,
         }
-    });
+        true
+    })
 }
 
 /// The calls of Go `getPackageJsonInfo` for `entry`. `None` when the worker
@@ -1004,7 +1029,10 @@ fn log_ahead_package_json(entry: &InfoCacheEntry) {
 /// whether the directory exists. The next job drops such an entry. The
 /// worker knows the package.json of a kept entry from an earlier job, so
 /// the loader asks its own file system for it (`known`).
-fn package_json_calls(entry: &InfoCacheEntry, state: &mut AheadThread) -> Option<Arc<[AheadCall]>> {
+fn package_json_calls(
+    entry: &Arc<InfoCacheEntry>,
+    state: &mut AheadThread,
+) -> Option<Arc<AheadPackageJson>> {
     let to_path = |name: &str| {
         Some(to_path(
             name,
@@ -1017,29 +1045,33 @@ fn package_json_calls(entry: &InfoCacheEntry, state: &mut AheadThread) -> Option
         path: to_path(&entry.package_directory)?,
         exists: entry.directory_exists,
     };
-    if !entry.directory_exists {
-        return Some(Arc::new([directory]));
-    }
     let file_name = combine_paths(&entry.package_directory, &["package.json"]);
+    let key = to_path(&file_name)?;
+    let package_json = |calls| {
+        Some(Arc::new(AheadPackageJson {
+            key: key.clone(),
+            entry: entry.clone(),
+            calls,
+        }))
+    };
+    if !entry.directory_exists {
+        return package_json(vec![directory]);
+    }
     let kept = state.kept.contains(&file_name);
     let exists = AheadCall::FileExists {
-        path: to_path(&file_name)?,
+        path: key.clone(),
         exists: entry.exists(),
         known: kept,
     };
     if !entry.exists() {
-        return Some(Arc::new([directory, exists]));
+        return package_json(vec![directory, exists]);
     }
     if kept && !(state.directory_exists)(&entry.package_directory) {
         state.reads.remove(&file_name);
         return None;
     }
     let hash = *state.reads.get(&file_name)?;
-    Some(Arc::new([
-        directory,
-        exists,
-        AheadCall::Read { file_name, hash },
-    ]))
+    package_json(vec![directory, exists, AheadCall::Read { file_name, hash }])
 }
 
 /// Marks the resolution that runs on this thread as not shareable: it made
@@ -1297,8 +1329,8 @@ impl Caches {
     /// into the resolution's lookup log too: an earlier resolution of the
     /// worker made them, but Go makes them in whichever resolution of the
     /// load reads the entry first, so each one that reads it lists them.
-    pub fn log_package_json(&self, entry: &InfoCacheEntry) {
-        if self.publishes() {
+    pub fn log_package_json(&self, entry: &Arc<InfoCacheEntry>) {
+        if self.publishes() && !log_ahead_package_json(entry) {
             self.package_json_log.borrow_mut().push(PackageJsonLookup {
                 package_directory: entry.package_directory.clone(),
                 directory_exists: entry.directory_exists,
@@ -1313,7 +1345,6 @@ impl Caches {
                     );
                 }
             }
-            log_ahead_package_json(entry);
         }
     }
 
@@ -1357,7 +1388,11 @@ impl Caches {
     /// the next load (`AheadLink::keys`), and gives the worker answer for
     /// `key` when there is one and it passes the check
     /// (`AheadLink::accept`). `None`: the loader resolves the key itself.
-    pub fn take_resolved_ahead(&self, key: ModuleKeyParts<'_>) -> Option<Arc<ResolvedModule>> {
+    pub fn take_resolved_ahead(
+        &self,
+        key: ModuleKeyParts<'_>,
+        package_jsons: &InfoCache,
+    ) -> Option<Arc<ResolvedModule>> {
         let ahead = self.ahead.borrow();
         let ahead = ahead.as_ref()?;
         let (containing_directory, module_name, mode, redirect_config_name) = key;
@@ -1401,7 +1436,8 @@ impl Caches {
                 false
             }
             Some((found, calls)) => {
-                let accepted = (ahead.accept)(AheadAnswer::Module(key, &found.value), calls);
+                let answer = AheadAnswer::Module(key, &found.value);
+                let accepted = (ahead.accept)(answer, calls, package_jsons);
                 if accepted {
                     stats.taken += 1;
                 } else {
@@ -1411,9 +1447,7 @@ impl Caches {
             }
         };
         ahead.stats.set(stats);
-        let found = found.filter(|_| accepted)?;
-        self.note_worker_package_jsons(&found.package_jsons);
-        Some(found.value)
+        found.filter(|_| accepted).map(|found| found.value)
     }
 
     /// The loader's resolver in a resolve-ahead load: the package scope of
@@ -1431,6 +1465,7 @@ impl Caches {
     pub fn package_scope_ahead(
         &self,
         directory: &str,
+        package_jsons: &InfoCache,
         find: impl FnOnce() -> Option<PackageScope>,
     ) -> Option<Option<PackageScope>> {
         let ahead = self.ahead.borrow();
@@ -1439,54 +1474,12 @@ impl Caches {
             return Some(scope.clone());
         }
         ahead.keys.borrow_mut().push_scope(directory);
-        let scope = self.take_scope_ahead(ahead, directory).unwrap_or_else(find);
+        let scope = take_scope_ahead(ahead, directory, package_jsons).unwrap_or_else(find);
         ahead
             .scopes
             .borrow_mut()
             .insert(directory.to_string(), scope.clone());
         Some(scope)
-    }
-
-    /// The workers' package scope of `directory`, when there is one and it
-    /// passes the check (`package_scope_ahead`).
-    fn take_scope_ahead(&self, ahead: &AheadLink, directory: &str) -> Option<Option<PackageScope>> {
-        let answers = ahead.answers.as_ref()?;
-        let mut stats = ahead.stats.get();
-        let mut found = None;
-        if !ahead.queue.as_ref().is_some_and(|queue| queue.failed()) {
-            found = answers.get_scope(directory);
-            if let Some(queue) = &ahead.queue
-                && let Some(index) =
-                    queue.find(&ahead.cursor, (directory, "", RESOLUTION_MODE_NONE))
-                && found.is_none()
-                && queue.wait_or_take(index, &mut stats)
-            {
-                found = answers.get_scope(directory);
-            }
-        }
-        let taken = match found
-            .as_ref()
-            .and_then(|found| Some((found, found.ahead.as_ref()?)))
-        {
-            None => {
-                stats.scopes_missing += 1;
-                false
-            }
-            Some((found, calls)) => {
-                let accepted =
-                    (ahead.accept)(AheadAnswer::Scope(directory, found.value.as_ref()), calls);
-                if accepted {
-                    stats.scopes_taken += 1;
-                } else {
-                    stats.scopes_rejected += 1;
-                }
-                accepted
-            }
-        };
-        ahead.stats.set(stats);
-        let found = found.filter(|_| taken)?;
-        self.note_worker_package_jsons(&found.package_jsons);
-        Some(found.value)
     }
 
     /// Takes the package.json lookups of the resolution that just ended.
@@ -1521,10 +1514,53 @@ impl Caches {
     }
 }
 
-// Go: module/cache.go:74 newCaches (at 673a5f17d713; removed by ts#64519,
-// which makes it newResolutionData, module/cache.go:72 `new_resolution_data`)
+/// The workers' package scope of `directory`, when there is one and it
+/// passes the check (`Caches::package_scope_ahead`).
+fn take_scope_ahead(
+    ahead: &AheadLink,
+    directory: &str,
+    package_jsons: &InfoCache,
+) -> Option<Option<PackageScope>> {
+    let answers = ahead.answers.as_ref()?;
+    let mut stats = ahead.stats.get();
+    let mut found = None;
+    if !ahead.queue.as_ref().is_some_and(|queue| queue.failed()) {
+        found = answers.get_scope(directory);
+        if let Some(queue) = &ahead.queue
+            && let Some(index) = queue.find(&ahead.cursor, (directory, "", RESOLUTION_MODE_NONE))
+            && found.is_none()
+            && queue.wait_or_take(index, &mut stats)
+        {
+            found = answers.get_scope(directory);
+        }
+    }
+    let taken = match found
+        .as_ref()
+        .and_then(|found| Some((found, found.ahead.as_ref()?)))
+    {
+        None => {
+            stats.scopes_missing += 1;
+            false
+        }
+        Some((found, calls)) => {
+            let answer = AheadAnswer::Scope(directory, found.value.as_ref());
+            let accepted = (ahead.accept)(answer, calls, package_jsons);
+            if accepted {
+                stats.scopes_taken += 1;
+            } else {
+                stats.scopes_rejected += 1;
+            }
+            accepted
+        }
+    };
+    ahead.stats.set(stats);
+    found.filter(|_| taken).map(|found| found.value)
+}
 
-// Go: module/cache.go:101 getRedirectConfigName
+// Go: module/cache.go:74 newCaches (at 673a5f17d713; removed by ts#64519,
+// which makes it newResolutionData, module/cache.go:74 `new_resolution_data`)
+
+// Go: module/cache.go:105 getRedirectConfigName
 #[must_use]
 pub fn get_redirect_config_name(redirect: Option<&dyn ModuleResolvedProjectReference>) -> String {
     match redirect {
@@ -1606,7 +1642,7 @@ mod tests {
     /// The package.json cache entries that the build info reads, sorted.
     fn package_json_entries(resolver: &DefaultResolver) -> Vec<(String, String, bool, bool)> {
         let mut entries = Vec::new();
-        resolver.package_json_cache_entries(|key, entry| {
+        resolver.package_json_cache_entries(&resolver.resolution_data, |key, entry| {
             entries.push((
                 key.to_string(),
                 entry.package_directory.to_string(),

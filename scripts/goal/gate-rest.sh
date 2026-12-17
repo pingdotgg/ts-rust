@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # gate-rest.sh: the three stages of the gate that no other script of scripts/goal covers, for any number of builds
-# against Go. It runs on a Boat box from the snapshot `goal-gate72`. All its inputs come from public sources
+# against Go. It runs on a Boat box from the snapshot `<prefix>-gate72`. All its inputs come from public sources
 # (gate-rest/setup.sh makes them). The Go version is the `target` of UPSTREAM.json (typescript@7.2.0-dev.20261208.1), or
-# GOPORT_PIN=<key>: GOPORT_PIN=3e9236361fa9 is TypeScript 7.1.0-beta with the snapshot `goal-gate`.
+# GOPORT_PIN=<key>: GOPORT_PIN=3e9236361fa9 is TypeScript 7.1.0-beta with the snapshot `<prefix>-gate`.
 #
 # usage: scripts/goal/gate-rest.sh --bin NAME=PATH [--bin NAME=PATH...] [options] [TEXT...]
-#        scripts/goal/gate-rest.sh --new-snapshot      makes the snapshot for the target again, from `goal-gate` (6 min)
+#        scripts/goal/gate-rest.sh --new-snapshot      makes the snapshot for the target again, from `<prefix>-gate` (6 min)
 # PATH: a linux-x64 tsc or tsgo, or a folder with it (tsc or tsgo, and goport_typesyms for the stage typesyms). For
 #   goport_typesyms: cargo build --release -p ts_goport --bin tsgo --bin goport_typesyms (scripts/goal/box.sh does it).
 #   A build with the name `main` is the base: the last lines then show what the others lose against it. main itself follows
@@ -36,6 +36,7 @@ set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.ascii/bin:$PATH" BOAT_NO_UPDATE=1
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)") # results go to the main checkout
+prefix=$(cat "$main/target/goal/boxes/prefix" 2>/dev/null || echo ts-rust)
 bins=() pass=() label='' out='' box='' keep=0 snapshot=0 H=/home/theo
 usage() { sed -n '2,/^set -euo/p' "$repo/scripts/goal/gate-rest.sh" | sed '$d; s/^# \{0,1\}//'; }
 die() { echo "gate-rest.sh: $*" >&2; exit 2; }
@@ -61,7 +62,7 @@ out=${out:-$main/target/goal/evidence/gate-rest/$label}
 [[ ! -e $out ]] || die "$out exists"
 
 pin=$(python3 "$repo/scripts/upstream/pin.py" show "${GOPORT_PIN:-target}" | jq -er 'select(.boat != null)') || die "no snapshots for this Go version"
-snap=goal-gate$(jq -r .boat <<< "$pin")
+snap=$prefix-gate$(jq -r .boat <<< "$pin")
 
 start=$SECONDS made=''
 say() { echo "[$((SECONDS - start))s] $*"; }
@@ -101,8 +102,8 @@ tar -C "$stage" -czf "$stage/up.tgz" gate-rest in
 
 if [[ -z $box ]]; then
   from=$snap
-  ((!snapshot)) || from=goal-gate
-  box=$(boat new --name "goal-gate-$label" --type xlarge --from "$from" --ttl 10800 --json | jq -r 'select(.event == "ready").id')
+  ((!snapshot)) || from=$prefix-gate
+  box=$(boat new --name "$prefix-gate-$label" --type xlarge --from "$from" --ttl 10800 --json | jq -r 'select(.event == "ready").id')
   [[ $box == bx_* ]] || die "no box"
   made=1
   say "box $box ready"

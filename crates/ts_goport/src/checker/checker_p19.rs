@@ -7,7 +7,7 @@ use crate::prelude::*;
 use std::hash::Hasher as _;
 
 impl Checker {
-    // Go: checker/checker.go:17205 checkDeclarationInitializer
+    // Go: checker/checker.go:17300 checkDeclarationInitializer
     pub fn check_declaration_initializer(
         &mut self,
         declaration: Node,
@@ -93,7 +93,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:17259 getPropertyNameFromBindingElement
+    // Go: checker/checker.go:17353 getPropertyNameFromBindingElement
     pub fn get_property_name_from_binding_element(&mut self, e: Node) -> String {
         let expr_type = self.get_literal_type_from_property_name(e.property_name_or_name());
         if self.is_type_usable_as_property_name(expr_type) {
@@ -102,7 +102,7 @@ impl Checker {
         INTERNAL_SYMBOL_NAME_MISSING.to_string()
     }
 
-    // Go: checker/checker.go:17267 padTupleType
+    // Go: checker/checker.go:17361 padTupleType
     pub fn pad_tuple_type(&mut self, t: TypeId, pattern: Node) -> TypeId {
         let pattern_elements = pattern.elements();
         if t.target_tuple_type()
@@ -145,7 +145,7 @@ impl Checker {
         self.create_tuple_type_ex(&element_types, &element_infos, readonly)
     }
 
-    // Go: checker/checker.go:17291 widenTypeInferredFromInitializer
+    // Go: checker/checker.go:17385 widenTypeInferredFromInitializer
     pub fn widen_type_inferred_from_initializer(&mut self, declaration: Node, t: TypeId) -> TypeId {
         let widened = self.get_widened_literal_type_for_initializer(declaration, t);
         if is_in_js_file(declaration) {
@@ -163,7 +163,7 @@ impl Checker {
         widened
     }
 
-    // Go: checker/checker.go:17306 getWidenedLiteralTypeForInitializer
+    // Go: checker/checker.go:17400 getWidenedLiteralTypeForInitializer
     pub fn get_widened_literal_type_for_initializer(
         &mut self,
         declaration: Node,
@@ -179,7 +179,7 @@ impl Checker {
         self.get_widened_literal_type(t)
     }
 
-    // Go: checker/checker.go:17313 getTypeOfFuncClassEnumModule
+    // Go: checker/checker.go:17407 getTypeOfFuncClassEnumModule
     pub fn get_type_of_func_class_enum_module(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let mut t = self.get(links.resolved_type());
@@ -191,7 +191,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:17321 getTypeOfFuncClassEnumModuleWorker
+    // Go: checker/checker.go:17415 getTypeOfFuncClassEnumModuleWorker
     pub fn get_type_of_func_class_enum_module_worker(&mut self, symbol: SymbolId) -> TypeId {
         let flags = symbol.flags();
         let value_declaration = symbol.value_declaration();
@@ -225,7 +225,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:17345 getBaseTypeVariableOfClass
+    // Go: checker/checker.go:17439 getBaseTypeVariableOfClass
     pub fn get_base_type_variable_of_class(&mut self, symbol: SymbolId) -> TypeId {
         let declared = self.get_declared_type_of_class_or_interface(symbol);
         let base_constructor_type = self.get_base_constructor_type_of_class(declared);
@@ -251,7 +251,7 @@ impl Checker {
      * * anyType if the extends expression has type any, or
      * * an object type with at least one construct signature.
      */
-    // Go: checker/checker.go:17366 getBaseConstructorTypeOfClass
+    // Go: checker/checker.go:17460 getBaseConstructorTypeOfClass
     pub fn get_base_constructor_type_of_class(&mut self, t: TypeId) -> TypeId {
         let slot = t.as_interface_type().resolved_base_constructor_type();
         let known = self.get(slot);
@@ -345,7 +345,7 @@ impl Checker {
         base_constructor_type
     }
 
-    // Go: checker/checker.go:17418 isFunctionType
+    // Go: checker/checker.go:17512 isFunctionType
     pub fn is_function_type(&mut self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::OBJECT)
             && !self
@@ -353,7 +353,7 @@ impl Checker {
                 .is_empty()
     }
 
-    // Go: checker/checker.go:17422 isConstructorType
+    // Go: checker/checker.go:17516 isConstructorType
     pub fn is_constructor_type(&mut self, t: TypeId) -> bool {
         if !self
             .get_signatures_of_type(t, SignatureKind::CONSTRUCT)
@@ -370,7 +370,7 @@ impl Checker {
 
     // A type is a mixin constructor if it has a single construct signature taking no type parameters and a single
     // rest parameter of type any[].
-    // Go: checker/checker.go:17435 isMixinConstructorType
+    // Go: checker/checker.go:17529 isMixinConstructorType
     pub fn is_mixin_constructor_type(&mut self, t: TypeId) -> bool {
         let signatures = self.get_signatures_of_type(t, SignatureKind::CONSTRUCT);
         if signatures.len() == 1 {
@@ -388,12 +388,12 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:17447 signatureHasRestParameter
+    // Go: checker/checker.go:17541 signatureHasRestParameter
     pub fn signature_has_rest_parameter(&self, sig: SignatureId) -> bool {
         sig.has_rest_parameter()
     }
 
-    // Go: checker/checker.go:17451 getTypeOfParameter
+    // Go: checker/checker.go:17545 getTypeOfParameter
     pub fn get_type_of_parameter(&mut self, symbol: SymbolId) -> TypeId {
         let declaration = symbol.value_declaration();
         let t = self.get_type_of_symbol(symbol);
@@ -423,7 +423,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:17456 getConstraintOfType
+    // Go: checker/checker.go:17550 getConstraintOfType
     pub fn get_constraint_of_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
@@ -436,7 +436,7 @@ impl Checker {
         self.get_base_constraint_of_type(t)
     }
 
-    // Go: checker/checker.go:17468 getConstraintOfTypeParameter
+    // Go: checker/checker.go:17562 getConstraintOfTypeParameter
     pub fn get_constraint_of_type_parameter(&mut self, type_parameter: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(type_parameter) {
             return self.get_constraint_from_type_parameter(type_parameter);
@@ -445,7 +445,7 @@ impl Checker {
     }
 
     // This is a worker function. Use getConstraintOfTypeParameter which guards against circular constraints
-    // Go: checker/checker.go:17480 getConstraintFromTypeParameter
+    // Go: checker/checker.go:17574 getConstraintFromTypeParameter
     pub fn get_constraint_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         if !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return TypeId::NIL;
@@ -490,7 +490,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17518 getConstraintOrUnknownFromTypeParameter
+    // Go: checker/checker.go:17612 getConstraintOrUnknownFromTypeParameter
     pub fn get_constraint_or_unknown_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         let result = self.get_constraint_from_type_parameter(t);
         if result.is_some() {
@@ -500,7 +500,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:17523 getInferredTypeParameterConstraint
+    // Go: checker/checker.go:17617 getInferredTypeParameterConstraint
     pub fn get_inferred_type_parameter_constraint(
         &mut self,
         t: TypeId,
@@ -592,7 +592,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17596 getTypeParametersForTypeReferenceOrImport
+    // Go: checker/checker.go:17690 getTypeParametersForTypeReferenceOrImport
     pub fn get_type_parameters_for_type_reference_or_import(&mut self, node: Node) -> Span<TypeId> {
         let t = self.get_type_from_type_node(node);
         if !self.is_error_type(t) {
@@ -604,7 +604,7 @@ impl Checker {
         List::NIL.all()
     }
 
-    // Go: checker/checker.go:17607 getTypeParametersForTypeAndSymbol
+    // Go: checker/checker.go:17701 getTypeParametersForTypeAndSymbol
     pub fn get_type_parameters_for_type_and_symbol(
         &mut self,
         t: TypeId,
@@ -625,7 +625,7 @@ impl Checker {
         List::NIL.all()
     }
 
-    // Go: checker/checker.go:17621 getEffectiveTypeArgumentAtIndex
+    // Go: checker/checker.go:17715 getEffectiveTypeArgumentAtIndex
     pub fn get_effective_type_argument_at_index(
         &mut self,
         node: Node,
@@ -701,23 +701,23 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17657 getConstraintOfConditionalType
+    // Go: checker/checker.go:17764 getConstraintOfConditionalType
     pub fn get_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
             if self.is_restrictive_in_job(t) {
-                if self.get_distributive_constraint(t).is_some() {
+                if self.others_have_constraint(t) {
                     // Another job can get that one.
                     self.never_final();
                 }
             } else if self.get_distributive_constraint(t).is_some() {
-                self.need_distributive_constraint(t);
+                self.need_distributive_constraint(t, true);
             }
             return self.get_constraint_from_conditional_type(t);
         }
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17664 getConstraintFromConditionalType
+    // Go: checker/checker.go:17771 getConstraintFromConditionalType
     // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let constraint = self.get_constraint_of_distributive_conditional_type(t);
@@ -727,7 +727,7 @@ impl Checker {
         self.get_default_constraint_of_conditional_type(t)
     }
 
-    // Go: checker/checker.go:17672 getDefaultConstraintOfConditionalType
+    // Go: checker/checker.go:17779 getDefaultConstraintOfConditionalType
     pub fn get_default_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_default_constraint());
@@ -769,10 +769,11 @@ impl Checker {
         form == t
     }
 
-    // Go: checker/checker.go:17693 getConstraintOfDistributiveConditionalType
+    // Go: checker/checker.go:17800 getConstraintOfDistributiveConditionalType
     // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.is_restrictive_in_job(t) {
+            self.ask_distributive_constraint(t);
             return TypeId::NIL;
         }
         self.get_distributive_constraint(t)
@@ -804,6 +805,13 @@ impl Checker {
         let mut constraint = self.get_simplified_type(check_type, false /*writing*/);
         if constraint == check_type {
             constraint = self.get_constraint_of_type(constraint);
+            // This constraint goes into another type, so its base is not enough.
+            if check_type.flags().intersects(TypeFlags::CONDITIONAL)
+                && self.has_asked_constraint(check_type)
+                && self.get_distributive_constraint(check_type).is_some()
+            {
+                self.need_distributive_constraint(check_type, false);
+            }
         }
         if constraint == check_type {
             return TypeId::NIL;
@@ -847,7 +855,7 @@ impl Checker {
         self.no_constraint_type
     }
 
-    // Go: checker/checker.go:17728 getDeclaredTypeOfClassOrInterface
+    // Go: checker/checker.go:17835 getDeclaredTypeOfClassOrInterface
     pub fn get_declared_type_of_class_or_interface(&mut self, symbol: SymbolId) -> TypeId {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
@@ -861,12 +869,12 @@ impl Checker {
             let frame = self.begin();
             t = self.new_object_type(kind, symbol);
             self.set_unfinished(declared_type, t);
-            let reads = self.unfinished_reads();
+            let reads = self.open_reads();
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             // A function around the class can get type parameters from its
             // context. Then the type comes with the context.
-            let is_final = reads == self.unfinished_reads();
+            let is_final = reads == self.open_reads();
             let outer_type_parameter_count = outer_type_parameters.len();
             let type_parameters = self
                 .append_local_type_parameters_of_class_or_interface_or_type_alias(
@@ -916,7 +924,7 @@ impl Checker {
      * to "this" in its body, if all base types are interfaces,
      * and if none of the base interfaces have a "this" type.
      */
-    // Go: checker/checker.go:17765 isThislessInterface
+    // Go: checker/checker.go:17872 isThislessInterface
     fn is_thisless_interface(&mut self, symbol: SymbolId) -> bool {
         for declaration in symbol.declarations() {
             if is_interface_declaration(declaration) {
@@ -967,7 +975,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:17786 CacheHashKey
+// Go: checker/checker.go:17893 CacheHashKey
 // PORT: Go `CacheHashKey` is an `xxh3.Uint128` (`{Hi, Lo uint64}`). It is
 // 4-byte aligned so cache entries with a 4-byte value take 20 bytes, not 24.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -988,7 +996,7 @@ impl std::hash::Hash for CacheHashKey {
 }
 
 impl CacheHashKey {
-    // Go: checker/checker.go:17788 CacheHashKey.IsZero
+    // Go: checker/checker.go:17895 CacheHashKey.IsZero
     pub fn is_zero(&self) -> bool {
         self.hi == 0 && self.lo == 0
     }
@@ -1011,7 +1019,7 @@ pub fn text_key(text: &str) -> CacheHashKey {
     b.hash()
 }
 
-// Go: checker/checker.go:17792 keyBuilder
+// Go: checker/checker.go:17899 keyBuilder
 // PORT: Go puts the bytes of a key in a buffer and hashes them with xxh3.
 // Nothing prints or sorts a key, so another good hash gives the same program.
 // PERF: this one has no buffer. A write is one 64-bit word, mixed into both
@@ -1043,7 +1051,7 @@ impl KeyBuilder {
     const ALIAS: u64 = 5 << 61;
     const ONLY_TYPES: u64 = 6 << 61;
 
-    // Go: checker/checker.go:17798 keyBuilder.hash
+    // Go: checker/checker.go:17905 keyBuilder.hash
     #[inline(always)]
     pub fn hash(&self) -> CacheHashKey {
         CacheHashKey {
@@ -1062,13 +1070,13 @@ impl KeyBuilder {
         self.lo = mix(self.lo, 0x9e37_79b9_7f4a_7c15);
     }
 
-    // Go: checker/checker.go:17818 keyBuilder.writeByte
+    // Go: checker/checker.go:17925 keyBuilder.writeByte
     #[inline]
     pub fn write_byte(&mut self, c: u8) {
         self.write_word(Self::BYTE | u64::from(c));
     }
 
-    // Go: checker/checker.go:17826 keyBuilder.writeString
+    // Go: checker/checker.go:17933 keyBuilder.writeString
     // PORT: with the length, so a key with two strings needs no more.
     pub fn write_string(&mut self, s: &str) {
         let (words, rest) = s.as_bytes().as_chunks::<8>();
@@ -1081,36 +1089,36 @@ impl KeyBuilder {
         }
     }
 
-    // Go: checker/checker.go:17837 keyBuilder.writeUint32
+    // Go: checker/checker.go:17944 keyBuilder.writeUint32
     #[inline]
     pub fn write_uint32(&mut self, v: u32) {
         self.write_word(Self::TYPE | u64::from(v));
     }
 
-    // Go: checker/checker.go:17845 keyBuilder.writeUint64
+    // Go: checker/checker.go:17952 keyBuilder.writeUint64
     #[inline]
     pub fn write_uint64(&mut self, v: u64) {
         self.write_word(v);
     }
 
-    // Go: checker/checker.go:17853 keyBuilder.writeInt
+    // Go: checker/checker.go:17960 keyBuilder.writeInt
     pub fn write_int(&mut self, value: i32) {
         self.write_uint64(value as i64 as u64);
     }
 
-    // Go: checker/checker.go:17857 keyBuilder.writeSymbol
+    // Go: checker/checker.go:17964 keyBuilder.writeSymbol
     pub fn write_symbol(&mut self, s: SymbolId) {
         self.write_uint64(get_symbol_id(s));
     }
 
-    // Go: checker/checker.go:17861 keyBuilder.writeType
+    // Go: checker/checker.go:17968 keyBuilder.writeType
     // PORT: Go writes `t.id`. The handle is as unique and needs no read of `t`.
     #[inline]
     pub fn write_type(&mut self, t: TypeId) {
         self.write_uint32(t.bits());
     }
 
-    // Go: checker/checker.go:17865 keyBuilder.writeTypes
+    // Go: checker/checker.go:17972 keyBuilder.writeTypes
     #[inline(always)]
     pub fn write_types(&mut self, types: &[TypeId]) {
         self.write_type_list(Self::TYPES, types);
@@ -1212,13 +1220,13 @@ impl KeyBuilder {
         true
     }
 
-    // Go: checker/checker.go:17918 keyBuilder.writeNodeId
+    // Go: checker/checker.go:18019 keyBuilder.writeNodeId
     // PORT: Go `ast.NodeId` is a `uint64` (`get_node_id` returns `u64`).
     pub fn write_node_id(&mut self, id: u64) {
         self.write_uint64(id);
     }
 
-    // Go: checker/checker.go:17922 keyBuilder.writeNode
+    // Go: checker/checker.go:18023 keyBuilder.writeNode
     pub fn write_node(&mut self, node: Node) {
         if node.is_some() {
             self.write_node_id(get_node_id(node));
@@ -1238,7 +1246,7 @@ pub fn instantiation_key(target: u32, key: CacheHashKey) -> CacheHashKey {
     }
 }
 
-// Go: checker/checker.go:17928 getTypeListKey
+// Go: checker/checker.go:18029 getTypeListKey
 // PORT: never equal to `get_type_instantiation_key` with no alias. The
 // declared type of a type alias has this key, so Go makes the instantiation
 // with its own type parameters again.
@@ -1248,14 +1256,14 @@ pub fn get_type_list_key(types: &[TypeId]) -> CacheHashKey {
     b.hash()
 }
 
-// Go: checker/checker.go:17934 getAliasKey
+// Go: checker/checker.go:18035 getAliasKey
 pub fn get_alias_key(alias: TypeAliasId) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_alias(alias);
     b.hash()
 }
 
-// Go: checker/checker.go:17940 getUnionKey
+// Go: checker/checker.go:18041 getUnionKey
 pub fn get_union_key(types: &[TypeId], origin: TypeId, alias: TypeAliasId) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     if origin.is_nil() {
@@ -1279,7 +1287,7 @@ pub fn get_union_key(types: &[TypeId], origin: TypeId, alias: TypeAliasId) -> Ca
     b.hash()
 }
 
-// Go: checker/checker.go:17964 getIntersectionKey
+// Go: checker/checker.go:18065 getIntersectionKey
 pub fn get_intersection_key(
     types: &[TypeId],
     flags: IntersectionFlags,
@@ -1295,7 +1303,7 @@ pub fn get_intersection_key(
     b.hash()
 }
 
-// Go: checker/checker.go:17975 getTupleKey
+// Go: checker/checker.go:18076 getTupleKey
 pub fn get_tuple_key(element_infos: &[TupleElementInfo], readonly: bool) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     for e in element_infos {
@@ -1318,7 +1326,7 @@ pub fn get_tuple_key(element_infos: &[TupleElementInfo], readonly: bool) -> Cach
     b.hash()
 }
 
-// Go: checker/checker.go:17998 getTypeAliasInstantiationKey
+// Go: checker/checker.go:18099 getTypeAliasInstantiationKey
 pub fn get_type_alias_instantiation_key(
     type_arguments: &[TypeId],
     alias: TypeAliasId,
@@ -1326,7 +1334,7 @@ pub fn get_type_alias_instantiation_key(
     get_type_instantiation_key(type_arguments, alias, false)
 }
 
-// Go: checker/checker.go:18002 getTypeInstantiationKey
+// Go: checker/checker.go:18103 getTypeInstantiationKey
 pub fn get_type_instantiation_key(
     type_arguments: &[TypeId],
     alias: TypeAliasId,
@@ -1363,7 +1371,7 @@ pub fn type_instantiation_key_parts(
     b.hash()
 }
 
-// Go: checker/checker.go:18012 getIndexedAccessKey
+// Go: checker/checker.go:18113 getIndexedAccessKey
 pub fn get_indexed_access_key(
     object_type: TypeId,
     index_type: TypeId,
@@ -1378,7 +1386,7 @@ pub fn get_indexed_access_key(
     b.hash()
 }
 
-// Go: checker/checker.go:18021 getTemplateTypeKey
+// Go: checker/checker.go:18122 getTemplateTypeKey
 pub fn get_template_type_key(texts: &[&str], types: &[TypeId]) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_types(types);
@@ -1388,13 +1396,22 @@ pub fn get_template_type_key(texts: &[&str], types: &[TypeId]) -> CacheHashKey {
     b.hash()
 }
 
-// Go: checker/checker.go:18035 getConditionalTypeKey
+// Go: checker/checker.go:18136 getConditionalTypeKey
 pub fn get_conditional_type_key(
     type_arguments: &[TypeId],
     alias: TypeAliasId,
     for_constraint: bool,
 ) -> CacheHashKey {
     get_type_instantiation_key(type_arguments, alias, for_constraint)
+}
+
+/// What `Checker::is_type_reference_with_generic_arguments` finds.
+#[derive(Default)]
+struct Parameters {
+    /// A type argument is a type parameter, or a reference that has one.
+    any: bool,
+    /// The base constraint of one of them is not known yet.
+    lacks_constraint: bool,
 }
 
 impl Checker {
@@ -1416,8 +1433,13 @@ impl Checker {
         // The order of the ids, as in Go, and not of the places in memory: a
         // generic key names the type parameters by their position, so the order
         // decides which pairs have one key.
-        if is_identity && source.number() > target.number() {
-            std::mem::swap(&mut source, &mut target);
+        if is_identity {
+            if source.number() > target.number() {
+                std::mem::swap(&mut source, &mut target);
+            }
+            if self.has_frames() && self.age_decides_error(source, target) {
+                self.first_decides();
+            }
         }
         let (mut source_id, mut target_id) = (source.id(), target.id());
         if let Some(source_has_parameter) = self.generic_arguments(source, ignore_constraints)
@@ -1446,6 +1468,38 @@ impl Checker {
             ),
             false,
         )
+    }
+
+    /// Go asks the older one of two types first for the constraints of its type
+    /// parameters, and the other one only when the older one is a generic
+    /// reference. To ask for a constraint that is being computed is an error.
+    /// True: only one of the two orders has it, so the file that has made the
+    /// older type decides.
+    fn age_decides_error(&mut self, source: TypeId, target: TypeId) -> bool {
+        if !(self.type_resolutions.iter()).any(TypeResolution::is_of_base_constraint) {
+            return false;
+        }
+        let [mut source_asks, mut target_asks] = [false; 2];
+        let source_is_generic = self.is_generic_reference(source, 4, &mut source_asks);
+        let target_is_generic = self.is_generic_reference(target, 4, &mut target_asks);
+        (source_asks || source_is_generic && target_asks)
+            != (target_asks || target_is_generic && source_asks)
+    }
+
+    /// `is_type_reference_with_generic_arguments`, but it asks for no constraint.
+    /// `asks_open`: that one asks for a constraint that is being computed.
+    fn is_generic_reference(&mut self, t: TypeId, max_depth: i32, asks_open: &mut bool) -> bool {
+        self.is_non_deferred_type_reference(t)
+            && self.get_type_arguments(t).into_iter().all(|t| {
+                if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+                    *asks_open |= self.type_resolutions.iter().any(|open| {
+                        open.is_of_base_constraint() && open.target == TypeSystemEntity::Type(t)
+                    });
+                    return true;
+                }
+                !self.could_contain_type_variables(t)
+                    || max_depth > 0 && self.is_generic_reference(t, max_depth - 1, asks_open)
+            })
     }
 
     /// The branch of Go `getRelationKey` for references with a type parameter,
@@ -1490,33 +1544,30 @@ impl Checker {
         // PORT: memo, no Go counterpart. A non-deferred reference keeps its
         // non-empty resolved list for good, and the result depends only on
         // that list, so the walk runs once per type. Relation keys ask this
-        // on every comparison.
+        // on every comparison. But Go asks for the constraints each time, and
+        // that shows until they are there: this can close the circle of one.
+        // So the memo begins when all are there.
         if t.generic_arguments_known() {
             return t.has_generic_arguments().then(|| t.has_type_parameters());
         }
         self.find_generic_arguments(t, ignore_constraints)
     }
 
-    /// The first question of `generic_arguments` for `t`.
+    /// The first question of `generic_arguments` for `t`, and each one until the
+    /// constraints are known.
     #[inline(never)]
     fn find_generic_arguments(&mut self, t: TypeId, ignore_constraints: bool) -> Option<bool> {
-        let mut has_parameter = false;
-        let result = self.is_type_reference_with_generic_arguments(
-            t,
-            4,
-            ignore_constraints,
-            &mut has_parameter,
-        );
-        if !self
-            .get(t.as_type_reference().resolved_type_arguments())
-            .is_empty()
-        {
+        let mut found = Parameters::default();
+        let result =
+            self.is_type_reference_with_generic_arguments(t, 4, ignore_constraints, &mut found);
+        let arguments = t.as_type_reference().resolved_type_arguments();
+        if !found.lacks_constraint && !self.get(arguments).is_empty() {
             let shared = self.has_frames();
             t.put_has_generic_arguments(result, shared);
-            t.put_has_type_parameters(has_parameter, shared);
+            t.put_has_type_parameters(found.any, shared);
             t.put_generic_arguments_known(true, shared);
         }
-        result.then_some(has_parameter)
+        result.then_some(found.any)
     }
 
     // Go: checker/checker.go:18168 isTypeReferenceWithGenericArguments
@@ -1531,15 +1582,16 @@ impl Checker {
         t: TypeId,
         max_depth: i32,
         ignore_constraints: bool,
-        has_parameter: &mut bool,
+        found: &mut Parameters,
     ) -> bool {
         self.is_non_deferred_type_reference(t)
             && self.get_type_arguments(t).into_iter().all(|t| {
                 if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                    *has_parameter = true;
+                    found.any = true;
                     if !ignore_constraints {
                         self.get_constraint_of_type_parameter(t);
                     }
+                    found.lacks_constraint |= t.resolved_base_constraint().ready().is_none();
                     return true;
                 }
                 !self.could_contain_type_variables(t)
@@ -1548,17 +1600,17 @@ impl Checker {
                             t,
                             max_depth - 1,
                             ignore_constraints,
-                            has_parameter,
+                            found,
                         )
             })
     }
 
-    // Go: checker/checker.go:18078 isNonDeferredTypeReference
+    // Go: checker/checker.go:18187 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::REFERENCE) && t.node().is_nil()
     }
 
-    // Go: checker/checker.go:18099 isNullOrUndefined
+    // Go: checker/checker.go:18191 isNullOrUndefined
     pub fn is_null_or_undefined(&mut self, node: Node) -> bool {
         let expr = skip_parentheses(node);
         match expr.kind() {
@@ -1568,7 +1620,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:18110 checkRightHandSideOfForOf
+    // Go: checker/checker.go:18202 checkRightHandSideOfForOf
     pub fn check_right_hand_side_of_for_of(&mut self, statement: Node) -> TypeId {
         let use_ = if statement.await_modifier().is_some() {
             IterationUse::FOR_AWAIT_OF
@@ -1586,15 +1638,18 @@ impl Checker {
     }
 
     // Return the inferred type for a binding element
-    // Go: checker/checker.go:18116 getTypeForBindingElement
+    // Go: checker/checker.go:18208 getTypeForBindingElement
     pub fn get_type_for_binding_element(&mut self, declaration: Node) -> TypeId {
         let check_mode = if has_dot_dot_dot_token(declaration) {
             CheckMode::REST_BINDING_ELEMENT
         } else {
             CheckMode::NORMAL
         };
-        let parent_type =
-            self.get_type_for_binding_element_parent(declaration.parent().parent(), check_mode);
+        let parent_type = self.get_type_for_binding_element_parent(
+            declaration.parent().parent(),
+            declaration,
+            check_mode,
+        );
         if parent_type.is_some() {
             return self.get_binding_element_type_from_parent_type(
                 declaration,
@@ -1605,32 +1660,8 @@ impl Checker {
         TypeId::NIL
     }
 
-    /// An element in the pattern of `parameter` has an error. When the checker
-    /// has asked for the type of the parameter before, the text has the widened
-    /// type, or there is no error (`has_type_of_initializer`).
-    #[cold]
-    pub(super) fn has_error_in_pattern(&mut self, parameter: Node) {
-        if !self.has_type_of_initializer(parameter) {
-            return;
-        }
-        if get_source_file_of_node(parameter) != self.checking_file {
-            // The check of that file knows if it has asked before.
-            return self.never_final();
-        }
-        let symbol = self.get_symbol_of_declaration(parameter);
-        let resolved_type = self.peek(self.value_symbol_links(symbol).resolved_type());
-        if resolved_type.is_some()
-            && resolved_type
-                != self.get_type_for_variable_like_declaration(parameter, false, CheckMode::NORMAL)
-        {
-            self.first_decides();
-        }
-    }
-
-    /// Rule `known`: Go reads the type of a parameter for the elements of its
-    /// pattern when this checker has asked for it before. Else they get the type
-    /// of the initializer, which is not widened. In a store another job can have
-    /// asked. So here they always get the type of the initializer.
+    /// Is this a parameter that has its type only from an initializer? Then the
+    /// rule of `get_type_of_initializer_for` is for the elements of its pattern.
     fn has_type_of_initializer(&self, node: Node) -> bool {
         self.shared_rules.known
             && is_parameter_declaration(node)
@@ -1664,31 +1695,111 @@ impl Checker {
             && !self.is_unfinished(ContextChecked(node.parent()))
     }
 
+    /// Rule `known`: the type of `parameter` for `element` of its pattern, or for
+    /// the narrowing by the whole pattern when `element` is nil.
+    ///
+    /// Go reads the type of the parameter when this checker has asked for it
+    /// before. That type is widened: `{}` takes in all other parts of a union,
+    /// and a property that only a part has is missing. Else Go takes the type of
+    /// the initializer. In a store another job can have asked. So this gives the
+    /// type of the initializer. When the element gets another answer from the
+    /// widened type, each job finds out itself, and when the type of the parameter
+    /// is known, the file is checked alone.
+    fn get_type_of_initializer_for(&mut self, parameter: Node, element: Node) -> TypeId {
+        let t = self.get_type_for_variable_like_declaration(
+            parameter,
+            false, /*includeOptionality*/
+            CheckMode::NORMAL,
+        );
+        if t.is_nil() || self.strict_null_checks && is_optional_declaration(parameter) {
+            return t;
+        }
+        let widened = self.get_widened_type(t);
+        if widened != t && !self.is_same_for_element(t, widened, element) {
+            self.never_final();
+            let symbol = self.get_symbol_of_declaration(parameter);
+            let known = self.peek(self.value_symbol_links(symbol).resolved_type());
+            if known.is_some() {
+                self.first_decides();
+            }
+        }
+        t
+    }
+
+    /// See `get_type_of_initializer_for`. The type of a name is widened, too.
+    fn is_same_for_element(&mut self, t: TypeId, widened: TypeId, element: Node) -> bool {
+        if element.is_nil() {
+            return !t.flags().intersects(TypeFlags::UNION);
+        }
+        if !is_object_binding_pattern(element.parent()) {
+            return false;
+        }
+        if has_dot_dot_dot_token(element) {
+            let mut properties = self.get_properties_of_type(t).into_iter();
+            return properties.all(|property| {
+                let other = self.get_property_of_type(widened, property.name());
+                other.is_some()
+                    && self.get_type_of_symbol(other) == self.get_type_of_symbol(property)
+            });
+        }
+        let name = element.property_name_or_name();
+        if is_binding_pattern(name) {
+            return false;
+        }
+        let key = self.get_literal_type_from_property_name(name);
+        if !self.is_type_usable_as_property_name(key) {
+            return false;
+        }
+        let name = self.get_property_name_from_type_as_name(key);
+        let a = self.get_property_of_type(t, name);
+        let b = self.get_property_of_type(widened, name);
+        let is_optional = |property: SymbolId| property.flags().intersects(SymbolFlags::OPTIONAL);
+        if a.is_nil() || b.is_nil() || is_optional(a) != is_optional(b) {
+            return false;
+        }
+        let (a, b) = (self.get_type_of_symbol(a), self.get_type_of_symbol(b));
+        if a == b {
+            return true;
+        }
+        if element.initializer().is_some() {
+            // The type of the name is a union with the type of the default.
+            return false;
+        }
+        let pattern = element.name();
+        if is_binding_pattern(pattern) {
+            let mut elements = pattern.elements().iter();
+            return !a.flags().intersects(TypeFlags::UNION)
+                && elements.all(|element| self.is_same_for_element(a, b, element));
+        }
+        self.get_widened_type(a) == self.get_widened_type(b)
+            && !(self.no_implicit_any && !self.strict_null_checks && self.has_widening_part(a))
+    }
+
     // Return the type of a binding element parent. We check SymbolLinks first to see if a type has been
     // assigned by contextual typing.
-    // Go: checker/checker.go:18127 getTypeForBindingElementParent
+    // PORT: `element` is the one that asks, or nil for the whole pattern.
+    // Go: checker/checker.go:18219 getTypeForBindingElementParent
     pub fn get_type_for_binding_element_parent(
         &mut self,
         node: Node,
+        element: Node,
         check_mode: CheckMode,
     ) -> TypeId {
+        if check_mode == CheckMode::NORMAL && self.has_type_of_initializer(node) {
+            return self.get_type_of_initializer_for(node, element);
+        }
         let is_after_call = check_mode != CheckMode::NORMAL && self.comes_after_call(node);
         // Rule `known`: Go reads the type of the symbol when somebody has asked
-        // for it before. That type is widened. So an element with a default can
-        // get an error from it that the type of the initializer does not give,
-        // and an error about the default itself is lost.
-        let (mut is_wider, mut can_widen) = (false, false);
-        if self.shared_rules.known
+        // for it before. That type is widened, and an error about the default of
+        // an element is lost.
+        let can_widen = self.shared_rules.known
             && check_mode == CheckMode::NORMAL
             && node.type_().is_nil()
             && !is_parameter_typed_by_context(node)
-        {
-            is_wider = node.initializer().is_some() && has_default_in_part(node.name());
-            can_widen =
-                self.no_implicit_any && !self.strict_null_checks && has_default(node.name());
-        }
-        let is_open = is_wider || can_widen;
-        if is_open {
+            && self.no_implicit_any
+            && !self.strict_null_checks
+            && has_default(node.name());
+        if can_widen {
             self.never_final();
         }
         if check_mode == CheckMode::NORMAL || is_after_call {
@@ -1699,17 +1810,14 @@ impl Checker {
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {
-                    let is_own =
-                        check_mode == CheckMode::NORMAL && self.has_type_of_initializer(node);
-                    if !is_open && !is_own {
-                        return resolved_type;
+                    if can_widen {
+                        let own =
+                            self.get_type_for_variable_like_declaration(node, false, check_mode);
+                        if own != resolved_type && self.has_widening_part(own) {
+                            self.first_decides();
+                        }
                     }
-                    let own = self.get_type_for_variable_like_declaration(node, false, check_mode);
-                    if is_open && own != resolved_type && (is_wider || self.has_widening_part(own))
-                    {
-                        self.first_decides();
-                    }
-                    return if is_own { own } else { resolved_type };
+                    return resolved_type;
                 }
             }
         }
@@ -1718,21 +1826,6 @@ impl Checker {
             check_mode,
         )
     }
-}
-
-/// Does an element of `pattern` have a default for a property that the type of
-/// the initializer does not have? Go adds the properties that are missing, but
-/// only those with a name and not those of an inner pattern (`padObjectLiteralType`,
-/// checker.go:17231).
-fn has_default_in_part(pattern: Node) -> bool {
-    is_binding_pattern(pattern)
-        && pattern.elements().iter().any(|element| {
-            is_binding_element(element)
-                && (has_default(element.name())
-                    || element.initializer().is_some()
-                        && element.property_name().is_some()
-                        && is_computed_property_name(element.property_name()))
-        })
 }
 
 /// Does an element of `pattern`, or of a pattern in it, have a default?
@@ -1744,7 +1837,7 @@ fn has_default(pattern: Node) -> bool {
         })
 }
 
-/// Does assignParameterType (checker.go:10632) give this parameter its type?
+/// Does assignParameterType (checker.go:10673) give this parameter its type?
 fn is_parameter_typed_by_context(node: Node) -> bool {
     is_parameter_declaration(node)
         && node.type_().is_nil()

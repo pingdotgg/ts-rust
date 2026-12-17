@@ -3,8 +3,8 @@
 
 Each run compares stdout, stderr, the exit code and every written file (path, mode, bytes) with the stored
 output of the Go tsc. So a run needs only your binary. The data is in a Boat snapshot (~/diff), with this script:
-`goal-diff72` for the target pin of UPSTREAM.json (typescript@7.2.0-dev.20261208.1), `goal-diff2` for 7.1.0-beta.
-~/diff/pin.json names the version of the data. (`goal-diff` is 7.1.0-beta without `strict` and `extra`.)
+`<prefix>-diff72` for the target pin of UPSTREAM.json (typescript@7.2.0-dev.20261208.1), `<prefix>-diff2` for 7.1.0-beta.
+~/diff/pin.json names the version of the data. (`<prefix>-diff` is 7.1.0-beta without `strict` and `extra`.)
 
   diff-corpus.py run --bin TSC [--quick]     compare a build; exit 0 = no new difference, else 1
   diff-corpus.py show ID                     print the differences of one run of the last `run` (--out DIR)
@@ -13,13 +13,13 @@ output of the Go tsc. So a run needs only your binary. The data is in a Boat sna
   diff-corpus.py list [--quick]              print the run IDs
   diff-corpus.py baseline OUT_DIR...         write known.json from the results of one or more `run`s
   diff-corpus.py setup                       make files.sqfs and edits/ from public sources, in 15 minutes. Run it from
-                                             a checkout of the repo, on a box of the snapshot goal-bench. The version
+                                             a checkout of the repo, on a box of the snapshot <prefix>-bench. The version
                                              is the pin GOPORT_PIN of UPSTREAM.json, else its target
   diff-corpus.py oracle [--rounds N]         run the Go tsc and store its output (after setup; 3 rounds: 36 minutes)
 
 From a worktree to a result, on one box (16 vCPU: 1 minute for the box and the copy, 2 for the build, then 3 to 5 for
 --quick or 14 to 20 for all; Boat hosts differ in speed, and a host that is busy with other boxes takes longer):
-  id=$(boat new --name diff-LANE --type xlarge --from goal-diff72 --ttl 14400 --json | jq -r 'select(.event=="ready").id')
+  id=$(boat new --name diff-LANE --type xlarge --from <prefix>-diff72 --ttl 14400 --json | jq -r 'select(.event=="ready").id')
   boat push $id WORKTREE --to /home/user/src
   boat exec $id --timeout 0 --cwd src -- 'cargo +1.95.0 build --release --locked -p ts_goport --features noembed --bin tsgo'
   boat exec $id --timeout 0 -- 'python3 ~/diff/diff-corpus.py run --quick --bin ~/src/target/release/tsgo'
@@ -2228,7 +2228,7 @@ def mount_files():
     if os.path.ismount(FILES):
         return
     if not IMAGE.exists():
-        sys.exit(f"no {IMAGE}: start the box from the snapshot goal-diff72, or run `setup` and `oracle`")
+        sys.exit(f"no {IMAGE}: start the box from the snapshot <prefix>-diff72, or run `setup` and `oracle`")
     FILES.mkdir(parents=True, exist_ok=True)
     subprocess.run([*SUDO, "mount", "-t", "squashfs", "-o", "loop,ro,threads=multi", IMAGE, FILES], check=True)
 

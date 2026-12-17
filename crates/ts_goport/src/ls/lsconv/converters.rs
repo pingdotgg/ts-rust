@@ -139,7 +139,7 @@ impl Script for Node {
         source_file_file_name(*self)
     }
 
-    // Go: ast/ast.go:2478 (*SourceFile).OriginalFileName
+    // Go: ast/ast.go:2487 (*SourceFile).OriginalFileName
     fn original_file_name(&self) -> &str {
         source_file_original_file_name(*self)
     }
@@ -148,12 +148,12 @@ impl Script for Node {
         ScriptText::File(source_file_text(*self))
     }
 
-    // Go: ast/ast.go:2488 (*SourceFile).SpanMap
+    // Go: ast/ast.go:2497 (*SourceFile).SpanMap
     fn span_map(&self) -> Option<&SpanMap> {
         source_file_span_map(*self)
     }
 
-    // Go: ast/ast.go:2470 (*SourceFile).OriginalText
+    // Go: ast/ast.go:2479 (*SourceFile).OriginalText
     fn original_text(&self) -> ScriptText<'_> {
         ScriptText::File(source_file_original_text(*self))
     }
@@ -664,7 +664,7 @@ fn virtual_position_to_original(
     )
 }
 
-// Go: ls/lsconv/converters.go:590 originalTextScript
+// Go: ls/lsconv/converters.go:591 originalTextScript
 // originalTextScript presents a content-mapped file's original (untransformed) text as a Script, so that
 // ranges already mapped into that text convert to the correct line/character positions.
 // PORT: Go copies the two strings; here the script borrows them.
@@ -674,27 +674,27 @@ struct OriginalTextScript<'a> {
 }
 
 impl Script for OriginalTextScript<'_> {
-    // Go: ls/lsconv/converters.go:595 originalTextScript.FileName
+    // Go: ls/lsconv/converters.go:596 originalTextScript.FileName
     fn file_name(&self) -> &str {
         self.file_name
     }
 
-    // Go: ls/lsconv/converters.go:596 originalTextScript.OriginalFileName
+    // Go: ls/lsconv/converters.go:597 originalTextScript.OriginalFileName
     fn original_file_name(&self) -> &str {
         self.file_name
     }
 
-    // Go: ls/lsconv/converters.go:597 originalTextScript.Text
+    // Go: ls/lsconv/converters.go:598 originalTextScript.Text
     fn text(&self) -> ScriptText<'_> {
         ScriptText::Borrowed(&self.text)
     }
 
-    // Go: ls/lsconv/converters.go:598 originalTextScript.OriginalText
+    // Go: ls/lsconv/converters.go:599 originalTextScript.OriginalText
     fn original_text(&self) -> ScriptText<'_> {
         ScriptText::Borrowed(&self.text)
     }
 
-    // Go: ls/lsconv/converters.go:599 originalTextScript.SpanMap
+    // Go: ls/lsconv/converters.go:600 originalTextScript.SpanMap
     fn span_map(&self) -> Option<&SpanMap> {
         None
     }
@@ -788,13 +788,13 @@ pub fn file_name_to_document_uri(file_name: &str) -> lsproto::DocumentUri {
     lsproto::DocumentUri(format!("file://{volume}{}", parts.join("/")))
 }
 
-// Go: lsp/lsproto/lsp.go:85 DynamicFileNameToDocumentUri (ts#64544)
+// Go: lsp/lsproto/lsp.go:135 DynamicFileNameToDocumentUri (ts#64544)
 // PORT: Go has it in lsproto. The server lane owns `lsp/lsproto/lsp.rs`, so
 // the ls lane keeps this copy until lsproto has it. It decodes both the
 // encoded names (`^/~ts-uri~/...`) and the literal names that
 // `DocumentUri::file_name` gives before its ts#64544 part.
 fn dynamic_file_name_to_document_uri(file_name: &str) -> lsproto::DocumentUri {
-    // Go: lsp/lsproto/lsp.go:97 dynamicFileNameToDocumentUri, strict = false
+    // Go: lsp/lsproto/lsp.go:147 dynamicFileNameToDocumentUri, strict = false
     let encoded = tspath::is_encoded_dynamic_file_name(file_name);
     let start = if encoded {
         tspath::DYNAMIC_URI_FILE_NAME_PREFIX.len()
@@ -883,7 +883,7 @@ impl Converters {
             return text_len;
         }
 
-        let start = line_map.line_starts[line as usize].min(text_len);
+        let start = (*go_index(&line_map.line_starts, i64::from(line))).min(text_len);
 
         // Determine the end of this line (start of next line, or end of text).
         let line_end = if i64::from(line) + 1 < line_map.line_starts.len() as i64 {
@@ -929,7 +929,7 @@ impl Converters {
         pos as i32
     }
 
-    // Go: ls/lsconv/converters.go:411 positionToLineAndCharacter
+    // Go: ls/lsconv/converters.go:412 positionToLineAndCharacter
     // Private as in Go since tsgo#4712: the LS uses `to_lsp_position`.
     fn position_to_line_and_character(
         &self,
@@ -1007,7 +1007,7 @@ impl Converters {
     }
 }
 
-// Go: ls/lsconv/converters.go:445 diagnosticOptions
+// Go: ls/lsconv/converters.go:446 diagnosticOptions
 struct DiagnosticOptions {
     report_style_checks_as_warnings: bool,
     related_information: bool,
@@ -1015,7 +1015,7 @@ struct DiagnosticOptions {
     visual_studio: bool,
 }
 
-// Go: ls/lsconv/converters.go:453 DiagnosticToLSPPull
+// Go: ls/lsconv/converters.go:454 DiagnosticToLSPPull
 // DiagnosticToLSPPull converts a diagnostic for pull diagnostics (textDocument/diagnostic)
 pub fn diagnostic_to_lsp_pull(
     ctx: &Context,
@@ -1038,7 +1038,7 @@ pub fn diagnostic_to_lsp_pull(
     )
 }
 
-// Go: ls/lsconv/converters.go:465 DiagnosticToLSPPush
+// Go: ls/lsconv/converters.go:466 DiagnosticToLSPPush
 // DiagnosticToLSPPush converts a diagnostic for push diagnostics (textDocument/publishDiagnostics)
 pub fn diagnostic_to_lsp_push(
     ctx: &Context,
@@ -1060,7 +1060,7 @@ pub fn diagnostic_to_lsp_push(
     )
 }
 
-// Go: ls/lsconv/converters.go:476 styleCheckDiagnostics
+// Go: ls/lsconv/converters.go:477 styleCheckDiagnostics
 // https://github.com/microsoft/vscode/blob/93e08afe0469712706ca4e268f778cfadf1a43ef/extensions/typescript-language-features/src/typeScriptServiceClientHost.ts#L40C7-L40C29
 static STYLE_CHECK_DIAGNOSTICS: LazyLock<FxHashSet<i32>> = LazyLock::new(|| {
     [
@@ -1077,7 +1077,7 @@ static STYLE_CHECK_DIAGNOSTICS: LazyLock<FxHashSet<i32>> = LazyLock::new(|| {
     .collect()
 });
 
-// Go: ls/lsconv/converters.go:487 diagnosticToLSP
+// Go: ls/lsconv/converters.go:488 diagnosticToLSP
 fn diagnostic_to_lsp(
     ctx: &Context,
     converters: &Converters,
@@ -1185,7 +1185,7 @@ fn diagnostic_to_lsp(
     }
 }
 
-// Go: ls/lsconv/converters.go:571 diagnosticScriptAndRange
+// Go: ls/lsconv/converters.go:572 diagnosticScriptAndRange
 // diagnosticScriptAndRange resolves the text basis and range to report a diagnostic against. For a
 // content-mapped file it maps the diagnostic's virtual range back to the original text so
 // the range lines up with what the editor shows; the original text's line map is already what
@@ -1220,7 +1220,7 @@ fn diagnostic_script_and_range<'a>(
     (ScriptOrOriginal::Original(original), mapped)
 }
 
-// Go: ls/lsconv/converters.go:602 diagnosticSeverity
+// Go: ls/lsconv/converters.go:603 diagnosticSeverity
 // diagnosticSeverity maps a diagnostic category to its LSP severity.
 fn diagnostic_severity(category: crate::diagnostics::Category) -> lsproto::DiagnosticSeverity {
     match category {
@@ -1231,7 +1231,7 @@ fn diagnostic_severity(category: crate::diagnostics::Category) -> lsproto::Diagn
     }
 }
 
-// Go: ls/lsconv/converters.go:615 messageChainToString
+// Go: ls/lsconv/converters.go:616 messageChainToString
 fn message_chain_to_string(diagnostic: &Diagnostic, locale: &locale::Locale) -> String {
     if diagnostic.message_chain().is_empty() {
         return diagnostic.localize(locale);
@@ -1241,7 +1241,7 @@ fn message_chain_to_string(diagnostic: &Diagnostic, locale: &locale::Locale) -> 
     b
 }
 
-// Go: ls/lsconv/converters.go:624 ptrToSliceIfNonEmpty
+// Go: ls/lsconv/converters.go:625 ptrToSliceIfNonEmpty
 fn ptr_to_slice_if_non_empty<T>(s: Vec<T>) -> Option<Vec<T>> {
     if s.is_empty() {
         return None;

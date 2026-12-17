@@ -1,7 +1,7 @@
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/grammarchecks.go:1841 checkGrammarConstructorTypeParameters
+    // Go: checker/grammarchecks.go:1846 checkGrammarConstructorTypeParameters
     pub fn check_grammar_constructor_type_parameters(&mut self, node: Node) -> bool {
         // PORT: Go reads the `TypeParameters` *NodeList field; the Node method
         // `TypeParameterList()` returns that same list.
@@ -28,7 +28,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1856 checkGrammarConstructorTypeAnnotation
+    // Go: checker/grammarchecks.go:1861 checkGrammarConstructorTypeAnnotation
     pub fn check_grammar_constructor_type_annotation(&mut self, node: Node) -> bool {
         let t = node.type_();
         if t.is_some() {
@@ -41,7 +41,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1864 checkGrammarProperty
+    // Go: checker/grammarchecks.go:1869 checkGrammarProperty
     pub fn check_grammar_property(
         &mut self,
         node: Node, /*Union[PropertyDeclaration, PropertySignature]*/
@@ -155,7 +155,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1925 checkAmbientInitializer
+    // Go: checker/grammarchecks.go:1930 checkAmbientInitializer
     pub fn check_ambient_initializer(&mut self, node: Node) -> bool {
         let initializer: Node;
         let type_node: Node;
@@ -205,7 +205,7 @@ impl Checker {
     }
 }
 
-// Go: checker/grammarchecks.go:1960 isInitializerStringOrNumberLiteralExpression
+// Go: checker/grammarchecks.go:1965 isInitializerStringOrNumberLiteralExpression
 pub fn is_initializer_string_or_number_literal_expression(expr: Node) -> bool {
     is_string_or_numeric_literal_like(expr)
         || expr.kind() == SyntaxKind::PrefixUnaryExpression
@@ -213,7 +213,7 @@ pub fn is_initializer_string_or_number_literal_expression(expr: Node) -> bool {
             && expr.operand().kind() == SyntaxKind::NumericLiteral
 }
 
-// Go: checker/grammarchecks.go:1965 isInitializerBigIntLiteralExpression
+// Go: checker/grammarchecks.go:1970 isInitializerBigIntLiteralExpression
 pub fn is_initializer_big_int_literal_expression(expr: Node) -> bool {
     if expr.kind() == SyntaxKind::BigIntLiteral {
         return true;
@@ -228,7 +228,7 @@ pub fn is_initializer_big_int_literal_expression(expr: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/grammarchecks.go:1978 isInitializerSimpleLiteralEnumReference
+    // Go: checker/grammarchecks.go:1983 isInitializerSimpleLiteralEnumReference
     pub fn is_initializer_simple_literal_enum_reference(&mut self, expr: Node) -> bool {
         if is_property_access_expression(expr) {
             let t = self.check_expression_cached(expr);
@@ -247,7 +247,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1994 checkGrammarTopLevelElementForRequiredDeclareModifier
+    // Go: checker/grammarchecks.go:1999 checkGrammarTopLevelElementForRequiredDeclareModifier
     pub fn check_grammar_top_level_element_for_required_declare_modifier(
         &mut self,
         node: Node,
@@ -288,7 +288,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/grammarchecks.go:2014 checkGrammarTopLevelElementsForRequiredDeclareModifier
+    // Go: checker/grammarchecks.go:2019 checkGrammarTopLevelElementsForRequiredDeclareModifier
     pub fn check_grammar_top_level_elements_for_required_declare_modifier(
         &mut self,
         file: Node,
@@ -303,13 +303,13 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2025 checkGrammarSourceFile
+    // Go: checker/grammarchecks.go:2030 checkGrammarSourceFile
     pub fn check_grammar_source_file(&mut self, node: Node) -> bool {
         node.flags().intersects(NodeFlags::AMBIENT)
             && self.check_grammar_top_level_elements_for_required_declare_modifier(node)
     }
 
-    // Go: checker/grammarchecks.go:2029 checkGrammarStatementInAmbientContext
+    // Go: checker/grammarchecks.go:2034 checkGrammarStatementInAmbientContext
     pub fn check_grammar_statement_in_ambient_context(&mut self, node: Node) -> bool {
         if node.flags().intersects(NodeFlags::AMBIENT) {
             // Find containing block which is either Block, ModuleBlock, SourceFile
@@ -353,7 +353,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2059 checkGrammarNumericLiteral
+    // Go: checker/grammarchecks.go:2064 checkGrammarNumericLiteral
     /// True when it reports an error.
     pub fn check_grammar_numeric_literal(&mut self, node: Node) -> bool {
         // PERF: a value of at most 15 digits is below 2 ** 53, with a fraction or not.
@@ -396,7 +396,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/grammarchecks.go:2087 checkGrammarBigIntLiteral
+    // Go: checker/grammarchecks.go:2092 checkGrammarBigIntLiteral
     pub fn check_grammar_big_int_literal(&mut self, node: Node) -> bool {
         let literal_type = is_literal_type_node(node.parent())
             || is_prefix_unary_expression(node.parent())
@@ -418,7 +418,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2100 checkGrammarImportClause
+    // Go: checker/grammarchecks.go:2105 checkGrammarImportClause
     pub fn check_grammar_import_clause(&mut self, node: Node) -> bool {
         match node.phase_modifier() {
             SyntaxKind::TypeKeyword => {
@@ -512,7 +512,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2155 checkGrammarTypeOnlyNamedImportsOrExports
+    // Go: checker/grammarchecks.go:2160 checkGrammarTypeOnlyNamedImportsOrExports
     pub fn check_grammar_type_only_named_imports_or_exports(
         &mut self,
         named_bindings: Node,
@@ -537,7 +537,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2176 checkGrammarImportCallExpression
+    // Go: checker/grammarchecks.go:2181 checkGrammarImportCallExpression
     pub fn check_grammar_import_call_expression(&mut self, node: Node) -> bool {
         if self.compiler_options.verbatim_module_syntax == Tristate::True
             && self.module_kind == ModuleKind::COMMON_JS

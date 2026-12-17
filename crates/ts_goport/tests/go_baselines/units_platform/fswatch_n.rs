@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use ts_goport::fswatch::fanotify_linux::{fanotify_available, new_fanotify_backend};
 use ts_goport::fswatch::pathcompare::{ComparisonPath, PathComparer, equal_fold};
 use ts_goport::fswatch::pathkey::PathComparerExported;
+#[cfg(unix)]
 use ts_goport::fswatch::walkdir_unix::walk_dir;
 use ts_goport::fswatch::{
     self, Callback, DirWatch, Event, EventKind, EventList, MAX_WAIT_TIME, NATIVE_PATH_FOLDING,
@@ -58,14 +59,22 @@ fn s(p: &Path) -> String {
     p.to_str().unwrap().to_string()
 }
 
-/// Go `filepath.Join` for the Linux paths of these tests.
+/// Go `filepath.Join` for the paths of these tests.
 fn join(dir: &str, parts: &[&str]) -> String {
-    let mut out = dir.trim_end_matches('/').to_string();
+    let mut out = dir.to_string();
     for part in parts {
-        out.push('/');
+        out.push(std::path::MAIN_SEPARATOR);
         out.push_str(part);
     }
     out
+}
+
+/// The path `/a/b` under the root of a volume, as Go builds it in its tests.
+fn rooted(path: &str) -> String {
+    if cfg!(windows) && path.starts_with('/') {
+        return format!("C:{}", path.replace('/', "\\"));
+    }
+    path.to_string()
 }
 
 /// Go `t.TempDir()`: a fresh temp dir, not resolved, removed on drop.
@@ -81,10 +90,22 @@ fn resolved_tmp_dir() -> (TmpDir, String) {
     (tmp, s(&resolved))
 }
 
-// Go: watcher_test.go:121 makeDirSymlink (the unix branch)
+// Go: watcher_test.go:121 makeDirSymlink
+#[cfg(unix)]
 fn make_dir_symlink(target: &str, link: &str) {
     std::os::unix::fs::symlink(target, link)
         .unwrap_or_else(|e| panic!("directory symlink support is not available: {e}"));
+}
+
+// Go: watcher_test.go:121 makeDirSymlink
+// PORT: Go makes a symlink when `mklink` fails.
+#[cfg(windows)]
+fn make_dir_symlink(target: &str, link: &str) {
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J", link, target])
+        .output()
+        .unwrap_or_else(|e| panic!("cmd: {e}"));
+    assert!(made.status.success(), "mklink /J {link} {target}: {made:?}");
 }
 
 fn mkdir(p: &str) {
@@ -343,7 +364,8 @@ fn assert_no_events_for_path(got: &[Event], path: &str, msg: &str) {
 #[test]
 fn test_walk_dir_does_not_follow_root_symlinked_dir() {
     type Walk = fn(&str) -> Result<(), GoError>;
-    let walks: [(&str, Walk); 2] = [
+    let walks: &[(&str, Walk)] = &[
+        #[cfg(unix)]
         ("native", |dir| walk_dir(dir, true, None)),
         ("generic", |dir| walk_dir_generic(dir, true, None)),
     ];
@@ -579,8 +601,6 @@ fn test_path_comparer_exact_keys() {
 }
 
 // Go: watcher_test.go:702 TestRebasePath
-// PORT: Go builds the paths with `filepath.Join` on the volume root; on
-// Linux the root is "/".
 #[test]
 fn test_rebase_path() {
     let tests = [
@@ -598,7 +618,8 @@ fn test_rebase_path() {
     ];
     let mut failures = Failures::new("TestRebasePath");
     for (name, path, from, to, want) in tests {
-        failures.check_eq(name, rebase_path(path, from, to), want.to_string());
+        let got = rebase_path(&rooted(path), &rooted(from), &rooted(to));
+        failures.check_eq(name, got, rooted(want));
     }
     failures.finish();
 }
@@ -635,7 +656,8 @@ fn test_is_in_directory_or_self() {
     ];
     let mut failures = Failures::new("TestIsInDirectoryOrSelf");
     for (name, dir, path, want) in tests {
-        failures.check_eq(name, is_in_directory_or_self(dir, path), want);
+        let got = is_in_directory_or_self(&rooted(dir), &rooted(path));
+        failures.check_eq(name, got, want);
     }
     failures.finish();
 }

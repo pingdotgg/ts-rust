@@ -15,7 +15,7 @@ use ts_goport::prelude::*;
 /// Go `NodeComparisonWorkItem`: (original, copy).
 type NodeComparisonWorkItem = (Node, Node);
 
-// Go: ast/deepclone_test.go:16 getChildren
+// Go: ast/deepclone_test.go:18 getChildren
 fn get_children(node: Node) -> Vec<Node> {
     let children = RefCell::new(Vec::new());
     VisitWith {
@@ -954,7 +954,7 @@ fn test_diagnostics_collection_gets_diagnostics_for_equivalent_source_file() {
     );
 }
 
-// Go: ast/diagnostic_test.go:80 TestExternalDiagnosticIdentity (tsgo#4712)
+// Go: ast/diagnostic_test.go:81 TestExternalDiagnosticIdentity (tsgo#4712)
 // PORT: Go makes a bare SourceFile with this name and path. Here the file is
 // an empty parse with that name. Go compares each diagnostic with the
 // pointer `first`; here `first` is the entry at index 0.
@@ -997,7 +997,7 @@ fn test_external_diagnostic_identity() {
     assert_eq!(collection.get_diagnostics().len(), diagnostics.len());
 }
 
-// Go: ast/positionmap_test.go:11 TestPositionMapASCII
+// Go: ast/positionmap_test.go:12 TestPositionMapASCII
 #[test]
 fn test_position_map_ascii() {
     let text = "const x = 1;";
@@ -1017,7 +1017,7 @@ fn test_position_map_ascii() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:28 TestPositionMapTwoByte
+// Go: ast/positionmap_test.go:29 TestPositionMapTwoByte
 #[test]
 fn test_position_map_two_byte() {
     // "café" — é (U+00E9) is 2 bytes UTF-8, 1 code unit UTF-16
@@ -1068,7 +1068,7 @@ fn test_position_map_two_byte() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:68 TestPositionMapFourByte
+// Go: ast/positionmap_test.go:69 TestPositionMapFourByte
 #[test]
 fn test_position_map_four_byte() {
     // 🎉 (U+1F389) is 4 bytes UTF-8, 2 code units UTF-16
@@ -1099,7 +1099,7 @@ fn test_position_map_four_byte() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:92 TestPositionMapMultipleNonASCII
+// Go: ast/positionmap_test.go:93 TestPositionMapMultipleNonASCII
 #[test]
 fn test_position_map_multiple_non_ascii() {
     // Mix of 2-byte and 4-byte characters
@@ -1154,7 +1154,7 @@ fn test_position_map_lone_surrogate_sentinel() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:122 TestPositionMapRoundtrip
+// Go: ast/positionmap_test.go:139 TestPositionMapRoundtrip
 #[test]
 fn test_position_map_roundtrip() {
     let text = "let café = \"🎉\"; // naïve";

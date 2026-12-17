@@ -14,7 +14,7 @@ use crate::frontend::core_textchange::TextChange;
 use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
 use crate::frontend::tspath::Path;
 
-// Go: format/api_test.go:19 applyBulkEdits
+// Go: format/api_test.go:21 applyBulkEdits
 // Used by the other format test files, as in the Go test package.
 pub(super) fn apply_bulk_edits(text: &str, edits: &[TextChange]) -> String {
     // PORT: Go `strings.Builder` over byte slices of `text`; the text is
@@ -50,7 +50,7 @@ fn test_data_path() -> std::path::PathBuf {
     repo.join("testdata")
 }
 
-// Go: format/api_test.go:37 TestFormat, "format checker.ts"
+// Go: format/api_test.go:39 TestFormat, "format checker.ts"
 #[test]
 fn test_format_format_checker_ts() {
     let ctx = with_format_code_settings(
@@ -93,7 +93,7 @@ fn test_format_format_checker_ts() {
     assert!(text != new_text);
 }
 
-// Go: format/api_test.go:71 TestFormatPrintedFragment (ts#65491)
+// Go: format/api_test.go:69 TestFormatPrintedFragment (ts#65491)
 fn check_format_printed_fragment(
     text: &str,
     kind: SyntaxKind,
@@ -222,8 +222,8 @@ fn test_format_printed_fragment_else_block_trivia() {
     );
 }
 
-// Go: format/api_test.go:138 BenchmarkFormatPrintedFragmentBranches
+// Go: format/api_test.go:131 BenchmarkFormatPrintedFragmentBranches
 // PORT: not ported (benchmark).
 
-// Go: format/api_test.go:157 BenchmarkFormat
+// Go: format/api_test.go:148 BenchmarkFormat
 // PORT: not ported (benchmark).

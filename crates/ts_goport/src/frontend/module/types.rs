@@ -47,23 +47,11 @@ pub trait Resolver {
     // Go: module/types.go:38 Resolver.GetResolutionData (ts#64519)
     fn get_resolution_data(&self) -> Rc<ResolutionData>;
 
-    // Go: module/types.go:38 GetPackageScopeForPath, :39 PackageJsonCacheEntries
-    // and :40 ResolvePackageDirectory (at 673a5f17d713; ts#64519 removes them
-    // from the interface, module/types.go:38 GetResolutionData)
-    // PORT: kept until the program takes Go N' `Program.newResolver`
-    // (program.go:191): the program still asks its loader's resolver.
+    // Go: module/types.go:38 GetPackageScopeForPath (at 673a5f17d713; removed
+    // by ts#64519)
+    // PORT: kept for the loader. Go makes a new resolver from the resolution
+    // data for each file (fileloader.go:404).
     fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>>;
-    fn package_json_cache_entries(
-        &self,
-        f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
-    );
-    fn resolve_package_directory(
-        &self,
-        module_name: &str,
-        containing_file: &str,
-        resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-    ) -> Option<ResolvedModule>;
 
     /// Empties the resolution caches when no program uses this resolver any
     /// more (`NewProgram::release_resolver_caches`).
@@ -80,7 +68,7 @@ pub trait Resolver {
     }
 }
 
-// Go: module/resolver.go:335 DefaultResolver as a module.Resolver
+// Go: module/resolver.go:346 DefaultResolver as a module.Resolver
 // PORT: each method is the `DefaultResolver` method of the same Go name.
 impl Resolver for DefaultResolver {
     // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per module name.
@@ -147,29 +135,6 @@ impl Resolver for DefaultResolver {
 
     fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         DefaultResolver::get_package_scope_for_path(self, directory)
-    }
-
-    fn package_json_cache_entries(
-        &self,
-        f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
-    ) {
-        DefaultResolver::package_json_cache_entries(self, f);
-    }
-
-    fn resolve_package_directory(
-        &self,
-        module_name: &str,
-        containing_file: &str,
-        resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-    ) -> Option<ResolvedModule> {
-        DefaultResolver::resolve_package_directory(
-            self,
-            module_name,
-            containing_file,
-            resolution_mode,
-            redirected_reference,
-        )
     }
 
     fn release_caches(&self) {
@@ -249,7 +214,7 @@ pub trait ModuleResolvedProjectReference {
     fn compiler_options(&self) -> Option<Arc<CompilerOptions>>;
 }
 
-// Go: module/types.go:29 NodeResolutionFeatures
+// Go: module/types.go:51 NodeResolutionFeatures
 crate::flags_macros::go_flags!(NodeResolutionFeatures, i32 {
     IMPORTS = 1 << 0; // NodeResolutionFeaturesImports
     SELF_NAME = 1 << 1; // NodeResolutionFeaturesSelfName
@@ -293,13 +258,13 @@ impl PackageId {
 // Go: module/types.go:87 ResolvedModule
 // PORT: the struct and `IsResolved` are `program::ResolvedModule`.
 
-// Go: module/types.go:105 ResolvedTypeReferenceDirective
+// Go: module/types.go:108 ResolvedTypeReferenceDirective
 #[derive(Clone, Default)]
 pub struct ResolvedTypeReferenceDirective {
     pub resolution_diagnostics: Vec<Diagnostic>,
     pub primary: bool,
     pub resolved_file_name: String,
-    /// ts#64159 (Go N' module/types.go:109 `ResolvedPath`): the path of
+    /// ts#64159 (Go N' module/types.go:112 `ResolvedPath`): the path of
     /// `resolved_file_name`, made by the resolver that gave the answer.
     pub resolved_path: Path,
     pub original_path: String,
@@ -308,14 +273,14 @@ pub struct ResolvedTypeReferenceDirective {
 }
 
 impl ResolvedTypeReferenceDirective {
-    // Go: module/types.go:115 ResolvedTypeReferenceDirective.IsResolved
+    // Go: module/types.go:118 ResolvedTypeReferenceDirective.IsResolved
     #[must_use]
     pub fn is_resolved(&self) -> bool {
         !self.resolved_file_name.is_empty()
     }
 }
 
-// Go: module/types.go:93 extensions
+// Go: module/types.go:122 extensions
 // PORT: Go unexported `extensions`. Other files of the package use it, so
 // it is `pub`.
 crate::flags_macros::go_flags!(Extensions, i32 {
@@ -328,7 +293,7 @@ crate::flags_macros::go_flags!(Extensions, i32 {
 });
 
 impl Extensions {
-    // Go: module/types.go:130 extensions.String
+    // Go: module/types.go:133 extensions.String
     #[must_use]
     pub fn string(self) -> String {
         let mut result: Vec<&str> = Vec::with_capacity(self.0.count_ones() as usize);
@@ -347,7 +312,7 @@ impl Extensions {
         result.join(", ")
     }
 
-    // Go: module/types.go:147 extensions.Array
+    // Go: module/types.go:150 extensions.Array
     #[must_use]
     pub fn array(self) -> Vec<String> {
         let mut result: Vec<String> = Vec::new();

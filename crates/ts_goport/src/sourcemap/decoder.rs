@@ -41,7 +41,7 @@ impl Mapping {
     }
 }
 
-// Go: sourcemap/decoder.go:34 MissingSource, MissingName, MissingLineOrColumn, MissingUTF16Column
+// Go: sourcemap/decoder.go:35 MissingSource, MissingName, MissingLineOrColumn, MissingUTF16Column
 pub const MISSING_SOURCE: SourceIndex = -1;
 pub const MISSING_NAME: NameIndex = -1;
 pub const MISSING_LINE_OR_COLUMN: i32 = -1;

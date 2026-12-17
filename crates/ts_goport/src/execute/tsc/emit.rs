@@ -26,7 +26,7 @@ use crate::frontend::tspath::Path;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-// Go: compiler/program.go:1993 ProgramLike
+// Go: compiler/program.go:2221 ProgramLike
 // PORT: only the methods that `EmitFilesAndReportErrors` and
 // `GetDiagnosticsOfAnyProgram` call. Config, syntactic and program
 // diagnostics are read from the current program by
@@ -59,7 +59,7 @@ impl ProgramLike for CompilerProgram {
     fn options(&self) -> &'static CompilerOptions {
         options()
     }
-    // Go: compiler/program.go:600 BindSourceFiles
+    // Go: compiler/program.go:661 BindSourceFiles
     fn bind_source_files(&self) {
         bind_all();
     }
@@ -67,7 +67,7 @@ impl ProgramLike for CompilerProgram {
     fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
         get_global_diagnostics()
     }
-    // Go: compiler/program.go:827 GetSemanticDiagnostics
+    // Go: compiler/program.go:961 GetSemanticDiagnostics
     fn get_semantic_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
         get_semantic_diagnostics(file)
     }
@@ -182,7 +182,7 @@ pub fn emit_and_report_statistics(
     (result, statistics)
 }
 
-// Go: execute/tsc/emit.go:86 cancelledCompilation
+// Go: execute/tsc/emit.go:83 cancelledCompilation
 fn cancelled_compilation(times: &Rc<RefCell<CompileTimes>>) -> CompileAndEmitResult {
     CompileAndEmitResult {
         status: ExitStatus::Cancelled,
@@ -200,7 +200,7 @@ fn since(sys: &dyn System, start: SystemTime) -> std::time::Duration {
     sys.now().duration_since(start).unwrap_or_default()
 }
 
-// Go: execute/tsc/emit.go:94 EmitFilesAndReportErrors
+// Go: execute/tsc/emit.go:91 EmitFilesAndReportErrors
 // PORT: Go times each bind, check and emit call with `sys.Now()`, and so
 // does the port. When the incremental program started the check before
 // (`Program::start_check`, `tsc -p` and `tsc -b`), the check time adds the
@@ -304,7 +304,7 @@ pub fn emit_files_and_report_errors(ctx: &Context, input: &EmitInput) -> Compile
     result
 }
 
-// Go: execute/tsc/emit.go:183 listFiles
+// Go: execute/tsc/emit.go:178 listFiles
 // PORT: Go `fmt.Fprintln(w, "TSFILE:", x)` puts a space between operands.
 fn list_files(ctx: &Context, input: &EmitInput, emit_result: &EmitResult) {
     // PORT: testing. Go `defer input.Testing.OnListFilesEnd(input.Writer)`

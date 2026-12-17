@@ -38,12 +38,15 @@ pub(crate) type TemporaryPropertyCounts = FxIndexMap<u32, i32>;
 /// True when the properties of `t` have the order of `get_named_members`. So
 /// this is also the order for a type that is made from them. The properties of
 /// a class, an interface or a reference have the order of their declarations
-/// (`Checker::create_member_layout`).
+/// (`Checker::create_member_layout`). A module can have members that a type
+/// made from it leaves out, such as those of an `export type *`.
 pub(crate) fn has_sorted_properties(t: TypeId) -> bool {
+    let module = SymbolFlags::VALUE_MODULE | SymbolFlags::NAMESPACE_MODULE;
     t.flags().intersects(TypeFlags::OBJECT)
         && !t
             .object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
+        && !t.symbol().flags().intersects(module)
 }
 
 /// Reusable buffers of `get_named_members` (the `Checker` field
@@ -55,7 +58,7 @@ pub(crate) struct NamedMembersScratch {
 }
 
 impl Checker {
-    // Go: checker/checker.go:21806 findMixins
+    // Go: checker/checker.go:22084 findMixins
     pub fn find_mixins(&mut self, types: &[TypeId]) -> (Vec<bool>, i32) {
         let mut mixin_flags: Vec<bool> = Vec::with_capacity(types.len());
         for &t in types {
@@ -85,7 +88,7 @@ impl Checker {
         (mixin_flags, mixin_count)
     }
 
-    // Go: checker/checker.go:21828 includeMixinType
+    // Go: checker/checker.go:22106 includeMixinType
     pub fn include_mixin_type(
         &mut self,
         t: TypeId,
@@ -110,7 +113,7 @@ impl Checker {
      * If the given type is an object type and that type has a property by the given name,
      * return the symbol for that property. Otherwise return undefined.
      */
-    // Go: checker/checker.go:21844 getPropertyOfObjectType
+    // Go: checker/checker.go:22122 getPropertyOfObjectType
     // PORT: `name` is a `&str` or a `Name` (`TableKey`).
     pub fn get_property_of_object_type<'a>(
         &mut self,
@@ -138,7 +141,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:21855 getPropertyOfUnionOrIntersectionType
+    // Go: checker/checker.go:22133 getPropertyOfUnionOrIntersectionType
     // PORT: `name` is a `&str` or a `Name` (`TableKey`).
     pub fn get_property_of_union_or_intersection_type<'a>(
         &mut self,
@@ -663,7 +666,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:22124 getTargetSymbol
+    // Go: checker/checker.go:22412 getTargetSymbol
     pub fn get_target_symbol(&mut self, s: SymbolId) -> SymbolId {
         // if symbol is instantiated its flags are not copied from the 'target'
         // so we'll need to get back original 'target' symbol to work with correct set of flags
@@ -683,7 +686,7 @@ impl Checker {
      * Return whether this symbol is a member of a prototype somewhere
      * Note that this is not tracked well within the compiler, so the answer may be incorrect.
      */
-    // Go: checker/checker.go:22137 isPrototypeProperty
+    // Go: checker/checker.go:22425 isPrototypeProperty
     pub fn is_prototype_property(&self, symbol: SymbolId) -> bool {
         symbol.flags().intersects(SymbolFlags::METHOD)
             || symbol
@@ -691,7 +694,7 @@ impl Checker {
                 .intersects(CheckFlags::SYNTHETIC_METHOD)
     }
 
-    // Go: checker/checker.go:22141 hasCommonDeclaration
+    // Go: checker/checker.go:22429 hasCommonDeclaration
     pub fn has_common_declaration(&self, symbols: &[SymbolId]) -> bool {
         // PORT: Go `collections.Set[*ast.Node]`; only its size is observed, so
         // iteration order does not matter.
@@ -713,7 +716,7 @@ impl Checker {
         !common_declarations.is_empty()
     }
 
-    // Go: checker/checker.go:22165 createSymbolWithType
+    // Go: checker/checker.go:22453 createSymbolWithType
     pub fn create_symbol_with_type(&mut self, source: SymbolId, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol_ex(
             source.flags(),
@@ -732,7 +735,7 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/checker.go:22177 isMappedTypeGenericIndexedAccess
+    // Go: checker/checker.go:22465 isMappedTypeGenericIndexedAccess
     pub fn is_mapped_type_generic_indexed_access(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
             let object_type = t.as_indexed_access_type().object_type();
@@ -757,7 +760,7 @@ impl Checker {
      * boolean, and symbol primitive types, return the corresponding object types. Otherwise return the
      * type itself.
      */
-    // Go: checker/checker.go:22191 getApparentType
+    // Go: checker/checker.go:22479 getApparentType
     // PERF (ts#65043): an object type that is not mapped is its own apparent
     // type. This test answers most calls without a call.
     #[inline]
@@ -832,7 +835,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:22226 getApparentTypeOfMappedType
+    // Go: checker/checker.go:22523 getApparentTypeOfMappedType
     pub fn get_apparent_type_of_mapped_type(&mut self, t: TypeId) -> TypeId {
         let slot = t.as_mapped_type().resolved_apparent_type();
         let mut resolved = self.get(slot);
@@ -844,7 +847,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:22234 getResolvedApparentTypeOfMappedType
+    // Go: checker/checker.go:22531 getResolvedApparentTypeOfMappedType
     pub fn get_resolved_apparent_type_of_mapped_type(&mut self, t: TypeId) -> TypeId {
         let mapped_target = t.as_mapped_type().target();
         let target = if mapped_target.is_some() {
@@ -879,7 +882,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:22258 getApparentTypeOfIntersectionType
+    // Go: checker/checker.go:22555 getApparentTypeOfIntersectionType
     pub fn get_apparent_type_of_intersection_type(
         &mut self,
         t: TypeId,
@@ -924,7 +927,7 @@ impl Checker {
      * For all other types, it is simply the type itself. Discriminant properties are considered mutually exclusive when
      * no constituent property has type 'never', but the intersection of the constituent property types is 'never'.
      */
-    // Go: checker/checker.go:22281 getReducedType
+    // Go: checker/checker.go:22578 getReducedType
     // PORT: split in two. This part has the answers that need no work and no
     // frame. The slow part repeats the same tests.
     #[inline]
@@ -972,10 +975,10 @@ impl Checker {
                 let frame = self.begin();
                 // The flag can be seen before the answer.
                 self.show_part(ReducedIntersection(t), t);
-                let reads = self.unfinished_reads();
+                let reads = self.open_reads();
                 let is_never = !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t);
-                if is_never && self.unfinished_reads() != reads {
+                if is_never && self.open_reads() != reads {
                     // Who has seen the flag has another answer.
                     self.never_final();
                 }
@@ -987,7 +990,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:22306 isMappingOfSameObjectType
+    // Go: checker/checker.go:22612 isMappingOfSameObjectType
     pub fn is_mapping_of_same_object_type(&mut self, types: &[TypeId]) -> bool {
         if !types.is_empty() && types[0].object_flags().intersects(ObjectFlags::MAPPED) {
             let first_type = self.get_modifiers_type_from_mapped_type(types[0]);
@@ -1005,7 +1008,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:22320 somePropertyReducesToNever
+    // Go: checker/checker.go:22626 somePropertyReducesToNever
     // ts#64521, Go checker.go:22320: Go counts the names in a
     // `collections.OrderedMap` and tests them in first-seen order
     // (constituent order, then property order), so it makes the combined
@@ -1035,7 +1038,7 @@ impl Checker {
         reduces
     }
 
-    /// The two loops of Go `somePropertyReducesToNever` (checker.go:22320),
+    /// The two loops of Go `somePropertyReducesToNever` (checker.go:22626),
     /// with the count map `counts` that the caller took from the free list.
     /// Both loops can reduce a nested intersection again (through
     /// `get_properties_of_type` and the property lookup), and that call takes
@@ -1074,14 +1077,14 @@ impl Checker {
     // PORT: Go keeps the free maps in a linked list (`next`). The port keeps
     // them in a `Vec` used as a stack, so the last map released is the first
     // one taken, as in Go.
-    // Go: checker/utilities.go:941 getTemporaryPropertyCounts
+    // Go: checker/utilities.go:981 getTemporaryPropertyCounts
     pub(crate) fn get_temporary_property_counts(&mut self) -> TemporaryPropertyCounts {
         self.free_property_counts.pop().unwrap_or_default()
     }
 
     /// Clears `counts` and puts it on the free list, unless it held more than
     /// 4,096 names: then it is dropped.
-    // Go: checker/utilities.go:951 releaseTemporaryPropertyCounts
+    // Go: checker/utilities.go:991 releaseTemporaryPropertyCounts
     pub(crate) fn release_temporary_property_counts(
         &mut self,
         mut counts: TemporaryPropertyCounts,
@@ -1174,7 +1177,7 @@ impl Checker {
                     .intersects(ModifierFlags::PRIVATE))
     }
 
-    // Go: checker/checker.go:22341 getReducedUnionType
+    // Go: checker/checker.go:22653 getReducedUnionType
     pub fn get_reduced_union_type(&mut self, union_type: TypeId) -> TypeId {
         let mut reduced_types = SmallVec::new();
         if !self.map_types_if_changed(
@@ -1191,12 +1194,12 @@ impl Checker {
         reduced
     }
 
-    // Go: checker/checker.go:22353 isNeverReducedProperty
+    // Go: checker/checker.go:22665 isNeverReducedProperty
     pub fn is_never_reduced_property(&mut self, prop: SymbolId) -> bool {
         self.is_discriminant_with_never_type(prop) || self.is_conflicting_private_property(prop)
     }
 
-    // Go: checker/checker.go:22357 getReducedApparentType
+    // Go: checker/checker.go:22669 getReducedApparentType
     // PERF (ts#65043): as `get_apparent_type`. An object type is its own
     // reduced type.
     #[inline]
@@ -1252,7 +1255,7 @@ impl Checker {
         self.get_reduced_type(apparent)
     }
 
-    // Go: checker/checker.go:22365 elaborateNeverIntersection
+    // Go: checker/checker.go:22681 elaborateNeverIntersection
     pub fn elaborate_never_intersection(
         &mut self,
         chain: Option<Diagnostic>,
@@ -1296,7 +1299,7 @@ impl Checker {
         chain
     }
 
-    // Go: checker/checker.go:22379 isDiscriminantWithNeverType
+    // Go: checker/checker.go:22695 isDiscriminantWithNeverType
     pub fn is_discriminant_with_never_type(&mut self, prop: SymbolId) -> bool {
         // Return true for a synthetic non-optional property with non-uniform types, where at least one is
         // a literal type and none is never, that reduces to never.
@@ -1310,7 +1313,7 @@ impl Checker {
                 .intersects(TypeFlags::NEVER)
     }
 
-    // Go: checker/checker.go:22385 isConflictingPrivateProperty
+    // Go: checker/checker.go:22701 isConflictingPrivateProperty
     pub fn is_conflicting_private_property(&self, prop: SymbolId) -> bool {
         // Return true for a synthetic property with multiple declarations, at least one of which is private.
         prop.value_declaration().is_nil()
@@ -1356,7 +1359,7 @@ impl Checker {
         self.map_types_if_changed(types, out, |c, t| c.instantiate_type(t, m))
     }
 
-    // Go: checker/checker.go:22390 getTypeArguments
+    // Go: checker/checker.go:22706 getTypeArguments
     // PORT: Go tests `resolvedTypeArguments == nil`. The port stores a list
     // that is not nil also for an empty result, where Go stores nil and so
     // resolves again on each call. The result is the same: an empty result
@@ -1451,7 +1454,7 @@ impl Checker {
         self.finish_first(frame, slot, resolved)
     }
 
-    // Go: checker/checker.go:22430 getEffectiveTypeArguments
+    // Go: checker/checker.go:22746 getEffectiveTypeArguments
     pub fn get_effective_type_arguments(
         &mut self,
         node: Node,
@@ -1472,7 +1475,7 @@ impl Checker {
     }
 
     // Gets the minimum number of type arguments needed to satisfy all non-optional type parameters.
-    // Go: checker/checker.go:22435 getMinTypeArgumentCount
+    // Go: checker/checker.go:22751 getMinTypeArgumentCount
     pub fn get_min_type_argument_count(&mut self, type_parameters: &[TypeId]) -> i32 {
         let mut min_type_argument_count: i32 = 0;
         for (i, &type_parameter) in type_parameters.iter().enumerate() {
@@ -1483,7 +1486,7 @@ impl Checker {
         min_type_argument_count
     }
 
-    // Go: checker/checker.go:22445 hasTypeParameterDefault
+    // Go: checker/checker.go:22761 hasTypeParameterDefault
     pub fn has_type_parameter_default(&self, t: TypeId) -> bool {
         let symbol = t.symbol();
         symbol.is_some()
@@ -1493,7 +1496,7 @@ impl Checker {
                 .any(|&d| is_type_parameter_declaration(d) && d.default_type().is_some())
     }
 
-    // Go: checker/checker.go:22451 fillMissingTypeArguments
+    // Go: checker/checker.go:22767 fillMissingTypeArguments
     pub fn fill_missing_type_arguments(
         &mut self,
         type_arguments: &[TypeId],
@@ -1553,7 +1556,7 @@ impl Checker {
         type_arguments.to_vec()
     }
 
-    // Go: checker/checker.go:22483 getDefaultTypeArgumentType
+    // Go: checker/checker.go:22799 getDefaultTypeArgumentType
     pub fn get_default_type_argument_type(&self, is_in_java_script_file: bool) -> TypeId {
         if is_in_java_script_file {
             return self.any_type;
@@ -1564,7 +1567,7 @@ impl Checker {
     // Gets the default type for a type parameter. If the type parameter is the result of an instantiation,
     // this gets the instantiated default type of its target. If the type parameter has no default type or
     // the default is circular, `undefined` is returned.
-    // Go: checker/checker.go:22493 getDefaultFromTypeParameter
+    // Go: checker/checker.go:22809 getDefaultFromTypeParameter
     pub fn get_default_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         if !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return TypeId::NIL;
@@ -1577,7 +1580,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:22504 getResolvedTypeParameterDefault
+    // Go: checker/checker.go:22820 getResolvedTypeParameterDefault
     pub fn get_resolved_type_parameter_default(&mut self, t: TypeId) -> TypeId {
         let d = t.as_type_parameter();
         let slot = d.resolved_default_type();
@@ -1622,7 +1625,7 @@ impl Checker {
         self.get(slot)
     }
 
-    // Go: checker/checker.go:22541 getDefaultOrUnknownFromTypeParameter
+    // Go: checker/checker.go:22857 getDefaultOrUnknownFromTypeParameter
     pub fn get_default_or_unknown_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         let result = self.get_default_from_type_parameter(t);
         if result.is_some() {
@@ -1691,17 +1694,17 @@ impl Checker {
         scratch
     }
 
-    // Go: checker/checker.go:22584 isNamedMember
+    // Go: checker/checker.go:22876 isNamedMember
     pub fn is_named_member(&mut self, symbol: SymbolId, id: &Name) -> bool {
         !is_reserved_member_name(id) && self.symbol_is_value(symbol)
     }
 
-    // Go: checker/checker.go:22588 symbolIsValue
+    // Go: checker/checker.go:22880 symbolIsValue
     pub fn symbol_is_value(&mut self, symbol: SymbolId) -> bool {
         self.symbol_is_value_ex(symbol, false /*includeTypeOnlyMembers*/)
     }
 
-    // Go: checker/checker.go:22592 symbolIsValueEx
+    // Go: checker/checker.go:22884 symbolIsValueEx
     pub fn symbol_is_value_ex(
         &mut self,
         symbol: SymbolId,
@@ -1719,7 +1722,7 @@ impl Checker {
                     .intersects(SymbolFlags::VALUE)
     }
 
-    // Go: checker/checker.go:22597 instantiateType
+    // Go: checker/checker.go:22889 instantiateType
     // PERF: a copy of `instantiate_type_with_alias` with no
     // alias (all but a few hundred calls on T3 server), so it has no alias
     // tests.
@@ -1813,6 +1816,15 @@ impl Checker {
                     .into_iter()
                     .any(|a| self.could_contain_type_variables(a)))
         {
+            // In Go `t` has type variables for the one who asks first. Then it
+            // gets the new alias. A reference with no node has no alias.
+            let has_mark = |t: TypeId| t.object_flags().intersects(ObjectFlags::OF_GENERIC_MAPPED);
+            if alias.is_some()
+                && (has_mark(t) && !t.object_flags().intersects(ObjectFlags::REFERENCE)
+                    || t.alias().type_arguments().into_iter().any(has_mark))
+            {
+                self.first_decides();
+            }
             return t;
         }
         // PORT: Go tests for a depth of 100 here, which is the greatest
@@ -1852,8 +1864,10 @@ impl Checker {
             };
             if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
-                self.sees_unfinished(cache.low);
-                return cached_type;
+                lazy::touch();
+                if cache.low == FINAL || self.hears_mapper_cache(cache_index) {
+                    return cached_type;
+                }
             }
             cache_key = Some((cache_index, alias_key));
         }
@@ -1872,10 +1886,10 @@ impl Checker {
             None => self.pop_active_mapper(),
             Some((cache_index, alias_key)) => {
                 let low = self.low_for_cache();
-                let cache = &mut self.active_type_mappers_caches[cache_index];
                 if low != FINAL {
-                    cache.low = cache.low.min(low);
+                    self.lower_mapper_cache(cache_index, low);
                 }
+                let cache = &mut self.active_type_mappers_caches[cache_index];
                 match alias_key {
                     None => cache.plain.insert(t, result),
                     Some(key) => cache.aliased.insert(key, result),
@@ -1931,7 +1945,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:22652 getCircularTypeNames
+    // Go: checker/checker.go:22955 getCircularTypeNames
     pub fn get_circular_type_names(&mut self) -> Vec<String> {
         let mut type_counts: FxHashMap<TypeId, i32> = FxHashMap::default();
         let mut circular_type_names: Vec<String> = Vec::new();
@@ -1959,7 +1973,7 @@ impl Checker {
         circular_type_names
     }
 
-    // Go: checker/checker.go:22672 pushActiveMapper
+    // Go: checker/checker.go:22975 pushActiveMapper
     // PORT: like Go, cleared maps stay in `active_type_mappers_caches` past
     // the active length for reuse. The active length is
     // `active_mappers.len()`; maps past it are always empty.
@@ -1972,14 +1986,44 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:22687 popActiveMapper
+    /// The cache of the active mapper at `index` gets a value with this
+    /// `low_for_cache`.
+    #[inline(never)]
+    fn lower_mapper_cache(&mut self, index: usize, low: Time) {
+        let asked = self.asks_until(low);
+        let cache = &mut self.active_type_mappers_caches[index];
+        cache.asked = if cache.low == FINAL {
+            asked
+        } else {
+            cache.asked.min(asked)
+        };
+        cache.low = cache.low.min(low);
+    }
+
+    /// The running computation takes a value from the cache of the active mapper
+    /// at `index`. False when it began after a value there has asked for
+    /// something: its own value would not say that. Then the cache is empty now,
+    /// and it computes the value itself.
+    #[cold]
+    #[inline(never)]
+    fn hears_mapper_cache(&mut self, index: usize) -> bool {
+        let cache = &self.active_type_mappers_caches[index];
+        if self.is_unheard(cache.asked) {
+            self.active_type_mappers_caches[index].clear();
+            return false;
+        }
+        self.depends_on(cache.low);
+        true
+    }
+
+    // Go: checker/checker.go:22987 popActiveMapper
     pub fn pop_active_mapper(&mut self) {
         self.active_mappers.pop();
         // Clear the map, but leave it in the list for later reuse.
         self.active_type_mappers_caches[self.active_mappers.len()].clear();
     }
 
-    // Go: checker/checker.go:22697 findActiveMapper
+    // Go: checker/checker.go:22997 findActiveMapper
     pub fn find_active_mapper(&self, mapper: MapperId) -> i32 {
         match self.active_mappers.iter().rposition(|&m| m == mapper) {
             Some(i) => i as i32,
@@ -1987,7 +2031,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:22701 clearActiveMapperCaches
+    // Go: checker/checker.go:23001 clearActiveMapperCaches
     // PORT: Go `popActiveMapper` reslices `activeTypeMappersCaches` to the
     // active length, so Go clears only the active caches. Here the caches
     // past `active_mappers.len()` stay in the list for reuse and are always
@@ -2061,7 +2105,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:22727 isNonGenericTopLevelType
+    // Go: checker/checker.go:23027 isNonGenericTopLevelType
     pub fn is_non_generic_top_level_type(&self, t: TypeId) -> bool {
         let alias = t.alias();
         if alias.is_some() && alias.type_arguments().is_empty() {
@@ -2082,7 +2126,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:22746 instantiateTypeWorker
+    // Go: checker/checker.go:23046 instantiateTypeWorker
     pub fn instantiate_type_worker(
         &mut self,
         t: TypeId,
@@ -2220,7 +2264,7 @@ fn is_module_wrapper_symbol(symbol: SymbolId) -> bool {
 /// list is short, an add scans it. From `SCAN` nodes on, an open-addressing
 /// table of the listed nodes answers instead. A node is pushed only when it
 /// is new, so the list keeps Go's order.
-// Go: core/core.go:380 AppendIfUnique
+// Go: core/core.go:398 AppendIfUnique
 #[derive(Default)]
 struct DeclarationSet {
     /// Empty until the list reaches `SCAN` nodes, then a power-of-two table
@@ -2538,7 +2582,7 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
     }
 
     /// A nested intersection reduction takes its own count map, as Go
-    /// TestIntersectionReductionReentrancy (types_test.go:348). In
+    /// TestIntersectionReductionReentrancy (types_test.go:355). In
     /// `(object & object) & object` the reduction of the outer intersection
     /// reduces the inner one in its first loop (`get_properties_of_type`),
     /// while the outer map is out, so two maps end on the free list. Then a

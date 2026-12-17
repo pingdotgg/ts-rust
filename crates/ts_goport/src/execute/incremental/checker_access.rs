@@ -14,7 +14,7 @@
 
 use crate::frontend::prelude::*;
 
-// Go: compiler/program.go:642 GetTypeCheckerForFileExclusive
+// Go: compiler/program.go:713 GetTypeCheckerForFileExclusive
 // PORT: `f` runs with the checker of `file` on that checker's thread. Copy
 // what `f` needs into it, and return plain data (handles, strings).
 pub fn get_type_checker_for_file_exclusive<R: Send + 'static>(
@@ -30,13 +30,13 @@ fn frontend_program() -> Rc<NewProgram> {
     go_frontend_program().expect("the incremental program needs the Go frontend program")
 }
 
-// Go: compiler/program.go:237 GetParseFileRedirect
+// Go: compiler/program.go:243 GetParseFileRedirect
 #[must_use]
 pub fn get_parse_file_redirect(file_name: &str) -> String {
     frontend_program().get_parse_file_redirect(file_name)
 }
 
-// Go: compiler/program.go:2226 GetResolvedTypeReferenceDirectives (the
+// Go: compiler/program.go:2499 GetResolvedTypeReferenceDirectives (the
 // resolutions of one file, in the map order)
 // PORT: Go returns the program's map. The frontend program is not
 // `'static`, so this returns the values of the file's entry.
@@ -51,7 +51,7 @@ pub fn get_resolved_type_reference_directives_in_file(
         .unwrap_or_default()
 }
 
-// Go: compiler/program.go:1829 GetDefaultLibFile
+// Go: compiler/program.go:1988 GetDefaultLibFile
 #[must_use]
 pub fn get_default_lib_file(path: &Path) -> Option<Arc<LibFile>> {
     frontend_program().lib_files.get(path).cloned()
@@ -69,9 +69,9 @@ pub fn host() -> Rc<dyn CompilerHost> {
     frontend_program().host().clone()
 }
 
-// Go: compiler/program.go:188 PackageJsonCacheEntries
+// Go: compiler/program.go:194 PackageJsonCacheEntries
 // PORT: Go's resolver cache also holds the package.json lookups of module
-// specifier generation (program.go:169 GetNearestAncestorDirectoryWithPackageJson
+// specifier generation (program.go:175 GetNearestAncestorDirectoryWithPackageJson
 // and :178 GetPackageJsonInfo), which checker threads make for declaration
 // diagnostics and declaration emit. The port keeps those in the program's
 // thread-safe `HostFsCache` (`modulespecifiers::host`). So they follow the
@@ -131,7 +131,7 @@ mod tests {
     // specifier generation makes on a checker thread are entries of the
     // program's package.json cache, as in Go, where they go to the
     // resolver's cache (compiler/program.go:147). So the build info lists
-    // them (incremental/program.go:454 ensurePackageJsonsForState). Here
+    // them (incremental/program.go:470 ensurePackageJsonsForState). Here
     // no program file is in `pkg/dist`, so only the module specifier lookup
     // asks for `pkg/dist/package.json`.
     #[test]

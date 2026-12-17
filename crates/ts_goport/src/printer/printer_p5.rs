@@ -13,7 +13,7 @@ impl Printer {
     // Lists
     //
 
-    // Go: printer/printer.go:4726 emitList
+    // Go: printer/printer.go:4733 emitList
     pub(crate) fn emit_list(
         &mut self,
         emit: fn(&mut Printer, Node),
@@ -35,7 +35,7 @@ impl Printer {
         );
     }
 
-    // Go: printer/printer.go:4734 emitListRange
+    // Go: printer/printer.go:4741 emitListRange
     pub(crate) fn emit_list_range(
         &mut self,
         emit: fn(&mut Printer, Node),
@@ -124,7 +124,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:4801 hasTrailingComma
+    // Go: printer/printer.go:4808 hasTrailingComma
     pub(crate) fn has_trailing_comma(&mut self, parent_node: Node, children: NodeList) -> bool {
         // NodeList.HasTrailingComma() is unreliable on transformed nodes as some nodes may have been removed. In the event
         // we believe we may need to emit a trailing comma, we must first look to the respective node list on the original
@@ -210,7 +210,7 @@ impl Printer {
         false
     }
 
-    // Go: printer/printer.go:4875 writeDelimiter
+    // Go: printer/printer.go:4886 writeDelimiter
     pub(crate) fn write_delimiter(&mut self, format: ListFormat) {
         let delimiter = format & ListFormat::DELIMITERS_MASK;
         if delimiter == ListFormat::NONE {
@@ -422,7 +422,7 @@ impl Printer {
     // General
     //
 
-    // Go: printer/printer.go:5044 Emit
+    // Go: printer/printer.go:5056 Emit
     pub fn emit(&mut self, node: Node, source_file: Node) -> String {
         // ensure a reusable writer
         if self.own_writer.is_none() {
@@ -446,14 +446,14 @@ impl Printer {
         text
     }
 
-    // Go: printer/printer.go:5057 EmitSourceFile
+    // Go: printer/printer.go:5069 EmitSourceFile
     // PORT: `_exported` suffix, because the unexported Go `emitSourceFile`
     // has the same snake name.
     pub fn emit_source_file_exported(&mut self, source_file: Node) -> String {
         self.emit(source_file, source_file)
     }
 
-    // Go: printer/printer.go:5061 setSourceFile
+    // Go: printer/printer.go:5073 setSourceFile
     pub(crate) fn set_source_file(&mut self, source_file: Node) {
         self.enter_source_file(source_file);
         self.unique_helper_names = None;
@@ -476,7 +476,7 @@ impl Printer {
         // !!!
     }
 
-    // Go: printer/printer.go:5076 Write
+    // Go: printer/printer.go:5088 Write
     // PORT: `_exported` suffix, because the unexported Go `write` has the
     // same snake name.
     pub fn write_exported(
@@ -641,7 +641,7 @@ impl Printer {
     // Comments
     //
 
-    // Go: printer/printer.go:5291 emitCommentsBeforeNode
+    // Go: printer/printer.go:5303 emitCommentsBeforeNode
     pub(crate) fn emit_comments_before_node(&mut self, node: Node) -> Option<CommentState> {
         if !self.should_emit_comments(node) {
             return None;
@@ -669,7 +669,7 @@ impl Printer {
         })
     }
 
-    // Go: printer/printer.go:5314 emitCommentsAfterNode
+    // Go: printer/printer.go:5326 emitCommentsAfterNode
     pub(crate) fn emit_comments_after_node(&mut self, node: Node, state: Option<CommentState>) {
         let Some(state) = state else {
             return;
@@ -710,7 +710,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5339 emitCommentsBeforeToken
+    // Go: printer/printer.go:5351 emitCommentsBeforeToken
     pub(crate) fn emit_comments_before_token(
         &mut self,
         _token: SyntaxKind,
@@ -753,7 +753,7 @@ impl Printer {
         (Some(CommentState::default()), pos)
     }
 
-    // Go: printer/printer.go:5371 emitCommentsAfterToken
+    // Go: printer/printer.go:5383 emitCommentsAfterToken
     pub(crate) fn emit_comments_after_token(
         &mut self,
         _token: SyntaxKind,
@@ -778,7 +778,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5382 emitDetachedCommentsBeforeStatementList
+    // Go: printer/printer.go:5394 emitDetachedCommentsBeforeStatementList
     pub(crate) fn emit_detached_comments_before_statement_list(
         &mut self,
         node: Node,
@@ -812,7 +812,7 @@ impl Printer {
         })
     }
 
-    // Go: printer/printer.go:5404 emitDetachedCommentsAfterStatementList
+    // Go: printer/printer.go:5416 emitDetachedCommentsAfterStatementList
     pub(crate) fn emit_detached_comments_after_statement_list(
         &mut self,
         _node: Node,
@@ -837,7 +837,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5420 emitLeadingCommentsOfNode
+    // Go: printer/printer.go:5432 emitLeadingCommentsOfNode
     pub(crate) fn emit_leading_comments_of_node(
         &mut self,
         node: Node,
@@ -889,7 +889,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5455 emitTrailingCommentsOfNode
+    // Go: printer/printer.go:5467 emitTrailingCommentsOfNode
     pub(crate) fn emit_trailing_comments_of_node(
         &mut self,
         node: Node,
@@ -927,7 +927,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5483 emitLeadingSynthesizedComment
+    // Go: printer/printer.go:5492 emitLeadingSynthesizedComment
     pub(crate) fn emit_leading_synthesized_comment(&mut self, comment: &SynthesizedComment) {
         if comment.has_leading_new_line || comment.kind == SyntaxKind::SingleLineCommentTrivia {
             self.writer().write_line();
@@ -963,7 +963,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5522 writeSynthesizedComment
+    // Go: printer/printer.go:5531 writeSynthesizedComment
     pub(crate) fn write_synthesized_comment(&mut self, comment: &SynthesizedComment) {
         let text = format_synthesized_comment(comment);
         let mut line_map: Vec<i32> = Vec::new();
@@ -978,7 +978,7 @@ impl Printer {
         );
     }
 
-    // Go: printer/printer.go:5531 emitLeadingComments
+    // Go: printer/printer.go:5540 emitLeadingComments
     pub(crate) fn emit_leading_comments(&mut self, mut pos: i32, elided: bool) -> bool {
         // Emit the leading comments only if the container's pos doesn't match because the container should take care of emitting these comments
         let Some(file) = &self.current_source_file else {
@@ -1041,7 +1041,7 @@ impl Printer {
         self.emit_comments(&comments, CommentSeparator::AFTER)
     }
 
-    // Go: printer/printer.go:5578 shouldEmitCommentIfTripleSlash
+    // Go: printer/printer.go:5587 shouldEmitCommentIfTripleSlash
     pub(crate) fn should_emit_comment_if_triple_slash(
         &self,
         comment: CommentRange,
@@ -1054,7 +1054,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5589 shouldEmitNewLineBeforeLeadingCommentOfPosition
+    // Go: printer/printer.go:5598 shouldEmitNewLineBeforeLeadingCommentOfPosition
     pub(crate) fn should_emit_new_line_before_leading_comment_of_position(
         &self,
         pos: i32,
@@ -1071,7 +1071,7 @@ impl Printer {
         compute_line_of_position(line_map, pos) != compute_line_of_position(line_map, comment_pos)
     }
 
-    // Go: printer/printer.go:5596 emitLeadingCommentsOfPosition
+    // Go: printer/printer.go:5605 emitLeadingCommentsOfPosition
     pub(crate) fn emit_leading_comments_of_position(&mut self, pos: i32) {
         if self.comments_disabled || pos == -1 {
             return;
@@ -1080,7 +1080,7 @@ impl Printer {
         self.emit_leading_comments(pos, false /*elided*/);
     }
 
-    // Go: printer/printer.go:5604 emitTrailingComments
+    // Go: printer/printer.go:5613 emitTrailingComments
     pub(crate) fn emit_trailing_comments(&mut self, pos: i32, comment_separator: CommentSeparator) {
         if self.comments_disabled {
             return;
@@ -1108,7 +1108,7 @@ impl Printer {
         self.emit_comments(&comments, comment_separator);
     }
 
-    // Go: printer/printer.go:5624 emitTrailingCommentsOfPosition
+    // Go: printer/printer.go:5633 emitTrailingCommentsOfPosition
     pub(crate) fn emit_trailing_comments_of_position(
         &mut self,
         pos: i32,
@@ -1165,7 +1165,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5669 emitDetachedCommentsAndUpdateCommentsInfo
+    // Go: printer/printer.go:5678 emitDetachedCommentsAndUpdateCommentsInfo
     pub(crate) fn emit_detached_comments_and_update_comments_info(
         &mut self,
         text_range: TextRange,
@@ -1179,7 +1179,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5678 emitDetachedComments
+    // Go: printer/printer.go:5687 emitDetachedComments
     // PORT: Go returns `(result, hasResult)`; this returns `Some(result)`
     // when `hasResult` is true.
     pub(crate) fn emit_detached_comments(
@@ -1273,7 +1273,7 @@ impl Printer {
         result
     }
 
-    // Go: printer/printer.go:5765 emitComments
+    // Go: printer/printer.go:5774 emitComments
     pub(crate) fn emit_comments(
         &mut self,
         comments: &[CommentRange],
@@ -1312,14 +1312,14 @@ impl Printer {
         true
     }
 
-    // Go: printer/printer.go:5797 emitComment
+    // Go: printer/printer.go:5806 emitComment
     pub(crate) fn emit_comment(&mut self, comment: CommentRange) {
         self.emit_pos(comment.pos());
         self.write_comment_range(comment);
         self.emit_pos(comment.end());
     }
 
-    // Go: printer/printer.go:5803 isTripleSlashComment
+    // Go: printer/printer.go:5812 isTripleSlashComment
     pub(crate) fn is_triple_slash_comment(&self, comment: CommentRange) -> bool {
         self.current_source_file
             .as_ref()
@@ -1330,7 +1330,7 @@ impl Printer {
     // Source Maps
     //
 
-    // Go: printer/printer.go:5812 setSourceMapSource
+    // Go: printer/printer.go:5821 setSourceMapSource
     pub(crate) fn set_source_map_source(&mut self, source: SourceMapSource) {
         if self.source_maps_disabled {
             return;
@@ -1368,7 +1368,7 @@ impl Printer {
         self.most_recent_source_map_source_index = self.source_map_source_index;
     }
 
-    // Go: printer/printer.go:5840 emitPos
+    // Go: printer/printer.go:5849 emitPos
     pub(crate) fn emit_pos(&mut self, mut pos: i32) {
         if self.source_maps_disabled
             || self.source_map_source.is_none()
@@ -1445,10 +1445,10 @@ impl Printer {
         }
     }
 
-    // PORT: Go `emitSourcePos(p.sourceMapSource, pos)` (printer.go:5904) is
+    // PORT: Go `emitSourcePos(p.sourceMapSource, pos)` (printer.go:5913) is
     // `emitPos(pos)`, and no Go caller passes another source.
 
-    // Go: printer/printer.go:5933 emitSourceMapsBeforeNode
+    // Go: printer/printer.go:5942 emitSourceMapsBeforeNode
     pub(crate) fn emit_source_maps_before_node(&mut self, node: Node) -> Option<SourceMapState> {
         if !self.should_emit_source_maps(node) {
             return None;
@@ -1475,7 +1475,7 @@ impl Printer {
         })
     }
 
-    // Go: printer/printer.go:5957 emitSourceMapsAfterNode
+    // Go: printer/printer.go:5966 emitSourceMapsAfterNode
     pub(crate) fn emit_source_maps_after_node(
         &mut self,
         node: Node,
@@ -1500,7 +1500,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5976 emitSourceMapsBeforeToken
+    // Go: printer/printer.go:5985 emitSourceMapsBeforeToken
     pub(crate) fn emit_source_maps_before_token(
         &mut self,
         token: SyntaxKind,
@@ -1527,7 +1527,7 @@ impl Printer {
         })
     }
 
-    // Go: printer/printer.go:5998 emitSourceMapsAfterToken
+    // Go: printer/printer.go:6007 emitSourceMapsAfterToken
     pub(crate) fn emit_source_maps_after_token(
         &mut self,
         _token: SyntaxKind,
@@ -1549,7 +1549,7 @@ impl Printer {
     // Name Generation
     //
 
-    // Go: printer/printer.go:6020 shouldReuseTempVariableScope
+    // Go: printer/printer.go:6029 shouldReuseTempVariableScope
     pub(crate) fn should_reuse_temp_variable_scope(&self, node: Node) -> bool {
         node.is_some()
             && self
@@ -1558,19 +1558,19 @@ impl Printer {
                 .intersects(EmitFlags::REUSE_TEMP_VARIABLE_SCOPE)
     }
 
-    // Go: printer/printer.go:6024 pushNameGenerationScope
+    // Go: printer/printer.go:6033 pushNameGenerationScope
     pub(crate) fn push_name_generation_scope(&mut self, node: Node) {
         let reuse = self.should_reuse_temp_variable_scope(node);
         self.name_generator.push_scope(reuse);
     }
 
-    // Go: printer/printer.go:6028 popNameGenerationScope
+    // Go: printer/printer.go:6037 popNameGenerationScope
     pub(crate) fn pop_name_generation_scope(&mut self, node: Node) {
         let reuse = self.should_reuse_temp_variable_scope(node);
         self.name_generator.pop_scope(reuse);
     }
 
-    // Go: printer/printer.go:6032 generateAllNames
+    // Go: printer/printer.go:6041 generateAllNames
     pub(crate) fn generate_all_names(&mut self, nodes: NodeList) {
         if nodes.is_nil() {
             return;
@@ -1580,7 +1580,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:6041 generateNames
+    // Go: printer/printer.go:6050 generateNames
     pub(crate) fn generate_names(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1666,7 +1666,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:6101 generateAllMemberNames
+    // Go: printer/printer.go:6110 generateAllMemberNames
     pub(crate) fn generate_all_member_names(&mut self, nodes: NodeList) {
         if nodes.is_nil() {
             return;
@@ -1683,7 +1683,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:6110 generateMemberNames
+    // Go: printer/printer.go:6119 generateMemberNames
     pub(crate) fn generate_member_names(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1703,7 +1703,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:6127 generateNameIfNeeded
+    // Go: printer/printer.go:6136 generateNameIfNeeded
     pub(crate) fn generate_name_if_needed(&mut self, name: Node) {
         if name.is_some() {
             if is_member_name(name) {
@@ -1715,7 +1715,7 @@ impl Printer {
     }
 
     // Generate the text for a generated identifier or private identifier
-    // Go: printer/printer.go:6138 generateName
+    // Go: printer/printer.go:6147 generateName
     pub(crate) fn generate_name(&mut self, name: Node) {
         // PERF: Go drops the result. For a name with no
         // auto-generate record, Go `GenerateName` (namegenerator.go:114)
@@ -1731,7 +1731,7 @@ impl Printer {
     // Scoped operations
     //
 
-    // Go: printer/printer.go:6155 enterNode
+    // Go: printer/printer.go:6164 enterNode
     pub(crate) fn enter_node(&mut self, node: Node) -> PrinterState {
         let mut state = PrinterState::default();
 
@@ -1744,7 +1744,7 @@ impl Printer {
         state
     }
 
-    // Go: printer/printer.go:6167 exitNode
+    // Go: printer/printer.go:6176 exitNode
     pub(crate) fn exit_node(&mut self, node: Node, previous_state: PrinterState) {
         self.emit_source_maps_after_node(node, previous_state.source_map_state);
         self.emit_comments_after_node(node, previous_state.comment_state);
@@ -1754,7 +1754,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:6176 enterTokenNode
+    // Go: printer/printer.go:6185 enterTokenNode
     pub(crate) fn enter_token_node(&mut self, node: Node, flags: TokenEmitFlags) -> PrinterState {
         let mut state = PrinterState::default();
 
@@ -1771,7 +1771,7 @@ impl Printer {
         state
     }
 
-    // Go: printer/printer.go:6192 exitTokenNode
+    // Go: printer/printer.go:6201 exitTokenNode
     pub(crate) fn exit_token_node(&mut self, node: Node, previous_state: PrinterState) {
         self.emit_source_maps_after_node(node, previous_state.source_map_state);
         self.emit_comments_after_node(node, previous_state.comment_state);
@@ -1781,7 +1781,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:6211 enterToken
+    // Go: printer/printer.go:6220 enterToken
     pub(crate) fn enter_token(
         &mut self,
         token: SyntaxKind,
@@ -1797,7 +1797,7 @@ impl Printer {
         (state, pos)
     }
 
-    // Go: printer/printer.go:6218 exitToken
+    // Go: printer/printer.go:6227 exitToken
     pub(crate) fn exit_token(
         &mut self,
         token: SyntaxKind,
@@ -1815,7 +1815,7 @@ impl Printer {
     }
 }
 
-// Go: printer/printer.go:5515 formatSynthesizedComment
+// Go: printer/printer.go:5524 formatSynthesizedComment
 pub(crate) fn format_synthesized_comment(comment: &SynthesizedComment) -> String {
     if comment.kind == SyntaxKind::MultiLineCommentTrivia {
         return format!("/*{}*/", comment.text);
@@ -1823,14 +1823,14 @@ pub(crate) fn format_synthesized_comment(comment: &SynthesizedComment) -> String
     format!("//{}", comment.text)
 }
 
-// Go: printer/printer.go:5757 commentSeparator
+// Go: printer/printer.go:5766 commentSeparator
 go_enum!(CommentSeparator, u32 {
     NONE = 0; // commentSeparatorNone
     BEFORE = 1; // commentSeparatorBefore
     AFTER = 2; // commentSeparatorAfter
 });
 
-// Go: printer/printer.go:6201 tokenEmitFlags
+// Go: printer/printer.go:6210 tokenEmitFlags
 go_flags!(TokenEmitFlags, u32 {
     NO_COMMENTS = 1 << 0; // tefNoComments
     INDENT_LEADING_COMMENTS = 1 << 1; // tefIndentLeadingComments
@@ -1839,7 +1839,7 @@ go_flags!(TokenEmitFlags, u32 {
     NONE = 0; // tefNone
 });
 
-// Go: printer/printer.go:6223 ListFormat
+// Go: printer/printer.go:6232 ListFormat
 go_flags!(ListFormat, i32 {
     NONE = 0; // LFNone
 
@@ -1928,7 +1928,7 @@ go_flags!(ListFormat, i32 {
     IMPORT_CLAUSE_ENTRIES = ListFormat::IMPORT_ATTRIBUTES.0; // Deprecated: Use LFImportAttributes
 });
 
-// Go: printer/printer.go:6313 getOpeningBracket
+// Go: printer/printer.go:6322 getOpeningBracket
 pub(crate) fn get_opening_bracket(format: ListFormat) -> &'static str {
     let brackets = format & ListFormat::BRACKETS_MASK;
     if brackets == ListFormat::BRACES {
@@ -1944,7 +1944,7 @@ pub(crate) fn get_opening_bracket(format: ListFormat) -> &'static str {
     }
 }
 
-// Go: printer/printer.go:6328 getClosingBracket
+// Go: printer/printer.go:6337 getClosingBracket
 pub(crate) fn get_closing_bracket(format: ListFormat) -> &'static str {
     let brackets = format & ListFormat::BRACKETS_MASK;
     if brackets == ListFormat::BRACES {

@@ -19,7 +19,7 @@ fn is_resolved(resolved: &Option<Resolved>) -> bool {
     resolved.as_ref().is_some_and(|r| !r.path.is_empty())
 }
 
-// Go: module/resolver.go:2127 Ending
+// Go: module/resolver.go:2441 Ending
 go_enum!(Ending, i32 {
     // EndingFixed indicates that the module specifier cannot be changed without changing its resolution.
     FIXED = 0; // EndingFixed
@@ -32,14 +32,14 @@ go_enum!(Ending, i32 {
     CHANGEABLE = 2; // EndingChangeable
 });
 
-// Go: module/resolver.go:2389 ResolvedEntrypoint
+// Go: module/resolver.go:2455 ResolvedEntrypoint
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedEntrypoint {
     // OriginalFileName is the symlink path if the entrypoint was discovered at a symlink. Empty otherwise.
     pub original_file_name: String,
     // ResolvedFileName is the real path to the entrypoint file.
     pub resolved_file_name: String,
-    /// ts#64159 (Go N' resolver.go:2394 `ResolvedPath`): the path of
+    /// ts#64159 (Go N' resolver.go:2460 `ResolvedPath`): the path of
     /// `resolved_file_name`, made by the resolver.
     pub resolved_path: Path,
     pub module_specifier: String,
@@ -52,7 +52,7 @@ pub struct ResolvedEntrypoint {
 }
 
 impl ResolvedEntrypoint {
-    // Go: module/resolver.go:2404 SymlinkOrRealpath
+    // Go: module/resolver.go:2470 SymlinkOrRealpath
     #[must_use]
     pub fn symlink_or_realpath(&self) -> String {
         if !self.original_file_name.is_empty() {
@@ -63,7 +63,7 @@ impl ResolvedEntrypoint {
 }
 
 impl DefaultResolver {
-    // Go: module/resolver.go:2411 GetEntrypointsFromPackageJsonInfo
+    // Go: module/resolver.go:2477 GetEntrypointsFromPackageJsonInfo
     // PORT: Go returns a nil slice for no entrypoints; that is an empty `Vec`.
     // Go `&resolutionState{resolver: r, extensions: ..., features: ...,
     // compilerOptions: r.compilerOptions}` spells out the zero fields here
@@ -189,7 +189,7 @@ impl DefaultResolver {
         Vec::new()
     }
 
-    // Go: module/resolver.go:2479 createResolvedEntrypointHandlingSymlink
+    // Go: module/resolver.go:2545 createResolvedEntrypointHandlingSymlink
     pub fn create_resolved_entrypoint_handling_symlink(
         &self,
         file_name: &str,
@@ -223,7 +223,7 @@ impl DefaultResolver {
 }
 
 impl ResolutionState<'_> {
-    // Go: module/resolver.go:2497 loadEntrypointsFromExportMap
+    // Go: module/resolver.go:2563 loadEntrypointsFromExportMap
     pub fn load_entrypoints_from_export_map(
         &mut self,
         package_json: &Option<Arc<InfoCacheEntry>>,
@@ -484,7 +484,7 @@ impl ResolutionState<'_> {
         }
     }
 
-    // Go: module/resolver.go:2632 getMatchedStarForPatternEntrypoint
+    // Go: module/resolver.go:2698 getMatchedStarForPatternEntrypoint
     // PORT: Go slices bytes; a case-insensitive match can end inside a
     // character, so the bytes are copied (`from_utf8_lossy`) instead of
     // slicing the `&str`.

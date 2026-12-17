@@ -93,12 +93,12 @@ impl<'a> MetadataTransformer<'a> {
 }
 
 impl<'a> MetadataTransformer<'a> {
-    // Go: transformers/tstransforms/metadata.go:71 MetadataTransformer.setParent
+    // Go: transformers/tstransforms/metadata.go:73 MetadataTransformer.setParent
     fn set_parent(&mut self, node: Node) {
         self.parent = node;
     }
 
-    // Go: transformers/tstransforms/metadata.go:75 MetadataTransformer.setCurrentLexicalScope
+    // Go: transformers/tstransforms/metadata.go:77 MetadataTransformer.setCurrentLexicalScope
     fn set_current_lexical_scope(&mut self, node: Node) {
         self.current_lexical_scope = node;
     }
@@ -114,7 +114,7 @@ impl<'a> MetadataTransformer<'a> {
     }
 
     // Go: transformers/tstransforms/metadata.go:89 MetadataTransformer.visitClassExpression
-    // Go: transformers/tstransforms/metadata.go:98 MetadataTransformer.visitClassDeclaration
+    // Go: transformers/tstransforms/metadata.go:108 MetadataTransformer.visitClassDeclaration
     fn visit_class_like(&mut self, node: Node) -> Node {
         let old_parent = self.parent;
         self.parent = node;
@@ -130,10 +130,10 @@ impl<'a> MetadataTransformer<'a> {
         result
     }
 
-    // Go: transformers/tstransforms/metadata.go:117 MetadataTransformer.visitPropertyDeclaration
-    // Go: transformers/tstransforms/metadata.go:133 MetadataTransformer.visitMethodDeclaration
-    // Go: transformers/tstransforms/metadata.go:153 MetadataTransformer.visitSetAccessor
-    // Go: transformers/tstransforms/metadata.go:171 MetadataTransformer.visitGetAccessor
+    // Go: transformers/tstransforms/metadata.go:127 MetadataTransformer.visitPropertyDeclaration
+    // Go: transformers/tstransforms/metadata.go:143 MetadataTransformer.visitMethodDeclaration
+    // Go: transformers/tstransforms/metadata.go:163 MetadataTransformer.visitSetAccessor
+    // Go: transformers/tstransforms/metadata.go:181 MetadataTransformer.visitGetAccessor
     fn visit_class_element(&mut self, node: Node) -> Node {
         let can_have_decorated_parameters =
             is_method_declaration(node) || is_set_accessor_declaration(node);
@@ -169,7 +169,7 @@ impl<'a> MetadataTransformer<'a> {
         f.new_modifier_list_with_loc(&modifiers, loc)
     }
 
-    // Go: transformers/tstransforms/metadata.go:189 MetadataTransformer.injectClassTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:199 MetadataTransformer.injectClassTypeMetadata
     fn inject_class_type_metadata(&mut self, list: ModifierList, node: Node) -> ModifierList {
         let metadata = self.get_type_metadata(node, node);
         // `export` and `default` stay first.
@@ -187,7 +187,7 @@ impl<'a> MetadataTransformer<'a> {
         self.insert_metadata(list, kept, &metadata)
     }
 
-    // Go: transformers/tstransforms/metadata.go:223 MetadataTransformer.injectClassElementTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:233 MetadataTransformer.injectClassElementTypeMetadata
     fn inject_class_element_type_metadata(
         &mut self,
         list: ModifierList,
@@ -208,7 +208,7 @@ impl<'a> MetadataTransformer<'a> {
         self.insert_metadata(list, 0, &metadata)
     }
 
-    // Go: transformers/tstransforms/metadata.go:261 MetadataTransformer.getTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:271 MetadataTransformer.getTypeMetadata
     /// Gets optional type metadata for a declaration.
     ///
     /// @param node The declaration node.
@@ -239,7 +239,7 @@ impl<'a> MetadataTransformer<'a> {
             .expect("MetadataTransformer.serializer is nil")
     }
 
-    // Go: transformers/tstransforms/metadata.go:272 MetadataTransformer.getOldTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:282 MetadataTransformer.getOldTypeMetadata
     fn get_old_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -271,7 +271,7 @@ impl<'a> MetadataTransformer<'a> {
         decorators
     }
 
-    // Go: transformers/tstransforms/metadata.go:289 MetadataTransformer.getNewTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:299 MetadataTransformer.getNewTypeMetadata
     fn get_new_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -307,7 +307,7 @@ impl<'a> MetadataTransformer<'a> {
         Nodes::new()
     }
 
-    // Go: transformers/tstransforms/metadata.go:356 MetadataTransformer.shouldAddTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:366 MetadataTransformer.shouldAddTypeMetadata
     /// Determines whether to emit the "design:type" metadata based on the node's kind.
     /// The caller should have already tested whether the node has decorators and whether the
     /// emitDecoratorMetadata compiler option is set.
@@ -323,7 +323,7 @@ impl<'a> MetadataTransformer<'a> {
         )
     }
 
-    // Go: transformers/tstransforms/metadata.go:371 MetadataTransformer.shouldAddReturnTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:381 MetadataTransformer.shouldAddReturnTypeMetadata
     /// Determines whether to emit the "design:returntype" metadata based on the node's kind.
     /// The caller should have already tested whether the node has decorators and whether the
     /// emitDecoratorMetadata compiler option is set.
@@ -333,7 +333,7 @@ impl<'a> MetadataTransformer<'a> {
         node.kind() == SyntaxKind::MethodDeclaration
     }
 
-    // Go: transformers/tstransforms/metadata.go:382 MetadataTransformer.shouldAddParamTypesMetadata
+    // Go: transformers/tstransforms/metadata.go:392 MetadataTransformer.shouldAddParamTypesMetadata
     /// Determines whether to emit the "design:paramtypes" metadata based on the node's kind.
     /// The caller should have already tested whether the node has decorators and whether the
     /// emitDecoratorMetadata compiler option is set.

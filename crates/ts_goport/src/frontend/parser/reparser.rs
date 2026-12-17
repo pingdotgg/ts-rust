@@ -24,7 +24,7 @@ impl<'a> Parser<'a> {
         self.check_common_js_module_indicator(node);
     }
 
-    // Go: parser/reparser.go:26 addDeepCloneReparse
+    // Go: parser/reparser.go:28 addDeepCloneReparse
     // Deep-clone the given node and add the clone to the reparsed clone list. The list is used by ast.GetReparsedNodeForNode
     // to locate reparsed clones of JSDoc nodes. Since the binder attaches symbols to reparsed nodes and not to JSDoc nodes, we
     // need the mapping when obtaining symbols and types from JSDoc nodes.
@@ -36,7 +36,7 @@ impl<'a> Parser<'a> {
         clone
     }
 
-    // Go: parser/reparser.go:34 addTransformedReparse
+    // Go: parser/reparser.go:36 addTransformedReparse
     fn add_transformed_reparse(&mut self, new_node: Node, old: Node) -> Node {
         self.finish_reparsed_node(new_node, old);
         set_node_flags(
@@ -47,7 +47,7 @@ impl<'a> Parser<'a> {
         new_node
     }
 
-    // Go: parser/reparser.go:41 checkNonIdentifierName
+    // Go: parser/reparser.go:43 checkNonIdentifierName
     fn check_non_identifier_name(&mut self, name: Node) -> Node {
         // Handles the case of anonymous functions
         if name.is_nil() {
@@ -69,7 +69,7 @@ impl<'a> Parser<'a> {
         name
     }
 
-    // Go: parser/reparser.go:58 reparseTags
+    // Go: parser/reparser.go:60 reparseTags
     /// Hosted tags find a host and add their children to the correct location under the host.
     /// Unhosted tags add synthetic nodes to the reparse list.
     pub fn reparse_tags(&mut self, parent: Node, js_doc: &[Node]) {
@@ -88,7 +88,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/reparser.go:74 reparseUnhosted
+    // Go: parser/reparser.go:76 reparseUnhosted
     fn reparse_unhosted(&mut self, tag: Node, parent: Node, js_doc: Node) {
         match tag.kind() {
             SyntaxKind::JsDocTypedefTag => {
@@ -217,7 +217,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/reparser.go:146 reparseJSDocSignature
+    // Go: parser/reparser.go:148 reparseJSDocSignature
     fn reparse_js_doc_signature(
         &mut self,
         js_signature: Node,
@@ -378,7 +378,7 @@ impl<'a> Parser<'a> {
         signature
     }
 
-    // Go: parser/reparser.go:244 reparseJSDocTypeLiteral
+    // Go: parser/reparser.go:246 reparseJSDocTypeLiteral
     fn reparse_js_doc_type_literal(&mut self, t: Node) -> Node {
         if t.is_nil() {
             return Node::NIL;
@@ -434,7 +434,7 @@ impl<'a> Parser<'a> {
         self.add_deep_clone_reparse(t)
     }
 
-    // Go: parser/reparser.go:285 reparseJSDocComment
+    // Go: parser/reparser.go:287 reparseJSDocComment
     fn reparse_js_doc_comment(&mut self, node: Node, tag: Node) {
         let comment = tag.comment_list();
         if comment.is_some() {
@@ -455,7 +455,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/reparser.go:297 gatherTypeParameters
+    // Go: parser/reparser.go:299 gatherTypeParameters
     fn gather_type_parameters(&mut self, j: Node, typedef_or_callback: bool) -> NodeList {
         let mut type_parameters: Vec<Node> = Vec::new();
         let mut pos = -1;
@@ -868,7 +868,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/reparser.go:608 setReparsedTypeArguments
+    // Go: parser/reparser.go:623 setReparsedTypeArguments
     fn set_reparsed_type_arguments(&mut self, target: Node, source: NodeList) {
         let mut type_arguments: Vec<Node> = Vec::with_capacity(source.nodes().len());
         for type_argument in source.nodes().iter() {
@@ -879,7 +879,7 @@ impl<'a> Parser<'a> {
         self.finish_mutated_node(target);
     }
 
-    // Go: parser/reparser.go:617 makeQuestionIfOptional
+    // Go: parser/reparser.go:632 makeQuestionIfOptional
     fn make_question_if_optional(&mut self, parameter: Node) -> Node {
         let mut question_token = Node::NIL;
         if parameter.is_bracketed()
@@ -893,7 +893,7 @@ impl<'a> Parser<'a> {
         question_token
     }
 
-    // Go: parser/reparser.go:680 makeNewCast
+    // Go: parser/reparser.go:695 makeNewCast
     fn make_new_cast(&mut self, t: Node, e: Node, is_assertion: bool) -> Node {
         let assert = if is_assertion {
             self.factory.new_as_expression(e, t)
@@ -904,7 +904,7 @@ impl<'a> Parser<'a> {
         assert
     }
 
-    // Go: parser/reparser.go:702 createExportModifier
+    // Go: parser/reparser.go:717 createExportModifier
     fn create_export_modifier(&mut self, location_node: Node) -> ModifierList {
         let export_modifier = self.factory.new_modifier(SyntaxKind::ExportKeyword);
         set_node_loc(export_modifier, location_node.loc());
@@ -912,7 +912,7 @@ impl<'a> Parser<'a> {
         self.new_modifier_list(location_node.loc(), &[export_modifier])
     }
 
-    // Go: parser/reparser.go:713 getInnermostNameOfJSDocNamespace
+    // Go: parser/reparser.go:728 getInnermostNameOfJSDocNamespace
     /// Returns the innermost identifier from a JSDoc namespace chain
     /// (ModuleDeclaration). For a simple identifier, it returns the identifier
     /// itself. For "A.B.C", it returns the identifier "C".
@@ -931,7 +931,7 @@ impl<'a> Parser<'a> {
         full_name
     }
 
-    // Go: parser/reparser.go:735 wrapInJSDocNamespace
+    // Go: parser/reparser.go:750 wrapInJSDocNamespace
     /// Wraps a statement (typically a type alias) in namespace declarations
     /// for a JSDoc dotted name. For name "A.B.C" and a type alias for C, this
     /// makes `namespace A { namespace B { type C = ... } }`. If the name is a
@@ -981,7 +981,7 @@ fn is_same_entity_name(expression: Node, name: Node) -> bool {
         && is_same_entity_name(expression.expression(), name.left())
 }
 
-// Go: parser/reparser.go:627 findMatchingParameter
+// Go: parser/reparser.go:642 findMatchingParameter
 // PORT: returns the parameter node, or nil for Go `(nil, false)`.
 fn find_matching_parameter(fun: Node, parameter_tag: Node, js_doc: Node) -> Node {
     let mut tag_index: i64 = -1;
@@ -1011,7 +1011,7 @@ fn find_matching_parameter(fun: Node, parameter_tag: Node, js_doc: Node) -> Node
     Node::NIL
 }
 
-// Go: parser/reparser.go:652 skipSatisfiesExpressions
+// Go: parser/reparser.go:667 skipSatisfiesExpressions
 fn skip_satisfies_expressions(node: Node) -> Node {
     let mut node = node;
     while node.is_some() && node.kind() == SyntaxKind::SatisfiesExpression {
@@ -1020,7 +1020,7 @@ fn skip_satisfies_expressions(node: Node) -> Node {
     node
 }
 
-// Go: parser/reparser.go:659 getFunctionLikeHost
+// Go: parser/reparser.go:674 getFunctionLikeHost
 fn get_function_like_host(host: Node) -> Node {
     let mut fun = host;
     match host.kind() {
@@ -1048,7 +1048,7 @@ fn get_function_like_host(host: Node) -> Node {
     Node::NIL
 }
 
-// Go: parser/reparser.go:691 getClassLikeData
+// Go: parser/reparser.go:706 getClassLikeData
 // PORT: Go returns the `*ClassLikeBase` data. Here the class node (or nil);
 // callers read and write its fields through the node.
 fn get_class_like_data(parent: Node) -> Node {

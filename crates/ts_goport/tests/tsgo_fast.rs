@@ -377,6 +377,26 @@ export const name: number = get(names, \"a\", true);
   Type 'undefined' is not assignable to type 'number'.
 ",
     ),
+    // `T` is a subtype of `Bad`, and each part of `Bad` of the other: no type
+    // is left in the union. Go gives `any` then.
+    (
+        "emptied-union",
+        &[
+            (
+                "a.ts",
+                "type Named = { name: string } | { id: number };
+type Bad = Named & { kind: \"circle\" } & { kind: \"square\" };
+function pick<T extends Bad>(first: T, rest: Bad, useFirst: boolean) {
+  return useFirst ? first : rest;
+}
+declare const given: any;
+export const size: number = pick(given, given, true).length;
+",
+            ),
+            ("b.ts", "export {};\n"),
+        ],
+        "",
+    ),
 ];
 
 /// Each mode gives the output of Go on `LOOKUPS`.
@@ -580,6 +600,35 @@ fn a_circle_of_two_files_has_the_outputs_of_go() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// While a checker of Go is at a method of a literal, `typeof this` in its
+/// parameters has the type that the literal has so far. The declaration file
+/// shows both types: that one, and in it the one of the ended literal.
+#[test]
+fn the_type_of_this_in_a_literal_is_printed_as_in_go() {
+    let make = "export const make = () => ({
+    get(cb: (d: typeof this.a) => void) {}, run(cb: (self: typeof this) => void) {}, set(other: typeof this) {},
+});
+";
+    let use_ = "import { make } from './make';\nexport function f() { const api = { inner: make() }; return { api }; }\n";
+    let files = [("make.ts", make), ("use.ts", use_)];
+    let files = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("this_dts", &files);
+    let dts = |out: &str, more: &[&str], threads: &str| {
+        let args = "use.ts --declaration --emitDeclarationOnly --noCheck --strict --target esnext";
+        let args: Vec<_> = args.split(' ').chain(["--outDir", out]).collect();
+        let vars = [("GOPORT_STORE_THREADS", threads)];
+        let output = tsgo(&dir, &[&args[..], more].concat(), &vars);
+        assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+        fs::read_to_string(dir.join(out).join("use.d.ts")).unwrap()
+    };
+    let go = dts("out", &[], "4");
+    assert_eq!(go.matches("get(cb").count(), 5, "{go}");
+    for threads in ["1", "2", "4", "8"] {
+        assert_eq!(dts("fast", &["--fast"], threads), go, "{threads} threads");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The text of a program without `--fast`, with `checkers`. With `--fast` the
 /// text is the same in the order of the program, in the other order and in
 /// random orders of the files, with 1 and 4 threads.
@@ -665,9 +714,121 @@ fn an_error_that_is_taken_out_uses_no_directive() {
     );
 }
 
+/// A walk over the exports of `top.ts` finds an error in `all.ts`. It is no error of
+/// each file that imports from `top.ts`: such a file makes the exports again, and a
+/// program with 6,000 of these files needed 14 GB.
+#[test]
+fn a_repeated_export_is_no_error_of_each_reader() {
+    let reader = "import { b } from './top';\nexport const r: number = b;\n";
+    let files = [
+        ("x.ts", "export const a = 1;\nexport const b = 1;\n"),
+        ("y.ts", "export const a = 2;\n"),
+        ("z.ts", "export const a = 3;\n"),
+        (
+            "all.ts",
+            "export * from './x';\nexport * from './y';\nexport * from './z';\n",
+        ),
+        ("top.ts", "export * from './x';\nexport * from './all';\n"),
+        ("r1.ts", reader),
+        ("r2.ts", reader),
+    ];
+    let args = ["r1.ts", "r2.ts", "--lib", "es2015"];
+    let text = text_in_each_order("repeated_export", &files, &args, "4");
+    assert_eq!(text.matches("error TS2308").count(), 3, "{text}");
+
+    let texts = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("repeated_export_stats", &texts);
+    let args = [&args[..], &["--noEmit", "--fast"]].concat();
+    let vars = [("GOPORT_STORE_STATS", "1"), ("GOPORT_STORE_THREADS", "1")];
+    let output = tsgo(&dir, &args, &vars);
+    let stats = String::from_utf8_lossy(&output.stderr);
+    let line = "store: private at the end of a file: 0";
+    assert!(stats.lines().any(|l| l.trim_end() == line), "{stats}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A walk from behind a `finally` block knows that `state` is open, and it keeps the
+/// type of the loop. `b.ts` walks there when it asks for the type of `open`. For the
+/// check of `a.ts`, which walks from inside of the block, that type is wrong.
+#[test]
+fn a_loop_in_a_finally_block_has_its_type_in_each_file() {
+    let files = [
+        (
+            "a.ts",
+            "type State = { kind: 'open'; port: number } | { kind: 'closed'; reason: string };
+declare function connect(): State;
+declare const waiters: ((text: string) => void)[];
+export function open() {
+    const state = connect();
+    try {
+        if (state.kind === 'closed') throw state.reason;
+    } finally {
+        for (const tell of waiters) {
+            if (state.kind === 'closed') tell(state.reason);
+            else tell('port ' + state.port);
+        }
+    }
+    return state;
+}
+",
+        ),
+        (
+            "b.ts",
+            "import { open } from './a';\nexport const port: number = open().port;\n",
+        ),
+    ];
+    assert_eq!(text_in_each_order("finally", &files, &["b.ts"], "16"), "");
+}
+
+/// The types that a walk leaves in an open loop stay in a checker of Go. So they are
+/// the ones of the first file that asks: `run.ts` itself, or `use.ts` when `run.ts`
+/// imports it.
+#[test]
+fn the_first_file_in_a_loop_decides_its_types() {
+    let run = "export interface Idle { kind: 'idle' }
+export interface Busy { kind: 'busy' }
+export interface Done { kind: 'done' }
+export type State = Idle | Busy | Done;
+type Next<T> = T extends Idle ? Busy : T extends Busy ? Done | Idle : Idle;
+declare function next<T>(state: T): Next<T>;
+declare function queue<T>(state: T): T[];
+declare function isIdle(state: unknown): state is Idle;
+declare const idle: Idle;
+declare const first: State;
+export function run(count: number) {
+    let seen;
+    seen = first;
+    let state: State = idle;
+    seen = next(state);
+    while (count-- > 0) {
+        for (const each of queue(seen)) {
+            seen = each;
+            if (!isIdle(seen)) state = next<typeof state>(state);
+        }
+    }
+    return [seen, state];
+}
+";
+    let asks = "import { run } from './run';\nexport const states: string = run(2);\n";
+    let args = ["run.ts", "use.ts", "--checkers", "1"];
+    let files = [("run.ts", run), ("use.ts", asks)];
+    let text = text_in_each_order("loop-walked", &files, &args, "1");
+    let own = "use.ts(2,14): error TS2322: Type '(Busy | Idle)[]' is not";
+    assert!(text.contains(own), "{text}");
+
+    let run =
+        format!("import type {{ Mode }} from './use';\nexport const mode: Mode = run(1);\n{run}");
+    let asks = format!("{asks}export type Mode = string;\n");
+    let files = [("run.ts", &*run), ("use.ts", &*asks)];
+    let text = text_in_each_order("loop-asked", &files, &args, "1");
+    let of_use = "run.ts(2,14): error TS2322: Type 'State[]' is not";
+    assert!(text.contains(of_use), "{text}");
+}
+
 /// Go gives the names of a pattern the type of the default value. It gives them the
 /// wider type of the parameter only when the same checker has asked for that before.
-/// Here `b.ts` asks for it, and its checker can be the first one in the store.
+/// Here `b.ts` asks for it, and its checker can be the first one in the store. In
+/// `c.ts` the file itself asks for it before the function.
 #[test]
 fn a_pattern_with_a_default_has_the_errors_of_go() {
     let files = [
@@ -690,6 +851,14 @@ export const all = [open(given), size({}), first(given), names];
 ",
         ),
         (
+            "c.ts",
+            "import type { Options } from './types';
+declare const given: Options, maybe: Options | undefined;
+load(given);
+export function load({ title } = maybe ?? {}) { return title; }
+",
+        ),
+        (
             "types.ts",
             "export interface Options { title: string; box: { size: number } }
 export interface User { name: string; id: number }
@@ -697,15 +866,212 @@ export interface User { name: string; id: number }
         ),
     ];
     for strict in ["true", "false"] {
-        let args = ["a.ts", "b.ts", "--strict", strict];
+        let args = ["a.ts", "b.ts", "c.ts", "--strict", strict];
         let text = text_in_each_order("pattern", &files, &args, "16");
         let errors: Vec<&str> = text
             .lines()
             .filter_map(|line| line.split(": ").nth(1))
             .collect();
-        let codes = ["TS2353", "TS2339", "TS2353", "TS2488", "TS2322"];
+        let codes = ["TS2353", "TS2339", "TS2353", "TS2488", "TS2322", "TS2339"];
         assert_eq!(errors, codes.map(|code| format!("error {code}")), "{text}");
     }
+}
+
+/// A union has only the older one of two types of one literal. `current` has the
+/// widened type of its literal, and `commands[0]` the regular one, which gets
+/// `help?: undefined` from the other `return`. In `latest.ts` the literal has a third
+/// type, the one of `last`, with `error?: undefined`.
+#[test]
+fn a_literal_that_is_kept_and_returned_has_the_properties_of_go() {
+    let files = [
+        (
+            "args.ts",
+            "export function parse(argv: string[]) {
+  const commands = [];
+  let current;
+  current = { name: 'root' };
+  commands.push(current);
+  if (argv.length === 0) return commands[0];
+  const last = current;
+  if (argv[0] === 'last') return last;
+  return { help: true };
+}
+",
+        ),
+        (
+            "main.ts",
+            "import { parse } from './args';
+const command = parse(['--help']);
+if (command.help) console.log('help');
+",
+        ),
+        (
+            "latest.ts",
+            "export function latest(lines: string[]) {
+  const entries = [];
+  let entry;
+  for (const line of lines) {
+    entry = { text: line };
+    entries.push(entry);
+  }
+  if (lines.length > 9) return entries[0];
+  const last = entry || { error: 'no lines' };
+  if (lines.length > 5) return entries.pop();
+  return lines.length ? last : { empty: true };
+}
+",
+        ),
+        (
+            "print.ts",
+            "import { latest } from './latest';
+const found = latest(['a']);
+if (found?.text) console.log(found.text.length);
+",
+        ),
+    ];
+    let args = ["main.ts", "print.ts"];
+    assert_eq!(text_in_each_order("literal", &files, &args, "4"), "");
+}
+
+/// The variances of these types depend on the order in which a checker comes to them.
+/// A job must see that also when the question arises in a trial of another order.
+#[test]
+fn circles_of_generic_types_have_the_errors_of_go() {
+    let assigns = |name: &str| {
+        format!(
+            "import type {{ User }} from './types';
+export function {name}<Id>(to: User<Id>, from: User<string>) {{ to = from; }}
+"
+        )
+    };
+    let (a, b) = (assigns("a"), assigns("b"));
+    let files = [
+        (
+            "types.ts",
+            "export interface Signal<T> { get(): T; partial: Signal<Partial<T>> }
+export interface User<Id> { profile: Profile<Id> }
+export type Profile<Id> = { avatar: Signal<Image<Id>> };
+export interface Image<Id> { source: Signal<Source<Id>> }
+export type Source<Id> = { owner: Signal<Id> };
+",
+        ),
+        ("a.ts", &a),
+        ("b.ts", &b),
+        (
+            "store.ts",
+            "export interface Repo<T> { all: Store<T>; tables: Table<Table<T>> }
+export interface Table<T> { first: T; page: Store<T> }
+export interface Store<T> { load: (from: Repo<T>) => void; repo: () => Store<T | undefined> }
+",
+        ),
+        (
+            "c.ts",
+            "import type { Store } from './store';
+export function change(from: Store<string>): Store<number> { return from; }
+",
+        ),
+    ];
+    let args = ["a.ts", "b.ts", "c.ts"];
+    let text = text_in_each_order("variances", &files, &args, "4");
+    assert!(text.starts_with("c.ts(2,62): error TS2322:"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 1, "{text}");
+
+    // `Page` is computed in the circle only when `Table` or `Store` is asked first.
+    let files = [
+        (
+            "types.ts",
+            "export interface Repo<T> { load: { [P in keyof T]: string }; tables: Table<T | undefined> }
+export interface Table<T> { next: T; rows: Store<T>; first: Page<string, string, T> }
+export type Page<K, X, V> = { get: Store<X | undefined> };
+export interface Store<T> { load: (from: Repo<T>) => void; history: (value: T) => void }
+",
+        ),
+        (
+            "a.ts",
+            "import type { Table } from './types';
+export function a(from: Table<1>): Table<string> { return from; }
+",
+        ),
+        (
+            "b.ts",
+            "import type { Repo } from './types';
+export function b(from: Repo<string>): Repo<1> { return from; }
+",
+        ),
+        (
+            "c.ts",
+            "import type { Page } from './types';
+export function c(from: Page<never, never, never>): Page<string, string, string> { return from; }
+",
+        ),
+    ];
+    let text = text_in_each_order("pages", &files, &args, "4");
+    assert!(!text.contains("c.ts"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 2, "{text}");
+
+    // The test of this circle needs too many comparisons. What it has found by then must
+    // not go out to other files.
+    let files = [
+        (
+            "types.ts",
+            "export interface Repo<T> { first: Store<Table<T>>; load: (item: Page<Repo<T>>) => void; tables: Table<Table<T>> }
+export interface Table<T> { rows: Partial<T> }
+export type Page<V> = { rows: Partial<V>; parent: Row<Store<V>> };
+export interface Store<T> { repo: Repo<T>; load: (from: Repo<T>) => void }
+export interface Row<T> { table: Store<T>; value: T }
+",
+        ),
+        (
+            "a.ts",
+            "import type { Table } from './types';
+export function a(from: Table<string>): Table<undefined> { return from; }
+",
+        ),
+        (
+            "b.ts",
+            "import type { Page } from './types';
+export function b(from: Page<Date>): Page<Date | undefined> { return from; }
+",
+        ),
+    ];
+    let args = ["--lib", "es2022", "types.ts", "a.ts", "b.ts"];
+    let text = text_in_each_order("limit", &files, &args, "4");
+    assert!(text.starts_with("a.ts(2,60): error TS2322:"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 1, "{text}");
+}
+
+/// `Repo` is asked first in `a.ts`, and `Page` in `b.ts`. Go computes other types of the
+/// circle with each of them, so what one says is not known for all.
+#[test]
+fn a_circle_of_generic_types_says_only_what_go_finds_with_its_first_type() {
+    let files = [
+        (
+            "types.ts",
+            "export interface Repo<T> { load: Store<T>; tables: Table<T> }
+export interface Table<T> { rows: Row<T> }
+export type Page<K, X, V> = { get: (value: Store<X>) => 1; find: Row<X> };
+export type Store<T> = { load: { [P in keyof T]: string } };
+export type Row<T> = { previous: Page<string, T, number> };
+",
+        ),
+        (
+            "a.ts",
+            "import type { Repo } from './types';
+export function a(from: Repo<Date>): Repo<object> { return from; }
+",
+        ),
+        (
+            "b.ts",
+            "import type { Page } from './types';
+export function b(from: Page<1, 1, 1>): Page<1, string, 1> { return from; }
+",
+        ),
+    ];
+    let args = ["types.ts", "a.ts", "b.ts"];
+    let text = text_in_each_order("asked_first", &files, &args, "4");
+    assert!(text.contains("a.ts(2,53): error TS2322:"), "{text}");
+    assert!(text.contains("b.ts(2,62): error TS2322:"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 2, "{text}");
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
@@ -731,10 +1097,88 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "16");
+    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "4");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
+}
+
+/// The base of `Row` needs a type that asks for a member of `Row`: an element of
+/// a tuple, the type of `made`. For `use.ts`, which asks for `Row` first, that is no
+/// circle, because Go knows the declared members of `Row` then. For the file of that
+/// type it is one, and no other file must take the error away.
+#[test]
+fn a_member_that_the_base_of_its_type_asks_for_loses_no_error() {
+    let check = |files: [(&str, &str); 3], errors: &[&str]| {
+        let names = files.map(|file| file.0);
+        let text = text_in_each_order("base_asks", &files, &names, "4");
+        assert_eq!(text.lines().count(), errors.len(), "{text}");
+        for error in errors {
+            assert!(text.contains(error), "{text}");
+        }
+    };
+    let pair = "type Named = { id: number };
+type Pair = [name: Named, kind: Row extends Named ? 1 : 2];
+";
+    check(
+        [
+            ("row.ts", "interface Row extends Pair { id: string }\n"),
+            ("pair.ts", pair),
+            ("use.ts", "declare const row: Row;\nrow.id;\n"),
+        ],
+        &["pair.ts(2,13): error TS4110"],
+    );
+    let row = "interface Base<Q> { q: Q }
+type Kind<T> = T extends { made: { id: number } } ? 1 : 2;
+interface Row<T> extends Base<Kind<T>> { id: string }
+interface Has { made: typeof made }
+";
+    let made = "declare const given: Row<Has>;\nconst made = { id: given.id };\n";
+    check(
+        [
+            ("row.ts", row),
+            ("made.ts", made),
+            ("use.ts", "declare const row: Row<Has>;\nrow.id;\n"),
+        ],
+        &["row.ts(4,17): error TS2502", "made.ts(2,7): error TS7022"],
+    );
+}
+
+/// The type of `p` asks for a conditional type without its constraint. Each file
+/// takes that type from the store, and its error is another one when the type
+/// has its constraint. The first program has no error in Go 7.1. In Go 7.2 it has
+/// one also without the store, so the second program is the one that shows the
+/// fault there.
+#[test]
+fn the_type_of_another_file_has_no_other_constraint() {
+    let check = |types: &str, uses: [&str; 2]| {
+        let [f0, f1] = uses.map(|text| {
+            format!("import type {{ K }} from './a';\nexport const f: K = (p) => {{ {text} }};\n")
+        });
+        let files = [("a.ts", types), ("f0.ts", &f0), ("f1.ts", &f1)];
+        text_in_each_order("constraint", &files, &["f0.ts", "f1.ts"], "4")
+    };
+    let types = r#"export type D2<S> = S extends "a" ? 1 : 2;
+export type C1<T> = T extends string ? "a" : "b";
+export type C2<T, U> = T extends string ? T : U;
+export type G1<S> = [S] extends [string] ? S : 1;
+export type K = <T, U>(p: C2<C2<D2<T>, (U extends 1 ? 1 : U)>, G1<C1<U>>>) => void;
+"#;
+    let error = "(2,34): error TS2367: This comparison appears to be unintentional because the types \
+        'C2<C2<D2<T>, U extends 1 ? 1 : U>, G1<C1<U>>>' and '2' have no overlap.\n";
+    assert_eq!(
+        check(types, ["if (p === 2) {}"; 2]),
+        format!("f0.ts{error}f1.ts{error}")
+    );
+    let types = "export type G1<S> = [S] extends [string] ? S : 1;
+export type K = <U>(p: Extract<Extract<Extract<G1<U>, string>, string>, U>) => void;
+";
+    assert_eq!(
+        check(types, ["p.length;", "const x: 1 = p;"]),
+        "f1.ts(2,36): error TS2322: Type 'Extract<Extract<Extract<G1<U>, string>, string>, U>' is not assignable to type '1'.
+  Type 'string & G1<U>' is not assignable to type '1'.
+"
+    );
 }
 
 /// The variances of `Obj` and `Val` depend on which of them is asked first. A
@@ -833,6 +1277,288 @@ export const g = <T extends Values, C, V>(a: Control<T, C, V>) => a as Control;
             assert_eq!(stdout(&tsgo(&dir, &args, &vars)), text, "{label}");
         }
     }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `SortOf<Row<T>>` has no `T` in its type, only in its alias. So in Go
+/// `Page<string>` and `Page<number>` keep `SortOf<Row<T>>` for `sort`, and a
+/// comparison reads the arguments of the alias.
+#[test]
+fn a_comparison_reads_the_arguments_of_an_alias() {
+    let page = "interface Sort<K> { by: K; order: 'asc' | 'desc' }
+type SortOf<T> = Pick<Sort<keyof T>, 'by'>;
+interface Row<T> { id: string; value: T }
+type Page<T> = { sort: SortOf<Row<T>> };
+interface User { id: string; value: string }
+export function change(from: Page<string>): Page<number> { return from; }
+export function open(from: { sort: SortOf<User> }): Page<string> { return from; }
+";
+    let text = text_in_each_order("alias", &[("page.ts", page)], &["page.ts"], "4");
+    assert!(text.starts_with("page.ts(7,68): error TS2322:"), "{text}");
+}
+
+/// The array of `Flags<T[]>` has no type variables, but the mapped type had
+/// some. So Go makes a new union for `Flag`, with this name.
+#[test]
+fn a_union_with_a_mapped_array_gets_the_name_of_its_alias() {
+    let lib = "type Flags<A extends unknown[]> = { [K in keyof A]: { on: boolean } };
+export type FlagsOf<T> = {} extends {} ? Flags<T[]> | null : never;
+";
+    let main = "import type { FlagsOf } from './lib';
+type Flag = FlagsOf<number>;
+declare const flag: Flag;
+export const text: string = flag;
+";
+    let files = [("lib.ts", lib), ("main.ts", main)];
+    let text = text_in_each_order("mapped", &files, &["main.ts"], "4");
+    assert!(text.contains("Type 'Flag' is not assignable"), "{text}");
+}
+
+/// `root` and the result of `child` are one type for us. In Go the type of `root` is
+/// known before `Node<string>` is made, so it stays `Keys<Leaf<T>>` there, and that
+/// is an error. A comparison that is known already must not hide it.
+#[test]
+fn a_member_keeps_the_open_alias_of_its_type() {
+    let main = "export {};
+interface Box<T> { value: T }
+type Keys<T> = Omit<Box<keyof T>, 'id'>;
+type Leaf<T> = { next: () => Keys<T> };
+type UserLeaf = { next: () => Keys<'x'> };
+interface Node<T> { child: () => Keys<Leaf<T>>; root: Keys<Leaf<T>> }
+interface UserNode { child: () => Keys<UserLeaf>; root: Keys<UserLeaf> }
+declare function read<T>(key: Keys<T>, node: Node<T>): T;
+declare const key: Keys<string>;
+declare const node: UserNode;
+read(key, node);
+";
+    let text = text_in_each_order("open-alias", &[("main.ts", main)], &["main.ts"], "4");
+    assert!(text.contains("main.ts(11,11): error TS2345"), "{text}");
+}
+
+/// The start of the checker resolves `export = n1` for the augmentation, so it meets
+/// the error of `m1.ts` before any file is checked.
+#[test]
+fn an_error_that_the_start_of_the_checker_finds_is_not_lost() {
+    let m1 = "const config = { base: class {} };\nclass A extends config.bas {}\nnamespace A { export const q = 1; }\nexport = A;\n";
+    let files = [
+        (
+            "m0.ts",
+            "export {};\ndeclare module './m2' { interface Extra { a: 1 } }\n",
+        ),
+        ("m1.ts", m1),
+        ("m2.ts", "import * as n1 from './m1';\nexport = n1;\n"),
+    ];
+    let args = ["m0.ts", "m1.ts", "m2.ts", "--module", "commonjs"];
+    let text = text_in_each_order("start-error", &files, &args, "4");
+    assert!(
+        text.starts_with("m1.ts(2,24): error TS2551") && text.lines().count() == 1,
+        "{text}"
+    );
+}
+
+/// `n1` is a copy of the module, because `m1.ts` has a default export. In Go it knows
+/// that `f` comes from an `export type *` only after `n1.T` has asked for its exports.
+#[test]
+fn a_use_of_a_module_copy_in_another_file_makes_no_error() {
+    let files = [
+        ("m0.ts", "export function f() {}\nexport type T = 1;\n"),
+        ("m1.ts", "export type * from './m0';\nexport default {};\n"),
+        (
+            "m2.ts",
+            "import { n1 } from './m3';\nexport const t: n1.T = 1;\n",
+        ),
+        (
+            "m3.ts",
+            "import * as n1 from './m1';\nexport { n1 };\nn1.f();\n",
+        ),
+    ];
+    let args = ["m0.ts", "m1.ts", "m2.ts", "m3.ts"];
+    assert_eq!(text_in_each_order("module-copy", &files, &args, "4"), "");
+}
+
+/// The start of the checker asks for the type of `* as n2`, so each file has the one with
+/// `default`. And the declarations of `m4.ts` make `ns` visible for the files before it.
+#[test]
+fn what_a_checker_knows_already_counts_for_each_file() {
+    let default = [
+        (
+            "m0.ts",
+            "import * as n2 from './m2.js';\nexport = n2;\ndeclare module './m0.js' { interface X {} }\n",
+        ),
+        (
+            "m1.mts",
+            "import * as n from './m2.js';\nexport const x = n.default.x;\n",
+        ),
+        (
+            "m2.ts",
+            "export function f() {}\nexport default { x: 1 };\n",
+        ),
+    ];
+    let visible = [
+        (
+            "m1.ts",
+            "export {};\ndeclare module './m4' { interface I { a: 1 } const q1: I; }\n",
+        ),
+        (
+            "m4.ts",
+            "namespace ns { export interface I { b: 1 } export const z = 1; }\nexport = ns;\n",
+        ),
+    ];
+    let options = "--target es2022 --declaration --outDir out --fast --module";
+    for (module, files) in [("nodenext", &default[..]), ("commonjs", &visible)] {
+        let texts: Vec<_> = (files.iter())
+            .map(|&(name, text)| (name.into(), text.into()))
+            .collect();
+        let dir = scratch(module, &texts);
+        let names = files.iter().map(|&(name, _)| name);
+        let args: Vec<&str> = names.chain(options.split(' ')).chain([module]).collect();
+        assert_eq!(stdout(&tsgo(&dir, &args, &[])), "", "{module}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Go asks for the constraints of the type parameters of a reference at each comparison.
+/// The question for `R<T>` in `q` closes a circle, although `p` has asked before. In the
+/// second program another file has asked for `V`.
+#[test]
+fn each_comparison_asks_for_the_constraints() {
+    let key = "interface R<U> { a: U }
+interface N { a: unknown }
+declare function need(n: N): number;
+declare function need(n: number): string;
+class C<T extends C<any>['p'] | C<any>['q']> {
+  declare r: R<T>;
+  get p() { return need(this.r); }
+  get q() { return need(this.r); }
+}
+type X = C<number>['q'];
+";
+    let text = text_in_each_order("key", &[("key.ts", key)], &["key.ts"], "4");
+    for error in [
+        "key.ts(5,19): error TS2313",
+        "key.ts(7,7): error TS7023",
+        "key.ts(8,7): error TS7023",
+    ] {
+        assert!(text.contains(error), "{text}");
+    }
+
+    let reader = "import { A1 } from './m2';\nexport const x: A1<number> = null as any;\n";
+    let files = [
+        (
+            "m1.ts",
+            "export class C0<T, S> { b: string }\nexport type A4<T, W extends any[]> = C0<[], W> extends { b: W } ? 1 : 2;\n",
+        ),
+        (
+            "m2.ts",
+            "import { A4 } from './m1';\nexport type A1<T> = 1 extends A4<T, infer V> ? true : {};\n",
+        ),
+        ("m3.ts", reader),
+        ("m4.ts", reader),
+        ("m5.ts", reader),
+        ("m6.ts", reader),
+    ];
+    let options = ["--strict", "false", "--skipLibCheck"];
+    let args = [&files.map(|(name, _)| name)[..], &options].concat();
+    assert_eq!(
+        text_in_each_order("infer-v", &files, &args, "4"),
+        "m2.ts(2,37): error TS2344: Type 'V' does not satisfy the constraint 'any[]'.\n"
+    );
+}
+
+/// Each class has a list or a map of the next one, and a method without a return
+/// type. Only when a check asks for the type of a method at another place than Go,
+/// the type needs itself, and it is `any`: a false error in `row.ts`, and none in
+/// `report.ts`.
+#[test]
+fn methods_of_classes_in_a_circle_have_the_return_types_of_go() {
+    let calls = [
+        (
+            "report.ts",
+            "import { Row } from './row';\nconst row = new Row<string>();\nexport const count: number = row.sceneItems();\nexport const size = row.sceneItems().lenght;\n",
+        ),
+        (
+            "queue.ts",
+            "export class Queue<T> {\n  items: T[] = [];\n  add(value: T) { this.items.push(value); return this; }\n}\n",
+        ),
+        (
+            "axis.ts",
+            "import type { Row } from './row';\nimport type { Task } from './task';\nexport class Axis<T> {\n  tasks: Task<T>[] = [];\n  row?: Row<T>;\n}\n",
+        ),
+        (
+            "task.ts",
+            "import type { Row } from './row';\nexport class Task<T> {\n  rows: Row<T>[] = [];\n}\n",
+        ),
+        (
+            "scene.ts",
+            "import type { Task } from './task';\nimport type { Tree } from './tree';\nexport class Scene<T> {\n  taskByName = new Map<string, Task<T>>();\n  items: T[] = [];\n  tree?: Tree<T>;\n}\n",
+        ),
+        (
+            "row.ts",
+            "import { Axis } from './axis';\nimport { Queue } from './queue';\nimport type { Scene } from './scene';\nexport class Row<T> extends Queue<T> {\n  scenes: Scene<T>[] = [];\n  sceneItems() { return this.scenes.flatMap((scene) => scene.items); }\n  groupBy<K>(key: (value: T) => K) {\n    const groups = new Map<K, Axis<T>>();\n    for (const item of this.items) {\n      const k = key(item);\n      if (!groups.has(k)) groups.set(k, new Axis<T>());\n    }\n    return groups;\n  }\n}\n",
+        ),
+        (
+            "tree.ts",
+            "import type { Scene } from './scene';\nexport class Tree<T> {\n  scenes: Scene<T>[] = [];\n}\n",
+        ),
+    ];
+    let text = text_in_each_order("circle_of_methods", &calls, &["report.ts"], "4");
+    let errors = [
+        "report.ts(3,14): error TS2322: Type 'string[]' is not assignable to type 'number'.\n",
+        "report.ts(4,38): error TS2551: Property 'lenght' does not exist on type 'string[]'. Did you mean 'length'?\n",
+    ];
+    assert_eq!(text, errors.concat());
+}
+
+/// `Signal` and `Post` need each other, and all files compare them. An error names the
+/// first property that its own file has found, also when another file was faster.
+#[test]
+fn an_error_has_the_reason_of_go_when_other_files_compare_the_same_types() {
+    let query = "import type { Post, PostNext, Query, Signal } from './model';\nexport function next(from: Signal<Query<Post>>): Signal<Query<PostNext>> { return from; }\n";
+    let lens = "import type { Lens, Post, PostNext } from './model';\nexport function last(from: Lens<PostNext>): Lens<Post> { return from; }\n";
+    let model = "export interface Signal<T> {\n  listen(fn: (value: Query<T>) => string): string;\n  merge(...others: Signal<T>): T;\n}\nexport interface Lens<T> { update: (fn: () => T) => void }\nexport interface Query<T> { error: Errors<T>; keys: keyof T }\nexport type Errors<T> = { [K in keyof T]?: string };\nexport interface Post { id: string; owner: Signal<Post>; meta: 1; name: string }\nexport interface PostNext { id: string; owner: Signal<PostNext>; meta: 1; name: PostNext }\n";
+    let files = [
+        ("query1.ts", query),
+        ("query2.ts", query),
+        ("lens1.ts", lens),
+        ("lens2.ts", lens),
+        ("model.ts", model),
+    ];
+    let roots = ["lens1.ts", "lens2.ts", "query1.ts", "query2.ts"];
+    let text = text_in_each_order("same_types", &files, &roots, "4");
+    let reason = "error TS2322: Type 'Lens<PostNext>' is not assignable to type 'Lens<Post>'.
+  Type 'Post' is not assignable to type 'PostNext'.
+    Types of property 'name' are incompatible.
+      Type 'string' is not assignable to type 'PostNext'.
+";
+    let errors = [
+        &format!("lens1.ts(2,58): {reason}"),
+        &format!("lens2.ts(2,58): {reason}"),
+        "model.ts(3,9): error TS2370: A rest parameter must be of an array type.\n",
+    ];
+    assert_eq!(text, errors.concat());
+}
+
+/// Two chains of chains are not related. Go sees that only after it has looked into types that
+/// are nested too deep for a checker of other files. There it meets the limit of instantiations.
+#[test]
+fn a_comparison_that_fails_keeps_the_error_of_nested_types() {
+    let main = "class Chain<A> {\n  next: A extends { id: { [K in A]: any } } ? A : Chain<[Chain<Chain<A>>]>;\n  visit: [A, (it: A extends Chain<A> ? bigint : any) => void];\n}\nChain<Chain<Chain<bigint>> extends Chain<Chain<'ab'>> ? 'x' : never>;\n";
+    let text = text_in_each_order("nested_limit", &[("main.ts", main)], &["main.ts"], "4");
+    let deep = "main.ts(5,1): error TS2589: Type instantiation is excessively deep and possibly infinite.\n";
+    assert!(text.ends_with(deep), "{text}");
+}
+
+/// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
+/// which can be written outside of the class.
+#[test]
+fn a_union_of_a_member_and_its_instance_keeps_the_instance() {
+    let main = "declare const c: boolean;\nexport class Box<T> {\n  get = (key: any | T) => 1;\n  both(p: Box<string>) { return c ? this.get : p.get; }\n}\n";
+    let dir = scratch("instance_dts", &[("main.ts".into(), main.into())]);
+    let args = ["main.ts", "--declaration", "--outDir", "out", "--fast"];
+    assert_eq!(stdout(&tsgo(&dir, &args, &[])), "");
+    let dts = fs::read_to_string(dir.join("out/main.d.ts")).unwrap();
+    let both = "both(p: Box<string>): (key: any | string) => number;";
+    assert!(dts.contains(both), "{dts}");
     fs::remove_dir_all(&dir).unwrap();
 }
 

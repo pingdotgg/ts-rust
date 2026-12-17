@@ -13,7 +13,7 @@ use std::time::SystemTime;
 /// Shared handle to a parse task. Go shares `*projectReferenceParseTask`.
 pub type ProjectReferenceParseTaskRef = Rc<RefCell<ProjectReferenceParseTask>>;
 
-// Go: projectreferenceparser.go:13 projectReferenceParseTask
+// Go: projectreferenceparser.go:14 projectReferenceParseTask
 #[derive(Default)]
 pub struct ProjectReferenceParseTask {
     pub config_name: String,
@@ -48,7 +48,7 @@ impl ProjectReferenceParseTask {
     }
 }
 
-// Go: projectreferenceparser.go:34 createProjectReferenceParseTasks
+// Go: projectreferenceparser.go:35 createProjectReferenceParseTasks
 #[must_use]
 pub fn create_project_reference_parse_tasks(
     project_references: &[String],
@@ -64,7 +64,7 @@ pub fn create_project_reference_parse_tasks(
         .collect()
 }
 
-// Go: projectreferenceparser.go:42 projectReferenceParser
+// Go: projectreferenceparser.go:43 projectReferenceParser
 // PORT: single-threaded. Go `core.WorkGroup` in single-threaded mode is a
 // LIFO stack of closures; `queue` holds the queued tasks in the same order.
 // Go `collections.SyncMap` is a plain map.
@@ -107,7 +107,7 @@ impl<'a> ProjectReferenceParser<'a> {
         self.init_mapper(&tasks);
     }
 
-    // Go: core/workgroup.go:67 (*singleThreadedWorkGroup).RunAndWait
+    // Go: core/workgroup.go:81 (*singleThreadedWorkGroup).RunAndWait
     // PORT: each popped entry is the Go queued closure
     // `task.parse(p); p.start(task.subTasks)`. Unless single threaded, Go
     // runs it on its own goroutine (core/workgroup.go:38
@@ -134,7 +134,7 @@ impl<'a> ProjectReferenceParser<'a> {
         }
     }
 
-    // Go: projectreferenceparser.go:54 (*projectReferenceParser).start
+    // Go: projectreferenceparser.go:58 (*projectReferenceParser).start
     pub fn start(&mut self, tasks: &mut [ProjectReferenceParseTaskRef]) {
         for task in tasks.iter_mut() {
             let path = self.loader.to_path(&task.borrow().config_name);
@@ -148,7 +148,7 @@ impl<'a> ProjectReferenceParser<'a> {
         }
     }
 
-    // Go: projectreferenceparser.go:69 (*projectReferenceParser).initMapper
+    // Go: projectreferenceparser.go:79 (*projectReferenceParser).initMapper
     pub fn init_mapper(&mut self, tasks: &[ProjectReferenceParseTaskRef]) {
         let total_references = self.tasks_by_file_name.len() + 1;
         {
@@ -167,31 +167,17 @@ impl<'a> ProjectReferenceParser<'a> {
             .root_config_path();
         let mut seen = FxHashSet::default();
         let references = self.init_mapper_worker(tasks, &mut seen);
-        self.loader
-            .project_reference_file_mapper
+        let mapper = &self.loader.project_reference_file_mapper;
+        mapper
             .borrow_mut()
             .references_in_config_file
             .insert(config_path, references);
-        let needs_faking_host = {
-            let mapper = self.loader.project_reference_file_mapper.borrow();
-            mapper.use_source_of_project_reference
-                && !mapper.output_dts_to_project_reference.is_empty()
-        };
-        // Go: projectreferenceparser.go p.loader.projectReferences.host =
-        // p.loader.projectReferences.resolutionHost(p.loader.host) (ts#64519)
-        if needs_faking_host {
-            let base: Rc<dyn ResolutionHost> =
-                Rc::new(CompilerResolutionHost::new(self.loader.host.clone()));
-            let host = new_project_reference_dts_faking_host(
-                base,
-                self.loader.project_reference_file_mapper.clone(),
-                self.loader.dts_directories.clone(),
-            );
-            self.loader.project_reference_file_mapper.borrow_mut().host = Some(host);
-        }
+        let host = mapper.borrow_mut().host.take();
+        let host = host.map(|host| resolution_host(mapper, host));
+        mapper.borrow_mut().host = host;
     }
 
-    // Go: projectreferenceparser.go:79 (*projectReferenceParser).initMapperWorker
+    // Go: projectreferenceparser.go:89 (*projectReferenceParser).initMapperWorker
     // PORT: Go `collections.Set[*projectReferenceParseTask]` keys by pointer;
     // `seen` keys by the `Rc` pointer.
     pub fn init_mapper_worker(
@@ -255,7 +241,11 @@ impl<'a> ProjectReferenceParser<'a> {
                         }
                         if !decl_dir.is_empty() {
                             let decl_dir_path = self.loader.to_path(&decl_dir);
-                            self.loader.dts_directories.insert(decl_dir_path);
+                            self.loader
+                                .project_reference_file_mapper
+                                .borrow_mut()
+                                .dts_directories
+                                .insert(decl_dir_path);
                         }
                     }
                 }
@@ -301,7 +291,7 @@ impl MapperLoader {
         }
     }
 
-    // Go: fileloader.go:239 (*fileLoader).toPath
+    // Go: fileloader.go:249 (*fileLoader).toPath
     #[must_use]
     pub fn to_path(&self, file: &str) -> Path {
         to_path(
@@ -329,6 +319,7 @@ impl MapperLoader {
 pub struct ProjectReferenceFileMapper {
     pub config: Rc<ParsedCommandLine>,
     pub use_source_of_project_reference: bool,
+    pub dts_directories: FxHashSet<Path>,
     pub host: Option<Rc<dyn ResolutionHost>>,
     // Only present during populating the mapper and parsing, released after that
     pub loader: Option<MapperLoader>,
@@ -356,13 +347,14 @@ impl ProjectReferenceFileMapper {
     // PORT: Go `&projectReferenceFileMapperBuilder{projectReferenceFileMapper:
     // &projectReferenceFileMapper{config: p.opts.Config,
     // useSourceOfProjectReference: p.opts.canUseProjectReferenceSource()},
-    // host: p.host}` (fileloader.go:340 addProjectReferenceTasks, ts#64519).
+    // host: p.host}` (fileloader.go:355 addProjectReferenceTasks, ts#64519).
     #[must_use]
     pub fn new(opts: &ProgramConfig, host: Rc<dyn CompilerHost>) -> Self {
         let host: Rc<dyn ResolutionHost> = Rc::new(CompilerResolutionHost::new(host));
         ProjectReferenceFileMapper {
             config: opts.config.clone(),
             use_source_of_project_reference: opts.can_use_project_reference_source(),
+            dts_directories: FxHashSet::default(),
             host: Some(host),
             loader: None,
             config_to_project_reference: FxHashMap::default(),
@@ -651,6 +643,25 @@ impl ProjectReferenceFileMapper {
     }
 }
 
+// Go: projectreferencefilemapper.go:31 (*projectReferenceFileMapper).resolutionHost
+/// The host for a module resolver of the program: `host`, or a host that
+/// shows the output `.d.ts` files of the project references whose sources
+/// the program uses.
+// PORT: a function, because the faking host shares the mapper.
+pub fn resolution_host(
+    mapper: &Rc<RefCell<ProjectReferenceFileMapper>>,
+    host: Rc<dyn ResolutionHost>,
+) -> Rc<dyn ResolutionHost> {
+    let fakes = {
+        let mapper = mapper.borrow();
+        mapper.use_source_of_project_reference && !mapper.output_dts_to_project_reference.is_empty()
+    };
+    if fakes {
+        return new_project_reference_dts_faking_host(host, mapper.clone());
+    }
+    host
+}
+
 // ---------------------------------------------------------------------------
 // projectreferencedtsfakinghost.go
 // ---------------------------------------------------------------------------
@@ -697,21 +708,16 @@ pub struct ProjectReferenceDtsFakingHost {
 
 // Go: projectreferencedtsfakinghost.go:21 newProjectReferenceDtsFakingHost
 // (ts#64519: it takes the host to fake and the mapper, not the loader)
-// PORT: Go ts#64519 reads `dtsDirectories` from the mapper; the set is
-// complete when this runs (end of `initMapper`), so the VFS keeps a copy of
-// the loader's set.
 #[must_use]
 pub fn new_project_reference_dts_faking_host(
     host: Rc<dyn ResolutionHost>,
     references: Rc<RefCell<ProjectReferenceFileMapper>>,
-    dts_directories: FxHashSet<Path>,
 ) -> Rc<dyn ResolutionHost> {
     let current_directory = host.get_current_directory().to_string();
     // Create a new host that will fake the dts files
     let vfs: Rc<dyn Fs> = Rc::new(ProjectReferenceDtsFakingVfs {
         host,
         project_reference_file_mapper: references,
-        dts_directories,
         known_symlinks: RefCell::new(KnownSymlinks::default()),
     });
     Rc::new(ProjectReferenceDtsFakingHost {
@@ -741,7 +747,6 @@ impl ResolutionHost for ProjectReferenceDtsFakingHost {
 pub struct ProjectReferenceDtsFakingVfs {
     pub host: Rc<dyn ResolutionHost>,
     pub project_reference_file_mapper: Rc<RefCell<ProjectReferenceFileMapper>>,
-    pub dts_directories: FxHashSet<Path>,
     pub known_symlinks: RefCell<KnownSymlinks>,
 }
 
@@ -927,7 +932,7 @@ impl ProjectReferenceDtsFakingVfs {
     // depend on the order.
     fn directory_exists_if_project_reference_decl_dir(&self, dir: &str) -> Tristate {
         let dir_path = self.to_path(dir);
-        for decl_dir_path in &self.dts_directories {
+        for decl_dir_path in &self.project_reference_file_mapper.borrow().dts_directories {
             if dir_path.contains_path(decl_dir_path) || decl_dir_path.contains_path(&dir_path) {
                 return Tristate::True;
             }

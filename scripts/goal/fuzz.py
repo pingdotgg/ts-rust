@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fuzz.py: finds programs for which our tsc and the Go tsc (npm package typescript, linux-x64) give another output.
-The version of Go is the one of the box: ~/diff/pin.json (goal-diff72: 7.2.0-dev.20261208.1; goal-diff2: 7.1.0-beta).
+The version of Go is the one of the box: ~/diff/pin.json (<prefix>-diff72: 7.2.0-dev.20261208.1; <prefix>-diff2: 7.1.0-beta).
 
 The input is the test cases of TypeScript with random changes, random code (kind `gen`) and small random projects
 with packages (kind `project`). Each program runs in Go and in our tsc with the same tsconfig. The exit code, all
@@ -16,9 +16,9 @@ and the type files of --generateTrace. A program that differs is cut down to a f
   fuzz.py why FILE|DIR... --ours TSC --probe TSC --switches A,B=0,..   the switches that make each difference go away
   fuzz.py unpack FILE DIR                                      writes the files of a stored program, prints the commands
 
-Start it on a box of the snapshot goal-diff72 (16 vCPU): it has the test cases, the Go tsc and diff-corpus.py, which this
+Start it on a box of the snapshot <prefix>-diff72 (16 vCPU): it has the test cases, the Go tsc and diff-corpus.py, which this
 tool uses to read the test cases. The binary must have `--features noembed`, as the shipped tsc.
-  id=$(boat new --name fuzz-1 --type xlarge --from goal-diff72 --ttl 28800 --json | jq -r 'select(.event=="ready").id')
+  id=$(boat new --name fuzz-1 --type xlarge --from <prefix>-diff72 --ttl 28800 --json | jq -r 'select(.event=="ready").id')
   boat scp scripts/goal/fuzz.py $id:/home/user/diff/fuzz.py; boat scp TSC $id:/home/user/ours
   boat exec $id --detach -- 'python3 ~/diff/fuzz.py run --ours ~/ours --main ~/diff/bins/main/tsc --seed box1 --hours 3'
 
@@ -42,7 +42,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
                   the signature. A switch with FAST in its name is only for the fast modes
 
 Modes (Go's flags, our flags): default, single (--singleThreaded), two (--checkers 2), fast (Go's default against our
---fast) and split (the same with GOPORT_FAST_SPLIT=random:N, which gives the files to the checkers in a random order).
+--fast, with a store of 1 to 16 threads) and split (the same with GOPORT_STORE_ORDER=N: the threads take the files in a
+random order). A GOPORT_STORE_* of the shell goes to these two modes.
 `--modes order` runs only Go: with the files of the program in their order and in the reverse order. Its report is the list
 of the error codes that depend on the order of the files, and so on the checker that a fast mode gives a file to.
 `--modes again,build` runs each compiler two times in one directory: `tsc -p .` with --incremental, or `tsc -b .`. Between
@@ -3817,8 +3818,9 @@ class Lab:
             return answer
         if mode in ("again", "build"):
             return self.twice(which, program, [*flags, *more], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
-        if mode == "split" and which != "go":
-            env = {"GOPORT_FAST_SPLIT": f"random:{seed}", **(env or {})}
+        if mode in ("fast", "split") and which != "go":  # a small program gets a store only when a switch of the store is set
+            store = {"GOPORT_STORE_THREADS": str((16, 8, 4, 2, 1)[seed % 5]), **({"GOPORT_STORE_ORDER": str(seed)} if mode == "split" else {})}
+            env = {**store, **{k: v for k, v in os.environ.items() if k.startswith("GOPORT_STORE_")}, **(env or {})}
         return self.tsc(which, [*more, *flags], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
 
     def twice(self, which, program, args, env, limit):
@@ -4918,7 +4920,7 @@ class Fuzz:
             self.lab.write(small)
             go, our = self.lab.ask("go", small, r.mode), self.lab.ask("ours", small, r.mode, seed)
             left = compare(go, our)
-            text = small.text(r.mode, f"split={seed}" if r.mode == "split" else "")
+            text = small.text(r.mode, f"split={seed}" if r.mode in ("fast", "split") else "")
             (self.out / "small" / f"{id_}.ts").write_bytes(encode(text))
             rec.update(small=len(text), tests=r.tests, small_mode=r.mode, small_keys=[k for k, _, _ in left][:8],
                        small_detail="\n".join(d for _, _, d in left[:3])[:2000])
@@ -5193,7 +5195,7 @@ def cmd_shrink(args):
             key = args.key or found[0][0]
             with_main = "main" in lab.bins and not {short(k) for k, _, _ in compare(go, lab.ask("main", program, mode, seed))} & {short(key)}
             r = Reducer(lab, program, mode, seed, [key], with_main, go, args.seconds)
-            print(r.run({x for k, x, _ in found if k == key}).text(r.mode, f"split={seed}" if r.mode == "split" else ""))
+            print(r.run({x for k, x, _ in found if k == key}).text(r.mode, f"split={seed}" if r.mode in ("fast", "split") else ""))
             print(f"// {key}, {r.tests} tests")
     finally:
         shutil.rmtree(base, ignore_errors=True)

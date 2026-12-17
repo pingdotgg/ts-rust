@@ -105,13 +105,13 @@ pub(super) fn tracker_report_inference_fallback(
     tracker.report_inference_fallback(c, node);
 }
 
-// Go: checker/nodebuilderimpl.go:2384 MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH
+// Go: checker/nodebuilderimpl.go:2407 MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH
 pub const MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH: usize = 3;
 
-// Go: checker/nodebuilderimpl.go:2464 propertyNameNodeKind
+// Go: checker/nodebuilderimpl.go:2487 propertyNameNodeKind
 // PORT: the Go type is `PropertyNameNodeKind` in `crate::flags`.
 
-// Go: checker/nodebuilderimpl.go:2472 classifyPropertyName
+// Go: checker/nodebuilderimpl.go:2495 classifyPropertyName
 pub(crate) fn classify_property_name(
     name: &str,
     string_named: bool,
@@ -134,7 +134,7 @@ pub(crate) fn classify_property_name(
 }
 
 impl Checker {
-    // Go: checker/nodebuilderimpl.go:2266 serializeTypeForDeclaration
+    // Go: checker/nodebuilderimpl.go:2289 serializeTypeForDeclaration
     pub fn serialize_type_for_declaration(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -333,7 +333,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/nodebuilderimpl.go:2386 shouldUsePlaceholderForProperty
+    // Go: checker/nodebuilderimpl.go:2409 shouldUsePlaceholderForProperty
     pub fn should_use_placeholder_for_property(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -405,7 +405,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/nodebuilderimpl.go:2449 trackComputedName
+    // Go: checker/nodebuilderimpl.go:2472 trackComputedName
     pub fn track_computed_name(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -438,7 +438,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/nodebuilderimpl.go:2482 createPropertyNameNodeForIdentifierOrLiteral
+    // Go: checker/nodebuilderimpl.go:2505 createPropertyNameNodeForIdentifierOrLiteral
     pub fn create_property_name_node_for_identifier_or_literal(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -464,7 +464,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/nodebuilderimpl.go:2493 isStringNamed
+    // Go: checker/nodebuilderimpl.go:2516 isStringNamed
     pub fn is_string_named(&mut self, _b: &Rc<RefCell<NodeBuilderImpl>>, d: Node) -> bool {
         let name = get_name_of_declaration(d);
         if name.is_nil() {
@@ -481,7 +481,7 @@ impl Checker {
         is_string_literal(name)
     }
 
-    // Go: checker/nodebuilderimpl.go:2509 isSingleQuotedStringNamed
+    // Go: checker/nodebuilderimpl.go:2532 isSingleQuotedStringNamed
     pub fn is_single_quoted_string_named(
         &mut self,
         _b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -493,7 +493,7 @@ impl Checker {
             && name.token_flags().intersects(TokenFlags::SINGLE_QUOTE)
     }
 
-    // Go: checker/nodebuilderimpl.go:2514 getPropertyNameNodeForSymbol
+    // Go: checker/nodebuilderimpl.go:2537 getPropertyNameNodeForSymbol
     pub fn get_property_name_node_for_symbol(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -551,7 +551,7 @@ impl Checker {
     }
 
     /// See getNameForSymbolFromNameType for a stringy equivalent
-    // Go: checker/nodebuilderimpl.go:2543 getPropertyNameNodeForSymbolFromNameType
+    // Go: checker/nodebuilderimpl.go:2566 getPropertyNameNodeForSymbolFromNameType
     pub fn get_property_name_node_for_symbol_from_name_type(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -643,7 +643,7 @@ impl Checker {
 
     // PORT: Go appends to and returns a `[]*ast.TypeElement`; here the
     // slice is a `Vec<Node>` that is moved in and returned.
-    // Go: checker/nodebuilderimpl.go:2594 addPropertyToElementList
+    // Go: checker/nodebuilderimpl.go:2617 addPropertyToElementList
     pub fn add_property_to_element_list(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -709,14 +709,7 @@ impl Checker {
             self.get_property_name_node_for_symbol(b, property_symbol, save_enclosing_declaration);
         nb_ctx_mut(b, |c| c.enclosing_declaration = save_enclosing_declaration);
         // Go: nodebuilderimpl.go:2630 len(ast.SymbolName(propertySymbol)).
-        // PORT: the name of every private identifier symbol of a class holds
-        // the key of its class, where Go's holds the class's symbol id
-        // (`go_private_name_text`), so its Go length comes from the Go name.
-        let name = symbol_name(property_symbol);
-        let name_length = match self.go_private_name_text(name) {
-            Some(go_name) => go_len(&go_name),
-            None => go_len(name),
-        } as i32;
+        let name_length = go_len(&self.go_name(symbol_text_name(property_symbol))) as i32;
         nb_ctx_mut(b, |c| c.approximate_length += name_length + 1);
 
         let e = nb_e(b);
@@ -917,7 +910,7 @@ impl Checker {
     }
 
     /// `resolved_type` is the result of `resolve_structured_type_members`.
-    // Go: checker/nodebuilderimpl.go:2735 createTypeNodesFromResolvedType
+    // Go: checker/nodebuilderimpl.go:2758 createTypeNodesFromResolvedType
     pub fn create_type_nodes_from_resolved_type(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1004,28 +997,15 @@ impl Checker {
                 if property_symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
                     continue;
                 }
-                // PORT: a private name holds the key of its class, where Go's
-                // `propertySymbol.Name()` holds the class's symbol id, which
-                // TS4094 prints (`go_symbol_name`).
                 if self
                     .get_declaration_modifier_flags_from_symbol(property_symbol)
                     .intersects(ModifierFlags::PRIVATE | ModifierFlags::PROTECTED)
                 {
-                    let name = go_symbol_name(property_symbol);
+                    let name = self.go_name(property_symbol.name());
                     tracker_report_private_in_base_of_class_expression(self, b, &name);
                 }
                 if self.is_private_identifier_symbol(property_symbol) {
-                    // `ast.SymbolName` gives `#x` for a private class element,
-                    // and `symbol.Name()` for any other private name (an
-                    // object literal `#x`).
-                    let value_declaration = property_symbol.value_declaration();
-                    let name = if value_declaration.is_some()
-                        && is_private_identifier_class_element_declaration(value_declaration)
-                    {
-                        symbol_name(property_symbol).to_string()
-                    } else {
-                        go_symbol_name(property_symbol)
-                    };
+                    let name = self.go_name(symbol_text_name(property_symbol));
                     tracker_report_private_in_base_of_class_expression(self, b, &name);
                 }
             }
@@ -1064,7 +1044,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/nodebuilderimpl.go:2802 createTypeNodeFromObjectType
+    // Go: checker/nodebuilderimpl.go:2825 createTypeNodeFromObjectType
     pub fn create_type_node_from_object_type(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1177,7 +1157,7 @@ impl Checker {
     // PORT: Go package function `getTypeAliasForTypeLiteral(c, t)`; a
     // Checker method here. Go checks `Declarations != nil`; an empty list is
     // treated the same as nil.
-    // Go: checker/nodebuilderimpl.go:2862 getTypeAliasForTypeLiteral
+    // Go: checker/nodebuilderimpl.go:2885 getTypeAliasForTypeLiteral
     pub fn get_type_alias_for_type_literal(&mut self, t: TypeId) -> SymbolId {
         let symbol = t.symbol();
         if symbol.is_some()
@@ -1198,7 +1178,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/nodebuilderimpl.go:2872 shouldWriteTypeOfFunctionSymbol
+    // Go: checker/nodebuilderimpl.go:2895 shouldWriteTypeOfFunctionSymbol
     pub fn should_write_type_of_function_symbol(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1273,7 +1253,7 @@ impl Checker {
         (false, symbol)
     }
 
-    // Go: checker/nodebuilderimpl.go:2910 createAnonymousTypeNode
+    // Go: checker/nodebuilderimpl.go:2933 createAnonymousTypeNode
     pub fn create_anonymous_type_node(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1282,7 +1262,7 @@ impl Checker {
         self.create_anonymous_type_node_ex(b, t, false, false)
     }
 
-    // Go: checker/nodebuilderimpl.go:2914 shouldEmitTypeOfSymbol
+    // Go: checker/nodebuilderimpl.go:2937 shouldEmitTypeOfSymbol
     pub fn should_emit_type_of_symbol(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1445,7 +1425,7 @@ impl Checker {
     // PORT: Go `b.getTypeFromTypeNode`. The name `get_type_from_type_node`
     // is already the Checker method (Go `c.getTypeFromTypeNode`), so the node
     // builder version has the `nb_` prefix.
-    // Go: checker/nodebuilderimpl.go:3003 getTypeFromTypeNode
+    // Go: checker/nodebuilderimpl.go:3026 getTypeFromTypeNode
     pub fn nb_get_type_from_type_node(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1491,7 +1471,7 @@ impl Checker {
         self.type_to_type_node(b, t)
     }
 
-    // Go: checker/nodebuilderimpl.go:3038 conditionalTypeToTypeNode
+    // Go: checker/nodebuilderimpl.go:3057 conditionalTypeToTypeNode
     pub fn conditional_type_to_type_node(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1589,7 +1569,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/nodebuilderimpl.go:3084 getParentSymbolOfTypeParameter
+    // Go: checker/nodebuilderimpl.go:3103 getParentSymbolOfTypeParameter
     pub fn get_parent_symbol_of_type_parameter(
         &mut self,
         _b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1608,7 +1588,7 @@ impl Checker {
         self.get_symbol_of_node(host)
     }
 
-    // Go: checker/nodebuilderimpl.go:3099 arrayOrTupleTypeToNode (Go N', ts#64556)
+    // Go: checker/nodebuilderimpl.go:3118 arrayOrTupleTypeToNode (Go N', ts#64556)
     // The array and tuple part of Go N typeReferenceToTypeNode.
     pub fn array_or_tuple_type_to_node(
         &mut self,
@@ -1733,8 +1713,8 @@ impl Checker {
         }
     }
 
-    // Go: checker/nodebuilderimpl.go:3173 typeReferenceToTypeNode
-    // Go nodebuilderimpl.go:3099 arrayOrTupleTypeToNode: since ts#64556 the array
+    // Go: checker/nodebuilderimpl.go:3192 typeReferenceToTypeNode
+    // Go nodebuilderimpl.go:3118 arrayOrTupleTypeToNode: since ts#64556 the array
     // and tuple part is `array_or_tuple_type_to_node`.
     pub fn type_reference_to_type_node(
         &mut self,

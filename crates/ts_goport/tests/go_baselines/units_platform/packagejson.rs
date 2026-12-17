@@ -189,7 +189,7 @@ fn set_info_cache_entry(cache: &InfoCache, name: &str, exists: bool) -> Arc<Info
     cache.set(&format!("{name}/package.json"), Arc::new(entry))
 }
 
-// Go: cache_test.go:36 TestInfoCacheCloneIsolation, :63 TestInfoCacheFirstWriterWins,
+// Go: cache_test.go:35 TestInfoCacheCloneIsolation, :65 TestInfoCacheFirstWriterWins,
 // :79 TestInfoCacheRangeStopsEarly (ts#64877)
 // TestInfoCacheConcurrentUse is not here: this cache has one thread. The
 // threads of a load share a `SharedInfoCache`.

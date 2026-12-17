@@ -125,6 +125,11 @@ build() {
 export LLVM_PROFDATA=$llvm/llvm-profdata$tool
 if [[ -n ${RELEASE_PROFILES:-} ]]; then
   cp "$RELEASE_PROFILES"/{*.profdata,tiers.csv} "$out/"
+  # With the profiles of another commit the build works, but the tsc is slower.
+  build=$RELEASE_PROFILES/bin/BUILD.txt
+  if [[ -f $build ]] && ! { grep -qx "commit $(git rev-parse HEAD)" "$build" && grep -q "^target $target," "$build"; }; then
+    echo "warning: the profiles are of another build: $(head -2 "$build" | tr '\n' ' ')" >&2
+  fi
 else
   rm -f "$out"/*.profdata "$out/tiers.csv"
   scripts/goport/pgo-train.sh setup "$RELEASE_TRAIN"

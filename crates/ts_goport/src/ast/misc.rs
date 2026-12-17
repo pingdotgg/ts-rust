@@ -12,7 +12,7 @@ use std::hash::BuildHasher;
 // symbol.go
 // ---------------------------------------------------------------------------
 
-// Go: ast/symbol.go:128 GetSourceFileOfSymbol (ts#64518)
+// Go: ast/symbol.go:131 GetSourceFileOfSymbol (ts#64518)
 // GetSourceFileOfSymbol returns the owning file of a published binder symbol, or
 // nil for a non-file-owned symbol, even if it borrows declarations from a file.
 // Ownership recovery walks only the first declaration's AST parents.
@@ -50,13 +50,13 @@ pub fn get_source_file_of_symbol(symbol: SymbolId) -> Node {
 }
 
 impl SymbolId {
-    // Go: ast/symbol.go:146 IsExternalModule
+    // Go: ast/symbol.go:149 IsExternalModule
     #[must_use]
     pub fn is_external_module(self) -> bool {
         self.flags().intersects(SymbolFlags::MODULE) && is_ambient_module_symbol_name(&self.name())
     }
 
-    // Go: ast/symbol.go:150 IsStatic
+    // Go: ast/symbol.go:153 IsStatic
     #[must_use]
     pub fn is_static(self) -> bool {
         if self.value_declaration().is_nil() {
@@ -66,7 +66,7 @@ impl SymbolId {
         modifier_flags.intersects(ModifierFlags::STATIC)
     }
 
-    // Go: ast/symbol.go:159 CombinedLocalAndExportSymbolFlags
+    // Go: ast/symbol.go:162 CombinedLocalAndExportSymbolFlags
     // See comment on `declareModuleMember` in `binder.go`.
     #[must_use]
     pub fn combined_local_and_export_symbol_flags(self) -> SymbolFlags {
@@ -112,7 +112,7 @@ pub const INTERNAL_SYMBOL_NAME_DEFAULT: Known = Known::new("default"); // Defaul
 pub const INTERNAL_SYMBOL_NAME_THIS: Known = Known::new("this");
 pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: Known = Known::new("module.exports");
 
-// Go: ast/symbol.go:195 SymbolName
+// Go: ast/symbol.go:440 SymbolName
 #[must_use]
 pub fn symbol_name(symbol: SymbolId) -> &'static str {
     symbol_text_name(symbol).as_str()
@@ -128,7 +128,7 @@ pub fn symbol_text_name(symbol: SymbolId) -> Name {
     symbol.name()
 }
 
-// Go: ast/symbol.go:203 EscapeAllInternalSymbolNames
+// Go: ast/symbol.go:448 EscapeAllInternalSymbolNames
 // EscapeAllInternalSymbolNames replaces internal symbol name markers ("\xFE") with "__".
 // PORT: each byte 0xFE is the unit INTERNAL_SYMBOL_NAME_PREFIX in the port
 // form. A plain text search could also match a U+FDD0 unit (U+FDD0 twice)
@@ -152,7 +152,7 @@ pub fn escape_all_internal_symbol_names(name: &str) -> String {
     out
 }
 
-// Go: ast/symbol.go:207 EscapeInternalSymbolName
+// Go: ast/symbol.go:452 EscapeInternalSymbolName
 // PORT: Go `strings.CutPrefix(name, "\xFE")` reads the first Go byte. The
 // byte 0xFE is the unit `INTERNAL_SYMBOL_NAME_PREFIX` in the port form.
 #[must_use]
@@ -163,7 +163,7 @@ pub fn escape_internal_symbol_name(name: &str) -> String {
     name.to_string()
 }
 
-// Go: ast/symbol.go:218 EscapeSymbolName
+// Go: ast/symbol.go:463 EscapeSymbolName
 // EscapeSymbolName converts a binder symbol name into its escaped "__String"
 // form. Internal names (prefixed with the "\xFE" sentinel) become "__"-prefixed,
 // and user names that already begin with "__" gain an extra leading underscore
@@ -1327,7 +1327,7 @@ pub fn get_operator_precedence(
     }
 }
 
-// Go: ast/precedence.go:336 GetBinaryOperatorPrecedence
+// Go: ast/precedence.go:335 GetBinaryOperatorPrecedence
 // Gets the precedence of a binary operator
 #[must_use]
 pub fn get_binary_operator_precedence(operator_kind: SyntaxKind) -> OperatorPrecedence {
@@ -1365,7 +1365,7 @@ pub fn get_binary_operator_precedence(operator_kind: SyntaxKind) -> OperatorPrec
     OperatorPrecedence::INVALID
 }
 
-// Go: ast/precedence.go:370 GetLeftmostExpression
+// Go: ast/precedence.go:369 GetLeftmostExpression
 // Gets the leftmost expression of an expression, e.g. `a` in `a.b`, `a[b]`, `a++`, `a+b`, `a?b:c`, `a as B`, etc.
 #[must_use]
 pub fn get_leftmost_expression(mut node: Node, stop_at_call_expressions: bool) -> Node {
@@ -1470,7 +1470,7 @@ pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
 // functionflags.go (FunctionFlags consts are in `crate::flags`)
 // ---------------------------------------------------------------------------
 
-// Go: ast_generated.go:11585 BodyData
+// Go: ast_generated.go:12792 BodyData
 /// True for the kinds that embed Go `BodyBase` (Go `node.BodyData() != nil`).
 #[must_use]
 pub fn has_body_data(kind: SyntaxKind) -> bool {

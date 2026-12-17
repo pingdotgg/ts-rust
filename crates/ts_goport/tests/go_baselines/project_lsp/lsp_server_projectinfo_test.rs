@@ -24,7 +24,7 @@ pub(super) fn expected_code_action_kinds() -> Vec<lsproto::CodeActionKind> {
     ]
 }
 
-// Go: server_projectinfo_test.go:26 initProjectInfoClient
+// Go: server_projectinfo_test.go:27 initProjectInfoClient
 pub(super) fn init_project_info_client(entries: &[(&str, &str)]) -> LspClient {
     let on_server_request: lsptestutil::ServerRequestHandler = Arc::new(|req| {
         if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY
@@ -59,7 +59,7 @@ pub(super) fn init_project_info_client(entries: &[(&str, &str)]) -> LspClient {
 }
 
 child_test! {
-    // Go: server_projectinfo_test.go:62 TestInitializeCodeActionKinds (ts#63951)
+    // Go: server_projectinfo_test.go:63 TestInitializeCodeActionKinds (ts#63951)
     fn initialize_code_action_kinds() {
         let client = lsptestutil::new_lsp_client(
             lsptestutil::server_setup("/home/projects", files(&[])),

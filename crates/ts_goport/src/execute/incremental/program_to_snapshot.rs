@@ -53,7 +53,7 @@ pub fn program_to_snapshot(
     Rc::new(RefCell::new(to.snapshot))
 }
 
-// Go: incremental/programtosnapshot.go:42 toProgramSnapshot
+// Go: incremental/programtosnapshot.go:46 toProgramSnapshot
 // PORT: Go `program` is the current program. The port reads it through the
 // `program.rs` free functions, except its own flags (`single_threaded`).
 struct ToProgramSnapshot<'a> {
@@ -64,7 +64,7 @@ struct ToProgramSnapshot<'a> {
 }
 
 impl ToProgramSnapshot<'_> {
-    // Go: incremental/programtosnapshot.go:49 reuseFromOldProgram (ts#64845)
+    // Go: incremental/programtosnapshot.go:53 reuseFromOldProgram (ts#64845)
     // PORT: Go `t.program.GetSourceFileByPath(key) != nil` is
     // `get_source_file_by_path` of the current program.
     fn reuse_from_old_program(&mut self) {
@@ -105,7 +105,7 @@ impl ToProgramSnapshot<'_> {
         }
     }
 
-    // Go: incremental/programtosnapshot.go:81 computeProgramFileChanges
+    // Go: incremental/programtosnapshot.go:85 computeProgramFileChanges
     fn compute_program_file_changes(&mut self) {
         let old_snapshot_ref = self.old_program.map(|old| old.snapshot.borrow());
         let old_snapshot = old_snapshot_ref.as_deref();
@@ -332,7 +332,7 @@ impl ToProgramSnapshot<'_> {
         self.snapshot.held_file_versions = held;
     }
 
-    // Go: incremental/programtosnapshot.go:170 handleFileDelete (ts#64845)
+    // Go: incremental/programtosnapshot.go:174 handleFileDelete (ts#64845)
     // Go visits every file of the old program that the new one lacks
     // (`forEachDeletedFile`), and invalidates the global scope when any of
     // them affected it. Before ts#64845 Go stopped at the first gone file of
@@ -365,7 +365,7 @@ impl ToProgramSnapshot<'_> {
         }
     }
 
-    // Go: incremental/programtosnapshot.go:192 handleDeletedFile (ts#64845)
+    // Go: incremental/programtosnapshot.go:196 handleDeletedFile (ts#64845)
     // PORT: Go passes the old `*FileInfo`; only its `affectsGlobalScope` is
     // read. Go `Delete` of the `SyncMap`s is `shift_remove`, which keeps the
     // order of the other entries.
@@ -378,7 +378,7 @@ impl ToProgramSnapshot<'_> {
         self.global_file_removed = self.global_file_removed || affects_global_scope;
     }
 
-    // Go: incremental/programtosnapshot.go:199 invalidateGlobalScope (ts#64845)
+    // Go: incremental/programtosnapshot.go:203 invalidateGlobalScope (ts#64845)
     // Every file but the default libraries changes. A default library that
     // is checked drops its cached semantic diagnostics, so it is checked
     // again against the new global scope.
@@ -439,7 +439,7 @@ impl ToProgramSnapshot<'_> {
         }
     }
 
-    // Go: incremental/programtosnapshot.go:230 handlePendingEmit
+    // Go: incremental/programtosnapshot.go:267 handlePendingEmit
     fn handle_pending_emit(&mut self) {
         if let Some(old_program) = self.old_program {
             if self.global_file_removed {
@@ -469,7 +469,7 @@ impl ToProgramSnapshot<'_> {
         }
     }
 
-    // Go: incremental/programtosnapshot.go:253 handlePendingCheck
+    // Go: incremental/programtosnapshot.go:290 handlePendingCheck
     fn handle_pending_check(&mut self) {
         if let Some(old_program) = self.old_program {
             if self.snapshot.semantic_diagnostics_per_file.len() != source_files().len()
@@ -522,26 +522,31 @@ fn version_text(file: Node) -> FileText {
 // bind and the checker start in `compute_program_file_changes`. One thread
 // is enough: it reads each text once (about 16 MB for Effect), which takes
 // much less time than the bind.
+// The hashes of a small program take less time than the start of a thread.
 fn start_text_hashes(
     files: &[Node],
     hash_with_text: bool,
 ) -> goport_cell::channel::Receiver<String> {
     let texts: Vec<FileText> = files.iter().map(|&file| version_text(file)).collect();
     let (sender, receiver) = goport_cell::channel::channel();
-    crate::core::GoThread::new()
-        .name("goport-text-hash".to_string())
-        .spawn(move || {
-            for text in texts {
-                // A send fails only when the loop stopped (it panicked).
-                if sender.send(compute_hash(&text, hash_with_text)).is_err() {
-                    return;
-                }
+    let bytes: usize = texts.iter().map(|text| text.len()).sum();
+    let send_all = move || {
+        for text in texts {
+            // A send fails only when the loop stopped (it panicked).
+            if sender.send(compute_hash(&text, hash_with_text)).is_err() {
+                return;
             }
-        });
+        }
+    };
+    if bytes < 500_000 {
+        send_all();
+    } else {
+        (crate::core::GoThread::new().name("goport-text-hash".to_string())).spawn(send_all);
+    }
     receiver
 }
 
-// Go: incremental/programtosnapshot.go:179 forEachDeletedFile (ts#64845)
+// Go: incremental/programtosnapshot.go:183 forEachDeletedFile (ts#64845)
 // Calls `on_deleted_file` for each old file info whose path the new program
 // lacks, in the order of `range_old_file_infos`, and never stops early.
 // PORT: Go `rangeOldFileInfos` is a `SyncMap.Range` method value: it calls
@@ -559,7 +564,7 @@ fn for_each_deleted_file(
     });
 }
 
-// Go: incremental/programtosnapshot.go:261 fileAffectsGlobalScope
+// Go: incremental/programtosnapshot.go:298 fileAffectsGlobalScope
 #[must_use]
 pub fn file_affects_global_scope(file: Node) -> bool {
     // PORT: Go `binder.BindSourceFile(file)`. The port binds every file
@@ -588,7 +593,7 @@ pub fn file_affects_global_scope(file: Node) -> bool {
         .any(|stmt| !is_module_with_string_literal_name(stmt))
 }
 
-// Go: incremental/programtosnapshot.go:286 addReferencedFilesFromSymbol (ts#64691)
+// Go: incremental/programtosnapshot.go:323 addReferencedFilesFromSymbol (ts#64691)
 fn add_referenced_files_from_symbol(
     file: Node,
     referenced_files: &mut ReferencedFileSet,
@@ -608,7 +613,7 @@ fn add_referenced_files_from_symbol(
     }
 }
 
-// Go: incremental/programtosnapshot.go:302 addReferencedFilesFromImportLiteral
+// Go: incremental/programtosnapshot.go:339 addReferencedFilesFromImportLiteral
 // Get the module source file and all augmenting files from the import name node from file
 fn add_referenced_files_from_import_literal(
     file: Node,
@@ -706,7 +711,7 @@ impl ReferencedFileSet {
     }
 }
 
-// Go: incremental/programtosnapshot.go:308 addReferencedFileFromFileName
+// Go: incremental/programtosnapshot.go:345 addReferencedFileFromFileName
 // Gets the path to reference file from file name, it could be resolvedPath if present otherwise path
 // PORT: the paths are pushed in Go order; the checker job adds them to the
 // set (see `start_referenced_files_job`).
@@ -726,7 +731,7 @@ fn add_referenced_file_from_file_name(file_name: &str, referenced_files: &mut Ve
     ));
 }
 
-// Go: incremental/programtosnapshot.go:317 getReferencedFiles
+// Go: incremental/programtosnapshot.go:354 getReferencedFiles
 // Gets the referenced files for a file from the program with values for the keys as referenced file's path to be true
 #[must_use]
 pub fn get_referenced_files(file: Node) -> Option<FxIndexSet<Path>> {
@@ -906,7 +911,7 @@ fn referenced_file_name_paths(file: Node) -> Vec<Path> {
     referenced_files
 }
 
-// Go: incremental/programtosnapshot.go:367 repopulateDiagnosticsOfFile
+// Go: incremental/programtosnapshot.go:404 repopulateDiagnosticsOfFile
 // repopulateDiagnosticsOfFile repopulates diagnostic chains that depend on program state.
 // When diagnostics are copied from a previous build, their message chains may reference
 // stale program state (e.g., resolved module alternate results, package.json scope).
@@ -932,8 +937,8 @@ pub fn repopulate_diagnostics_of_file(
     diags.clone()
 }
 
-// Go: incremental/programtosnapshot.go:381 repopulateDiagnosticsList and
-// incremental/programtosnapshot.go:403 repopulateDiagnosticMessageChain
+// Go: incremental/programtosnapshot.go:418 repopulateDiagnosticsList and
+// incremental/programtosnapshot.go:440 repopulateDiagnosticMessageChain
 // repopulateDiagnosticsList repopulates diagnostic chains in a list of diagnostics.
 // repopulateDiagnosticMessageChain repopulates chains that have repopulate info.
 // Returns nil if no diagnostics needed repopulation (i.e., no changes were made).

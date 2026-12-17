@@ -482,14 +482,14 @@ impl LanguageService {
     }
 }
 
-// Go: ls/definition.go:281 lspRangeContains
+// Go: ls/definition.go:290 lspRangeContains
 #[must_use]
 pub fn lsp_range_contains(outer: lsproto::Range, inner: lsproto::Range) -> bool {
     lsproto::compare_positions(outer.start, inner.start) <= 0
         && lsproto::compare_positions(inner.end, outer.end) <= 0
 }
 
-// Go: ls/definition.go:286 createLocationsFromLinks
+// Go: ls/definition.go:295 createLocationsFromLinks
 pub fn create_locations_from_links(links: &[lsproto::LocationLink]) -> lsproto::DefinitionResponse {
     let locations: Vec<lsproto::Location> = links
         .iter()
@@ -505,7 +505,7 @@ pub fn create_locations_from_links(links: &[lsproto::LocationLink]) -> lsproto::
 }
 
 impl LanguageService {
-    // Go: ls/definition.go:296 createLocationFromFileAndRange
+    // Go: ls/definition.go:305 createLocationFromFileAndRange
     pub fn create_location_from_file_and_range(
         &self,
         file: Node,
@@ -524,7 +524,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/definition.go:306 getDeclarationsFromLocation
+// Go: ls/definition.go:315 getDeclarationsFromLocation
 pub fn get_declarations_from_location(c: &mut Checker, node: Node) -> Vec<Node> {
     if is_identifier(node) && is_shorthand_property_assignment(node.parent()) {
         // Because name in short-hand property assignment has two different meanings: property name and property value,
@@ -620,7 +620,7 @@ pub fn get_declarations_from_location(c: &mut Checker, node: Node) -> Vec<Node> 
     Vec::new()
 }
 
-// Go: ls/definition.go:380 getDeclarationsFromObjectLiteralElement
+// Go: ls/definition.go:389 getDeclarationsFromObjectLiteralElement
 // getDeclarationsFromObjectLiteralElement returns declarations from the contextual type
 // of an object literal element, if available.
 pub fn get_declarations_from_object_literal_element(c: &mut Checker, node: Node) -> Vec<Node> {
@@ -667,7 +667,7 @@ pub fn get_declarations_from_object_literal_element(c: &mut Checker, node: Node)
     result
 }
 
-// Go: ls/definition.go:410 getAncestorCallLikeExpression
+// Go: ls/definition.go:419 getAncestorCallLikeExpression
 // Returns a CallLikeExpression where `node` is the target being invoked.
 pub fn get_ancestor_call_like_expression(node: Node) -> Node {
     // PORT: Go calls `ast.IsRightSideOfPropertyAccess`; the ls prelude picks
@@ -683,7 +683,7 @@ pub fn get_ancestor_call_like_expression(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ls/definition.go:421 tryGetSignatureDeclaration
+// Go: ls/definition.go:430 tryGetSignatureDeclaration
 pub fn try_get_signature_declaration(type_checker: &mut Checker, node: Node) -> Node {
     let mut signature = SignatureId::NIL;
     let call_like = get_ancestor_call_like_expression(node);
@@ -700,7 +700,7 @@ pub fn try_get_signature_declaration(type_checker: &mut Checker, node: Node) -> 
     Node::NIL
 }
 
-// Go: ls/definition.go:438 isJsxConstructorLike
+// Go: ls/definition.go:447 isJsxConstructorLike
 pub fn is_jsx_constructor_like(node: Node) -> bool {
     is_constructor_declaration(node)
         || is_constructor_type_node(node)
@@ -708,7 +708,7 @@ pub fn is_jsx_constructor_like(node: Node) -> bool {
         || is_construct_signature_declaration(node)
 }
 
-// Go: ls/definition.go:450 symbolMatchesSignature
+// Go: ls/definition.go:459 symbolMatchesSignature
 pub fn symbol_matches_signature(symbol: SymbolId, called_declaration: Node) -> bool {
     if symbol.is_nil() || called_declaration.is_nil() {
         return false;
@@ -725,7 +725,7 @@ pub fn symbol_matches_signature(symbol: SymbolId, called_declaration: Node) -> b
                 && symbol == parent.symbol())
 }
 
-// Go: ls/definition.go:463 getSymbolForOverriddenMember
+// Go: ls/definition.go:472 getSymbolForOverriddenMember
 pub fn get_symbol_for_overridden_member(type_checker: &mut Checker, node: Node) -> SymbolId {
     let class_element = find_ancestor(node, is_class_element);
     if class_element.is_nil() || class_element.name().is_nil() {
@@ -757,7 +757,7 @@ pub fn get_symbol_for_overridden_member(type_checker: &mut Checker, node: Node) 
     type_checker.get_property_of_type_exported(t, &name)
 }
 
-// Go: ls/definition.go:493 getTypeOfSymbolAtLocation
+// Go: ls/definition.go:502 getTypeOfSymbolAtLocation
 // PORT: a free function; `Checker::get_type_of_symbol_at_location` is the
 // checker method it calls (a method and a free fn do not clash).
 pub fn get_type_of_symbol_at_location(c: &mut Checker, symbol: SymbolId, node: Node) -> TypeId {
@@ -780,7 +780,7 @@ pub fn get_type_of_symbol_at_location(c: &mut Checker, symbol: SymbolId, node: N
     t
 }
 
-// Go: ls/definition.go:506 getDeclarationsFromType
+// Go: ls/definition.go:515 getDeclarationsFromType
 pub fn get_declarations_from_type(t: TypeId) -> Vec<Node> {
     let mut result: Vec<Node> = Vec::new();
     for t in t.distributed() {

@@ -680,7 +680,7 @@ impl BuildHost {
         }
     }
 
-    // Go: build/host.go:87 (*host).ReadBuildInfo
+    // Go: build/host.go:83 (*host).ReadBuildInfo
     // PORT: Go reads the build info cache of the config's task
     // (`loadOrStoreBuildInfo`). Its only caller is `ReadBuildInfoProgram` in
     // `compileAndEmit`, with the config of the task that compiles, so

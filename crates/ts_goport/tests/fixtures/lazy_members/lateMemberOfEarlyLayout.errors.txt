@@ -1,0 +1,6 @@
+lateMemberOfEarlyLayout.ts(11,7): error TS2540: Cannot assign to 'a' because it is a read-only property.
+lateMemberOfEarlyLayout.ts(16,7): error TS2310: Type 'Picks' recursively references itself as a base type.
+lateMemberOfEarlyLayout.ts(16,7): error TS2506: 'Picks' is referenced directly or indirectly in its own base expression.
+lateMemberOfEarlyLayout.ts(17,19): error TS2339: Property 'k' does not exist on type 'Picks'.
+lateMemberOfEarlyLayout.ts(17,29): error TS2729: Property 'b' is used before its initialization.
+lateMemberOfEarlyLayout.ts(18,3): error TS2564: Property '[key]' has no initializer and is not definitely assigned in the constructor.

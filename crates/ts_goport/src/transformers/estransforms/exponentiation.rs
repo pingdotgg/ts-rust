@@ -106,7 +106,7 @@ impl ExponentiationTransformer<'_> {
         result
     }
 
-    // Go: transformers/estransforms/exponentiation.go:79 exponentiationTransformer.visitExponentiationExpression
+    // Go: transformers/estransforms/exponentiation.go:83 exponentiationTransformer.visitExponentiationExpression
     fn visit_exponentiation_expression(&mut self, node: Node) -> Node {
         let left = self.visit_node(node.left());
         let right = self.visit_node(node.right());
@@ -119,7 +119,7 @@ impl ExponentiationTransformer<'_> {
     }
 }
 
-// Go: transformers/estransforms/exponentiation.go:87 newExponentiationTransformer
+// Go: transformers/estransforms/exponentiation.go:91 newExponentiationTransformer
 pub fn new_exponentiation_transformer<'a>(
     opts: &TransformOptions<'a>,
 ) -> Option<TransformerBox<'a>> {

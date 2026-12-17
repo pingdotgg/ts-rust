@@ -790,36 +790,36 @@ pub fn is_function_like_kind(kind: SyntaxKind) -> bool {
 }
 
 // Determines if a node is function- or signature-like.
-// Go: ast/utilities.go:567 IsFunctionLike
+// Go: ast/utilities.go:566 IsFunctionLike
 #[inline]
 pub fn is_function_like(node: Node) -> bool {
     // TODO(rbuckton): Move `node != nil` test to call sites
     node.is_some() && is_function_like_kind(node.kind())
 }
 
-// Go: ast/utilities.go:572 IsFunctionLikeOrClassStaticBlockDeclaration
+// Go: ast/utilities.go:571 IsFunctionLikeOrClassStaticBlockDeclaration
 pub fn is_function_like_or_class_static_block_declaration(node: Node) -> bool {
     node.is_some() && (is_function_like(node) || is_class_static_block_declaration(node))
 }
 
-// Go: ast/utilities.go:576 IsFunctionOrSourceFile
+// Go: ast/utilities.go:575 IsFunctionOrSourceFile
 pub fn is_function_or_source_file(node: Node) -> bool {
     is_function_like(node) || is_source_file(node)
 }
 
-// Go: ast/utilities.go:580 IsClassLike
+// Go: ast/utilities.go:579 IsClassLike
 pub fn is_class_like(node: Node) -> bool {
     node.kind() == SyntaxKind::ClassDeclaration || node.kind() == SyntaxKind::ClassExpression
 }
 
-// Go: ast/utilities.go:584 IsClassOrInterfaceLike
+// Go: ast/utilities.go:583 IsClassOrInterfaceLike
 pub fn is_class_or_interface_like(node: Node) -> bool {
     node.kind() == SyntaxKind::ClassDeclaration
         || node.kind() == SyntaxKind::ClassExpression
         || node.kind() == SyntaxKind::InterfaceDeclaration
 }
 
-// Go: ast/utilities.go:588 IsClassElement
+// Go: ast/utilities.go:587 IsClassElement
 pub fn is_class_element(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -834,7 +834,7 @@ pub fn is_class_element(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:603 IsMethodOrAccessor
+// Go: ast/utilities.go:602 IsMethodOrAccessor
 pub fn is_method_or_accessor(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -842,14 +842,14 @@ pub fn is_method_or_accessor(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:611 IsPrivateIdentifierClassElementDeclaration
+// Go: ast/utilities.go:610 IsPrivateIdentifierClassElementDeclaration
 #[inline]
 pub fn is_private_identifier_class_element_declaration(node: Node) -> bool {
     (is_property_declaration(node) || is_method_or_accessor(node))
         && is_private_identifier(node.name())
 }
 
-// Go: ast/utilities.go:615 IsObjectLiteralOrClassExpressionMethodOrAccessor
+// Go: ast/utilities.go:614 IsObjectLiteralOrClassExpressionMethodOrAccessor
 pub fn is_object_literal_or_class_expression_method_or_accessor(node: Node) -> bool {
     let kind = node.kind();
     (kind == SyntaxKind::MethodDeclaration
@@ -859,7 +859,7 @@ pub fn is_object_literal_or_class_expression_method_or_accessor(node: Node) -> b
             || node.parent().kind() == SyntaxKind::ClassExpression)
 }
 
-// Go: ast/utilities.go:621 IsTypeElement
+// Go: ast/utilities.go:620 IsTypeElement
 pub fn is_type_element(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -874,7 +874,7 @@ pub fn is_type_element(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:636 IsObjectLiteralElement
+// Go: ast/utilities.go:635 IsObjectLiteralElement
 pub fn is_object_literal_element(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -887,26 +887,26 @@ pub fn is_object_literal_element(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:649 IsObjectLiteralMethod
+// Go: ast/utilities.go:648 IsObjectLiteralMethod
 pub fn is_object_literal_method(node: Node) -> bool {
     node.is_some()
         && node.kind() == SyntaxKind::MethodDeclaration
         && node.parent().kind() == SyntaxKind::ObjectLiteralExpression
 }
 
-// Go: ast/utilities.go:653 IsAutoAccessorPropertyDeclaration
+// Go: ast/utilities.go:652 IsAutoAccessorPropertyDeclaration
 pub fn is_auto_accessor_property_declaration(node: Node) -> bool {
     is_property_declaration(node) && has_accessor_modifier(node)
 }
 
-// Go: ast/utilities.go:657 IsParameterPropertyDeclaration
+// Go: ast/utilities.go:656 IsParameterPropertyDeclaration
 pub fn is_parameter_property_declaration(node: Node, parent: Node) -> bool {
     is_parameter_declaration(node)
         && has_syntactic_modifier(node, ModifierFlags::PARAMETER_PROPERTY_MODIFIER)
         && parent.kind() == SyntaxKind::Constructor
 }
 
-// Go: ast/utilities.go:661 IsJsxChild
+// Go: ast/utilities.go:660 IsJsxChild
 pub fn is_jsx_child(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -918,12 +918,12 @@ pub fn is_jsx_child(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:673 IsJsxAttributeLike
+// Go: ast/utilities.go:672 IsJsxAttributeLike
 pub fn is_jsx_attribute_like(node: Node) -> bool {
     is_jsx_attribute(node) || is_jsx_spread_attribute(node)
 }
 
-// Go: ast/utilities.go:677 isDeclarationStatementKind
+// Go: ast/utilities.go:676 isDeclarationStatementKind
 #[inline]
 fn is_declaration_statement_kind(kind: SyntaxKind) -> bool {
     matches!(
@@ -949,12 +949,12 @@ fn is_declaration_statement_kind(kind: SyntaxKind) -> bool {
 // to rule out a Block node that is part of `try` or `catch` or is the Block-like body of a function.
 //
 // NOTE: ECMA262 would just call this a Declaration
-// Go: ast/utilities.go:702 IsDeclarationStatement
+// Go: ast/utilities.go:701 IsDeclarationStatement
 pub fn is_declaration_statement(node: Node) -> bool {
     is_declaration_statement_kind(node.kind())
 }
 
-// Go: ast/utilities.go:706 isStatementKindButNotDeclarationKind
+// Go: ast/utilities.go:705 isStatementKindButNotDeclarationKind
 #[inline]
 fn is_statement_kind_but_not_declaration_kind(kind: SyntaxKind) -> bool {
     matches!(
@@ -985,7 +985,7 @@ fn is_statement_kind_but_not_declaration_kind(kind: SyntaxKind) -> bool {
 // but it may use them to rule out a Block node that is part of `try` or `catch` or is the Block-like body of a function.
 //
 // NOTE: ECMA262 would just call this a Statement
-// Go: ast/utilities.go:736 IsStatementButNotDeclaration
+// Go: ast/utilities.go:735 IsStatementButNotDeclaration
 pub fn is_statement_but_not_declaration(node: Node) -> bool {
     is_statement_kind_but_not_declaration_kind(node.kind())
 }
@@ -994,7 +994,7 @@ pub fn is_statement_but_not_declaration(node: Node) -> bool {
 // them to rule out a Block node that is part of `try` or `catch` or is the Block-like body of a function.
 //
 // NOTE: ECMA262 would call this either a StatementListItem or ModuleListItem
-// Go: ast/utilities.go:744 IsStatement
+// Go: ast/utilities.go:743 IsStatement
 #[inline]
 pub fn is_statement(node: Node) -> bool {
     let kind = node.kind();
@@ -1005,7 +1005,7 @@ pub fn is_statement(node: Node) -> bool {
 
 // Determines whether a node is a BlockStatement. If parents are available, this ensures the Block is
 // not part of a `try` statement, `catch` clause, or the Block-like body of a function
-// Go: ast/utilities.go:751 isBlockStatement
+// Go: ast/utilities.go:750 isBlockStatement
 fn is_block_statement(node: Node) -> bool {
     if node.kind() != SyntaxKind::Block {
         return false;
@@ -1024,7 +1024,7 @@ fn is_block_statement(node: Node) -> bool {
 }
 
 // Determines whether a node is the Block-like body of a function by walking the parent of the node
-// Go: ast/utilities.go:762 IsFunctionBlock
+// Go: ast/utilities.go:761 IsFunctionBlock
 pub fn is_function_block(node: Node) -> bool {
     if node.is_nil() {
         return false;
@@ -1035,13 +1035,13 @@ pub fn is_function_block(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:766 IsBlockOrCatchScoped
+// Go: ast/utilities.go:765 IsBlockOrCatchScoped
 pub fn is_block_or_catch_scoped(declaration: Node) -> bool {
     get_combined_node_flags(declaration).intersects(NodeFlags::BLOCK_SCOPED)
         || is_catch_clause_variable_declaration_or_binding_element(declaration)
 }
 
-// Go: ast/utilities.go:770 IsCatchClauseVariableDeclarationOrBindingElement
+// Go: ast/utilities.go:769 IsCatchClauseVariableDeclarationOrBindingElement
 pub fn is_catch_clause_variable_declaration_or_binding_element(declaration: Node) -> bool {
     let node = get_root_declaration(declaration);
     node.kind() == SyntaxKind::VariableDeclaration
@@ -1073,17 +1073,17 @@ pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
     kind >= SyntaxKind::FIRST_TYPE_NODE && kind <= SyntaxKind::LAST_TYPE_NODE
 }
 
-// Go: ast/utilities.go:800 IsTypeNode
+// Go: ast/utilities.go:798 IsTypeNode
 pub fn is_type_node(node: Node) -> bool {
     is_type_node_kind(node.kind())
 }
 
-// Go: ast/utilities.go:804 IsJSDocKind
+// Go: ast/utilities.go:802 IsJSDocKind
 pub fn is_js_doc_kind(kind: SyntaxKind) -> bool {
     SyntaxKind::FIRST_JS_DOC_NODE <= kind && kind <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
-// Go: ast/utilities.go:808 IsJSDocTypeAssertion
+// Go: ast/utilities.go:806 IsJSDocTypeAssertion
 pub fn is_js_doc_type_assertion(node: Node) -> bool {
     if node.is_nil() || !is_parenthesized_expression(node) || !is_in_js_file(node) {
         return false;
@@ -1094,7 +1094,7 @@ pub fn is_js_doc_type_assertion(node: Node) -> bool {
         && expr.type_().flags().intersects(NodeFlags::REPARSED)
 }
 
-// Go: ast/utilities.go:816 IsPrologueDirective
+// Go: ast/utilities.go:814 IsPrologueDirective
 pub fn is_prologue_directive(node: Node) -> bool {
     node.kind() == SyntaxKind::ExpressionStatement
         && node.expression().kind() == SyntaxKind::StringLiteral
@@ -1119,7 +1119,7 @@ impl OuterExpressionKinds {
 }
 
 // Determines whether node is an "outer expression" of the provided kinds
-// Go: ast/utilities.go:840 IsOuterExpression
+// Go: ast/utilities.go:838 IsOuterExpression
 pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
     match node.kind() {
         SyntaxKind::ParenthesizedExpression => {
@@ -1166,7 +1166,7 @@ pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
 }
 
 // Descends into an expression, skipping past "outer expressions" of the provided kinds
-// Go: ast/utilities.go:866 SkipOuterExpressions
+// Go: ast/utilities.go:864 SkipOuterExpressions
 pub fn skip_outer_expressions(mut node: Node, kinds: OuterExpressionKinds) -> Node {
     while is_outer_expression(node, kinds) {
         if is_binary_expression(node) {
@@ -1179,12 +1179,12 @@ pub fn skip_outer_expressions(mut node: Node, kinds: OuterExpressionKinds) -> No
 }
 
 // Skips past the parentheses of an expression
-// Go: ast/utilities.go:878 SkipParentheses
+// Go: ast/utilities.go:876 SkipParentheses
 pub fn skip_parentheses(node: Node) -> Node {
     skip_outer_expressions(node, OuterExpressionKinds::OEK_PARENTHESES)
 }
 
-// Go: ast/utilities.go:882 SkipTypeParentheses
+// Go: ast/utilities.go:880 SkipTypeParentheses
 pub fn skip_type_parentheses(mut node: Node) -> Node {
     while is_parenthesized_type_node(node) {
         node = node.type_();
@@ -1192,7 +1192,7 @@ pub fn skip_type_parentheses(mut node: Node) -> Node {
     node
 }
 
-// Go: ast/utilities.go:889 SkipPartiallyEmittedExpressions
+// Go: ast/utilities.go:887 SkipPartiallyEmittedExpressions
 pub fn skip_partially_emitted_expressions(node: Node) -> Node {
     skip_outer_expressions(
         node,
@@ -1201,7 +1201,7 @@ pub fn skip_partially_emitted_expressions(node: Node) -> Node {
 }
 
 // Walks up the parents of a parenthesized expression to find the containing node
-// Go: ast/utilities.go:894 WalkUpParenthesizedExpressions
+// Go: ast/utilities.go:892 WalkUpParenthesizedExpressions
 pub fn walk_up_parenthesized_expressions(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedExpression {
         node = node.parent();
@@ -1210,7 +1210,7 @@ pub fn walk_up_parenthesized_expressions(mut node: Node) -> Node {
 }
 
 // Walks up the parents of a parenthesized type to find the containing node
-// Go: ast/utilities.go:902 WalkUpParenthesizedTypes
+// Go: ast/utilities.go:900 WalkUpParenthesizedTypes
 pub fn walk_up_parenthesized_types(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedType {
         node = node.parent();
@@ -1219,7 +1219,7 @@ pub fn walk_up_parenthesized_types(mut node: Node) -> Node {
 }
 
 // Walks up the parents of a node to find the containing SourceFile
-// Go: ast/utilities.go:910 GetSourceFileOfNode
+// Go: ast/utilities.go:908 GetSourceFileOfNode
 // PERF: no walk for a node of a static file: it is in the memory of the file.
 pub fn get_source_file_of_node(node: Node) -> Node {
     if let Some(file) = static_go_file(node.file_index()) {
@@ -1240,7 +1240,7 @@ fn walk_to_source_file(mut node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:948 SetParentInChildren
+// Go: ast/utilities.go:946 SetParentInChildren
 pub fn set_parent_in_children(node: Node) {
     node.each_child(|child| {
         child.set_parent(node);

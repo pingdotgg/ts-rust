@@ -225,7 +225,11 @@ impl Orchestrator {
 
     // Go: build/orchestrator.go:94 (*Orchestrator).relativeFileName
     pub fn relative_file_name(&self, file_name: &str) -> String {
-        convert_to_relative_path(file_name, &self.compare_paths_options)
+        relative_name_from_directory(
+            &self.compare_paths_options.current_directory,
+            file_name,
+            self.compare_paths_options.use_case_sensitive_file_names,
+        )
     }
 
     // Go: build/orchestrator.go:97 (*Orchestrator).toPath (at 673a5f17d713; removed by
@@ -317,7 +321,7 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:150 (*Orchestrator).Upstream
+    // Go: build/orchestrator.go:161 (*Orchestrator).Upstream
     pub fn upstream(&self, config_name: &str) -> Vec<String> {
         let path = self.to_path(config_name);
         let task = self.get_task(&path);
@@ -328,7 +332,7 @@ impl Orchestrator {
             .collect()
     }
 
-    // Go: build/orchestrator.go:158 (*Orchestrator).Downstream
+    // Go: build/orchestrator.go:169 (*Orchestrator).Downstream
     pub fn downstream(&self, config_name: &str) -> Vec<String> {
         let path = self.to_path(config_name);
         let task = self.get_task(&path);
@@ -339,7 +343,7 @@ impl Orchestrator {
             .collect()
     }
 
-    // Go: build/orchestrator.go:166 (*Orchestrator).getTask
+    // Go: build/orchestrator.go:177 (*Orchestrator).getTask
     pub fn get_task(&self, path: &Path) -> Rc<RefCell<BuildTask>> {
         match self.tasks.get(path) {
             Some(task) => task.clone(),
@@ -347,7 +351,7 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:174 (*Orchestrator).createBuildTasks
+    // Go: build/orchestrator.go:185 (*Orchestrator).createBuildTasks
     // PORT: Go queues the parse of each config on a work group (:176), and
     // each parse queues the parses of its references. The "already a task"
     // check (`LoadOrStore`, :198) runs when a parse runs. With
@@ -459,7 +463,7 @@ impl Orchestrator {
         );
     }
 
-    // Go: build/orchestrator.go:210 (*Orchestrator).setupBuildTask
+    // Go: build/orchestrator.go:227 (*Orchestrator).setupBuildTask
     // PORT: the Go `built` and `done` channels are dropped (see top).
     fn setup_build_task(
         &mut self,
@@ -606,7 +610,7 @@ impl Orchestrator {
         self.schedule_order = self.compute_schedule_order(&self.order);
     }
 
-    // Go: build/orchestrator.go:290 (*Orchestrator).Start
+    // Go: build/orchestrator.go:340 (*Orchestrator).Start
     // tsc -b entrypoint
     // PORT: Go `start` sets `result.Result.Watcher = o` in watch mode. The
     // watcher is the boxed orchestrator, so `Start` sets it after `start`.
@@ -628,7 +632,7 @@ impl Orchestrator {
         result
     }
 
-    // Go: build/orchestrator.go:295 (*Orchestrator).Build (ts#64158)
+    // Go: build/orchestrator.go:345 (*Orchestrator).Build (ts#64158)
     // orchestrator.Build() entrypoint for api
     // PORT: in watch mode the result has no watcher (see `start_exported`).
     pub fn build(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
@@ -636,7 +640,7 @@ impl Orchestrator {
         self.start(ctx, project, false /*onlyReferences*/)
     }
 
-    // Go: build/orchestrator.go:301 (*Orchestrator).BuildReferences (ts#64158)
+    // Go: build/orchestrator.go:351 (*Orchestrator).BuildReferences (ts#64158)
     // orchestrator.BuildReferences() entrypoint for api
     pub fn build_references(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
         self.recheck_all_projects(ctx, project);
@@ -742,13 +746,13 @@ impl Orchestrator {
         self.reset_caches();
     }
 
-    // Go: build/orchestrator.go:354 (*Orchestrator).Clean (ts#64158)
+    // Go: build/orchestrator.go:416 (*Orchestrator).Clean (ts#64158)
     // orchestrator.Clean() entrypoint for api
     pub fn clean_exported(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
         self.clean(ctx, project, false)
     }
 
-    // Go: build/orchestrator.go:359 (*Orchestrator).CleanReferences (ts#64158)
+    // Go: build/orchestrator.go:421 (*Orchestrator).CleanReferences (ts#64158)
     // orchestrator.CleanReferences() entrypoint for api
     pub fn clean_references(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
         self.clean(ctx, project, true)
@@ -849,7 +853,7 @@ impl Orchestrator {
         result
     }
 
-    // Go: build/orchestrator.go:417 (*Orchestrator).getBuildOrderFor (ts#64158)
+    // Go: build/orchestrator.go:495 (*Orchestrator).getBuildOrderFor (ts#64158)
     // PORT: Go returns `o.order` itself for an empty project; this clones it.
     fn get_build_order_for(&self, project: &str) -> (Vec<String>, bool) {
         if project.is_empty() {
@@ -994,10 +998,10 @@ impl Orchestrator {
         num_routines
     }
 
-    // Go: build/orchestrator.go:921 (*Orchestrator).rangeTasks over
+    // Go: build/orchestrator.go:1027 (*Orchestrator).rangeTasks over
     // `scheduleOrder` with build/orchestrator.go:955
     // (*Orchestrator).buildOrCleanProject, and the reporting goroutine of
-    // build/orchestrator.go:869 buildOrCleanOrder over `order` (ts#64220,
+    // build/orchestrator.go:960 buildOrCleanOrder over `order` (ts#64220,
     // ts#64158, ts#64615).
     // PORT: see the top comment for the schedule. `schedule_order` holds the
     // configs of `order`, sorted by dependency depth. Go `numRoutines <= 0`
@@ -1202,7 +1206,7 @@ impl Orchestrator {
     }
 
     /// Go `&taskResult{}` with the two reporters that
-    /// `buildOrCleanProject` (build/orchestrator.go:955) sets.
+    /// `buildOrCleanProject` (build/orchestrator.go:1061) sets.
     fn new_task_result(&self) -> TaskResult {
         let builder: Rc<RefCell<Vec<u8>>> = Rc::default();
         TaskResult {
@@ -1218,7 +1222,7 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:955 (*Orchestrator).buildOrCleanProject,
+    // Go: build/orchestrator.go:1061 (*Orchestrator).buildOrCleanProject,
     // after the build (ts#64220).
     fn task_built(&self, task: &mut BuildTask) {
         task.state = TaskState::Done;
@@ -1418,7 +1422,7 @@ impl Orchestrator {
             .append(&mut result.files_to_delete);
     }
 
-    // Go: build/orchestrator.go:979 (*Orchestrator).createBuilderStatusReporter
+    // Go: build/orchestrator.go:1085 (*Orchestrator).createBuilderStatusReporter
     // PORT: `writer` is Go `o.getWriter(task)` (build/orchestrator.go:972):
     // the builder of the task's result, or the system's writer.
     fn create_builder_status_reporter(&self, writer: Writer) -> DiagnosticReporter {
@@ -1431,7 +1435,7 @@ impl Orchestrator {
         )
     }
 
-    // Go: build/orchestrator.go:983 (*Orchestrator).createDiagnosticReporter
+    // Go: build/orchestrator.go:1089 (*Orchestrator).createDiagnosticReporter
     fn create_diagnostic_reporter(&self, writer: Writer) -> DiagnosticReporter {
         create_diagnostic_reporter(
             &*self.opts.sys,
@@ -1518,7 +1522,7 @@ impl BuildInfoPrefetch {
     }
 }
 
-// Go: build/orchestrator.go:987 NewOrchestrator
+// Go: build/orchestrator.go:1093 NewOrchestrator
 pub fn new_orchestrator(opts: Options) -> Orchestrator {
     // Go: the `comparePathsOptions` field of the `Orchestrator` literal.
     let compare_paths_options = ComparePathsOptions {

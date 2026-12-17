@@ -399,7 +399,7 @@ fn from_lsp_position_all(
     }
 }
 
-// Go: ls/lsconv/converters_test.go:279 TestConvertersInvalidUTF8
+// Go: ls/lsconv/converters_test.go:304 TestConvertersInvalidUTF8
 /// TestConvertersInvalidUTF8 verifies behavior on text containing invalid UTF-8
 /// sequences (e.g. lone continuation bytes). Node's TextDecoder substitutes such
 /// bytes with U+FFFD, so the JS-reference test cannot cover this; we assert the
@@ -464,7 +464,7 @@ fn test_converters_invalid_utf8() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ls/lsconv/converters_test.go:340 jsReferenceScript
+// Go: ls/lsconv/converters_test.go:365 jsReferenceScript
 /// jsReferenceScript is a Node.js script that, given a list of UTF-8 byte buffers,
 /// computes the authoritative mapping between (line, character in UTF-16 code units)
 /// and UTF-8 byte offsets. See the Go file for the full description.
@@ -540,7 +540,7 @@ function utf8SeqLen(b) {
 /// Go `jsTuple`: (bytePos, line, char).
 type JsTuple = (i32, u32, u32);
 
-// Go: ls/lsconv/converters_test.go:415 runJSReference
+// Go: ls/lsconv/converters_test.go:440 runJSReference
 /// None when node is not available (Go `t.Skipf`).
 fn run_js_reference(texts: &[&str]) -> Option<Vec<Vec<JsTuple>>> {
     // Build a length-prefixed binary stream of the raw UTF-8 bytes:
@@ -620,7 +620,7 @@ fn run_js_reference(texts: &[&str]) -> Option<Vec<Vec<JsTuple>>> {
     Some(out)
 }
 
-// Go: ls/lsconv/converters_test.go:449 TestConvertersAgainstJSReference
+// Go: ls/lsconv/converters_test.go:474 TestConvertersAgainstJSReference
 /// TestConvertersAgainstJSReference cross-checks the Go UTF-16 conversions against
 /// authoritative results computed by Node.js using real UTF-16 string semantics.
 #[test]
@@ -817,8 +817,8 @@ fn test_resolve_organize_imports_sort() {
 // ls/lsutil/userpreferences_test.go
 // ---------------------------------------------------------------------------
 
-// Go: ls/lsutil/userpreferences_test.go:101 fillNonZeroValues
-// Go: ls/lsutil/userpreferences_test.go:128 getValidStringValue
+// Go: ls/lsutil/userpreferences_test.go:102 fillNonZeroValues
+// Go: ls/lsutil/userpreferences_test.go:129 getValidStringValue
 // PORT: Go fills every settable field by reflection: bool true, ints 1,
 // unsigned ints (core.Tristate) 1 (TSFalse), a valid value for the string
 // enums, "test" for other strings, []string{"test"}, and nested structs the
@@ -923,7 +923,7 @@ fn fill_non_zero_values() -> UserPreferences {
     }
 }
 
-// Go: ls/lsutil/userpreferences_test.go:150 TestUserPreferencesRoundtrip
+// Go: ls/lsutil/userpreferences_test.go:153 TestUserPreferencesRoundtrip
 // PORT: the `withConfig` subtest is not ported (see the module comment).
 #[test]
 fn test_user_preferences_roundtrip() {
@@ -967,7 +967,7 @@ fn object<'a>(
     }
 }
 
-// Go: ls/lsutil/userpreferences_test.go:177 TestUserPreferencesSerialize
+// Go: ls/lsutil/userpreferences_test.go:180 TestUserPreferencesSerialize
 #[test]
 fn test_user_preferences_serialize() {
     let mut t = Subtests::new("TestUserPreferencesSerialize");
@@ -1076,7 +1076,7 @@ fn items(entries: &[(&str, LspAny)]) -> IndexMap<String, LspAny> {
     }
 }
 
-// Go: ls/lsutil/userpreferences_test.go:517 TestUserPreferencesLocale
+// Go: ls/lsutil/userpreferences_test.go:520 TestUserPreferencesLocale
 #[test]
 fn test_user_preferences_locale() {
     let prefs = parse_user_preferences(&items(&[
@@ -1090,7 +1090,7 @@ fn test_user_preferences_locale() {
     assert_eq!(prefs.locale, "fr");
 }
 
-// Go: ls/lsutil/userpreferences_test.go:532 TestUserPreferencesReportStyleChecksAsWarnings
+// Go: ls/lsutil/userpreferences_test.go:535 TestUserPreferencesReportStyleChecksAsWarnings
 #[test]
 fn test_user_preferences_report_style_checks_as_warnings() {
     let mut t = Subtests::new("TestUserPreferencesReportStyleChecksAsWarnings");
@@ -1134,7 +1134,7 @@ fn test_user_preferences_report_style_checks_as_warnings() {
     t.finish();
 }
 
-// Go: ls/lsutil/userpreferences_test.go:711 TestUserPreferencesParseATA
+// Go: ls/lsutil/userpreferences_test.go:714 TestUserPreferencesParseATA
 #[test]
 fn test_user_preferences_parse_ata() {
     let mut t = Subtests::new("TestUserPreferencesParseATA");
@@ -1219,7 +1219,7 @@ fn test_user_preferences_parse_ata() {
     t.finish();
 }
 
-// Go: ls/lsutil/userpreferences_test.go:619 TestParseUserPreferencesEditorFormatting
+// Go: ls/lsutil/userpreferences_test.go:622 TestParseUserPreferencesEditorFormatting
 // PORT: Go writes the numbers as Go `int`; a JSON number is `LspAny::Number`.
 #[test]
 fn test_parse_user_preferences_editor_formatting() {

@@ -27,3 +27,23 @@ pub fn sender(info: &libc::siginfo_t) -> i32 {
     // SAFETY: a field with a number.
     unsafe { info.si_pid() }
 }
+
+/// Takes those of `signals` that have come to this process and that no thread
+/// has taken yet: their handlers run in this thread. The system gives a signal
+/// to one thread, and its handler runs only when that thread runs again.
+pub fn take_waiting(signals: &[i32]) {
+    let mut set = std::mem::MaybeUninit::<libc::sigset_t>::zeroed();
+    let mut before = std::mem::MaybeUninit::<libc::sigset_t>::zeroed();
+    // SAFETY: the sets are plain structures of this frame. When a call changes
+    // the signals that this thread blocks, and one that it does not block is
+    // waiting, the thread takes it before the call returns.
+    unsafe {
+        libc::sigemptyset(set.as_mut_ptr());
+        for &signal in signals {
+            libc::sigaddset(set.as_mut_ptr(), signal);
+        }
+        if libc::pthread_sigmask(libc::SIG_BLOCK, set.as_ptr(), before.as_mut_ptr()) == 0 {
+            libc::pthread_sigmask(libc::SIG_SETMASK, before.as_ptr(), std::ptr::null_mut());
+        }
+    }
+}

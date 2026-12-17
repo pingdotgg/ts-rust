@@ -195,7 +195,7 @@ fn test_content_mapper_include_affects_identity() {
     assert_eq!(identity_of(&mapper), unfiltered);
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:72 fakeBuildInfoReader
+// Go: incremental/buildinfo_contentmapper_test.go:95 fakeBuildInfoReader
 struct FakeBuildInfoReader {
     build_info: Option<BuildInfo>,
 }
@@ -206,7 +206,7 @@ impl BuildInfoReader for FakeBuildInfoReader {
     }
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:80 fakeContentMapperProject
+// Go: incremental/buildinfo_contentmapper_test.go:103 fakeContentMapperProject
 // PORT: Go returns `p.identities, p.err`; with an error, the port returns
 // only the error.
 #[derive(Clone, Default)]
@@ -258,7 +258,7 @@ fn host_with_project(project: &FakeContentMapperProject) -> Rc<dyn CompilerHost>
     )
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:100 TestDynamicContentMapperIdentities
+// Go: incremental/buildinfo_contentmapper_test.go:123 TestDynamicContentMapperIdentities
 #[test]
 fn test_dynamic_content_mapper_identities() {
     let config = config_with_mappers(vec![Rc::new(Mapper {
@@ -301,7 +301,7 @@ fn test_dynamic_content_mapper_identities() {
     );
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:121 TestContentMapperIdentityError
+// Go: incremental/buildinfo_contentmapper_test.go:144 TestContentMapperIdentityError
 #[test]
 fn test_content_mapper_identity_error() {
     let want = errors::new("identity failed");
@@ -314,7 +314,7 @@ fn test_content_mapper_identity_error() {
     }
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:129 TestReadBuildInfoProgramContentMapperIdentityMismatch
+// Go: incremental/buildinfo_contentmapper_test.go:152 TestReadBuildInfoProgramContentMapperIdentityMismatch
 #[test]
 fn test_read_build_info_program_content_mapper_identity_mismatch() {
     // An otherwise-valid, incremental build info whose recorded mapper identity differs from the current

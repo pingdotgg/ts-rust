@@ -2,8 +2,8 @@
 //! (bigsort1).
 //!
 //! Go sorts the members of each union with `slices.SortStableFunc(types,
-//! CompareTypes)` (checker/checker.go:26362 addTypesToUnion,
-//! checker/utilities.go:418 CompareTypes). The port merges the sorted runs
+//! CompareTypes)` (checker/checker.go:26765 addTypesToUnion,
+//! checker/utilities.go:417 CompareTypes). The port merges the sorted runs
 //! of the list (`Checker::merge_sorted_runs` in checker/union_runs.rs), which
 //! must give Go's order. Here a tuple of 5,729 members in a shuffled order
 //! (string literals, interfaces, 5,120 intersections of two interfaces, and

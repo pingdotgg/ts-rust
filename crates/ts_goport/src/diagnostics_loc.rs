@@ -21,7 +21,7 @@ use goport_cell::once::{LazyLock, OnceLock};
 use std::io::Read;
 use std::sync::{Mutex, PoisonError};
 
-// Go: diagnostics/diagnostics.go:44 Key
+// Go: diagnostics/diagnostics.go:41 Key
 // PORT: a key is a `&str` (`Message::key`); catalogs map `String` keys.
 
 /// A localized message catalog: message key to localized text.
@@ -212,7 +212,7 @@ locale_data!(RU_RU_DATA, ru_ru, "ru-RU.json.gz");
 // Go: diagnostics/loc_generated.go:147 trTRData, trTR
 locale_data!(TR_TR_DATA, tr_tr, "tr-TR.json.gz");
 
-// Go: diagnostics/diagnostics.go:67 (*Message).Localize
+// Go: diagnostics/diagnostics.go:65 (*Message).Localize
 /// PORT: Go takes `...any` and stringifies them (`StringifyArgs`); Rust
 /// callers pass the strings.
 pub fn message_localize(m: &'static Message, locale: &Locale, args: &[String]) -> String {

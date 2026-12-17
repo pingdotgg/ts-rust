@@ -109,7 +109,7 @@ function f() {}";
     }
 }
 
-// Go: astnav/tokens_test.go:111 TestFindPrecedingTokenAtEndOfFile
+// Go: astnav/tokens_test.go:110 TestFindPrecedingTokenAtEndOfFile
 #[test]
 fn test_find_preceding_token_at_end_of_file() {
     let text = "const value = 1;";
@@ -117,12 +117,12 @@ fn test_find_preceding_token_at_end_of_file() {
     assert_eq!(token.kind(), SyntaxKind::SemicolonToken);
 }
 
-// Go: astnav/tokens_test.go:118 parseTypeScript
+// Go: astnav/tokens_test.go:117 parseTypeScript
 fn parse_type_script(text: &str) -> Node {
     parse_file("/file.ts", text)
 }
 
-// Go: astnav/tokens_test.go:122 parseFile
+// Go: astnav/tokens_test.go:121 parseFile
 fn parse_file(file_name: &str, text: &str) -> Node {
     parse_source_file(
         &SourceFileParseOptions {
@@ -136,7 +136,7 @@ fn parse_file(file_name: &str, text: &str) -> Node {
     .root
 }
 
-// Go: astnav/tokens_test.go:130 tokenRun
+// Go: astnav/tokens_test.go:129 tokenRun
 #[derive(Clone, Debug)]
 struct TokenRun {
     start_pos: i32,
@@ -152,7 +152,7 @@ goport_util::json_struct!(struct TokenRun {
     node_pos: "nodePos" plain, node_end: "nodeEnd" plain,
 });
 
-// Go: astnav/tokens_test.go:138 baselineGoTokensJSON
+// Go: astnav/tokens_test.go:137 baselineGoTokensJSON
 fn baseline_go_tokens_json(
     test: &'static str,
     function_name: &str,
@@ -213,7 +213,7 @@ fn baseline_go_tokens_json(
     t.finish();
 }
 
-// Go: astnav/tokens_test.go:189 toTokenInfo
+// Go: astnav/tokens_test.go:182 toTokenInfo
 fn token_kind_name(node: Node) -> &'static str {
     match node.kind() {
         SyntaxKind::EndOfFile => "EndOfFileToken",

@@ -583,7 +583,7 @@ impl TestSys {
             shared.default_libs.clone(),
             shared.written_files.clone(),
         );
-        // Go: sys.go:136 `NewMockWatchBackend()` with `DirectoryExists` of
+        // Go: sys.go:146 `NewMockWatchBackend()` with `DirectoryExists` of
         // the map file system (`sys.fs.FS`), and (sys.go:138)
         // `UseCaseSensitiveFileNames = !tscInput.ignoreCase`, which is the
         // map file system's value.
@@ -613,12 +613,12 @@ impl TestSys {
         }
     }
 
-    // Go: sys.go:178 Now
+    // Go: sys.go:190 Now
     pub fn now(&self) -> SystemTime {
         self.shared.clock.now()
     }
 
-    // Go: sys.go:182 SinceStart
+    // Go: sys.go:194 SinceStart
     pub fn since_start(&self) -> Duration {
         self.shared.clock.since_start()
     }
@@ -1045,17 +1045,17 @@ impl System for TestSys {
     ) -> Result<Arc<dyn ProcessExitState>, GoError> {
         contentmappertest::new_spawner().spawn(command, dir, stderr)
     }
-    // Go: sys.go:178 Now
+    // Go: sys.go:190 Now
     fn now(&self) -> SystemTime {
         self.shared.clock.now()
     }
-    // Go: sys.go:182 SinceStart
+    // Go: sys.go:194 SinceStart
     fn since_start(&self) -> Duration {
         self.shared.clock.since_start()
     }
 }
 
-// Go: sys.go:171 `_ tsc.CommandLineTesting = (*TestSys)(nil)`
+// Go: sys.go:187 `_ tsc.CommandLineTesting = (*TestSys)(nil)`
 // PORT: `Rc<TestSys>` is the `Rc<dyn CommandLineTesting>` of the child
 // hooks (child.rs).
 impl CommandLineTesting for TestSys {

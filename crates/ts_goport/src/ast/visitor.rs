@@ -284,7 +284,7 @@ fn visit_slice_changed(v: &mut dyn NodeVisitor<'_>, nodes: &[Node]) -> Option<No
     updated
 }
 
-// Go: ast/visitor.go:260 liftToBlock
+// Go: ast/visitor.go:268 liftToBlock
 fn lift_to_block(v: &dyn NodeVisitor<'_>, mut node: Node) -> Node {
     if node.is_nil() || node.kind() == SyntaxKind::SyntaxList {
         let nodes = node.syntax_children();
@@ -303,7 +303,7 @@ fn lift_to_block(v: &dyn NodeVisitor<'_>, mut node: Node) -> Node {
 
 // The unexported visit methods of Go, which call the hooks.
 
-// Go: ast/visitor.go:194 visitNode
+// Go: ast/visitor.go:202 visitNode
 fn visit_child_node(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     match v.hook_node(node) {
         Some(visited) => visited,
@@ -311,7 +311,7 @@ fn visit_child_node(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     }
 }
 
-// Go: ast/visitor.go:201 visitEmbeddedStatement
+// Go: ast/visitor.go:209 visitEmbeddedStatement
 fn visit_child_statement(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     if let Some(ec) = v.emit_context() {
         return ec.visit_embedded_statement(node, v);
@@ -322,7 +322,7 @@ fn visit_child_statement(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     visit_embedded_statement(v, node)
 }
 
-// Go: ast/visitor.go:225 visitToken
+// Go: ast/visitor.go:233 visitToken
 fn visit_child_token(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     match v.hook_token(node) {
         Some(visited) => visited,
@@ -418,7 +418,7 @@ pub fn visit_fields(
     v.factory().update(node, slots.words())
 }
 
-// Go: ast/visitor.go:187 VisitEachChild, ast/ast_generated.go:9114 (n *Node) VisitEachChild
+// Go: ast/visitor.go:187 VisitEachChild, ast/ast_generated.go:9329 (n *Node) VisitEachChild
 /// Visits each child field of a Node, nil fields too, possibly returning a new
 /// Node of the same kind in its place. Panics when the visit of a required
 /// child that is there returns nil.

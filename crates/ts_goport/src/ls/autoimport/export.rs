@@ -82,7 +82,7 @@ impl ModuleID {
     }
 }
 
-// Go: ls/autoimport/export.go:65 ExportID
+// Go: ls/autoimport/export.go:63 ExportID
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExportID {
     pub module_id: ModuleID,
@@ -112,7 +112,7 @@ go_enum!(ExportSyntax, u8 {
     COMMON_JS_EXPORTS_PROPERTY = 9; // ExportSyntaxCommonJSExportsProperty
 });
 
-// Go: ls/autoimport/export.go:94 Export
+// Go: ls/autoimport/export.go:92 Export
 // PORT: Go embeds `ExportID`; it is the nested `export_id` field, and `Deref`
 // promotes its fields (`export.module_id`, `export.export_name`) as Go does.
 // Go `*Export` values are shared (`Rc<Export>`) once they are complete.
@@ -156,7 +156,7 @@ impl std::ops::DerefMut for Export {
 }
 
 impl Export {
-    // Go: ls/autoimport/export.go:71 Name
+    // Go: ls/autoimport/export.go:116 Name
     pub fn name(&self) -> String {
         if !self.local_name.is_empty() {
             return self.local_name.clone();
@@ -167,13 +167,13 @@ impl Export {
         self.export_id.export_name.clone()
     }
 
-    // Go: ls/autoimport/export.go:81 IsRenameable
+    // Go: ls/autoimport/export.go:126 IsRenameable
     pub fn is_renameable(&self) -> bool {
         self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
             || self.export_id.export_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     }
 
-    // Go: ls/autoimport/export.go:132 AmbientModuleName
+    // Go: ls/autoimport/export.go:130 AmbientModuleName
     pub fn ambient_module_name(&self) -> String {
         // ts#64159: the module ID kind, not the shape of the name.
         if self.export_id.module_id.is_ambient() {
@@ -182,13 +182,13 @@ impl Export {
         String::new()
     }
 
-    // Go: ls/autoimport/export.go:92 IsUnresolvedAlias
+    // Go: ls/autoimport/export.go:137 IsUnresolvedAlias
     pub fn is_unresolved_alias(&self) -> bool {
         self.flags == SymbolFlags::ALIAS
     }
 }
 
-// Go: ls/autoimport/export.go:96 SymbolToExport
+// Go: ls/autoimport/export.go:141 SymbolToExport
 // PORT: Go `*Export` result; nil is `None`.
 pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>> {
     let parent = symbol.parent();
@@ -253,7 +253,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     )
 }
 
-// Go: ls/autoimport/export.go:128 tryGetModuleExport
+// Go: ls/autoimport/export.go:173 tryGetModuleExport
 pub fn try_get_module_export(
     export_name: &str,
     target: SymbolId,
@@ -273,7 +273,7 @@ pub fn try_get_module_export(
     None
 }
 
-// Go: ls/autoimport/export.go:136 extractFirstExport
+// Go: ls/autoimport/export.go:181 extractFirstExport
 pub fn extract_first_export(
     symbol: SymbolId,
     ch: &mut Checker,

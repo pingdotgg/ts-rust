@@ -13,7 +13,7 @@ use crate::frontend::prelude::*;
 use crate::frontend::stringutil_ls::equate_string_case_insensitive;
 use goport_cell::sorted_map::SortedMap;
 
-// Go: tsoptions/contentmappers.go:34 resolveContentMapperManifest (ts#64581, ts#64837, ts#65105)
+// Go: tsoptions/contentmappers.go:35 resolveContentMapperManifest (ts#64581, ts#64837, ts#65105)
 // resolveContentMapperManifest locates packageName as a directory path relative to containingFile or in
 // node_modules (walking up via node module resolution) and reads its package.json to produce the mapper's manifest
 // and package directory. It never executes the package. On failure it returns a diagnostic describing why
@@ -160,7 +160,7 @@ fn read_content_mapper_manifest(
     })
 }
 
-// Go: tsoptions/tsconfigparsing.go:1342 parseJsonConfigFileContentWorker (tsgo#4712, ts#64581, ts#65047)
+// Go: tsoptions/tsconfigparsing.go:1176 parseJsonConfigFileContentWorker (tsgo#4712, ts#64581, ts#65047)
 /// The content mappers of a config: the part of the Go function for the list
 /// `contentMappers` (`values`). `containing_file` is the config that declares
 /// them, and `base_path` is the directory of the config that is parsed.

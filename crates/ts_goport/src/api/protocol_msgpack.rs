@@ -57,7 +57,7 @@ pub struct MessagePackProtocol {
 // Go: protocol_msgpack.go:46
 // var _ Protocol = (*MessagePackProtocol)(nil) is the `impl Protocol` below.
 
-// Go: protocol_msgpack.go:50 NewMessagePackProtocol
+// Go: protocol_msgpack.go:62 NewMessagePackProtocol
 // NewMessagePackProtocol creates a new msgpack protocol handler.
 // PORT: Go takes an `io.ReadWriter`; the port takes the shared connection.
 pub fn new_message_pack_protocol(rw: Arc<dyn ReadWriteCloser>) -> MessagePackProtocol {
@@ -68,7 +68,7 @@ pub fn new_message_pack_protocol(rw: Arc<dyn ReadWriteCloser>) -> MessagePackPro
 }
 
 impl Protocol for MessagePackProtocol {
-    // Go: protocol_msgpack.go:58 ReadMessage
+    // Go: protocol_msgpack.go:76 ReadMessage
     // ReadMessage implements Protocol.
     fn read_message(&mut self) -> Result<Message, GoError> {
         let (msg_type, method, payload) = self.read_tuple()?;
@@ -116,7 +116,7 @@ impl Protocol for MessagePackProtocol {
         Ok(msg)
     }
 
-    // Go: protocol_msgpack.go:184 WriteRequest
+    // Go: protocol_msgpack.go:202 WriteRequest
     // WriteRequest implements Protocol.
     fn write_request(
         &mut self,
@@ -139,7 +139,7 @@ impl Protocol for MessagePackProtocol {
         )
     }
 
-    // Go: protocol_msgpack.go:194 WriteNotification
+    // Go: protocol_msgpack.go:212 WriteNotification
     // WriteNotification implements Protocol.
     fn write_notification(
         &mut self,
@@ -150,7 +150,7 @@ impl Protocol for MessagePackProtocol {
         self.write_request(None, method, params)
     }
 
-    // Go: protocol_msgpack.go:200 WriteResponse
+    // Go: protocol_msgpack.go:218 WriteResponse
     // WriteResponse implements Protocol.
     fn write_response(
         &mut self,
@@ -184,7 +184,7 @@ impl Protocol for MessagePackProtocol {
         self.write_tuple(MessageType::RESPONSE, &method, payload)
     }
 
-    // Go: protocol_msgpack.go:223 WriteError
+    // Go: protocol_msgpack.go:241 WriteError
     // WriteError implements Protocol.
     fn write_error(
         &mut self,
@@ -253,7 +253,7 @@ impl MessagePackProtocol {
         Ok((msg_type, method, payload))
     }
 
-    // Go: protocol_msgpack.go:146 readBin
+    // Go: protocol_msgpack.go:164 readBin
     fn read_bin(&mut self) -> Result<Vec<u8>, GoError> {
         let t = read_byte(&mut self.r)?;
 
@@ -305,7 +305,7 @@ impl MessagePackProtocol {
         self.w.flush().map_err(io_error)
     }
 
-    // Go: protocol_msgpack.go:251 writeBin
+    // Go: protocol_msgpack.go:269 writeBin
     fn write_bin(&mut self, data: &[u8]) -> Result<(), GoError> {
         let length = data.len();
         if length < 256 {
@@ -374,7 +374,7 @@ fn write_all<W: Write>(w: &mut W, data: &[u8]) -> Result<(), GoError> {
     w.write_all(data).map_err(io_error)
 }
 
-// Go: protocol_msgpack.go:281 RawBinary
+// Go: protocol_msgpack.go:299 RawBinary
 // RawBinary is a marker type for binary data that should be written
 // directly by MessagePackProtocol instead of being JSON-encoded.
 #[derive(Clone, Debug, Default, PartialEq)]

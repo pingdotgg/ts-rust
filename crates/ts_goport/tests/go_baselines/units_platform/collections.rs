@@ -20,12 +20,12 @@ use rustc_hash::FxHashMap;
 use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::json_ext::LspAny;
 
-// Go: ordered_map_test.go:138 padInt
+// Go: ordered_map_test.go:183 padInt
 fn pad_int(n: i32) -> String {
     format!("{n:10}")
 }
 
-// Go: ordered_map_test.go:13 TestOrderedMap
+// Go: ordered_map_test.go:52 TestOrderedMap
 #[test]
 fn test_ordered_map() {
     let mut m: IndexMap<i32, String> = IndexMap::new();
@@ -86,7 +86,7 @@ fn test_ordered_map() {
     assert_eq!(m.len(), 0);
 }
 
-// Go: ordered_map_test.go:106 TestOrderedMapClone
+// Go: ordered_map_test.go:145 TestOrderedMapClone
 #[test]
 fn test_ordered_map_clone() {
     let mut m: IndexMap<i32, &str> = IndexMap::new();
@@ -110,7 +110,7 @@ fn test_ordered_map_clone() {
     assert_eq!(clone.values().copied().collect::<Vec<_>>(), ["one", "two"]);
 }
 
-// Go: ordered_map_test.go:132 TestOrderedMapClear
+// Go: ordered_map_test.go:171 TestOrderedMapClear
 #[test]
 fn test_ordered_map_clear() {
     let mut m: IndexMap<i32, &str> = IndexMap::new();
@@ -122,7 +122,7 @@ fn test_ordered_map_clear() {
     assert_eq!(m.len(), 0);
 }
 
-// Go: ordered_map_test.go:148 TestOrderedMapWithSizeHint
+// Go: ordered_map_test.go:187 TestOrderedMapWithSizeHint
 // PORT: see the module comment (capacity in place of allocation count).
 #[test]
 fn test_ordered_map_with_size_hint() {
@@ -153,8 +153,8 @@ fn test_ordered_map_delete_suffix() {
     assert_eq!(m.values().copied().collect::<Vec<_>>(), ["one", "new"]);
 }
 
-// Go: ordered_map_test.go:161 TestOrderedMapUnmarshalJSON
-// Go: ordered_map_test.go:170 testOrderedMapUnmarshalJSON (subtest UnmarshalJSONV2)
+// Go: ordered_map_test.go:200 TestOrderedMapUnmarshalJSON
+// Go: ordered_map_test.go:209 testOrderedMapUnmarshalJSON (subtest UnmarshalJSONV2)
 // PORT: Go `OrderedMap[string, any]` is `IndexMap<String, LspAny>`. The
 // last Go check (a map with `int` keys) has no port: `IndexMap<i32, _>`
 // has no JSON decode, so that call does not compile.

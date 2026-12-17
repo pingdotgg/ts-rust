@@ -84,13 +84,22 @@ mod on {
 
     /// A new worker starts on this thread.
     pub fn begin() {
-        IS_ON.store(true, Relaxed);
+        // An object that gets the place of another one can be in the page of
+        // another thread.
+        use crate::reuse::{Reuse, mode};
+        IS_ON.store(!matches!(mode(), Reuse::Now | Reuse::Last), Relaxed);
         IS_WORKER.set(true);
     }
 
     /// This thread runs no worker any more.
     pub fn end() {
         IS_WORKER.set(false);
+    }
+
+    /// True between `begin` and `end`.
+    #[must_use]
+    pub fn is_worker() -> bool {
+        IS_WORKER.get()
     }
 
     /// The store has ended.
@@ -211,6 +220,11 @@ mod on {
     #[inline(always)]
     pub fn end() {}
     #[inline(always)]
+    #[must_use]
+    pub fn is_worker() -> bool {
+        false
+    }
+    #[inline(always)]
     pub fn stop() {}
     #[inline(always)]
     pub(crate) fn take(_first_page: u32, _pages: u32) {}
@@ -229,7 +243,7 @@ mod on {
     }
 }
 
-pub use on::{begin, end, stop};
+pub use on::{begin, end, is_worker, stop};
 pub(crate) use on::{check, give, note, take};
 
 #[cfg(all(test, debug_assertions, target_pointer_width = "64"))]

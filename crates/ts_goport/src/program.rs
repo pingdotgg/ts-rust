@@ -454,28 +454,45 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    let set = match SET_EMIT_THREADS.load(Ordering::Relaxed) {
+    set_emit_thread_count()
+        .unwrap_or_else(|| {
+            let cores = available_cores();
+            let checkers = checker_count();
+            if cores <= checkers {
+                return 0;
+            }
+            let programs = EMIT_PROGRAMS.load(Ordering::Relaxed);
+            if cores >= WIDE_CORES
+                && let Some(physical) = physical_core_count()
+                && physical < cores
+            {
+                return physical.saturating_sub(checkers).div_ceil(programs);
+            }
+            cores.div_ceil(programs)
+        })
+        .min(MAX_EMIT_THREADS)
+}
+
+/// The thread count that `set_emit_threads` or `GOPORT_EMIT_THREADS` sets.
+fn set_emit_thread_count() -> Option<usize> {
+    match SET_EMIT_THREADS.load(Ordering::Relaxed) {
         usize::MAX => crate::read_once!(Option<usize>, {
             crate::switch::var("GOPORT_EMIT_THREADS").and_then(|value| value.parse::<usize>().ok())
         }),
         count => Some(count),
-    };
-    set.unwrap_or_else(|| {
-        let cores = available_cores();
-        let checkers = checker_count();
-        if cores <= checkers {
-            return 0;
-        }
-        let programs = EMIT_PROGRAMS.load(Ordering::Relaxed);
-        if cores >= WIDE_CORES
-            && let Some(physical) = physical_core_count()
-            && physical < cores
-        {
-            return physical.saturating_sub(checkers).div_ceil(programs);
-        }
-        cores.div_ceil(programs)
-    })
-    .min(MAX_EMIT_THREADS)
+    }
+}
+
+/// True when `files` are all files of a small program that `tsc -b` compiles beside
+/// others: its checker threads emit them in less time than an emit pool takes
+/// to start.
+// PERF: 200 projects with 6 files each 1.24 s with the pools and 1.14 s without, 20
+// projects with 40 files each (13,000 nodes) 153 and 148 ms.
+pub fn is_small_emit(files: &[Node]) -> bool {
+    let nodes = files.iter().map(|&file| source_file_info(file).node_count);
+    EMIT_PROGRAMS.load(Ordering::Relaxed) > 1
+        && set_emit_thread_count().is_none()
+        && nodes.sum::<usize>() < 20_000
 }
 
 /// What `set_emit_threads` set. `usize::MAX`: nothing.
@@ -1176,7 +1193,7 @@ pub fn try_load_timed(
     go_frontend::try_load_with(config_path, edit_options, times)
 }
 
-// Go: compiler/program.go:600 BindSourceFiles
+// Go: compiler/program.go:661 BindSourceFiles
 // PORT: a bind makes the symbols and flow nodes in a heap of its file, so
 // files bind on any thread in any order. Go gives symbol ids in the bind of
 // a class with private names; here they come after the binds
@@ -1192,22 +1209,37 @@ pub fn bind_all() {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         // PERF: a file of `bind_after_parse` is not read again, unless it has
-        // a class for `give_private_name_class_ids`.
-        let mut notes = vec![None; tables.file_id_limit()];
-        for note in std::mem::take(&mut *bound_after_parse()) {
-            if let Some(slot) = notes.get_mut(note.file.file_index()) {
+        // a class for `give_private_name_class_ids`. A file of an earlier
+        // program is read once.
+        let after_parse = std::mem::take(&mut *bound_after_parse());
+        let ids = if after_parse.is_empty() {
+            0
+        } else {
+            tables.file_id_limit()
+        };
+        let mut by_id = vec![None; ids];
+        for note in after_parse {
+            if let Some(slot) = by_id.get_mut(note.file.file_index()) {
                 *slot = Some(note);
             }
         }
-        let note = |file: Node| -> Option<BindNote> { notes[file.file_index()] };
-        let all = || tables.source_files.iter().copied();
-        let new_files: Vec<Node> = all()
-            .filter(|&file| {
-                note(file).map_or_else(|| !source_file_is_bound(file), |n| n.private_names)
-            })
-            .collect();
-        let mut files = new_files.clone();
-        files.retain(|&file| note(file).is_none());
+        let mut new_files = Vec::new();
+        let mut files = Vec::new();
+        let note = |&file: &Node| -> Option<BindNote> {
+            if let Some(&Some(note)) = by_id.get(file.file_index()) {
+                if note.private_names {
+                    new_files.push(file);
+                }
+                return Some(note);
+            }
+            let note = BindNote::known(file);
+            if note.is_none() && !source_file_is_bound(file) {
+                new_files.push(file);
+                files.push(file);
+            }
+            note
+        };
+        let notes: Vec<Option<BindNote>> = tables.source_files.iter().map(note).collect();
         if files.is_empty() && early.is_none() {
             // All are bound.
         } else if program.single_threaded() || cfg!(target_family = "wasm") {
@@ -1220,7 +1252,7 @@ pub fn bind_all() {
             }
         } else {
             early
-                .get_or_insert_with(|| BindThreads::start(&files))
+                .get_or_insert_with(|| BindThreads::start_by_size(&files))
                 .finish();
             // The files that an early bind did not have.
             for &file in &files {
@@ -1228,7 +1260,8 @@ pub fn bind_all() {
             }
         }
         give_private_name_class_ids(&new_files);
-        BoundFiles::of(all().map(|file| note(file).unwrap_or_else(|| BindNote::of(file))))
+        let notes = tables.source_files.iter().zip(notes);
+        BoundFiles::of(notes.map(|(&file, note)| note.unwrap_or_else(|| BindNote::of(file))))
     });
 }
 
@@ -1270,9 +1303,9 @@ pub(crate) fn bound_files() -> BoundFiles {
 /// What the steps after the bind look for in a file.
 // PERF: the thread that binds the file notes it, when the file is in its cache.
 // To read each file again took one thread 2 ms for the 5,000 files of a web app,
-// before the first check.
-#[derive(Clone, Copy)]
-struct BindNote {
+// before the first check. The file keeps it for the program of the next edit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BindNote {
     file: Node,
     /// `give_private_name_class_ids` finds a class.
     private_names: bool,
@@ -1283,15 +1316,22 @@ struct BindNote {
 }
 
 impl BindNote {
+    /// The note of a file that an earlier program had.
+    fn known(file: Node) -> Option<Self> {
+        with_go_file(file.file_index(), |data| data.bind_note.get().copied())
+    }
+
     /// The note of a bound file.
     fn of(file: Node) -> Self {
-        BindNote {
-            file,
-            private_names: !file_bind_data(file).private_name_classes.is_empty(),
-            changes_globals: crate::checker::changes_globals(file),
-            is_js: is_source_file_js(file),
-            is_declaration_file: source_file_info(file).is_declaration_file,
-        }
+        with_go_file(file.file_index(), |data| {
+            *data.bind_note.get_or_init(|| BindNote {
+                file,
+                private_names: !file_bind_data(file).private_name_classes.is_empty(),
+                changes_globals: crate::checker::changes_globals(file),
+                is_js: data.is_js(),
+                is_declaration_file: data.is_declaration_file,
+            })
+        })
     }
 }
 
@@ -1664,9 +1704,20 @@ impl BindThreads {
     /// Starts the bind of `files` on `bind_thread_count` threads, less the
     /// thread that calls `finish`.
     fn start(files: &[Node]) -> Self {
+        Self::start_on(bind_thread_count(files.len()), files)
+    }
+
+    /// As `start`, with fewer threads for a small program.
+    // PERF: a new thread helps only when 10,000 nodes are left for it.
+    fn start_by_size(files: &[Node]) -> Self {
+        let nodes = files.iter().map(|&file| source_file_info(file).node_count);
+        let most = nodes.sum::<usize>() / 10_000 + 1;
+        Self::start_on(bind_thread_count(files.len()).min(most), files)
+    }
+
+    fn start_on(count: usize, files: &[Node]) -> Self {
         let queue = OfThreads::new(BindQueue::new(files));
-        let count = bind_thread_count(files.len()).min(files.len());
-        let threads = (1..count)
+        let threads = (1..count.min(files.len()))
             .map(|_| {
                 let queue = queue.clone();
                 let seed = WorkerSeed::take_unbuilt();
@@ -1689,8 +1740,12 @@ impl BindThreads {
         // The bind threads do not read the shared state that the program
         // makes on first use (the symlink cache), so this thread builds it
         // while they bind. A later seed (the checker pool) finds it built.
-        // Go builds it on first use (program.go:2330).
-        go_frontend::build_lazy_shared_state();
+        // Go builds it on first use (program.go:2616), and so does a program
+        // of the language server: it can live long after the load, and the
+        // cache must see the links of its first use.
+        if go_frontend_program().is_some_and(|np| !np.host().binds_files()) {
+            go_frontend::build_lazy_shared_state();
+        }
         let own = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.queue.run()));
         let mut bound = Vec::new();
         let mut panic = None;
@@ -1789,7 +1844,7 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 /// tracing, with fewer than 2 bind threads, with `GOPORT_EARLY_BIND=0` and
 /// when a file has a syntactic diagnostic.
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
-// made (program.go:600 BindSourceFiles), and the bind reads only its file
+// made (program.go:661 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
 // output when nothing sees it before `bind_all`. The files that start here get
 // their `file_bind` there. A file of `bind_after_parse` has it at once, so the
@@ -1831,7 +1886,7 @@ pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
     if bind_thread_count(files.len()).min(files.len()) < 2 {
         return;
     }
-    let early = BindThreads::start(&files);
+    let early = BindThreads::start_by_size(&files);
     let old = EARLY_BIND
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1843,7 +1898,7 @@ pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
 // Resolution modes (Go compiler/fileloader.go)
 // ---------------------------------------------------------------------------
 
-// Go: compiler/fileloader.go:1046 getDefaultResolutionModeForFile
+// Go: compiler/fileloader.go:1067 getDefaultResolutionModeForFile
 fn get_default_resolution_mode_for_file_worker(
     file_name: &str,
     meta: &SourceFileMetaData,
@@ -1856,7 +1911,7 @@ fn get_default_resolution_mode_for_file_worker(
     }
 }
 
-// Go: compiler/fileloader.go:1054 getModeForUsageLocation
+// Go: compiler/fileloader.go:1075 getModeForUsageLocation
 fn get_mode_for_usage_location_worker(
     file_name: &str,
     meta: &SourceFileMetaData,
@@ -1892,7 +1947,7 @@ fn get_mode_for_usage_location_worker(
     RESOLUTION_MODE_NONE
 }
 
-// Go: compiler/fileloader.go:1086 importSyntaxAffectsModuleResolution
+// Go: compiler/fileloader.go:1107 importSyntaxAffectsModuleResolution
 fn import_syntax_affects_module_resolution(options: &CompilerOptions) -> bool {
     let module_resolution = options.get_module_resolution_kind();
     ModuleResolutionKind::NODE16 <= module_resolution
@@ -1901,7 +1956,7 @@ fn import_syntax_affects_module_resolution(options: &CompilerOptions) -> bool {
         || options.get_resolve_package_json_imports()
 }
 
-// Go: compiler/fileloader.go:1092 getEmitSyntaxForUsageLocationWorker
+// Go: compiler/fileloader.go:1113 getEmitSyntaxForUsageLocationWorker
 fn get_emit_syntax_for_usage_location_worker(
     file_name: &str,
     meta: &SourceFileMetaData,
@@ -1943,11 +1998,18 @@ fn get_emit_syntax_for_usage_location_worker(
 // `prog()`; these are free functions.
 // ---------------------------------------------------------------------------
 
-// Go: compiler/program.go:146 FileExists
-// Go: ls/autoimport/aliasresolver.go:174 FileExists (unimplemented)
+// Go: compiler/program.go:152 FileExists
+// Go: ls/autoimport/aliasresolver.go:173 FileExists (unimplemented)
 pub fn file_exists(path: &str) -> bool {
     alias_resolver_unimplemented();
     go_frontend::file_exists(path)
+}
+
+/// PORT: not in Go. The client of the API gave a file at `path`. The threads of
+/// the program do not know the client: `exists` is their answer of
+/// `file_exists`.
+pub fn note_client_file(path: &str, exists: bool) {
+    with_tables(|tables| tables.host_fs_cache.file_exists(path, &|| exists));
 }
 
 /// Runs `f` with the package.json cache of module specifier generation of
@@ -1959,69 +2021,69 @@ pub(crate) fn with_host_fs_cache<R>(
     with_tables(|tables| f(&tables.package_json_cache))
 }
 
-// Go: compiler/program.go:155 GetCurrentDirectory
+// Go: compiler/program.go:161 GetCurrentDirectory
 pub fn get_current_directory() -> &'static str {
     state().cwd
 }
 
-// Go: compiler/program.go:265 UseCaseSensitiveFileNames
+// Go: compiler/program.go:271 UseCaseSensitiveFileNames
 pub fn use_case_sensitive_file_names() -> bool {
     state().use_case_sensitive_file_names
 }
 
-// Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
+// Go: compiler/program.go:170 GetGlobalTypingsCacheLocation
 pub(crate) fn get_global_typings_cache_location() -> String {
     // Go: ls/autoimport/aliasresolver.go:179 (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_global_typings_cache_location().to_string())
 }
 
-// Go: compiler/program.go:269 UsesUriStyleNodeCoreModules
+// Go: compiler/program.go:275 UsesUriStyleNodeCoreModules
 // Go never assigns the program field (only UpdateProgram copies it), so the
 // value is always unknown.
 pub fn uses_uri_style_node_core_modules() -> Tristate {
     Tristate::Unknown
 }
 
-// Go: compiler/program.go:215 GetProjectReferenceFromSource
+// Go: compiler/program.go:221 GetProjectReferenceFromSource
 // PORT: the Go frontend program has the port.
 pub fn get_project_reference_from_source(
     path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
-    // Go: ls/autoimport/aliasresolver.go:209 GetProjectReferenceFromSource (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:208 GetProjectReferenceFromSource (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_project_reference_from_source(path))
 }
 
-// Go: compiler/program.go:220 IsSourceFromProjectReference
+// Go: compiler/program.go:226 IsSourceFromProjectReference
 pub fn is_source_from_project_reference(path: &Path) -> bool {
-    // Go: ls/autoimport/aliasresolver.go:239 IsSourceFromProjectReference (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:238 IsSourceFromProjectReference (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.is_source_from_project_reference(path))
 }
 
-// Go: compiler/program.go:224 GetProjectReferenceFromOutputDts
+// Go: compiler/program.go:230 GetProjectReferenceFromOutputDts
 // PORT: see `get_project_reference_from_source`.
 pub fn get_project_reference_from_output_dts(
     path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
-    // Go: ls/autoimport/aliasresolver.go:204 GetProjectReferenceFromOutputDts (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:203 GetProjectReferenceFromOutputDts (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_project_reference_from_output_dts(path))
 }
 
-// Go: compiler/program.go:232 GetRedirectForResolution
+// Go: compiler/program.go:238 GetRedirectForResolution
 // PORT: see `get_project_reference_from_source`.
 pub fn get_redirect_for_resolution(file: Node) -> Option<Arc<ResolvedProjectReference>> {
-    // Go: ls/autoimport/aliasresolver.go:214 GetRedirectForResolution (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:213 GetRedirectForResolution (unimplemented)
     alias_resolver_unimplemented();
     let info = source_file_info(file);
     with_go(|go| go.get_redirect_for_resolution(info.path()).cloned())
 }
 
 // Go: compiler/projectreferencefilemapper.go:90 getCompilerOptionsForFile
-// Go: module/resolver.go:325 GetCompilerOptionsWithRedirect
-// Go: compiler/program.go:1776 GetSourceFileMetaData
+// Go: module/resolver.go:336 GetCompilerOptionsWithRedirect
+// Go: compiler/program.go:1935 GetSourceFileMetaData
 // Runs `f` with the name that gives the module format (Go
 // `getModuleFormatFileName`), the options of the project reference that owns
 // the file (else the root options) and the metadata of the file. The per-file
@@ -2044,7 +2106,7 @@ fn with_file_options_and_meta<R>(
     })
 }
 
-// Go: compiler/program.go:246 GetResolvedProjectReferences
+// Go: compiler/program.go:252 GetResolvedProjectReferences
 // PORT: see `get_project_reference_from_source`. A reference that did not
 // load is None (Go nil).
 pub fn get_resolved_project_references() -> Vec<Option<Arc<ResolvedProjectReference>>> {
@@ -2057,16 +2119,16 @@ pub fn get_resolved_project_references() -> Vec<Option<Arc<ResolvedProjectRefere
     })
 }
 
-// Go: compiler/program.go:2343 GetSymlinkCache
+// Go: compiler/program.go:2616 GetSymlinkCache
 pub fn get_symlink_cache() -> Arc<crate::modulespecifiers::symlinks::KnownSymlinks> {
     // Go: ls/autoimport/aliasresolver.go:150 GetSymlinkCache (unimplemented)
     alias_resolver_unimplemented();
     go_frontend::known_symlinks()
 }
 
-// Go: compiler/program.go:207 GetSourceOfProjectReferenceIfOutputIncluded
+// Go: compiler/program.go:213 GetSourceOfProjectReferenceIfOutputIncluded
 pub fn get_source_of_project_reference_if_output_included(file: Node) -> String {
-    // Go: ls/autoimport/aliasresolver.go:229 GetSourceOfProjectReferenceIfOutputIncluded (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:228 GetSourceOfProjectReferenceIfOutputIncluded (unimplemented)
     alias_resolver_unimplemented();
     let info = source_file_info(file);
     with_go(|go| {
@@ -2177,12 +2239,11 @@ pub struct ReleasedProgram {
 }
 
 impl Drop for ReleasedProgram {
-    // This thread drops its file pins, and the other threads drop theirs at
-    // their next pinned read, so a freeable file of the released program
-    // dies with its other holders (the fields below, the parse cache entry).
-    // The live files are pinned again when they are read.
     fn drop(&mut self) {
-        crate::ast::release_file_version_pins();
+        drop(self.tables.take());
+        crate::ast::end_pin_epoch();
+        // The last holder of the program drops the pins (`ast::DropOldPins`).
+        drop(self.frontend.take());
     }
 }
 
@@ -2263,12 +2324,12 @@ pub fn explain_files_relative_to(
         .explain_files(&prog().run_context(), w, locale, current_directory);
 }
 
-// Go: compiler/program.go:533 SourceFiles
+// Go: compiler/program.go:592 SourceFiles
 pub fn source_files() -> Vec<Node> {
     held_tables(prog()).source_files.clone()
 }
 
-// Go: compiler/program.go:535 Options
+// Go: compiler/program.go:594 Options
 pub fn options() -> &'static CompilerOptions {
     &prog().options
 }
@@ -2288,7 +2349,7 @@ pub fn content_mapper_extension_for_file_name(file_name: &str) -> String {
     })
 }
 
-// Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
+// Go: compiler/program.go:613 ContentMapperExtensionRewrites (ts#64581)
 /// The output extension rewrites of the content mappers.
 // PORT: copied from the command line, so checker and emit threads can read
 // them. An alias resolver program has none.
@@ -2325,7 +2386,7 @@ fn content_mapper_option_diagnostics() -> Vec<Diagnostic> {
     })
 }
 
-// Go: compiler/program.go:558 GetConfigFileParsingDiagnostics
+// Go: compiler/program.go:619 GetConfigFileParsingDiagnostics
 // PORT: an alias resolver program has no config, so its list is empty. Go
 // has no such method on the alias resolver.
 pub fn get_config_file_parsing_diagnostics() -> Vec<Diagnostic> {
@@ -2335,7 +2396,7 @@ pub fn get_config_file_parsing_diagnostics() -> Vec<Diagnostic> {
     go.get_config_file_parsing_diagnostics()
 }
 
-// Go: compiler/program.go:596 SingleThreaded, of the current program. Code
+// Go: compiler/program.go:657 SingleThreaded, of the current program. Code
 // that has a program reads `GoProgram::single_threaded` of it.
 pub fn single_threaded() -> bool {
     prog().single_threaded()
@@ -2362,7 +2423,7 @@ impl Deref for ResolvedModuleRef {
     }
 }
 
-// Go: compiler/program.go:649 GetResolvedModule
+// Go: compiler/program.go:720 GetResolvedModule
 // PERF: the stored resolution is shared, not copied.
 pub fn get_resolved_module(
     file: Node,
@@ -2390,12 +2451,12 @@ pub fn get_resolved_module(
     .map(ResolvedModuleRef::Shared)
 }
 
-// Go: compiler/program.go:658 GetResolvedModuleFromModuleSpecifier
+// Go: compiler/program.go:729 GetResolvedModuleFromModuleSpecifier
 pub fn get_resolved_module_from_module_specifier(
     file: Node,
     module_specifier: Node,
 ) -> Option<ResolvedModule> {
-    // Go: ls/autoimport/aliasresolver.go:224 GetResolvedModuleFromModuleSpecifier (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:223 GetResolvedModuleFromModuleSpecifier (unimplemented)
     alias_resolver_unimplemented();
     if !is_string_literal_like(module_specifier) {
         panic!("moduleSpecifier must be a StringLiteralLike");
@@ -2404,7 +2465,7 @@ pub fn get_resolved_module_from_module_specifier(
     get_resolved_module(file, module_specifier.text(), mode).map(|module| (*module).clone())
 }
 
-// Go: compiler/program.go:1776 GetSourceFileMetaData
+// Go: compiler/program.go:1935 GetSourceFileMetaData
 pub fn get_source_file_meta_data(path: &Path) -> SourceFileMetaData {
     // Go: ls/autoimport/aliasresolver.go:155 GetSourceFileMetaData (unimplemented)
     alias_resolver_unimplemented();
@@ -2474,8 +2535,8 @@ pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode
     })
 }
 
-// Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
-// Go: ls/autoimport/aliasresolver.go:234 IsSourceFileDefaultLibrary (false)
+// Go: compiler/program.go:1976 IsSourceFileDefaultLibrary
+// Go: ls/autoimport/aliasresolver.go:233 IsSourceFileDefaultLibrary (false)
 pub fn is_source_file_default_library(path: &Path) -> bool {
     with_tables(|tables| {
         let go = tables.go.as_ref();
@@ -2483,7 +2544,7 @@ pub fn is_source_file_default_library(path: &Path) -> bool {
     })
 }
 
-// Go: compiler/program.go:1836 CommonSourceDirectory
+// Go: compiler/program.go:1995 CommonSourceDirectory
 // PORT: the Go frontend sets it when it builds the program
 // (`go_frontend::common_source_directory_of`).
 pub fn common_source_directory() -> &'static str {
@@ -2494,25 +2555,25 @@ pub fn common_source_directory() -> &'static str {
         .expect("the Go frontend sets the common source directory")
 }
 
-// Go: compiler/program.go:2237 IsSourceFileFromExternalLibrary
+// Go: compiler/program.go:2510 IsSourceFileFromExternalLibrary
 pub fn is_source_file_from_external_library(file: Node) -> bool {
     let info = source_file_info(file);
     with_go(|go| go.is_source_file_from_external_library(info.path()))
 }
 
-// Go: compiler/program.go:1427 IsEmitBlocked
+// Go: compiler/program.go:1582 IsEmitBlocked
 pub fn is_emit_blocked(emit_file_name: &str) -> bool {
     with_go(|go| go.is_emit_blocked(emit_file_name))
 }
 
-// Go: compiler/program.go:2252 SourceFileMayBeEmitted
+// Go: compiler/program.go:2525 SourceFileMayBeEmitted
 pub fn source_file_may_be_emitted(source_file: Node, force_dts_emit: bool) -> bool {
-    // Go: ls/autoimport/aliasresolver.go:244 SourceFileMayBeEmitted (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:243 SourceFileMayBeEmitted (unimplemented)
     alias_resolver_unimplemented();
     source_file_may_be_emitted_worker(source_file, force_dts_emit, false)
 }
 
-// Go: compiler/emitter.go:478 sourceFileMayBeEmitted
+// Go: compiler/emitter.go:498 sourceFileMayBeEmitted
 fn source_file_may_be_emitted_worker(
     source_file: Node,
     force_dts_emit: bool,
@@ -2561,7 +2622,7 @@ fn source_file_may_be_emitted_worker(
     )
 }
 
-// Go: compiler/program.go:2107 GetSourceFile
+// Go: compiler/program.go:2344 GetSourceFile
 pub fn get_source_file(file_name: &str) -> Node {
     // Go: ls/autoimport/aliasresolver.go:79 GetSourceFile
     if let Some(resolver) = alias_resolver() {
@@ -2575,12 +2636,12 @@ pub fn get_source_file(file_name: &str) -> Node {
     get_source_file_by_path(&path)
 }
 
-// Go: compiler/program.go:2130 GetSourceFileByPath
+// Go: compiler/program.go:2367 GetSourceFileByPath
 pub fn get_source_file_by_path(path: &Path) -> Node {
     with_go(|go| go.get_source_file_by_path(path))
 }
 
-// Go: compiler/program.go:2111 GetSourceFileForResolvedModule
+// Go: compiler/program.go:2348 GetSourceFileForResolvedModule
 // ts#64159: a lookup by the resolution's path (`resolved_path`).
 pub fn get_source_file_for_resolved_module(resolved: &ResolvedModule) -> Node {
     // Go: ls/autoimport/aliasresolver.go:137 GetSourceFileForResolvedModule
@@ -2592,21 +2653,21 @@ pub fn get_source_file_for_resolved_module(resolved: &ResolvedModule) -> Node {
     })
 }
 
-// Go: compiler/program.go:199 GetRedirectTargets
+// Go: compiler/program.go:205 GetRedirectTargets
 pub fn get_redirect_targets(path: &Path) -> Vec<String> {
-    // Go: ls/autoimport/aliasresolver.go:219 GetRedirectTargets (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:218 GetRedirectTargets (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_redirect_targets(path))
 }
 
-// Go: compiler/program.go:276 GetSourceFileFromReference
+// Go: compiler/program.go:282 GetSourceFileFromReference
 // PORT: Go has no such method on the alias resolver.
 pub fn get_source_file_from_reference(origin: Node, r: &FileReference) -> Node {
     alias_resolver_unimplemented();
     with_go(|go| go.get_source_file_from_reference(origin, r))
 }
 
-// Go: outputpaths/outputpaths.go:52 GetOutputPathsFor, called by
+// Go: outputpaths/outputpaths.go:53 GetOutputPathsFor, called by
 // compiler/emitHost.go:91 emitHost.GetOutputPathsFor and Program.Emit with
 // the program options.
 // PORT: Go reads three fields of the source file (#4712: the content
@@ -2628,12 +2689,12 @@ pub fn get_output_paths_for_source_file(
     )
 }
 
-// Go: compiler/program.go:2241 GetJSXRuntimeImportSpecifier
-// Go: compiler/fileloader.go:853 jsxRuntimeImportSpecifier (the value the loader records)
+// Go: compiler/program.go:2514 GetJSXRuntimeImportSpecifier
+// Go: compiler/fileloader.go:162 jsxRuntimeImportSpecifier (the value the loader records)
 // PORT: the Go frontend loader records the value and its synthetic import
 // (Go `createSyntheticImport`).
 pub fn get_jsx_runtime_import_specifier(path: &Path) -> (String, Node) {
-    // Go: ls/autoimport/aliasresolver.go:189 GetJSXRuntimeImportSpecifier
+    // Go: ls/autoimport/aliasresolver.go:188 GetJSXRuntimeImportSpecifier
     // (no specifier, ts#64417)
     if state().alias_resolver {
         return (String::new(), Node::NIL);
@@ -2641,15 +2702,15 @@ pub fn get_jsx_runtime_import_specifier(path: &Path) -> (String, Node) {
     with_go(|go| go.get_jsx_runtime_import_specifier(path))
 }
 
-// Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
+// Go: compiler/program.go:2521 GetImportHelpersImportSpecifier
 // PORT: the Go frontend loader records the synthetic imports.
 pub fn get_import_helpers_import_specifier(path: &Path) -> Node {
-    // Go: ls/autoimport/aliasresolver.go:184 GetImportHelpersImportSpecifier (unimplemented)
+    // Go: ls/autoimport/aliasresolver.go:183 GetImportHelpersImportSpecifier (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_import_helpers_import_specifier(path))
 }
 
-// Go: compiler/program.go:679 GetPackagesMap
+// Go: compiler/program.go:750 GetPackagesMap
 // PORT: made once per program version, as Go `packagesMapOnce`, and kept
 // in its tables. The checker copies it (`Checker::get_packages_map`).
 pub fn get_packages_map() -> Arc<FxHashMap<String, bool>> {
@@ -2662,8 +2723,8 @@ pub fn get_packages_map() -> Arc<FxHashMap<String, bool>> {
     })
 }
 
-// Go: compiler/program.go:680 packagesMapOnce (the func it runs)
-// Go: checker/utilities.go:1801 getPackagesMap (the same body)
+// Go: compiler/program.go:147 packagesMapOnce (the func it runs)
+// Go: checker/utilities.go:1829 getPackagesMap (the same body)
 // PORT: an alias resolver program has no resolutions
 // (ls/autoimport/aliasresolver.go:142 GetResolvedModules gives nil).
 fn packages_map(tables: &VersionTables) -> FxHashMap<String, bool> {
@@ -2730,10 +2791,11 @@ impl WorkerSeed {
     }
 
     /// `take` without building the shared state values that the program
-    /// makes on first use (`go_frontend::build_lazy_shared_state`), for a
-    /// thread that does not read them (a bind thread). The caller builds them
-    /// before it seeds any other thread.
-    fn take_unbuilt() -> Self {
+    /// makes on first use (`go_frontend::build_lazy_shared_state`): for a
+    /// bind thread, which does not read them, and for a search thread of the
+    /// language server, which asks for them
+    /// (`ls_program::ask_for_symlink_cache`).
+    pub fn take_unbuilt() -> Self {
         Self {
             program: prog(),
             tables: current_tables(),
@@ -2798,10 +2860,14 @@ pub fn pays_beside_others(np: &crate::frontend::compiler::NewProgram) -> bool {
 
 /// PORT: not in Go. False when fast mode has nothing to share out: one checker,
 /// or a program that is too small for a store (`Size::pays_for_store`). Then it
-/// is checked as in default mode.
+/// is checked as in default mode. So is one in a process that has made so many
+/// stores that the costs of values can run out (`are_scarce`).
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
-    if crate::fast_mode::enabled() && crate::tracing::get().is_some() {
-        // A trace tells what each checker of Go does, and with which types.
+    if crate::fast_mode::enabled()
+        && (goport_cell::cost::are_scarce()
+            // A trace tells what each checker of Go does, and with which types.
+            || crate::tracing::get().is_some())
+    {
         return false;
     }
     crate::fast_mode::enabled() && crate::fast_mode::tests_store()
@@ -2810,7 +2876,7 @@ fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
             && program_size(np).pays_for_store()
 }
 
-// Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
+// Go: compiler/checkerpool.go:310 newCheckerPoolWithTracing (the count)
 fn checker_count_of(
     single_threaded: bool,
     checkers: Option<i64>,
@@ -2845,7 +2911,7 @@ fn limit_checkers(count: i64, files: usize) -> usize {
     count.min(files as i64).min(256).max(1) as usize
 }
 
-// Go: compiler/checkerpool.go:367 createCheckers
+// Go: compiler/checkerpool.go:383 createCheckers
 // PORT: binding runs first on this thread, so no worker binds and every
 // worker starts from the same bound program and thread-local state.
 // The file associations (#4313) come from the Go frontend program
@@ -2916,6 +2982,10 @@ fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)
 /// more.
 const FILES_IN_LINE: usize = 16;
 
+/// Fast mode: `files_to_check_before` takes the files of Go when they have so many
+/// nodes more than the line, or fewer. The check of these takes about 5 ms.
+const MORE_NODES_OF_GO: usize = 20_000;
+
 /// Fast mode: with fewer nodes to check, the lines are the ones of Go. Its
 /// checkers need about 30 ms for each. So the pass and the check of the whole
 /// program (`second_check.rs`) give one answer.
@@ -2945,8 +3015,13 @@ fn places_in_lines(tables: &VersionTables) -> Option<&Vec<(usize, usize)>> {
             (count + 1, nodes + source_file_info(file).node_count)
         });
         let count = (count / FILES_IN_LINE).clamp(16, 256);
-        (options().checkers.is_none() && nodes >= NODES_FOR_LINES)
-            .then(|| places_with(tables, &tables.go_split.split(count)))
+        (options().checkers.is_none() && nodes >= NODES_FOR_LINES).then(|| {
+            let lines = tables.go_split.split(count);
+            // All files of a line have one checker with Go's own number, too.
+            let of_go = tables.go_split.checkers().iter().zip(lines);
+            let lines: Vec<usize> = of_go.map(|(of_go, line)| of_go * count + line).collect();
+            places_with(tables, &lines)
+        })
     };
     tables.places_in_lines.get_or_init(places).as_ref()
 }
@@ -2965,12 +3040,36 @@ pub(crate) fn is_small_program() -> bool {
 
 /// Fast mode: the files that are checked before `file` in its line.
 pub(crate) fn line_before(file: Node) -> Vec<Node> {
-    let (line, at) = place_in_line(file);
+    files_before(file, place_in_line)
+}
+
+fn files_before(file: Node, place: fn(Node) -> (usize, usize)) -> Vec<Node> {
+    let (checker, at) = place(file);
     let before = with_tables(|tables| tables.source_files[..at].to_vec());
     before
         .into_iter()
-        .filter(|&other| place_in_line(other).0 == line && !skip_type_checking(other, false))
+        .filter(|&other| place(other).0 == checker && !skip_type_checking(other, false))
         .collect()
+}
+
+/// Fast mode: the files that a check of only `file` as Go does it needs before
+/// it. True when they are all files that its checker of Go has before it. They
+/// are when these are few. Else they are the ones of its line, and the check
+/// says what Go says only when the order of the files does not show.
+pub(crate) fn files_to_check_before(file: Node) -> (Vec<Node>, bool) {
+    let line = line_before(file);
+    if with_tables(|tables| places_in_lines(tables).is_none()) {
+        return (line, true);
+    }
+    let of_go = files_before(file, place_in_go);
+    let nodes = |files: &[Node]| -> usize {
+        let nodes = files.iter().map(|&file| source_file_info(file).node_count);
+        nodes.sum()
+    };
+    if nodes(&of_go) <= nodes(&line) + MORE_NODES_OF_GO {
+        return (of_go, true);
+    }
+    (line, false)
 }
 
 /// Fast mode: true when a file imports `module` in the module kind (ESM or
@@ -3535,7 +3634,7 @@ fn checker_index_for_file(file: Node) -> usize {
     with_tables(index).expect("checker pool not made")
 }
 
-// Go: compiler/checkerpool.go:346 getCheckerForFileNonExclusive
+// Go: compiler/checkerpool.go:362 getCheckerForFileNonExclusive
 // PORT: Go returns the checker and a release function. Here the checker is
 // lent to `f` for the call, on the checker's own thread.
 pub fn with_type_checker_for_file<R: Send + 'static>(
@@ -3631,7 +3730,7 @@ fn resume_new_checker_panic() -> ! {
     resume_work_group_panic(panic.expect("worker checker").into_payload())
 }
 
-// Go: compiler/checkerpool.go:451 forEachCheckerParallel
+// Go: compiler/checkerpool.go:470 forEachCheckerParallel
 pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) -> R) -> Vec<R> {
     let count = checker_count();
     let receivers = (0..count)
@@ -3640,7 +3739,7 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
     wait_jobs(receivers)
 }
 
-// Go: compiler/checkerpool.go:464 GetGlobalDiagnostics
+// Go: compiler/checkerpool.go:483 GetGlobalDiagnostics
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     if pool_has_store() {
         let start = send_job(0, |checker| checker.start_global_diagnostics());
@@ -3667,7 +3766,7 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     sort_and_deduplicate_diagnostics(found.concat())
 }
 
-// Go: compiler/checkerpool.go:476 forEachCheckerGroupDo
+// Go: compiler/checkerpool.go:495 forEachCheckerGroupDo
 // PORT: returns the results of `cb` by file position instead of passing the
 // position to `cb`. A file with no result keeps an empty list.
 fn for_each_checker_group_do(
@@ -3915,7 +4014,7 @@ fn known_diagnostics(files: &[Node], check: fast_check::Check) -> Option<Vec<Vec
     })
 }
 
-// Go: compiler/program.go:732 filterAndSortDiagnostics (#4712)
+// Go: compiler/program.go:820 filterAndSortDiagnostics (#4712)
 fn filter_and_sort_diagnostics(mut diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
     diags.retain(|diag| {
         let file = diag.file;
@@ -3934,7 +4033,7 @@ fn filter_and_sort_diagnostics(mut diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
     sort_and_deduplicate_diagnostics(diags)
 }
 
-// Go: compiler/program.go:749 collectCheckerDiagnosticsFromFiles
+// Go: compiler/program.go:832 collectCheckerDiagnosticsFromFiles
 fn collect_checker_diagnostics_from_files(
     source_files: &[Node],
     collect: fn(&mut Checker, Node) -> Vec<Diagnostic>,
@@ -3999,7 +4098,7 @@ fn has_syntactic_diagnostics(file: &SourceFile, options: &CompilerOptions) -> bo
             && !get_additional_js_syntactic_diagnostics(file.root, options).is_empty()
 }
 
-// Go: compiler/program.go:791 getAdditionalJSSyntacticDiagnostics
+// Go: compiler/program.go:922 getAdditionalJSSyntacticDiagnostics
 fn get_additional_js_syntactic_diagnostics(
     file: Node,
     options: &CompilerOptions,
@@ -4034,7 +4133,7 @@ fn get_additional_js_syntactic_diagnostics(
     diags
 }
 
-// Go: compiler/program.go:816 GetBindDiagnostics
+// Go: compiler/program.go:947 GetBindDiagnostics
 // PORT: Go binds one file when given one. This binds every file: bind
 // threads can be at work on the files (`start_early_bind`).
 pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
@@ -4044,7 +4143,7 @@ pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     })
 }
 
-// Go: compiler/program.go:827 GetSemanticDiagnostics
+// Go: compiler/program.go:961 GetSemanticDiagnostics
 // PORT: Go passes the context of the run; the program has it (`run_context`).
 // The same holds for the two functions below.
 pub fn get_semantic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
@@ -4064,7 +4163,7 @@ pub(crate) fn check_before_emit(files: &[Node]) {
     for_each_checker_group_do(&files, check_file_of_program);
 }
 
-// Go: compiler/program.go:833 GetSemanticDiagnosticsForIncremental
+// Go: compiler/program.go:967 GetSemanticDiagnosticsForIncremental
 // GetSemanticDiagnosticsForIncremental includes newly discovered globals in each
 // file's cached diagnostics and leaves noEmit filtering to the builder.
 pub fn get_semantic_diagnostics_for_incremental(
@@ -4125,14 +4224,14 @@ fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
     )
 }
 
-// Go: compiler/program.go:844 GetSuggestionDiagnostics
+// Go: compiler/program.go:978 GetSuggestionDiagnostics
 pub fn get_suggestion_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     collect_checker_diagnostics_with(source_file, |c, f| {
         get_suggestion_diagnostics_with_checker(&prog().run_context(), c, f)
     })
 }
 
-// Go: compiler/program.go:848 GetProgramDiagnostics
+// Go: compiler/program.go:982 GetProgramDiagnostics
 // PORT: an alias resolver program has no frontend program, so its list is
 // empty. Go has no such method on the alias resolver.
 pub fn get_program_diagnostics() -> Vec<Diagnostic> {
@@ -4155,7 +4254,7 @@ pub fn get_program_diagnostics() -> Vec<Diagnostic> {
     sort_and_deduplicate_diagnostics(diagnostics)
 }
 
-// Go: compiler/program.go:869 GetIncludeProcessorDiagnostics
+// Go: compiler/program.go:1024 GetIncludeProcessorDiagnostics
 // PORT: an alias resolver program has no include diagnostics.
 pub fn get_include_processor_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     if skip_type_checking(source_file, false) {
@@ -4169,7 +4268,7 @@ pub fn get_include_processor_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     filtered
 }
 
-// Go: compiler/program.go:877 SkipTypeChecking
+// Go: compiler/program.go:1032 SkipTypeChecking
 pub fn skip_type_checking(source_file: Node, ignore_no_check: bool) -> bool {
     let options = &prog().options;
     let info = source_file_info(source_file);
@@ -4196,7 +4295,7 @@ pub(crate) fn checked_files() -> Vec<Node> {
     tables.checked_files.get_or_init(find).clone()
 }
 
-// Go: compiler/program.go:885 canIncludeBindAndCheckDiagnostics
+// Go: compiler/program.go:1040 canIncludeBindAndCheckDiagnostics
 fn can_include_bind_and_check_diagnostics(source_file: Node) -> bool {
     let options = &prog().options;
     let info = source_file_info(source_file);
@@ -4230,7 +4329,7 @@ pub fn get_global_diagnostics() -> Vec<Diagnostic> {
     pool_get_global_diagnostics()
 }
 
-// Go: compiler/program.go:1504 GetDeclarationDiagnostics
+// Go: compiler/program.go:1663 GetDeclarationDiagnostics
 // PORT: each file's work runs on the thread of the file's checker, where its
 // emit resolver can reach that checker. Files of different checkers run in
 // parallel; the results merge in file order.
@@ -4320,7 +4419,7 @@ fn known_declaration_diagnostics(source_file: Node) -> Option<Vec<Diagnostic>> {
     Some(cached)
 }
 
-// Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile
+// Go: compiler/program.go:1814 getDeclarationDiagnosticsForFile
 fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     if let Some(known) = known_declaration_diagnostics(source_file) {
         return known;
@@ -4357,7 +4456,7 @@ fn with_declaration_diagnostic_cache<R>(f: impl FnOnce(&mut DeclarationDiagnosti
     })
 }
 
-// Go: compiler/emitter.go:540 getSourceFilesToEmit
+// Go: compiler/emitter.go:560 getSourceFilesToEmit
 // PORT: Go takes a `SourceFileMayBeEmittedHost`; the program functions are that host.
 // Go `Program.getSourceFilesToEmit` caches the result for nil targets and no
 // force; this computes it each time. Go nil `targetSourceFiles` is `None`.
@@ -4378,12 +4477,12 @@ pub(crate) fn get_source_files_to_emit(
         .collect()
 }
 
-// Go: compiler/emitter.go:549 isSourceFileNotJson
+// Go: compiler/emitter.go:569 isSourceFileNotJson
 fn is_source_file_not_json(file: Node) -> bool {
     !is_json_source_file(file)
 }
 
-// Go: compiler/emitter.go:553 getDeclarationDiagnostics
+// Go: compiler/emitter.go:573 getDeclarationDiagnostics
 // PORT: renamed from Go `getDeclarationDiagnostics`, because the exported
 // `GetDeclarationDiagnostics` above already has the snake name.
 fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Diagnostic> {
@@ -4618,7 +4717,7 @@ impl crate::printer::EmitHost for EmitHost {
     }
 }
 
-// Go: compiler/program.go:1508 FilterNoEmitSemanticDiagnostics
+// Go: compiler/program.go:1667 FilterNoEmitSemanticDiagnostics
 pub fn filter_no_emit_semantic_diagnostics(
     mut diagnostics: Vec<Diagnostic>,
     options: &CompilerOptions,
@@ -4630,7 +4729,7 @@ pub fn filter_no_emit_semantic_diagnostics(
     diagnostics
 }
 
-// Go: compiler/program.go:1517 getSemanticDiagnosticsWithChecker
+// Go: compiler/program.go:1676 getSemanticDiagnosticsWithChecker
 pub fn get_semantic_diagnostics_with_checker(
     ctx: &Context,
     c: &mut Checker,
@@ -4649,7 +4748,7 @@ pub fn get_semantic_diagnostics_with_checker(
     diags
 }
 
-// Go: compiler/program.go:1527 getBindAndCheckDiagnosticsWithChecker
+// Go: compiler/program.go:1686 getBindAndCheckDiagnosticsWithChecker
 // getBindAndCheckDiagnosticsWithChecker gets semantic diagnostics for a single file using a
 // caller-provided checker, including bind diagnostics, checker diagnostics, and handling
 // of @ts-ignore/@ts-expect-error directives.
@@ -4726,7 +4825,7 @@ pub fn get_bind_and_check_diagnostics_with_checker(
     apply_content_mapper_diagnostic_directives(source_file, filtered)
 }
 
-// Go: compiler/program.go:1580 applyContentMapperDiagnosticDirectives (#4712)
+// Go: compiler/program.go:1739 applyContentMapperDiagnosticDirectives (#4712)
 fn apply_content_mapper_diagnostic_directives(
     source_file: Node,
     diags: Vec<Diagnostic>,
@@ -4773,7 +4872,7 @@ fn is_hidden_error(diagnostic: &Diagnostic) -> bool {
         && !options.get_strict_option_value(options.no_implicit_any)
 }
 
-// Go: compiler/program.go:1616 getDiagnosticsWithPrecedingDirectives
+// Go: compiler/program.go:1775 getDiagnosticsWithPrecedingDirectives
 // PORT: Go returns a map by line; its iteration order is random and the
 // caller sorts the result later. A `SortedMap` gives a fixed order.
 fn get_diagnostics_with_preceding_directives(
@@ -4829,7 +4928,7 @@ fn get_diagnostics_with_preceding_directives(
     (filtered, directives_by_line)
 }
 
-// Go: compiler/program.go:1671 getSuggestionDiagnosticsWithChecker
+// Go: compiler/program.go:1830 getSuggestionDiagnosticsWithChecker
 fn get_suggestion_diagnostics_with_checker(
     ctx: &Context,
     file_checker: &mut Checker,
@@ -4845,7 +4944,7 @@ fn get_suggestion_diagnostics_with_checker(
     file_checker.get_suggestion_diagnostics(ctx, source_file)
 }
 
-// Go: compiler/program.go:1679 isCommentOrBlankLine
+// Go: compiler/program.go:1838 isCommentOrBlankLine
 fn is_comment_or_blank_line(text: &str, mut pos: usize) -> bool {
     let text = text.as_bytes();
     while pos < text.len() && (text[pos] == b' ' || text[pos] == b'\t') {
@@ -4856,13 +4955,13 @@ fn is_comment_or_blank_line(text: &str, mut pos: usize) -> bool {
         || pos + 1 < text.len() && text[pos] == b'/' && text[pos + 1] == b'/'
 }
 
-// Go: compiler/program.go:1688 SortAndDeduplicateDiagnostics
+// Go: compiler/program.go:1847 SortAndDeduplicateDiagnostics
 pub fn sort_and_deduplicate_diagnostics(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
     crate::gostd::slices::sort_func(&mut diagnostics, compare_diagnostics);
     compact_and_merge_related_infos(diagnostics)
 }
 
-// Go: compiler/program.go:1696 compactAndMergeRelatedInfos
+// Go: compiler/program.go:1855 compactAndMergeRelatedInfos
 // Remove duplicate diagnostics and, for sequences of diagnostics that differ only by related information,
 // create a single diagnostic with sorted and deduplicated related information.
 fn compact_and_merge_related_infos(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
@@ -4887,7 +4986,7 @@ fn compact_and_merge_related_infos(diagnostics: Vec<Diagnostic>) -> Vec<Diagnost
     result
 }
 
-// Go: compiler/program.go:1727 LineCount
+// Go: compiler/program.go:1886 LineCount
 pub fn line_count() -> i32 {
     let mut count = 0;
     for file in prog().source_files() {
@@ -4896,7 +4995,7 @@ pub fn line_count() -> i32 {
     count
 }
 
-// Go: compiler/program.go:1735 IdentifierCount
+// Go: compiler/program.go:1894 IdentifierCount
 // PORT: Go `int`, so `i64`: the sum can pass 2^31 (idcount64). Go's `int`
 // wraps past 2^63, so the adds wrap too: a debug build gives the release
 // result and does not panic.
@@ -4908,7 +5007,7 @@ pub fn identifier_count() -> i64 {
     count
 }
 
-// Go: compiler/program.go:1743 SymbolCount
+// Go: compiler/program.go:1902 SymbolCount
 // PORT: an unbound file (the program had syntactic errors) has the Go zero
 // value.
 pub fn symbol_count() -> i32 {
@@ -4927,7 +5026,7 @@ pub fn symbol_count() -> i32 {
     count as i32
 }
 
-// Go: compiler/program.go:1756 TypeCount
+// Go: compiler/program.go:1915 TypeCount
 pub fn type_count() -> i32 {
     let mut val: u32 = 0;
     for value in for_each_checker_parallel(|_, c| c.type_count) {
@@ -4936,7 +5035,7 @@ pub fn type_count() -> i32 {
     val as i32
 }
 
-// Go: compiler/program.go:1764 InstantiationCount
+// Go: compiler/program.go:1923 InstantiationCount
 pub fn instantiation_count() -> i32 {
     let mut val: u32 = 0;
     for value in for_each_checker_parallel(|_, c| c.total_instantiation_count) {
@@ -4998,10 +5097,20 @@ pub fn get_diagnostics_of_any_program(
     }
     all_diagnostics.extend(syntactic_diagnostics);
 
+    if all_diagnostics.len() != config_file_parsing_diagnostics_length {
+        // PORT: not in Go. Without a check, the outputs of a file can depend on
+        // the outputs that its checker has made before, so no store makes them.
+        leave_store();
+    }
+
     // If we didn't have any syntactic errors, then also try getting the program (options),
     // global and semantic errors.
     if all_diagnostics.len() == config_file_parsing_diagnostics_length {
         all_diagnostics.extend(get_program_diagnostics());
+        if all_diagnostics.len() != config_file_parsing_diagnostics_length {
+            // PORT: as above.
+            leave_store();
+        }
 
         // Do binding early so we can track the time.
         if !prog().is_cancelled() {
@@ -5048,7 +5157,7 @@ pub fn get_diagnostics_of_any_program(
     all_diagnostics
 }
 
-// Go: compiler/program.go:2417 plainJSErrors
+// Go: compiler/program.go:2690 plainJSErrors
 // PORT: built on each call from the generated message statics (a static set
 // cannot read them at compile time). It is only used for plain JS files.
 fn is_plain_js_error(code: i32) -> bool {
@@ -5187,13 +5296,13 @@ pub fn format_diagnostic(diagnostic: &Diagnostic) -> String {
             get_ecma_line_and_utf16_character_of_position(diagnostic.file, resolved.loc.pos())
         };
         let info = source_file_info(diagnostic.file);
-        let compare_options = tspath::ComparePathsOptions {
-            use_case_sensitive_file_names: use_case_sensitive_file_names(),
-            current_directory: get_current_directory().to_string(),
-        };
         output.push_str(&format!(
             "{}({},{}): ",
-            tspath::convert_to_relative_path(info.file_name(), &compare_options),
+            tspath::relative_name_from_directory(
+                &get_current_directory(),
+                info.file_name(),
+                use_case_sensitive_file_names()
+            ),
             line + 1,
             character + 1
         ));
@@ -5379,7 +5488,7 @@ mod tests {
     use super::*;
 
     // The merge of equal diagnostics gives the result of Go's loop in
-    // `compactAndMergeRelatedInfos` (compiler/program.go:1696, `reference`).
+    // `compactAndMergeRelatedInfos` (compiler/program.go:1855, `reference`).
     // The files include two parses with one name, so diagnostics that compare
     // equal but keep different file nodes show the tie order of the sort.
     #[test]
@@ -5760,7 +5869,7 @@ mod tests {
 
     // followups63 (R214 reviewer item 2): the binder names a pattern ambient
     // module with import attributes after the node id of the attributes (Go
-    // binder.go:311 getDeclarationName, `ast.GetNodeId`). The ids are
+    // binder.go:305 getDeclarationName, `ast.GetNodeId`). The ids are
     // process-wide, as in Go, so a bind on a bind thread gives each such
     // module its own name.
     #[test]
@@ -5952,9 +6061,10 @@ mod tests {
 
     // TS2783 prints `left.Name()` (checker.go:13626). For a private name Go
     // holds the class's symbol id there, which Go's bind gives (binder.go:375):
-    // at pin 3e9236361fa9 Go prints `'\u{FFFD}#1@#x'` and `'\u{FFFD}#2@#y'`
-    // for this file. The port's name holds a class key, so the message must
-    // print Go's id, not the key.
+    // at pin 3e9236361fa9 Go prints `'\u{FFFD}#1@#x'`, `'\u{FFFD}#2@#y'` and
+    // `'\u{FFFD}#3@#z'` for this file. The port's name holds a class key, so the
+    // message must print Go's id, not the key. The member `[k]` has the name
+    // from a literal type, and no private identifier declares it.
     #[test]
     fn spread_override_prints_go_private_name_ids() {
         let dir = std::env::temp_dir().join(format!("goport-ts2783-{}", std::process::id()));
@@ -5964,7 +6074,12 @@ mod tests {
                        interface Number {}\ninterface Object {}\ninterface RegExp {}\n\
                        interface String {}\n";
         let a = "class K { m() { return { #x: 1, ...{ #x: 2 } }; } }\n\
-                 class L { #y = 1; n() { return { #y: 1, a: 1, ...{ #y: 2, a: 2 } }; } }\n";
+                 class L { #y = 1; n() { return { #y: 1, a: 1, ...{ #y: 2, a: 2 } }; } }\n\
+                 class M { #z = { v: 1 }; }\n\
+                 declare function infer<A>(x: { [K in keyof A]: { v: A[K] } }): A;\n\
+                 const m = infer(new M());\n\
+                 declare const k: keyof typeof m;\n\
+                 const n = { [k]: 1, ...{ [k]: 2 } };\n";
         std::fs::write(dir.join("globals.d.ts"), globals).unwrap();
         std::fs::write(dir.join("a.ts"), a).unwrap();
         let config = dir.join("tsconfig.json");
@@ -5993,14 +6108,15 @@ mod tests {
         .join()
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let [(_, k), (_, l)] = classes[1].as_slice() else {
-            panic!("two classes: {classes:?}");
+        let [(_, k), (_, l), (_, m)] = classes[1].as_slice() else {
+            panic!("three classes: {classes:?}");
         };
         assert!(
-            messages.len() == 3
+            messages.len() == 4
                 && messages[0].contains(&format!("'\u{FFFD}#{k}@#x' is specified more than once"))
                 && messages[1].contains(&format!("'\u{FFFD}#{l}@#y' is specified more than once"))
-                && messages[2].contains("'a' is specified more than once"),
+                && messages[2].contains("'a' is specified more than once")
+                && messages[3].contains(&format!("'\u{FFFD}#{m}@#z' is specified more than once")),
             "TS2783 prints Go's private name ids: {messages:?}"
         );
     }

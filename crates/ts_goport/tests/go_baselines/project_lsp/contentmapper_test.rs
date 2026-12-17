@@ -28,7 +28,7 @@ use super::projecttestutil::{self, FileMap, SessionUtils, TypingsInstallerOption
 use super::util::*;
 use crate::support::{contentmappertest, vfstest};
 
-// Go: contentmapper_test.go:27 recordingContentMapperSpawner
+// Go: contentmapper_test.go:29 recordingContentMapperSpawner
 // PORT: Go `atomic.Int32` counters. The spawned process wrappers share
 // `closes`, so it is an `Arc`.
 struct RecordingContentMapperSpawner {
@@ -59,7 +59,7 @@ impl RecordingContentMapperSpawner {
 }
 
 impl contentmapper::Spawner for RecordingContentMapperSpawner {
-    // Go: contentmapper_test.go:33 recordingContentMapperSpawner.Spawn
+    // Go: contentmapper_test.go:35 recordingContentMapperSpawner.Spawn
     fn spawn(
         &self,
         command: &[String],
@@ -76,7 +76,7 @@ impl contentmapper::Spawner for RecordingContentMapperSpawner {
     }
 }
 
-// Go: contentmapper_test.go:42 recordingContentMapperProcess
+// Go: contentmapper_test.go:44 recordingContentMapperProcess
 // PORT: Go embeds the spawned `io.ReadWriteCloser`; the methods forward to
 // `inner`.
 struct RecordingContentMapperProcess {
@@ -98,7 +98,7 @@ impl ipc::ReadWriteCloser for RecordingContentMapperProcess {
         ipc::ReadWriteCloser::flush(&*self.inner)
     }
 
-    // Go: contentmapper_test.go:48 recordingContentMapperProcess.Close
+    // Go: contentmapper_test.go:50 recordingContentMapperProcess.Close
     fn close(&self) -> Result<(), GoError> {
         self.once.call_once(|| {
             self.closes.fetch_add(1, Ordering::SeqCst);
@@ -250,7 +250,7 @@ fn race_options() -> SessionOptions {
     }
 }
 
-// Go: contentmapper_test.go:53 TestContentMapperProjectWithoutMappedFiles
+// Go: contentmapper_test.go:55 TestContentMapperProjectWithoutMappedFiles
 fn content_mapper_project_without_mapped_files(has_mapper: bool) {
     let mut config = r#"{"compilerOptions": {"noLib": true}}"#;
     if has_mapper {
@@ -299,14 +299,14 @@ fn content_mapper_project_without_mapped_files(has_mapper: bool) {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:56 TestContentMapperProjectWithoutMappedFiles/hasMapper=false
+    // Go: contentmapper_test.go:55 TestContentMapperProjectWithoutMappedFiles/hasMapper=false
     fn content_mapper_project_without_mapped_files_has_mapper_false() {
         content_mapper_project_without_mapped_files(false);
     }
 }
 
 child_test! {
-    // Go: contentmapper_test.go:56 TestContentMapperProjectWithoutMappedFiles/hasMapper=true
+    // Go: contentmapper_test.go:55 TestContentMapperProjectWithoutMappedFiles/hasMapper=true
     fn content_mapper_project_without_mapped_files_has_mapper_true() {
         content_mapper_project_without_mapped_files(true);
     }
@@ -363,7 +363,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:95 TestContentMapperParallelFileLoading
+    // Go: contentmapper_test.go:136 TestContentMapperParallelFileLoading
     fn content_mapper_parallel_file_loading() {
         let mapper = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
         let mut entries: Vec<(String, String)> = vec![
@@ -455,7 +455,7 @@ fn in_project_session(trusted: bool) -> (Rc<Session>, SessionUtils) {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:78 TestContentMapperInProject/trusted workspace transforms the content-mapped file
+    // Go: contentmapper_test.go:176 TestContentMapperInProject/trusted workspace transforms the content-mapped file
     fn trusted_workspace_transforms_the_content_mapped_file() {
         let (session, utils) = in_project_session(true);
 
@@ -483,7 +483,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:103 TestContentMapperInProject/untrusted workspace does not run the content mapper
+    // Go: contentmapper_test.go:176 TestContentMapperInProject/untrusted workspace does not run the content mapper
     fn untrusted_workspace_does_not_run_the_content_mapper() {
         let (session, utils) = in_project_session(false);
 
@@ -510,7 +510,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:124 TestContentMapperInProject/editing an open content-mapped file reparses it through the mapper
+    // Go: contentmapper_test.go:176 TestContentMapperInProject/editing an open content-mapped file reparses it through the mapper
     fn editing_an_open_content_mapped_file_reparses_it_through_the_mapper() {
         let (session, _utils) = in_project_session(true);
 
@@ -549,7 +549,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:152 TestContentMapperInProject/watch change to a content-mapped file updates the program
+    // Go: contentmapper_test.go:176 TestContentMapperInProject/watch change to a content-mapped file updates the program
     fn watch_change_to_a_content_mapped_file_updates_the_program() {
         let (session, utils) = in_project_session(true);
 
@@ -600,7 +600,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:189 TestContentMapperInProject/unchanged content-mapped file is reused from the cache across a full rebuild
+    // Go: contentmapper_test.go:176 TestContentMapperInProject/unchanged content-mapped file is reused from the cache across a full rebuild
     fn unchanged_content_mapped_file_is_reused_from_the_cache_across_a_full_rebuild() {
         let (session, utils) = in_project_session(true);
 
@@ -736,14 +736,14 @@ fn content_mapper_package_must_be_in_workspace(test: &PackageTest) {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:351 TestContentMapperPackageMustBeInWorkspace/trusted workspace
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/trusted workspace
     fn package_in_trusted_workspace() {
         content_mapper_package_must_be_in_workspace(&PACKAGE_TEST);
     }
 }
 
 child_test! {
-    // Go: contentmapper_test.go:358 TestContentMapperPackageMustBeInWorkspace/directory mapper in workspace
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/directory mapper in workspace
     fn package_directory_mapper_in_workspace() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             mapper_package: "./mapper",
@@ -754,7 +754,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:366 TestContentMapperPackageMustBeInWorkspace/workspace directory mapper symlinked outside
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/workspace directory mapper symlinked outside
     fn package_workspace_directory_mapper_symlinked_outside() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             mapper_package: "./mapper",
@@ -766,7 +766,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:375 TestContentMapperPackageMustBeInWorkspace/directory mapper outside workspace
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/directory mapper outside workspace
     fn package_directory_mapper_outside_workspace() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             project_directory: "/home/untrusted",
@@ -779,7 +779,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:382 TestContentMapperPackageMustBeInWorkspace/loose file outside workspace
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/loose file outside workspace
     fn package_loose_file_outside_workspace() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             project_directory: "/home/untrusted",
@@ -791,7 +791,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:388 TestContentMapperPackageMustBeInWorkspace/no workspace
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/no workspace
     fn package_no_workspace() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             project_directory: "/home/project",
@@ -804,7 +804,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:394 TestContentMapperPackageMustBeInWorkspace/second multi-root workspace
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/second multi-root workspace
     fn package_second_multi_root_workspace() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             project_directory: "/home/second",
@@ -816,7 +816,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:401 TestContentMapperPackageMustBeInWorkspace/trusted node_modules symlinked outside
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/trusted node_modules symlinked outside
     fn package_trusted_node_modules_symlinked_outside() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             mapper_path: "/home/trusted/node_modules/mapper",
@@ -827,7 +827,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:409 TestContentMapperPackageMustBeInWorkspace/untrusted node_modules symlinked inside
+    // Go: contentmapper_test.go:338 TestContentMapperPackageMustBeInWorkspace/untrusted node_modules symlinked inside
     fn package_untrusted_node_modules_symlinked_inside() {
         content_mapper_package_must_be_in_workspace(&PackageTest {
             project_directory: "/home/untrusted",
@@ -844,7 +844,7 @@ child_test! {
 // ---------------------------------------------------------------------------
 
 child_test! {
-    // Go: contentmapper_test.go:219 TestContentMapperPackageManifestChangeReloadsConfig
+    // Go: contentmapper_test.go:491 TestContentMapperPackageManifestChangeReloadsConfig
     fn content_mapper_package_manifest_change_reloads_config() {
         const PACKAGE_JSON_PATH: &str = "/home/mapper/package.json";
         const MAIN_TEXT: &str = "import { version } from \"./app.box\";\n";
@@ -1040,7 +1040,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:290 TestContentMapperSupplementalFileClonedOnEdit
+    // Go: contentmapper_test.go:621 TestContentMapperSupplementalFileClonedOnEdit
     // PORT: Go `file.Hash` is `file.source_hash()`. The
     // old hashes are read before the edit: the parse cache forgets the hash
     // of a file when its last program lets it go (Go keeps it in the file).
@@ -1262,7 +1262,7 @@ child_test! {
     }
 }
 
-/// Go: contentmapper_test.go:787 TestContentMapperModuleFormatDiagnosticsSurviveEdits (the body of the loop)
+/// Go: contentmapper_test.go:792 TestContentMapperModuleFormatDiagnosticsSurviveEdits (the body of the loop)
 fn content_mapper_module_format_diagnostics_survive_edits(mapper: &str) {
     let package_json = contentmappertest::package_json(mapper);
     let file_map = files(&[
@@ -1329,21 +1329,21 @@ fn content_mapper_module_format_diagnostics_survive_edits(mapper: &str) {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:789 TestContentMapperModuleFormatDiagnosticsSurviveEdits/verbatim-mapper (ts#65432)
+    // Go: contentmapper_test.go:792 TestContentMapperModuleFormatDiagnosticsSurviveEdits/verbatim-mapper (ts#65432)
     fn content_mapper_module_format_diagnostics_survive_edits_verbatim() {
         content_mapper_module_format_diagnostics_survive_edits(contentmappertest::VERBATIM_MAPPER);
     }
 }
 
 child_test! {
-    // Go: contentmapper_test.go:789 TestContentMapperModuleFormatDiagnosticsSurviveEdits/supplemental-mapper (ts#65432)
+    // Go: contentmapper_test.go:792 TestContentMapperModuleFormatDiagnosticsSurviveEdits/supplemental-mapper (ts#65432)
     fn content_mapper_module_format_diagnostics_survive_edits_supplemental() {
         content_mapper_module_format_diagnostics_survive_edits(contentmappertest::SUPPLEMENTAL_MAPPER);
     }
 }
 
 child_test! {
-    // Go: contentmapper_test.go:402 TestContentMapperLocaleChange
+    // Go: contentmapper_test.go:856 TestContentMapperLocaleChange
     // PORT: Go guards `currentLocale` with a mutex; the client mock runs on
     // this thread, so it is a `RefCell`.
     fn content_mapper_locale_change() {
@@ -1405,7 +1405,7 @@ child_test! {
 const DYNAMIC_MAIN: &str = r#"import { value } from "./app.box"; value;"#;
 
 child_test! {
-    // Go: contentmapper_test.go:452 TestDynamicContentMapperInProject
+    // Go: contentmapper_test.go:910 TestDynamicContentMapperInProject
     fn dynamic_content_mapper_in_project() {
         let mapper = contentmappertest::package_json(contentmappertest::DYNAMIC_VERBATIM_MAPPER);
         let file_map = files(&[
@@ -1538,7 +1538,7 @@ fn refreshes_for_saved_overlay(test: SavedOverlay) {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:961 TestDynamicContentMapperRefreshesForSavedOverlay/save (ts#65446)
+    // Go: contentmapper_test.go:951 TestDynamicContentMapperRefreshesForSavedOverlay/save (ts#65446)
     fn dynamic_content_mapper_refreshes_for_save() {
         refreshes_for_saved_overlay(SavedOverlay {
             save: true,
@@ -1548,7 +1548,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:962 TestDynamicContentMapperRefreshesForSavedOverlay/watch (ts#65446)
+    // Go: contentmapper_test.go:951 TestDynamicContentMapperRefreshesForSavedOverlay/watch (ts#65446)
     fn dynamic_content_mapper_refreshes_for_watch() {
         refreshes_for_saved_overlay(SavedOverlay {
             watch: true,
@@ -1558,7 +1558,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:963 TestDynamicContentMapperRefreshesForSavedOverlay/save and watch (ts#65446)
+    // Go: contentmapper_test.go:951 TestDynamicContentMapperRefreshesForSavedOverlay/save and watch (ts#65446)
     fn dynamic_content_mapper_refreshes_for_save_and_watch() {
         refreshes_for_saved_overlay(SavedOverlay {
             save: true,
@@ -1569,7 +1569,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:964 TestDynamicContentMapperRefreshesForSavedOverlay/save then edit (ts#65446)
+    // Go: contentmapper_test.go:951 TestDynamicContentMapperRefreshesForSavedOverlay/save then edit (ts#65446)
     fn dynamic_content_mapper_refreshes_for_save_then_edit() {
         refreshes_for_saved_overlay(SavedOverlay {
             save: true,
@@ -1580,7 +1580,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:965 TestDynamicContentMapperRefreshesForSavedOverlay/watch then open (ts#65446)
+    // Go: contentmapper_test.go:951 TestDynamicContentMapperRefreshesForSavedOverlay/watch then open (ts#65446)
     fn dynamic_content_mapper_refreshes_for_watch_then_open() {
         refreshes_for_saved_overlay(SavedOverlay {
             watch: true,
@@ -1591,7 +1591,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:966 TestDynamicContentMapperRefreshesForSavedOverlay/save then close (ts#65446)
+    // Go: contentmapper_test.go:951 TestDynamicContentMapperRefreshesForSavedOverlay/save then close (ts#65446)
     fn dynamic_content_mapper_refreshes_for_save_then_close() {
         refreshes_for_saved_overlay(SavedOverlay {
             save: true,
@@ -1602,7 +1602,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:1048 TestDynamicContentMapperRefreshesForWatchedOverlayAlias (ts#65446)
+    // Go: contentmapper_test.go:1050 TestDynamicContentMapperRefreshesForWatchedOverlayAlias (ts#65446)
     fn dynamic_content_mapper_refreshes_for_watched_overlay_alias() {
         const PROJECT_DIRECTORY: &str = "/home/project/node_modules/pkg";
         const CONFIG_CONTENT: &str = r#"{ "version": 1 }"#;
@@ -1659,7 +1659,7 @@ child_test! {
     }
 }
 
-// Go: contentmapper_test.go:531 TestDynamicContentMapperRefreshesForMixedWatchBatches (the body of each subtest)
+// Go: contentmapper_test.go:1110 TestDynamicContentMapperRefreshesForMixedWatchBatches (the body of each subtest)
 fn refreshes_for_mixed_watch_batch(events: &[Option<lsproto::FileEvent>]) {
     let mapper = contentmappertest::package_json(contentmappertest::DYNAMIC_VERBATIM_MAPPER);
     let file_map = files(&[
@@ -1696,7 +1696,7 @@ fn refreshes_for_mixed_watch_batch(events: &[Option<lsproto::FileEvent>]) {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:500 TestDynamicContentMapperRefreshesForMixedWatchBatches/excessive events
+    // Go: contentmapper_test.go:1110 TestDynamicContentMapperRefreshesForMixedWatchBatches/excessive events
     fn excessive_events() {
         let mut events: Vec<Option<lsproto::FileEvent>> = (0..1001)
             .map(|i| file_event(&format!("file:///home/project/noise-{i}.ts"), CHANGED))
@@ -1708,7 +1708,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:512 TestDynamicContentMapperRefreshesForMixedWatchBatches/changed files make project fully dirty before mapper deletion
+    // Go: contentmapper_test.go:1110 TestDynamicContentMapperRefreshesForMixedWatchBatches/changed files make project fully dirty before mapper deletion
     fn changed_files_make_project_fully_dirty_before_mapper_deletion() {
         refreshes_for_mixed_watch_batch(&[
             file_event(MAIN_URI, CHANGED),
@@ -1719,7 +1719,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:522 TestDynamicContentMapperRefreshesForMixedWatchBatches/changed files make project fully dirty before mapper creation
+    // Go: contentmapper_test.go:1110 TestDynamicContentMapperRefreshesForMixedWatchBatches/changed files make project fully dirty before mapper creation
     fn changed_files_make_project_fully_dirty_before_mapper_creation() {
         refreshes_for_mixed_watch_batch(&[
             file_event(MAIN_URI, CHANGED),
@@ -1730,7 +1730,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:571 TestUnusedDynamicContentMapperIsNotOpened
+    // Go: contentmapper_test.go:1188 TestUnusedDynamicContentMapperIsNotOpened
     fn unused_dynamic_content_mapper_is_not_opened() {
         const MAIN_TEXT: &str = "export const value = 1;";
         let mapper = contentmappertest::package_json(contentmappertest::DYNAMIC_VERBATIM_MAPPER);
@@ -1761,7 +1761,7 @@ child_test! {
 // ---------------------------------------------------------------------------
 
 child_test! {
-    // Go: contentmapper_test.go:597 TestContentMappersInParallelProjectReferences
+    // Go: contentmapper_test.go:1214 TestContentMappersInParallelProjectReferences
     fn content_mappers_in_parallel_project_references() {
         let mapper = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
         let file_map = files(&[
@@ -1809,7 +1809,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:720 TestContentMapperOpenFileExcludedByConfigChange (ts#64137)
+    // Go: contentmapper_test.go:1255 TestContentMapperOpenFileExcludedByConfigChange (ts#64137)
     fn content_mapper_open_file_excluded_by_config_change() {
         const SRC_BOX_URI: &str = "file:///home/project/src/app.box";
         const SRC_BOX_PATH: &str = "/home/project/src/app.box";
@@ -1884,7 +1884,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:698 TestContentMapperRemovalWithOpenFile
+    // Go: contentmapper_test.go:1322 TestContentMapperRemovalWithOpenFile
     fn content_mapper_removal_with_open_file() {
         let mapper = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
         let file_map = files(&[
@@ -1982,7 +1982,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:768 TestContentMapperProcessSharedAcrossProjects
+    // Go: contentmapper_test.go:1392 TestContentMapperProcessSharedAcrossProjects
     fn content_mapper_process_shared_across_projects() {
         const A_URI: &str = "file:///home/a/app.box";
         const B_URI: &str = "file:///home/b/app.panel";
@@ -2055,7 +2055,7 @@ fn loose_box_files(mapper: &str) -> FileMap {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:820 TestContentMapperInferredProjectUsesExtensionContributions
+    // Go: contentmapper_test.go:1444 TestContentMapperInferredProjectUsesExtensionContributions
     fn content_mapper_inferred_project_uses_extension_contributions() {
         let mapper = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
         let (session, _utils) = new_session(
@@ -2095,7 +2095,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:872 TestContentMapperInferredProjectSurvivesTypingsInstall
+    // Go: contentmapper_test.go:1496 TestContentMapperInferredProjectSurvivesTypingsInstall
     fn content_mapper_inferred_project_survives_typings_install() {
         // A loose content-mapped file lands in the inferred project with an extension content mapper.
         // When ATA finishes installing typings, the inferred program rebuilds with the
@@ -2170,7 +2170,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: contentmapper_test.go:948 TestContentMapperCreatedFileAdoptedByConfiguredProject
+    // Go: contentmapper_test.go:1572 TestContentMapperCreatedFileAdoptedByConfiguredProject
     fn content_mapper_created_file_adopted_by_configured_project() {
         // A content-mapped file created while the server is running must be adopted by the
         // configured project: the created-file root matching has to account for the content

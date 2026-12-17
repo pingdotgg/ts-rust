@@ -92,7 +92,7 @@ fn transform_hoisting(content: &str) -> Result<(String, Vec<SpanMapSegment>), Go
     Ok((w.virtual_, mappings))
 }
 
-// Go: hoisting.go:88 scriptRange
+// Go: hoisting.go:84 scriptRange
 fn script_range(content: &str) -> Result<(usize, usize), GoError> {
     let Some(script_open) = content.find("<script") else {
         return Err(errors::new("contentmappertest: missing <script> tag"));
@@ -107,7 +107,7 @@ fn script_range(content: &str) -> Result<(usize, usize), GoError> {
     Ok((start, start + close_rel))
 }
 
-// Go: hoisting.go:107 leadingImportRange
+// Go: hoisting.go:103 leadingImportRange
 // leadingImportRange returns the range covering the run of import declarations at the top of the script
 // body, skipping the whitespace that precedes them.
 fn leading_import_range(content: &str, script_start: usize, script_end: usize) -> (usize, usize) {
@@ -133,7 +133,7 @@ fn leading_import_range(content: &str, script_start: usize, script_end: usize) -
     (start, end)
 }
 
-// Go: hoisting.go:130 isSpaceByte
+// Go: hoisting.go:126 isSpaceByte
 fn is_space_byte(ch: u8) -> bool {
     ch == b' ' || ch == b'\t' || ch == b'\r' || ch == b'\n'
 }

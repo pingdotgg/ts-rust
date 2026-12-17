@@ -4,7 +4,7 @@ use crate::gostd::Context;
 use crate::modulespecifiers::host::lookup_count;
 use crate::prelude::*;
 
-// Go: checker/checker.go:2139 isImmediatelyUsedInInitializerOfBlockScopedVariable
+// Go: checker/checker.go:2153 isImmediatelyUsedInInitializerOfBlockScopedVariable
 pub fn is_immediately_used_in_initializer_of_block_scoped_variable(
     declaration: Node,
     usage: Node,
@@ -26,7 +26,7 @@ pub fn is_immediately_used_in_initializer_of_block_scoped_variable(
         && is_same_scope_descendent_of(usage, grandparent.expression(), decl_container)
 }
 
-// Go: checker/checker.go:2157 isSameScopeDescendentOf
+// Go: checker/checker.go:2171 isSameScopeDescendentOf
 // Starting from 'initial' node walk up the parent chain until 'stopAt' node is reached.
 // If at any point current node is equal to 'parent' node - return true.
 // If current node is an IIFE, continue walking up.
@@ -45,7 +45,7 @@ pub fn is_same_scope_descendent_of(initial: Node, parent: Node, stop_at: Node) -
     stop == parent
 }
 
-// Go: checker/checker.go:2173 isPropertyImmediatelyReferencedWithinDeclaration
+// Go: checker/checker.go:2187 isPropertyImmediatelyReferencedWithinDeclaration
 // isPropertyImmediatelyReferencedWithinDeclaration is used for detecting ES-standard class field use-before-def errors
 pub fn is_property_immediately_referenced_within_declaration(
     declaration: Node,
@@ -84,7 +84,7 @@ pub fn is_property_immediately_referenced_within_declaration(
 }
 
 impl Checker {
-    // Go: checker/checker.go:2200 getTypeOnlyAliasDeclaration
+    // Go: checker/checker.go:2214 getTypeOnlyAliasDeclaration
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
     pub fn get_type_only_alias_declaration(&mut self, symbol: SymbolId) -> Node {
         if symbol.flags().intersects(SymbolFlags::ALIAS) {
@@ -95,7 +95,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:2210 getTypeOnlyAliasDeclarationEx
+    // Go: checker/checker.go:2224 getTypeOnlyAliasDeclarationEx
     // Return the first type-only alias declaration node (if any) in the resolution chain that affects
     // the symbol for the given meaning
     pub fn get_type_only_alias_declaration_ex(
@@ -145,7 +145,7 @@ impl Checker {
         target
     }
 
-    // Go: checker/checker.go:2235 addTypeOnlyDeclarationRelatedInfo
+    // Go: checker/checker.go:2249 addTypeOnlyDeclarationRelatedInfo
     // PORT: Go mutates the `*ast.Diagnostic` in place and returns it. Here the
     // owned diagnostic is taken by value and returned with the related info added.
     pub fn add_type_only_declaration_related_info(
@@ -173,7 +173,7 @@ impl Checker {
         diagnostic
     }
 
-    // Go: checker/checker.go:2243 getSymbol
+    // Go: checker/checker.go:2257 getSymbol
     // PORT: `name` is a `&str` or a `&Name` (`TableKey`).
     pub fn get_symbol<'a>(
         &mut self,
@@ -211,7 +211,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:2263 checkSourceFile
+    // Go: checker/checker.go:2277 checkSourceFile
     // PORT: in a store the check can be lost (`FileJob::is_lost`).
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         let lookups = lookup_count();
@@ -308,7 +308,7 @@ impl Checker {
         self.ctx = None;
     }
 
-    // Go: checker/checker.go:2299 checkSourceElements
+    // Go: checker/checker.go:2313 checkSourceElements
     pub fn check_source_elements(
         &mut self,
         nodes: impl IntoIterator<Item = Node, IntoIter: DoubleEndedIterator>,
@@ -326,7 +326,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2308 checkSourceElement
+    // Go: checker/checker.go:2322 checkSourceElement
     pub fn check_source_element(&mut self, node: Node) -> bool {
         if node.is_some() {
             let save_current_node = self.current_node;
@@ -343,7 +343,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:2321 checkSourceElementWorker
+    // Go: checker/checker.go:2335 checkSourceElementWorker
     pub fn check_source_element_worker(&mut self, node: Node) {
         for jsdoc in node.eager_js_doc(Node::NIL) {
             self.check_js_doc_comments(jsdoc);
@@ -539,7 +539,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2459 checkSourceElementUnreachable
+    // Go: checker/checker.go:2473 checkSourceElementUnreachable
     pub fn check_source_element_unreachable(&mut self, node: Node) -> bool {
         if !is_potentially_executable_node(node) {
             return false;
@@ -600,7 +600,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:2520 isSourceElementUnreachable
+    // Go: checker/checker.go:2534 isSourceElementUnreachable
     pub fn is_source_element_unreachable(&mut self, node: Node) -> bool {
         // Precondition: ast.IsPotentiallyExecutableNode is true
         if node.flags().intersects(NodeFlags::UNREACHABLE) {
@@ -626,7 +626,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:2551 checkNodeDeferred
+    // Go: checker/checker.go:2565 checkNodeDeferred
     // Function and class expression bodies are checked after all statements in the enclosing body. This is
     // to ensure constructs like the following are permitted:
     //
@@ -649,7 +649,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2559 checkDeferredNodes
+    // Go: checker/checker.go:2573 checkDeferredNodes
     // PORT: Go iterates the OrderedSet by index so nodes added during iteration are
     // visited too; the index loop below re-reads the set each step to match.
     pub fn check_deferred_nodes(&mut self, context: Node) {
@@ -676,7 +676,7 @@ impl Checker {
         self.source_file_links(context).deferred_nodes = Default::default();
     }
 
-    // Go: checker/checker.go:2570 checkDeferredNode
+    // Go: checker/checker.go:2584 checkDeferredNode
     pub fn check_deferred_node(&mut self, node: Node) {
         let _trace = self.tracer.map(|tr| {
             tr.push(
@@ -745,14 +745,14 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2608 checkJSDocComments
+    // Go: checker/checker.go:2622 checkJSDocComments
     pub fn check_js_doc_comments(&mut self, node: Node) {
         for comment in node.comments() {
             self.check_js_doc_comment(comment);
         }
     }
 
-    // Go: checker/checker.go:2614 checkJSDocComment
+    // Go: checker/checker.go:2628 checkJSDocComment
     pub fn check_js_doc_comment(&mut self, node: Node) {
         // This performs minimal checking of JSDoc nodes to ensure that @link references to entities are recorded
         // for purposes of checking unused identifiers.
@@ -764,7 +764,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2623 resolveJSDocMemberName
+    // Go: checker/checker.go:2637 resolveJSDocMemberName
     pub fn resolve_js_doc_member_name(&mut self, name: Node) -> SymbolId {
         if name.is_some() && is_entity_name(name) {
             let meaning = SymbolFlags::TYPE | SymbolFlags::NAMESPACE | SymbolFlags::VALUE;
@@ -799,13 +799,13 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:2648 checkJSDocType
+    // Go: checker/checker.go:2662 checkJSDocType
     pub fn check_js_doc_type(&mut self, node: Node) {
         self.check_js_doc_type_is_in_js_file(node);
         node.for_each_child(&mut |child: Node| self.check_source_element(child));
     }
 
-    // Go: checker/checker.go:2653 checkJSDocTypeIsInJsFile
+    // Go: checker/checker.go:2667 checkJSDocTypeIsInJsFile
     pub fn check_js_doc_type_is_in_js_file(&mut self, node: Node) {
         if !is_in_js_file(node) {
             if is_js_doc_non_nullable_type(node) || is_js_doc_nullable_type(node) {
@@ -843,7 +843,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2672 checkTypeParameter
+    // Go: checker/checker.go:2686 checkTypeParameter
     pub fn check_type_parameter(&mut self, node: Node) {
         // Grammar Checking
         self.check_grammar_modifiers(node);
@@ -952,12 +952,12 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2719 shouldCheckErasableSyntax
+    // Go: checker/checker.go:2733 shouldCheckErasableSyntax
     pub fn should_check_erasable_syntax(&self, node: Node) -> bool {
         self.compiler_options.erasable_syntax_only.is_true() && !is_in_js_file(node)
     }
 
-    // Go: checker/checker.go:2723 checkParameter
+    // Go: checker/checker.go:2737 checkParameter
     pub fn check_parameter(&mut self, node: Node) {
         // Grammar checking
         // It is a SyntaxError if the Identifier "eval" or the Identifier "arguments" occurs as the
@@ -1053,7 +1053,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2770 checkPropertyDeclaration
+    // Go: checker/checker.go:2784 checkPropertyDeclaration
     pub fn check_property_declaration(&mut self, node: Node) {
         // Grammar checking
         if !self.check_grammar_modifiers(node) && !self.check_grammar_property(node) {
@@ -1073,7 +1073,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2785 checkPropertySignature
+    // Go: checker/checker.go:2799 checkPropertySignature
     pub fn check_property_signature(&mut self, node: Node) {
         if is_private_identifier(node.name()) {
             self.error(
@@ -1179,7 +1179,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2851 checkAsyncFunctionReturnType
+    // Go: checker/checker.go:2867 checkAsyncFunctionReturnType
     // Checks the return type of an async function to ensure it is a compatible
     // Promise implementation.
     //
@@ -1221,7 +1221,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/checker.go:2866 checkMethodDeclaration
+    // Go: checker/checker.go:2882 checkMethodDeclaration
     pub fn check_method_declaration(&mut self, node: Node) {
         // Grammar checking
         if !self.check_grammar_method(node) {
@@ -1262,7 +1262,7 @@ impl Checker {
         self.set_node_links_for_private_identifier_scope(node);
     }
 
-    // Go: checker/checker.go:2887 checkClassStaticBlockDeclaration
+    // Go: checker/checker.go:2903 checkClassStaticBlockDeclaration
     pub fn check_class_static_block_declaration(&mut self, node: Node) {
         // Grammar checking
         self.check_grammar_modifiers(node);
@@ -1272,7 +1272,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2896 checkConstructorDeclaration
+    // Go: checker/checker.go:2912 checkConstructorDeclaration
     pub fn check_constructor_declaration(&mut self, node: Node) {
         // Grammar check on signature of constructor and modifier of the constructor is done in checkSignatureDeclaration function.
         self.check_signature_declaration(node);
@@ -1362,7 +1362,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2961 findFirstSuperCall
+    // Go: checker/checker.go:2977 findFirstSuperCall
     pub fn find_first_super_call(&self, node: Node) -> Node {
         fn visit(node: Node, super_call: &mut Node) -> bool {
             if is_super_call(node) {
@@ -1380,19 +1380,19 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:2978 isInstancePropertyWithInitializerOrPrivateIdentifierProperty
+// Go: checker/checker.go:2994 isInstancePropertyWithInitializerOrPrivateIdentifierProperty
 pub fn is_instance_property_with_initializer_or_private_identifier_property(n: Node) -> bool {
     is_private_identifier_class_element_declaration(n)
         || is_property_declaration(n) && !is_static(n) && n.initializer().is_some()
 }
 
-// Go: checker/checker.go:2982 superCallIsRootLevelInConstructor
+// Go: checker/checker.go:2998 superCallIsRootLevelInConstructor
 pub fn super_call_is_root_level_in_constructor(super_call: Node, body: Node) -> bool {
     let super_call_parent = walk_up_parenthesized_expressions(super_call.parent());
     is_expression_statement(super_call_parent) && super_call_parent.parent() == body
 }
 
-// Go: checker/checker.go:2987 nodeImmediatelyReferencesSuperOrThis
+// Go: checker/checker.go:3003 nodeImmediatelyReferencesSuperOrThis
 pub fn node_immediately_references_super_or_this(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::SuperKeyword | SyntaxKind::ThisKeyword => return true,
@@ -1413,7 +1413,7 @@ pub fn node_immediately_references_super_or_this(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:3002 checkAccessorDeclaration
+    // Go: checker/checker.go:3018 checkAccessorDeclaration
     pub fn check_accessor_declaration(&mut self, node: Node) {
         // Grammar checking accessors
         if !self.check_grammar_function_like_declaration(node) && !self.check_grammar_accessor(node)

@@ -27,10 +27,12 @@
 //! `type_order` gives an order that depends only on the types.
 
 use crate::checker::costs::{INSTANTIATION_LIMIT, is_time_to_count};
+use crate::checker::failed_parts::FailedPart;
 use crate::checker::relater_p2::{OrderQuestion, OrderTest};
 use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::list::Word;
 use goport_cell::shared::pair;
 use std::fmt::Display;
 use std::panic::Location;
@@ -199,6 +201,10 @@ impl ObjectFlags {
     /// Not in Go. Something else than a type node asked for this type
     /// reference (`SharedRules::creators`). `FROM_TYPE_NODE` can be set too.
     pub const NOT_FROM_TYPE_NODE: ObjectFlags = ObjectFlags(1 << 30);
+    /// Not in Go. The type has no type variables, but it is an array that a
+    /// mapped type with type variables became, or it has such an array. In Go
+    /// the first question decides if it has `COULD_CONTAIN_TYPE_VARIABLES`.
+    pub const OF_GENERIC_MAPPED: ObjectFlags = ObjectFlags(1 << 31);
 }
 
 impl ExpandingFlags {
@@ -237,7 +243,14 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn is_only_here(self) -> bool {
-        self.0 >> 5 & 3 != 0 && self.has_question() && !self.is_unsure()
+        self.asks_own_order() && self.has_question() && !self.is_unsure()
+    }
+
+    /// True when the order of this job answers a question here.
+    #[inline]
+    #[must_use]
+    fn asks_own_order(self) -> bool {
+        self.0 >> 5 & 3 != 0
     }
 
     /// True when an answer to an open question makes this `BOTH`.
@@ -248,10 +261,11 @@ impl ExpandingFlags {
     }
 
     /// The flag that this one of `Checker::nested` is in this run of a
-    /// comparison. It keeps its question.
+    /// comparison. It keeps its question. `looks_below`: a run with other answers
+    /// looks also into the types that are nested then (`OpenEnd`).
     #[inline]
     #[must_use]
-    pub fn answer(self, doubt: &Option<Box<Doubt>>) -> ExpandingFlags {
+    pub fn answer(self, doubt: &Option<Box<Doubt>>, looks_below: bool) -> ExpandingFlags {
         if self.0 <= 3 {
             return self;
         }
@@ -259,7 +273,7 @@ impl ExpandingFlags {
         if let Some(doubt) = doubt
             && doubt.is_guess
         {
-            relates_more = doubt.relates_more;
+            relates_more = doubt.relates_more && !(looks_below && doubt.looks_below);
             asks |= if doubt.has_own { self.0 >> 5 & 3 } else { 0 };
         }
         if asks == 0 {
@@ -305,7 +319,8 @@ impl InferencePriority {
 }
 
 /// The results that a comparison found in its two runs, when they are not the
-/// same (`Checker::settle_doubt`).
+/// same (`Checker::settle_doubt`): first the one of the run with which fewer types
+/// are related. `NONE`: this run did not compare them.
 pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>;
 
 /// The comparison of a relater depends on an open question
@@ -316,12 +331,18 @@ pub struct Doubt {
     is_guess: bool,
     /// It is the one with which more types are related.
     relates_more: bool,
+    /// It uses `OpenEnd`.
+    looks_below: bool,
     /// The order of this job answers a question (`ExpandingFlags::only_here`).
     has_own: bool,
     /// The answer to one of these is yes: the types are nested.
     has_own_yes: bool,
+    /// The same for a question that only this run has met, when it is a guess.
+    meets_own: bool,
     /// It does not answer one (`ExpandingFlags::unsure`).
     has_unsure: bool,
+    /// A question is if a failure is known (`Relater::knows_deep_failure`).
+    has_failure: bool,
     /// This is a test of variances with one answer for all questions
     /// (`Checker::begin_order_test`). A limit ends it.
     is_test: bool,
@@ -330,6 +351,24 @@ pub struct Doubt {
     results: FxHashMap<RelationKey, RelationComparisonResult>,
     /// The ones of `results` that only this job can know.
     for_job: FxHashSet<RelationKey>,
+    /// Go does not look into some types here, in each order.
+    has_cut: bool,
+    /// How many of `OpenEnd` run, and which of `results` they have found.
+    open_ends: u32,
+    below_ends: Vec<RelationKey>,
+}
+
+/// A level of a run with other answers: Go does not look into its types when they
+/// have another order, and takes them as related.
+///
+/// The run looks into them, because the order can also be so that Go does it here
+/// and stops at a deeper level. All that is related down to there is known then,
+/// also when Go asks for it again at another place. So the run with which more
+/// types are related keeps that, and forgets what is not related there. The other
+/// run does the opposite.
+pub struct OpenEnd {
+    from: usize,
+    error: ErrorState,
 }
 
 /// The end of a run of a comparison.
@@ -337,18 +376,17 @@ pub struct Run {
     answer: Ternary,
     flags: RelationComparisonResult,
     error: ErrorState,
+    /// The place of the error. A run can move it (`has_excess_properties`).
+    error_node: Node,
     doubt: Doubt,
-    /// A guess has asked for a value that is computed around the comparison, and
-    /// the first run has not: a circle, so an error where the value began.
-    closes_circle: bool,
 }
 
 impl Run {
     fn is_same(&self, other: &Run) -> bool {
-        !self.closes_circle
-            && (self.answer == Ternary::FALSE) == (other.answer == Ternary::FALSE)
+        (self.answer == Ternary::FALSE) == (other.answer == Ternary::FALSE)
             && self.flags == other.flags
             && is_same_error(&self.error, &other.error)
+            && (self.error.error_chain.is_none() || self.error_node == other.error_node)
     }
 }
 
@@ -362,10 +400,15 @@ impl Run {
 /// answers came with less. With 20,000 for a variance the runs without an answer
 /// took up to half a second (jest).
 const MOST_TIMES: u32 = 4;
-const WORK_OF_ONE: u32 = 2_000;
+pub(super) const WORK_OF_ONE: u32 = 2_000;
+/// The same for a question about all members of a union.
+pub(super) const WORK_OF_UNION: u32 = 4 * WORK_OF_ONE;
 const MORE_FOR_ONE: u32 = 25_000;
 const MORE_OF_JOB: u32 = 8_000;
 const WORK_OF_VARIANCE: u32 = 5_500;
+/// The most work of the run that looks below (`OpenEnd`). PERF: with as much as
+/// the first run typeorm took 1.7% more. Only small types need it so far.
+const WORK_BELOW: u32 = 100;
 /// The same for an inference.
 pub const WORK_OF_INFERENCE: u32 = 500;
 
@@ -389,9 +432,76 @@ impl Relater {
                 error_chain: self.error_chain.take(),
                 related_info: std::mem::take(&mut self.related_info),
             },
+            error_node: self.error_node,
             doubt: *self.doubt.take().unwrap_or_default(),
-            closes_circle: false,
         }
+    }
+
+    /// A level begins, and it has added `new` to the flags.
+    #[inline]
+    pub fn begin_open_end(&mut self, new: ExpandingFlags) -> Option<Box<OpenEnd>> {
+        if self.expanding_flags.0 <= 3 || new == ExpandingFlags::NONE {
+            return None;
+        }
+        let doubt = self.doubt.as_deref_mut().filter(|it| it.looks_below)?;
+        let flags = self.expanding_flags.0;
+        let asks = flags >> 2 | if doubt.has_own { flags >> 5 } else { 0 };
+        if flags & 3 == 3 || (flags | asks) & 3 != 3 {
+            return None;
+        }
+        doubt.open_ends += 1;
+        Some(Box::new(OpenEnd {
+            from: doubt.below_ends.len(),
+            error: ErrorState {
+                error_chain: self.error_chain.clone(),
+                related_info: self.related_info.clone(),
+            },
+        }))
+    }
+
+    /// The level ends with `result`. Its own key is the one at `at` of
+    /// `maybe_keys`. Gives back its result in this run.
+    pub fn finish_open_end(&mut self, end: Box<OpenEnd>, result: Ternary, at: usize) -> Ternary {
+        let Some(doubt) = self.doubt.as_deref_mut() else {
+            return result;
+        };
+        doubt.open_ends -= 1;
+        let relates_more = doubt.relates_more;
+        if !relates_more && !doubt.has_cut {
+            // All is related without a cut, so it is in each order.
+            return result;
+        }
+        for key in doubt.below_ends.drain(end.from..) {
+            let result = doubt.results.get(&key).copied().unwrap_or_default();
+            if result.intersects(RelationComparisonResult::FAILED) == relates_more {
+                doubt.results.remove(&key);
+            }
+        }
+        if !relates_more {
+            self.truncate_maybe_keys(at + 1);
+            return result;
+        }
+        if result != Ternary::FALSE {
+            return result;
+        }
+        (self.error_chain, self.related_info) = (end.error.error_chain, end.error.related_info);
+        Ternary::MAYBE
+    }
+
+    /// Go does not look into the types with these `flags`. Is that a sign?
+    pub fn is_cut_a_sign(&mut self, flags: ExpandingFlags) -> bool {
+        if let Some(doubt) = &mut self.doubt {
+            doubt.has_cut = true;
+            if doubt.looks_below && doubt.relates_more {
+                return false;
+            }
+        }
+        flags.intersects(ExpandingFlags::CUT) && !self.fails_test()
+    }
+
+    /// Does this run relate more types than another one?
+    pub fn relates_more(&self) -> bool {
+        self.doubt.as_ref().is_some_and(|doubt| doubt.relates_more)
     }
 
     /// The comparison has reached a limit. True when it is a test, which has no
@@ -406,6 +516,9 @@ impl Relater {
 /// How many comparisons a test of variances makes at most, and how many more than
 /// the variances themselves have taken.
 const TEST_SIZE: i32 = 20_000;
+/// PERF: how many comparisons follow the first open question of a comparison, and
+/// how many a run in another order makes. The benchmark projects have less than 7,000.
+const MOST_IN_DOUBT: i32 = 20_000;
 const MORE_THAN_VARIANCES: u32 = 1_000;
 
 impl Doubt {
@@ -413,6 +526,9 @@ impl Doubt {
     #[inline(never)]
     fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
         self.results.insert(key, result);
+        if self.open_ends > 0 {
+            self.below_ends.push(key);
+        }
     }
 
     /// `keep` for a comparison that reports errors.
@@ -454,7 +570,7 @@ pub(super) enum OtherCreator {
 /// node made it (relater.go:849 and 856): what it refers to. `None` when each
 /// creator gives the same one: a deferred reference has its node (843).
 #[inline]
-fn origin_of_reference(t: TypeId) -> Option<(RecursionId, OtherCreator)> {
+pub(super) fn origin_of_reference(t: TypeId) -> Option<(RecursionId, OtherCreator)> {
     let flags = t.object_flags();
     if !flags.intersects(ObjectFlags::REFERENCE)
         || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
@@ -630,6 +746,22 @@ impl Checker {
         self.never_final();
     }
 
+    /// The types that are related only for this job. When it has reached a limit,
+    /// that can be the reason: Go says "maybe" there. Then they are also related for
+    /// the later files of its checker.
+    pub(crate) fn related_in_job(&self) -> Vec<Related> {
+        let is_success = |value| {
+            RelationComparisonResult::from_bits(value)
+                .intersects(RelationComparisonResult::SUCCEEDED)
+        };
+        let ready = self.frames.values.ready();
+        let related = ready.filter_map(|(place, value)| match place {
+            Place::Related(pair) if is_success(value) => Some(pair),
+            _ => None,
+        });
+        related.collect()
+    }
+
     /// The program is checked again as Go does, because of `cause`. So all
     /// workers of a store end at their next statement.
     pub(crate) fn stop_workers(&self, cause: impl Display) {
@@ -666,11 +798,11 @@ impl Checker {
     /// same way with nested types, that is no sign
     /// (`fast_check::check_in_other_order`). When the value of an import has the
     /// question, too, the check of the import answers it. `by_creator`: as
-    /// `ExpandingFlags::BY_CREATOR`.
+    /// `ExpandingFlags::BY_CREATOR`. `question`: which types it is about.
     #[cold]
     #[inline(never)]
     #[track_caller]
-    pub fn order_is_open(&self, by_creator: bool) {
+    pub fn order_is_open(&self, by_creator: bool, question: u64) {
         if self.fails_guess() {
             return;
         }
@@ -682,6 +814,8 @@ impl Checker {
             (self.job_order.open_imports.borrow_mut()).insert(lasting(import));
         } else {
             self.has_open_order.set(true);
+            let mut questions = self.job_order.open_questions.borrow_mut();
+            questions.insert(question);
         }
         if !by_creator {
             self.job_order.is_open_by_order.set(true);
@@ -711,7 +845,13 @@ impl Checker {
         self.job_order.work = self.job_order.work.saturating_add(work);
         match self.job_order.guess.get() {
             None => false,
-            Some(most) if self.job_order.work <= most => false,
+            Some(most)
+                if self.job_order.work <= most
+                    && (self.job_order.guess_types == 0
+                        || self.type_count <= self.job_order.guess_types) =>
+            {
+                false
+            }
             Some(_) => {
                 self.job_order.guess.set(Some(0));
                 // Also what begins only now: it would go out as a fact.
@@ -723,7 +863,7 @@ impl Checker {
 
     /// Runs `run` as a check with another order of types would. That is only a
     /// guess, so it leaves nothing. None when it takes more than `most` units of
-    /// work, or would leave a sign.
+    /// work, or would leave a sign, or the error of a cycle.
     pub fn guess<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
         if !self.has_frames() {
             return Some(run(self));
@@ -731,14 +871,39 @@ impl Checker {
         if self.is_checked_again() {
             return None;
         }
+        let has_cycle = self.cycle_decides;
+        let outer_closes_cycle = std::mem::take(&mut self.job_order.closes_cycle);
+        let result = self.with_most_work(most, |c| c.try_out(run).0);
+        self.cycle_decides = has_cycle;
+        let closes_cycle = std::mem::replace(&mut self.job_order.closes_cycle, outer_closes_cycle);
+        result.filter(|_| !closes_cycle)
+    }
+
+    /// None when `run` takes more than `most` units of work, or would leave a sign.
+    pub(super) fn with_most_work<T>(
+        &mut self,
+        most: u32,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
         let most = self.job_order.work.saturating_add(most);
         let outer = self.job_order.guess.get();
         let most = outer.map_or(most, |outer| most.min(outer));
         self.job_order.guess.set(Some(most));
-        let has_cycle = self.cycle_decides;
-        let (result, _) = self.try_out(run);
-        self.cycle_decides = has_cycle;
-        (self.job_order.guess.replace(outer) != Some(0)).then_some(result)
+        let result = run(self);
+        let has_answer = self.job_order.guess.replace(outer) != Some(0);
+        has_answer.then_some(result)
+    }
+
+    /// The answer to a question that Go does not ask here: how is it in a checker
+    /// of other files? So it leaves nothing: else it could fix a type parameter
+    /// of a call that is inferred now. None when that takes too long.
+    pub fn ask_more<T>(&mut self, question: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        // With a question in a guess each level of a chain costs twice. So the
+        // number of questions has a limit, too.
+        if self.is_guess() && self.count_work(1) {
+            return None;
+        }
+        self.guess(WORK_OF_ONE, question)
     }
 
     /// `guess` runs.
@@ -748,7 +913,7 @@ impl Checker {
     }
 
     /// PERF: this file has a sign, so it needs no more answers.
-    fn is_checked_again(&self) -> bool {
+    pub(super) fn is_checked_again(&self) -> bool {
         self.first_file_decides.get() || self.limit_decides.get()
     }
 
@@ -756,14 +921,17 @@ impl Checker {
     /// When the order of this job answers all questions (`is_own`), and it is the
     /// one of Go, only others need it. Mostly there are none, so the second job
     /// that has the doubt does it. Nobody does it when another job has had no
-    /// answer.
-    fn is_guess_useful(&self, source: TypeId, target: TypeId, is_own: bool) -> bool {
-        if self.is_checked_again() {
+    /// answer. A comparison that decides if there is an error (`decides`) always
+    /// needs it when a check of only this file does not tell what Go says
+    /// (`Checker::order_shows`).
+    fn is_guess_useful(&self, source: TypeId, target: TypeId, is_own: bool, decides: bool) -> bool {
+        let shows = decides && !self.is_like_go();
+        if self.is_checked_again() && !shows {
             return false;
         }
         let job = (self.checked_file_index() as u32 + 1) << 1;
         let first = self.doubts.insert(pair(source, target), job);
-        first & IN_VAIN == 0 && (!is_own || first != job || self.has_files_before())
+        first & IN_VAIN == 0 && (!is_own || first != job || shows || self.has_files_before())
     }
 
     /// Something in a guess needs a sign: then the guess has no answer, and the
@@ -786,7 +954,8 @@ impl Checker {
     /// comparison runs again with the answers with which more types are related,
     /// or less, when that can change its answer. When it ends with the same
     /// answer, flags and error, it does so in each order. When it does not, or
-    /// takes too long (`Checker::guess`), the first file decides.
+    /// takes too long (`Checker::guess`), the first file decides. Each run begins
+    /// at `error_node`.
     ///
     /// The first run takes types as nested when only other files decide that:
     /// it is short then, and types that are not related so are not related in
@@ -805,6 +974,7 @@ impl Checker {
         r: &Rc<RefCell<Relater>>,
         source: TypeId,
         target: TypeId,
+        error_node: Node,
         head_message: Option<&'static Message>,
         answer: Ternary,
     ) {
@@ -828,14 +998,14 @@ impl Checker {
             has_own,
             has_own_yes,
             has_unsure,
+            has_failure,
             ..
         } = first.doubt;
-        let is_own = has_own && !has_unsure;
-        let shows = r.borrow().error_node.is_some()
-            || !self.variance_stack.is_empty()
-            || self.computes_member();
+        let is_own = has_own && !has_unsure && !has_failure;
         let fails = answer == Ternary::FALSE;
-        let is_useful = self.is_guess_useful(source, target, is_own);
+        let decides =
+            error_node.is_some() || self.job_order.decides_error.get() == (source, target);
+        let is_useful = self.is_guess_useful(source, target, is_own, decides);
         let (least, more) = match self.variance_stack.is_empty() {
             true => {
                 let more_of_job = MORE_OF_JOB.saturating_sub(self.job_order.more_work);
@@ -845,33 +1015,42 @@ impl Checker {
         };
         let most = work.saturating_mul(MOST_TIMES);
         let most = most.min(work.saturating_add(more)).max(least);
-        let mut run = |relates_more| {
+        let run_with = |c: &mut Self, relates_more, has_own, looks_below| {
+            let most = match looks_below {
+                true => WORK_BELOW,
+                false => most,
+            };
+            c.guess(most, |c| {
+                {
+                    let rb = &mut *r.borrow_mut();
+                    c.reliability_flags = rb.flags_before;
+                    let size = c.relation_of(kind).borrow().size();
+                    rb.relation_count = ((16_000_000 - size) / 8).min(MOST_IN_DOUBT);
+                    rb.overflow = false;
+                    rb.doubt = Some(Box::new(Doubt {
+                        is_guess: true,
+                        relates_more,
+                        looks_below,
+                        has_own,
+                        ..Doubt::default()
+                    }));
+                    rb.error_node = error_node;
+                }
+                // PERF: without an error in the first run nobody reads the texts.
+                // They can double at each level of a type.
+                let reports = error_node.is_some() && fails;
+                let (recursion, state) = (RecursionFlags::BOTH, IntersectionState::NONE);
+                let answer =
+                    c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
+                r.borrow_mut().end_run(answer, c.reliability_flags)
+            })
+        };
+        let mut guess = |relates_more, has_own| {
             if !is_useful {
                 return None;
             }
             let before = self.job_order.work;
-            let run = self.guess(most, |c| {
-                let reports = {
-                    let rb = &mut *r.borrow_mut();
-                    c.reliability_flags = rb.flags_before;
-                    let size = c.relation_of(kind).borrow().size();
-                    rb.relation_count = (16_000_000 - size) / 8;
-                    rb.doubt = Some(Box::new(Doubt {
-                        is_guess: true,
-                        relates_more,
-                        has_own,
-                        ..Doubt::default()
-                    }));
-                    rb.error_node.is_some()
-                };
-                let (recursion, state) = (RecursionFlags::BOTH, IntersectionState::NONE);
-                let circles = c.closed_circles();
-                let answer =
-                    c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
-                let mut run = r.borrow_mut().end_run(answer, c.reliability_flags);
-                run.closes_circle = c.closed_circles() != circles;
-                run
-            });
+            let run = run_with(self, relates_more, has_own, false);
             let work = self.job_order.work - before;
             self.job_order.more_work += work.saturating_sub(WORK_OF_ONE);
             if run.is_none() && self.job_order.guess.get().is_none() {
@@ -879,26 +1058,56 @@ impl Checker {
             }
             run
         };
-        // Only the text of an error or the flags of a variance can change when
-        // nested types are not related, or the run asks for a member that is
-        // computed around it. Without a yes of this job the first run has
-        // related as less as a run can.
-        let less = (has_unsure && (!fails || shows) || has_own_yes && !fails).then(|| run(false));
+        let mut run = |relates_more| {
+            let run = guess(relates_more, has_own);
+            if run.as_ref().is_some_and(|run| run.doubt.meets_own) {
+                // It is right for this job. Is it for each order?
+                let other = guess(relates_more, true);
+                return other.filter(|it| it.is_same(&first)).or(run);
+            }
+            run
+        };
+        // When nested types are not related, the run looks into them. Types that
+        // are not related stay so, but the text of the error or the flags of a
+        // variance can change, or the run finds an error (TS2589) or asks for
+        // a member that is computed around it. Without a yes of this job the
+        // first run has related as less as a run can.
+        let less = (has_unsure || has_own_yes && !fails).then(|| run(false));
         let more = (fails && (has_own || knows_failure)).then(|| run(true));
         let mut runs = less.iter().chain(&more);
-        let is_settled = runs.all(|run| run.as_ref().is_some_and(|run| run.is_same(&first)));
+        let mut is_settled = runs.all(|run| run.as_ref().is_some_and(|run| run.is_same(&first)));
+        // The order of this job answers a question of these runs.
+        let meets_own = (less.iter().chain(&more).flatten()).any(|run| run.doubt.meets_own);
+        if is_settled && is_useful && (has_own || has_unsure) {
+            // The last look. It costs an outer guess nothing.
+            let work = self.job_order.work;
+            let outer = std::mem::replace(&mut self.job_order.guess_types, self.type_count);
+            let below = run_with(self, fails, has_own, true);
+            self.job_order.guess_types = outer;
+            self.job_order.work = work;
+            is_settled = below.is_none_or(|run| run.is_same(&first));
+        }
+        let mut others = less.iter().chain(&more).flatten();
+        if decides && others.any(|it| (it.answer == Ternary::FALSE) != fails) {
+            self.order_shows();
+        }
+        if is_settled {
+            let variances_before = r.borrow().variances_before;
+            self.note_settled(variances_before);
+        }
         {
             let rb = &mut *r.borrow_mut();
             (rb.overflow, rb.doubt) = (false, None);
             (rb.error_chain, rb.related_info) = (first.error.error_chain, first.error.related_info);
+            rb.error_node = first.error_node;
         }
         self.reliability_flags = first.flags;
-        if !is_settled && is_own {
+        if is_settled && meets_own || !is_settled && is_own {
             self.own_order_decides();
         } else if !is_settled {
             self.first_decides();
         }
-        if !has_own && !has_unsure {
+        if !has_own && !has_unsure && !has_failure {
             return;
         }
         let has_answer = !matches!(less, Some(None)) && !matches!(more, Some(None));
@@ -914,6 +1123,14 @@ impl Checker {
         for (key, result) in results {
             let slot = Related(kind, key);
             let has_failed = result.intersects(RelationComparisonResult::FAILED);
+            if !has_failed && (self.related(kind, key)).intersects(RelationComparisonResult::FAILED)
+            {
+                // The comparison ran again for the text of its error, and found
+                // none. Go knows that they are related from now on, but the store
+                // keeps the first result.
+                self.first_decides();
+                continue;
+            }
             let (less, more) = (find(&less, &key), find(&more, &key));
             // The guess that could end in another way.
             let (guess, is_known) = match has_failed {
@@ -922,7 +1139,7 @@ impl Checker {
             };
             let is_same = [less, more].iter().flatten().all(|it| *it == result);
             let is_fact = has_answer && is_same && (is_known || guess.is_some());
-            if is_fact && !for_job.contains(&key) {
+            if is_fact && !meets_own && !for_job.contains(&key) {
                 let _ = self.set(slot, result);
             } else if is_fact || is_own {
                 // Another job can know a failure that needs no order: it has
@@ -930,28 +1147,18 @@ impl Checker {
                 if self.related(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
-            } else if !has_failed {
-                unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
+            } else {
+                // Go can know a failure from here on, too. A later comparison of the
+                // same types would find another answer where they are nested too deep.
+                let other = guess.unwrap_or_default();
+                let results = match has_failed {
+                    true => [result, other],
+                    false => [other, result],
+                };
+                unsettled.insert((kind, key), results);
             }
         }
         self.unsettled = Some(unsettled);
-    }
-
-    /// Is the type of a member computed now? A comparison of types that have it
-    /// can ask for it again.
-    fn computes_member(&self) -> bool {
-        self.type_resolutions.iter().any(|it| match it.target {
-            TypeSystemEntity::Symbol(symbol) => {
-                it.result && symbol.flags().intersects(SymbolFlags::CLASS_MEMBER)
-            }
-            _ => false,
-        })
-    }
-
-    /// How many of the values that are computed now are in a circle.
-    pub(super) fn closed_circles(&self) -> usize {
-        let open = &self.type_resolutions;
-        open.iter().filter(|it| !it.result).count()
     }
 
     /// How many comparisons a test of the variances that this job has just
@@ -999,13 +1206,18 @@ impl Checker {
         if order != OrderTest::OfJob {
             self.open_variances.results = doubt.results;
             self.open_variances.has_failed |= std::mem::take(&mut r.overflow);
+            if self.open_variances.has_failed {
+                // From here on each comparison of the test fails at once. The
+                // variances that it computes now would go out as a fact.
+                self.never_final();
+            }
         } else if let Some(open) = self.variance_stack.last() {
             // The variances are not known before `settle_variances`.
             self.depends_on(open.time);
             self.open_variances.questions.push(OrderQuestion {
                 symbol: open.symbol,
                 time: open.time,
-                is_open: doubt.has_unsure,
+                is_open: doubt.has_unsure || doubt.has_failure,
             });
         }
     }
@@ -1018,10 +1230,49 @@ impl Checker {
     pub fn open_doubt(&mut self, r: &mut Relater) {
         if self.has_frames() {
             r.questions += 1;
+            self.limit_doubt(r);
             r.doubt.get_or_insert_default().has_unsure = true;
             self.unsettled.get_or_insert_default();
         } else {
             self.first_decides();
+        }
+    }
+
+    /// A comparison that runs has an open question (`open_doubt`). It ends at the
+    /// first member that is not related, and with another answer that can be one
+    /// before the member that it looks at now. Then Go does not ask for the type of
+    /// this member here. When the type needs itself, the place where somebody asks
+    /// first decides who has the error, and which method has the return type `any`.
+    pub(super) fn compares_in_doubt(&self) -> bool {
+        let is_in_doubt = |r: &Relater| r.doubt.as_ref().is_some_and(|doubt| !doubt.is_guess);
+        let running = &self.relaters[..self.used_relaters];
+        (running.iter()).any(|r| r.try_borrow().is_ok_and(|r| is_in_doubt(&r)))
+    }
+
+    /// The relater `r` has its first question. In another order than the one of Go
+    /// the comparison can look at many more types: two generic types with a member
+    /// of their own type took 20 seconds. So it ends after some of them, and the file
+    /// is checked again.
+    fn limit_doubt(&self, r: &mut Relater) {
+        if r.doubt.is_none() {
+            let most = if self.is_checked_again() {
+                MOST_IN_DOUBT / 10
+            } else {
+                MOST_IN_DOUBT
+            };
+            r.relation_count = r.relation_count.min(most);
+        }
+    }
+
+    /// `r` may compare no more types. A guess has no answer then. In doubt another
+    /// order can need less, so the program is checked again (`limit_doubt`).
+    // PERF: a sign for the file is no help. Such files are large, and with 4 threads
+    // they took longer than all files of the program (prettier, nest).
+    #[cold]
+    #[inline(never)]
+    pub fn end_comparisons(&self, r: &mut Relater) {
+        if !r.fails_test() {
+            self.reach_limit();
         }
     }
 
@@ -1030,7 +1281,8 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn open_question(&mut self, r: &mut Relater, flags: ExpandingFlags) {
-        if r.doubt.as_ref().is_some_and(|doubt| doubt.is_guess) {
+        if let Some(doubt) = r.doubt.as_mut().filter(|doubt| doubt.is_guess) {
+            doubt.meets_own |= flags.asks_own_order() && !doubt.has_own;
             r.questions += 1;
         } else if flags.is_only_here() {
             self.open_own_doubt(r, flags.contains(ExpandingFlags::BOTH));
@@ -1042,7 +1294,7 @@ impl Checker {
     /// `flags` say if a conditional type is nested too deep
     /// (`Checker::nested_conditional`). Is it, in this run?
     pub fn ends_expansion(&mut self, r: &mut Relater, flags: ExpandingFlags) -> bool {
-        let flags = flags.answer(&r.doubt);
+        let flags = flags.answer(&r.doubt, false);
         if flags.intersects(ExpandingFlags::CUT) {
             self.first_decides();
         } else if flags.has_question() {
@@ -1057,6 +1309,7 @@ impl Checker {
     fn open_own_doubt(&mut self, r: &mut Relater, is_nested: bool) {
         if self.has_frames() {
             r.questions += 1;
+            self.limit_doubt(r);
             let doubt = r.doubt.get_or_insert_default();
             doubt.has_own = true;
             doubt.has_own_yes |= is_nested;
@@ -1093,15 +1346,14 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
-        let result = match r.doubt.as_deref().is_some_and(is_guess) {
+        r.questions += 1;
+        self.limit_doubt(r);
+        let doubt = r.doubt.get_or_insert_default();
+        doubt.has_unsure = true;
+        match is_guess(doubt) {
             true => fewest,
             false => most,
-        };
-        if result != RelationComparisonResult::NONE {
-            r.questions += 1;
-            r.doubt.get_or_insert_default().has_unsure = true;
         }
-        result
     }
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.
@@ -1133,7 +1385,7 @@ impl Checker {
         }
     }
 
-    /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
+    /// Go's `isDeeplyNestedType` (relater.go:788) for type references. Another
     /// type has the same recursion identity for each creator. `None` when `t` is
     /// not nested with other creators.
     #[inline(never)]
@@ -1217,13 +1469,14 @@ impl Checker {
     /// comparison that is not done yet as related (`Maybe`) if it does not know
     /// that it failed.
     ///
-    /// So when another job has made the failure, there are two answers:
-    /// this job knows it, or it compares the types here. The second run of
-    /// `settle_doubt` takes the other answer.
+    /// So when another job has made the failure, or one from which this job has made it
+    /// (`Relation::is_by_others`), there are two answers: this job knows it, or it
+    /// compares the types here. The second run of `settle_doubt` takes the other answer.
     ///
     /// Go also takes types that are nested too deep as related, but it does not
-    /// look at the types below a failure that it knows. Then the second run
-    /// knows no failure at all: this job can have made some from that one.
+    /// look at the types below a failure that it knows (`Checker::can_be_cut`).
+    /// Then the second run knows no failure at all: this job can have made some
+    /// from that one.
     #[cold]
     #[inline(never)]
     pub fn known_failure(
@@ -1231,9 +1484,22 @@ impl Checker {
         r: &mut Relater,
         key: RelationKey,
         result: RelationComparisonResult,
+        part: FailedPart,
     ) -> RelationComparisonResult {
-        let is_of_other = || self.relation_of(r.kind).borrow().is_failure_of_other(key);
-        if r.error_node.is_nil() || !(r.knows_deep_failure || is_of_other()) {
+        let kind = r.kind;
+        // The first run of this comparison can have made it. For the run with which
+        // more types are related it is not known.
+        let forgets = |doubt: &Box<Doubt>| doubt.looks_below && doubt.relates_more;
+        let forgets = r.doubt.as_ref().is_some_and(forgets);
+        let is_of_other = || forgets || self.relation_of(kind).borrow().is_of_other(key);
+        // How many levels there are at least above the reason. 0: not known.
+        let levels = r.source_stack.len().min(r.target_stack.len());
+        let is_deep = r.knows_deep_failure
+            || levels > 0
+                && (levels + result.failure_depth() >= 3 || result.failure_depth() == 0)
+                && is_of_other()
+                && (forgets && result.failure_depth() > 1 || self.can_be_cut(r, part));
+        if !is_deep && (r.error_node.is_nil() || !forgets && !part.is_by_others) {
             return result;
         }
         match &r.doubt {
@@ -1243,9 +1509,13 @@ impl Checker {
                 doubt.results.get(&key).copied().unwrap_or_default()
             }
             _ => {
-                let above = r.source_stack.len().min(r.target_stack.len());
-                r.knows_deep_failure |= above > 0 && above + result.failure_depth() >= 3;
                 r.knows_failure = true;
+                if is_deep {
+                    r.knows_deep_failure = true;
+                    r.questions += 1;
+                    self.limit_doubt(r);
+                    r.doubt.get_or_insert_default().has_failure = true;
+                }
                 result
             }
         }

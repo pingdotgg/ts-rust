@@ -17,14 +17,14 @@ use crate::program::ls_program;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-// Go: project/project.go:27 inferredProjectName
+// Go: project/project.go:28 inferredProjectName
 pub const INFERRED_PROJECT_NAME: &str = "/dev/null/inferred"; // lowercase so toPath is a no-op regardless of settings
-// Go: project/project.go:28 syntheticProjectPrefix (ts#64204)
+// Go: project/project.go:29 syntheticProjectPrefix (ts#64204)
 pub const SYNTHETIC_PROJECT_PREFIX: &str = "/dev/null/synthetic/";
-// Go: project/project.go:29 hr
+// Go: project/project.go:30 hr
 pub const HR: &str = "-----------------------------------------------";
 
-// Go: project/project.go:32 ID (ts#64319)
+// Go: project/project.go:33 ID (ts#64319)
 // PORT: Go `type ID string`. The derived `Ord` is Go's string order
 // (`cmp.Compare`).
 #[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -46,45 +46,45 @@ pub struct Handle(pub u64);
 // Go: project/project.go:38 nextProjectHandle
 static NEXT_PROJECT_HANDLE: AtomicU64 = AtomicU64::new(0);
 
-// Go: project/project.go:34 ConfiguredProjectID (ts#64319)
+// Go: project/project.go:40 ConfiguredProjectID (ts#64319)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ConfiguredProjectID(pub tspath::Path);
 
 impl ConfiguredProjectID {
     // Go: project/project.go:36 ConfiguredProjectID.Path (at 673a5f17d713; ts#64159
-    // renames it PathKey, project.go:38)
+    // renames it PathKey, project.go:44)
     pub fn path(&self) -> tspath::Path {
         self.0.clone()
     }
 
-    // Go: project/project.go:57 ConfiguredProjectID.AsID
+    // Go: project/project.go:63 ConfiguredProjectID.AsID
     pub fn as_id(&self) -> ID {
         ID(self.0.to_string())
     }
 }
 
-// Go: project/project.go:42 InferredProjectID (ts#64319)
+// Go: project/project.go:48 InferredProjectID (ts#64319)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InferredProjectID(pub String);
 
-// Go: project/project.go:44 inferredProjectID
+// Go: project/project.go:50 inferredProjectID
 // PORT: Go `const inferredProjectID InferredProjectID = inferredProjectName`.
 pub fn inferred_project_id() -> InferredProjectID {
     InferredProjectID(INFERRED_PROJECT_NAME.to_string())
 }
 
 impl InferredProjectID {
-    // Go: project/project.go:58 InferredProjectID.AsID
+    // Go: project/project.go:64 InferredProjectID.AsID
     pub fn as_id(&self) -> ID {
         ID(self.0.clone())
     }
 }
 
-// Go: project/project.go:46 SyntheticProjectID (ts#64319)
+// Go: project/project.go:52 SyntheticProjectID (ts#64319)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SyntheticProjectID(pub String);
 
-// Go: project/project.go:48 NewSyntheticProjectID (ts#64319)
+// Go: project/project.go:54 NewSyntheticProjectID (ts#64319)
 pub fn new_synthetic_project_id(id: i32) -> SyntheticProjectID {
     if id <= 0 {
         crate::core::go_panic(format!("invalid synthetic project ID: {id}"));
@@ -93,7 +93,7 @@ pub fn new_synthetic_project_id(id: i32) -> SyntheticProjectID {
 }
 
 impl SyntheticProjectID {
-    // Go: project/project.go:59 SyntheticProjectID.AsID
+    // Go: project/project.go:65 SyntheticProjectID.AsID
     pub fn as_id(&self) -> ID {
         ID(self.0.clone())
     }
@@ -119,17 +119,17 @@ impl std::fmt::Display for SyntheticProjectID {
 }
 
 impl ID {
-    // Go: project/project.go:55 ID.String
+    // Go: project/project.go:61 ID.String
     pub fn string(&self) -> String {
         self.0.clone()
     }
 
-    // Go: project/project.go:61 ID.Configured
+    // Go: project/project.go:67 ID.Configured
     pub fn configured(&self) -> (ConfiguredProjectID, bool) {
         parse_configured_project_id(&tspath::Path::from(self.0.clone()))
     }
 
-    // Go: project/project.go:91 ID.Inferred
+    // Go: project/project.go:97 ID.Inferred
     pub fn inferred(&self) -> (InferredProjectID, bool) {
         (
             inferred_project_id(),
@@ -137,7 +137,7 @@ impl ID {
         )
     }
 
-    // Go: project/project.go:95 ID.Synthetic
+    // Go: project/project.go:101 ID.Synthetic
     pub fn synthetic(&self) -> (SyntheticProjectID, bool) {
         parse_synthetic_project_id(&self.0)
     }
@@ -157,7 +157,7 @@ impl ata::ProjectID for ID {
     }
 }
 
-// Go: project/project.go:69 ParseConfiguredProjectID (ts#64319)
+// Go: project/project.go:75 ParseConfiguredProjectID (ts#64319)
 pub fn parse_configured_project_id(value: &tspath::Path) -> (ConfiguredProjectID, bool) {
     let id = ID(value.to_string());
     if id.0.is_empty() {
@@ -172,11 +172,11 @@ pub fn parse_configured_project_id(value: &tspath::Path) -> (ConfiguredProjectID
     (ConfiguredProjectID(value.clone()), true)
 }
 
-// Go: project/project.go:99 SyntheticProjectID.UnmarshalJSONFrom (ts#64319)
+// Go: project/project.go:105 SyntheticProjectID.UnmarshalJSONFrom (ts#64319)
 // PORT: the JSON impls of the project ID types are in src/api/proto.rs, with
 // the other API JSON impls.
 
-// Go: project/project.go:112 ParseSyntheticProjectID (ts#64319)
+// Go: project/project.go:118 ParseSyntheticProjectID (ts#64319)
 // PORT: Go `strconv.Atoi` accepts a leading sign; `str::parse::<i32>` does
 // too.
 pub fn parse_synthetic_project_id(value: &str) -> (SyntheticProjectID, bool) {
@@ -189,49 +189,49 @@ pub fn parse_synthetic_project_id(value: &str) -> (SyntheticProjectID, bool) {
     }
 }
 
-// Go: project/project.go:126 Kind
+// Go: project/project.go:132 Kind
 // PORT: Go `type Kind int` with iota consts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Kind(pub i32);
 
 impl Kind {
-    // Go: project/project.go:129 KindInferred
+    // Go: project/project.go:135 KindInferred
     pub const INFERRED: Kind = Kind(0);
-    // Go: project/project.go:130 KindConfigured
+    // Go: project/project.go:136 KindConfigured
     pub const CONFIGURED: Kind = Kind(1);
-    // Go: project/project.go:131 KindSynthetic (ts#64204)
+    // Go: project/project.go:137 KindSynthetic (ts#64204)
     pub const SYNTHETIC: Kind = Kind(2);
 }
 
-// Go: project/project.go:134 ProgramUpdateKind
+// Go: project/project.go:140 ProgramUpdateKind
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProgramUpdateKind(pub i32);
 
 impl ProgramUpdateKind {
-    // Go: project/project.go:137 ProgramUpdateKindNone
+    // Go: project/project.go:143 ProgramUpdateKindNone
     pub const NONE: ProgramUpdateKind = ProgramUpdateKind(0);
-    // Go: project/project.go:138 ProgramUpdateKindCloned
+    // Go: project/project.go:144 ProgramUpdateKindCloned
     pub const CLONED: ProgramUpdateKind = ProgramUpdateKind(1);
-    // Go: project/project.go:139 ProgramUpdateKindSameFileNames
+    // Go: project/project.go:145 ProgramUpdateKindSameFileNames
     pub const SAME_FILE_NAMES: ProgramUpdateKind = ProgramUpdateKind(2);
-    // Go: project/project.go:140 ProgramUpdateKindNewFiles
+    // Go: project/project.go:146 ProgramUpdateKindNewFiles
     pub const NEW_FILES: ProgramUpdateKind = ProgramUpdateKind(3);
 }
 
-// Go: project/project.go:143 PendingReload
+// Go: project/project.go:149 PendingReload
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PendingReload(pub i32);
 
 impl PendingReload {
-    // Go: project/project.go:146 PendingReloadNone
+    // Go: project/project.go:152 PendingReloadNone
     pub const NONE: PendingReload = PendingReload(0);
-    // Go: project/project.go:147 PendingReloadFileNames
+    // Go: project/project.go:153 PendingReloadFileNames
     pub const FILE_NAMES: PendingReload = PendingReload(1);
-    // Go: project/project.go:148 PendingReloadFull
+    // Go: project/project.go:154 PendingReloadFull
     pub const FULL: PendingReload = PendingReload(2);
 }
 
-// Go: project/project.go:153 Project
+// Go: project/project.go:159 Project
 // Project represents a TypeScript project.
 // If changing struct fields, also update the Clone method.
 // PORT: `commandLineWithTypingsFiles` and its `sync.Once` are written by
@@ -290,7 +290,7 @@ pub struct Project {
     pub typings_files: Vec<String>,
 }
 
-// Go: project/project.go:195 NewConfiguredProject
+// Go: project/project.go:202 NewConfiguredProject
 // PORT: Go `*ProjectCollectionBuilder` is only read here, so it is a borrow.
 pub fn new_configured_project(
     config_file_name: &str,
@@ -318,7 +318,7 @@ pub fn new_configured_project(
     project
 }
 
-// Go: project/project.go:211 NewInferredProject
+// Go: project/project.go:218 NewInferredProject
 // PORT: Go `*core.CompilerOptions` (nil-able) is `Option<Arc<CompilerOptions>>`.
 // PORT: Go `[]*core.ProjectReference` is `Option<Vec<ProjectReference>>`
 // (the `ParsedOptions` field type; nil is `None`).
@@ -370,7 +370,7 @@ pub fn new_inferred_project(
     p
 }
 
-// Go: project/project.go:247 newSyntheticProject (ts#64204)
+// Go: project/project.go:254 newSyntheticProject (ts#64204)
 // PORT: Go `*core.CompilerOptions` can be nil; the Rust command line needs a
 // value, so a nil one is the zero options.
 #[allow(clippy::too_many_arguments)]
@@ -405,7 +405,7 @@ pub fn new_synthetic_project(
     project
 }
 
-// Go: project/project.go:269 newInferredProjectCommandLine (tsgo#4712)
+// Go: project/project.go:276 newInferredProjectCommandLine (tsgo#4712)
 pub fn new_inferred_project_command_line(
     compiler_options: Arc<CompilerOptions>,
     root_file_names: Vec<String>,
@@ -423,7 +423,7 @@ pub fn new_inferred_project_command_line(
     command_line
 }
 
-// Go: project/project.go:282 NewProject
+// Go: project/project.go:289 NewProject
 // ts#64319: takes the project ID; a configured project sets its config file
 // name and path after (NewConfiguredProject).
 pub fn new_project(
@@ -505,12 +505,12 @@ pub fn new_project(
 }
 
 impl Project {
-    // Go: project/project.go:328 Project.CurrentDirectory (ts#63935)
+    // Go: project/project.go:336 Project.CurrentDirectory (ts#63935)
     pub fn current_directory(&self) -> String {
         self.current_directory.clone()
     }
 
-    // Go: project/project.go:336 Project.DisplayName
+    // Go: project/project.go:344 Project.DisplayName
     // DisplayName returns a short, human-readable name for the project,
     // relative to the given workspace root directory.
     // For configured projects, this is the config file path made relative.
@@ -531,19 +531,19 @@ impl Project {
         }
     }
 
-    // Go: project/project.go:350 Project.ID (ts#64319: the project ID)
+    // Go: project/project.go:358 Project.ID (ts#64319: the project ID)
     // PORT: Go also has `Id()` (the `ls.Project` method, same snake name);
     // it is the `ls::Project` impl below and returns the ID's string.
     pub fn id(&self) -> ID {
         self.id.clone()
     }
 
-    // Go: project/project.go:363 Project.Handle
+    // Go: project/project.go:362 Project.Handle
     pub fn handle(&self) -> Handle {
         self.handle
     }
 
-    // Go: project/project.go:355 Project.ConfigFileName
+    // Go: project/project.go:367 Project.ConfigFileName
     // ConfigFileName panics if Kind() is not KindConfigured.
     pub fn config_file_name(&self) -> String {
         if self.kind != Kind::CONFIGURED {
@@ -552,7 +552,7 @@ impl Project {
         self.config_file_name.clone()
     }
 
-    // Go: project/project.go:363 Project.ConfigFilePath
+    // Go: project/project.go:375 Project.ConfigFilePath
     // ConfigFilePath panics if Kind() is not KindConfigured.
     pub fn config_file_path(&self) -> tspath::Path {
         if self.kind != Kind::CONFIGURED {
@@ -561,17 +561,17 @@ impl Project {
         self.config_file_path.clone()
     }
 
-    // Go: project/project.go:374 Project.GetProgram
+    // Go: project/project.go:386 Project.GetProgram
     pub fn get_program(&self) -> Option<Rc<compiler::NewProgram>> {
         self.program.clone()
     }
 
-    // Go: project/project.go:378 Project.IsDirty (ts#64204)
+    // Go: project/project.go:390 Project.IsDirty (ts#64204)
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }
 
-    // Go: project/project.go:385 Project.GetProjectDiagnostics
+    // Go: project/project.go:397 Project.GetProjectDiagnostics
     // GetProjectDiagnostics returns program diagnostics combined with any global
     // diagnostics discovered during checking. These are the diagnostics reported on
     // the tsconfig.json file.
@@ -591,26 +591,26 @@ impl Project {
         sort_and_deduplicate_diagnostics(diagnostics)
     }
 
-    // Go: project/project.go:397 Project.HasFile
+    // Go: project/project.go:409 Project.HasFile
     pub fn has_file(&self, file_name: &str) -> bool {
         self.contains_file(&self.to_path(file_name))
     }
 
-    // Go: project/project.go:401 Project.containsFile
+    // Go: project/project.go:413 Project.containsFile
     pub fn contains_file(&self, path: &tspath::Path) -> bool {
         self.program
             .as_ref()
             .is_some_and(|program| program.get_source_file_by_path(path).is_some())
     }
 
-    // Go: project/project.go:405 Project.IsSourceFromProjectReference
+    // Go: project/project.go:417 Project.IsSourceFromProjectReference
     pub fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool {
         self.program
             .as_ref()
             .is_some_and(|program| program.is_source_from_project_reference(path))
     }
 
-    // Go: project/project.go:409 Project.Clone
+    // Go: project/project.go:421 Project.Clone
     // PORT: Go `Clone()` is `clone_` (dirty decision 3). The `sync.Once` is
     // not copied (Go leaves the zero value).
     pub fn clone_(&self) -> Rc<RefCell<Project>> {
@@ -652,7 +652,7 @@ impl Project {
         }))
     }
 
-    // Go: project/project.go:450 Project.SetCommandLine
+    // Go: project/project.go:463 Project.SetCommandLine
     // SetCommandLine reassigns the project's command line and resets all state derived
     // from it. Changing the command line always requires a full program rebuild, so the
     // project is marked fully dirty. It also resets:
@@ -669,7 +669,7 @@ impl Project {
         self.dirty_file_path = tspath::Path::default();
     }
 
-    // Go: project/project.go:460 Project.getCommandLineWithTypingsFiles
+    // Go: project/project.go:473 Project.getCommandLineWithTypingsFiles
     // getCommandLineWithTypingsFiles returns the command line augmented with typing files if ATA is enabled.
     pub fn get_command_line_with_typings_files(&self) -> Option<Rc<tsoptions::ParsedCommandLine>> {
         if self.typings_files.is_empty() {
@@ -705,7 +705,7 @@ impl Project {
         self.command_line_with_typings_files.borrow().clone()
     }
 
-    // Go: project/project.go:485 Project.setPotentialProjectReference
+    // Go: project/project.go:498 Project.setPotentialProjectReference
     pub fn set_potential_project_reference(&mut self, config_file_path: &tspath::Path) {
         let mut potential_project_references = match &self.potential_project_references {
             None => FxHashSet::default(),
@@ -716,7 +716,7 @@ impl Project {
         self.potential_project_references = Some(Rc::new(potential_project_references));
     }
 
-    // Go: project/project.go:494 Project.hasPotentialProjectReference
+    // Go: project/project.go:507 Project.hasPotentialProjectReference
     pub fn has_potential_project_reference(
         &self,
         project_tree_request: &ProjectTreeRequest,
@@ -948,7 +948,7 @@ impl Project {
         }
     }
 
-    // Go: project/project.go:606 Project.CloneWatchers
+    // Go: project/project.go:626 Project.CloneWatchers
     pub fn clone_watchers(&self) -> Option<Rc<WatchedFiles<Option<SeenFiles>>>> {
         let host = self
             .host
@@ -958,7 +958,7 @@ impl Project {
         WatchedFiles::clone_(self.program_files_watch.as_deref(), seen_files)
     }
 
-    // Go: project/project.go:610 Project.log
+    // Go: project/project.go:630 Project.log
     pub fn log(&self, _msg: &str) {
         // !!!
     }
@@ -976,7 +976,7 @@ impl Project {
         )
     }
 
-    // Go: project/project.go:614 Project.print
+    // Go: project/project.go:634 Project.print
     pub fn print(
         &self,
         write_file_names: bool,
@@ -1006,7 +1006,7 @@ impl Project {
         builder.clone()
     }
 
-    // Go: project/project.go:636 Project.GetTypeAcquisition
+    // Go: project/project.go:656 Project.GetTypeAcquisition
     // GetTypeAcquisition returns the type acquisition settings for this project.
     // PORT: Go returns a pointer (nil-able); the command line's value is
     // copied into a new `Rc`.
@@ -1030,7 +1030,7 @@ impl Project {
         None
     }
 
-    // Go: project/project.go:655 Project.GetUnresolvedImports
+    // Go: project/project.go:675 Project.GetUnresolvedImports
     // GetUnresolvedImports extracts unresolved imports from this project's program.
     // PORT: Go returns the program's cached set; the port copies it into an `Rc`.
     pub fn get_unresolved_imports(&self) -> Option<Rc<FxHashSet<String>>> {
@@ -1039,7 +1039,7 @@ impl Project {
         Some(Rc::new(program.get_unresolved_imports().clone()))
     }
 
-    // Go: project/project.go:664 Project.ShouldTriggerATA
+    // Go: project/project.go:684 Project.ShouldTriggerATA
     // ShouldTriggerATA determines if ATA should be triggered for this project.
     pub fn should_trigger_ata(&self, snapshot_id: u64) -> bool {
         if self.program.is_none() || self.command_line.is_none() {
@@ -1064,7 +1064,7 @@ impl Project {
         !installed_typings_info.equals(&self.compute_typings_info())
     }
 
-    // Go: project/project.go:681 Project.ComputeTypingsInfo
+    // Go: project/project.go:701 Project.ComputeTypingsInfo
     pub fn compute_typings_info(&self) -> ata::TypingsInfo {
         ata::TypingsInfo {
             // Go: p.CommandLine.CompilerOptions() (nil receiver gives nil)
@@ -1078,26 +1078,26 @@ impl Project {
     }
 }
 
-// Go: project/project.go:409 Project.Clone (dirty.Cloneable)
+// Go: project/project.go:421 Project.Clone (dirty.Cloneable)
 impl dirty::Cloneable for Rc<RefCell<Project>> {
     fn clone_(&self) -> Self {
         self.borrow().clone_()
     }
 }
 
-// Go: project/project.go:89 `var _ ls.Project = (*Project)(nil)`
+// Go: project/project.go:200 `var _ ls.Project = (*Project)(nil)`
 impl ls::Project for Project {
-    // Go: project/project.go:370 Project.Id (ts#64319: the ID string)
+    // Go: project/project.go:382 Project.Id (ts#64319: the ID string)
     fn id(&self) -> String {
         Project::id(self).0
     }
 
-    // Go: project/project.go:374 Project.GetProgram
+    // Go: project/project.go:386 Project.GetProgram
     fn get_program(&self) -> Option<Rc<compiler::NewProgram>> {
         Project::get_program(self)
     }
 
-    // Go: project/project.go:397 Project.HasFile
+    // Go: project/project.go:409 Project.HasFile
     fn has_file(&self, file_name: &str) -> bool {
         Project::has_file(self, file_name)
     }
@@ -1119,7 +1119,7 @@ impl ls::Project for RefCell<Project> {
     }
 }
 
-// Go: project/project.go:511 CreateProgramResult
+// Go: project/project.go:524 CreateProgramResult
 // PORT: `checker_pool` is the pool that the CreateCheckerPool closure made
 // for `program` (Go `result.Program.GetCheckerPool().(*checkerPool)`).
 #[derive(Clone)]

@@ -8,7 +8,7 @@
 
 use super::ast_generated::*;
 use super::heaps;
-use super::node::{FileIds, HEADER, LIST_NODES, NewFileIds, NodeBits};
+use super::node::{FileIds, HEADER, LIST_NODES, NodeBits};
 use super::source_file::set_factory_file;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::prelude::*;
@@ -42,9 +42,10 @@ enum Parse {
     Synthetic,
     /// Those of a parsed file (`NodeFactory::for_file`). The constructors set
     /// the parent of the children.
-    File,
-    /// Those of a freeable file. Each one also gets its id at once.
-    Freeable(NewFileIds),
+    File(FileLife),
+    /// Those of a new version of an open file. Each one also gets its id at
+    /// once.
+    Edited(RefCell<FileIds>),
 }
 
 impl std::fmt::Debug for NodeFactory {
@@ -68,7 +69,7 @@ impl NodeFactory {
         Self::default()
     }
 
-    // Go: ast/ast.go:76 NewNodeFactory
+    // Go: ast/ast.go:72 NewNodeFactory
     /// The factory of the emit context `context`.
     #[must_use]
     pub(crate) fn for_context(context: Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
@@ -96,16 +97,14 @@ impl NodeFactory {
     }
 
     /// The factory of the parser for file `file` (`new_file_id`). Its nodes
-    /// are in the memory that `take_file_nodes` gives. `freeable`: as for
-    /// `register_source_file`.
+    /// are in the memory that `take_file_nodes` gives.
     #[must_use]
-    pub fn for_file(file: usize, freeable: bool) -> Self {
+    pub fn for_file(file: usize, life: FileLife) -> Self {
         let owner = u32::try_from(file + 1).expect("a file id is below 2^32");
         Self {
-            parse: if freeable {
-                Parse::Freeable(NewFileIds::default())
-            } else {
-                Parse::File
+            parse: match life {
+                FileLife::Edited => Parse::Edited(RefCell::default()),
+                _ => Parse::File(life),
             },
             ..Self::with_memory(NodeMemory::with_owner(owner))
         }
@@ -120,7 +119,7 @@ impl NodeFactory {
     pub fn take_file_nodes(&mut self) -> FileNodes {
         let memory = self.memory.take().expect("a factory of a parsed file");
         let ids = match std::mem::take(&mut self.parse) {
-            Parse::Freeable(ids) => ids.finish(),
+            Parse::Edited(ids) => ids.into_inner(),
             _ => FileIds::default(),
         };
         (memory.nodes.take().freeze(), ids)
@@ -312,7 +311,7 @@ impl NodeFactory {
             return self.make_class(kind, class, bits, flags, slots);
         }
         match &self.memory {
-            Some(memory) if matches!(self.parse, Parse::File) => {
+            Some(memory) if matches!(self.parse, Parse::File(_)) => {
                 self.make_linked(&memory.nodes, kind, class, bits, flags, slots)
             }
             _ => self.make_class(kind, class, bits, flags, slots),
@@ -348,11 +347,12 @@ impl NodeFactory {
         !matches!(self.parse, Parse::Synthetic)
     }
 
-    /// True when the constructors give each node its id.
+    /// True for a file whose nodes can have the ids of the thread
+    /// (`Node::give_new_id`).
     #[inline(always)]
     #[must_use]
-    pub fn gives_ids(&self) -> bool {
-        matches!(self.parse, Parse::Freeable(_))
+    pub fn is_static_file(&self) -> bool {
+        matches!(self.parse, Parse::File(FileLife::Static))
     }
 
     #[inline(never)]
@@ -367,10 +367,10 @@ impl NodeFactory {
         if let (Some(memory), true) = (&self.memory, self.sets_parents()) {
             // A factory of a parsed file has no hooks.
             let node = self.make_linked(&memory.nodes, kind, class, bits, flags, slots);
-            if let Parse::Freeable(ids) = &self.parse
+            if let Parse::Edited(ids) = &self.parse
                 && kind != SyntaxKind::SourceFile
             {
-                ids.give(node);
+                ids.borrow_mut().give_new(node);
             }
             return node;
         }
@@ -383,7 +383,7 @@ impl NodeFactory {
         }
         add(&self.node_count, 1);
         if self.context.is_some() {
-            // Go: printer/emitcontext.go:50 onCreate
+            // Go: printer/emitcontext.go:51 onCreate
             add_node_flags(node, NodeFlags::SYNTHESIZED);
         }
         node
@@ -761,7 +761,7 @@ impl<'a> IntoIterator for &'a Nodes {
 // ── Constructors that are not generated ───────────────────────────────
 
 impl NodeFactory {
-    // Go: ast/ast.go:2446 NewSourceFile
+    // Go: ast/ast.go:2460 NewSourceFile
     /// A SourceFile node of a synthetic tree. For a parsed file see
     /// `new_parsed_source_file`.
     pub fn new_source_file(
@@ -815,7 +815,7 @@ impl NodeFactory {
         updated
     }
 
-    // Go: ast/ast.go:2549 UpdateSourceFile
+    // Go: ast/ast.go:2761 UpdateSourceFile
     #[must_use]
     pub fn update_source_file(
         &self,
@@ -830,7 +830,7 @@ impl NodeFactory {
         self.update_node(updated, node)
     }
 
-    // Go: ast/ast.go:3042 NewCommentRange
+    // Go: ast/ast.go:3051 NewCommentRange
     #[must_use]
     pub fn new_comment_range(
         &self,
@@ -846,12 +846,12 @@ impl NodeFactory {
         }
     }
 
-    // Go: ast/ast.go:1599 NewModifier
+    // Go: ast/ast.go:1608 NewModifier
     pub fn new_modifier(&self, kind: SyntaxKind) -> Node {
         self.new_token(kind)
     }
 
-    // Go: ast/ast_generated.go:2333 NewJSTypeAliasDeclaration
+    // Go: ast/ast_generated.go:2373 NewJSTypeAliasDeclaration
     pub fn new_js_type_alias_declaration(
         &self,
         modifiers: ModifierList,
@@ -870,7 +870,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: ast/ast_generated.go:2595 NewJSImportDeclaration
+    // Go: ast/ast_generated.go:2635 NewJSImportDeclaration
     pub fn new_js_import_declaration(
         &self,
         modifiers: ModifierList,
@@ -889,7 +889,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: ast/ast_generated.go:8718 NewJSDocParameterOrPropertyTag
+    // Go: ast/ast_generated.go:8763 NewJSDocParameterOrPropertyTag
     #[allow(clippy::too_many_arguments)]
     pub fn new_js_doc_parameter_or_property_tag(
         &self,

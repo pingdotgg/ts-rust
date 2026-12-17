@@ -280,8 +280,8 @@ impl BuildInfoFileInfo {
     pub fn get_file_info(&self) -> &FileInfo {
         match &self.0 {
             Some(file_info) => file_info,
-            // Go loads `b.fileInfo.Version` (offset 0) of a nil `fileInfo`.
-            None => crate::core::go_nil_dereference_at(0x0),
+            // Go loads `b.fileInfo.signature` of a nil `fileInfo`.
+            None => crate::core::go_nil_dereference_at(0x18),
         }
     }
 
@@ -655,8 +655,7 @@ impl BuildInfoEmitSignature {
 
     // Go: incremental/buildInfo.go:361 toEmitSignature
     // PORT: Go `collections.SyncMap[tspath.Path, *emitSignature]` is a plain
-    // map. Go dereferences a missing entry (nil pointer panic); so does the
-    // `expect`.
+    // map. Go loads `info.signature` of a missing entry, a nil pointer.
     #[must_use]
     pub fn to_emit_signature(
         &self,
@@ -666,7 +665,7 @@ impl BuildInfoEmitSignature {
         let signature = if self.differs_only_in_dts_map {
             emit_signatures
                 .get(path)
-                .expect("emit signature for differsOnlyInDtsMap")
+                .unwrap_or_else(|| crate::core::go_nil_dereference_at(0x8))
                 .same_options_signature()
         } else {
             &self.signature
@@ -828,7 +827,7 @@ json_struct!("incremental" BuildInfo {
     semantic_errors: "semanticErrors" omitzero,
 });
 
-// Go: incremental/buildInfo.go:508 ContentMapperIdentities (tsgo#4712)
+// Go: incremental/buildInfo.go:516 ContentMapperIdentities (tsgo#4712)
 // ContentMapperIdentities returns the project's sorted mapper transform identities. A nil project means
 // the compiler host has no configured content mappers.
 // PORT: Go nil (the slice and the project) is `None`.
@@ -867,7 +866,7 @@ pub fn build_info_version(effect: bool) -> std::borrow::Cow<'static, str> {
 }
 
 impl BuildInfo {
-    // Go: incremental/buildInfo.go:502 IsValidVersion
+    // Go: incremental/buildInfo.go:510 IsValidVersion
     // PORT: `effect` is whether the reading program runs the Effect rules
     // (`build_info_version`). Build info with Effect options and the plain
     // version is from tsc-rs before effectfix2 (Theo PR #4), which did not
@@ -879,7 +878,7 @@ impl BuildInfo {
         self.version == build_info_version(effect) && (effect || self.effect.is_none())
     }
 
-    // Go: incremental/buildInfo.go:517 ContentMapperIdentitiesMatch (tsgo#4712)
+    // Go: incremental/buildInfo.go:525 ContentMapperIdentitiesMatch (tsgo#4712)
     // ContentMapperIdentitiesMatch reports whether the content mapper identities recorded in this build info
     // match the given current identities (as produced by ContentMapperIdentities).
     // PORT: Go `slices.Equal` treats nil and empty alike, as `unwrap_or_default` does.
@@ -891,7 +890,7 @@ impl BuildInfo {
             == current.unwrap_or_default()
     }
 
-    // Go: incremental/buildInfo.go:521 IsIncremental
+    // Go: incremental/buildInfo.go:529 IsIncremental
     // PORT: the Go nil receiver check is the caller's `Option`.
     #[must_use]
     pub fn is_incremental(&self) -> bool {
@@ -900,7 +899,7 @@ impl BuildInfo {
             .is_some_and(|names| !names.is_empty())
     }
 
-    // Go: incremental/buildInfo.go:536 fileName
+    // Go: incremental/buildInfo.go:544 fileName
     // PORT: an id out of range gives "", as in Go.
     #[must_use]
     pub fn file_name(&self, file_id: BuildInfoFileId) -> &str {
@@ -911,7 +910,7 @@ impl BuildInfo {
         &file_names[(file_id.0 - 1) as usize]
     }
 
-    // Go: incremental/buildInfo.go:543 fileInfo
+    // Go: incremental/buildInfo.go:551 fileInfo
     // PORT: an id out of range gives `None` (Go nil).
     #[must_use]
     pub fn file_info(&self, file_id: BuildInfoFileId) -> Option<&BuildInfoFileInfo> {
@@ -947,7 +946,15 @@ impl BuildInfo {
                     continue;
                 }
             }
-            parse_compiler_options(option, value.clone(), &mut options);
+            // Go: tsoptions/rawcompileroptions.go:39 UnmarshalRawCompilerOptions
+            // Only the object of "paths" is an ordered map.
+            let value = match value.clone() {
+                CompilerOptionsValue::Map(map) if option != "paths" => {
+                    CompilerOptionsValue::GoMap(map)
+                }
+                value => value,
+            };
+            parse_compiler_options(option, value, &mut options);
         }
         // Effect-TS/tsgo patch 028.
         options.effect = self
@@ -958,7 +965,7 @@ impl BuildInfo {
         options
     }
 
-    // Go: incremental/buildInfo.go:578 IsEmitPending
+    // Go: incremental/buildInfo.go:595 IsEmitPending
     #[must_use]
     pub fn is_emit_pending(
         &self,
@@ -981,12 +988,12 @@ impl BuildInfo {
         false
     }
 
-    // Go: incremental/buildInfo.go:590 GetPackageJsons
+    // Go: incremental/buildInfo.go:607 GetPackageJsons
     pub fn get_package_jsons(&self, build_info_directory: &str) -> impl Iterator<Item = String> {
         get_normalized_paths(self.package_jsons.as_deref(), build_info_directory)
     }
 
-    // Go: incremental/buildInfo.go:594 GetMissingPackageJsons
+    // Go: incremental/buildInfo.go:611 GetMissingPackageJsons
     pub fn get_missing_package_jsons(
         &self,
         build_info_directory: &str,
@@ -994,7 +1001,7 @@ impl BuildInfo {
         get_normalized_paths(self.missing_package_jsons.as_deref(), build_info_directory)
     }
 
-    // Go: incremental/buildInfo.go:608 GetBuildInfoRootInfoReader
+    // Go: incremental/buildInfo.go:625 GetBuildInfoRootInfoReader
     #[must_use]
     pub fn get_build_info_root_info_reader(
         &self,
@@ -1036,7 +1043,7 @@ impl BuildInfo {
                 root_path,
                 BuildInfoRootOfReader {
                     // ts#64159: the reader keeps the spelling of each root
-                    // (buildInfo.go:612 rootFileNames, :615 toFileName).
+                    // (buildInfo.go:689 rootFileNames, :632 toFileName).
                     file_name: get_normalized_absolute_path(root, build_info_directory),
                     resolved: resolved_root_path.clone(),
                 },
@@ -1066,13 +1073,13 @@ impl BuildInfo {
     }
 }
 
-// Go: incremental/buildInfo.go:525 IsBuildInfoFileNameDefaultLibrary
+// Go: incremental/buildInfo.go:533 IsBuildInfoFileNameDefaultLibrary
 #[must_use]
 pub fn is_build_info_file_name_default_library(file_name: &str) -> bool {
     !path_is_relative(file_name) && !path_is_absolute(file_name)
 }
 
-// Go: incremental/buildInfo.go:529 ResolveBuildInfoFileName (ts#64159)
+// Go: incremental/buildInfo.go:537 ResolveBuildInfoFileName (ts#64159)
 // A default library name (also the empty name) resolves in the default
 // library directory, any other name against the build info directory.
 // PORT: Go `RootedDirectoryPath.ResolveFile("")` gives the directory itself;
@@ -1090,7 +1097,7 @@ pub fn resolve_build_info_file_name(
 }
 
 // Go: incremental/buildInfo.go:572 getNormalizedPaths (at 673a5f17d713; ts#64159 renames
-// it getBuildInfoFileNames, incremental/buildInfo.go:598)
+// it getBuildInfoFileNames, incremental/buildInfo.go:615)
 // PORT: both lifetimes stay separate (edition 2024 captures both) so the
 // public getters can return this opaque type.
 fn get_normalized_paths(
@@ -1103,7 +1110,7 @@ fn get_normalized_paths(
         .map(move |path| get_normalized_absolute_path(path, build_info_directory))
 }
 
-// Go: incremental/buildInfo.go:669 BuildInfoRootInfoReader
+// Go: incremental/buildInfo.go:686 BuildInfoRootInfoReader
 #[derive(Clone, Debug, Default)]
 pub struct BuildInfoRootInfoReader {
     /// The id of the file info of each resolved root path.
@@ -1121,7 +1128,7 @@ struct BuildInfoRootOfReader {
 }
 
 impl BuildInfoRootInfoReader {
-    // Go: incremental/buildInfo.go:676 GetBuildInfoFileInfo
+    // Go: incremental/buildInfo.go:693 GetBuildInfoFileInfo
     // PORT: the file info is given by its id (`BuildInfo::file_info`), 0 for
     // Go nil. A missing root gives `(0, "")`.
     #[must_use]
@@ -1150,7 +1157,7 @@ impl BuildInfoRootInfoReader {
         self.roots.contains_key(path)
     }
 
-    // Go: incremental/buildInfo.go:690 RootFileName (ts#64159)
+    // Go: incremental/buildInfo.go:711 RootFileName (ts#64159)
     /// The file name of the root `path`, as the build info spells it.
     #[must_use]
     pub fn root_file_name(&self, path: &Path) -> &str {
@@ -1380,7 +1387,7 @@ mod tests {
         ));
     }
 
-    // PORT: no Go test. incremental/buildInfo.go:529 ResolveBuildInfoFileName
+    // PORT: no Go test. incremental/buildInfo.go:537 ResolveBuildInfoFileName
     // (ts#64159): the empty name and a default library name resolve in the
     // default library directory, and the bundled `Stat` of that directory has
     // the zero mtime (bundled/embed.go:85-89). build/buildtask.go:892

@@ -52,7 +52,7 @@ mod test_case_parser;
 mod transpile_runner;
 mod tsbaseline;
 
-// Go: compiler_runner_test.go:14 TestLocal
+// Go: compiler_runner_test.go:12 TestLocal
 // Runs the new compiler tests and produces baselines (e.g. `test1.symbols`).
 #[test]
 fn test_local() {

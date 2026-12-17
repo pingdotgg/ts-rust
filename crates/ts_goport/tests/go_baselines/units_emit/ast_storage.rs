@@ -199,7 +199,7 @@ fn a_node_keeps_the_list_that_it_was_made_with() {
     assert!(nil.declarations().is_nil());
 }
 
-/// Go `SetModifiers` (ast_generated.go:11904) has a case for 31 kinds. An
+/// Go `SetModifiers` (ast_generated.go:13204) has a case for 31 kinds. An
 /// enum member and a function type have a modifiers field, but Go has no
 /// case for them, so the call leaves them as they were.
 #[test]
@@ -370,7 +370,7 @@ fn a_parent_in_another_file_reads_back() {
 #[test]
 fn parser_factory_writes_into_the_file_store() {
     let file = new_file_id();
-    let f = NodeFactory::for_file(file, false);
+    let f = NodeFactory::for_file(file, FileLife::Static);
     let [a, b] = ["a", "b"].map(|name| f.new_identifier(name));
     let name = f.new_qualified_name(a, b);
     set_node_parent(a, name);

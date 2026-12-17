@@ -2,7 +2,7 @@
 
 use crate::prelude::*;
 
-// Go: sourcemap/source.go:5 Source
+// Go: sourcemap/source.go:8 Source
 pub trait Source {
     fn text(&self) -> &str;
     fn file_name(&self) -> &str;

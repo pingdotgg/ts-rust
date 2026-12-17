@@ -157,11 +157,11 @@ impl MapperHandler for PrefixedSupplementalHandler {
     }
 }
 
-// Go: editing.go:139 unmappedFoldingHandler
+// Go: editing.go:127 unmappedFoldingHandler
 pub(super) struct UnmappedFoldingHandler;
 
 impl MapperHandler for UnmappedFoldingHandler {
-    // Go: editing.go:141 unmappedFoldingHandler.HandleRequest
+    // Go: editing.go:129 unmappedFoldingHandler.HandleRequest
     fn handle_request(&self, _ctx: &Context, method: &str, _params: JsonValue) -> HandlerResult {
         match method {
             contentmapper::METHOD_INITIALIZE => reply(initialize_result("mapper")),

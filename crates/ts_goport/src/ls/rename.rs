@@ -15,7 +15,7 @@ use crate::diagnostics::Message;
 use crate::spanmap::Feature;
 use std::borrow::Cow;
 
-// Go: ls/rename.go:25 RenameInfo
+// Go: ls/rename.go:27 RenameInfo
 // RenameInfo represents the result of a rename validation check.
 // It is used by the `textDocument/prepareRename` LSP handler.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,20 +28,20 @@ pub struct RenameInfo {
     pub new_file_name: String,
 }
 
-// Go: ls/rename.go:34 mappedRenameEdit
+// Go: ls/rename.go:36 mappedRenameEdit
 struct MappedRenameEdit {
     uri: lsproto::DocumentUri,
     edit: lsproto::TextEdit,
 }
 
-// Go: ls/rename.go:39 renameEditKey
+// Go: ls/rename.go:41 renameEditKey
 #[derive(PartialEq, Eq, Hash)]
 struct RenameEditKey {
     uri: lsproto::DocumentUri,
     text_range: lsproto::Range,
 }
 
-// Go: ls/rename.go:44 deduplicateRenameEdits
+// Go: ls/rename.go:46 deduplicateRenameEdits
 // PORT: Go returns `(nil, false)` on a conflict; here `None`. Go map order
 // is random, so the IndexMap keeps first-insert order, as the old
 // `changes` map of `symbolAndEntriesToRename` did.
@@ -76,7 +76,7 @@ fn deduplicate_rename_edits(
 }
 
 impl LanguageService {
-    // Go: ls/rename.go:65 ProvideRename
+    // Go: ls/rename.go:67 ProvideRename
     // PORT: Go `orchestrator CrossProjectOrchestrator` is an interface value
     // that can be nil: `Option<&dyn CrossProjectOrchestrator>`.
     pub fn provide_rename(
@@ -100,7 +100,7 @@ impl LanguageService {
         )
     }
 
-    // Go: ls/rename.go:79 GetRenameInfo
+    // Go: ls/rename.go:81 GetRenameInfo
     pub fn get_rename_info(
         &self,
         ctx: &Context,
@@ -325,7 +325,7 @@ impl<P: ProgramView> LanguageService<P> {
         (lsp_range, fidelity.is_exact())
     }
 
-    // Go: ls/rename.go:168 getRenameInfoForNode
+    // Go: ls/rename.go:212 getRenameInfoForNode
     // getRenameInfoForNode performs detailed validation for a rename operation on a specific node.
     pub fn get_rename_info_for_node(
         &self,
@@ -410,7 +410,7 @@ impl CrossProjectSearch for RenameSearch {
     }
 }
 
-// Go: ls/rename.go:209 nodeIsEligibleForRename
+// Go: ls/rename.go:253 nodeIsEligibleForRename
 pub fn node_is_eligible_for_rename(node: Node) -> bool {
     if node.is_nil() {
         return false;
@@ -427,7 +427,7 @@ pub fn node_is_eligible_for_rename(node: Node) -> bool {
 }
 
 impl<P: ProgramView> LanguageService<P> {
-    // Go: ls/rename.go:229 renameBlockedReason
+    // Go: ls/rename.go:273 renameBlockedReason
     // renameBlockedReason returns a non-nil diagnostic message if the rename should be blocked
     // because the symbol is a library definition, a default keyword, or would cross node_modules boundaries.
     pub fn rename_blocked_reason(
@@ -465,7 +465,7 @@ impl<P: ProgramView> LanguageService<P> {
     }
 }
 
-// Go: ls/rename.go:249 isDefinedInLibraryFile
+// Go: ls/rename.go:293 isDefinedInLibraryFile
 // isDefinedInLibraryFile checks if a declaration is from a default library file (e.g., lib.d.ts).
 pub fn is_defined_in_library_file<P: ProgramView>(program: &P, declaration: Node) -> bool {
     let decl_source_file = get_source_file_of_node(declaration);
@@ -473,7 +473,7 @@ pub fn is_defined_in_library_file<P: ProgramView>(program: &P, declaration: Node
         && tspath::is_declaration_file_name(source_file_file_name(decl_source_file))
 }
 
-// Go: ls/rename.go:255 wouldRenameInOtherNodeModules
+// Go: ls/rename.go:299 wouldRenameInOtherNodeModules
 // wouldRenameInOtherNodeModules checks if renaming the symbol would affect node_modules.
 pub fn would_rename_in_other_node_modules(
     original_file: Node,
@@ -529,7 +529,7 @@ pub fn would_rename_in_other_node_modules(
     None
 }
 
-// Go: ls/rename.go:290 ClientSupportsWillRenameFiles
+// Go: ls/rename.go:334 ClientSupportsWillRenameFiles
 pub fn client_supports_will_rename_files(ctx: &Context) -> bool {
     lsproto::get_client_capabilities(ctx)
         .workspace
@@ -537,7 +537,7 @@ pub fn client_supports_will_rename_files(ctx: &Context) -> bool {
         .will_rename
 }
 
-// Go: ls/rename.go:294 ClientSupportsDocumentChanges
+// Go: ls/rename.go:338 ClientSupportsDocumentChanges
 pub fn client_supports_document_changes(ctx: &Context) -> bool {
     lsproto::get_client_capabilities(ctx)
         .workspace
@@ -545,7 +545,7 @@ pub fn client_supports_document_changes(ctx: &Context) -> bool {
         .document_changes
 }
 
-// Go: ls/rename.go:298 ClientSupportsRenameResourceOperations
+// Go: ls/rename.go:342 ClientSupportsRenameResourceOperations
 pub fn client_supports_rename_resource_operations(ctx: &Context) -> bool {
     lsproto::get_client_capabilities(ctx)
         .workspace
@@ -554,7 +554,7 @@ pub fn client_supports_rename_resource_operations(ctx: &Context) -> bool {
         .contains(&lsproto::ResourceOperationKind::RENAME)
 }
 
-// Go: ls/rename.go:346 tryRemoveIndexFileName (ts#64159)
+// Go: ls/rename.go:390 tryRemoveIndexFileName (ts#64159)
 // The directory of an index file, or "" when the file is not an index file
 // or is the index file in the root of the file system or of a dynamic name.
 pub fn try_remove_index_file_name(file_name: &str) -> String {
@@ -572,7 +572,7 @@ pub fn try_remove_index_file_name(file_name: &str) -> String {
 }
 
 impl<P: ProgramView> LanguageService<P> {
-    // Go: ls/rename.go:303 getRenameInfoForModule
+    // Go: ls/rename.go:347 getRenameInfoForModule
     // getRenameInfoForModule handles rename validation for module specifiers.
     pub fn get_rename_info_for_module(
         &self,
@@ -647,7 +647,7 @@ impl<P: ProgramView> LanguageService<P> {
         )
     }
 
-    // Go: ls/rename.go:359 getNewFileNameForModuleRename
+    // Go: ls/rename.go:403 getNewFileNameForModuleRename
     // Adjust the new name based on the old path that an import specifier resolves to.
     // For example, if specifier "a.js" resolves to file a.ts, renaming "a.js" -> "b.js" should mean file rename a.ts -> b.ts.
     pub fn get_new_file_name_for_module_rename(
@@ -866,7 +866,7 @@ fn string_literal_rename_text(node: Node, contents: &str) -> String {
     contents.to_string()
 }
 
-// Go: ls/rename.go:439 getRenameInfoError
+// Go: ls/rename.go:545 getRenameInfoError
 pub fn get_rename_info_error(ctx: &Context, message: &'static Message) -> RenameInfo {
     RenameInfo {
         can_rename: false,
@@ -879,7 +879,7 @@ pub fn get_rename_info_error(ctx: &Context, message: &'static Message) -> Rename
     }
 }
 
-// Go: ls/rename.go:446 getRenameInfoSuccess
+// Go: ls/rename.go:552 getRenameInfoSuccess
 pub fn get_rename_info_success(
     node: Node,
     source_file: Node,

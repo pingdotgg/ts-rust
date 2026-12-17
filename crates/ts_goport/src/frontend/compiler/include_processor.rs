@@ -57,16 +57,16 @@ pub struct IncludeProcessor {
 }
 
 /// Go `fileIncludeReasons`: the include reasons of each file, by path.
-// Go: includeprocessor.go:16 fileIncludeData: fileIncludeReasons
+// Go: includeprocessor.go:15 fileIncludeData: fileIncludeReasons
 // PORT: the order of an iteration of this map is not Go's, which is random.
 // No output depends on the order, because the program only looks reasons
 // up by path, as Go does:
-// - filesparser.go:598 addIncludeReason: the walk adds a reason;
-// - includeprocessor.go:66 addProcessingDiagnosticsForFileCasing: the
+// - filesparser.go:639 addIncludeReason: the walk adds a reason;
+// - includeprocessor.go:65 addProcessingDiagnosticsForFileCasing: the
 //   casing check;
-// - processingDiagnostic.go:102 createDiagnosticExplainingFile: the
+// - processingDiagnostic.go:70 createDiagnosticExplainingFile: the
 //   include details of a diagnostic;
-// - program.go:2167 ExplainFiles: `--explainFiles`.
+// - program.go:2404 ExplainFiles: `--explainFiles`.
 // So this type gives no iteration. Only tests take the whole map, through
 // `map_for_tests` (Go `GetIncludeReasons`, "Testing only"). The test
 // `whole_include_reasons_map_readers` fails when a new reader in `src`

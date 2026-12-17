@@ -144,7 +144,7 @@ fn propagate(child: Node) -> F {
     }
     let facts = child.subtree_facts();
     match child.kind() {
-        // Go: ast.go:1546 (*TypeSyntaxBase).propagateSubtreeFacts
+        // Go: ast.go:1555 (*TypeSyntaxBase).propagateSubtreeFacts
         kind if is_type_syntax(kind) => TS,
         K::CatchClause | K::VariableDeclarationList | K::ObjectLiteralExpression => {
             facts.without(EXCL_OBJECT_LITERAL)
@@ -165,7 +165,7 @@ fn propagate(child: Node) -> F {
 }
 
 impl Node {
-    // Go: ast.go:1527 (*CompositeBase).subtreeFactsWorker
+    // Go: ast.go:1536 (*CompositeBase).subtreeFactsWorker
     /// Go `node.SubtreeFacts()`. A node of a Go type that embeds
     /// `CompositeBase` keeps them.
     ///
@@ -401,7 +401,7 @@ fn compute(node: Node) -> F {
         | K::JsxText
         | K::JsxTextAllWhiteSpaces => children() | JSX,
 
-        // Go: ast.go:1169 (*NodeDefault).computeSubtreeFacts
+        // Go: ast.go:1174 (*NodeDefault).computeSubtreeFacts
         K::BreakStatement
         | K::ContinueStatement
         | K::MissingDeclaration
@@ -412,7 +412,7 @@ fn compute(node: Node) -> F {
     }
 }
 
-// Go: ast.go:1968 (*BinaryExpression).computeSubtreeFacts
+// Go: ast.go:1977 (*BinaryExpression).computeSubtreeFacts
 fn binary_facts(node: Node) -> F {
     let left = node.left();
     let operator = node.operator_token().kind();

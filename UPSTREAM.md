@@ -91,21 +91,21 @@ when the condition no longer holds.
   numbers are equal to Go's, but one: `TypeMapperKind` has only the kinds that the port has.
 - Identity matching in inference (identmatch1) keeps each member's normalized type between the
   pairs of one `inferFromMatchingTypes` call, so it holds second copies of Go code (Go lines at
-  `3e9236361fa9`): `infer_from_identical_types` (`checker/inference_p1.rs`) copies the loop of
+  `37bcb0e907ba`): `infer_from_identical_types` (`checker/inference_p1.rs`) copies the loop of
   `inferFromMatchingTypes` (inference.go:381, port `infer_from_matching_types`);
   `is_type_identical_in_matching` (`checker/inference_p2.rs`) copies `isTypeRelatedTo`
-  (relater.go:169, port `is_type_related_to_kind` in `checker/relater_p1.rs`);
+  (relater.go:170, port `is_type_related_to_kind` in `checker/relater_p1.rs`);
   `is_normalized_type_identical_in_matching` copies the start of `isRelatedToEx`
-  (relater.go:2634-2665, port `is_related_to_ex` in `checker/relater_p3.rs`); and
-  `check_normalized_type_identical_to` copies `checkTypeRelatedToEx` (relater.go:358, port
-  `check_type_related_to_ex`) and the end of isRelatedToEx's identity branch (relater.go:2666).
+  (relater.go:2705-2744, port `is_related_to_ex` in `checker/relater_p3.rs`); and
+  `check_normalized_type_identical_to` copies `checkTypeRelatedToEx` (relater.go:380, port
+  `check_type_related_to_ex`) and the end of isRelatedToEx's identity branch (relater.go:2745).
   Check: a Go change in any of these functions goes into both copies. A kept type is exact only
-  while a repeat of `getNormalizedType` (checker.go:28470) gives the first result. The guard
+  while a repeat of `getNormalizedType` (checker.go:28938) gives the first result. The guard
   covers two things. First, a repeat that makes something moves one of the counts that
   `normalize_for_matching` compares (instantiations, types, symbols, signatures, diagnostics), or
   emits only a tracer event (no type is kept with `--generateTrace`). Second, the path reads
   lazily set state that it does not compute in one place: `IsEmptyAnonymousObjectType`
-  (checker.go:27077; for example in getIntersectionType and shouldNormalizeIntersection) reads
+  (checker.go:27493; for example in getIntersectionType and shouldNormalizeIntersection) reads
   `MembersResolved` and does not resolve. So its answer for an anonymous type goes
   from false to true when the type's members are first resolved and are empty, also between two
   pairs. `Checker::empty_anonymous_resolves` counts these resolves
@@ -138,12 +138,12 @@ when the condition no longer holds.
 - `TypeId::member_mask` (`checker/type_objects.rs`, memberflags1): a new union or intersection stores the OR
   of its members' flags and of nested members' masks, and `maybe_type_of_kind`
   (`checker/checker_p30.rs`) tests that mask in place of Go's walk (`maybeTypeOfKind`,
-  checker.go:28211 at `3e9236361fa9`). That is exact only while no type's flags and no member list
-  change after the type can be a member. At `3e9236361fa9` Go writes `Type.flags` after
-  `newType` at 3 places, each before the type can be a member: checker.go:24476 (an enum union gets
-  `EnumLiteral`, port `checker_p26.rs`), 26351 (a 2-member boolean union gets `Boolean`,
-  `checker_p28.rs`) and 28795 (the regular type of an object literal, `checker_p31.rs`). Only
-  `newUnionType` and `newIntersectionType` (checker.go:25778, 25784) write the members of a union
+  checker.go:28679 at `37bcb0e907ba`). That is exact only while no type's flags and no member list
+  change after the type can be a member. At `37bcb0e907ba` Go writes `Type.flags` after
+  `newType` at 3 places, each before the type can be a member: checker.go:24854 (an enum union gets
+  `EnumLiteral`, port `checker_p26.rs`), 26754 (a 2-member boolean union gets `Boolean`,
+  `checker_p28.rs`) and 29263 (the regular type of an object literal, `checker_p31.rs`). Only
+  `newUnionType` and `newIntersectionType` (checker.go:26161, 26167) write the members of a union
   or intersection (the other `.types` writes are of tuple element lists and template literal
   types). Check: `grep -nE '\.flags (\|=|&\^=|=) ' internal/checker/*.go` for a new write
   to a `*Type`'s flags, and `grep -n '\.types = ' internal/checker/*.go` for a new write of
@@ -151,14 +151,14 @@ when the condition no longer holds.
 - `UnionCalls` (`checker/checker_p28.rs`, unionmemo1): `get_union_type_ex` keeps the result of a
   call with no origin and no subtype reduction, and gives it to a later call with the same
   reduction, alias and types in the same order without Go's worker (`getUnionTypeWorker`,
-  checker.go:26251 at `3e9236361fa9`). That is exact only while the data that the worker's sort and
-  key read does not change once a type can be a member: the sort (`CompareTypes`, utilities.go:418)
+  checker.go:26647 at `37bcb0e907ba`). That is exact only while the data that the worker's sort and
+  key read does not change once a type can be a member: the sort (`CompareTypes`, utilities.go:417)
   reads `Declarations()[0]` of a type's symbol, also through `compareSymbolsWorker`
-  (utilities.go:366). One case is open: `mergeSymbol` (checker.go:14422) appends declarations in
-  place when its target is transient (checker.go:14454), and at check time `combineSymbolTables`
-  (checker.go:14372) merges. If such a merge gives a transient type symbol its first declaration
+  (utilities.go:365). One case is open: `mergeSymbol` (checker.go:14464) appends declarations in
+  place when its target is transient (checker.go:14496), and at check time `combineSymbolTables`
+  (checker.go:14414) merges. If such a merge gives a transient type symbol its first declaration
   between two equal calls, Go sorts again and can make another union, and the memo gives the old
-  one. No case is known, and Go's own `unionTypes` cache (`getUnionKey`, checker.go:17940) rests on
+  one. No case is known, and Go's own `unionTypes` cache (`getUnionKey`, checker.go:18041) rests on
   the same condition. Check: `grep -n 'SetDeclarations(' internal/checker/*.go` for a write that
   can reach the symbol of a type that already exists, the callers of `mergeSymbol`, and what
   `CompareTypes`, `compareSymbolsWorker` and the worker read. If such a write is found, or the
@@ -176,7 +176,7 @@ when the condition no longer holds.
   `compareTypeLists` (utilities.go). A new step that is not transitive must set
   `TypeOrder::not_transitive`, and a new effect must set `needs_id`. The test for one of the two
   places reads the symbol names, so all instantiation expression types must have one name
-  (checker.go:10924 at `3e9236361fa9`). Check:
+  (checker.go:10965 at `37bcb0e907ba`). Check:
   `grep -n 'ObjectFlagsInstantiationExpressionType, ' internal/checker/*.go` for a second place that
   makes such a type.
 

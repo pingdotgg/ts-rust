@@ -425,7 +425,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/printer.go:233 typePredicateToStringEx
+    // Go: checker/printer.go:237 typePredicateToStringEx
     pub fn type_predicate_to_string_ex(
         &mut self,
         type_predicate: TypePredicateId,
@@ -461,7 +461,7 @@ impl Checker {
     // `ValueToString`; callers use the free fn `value_to_string`
     // (checker/utilities_p2.rs).
 
-    // Go: checker/printer.go:253 formatUnionTypes
+    // Go: checker/printer.go:257 formatUnionTypes
     pub fn format_union_types(&mut self, types: &[TypeId], expanding_enum: bool) -> Vec<TypeId> {
         let mut result = Vec::new();
         let mut flags = TypeFlags::NONE;
@@ -692,7 +692,7 @@ impl Checker {
     }
 
     /// Produces declaration strings for a symbol with verbosity support for expandable hover.
-    // Go: checker/printer.go:300 ExpandSymbolForHover
+    // Go: checker/printer.go:346 ExpandSymbolForHover
     // PORT: `_exported` suffix, because the node builder method
     // `expandSymbolForHover` has the same snake name.
     pub fn expand_symbol_for_hover_exported(
@@ -731,7 +731,7 @@ impl Checker {
     }
 
     /// Renders a type parameter declaration (e.g. "T extends Foo") with optional verbosity support.
-    // Go: checker/printer.go:328 TypeParameterToStringEx
+    // Go: checker/printer.go:374 TypeParameterToStringEx
     pub fn type_parameter_to_string_ex(
         &mut self,
         t: TypeId,
@@ -764,7 +764,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/printer.go:353 TypePredicateToTypePredicateNode
+    // Go: checker/printer.go:399 TypePredicateToTypePredicateNode
     // PORT: `_exported` suffix, as for type_to_type_node_exported.
     pub fn type_predicate_to_type_predicate_node_exported(
         &mut self,

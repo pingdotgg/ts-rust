@@ -210,7 +210,7 @@ fn test_document_identifier_unmarshal_json() {
     t.finish();
 }
 
-// Go: api/proto_test.go:69 TestEnsureProgramsUnmarshalJSON (ts#64204, ts#64319)
+// Go: api/proto_test.go:194 TestEnsureProgramsUnmarshalJSON (ts#64204, ts#64319)
 #[test]
 fn test_ensure_programs_unmarshal_json() {
     let mut all = EnsurePrograms::default();
@@ -243,7 +243,7 @@ fn test_ensure_programs_unmarshal_json() {
     }
 }
 
-// Go: api/proto_test.go:87 TestNewDiagnosticResponseIncludesFormattingContext (ts#63935; was
+// Go: api/proto_test.go:212 TestNewDiagnosticResponseIncludesFormattingContext (ts#63935; was
 // TestNewDiagnosticResponseUsesUTF16Offsets)
 #[test]
 fn test_new_diagnostic_response_includes_formatting_context() {
@@ -303,7 +303,7 @@ fn test_new_diagnostic_response_includes_formatting_context() {
     );
 }
 
-// Go: api/proto_test.go:108 TestNewDiagnosticResponseTruncatesLongFormattingContext (ts#63935)
+// Go: api/proto_test.go:233 TestNewDiagnosticResponseTruncatesLongFormattingContext (ts#63935)
 #[test]
 fn test_new_diagnostic_response_truncates_long_formatting_context() {
     let text = "one\ntwo\nthree\nfour\nfive\nsix\nseven";
@@ -426,7 +426,7 @@ fn to_rooted_path_matches_go_to_rooted_path() {
     );
 }
 
-// Go: api/proto.go:353 DocumentIdentifier.ToFileName (ts#64159). Port-only
+// Go: api/proto.go:393 DocumentIdentifier.ToFileName (ts#64159). Port-only
 // test (api skeptic, bump D wave 2b): a file name is rooted with Go
 // `tspath.ToRootedFilePath`, so the zero identifier (a request without the
 // field) and a URL name with a query or fragment panic as in Go N'. A URI

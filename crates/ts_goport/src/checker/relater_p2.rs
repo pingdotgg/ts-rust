@@ -47,14 +47,34 @@ pub(crate) struct OpenVariances {
     pub(super) has_failed: bool,
     /// The last test has read unfinished state from before it.
     pub(super) reads_older: bool,
+    /// The oldest open variances that the tests of the running proof have read
+    /// (`VarianceStackEntry::time`), or `FINAL`.
+    tests_low: Time,
     /// The ends of the order gave no proof: each comparison has to say itself if
     /// the order matters (`Checker::settle_doubt`).
     settles_each: bool,
     /// The types that have met themselves in the computation of their variances
     /// (`Checker::note_circles`).
     circles: Vec<SymbolId>,
+    /// What the open circle has found when it began again in a trial for another order
+    /// of the types (`Checker::guess`, `Checker::marker_matters`). In that order Go
+    /// keeps it, and the trial is forgotten.
+    restarts: Vec<(SymbolId, List<VarianceFlags>)>,
+    /// For whose variances a comparison has settled its questions itself after it had
+    /// computed other ones of the open circle (`Checker::note_settled`).
+    settled: Vec<SymbolId>,
+    /// All comparisons for variances take this end of the order.
+    with_order: Option<OrderTest>,
+    /// The types for which the running test has computed variances
+    /// (`Checker::take_others`).
+    tested: Vec<SymbolId>,
+    /// What the running proof of a circle has found for types outside of it
+    /// (`Checker::note_others`).
+    pub(super) others: Others,
     /// How many computations run after `Checker::begin_variances`.
     pub(super) in_work: u32,
+    /// `Checker::is_right_variance` runs.
+    is_round: bool,
 }
 
 /// How a comparison for variances answers a question about the order of the types
@@ -78,6 +98,20 @@ pub(crate) enum OrderTest {
 
 /// A comparison with fewer instantiations is small.
 pub(super) const SMALL: u32 = 4_000;
+
+/// What `Checker::settle_variances` gives: a computation in place of the one
+/// that has computed the variances.
+enum Settled {
+    /// It has them.
+    Done(Frame),
+    /// The same, but they are open until those of an outer circle are known.
+    Inner(Frame),
+    /// It has nothing: `Checker::settle_each_variance` has to compute them again.
+    Again(Frame),
+}
+
+/// Types that a test has computed the variances of, with these.
+pub(super) type Others = Vec<(SymbolId, List<VarianceFlags>)>;
 
 /// The variances of `symbol` depend on the order of the types.
 #[derive(Clone, Copy)]
@@ -128,8 +162,17 @@ impl OpenVariances {
 pub(crate) struct OpenMarker {
     t: TypeId,
     symbol: SymbolId,
+    /// The parameter that it has the marker for. NIL when the type has at most
+    /// `MOST_PARAMETERS`.
+    parameter: TypeId,
     time: Time,
 }
+
+/// PERF: Go compares the marker types of one parameter with each other. The ones of
+/// two parameters it can only meet inside of another comparison, so
+/// `Checker::compared_markers` looks at them only when there are few. All pairs of a
+/// type with 60 parameters took 2 seconds.
+const MOST_PARAMETERS: usize = 16;
 
 /// This job has asked for a type of a group that has a table (`Checker::set_table`).
 #[derive(Clone, Copy, PartialEq)]
@@ -138,6 +181,8 @@ pub(super) struct AskedTable {
     at: SymbolId,
     /// The one of the type that it has asked for first.
     column: u32,
+    /// The types of the group that Go knows then (`VarianceLinks::same_as_first`).
+    known: u32,
     time: Time,
 }
 
@@ -147,6 +192,14 @@ struct ComparedPair {
     target: TypeId,
     key: RelationKey,
     result: RelationComparisonResult,
+}
+
+/// Go knows all types of a group (`VarianceLinks::same_as_first`).
+const ALL_KNOWN: u32 = u32::MAX;
+
+/// Are these the bits of all types of a group with `len` types?
+fn knows_all(known: u32, len: usize) -> bool {
+    known.count_ones() as usize >= len
 }
 
 fn has_equal_pairs(a: &[ComparedPair], b: &[ComparedPair]) -> bool {
@@ -178,6 +231,24 @@ fn other_answers(answers: &[(SymbolId, bool)]) -> impl Iterator<Item = VarianceT
     let unmarked = answers.iter().any(|&(_, answer)| answer);
     (marked.then_some(VarianceTest::Marked).into_iter())
         .chain(unmarked.then_some(VarianceTest::Unmarked))
+}
+
+/// True when it makes no difference which one of `a` and `b` a type has as its
+/// variances. A parameter that is not used relates each type, so its other flags
+/// say nothing for it. They only allow to look at the structure when another
+/// parameter does not relate (`relate_variances`).
+fn say_the_same(a: &[VarianceFlags], b: &[VarianceFlags]) -> bool {
+    let is_used =
+        |v: &VarianceFlags| *v & VarianceFlags::VARIANCE_MASK != VarianceFlags::INDEPENDENT;
+    let looks_deeper = |variances: &[VarianceFlags]| {
+        let mut flags = variances.iter();
+        flags.any(|v| v.intersects(VarianceFlags::ALLOWS_STRUCTURAL_FALLBACK))
+            && variances.iter().any(is_used)
+    };
+    let mut pairs = a.iter().zip(b);
+    a.len() == b.len()
+        && pairs.all(|(a, b)| a == b || !is_used(a) && !is_used(b))
+        && looks_deeper(a) == looks_deeper(b)
 }
 
 /// A property list with this many properties or more is a long list.
@@ -253,7 +324,7 @@ fn is_required_property(property: SymbolId) -> bool {
 }
 
 impl Checker {
-    // Go: checker/relater.go:909 findBestTypeForInvokable
+    // Go: checker/relater.go:931 findBestTypeForInvokable
     pub fn find_best_type_for_invokable(
         &mut self,
         source: TypeId,
@@ -270,7 +341,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:916 findMostOverlappyType
+    // Go: checker/relater.go:938 findMostOverlappyType
     pub fn find_most_overlappy_type(&mut self, source: TypeId, union_target: TypeId) -> TypeId {
         let mut best_match = TypeId::NIL;
         if !source
@@ -314,7 +385,7 @@ impl Checker {
         best_match
     }
 
-    // Go: checker/relater.go:945 findBestTypeForObjectLiteral
+    // Go: checker/relater.go:967 findBestTypeForObjectLiteral
     pub fn find_best_type_for_object_literal(
         &mut self,
         source: TypeId,
@@ -336,7 +407,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:952 shouldReportUnmatchedPropertyError
+    // Go: checker/relater.go:974 shouldReportUnmatchedPropertyError
     pub fn should_report_unmatched_property_error(
         &mut self,
         source: TypeId,
@@ -392,16 +463,14 @@ impl Checker {
     /// that `source` does not have, and returns what `target` finds for its
     /// name. A module finds nothing for a name of an `export type *`. So the
     /// result is nil there: no property is unmatched.
-    pub fn is_type_only_star_export(&self, target: TypeId, property: SymbolId) -> bool {
+    pub fn is_type_only_star_export(&mut self, target: TypeId, property: SymbolId) -> bool {
         let module = target.symbol();
         module.is_some()
             && module.flags().intersects(SymbolFlags::VALUE_MODULE)
-            && self
-                .type_only_export_star(module, property.name().into())
-                .is_some()
+            && self.is_seen_as_type_only(module, property.name().into())
     }
 
-    // Go: checker/relater.go:971 getUnmatchedProperties
+    // Go: checker/relater.go:993 getUnmatchedProperties
     pub fn get_unmatched_properties(
         &mut self,
         source: TypeId,
@@ -430,7 +499,8 @@ impl Checker {
         match_discriminant_properties: bool,
         mut props_out: Option<&mut Vec<SymbolId>>,
     ) -> SymbolId {
-        let target_props = self.lazy_properties_of_type(target);
+        let seen = self.changes();
+        let (target_props, is_same) = self.walked_properties(target);
         let mut next = 0;
         for (i, declared) in target_props.declared().enumerate() {
             if require_optional_properties || is_required_property(declared) {
@@ -445,7 +515,11 @@ impl Checker {
                 if source_prop.is_some() && !match_discriminant_properties {
                     continue;
                 }
-                let target_prop = self.walked_property_at(target, target_props, i, declared);
+                let target_prop = if is_same && self.changes() == seen {
+                    self.property_at(target_props, i, declared)
+                } else {
+                    self.get_property_of_type(target, declared.name())
+                };
                 if source_prop.is_nil() {
                     match props_out.as_deref_mut() {
                         None => return target_prop,
@@ -472,22 +546,31 @@ impl Checker {
         SymbolId::NIL
     }
 
-    /// Go `getPropertyOfType(target, targetProp.Name())` for property `i` of the
-    /// walk over `lazy_properties_of_type(target)`.
-    // Only an object type has the same property in both: for `string & T` the walk
-    // reads another type.
-    fn walked_property_at(
-        &mut self,
-        target: TypeId,
-        target_props: Properties,
-        i: usize,
-        declared: SymbolId,
-    ) -> SymbolId {
-        if target.flags().intersects(TypeFlags::OBJECT) {
-            self.property_at(target_props, i, declared)
+    /// `lazy_properties_of_type(t)`. True when `get_property_of_type(t, ..)` finds
+    /// the same properties by their names, as long as `changes` does not move.
+    // PERF: Go looks each name up in `t` again. For a type parameter each lookup
+    // begins with its base constraint. This finds the apparent type once.
+    fn walked_properties(&mut self, t: TypeId) -> (Properties, bool) {
+        let apparent = self.get_reduced_apparent_type(t);
+        let has_layout = apparent
+            .object_flags()
+            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE);
+        let properties = if has_layout {
+            self.lazy_properties_of_type(apparent)
         } else {
-            self.get_property_of_type(target, declared.name())
+            // Go asks for the apparent type once more here. For a mapped type it
+            // can be an array, and for `string & T` its `String` gets a `this` type.
+            self.get_properties_of_type(apparent).into()
+        };
+        if t.flags().intersects(TypeFlags::OBJECT) {
+            return (properties, true);
         }
+        // A module finds nothing for a name of an `export type *`, and
+        // `is_type_only_star_export` knows only `t`.
+        let symbol = apparent.symbol();
+        let is_same = !symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
+            && self.get_reduced_apparent_type(apparent) == apparent;
+        (properties, is_same)
     }
 
     /// The walk of Go `getUnmatchedProperty` for `properties_related_to`.
@@ -514,7 +597,12 @@ impl Checker {
                 source_prop =
                     c.get_property_of_type_in_order(source, target_prop.name(), &mut next);
                 if source_prop.is_nil() {
-                    return c.walked_property_at(target, target_props, i, target_prop);
+                    // The walk ends here, so it makes one lookup by name at most.
+                    return if target.flags().intersects(TypeFlags::OBJECT) {
+                        c.property_at(target_props, i, target_prop)
+                    } else {
+                        c.get_property_of_type(target, target_prop.name())
+                    };
                 }
             }
             pairs.push((i as u32, target_prop, source_prop));
@@ -584,7 +672,7 @@ impl Checker {
 
     // PORT: Go package function; it makes a list, so it is a `Checker` method.
     // Go `collections.Set[string]` is `FxHashSet<Name>`.
-    // Go: checker/relater.go:1008 excludeProperties
+    // Go: checker/relater.go:1032 excludeProperties
     pub fn exclude_properties(
         &self,
         properties: List<SymbolId>,
@@ -615,7 +703,7 @@ impl Checker {
 // PORT: Go interface `Discriminator`. The Go implementations hold a
 // `*Checker`; here the checker is passed to `matches` instead. Go `int`
 // indexes are `i32`.
-// Go: checker/relater.go:1199 Discriminator
+// Go: checker/relater.go:1223 Discriminator
 pub trait Discriminator {
     /// Number of discriminant properties
     fn len(&self) -> i32;
@@ -633,24 +721,24 @@ pub trait Discriminator {
 // PORT: Go `TypeDiscriminator{c, props, isRelatedTo}`. The `c` field is
 // dropped (the checker is passed to each method). `isRelatedTo` is the
 // borrowed Go func param.
-// Go: checker/relater.go:1030 TypeDiscriminator
+// Go: checker/relater.go:1054 TypeDiscriminator
 pub struct TypeDiscriminator<'a> {
     pub props: Vec<SymbolId>,
     pub is_related_to: &'a mut dyn FnMut(&mut Checker, TypeId, TypeId) -> Ternary,
 }
 
 impl<'a> Discriminator for TypeDiscriminator<'a> {
-    // Go: checker/relater.go:1036 TypeDiscriminator.len
+    // Go: checker/relater.go:1060 TypeDiscriminator.len
     fn len(&self) -> i32 {
         self.props.len() as i32
     }
 
-    // Go: checker/relater.go:1040 TypeDiscriminator.name
+    // Go: checker/relater.go:1064 TypeDiscriminator.name
     fn name(&self, c: &Checker, index: i32) -> Name {
         self.props[index as usize].name()
     }
 
-    // Go: checker/relater.go:1044 TypeDiscriminator.matches
+    // Go: checker/relater.go:1068 TypeDiscriminator.matches
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool {
         let prop_type = c.get_type_of_symbol(self.props[index as usize]);
         for s in prop_type.distributed() {
@@ -664,7 +752,7 @@ impl<'a> Discriminator for TypeDiscriminator<'a> {
 
 impl Checker {
     // Keep this up-to-date with the same logic within `getApparentTypeOfContextualType`, since they should behave similarly
-    // Go: checker/relater.go:1055 findMatchingDiscriminantType
+    // Go: checker/relater.go:1079 findMatchingDiscriminantType
     pub fn find_matching_discriminant_type(
         &mut self,
         source: TypeId,
@@ -698,7 +786,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:1070 findDiscriminantProperties
+    // Go: checker/relater.go:1094 findDiscriminantProperties
     pub fn find_discriminant_properties(
         &mut self,
         source_properties: &[SymbolId],
@@ -713,7 +801,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:1080 isDiscriminantProperty
+    // Go: checker/relater.go:1104 isDiscriminantProperty
     // PORT: `name` is a `&str` or a `&Name` (`TableKey`).
     pub fn is_discriminant_property<'a>(
         &mut self,
@@ -765,7 +853,8 @@ impl Checker {
     /// The `discriminantMembers` of an object literal or JSX attributes with
     /// the contextual type `t`, a union: its optional discriminant properties,
     /// without those for which `skip` is true and those that would exclude no
-    /// constituent.
+    /// constituent. `properties` are those of `t`: Go makes all of them for
+    /// JSX attributes, and none for an object literal.
     // PERF: a JSX element type has hundreds of optional properties, and Go
     // looks up each name in `t` again. In a union that is its own reduced
     // type the answer is the property itself, and its flags mostly say that
@@ -774,11 +863,12 @@ impl Checker {
     pub fn get_optional_discriminants(
         &mut self,
         t: TypeId,
+        properties: Properties,
         skip: impl Fn(Name) -> bool,
     ) -> Vec<SymbolId> {
         let is_reduced = self.get_reduced_type(t) == t;
         let mut result = Vec::new();
-        for s in self.get_properties_of_type(t) {
+        for s in properties.declared() {
             let flags = s.check_flags();
             let has_no_effect = !flags.intersects(CheckFlags::SYNTHETIC_PROPERTY)
                 || flags.intersects(CheckFlags::ACCEPTS_UNDEFINED)
@@ -795,7 +885,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:1096 getMatchingUnionConstituentForType
+    // Go: checker/relater.go:1120 getMatchingUnionConstituentForType
     pub fn get_matching_union_constituent_for_type(
         &mut self,
         union_type: TypeId,
@@ -815,7 +905,7 @@ impl Checker {
     // Return the name of a discriminant property for which it was possible and feasible to construct a map of
     // constituent types keyed by the literal types of the property by that name in each constituent type. Return
     // an empty string if no such discriminant property exists.
-    // Go: checker/relater.go:1111 getKeyPropertyName
+    // Go: checker/relater.go:1135 getKeyPropertyName
     pub fn get_key_property_name(&mut self, t: TypeId) -> Name {
         let slot = t.as_union_type().key_property();
         let known = self.get(slot);
@@ -842,7 +932,7 @@ impl Checker {
 
     // Given a union type for which getKeyPropertyName returned a non-empty string, return the constituent
     // that corresponds to the given key type for that property name.
-    // Go: checker/relater.go:1124 getConstituentTypeForKeyType
+    // Go: checker/relater.go:1148 getConstituentTypeForKeyType
     pub fn get_constituent_type_for_key_type(&mut self, t: TypeId, key_type: TypeId) -> TypeId {
         let key = self.get_regular_type_of_literal_type(key_type);
         let constituents = self.get(t.key_property()).constituents();
@@ -860,7 +950,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:1132 computeKeyPropertyNameAndMap
+    // Go: checker/relater.go:1156 computeKeyPropertyNameAndMap
     pub fn compute_key_property_name_and_map(&mut self, t: TypeId) -> KeyProperty {
         let types = t.types();
         let name = self.get_key_property_candidate_name(&types);
@@ -881,13 +971,13 @@ impl Checker {
     }
 
     // PORT: Go package function; reads type data, so it is a `Checker` method.
-    // Go: checker/relater.go:1148 isObjectOrInstantiableNonPrimitive
+    // Go: checker/relater.go:1172 isObjectOrInstantiableNonPrimitive
     pub fn is_object_or_instantiable_non_primitive(&self, t: TypeId) -> bool {
         t.flags()
             .intersects(TypeFlags::OBJECT | TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
     }
 
-    // Go: checker/relater.go:1152 getKeyPropertyCandidateName
+    // Go: checker/relater.go:1176 getKeyPropertyCandidateName
     pub fn get_key_property_candidate_name(&mut self, types: &[TypeId]) -> Name {
         for &t in types {
             if t.flags()
@@ -908,7 +998,7 @@ impl Checker {
     // types of the property by that name in each constituent type. No map is returned if some key property
     // has a non-literal type or if less than 10 or less than 50% of the constituents have a unique key.
     // Entries with duplicate keys have unknownType as the value.
-    // Go: checker/relater.go:1169 mapTypesByKeyProperty
+    // Go: checker/relater.go:1193 mapTypesByKeyProperty
     pub fn map_types_by_key_property(
         &mut self,
         types: &[TypeId],
@@ -946,7 +1036,7 @@ impl Checker {
         None
     }
 
-    // Go: checker/relater.go:1205 discriminateTypeByDiscriminableItems
+    // Go: checker/relater.go:1229 discriminateTypeByDiscriminableItems
     pub fn discriminate_type_by_discriminable_items(
         &mut self,
         target: TypeId,
@@ -1030,7 +1120,7 @@ impl Checker {
         target
     }
 
-    // Go: checker/relater.go:1256 filterPrimitivesIfContainsNonPrimitive
+    // Go: checker/relater.go:1280 filterPrimitivesIfContainsNonPrimitive
     pub fn filter_primitives_if_contains_non_primitive(&mut self, union_type: TypeId) -> TypeId {
         if self.maybe_type_of_kind(union_type, TypeFlags::NON_PRIMITIVE) {
             let result = self.filter_type(union_type, &mut |c: &mut Checker, t: TypeId| {
@@ -1044,12 +1134,12 @@ impl Checker {
     }
 
     // PORT: Go package function; reads type data, so it is a `Checker` method.
-    // Go: checker/relater.go:1266 isNonPrimitiveType
+    // Go: checker/relater.go:1290 isNonPrimitiveType
     pub fn is_non_primitive_type(&self, t: TypeId) -> bool {
         !t.flags().intersects(TypeFlags::PRIMITIVE)
     }
 
-    // Go: checker/relater.go:1270 getTypeNamesForErrorDisplay
+    // Go: checker/relater.go:1294 getTypeNamesForErrorDisplay
     pub fn get_type_names_for_error_display(
         &mut self,
         left: TypeId,
@@ -1078,7 +1168,7 @@ impl Checker {
         (left_str, right_str)
     }
 
-    // Go: checker/relater.go:1290 getTypeNameForErrorDisplay
+    // Go: checker/relater.go:1314 getTypeNameForErrorDisplay
     pub fn get_type_name_for_error_display(&mut self, t: TypeId) -> String {
         self.type_to_string_ex(
             t,
@@ -1088,7 +1178,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:1294 symbolValueDeclarationIsContextSensitive
+    // Go: checker/relater.go:1318 symbolValueDeclarationIsContextSensitive
     pub fn symbol_value_declaration_is_context_sensitive(&mut self, symbol: SymbolId) -> bool {
         if symbol.is_nil() {
             return false;
@@ -1099,7 +1189,7 @@ impl Checker {
             && !self.is_context_sensitive(value_declaration)
     }
 
-    // Go: checker/relater.go:1298 typeCouldHaveTopLevelSingletonTypes
+    // Go: checker/relater.go:1322 typeCouldHaveTopLevelSingletonTypes
     pub fn type_could_have_top_level_singleton_types(&mut self, t: TypeId) -> bool {
         // Okay, yes, 'boolean' is a union of 'true | false', but that's not useful
         // in error reporting scenarios. If you need to use this function but that detail matters,
@@ -1126,7 +1216,7 @@ impl Checker {
             || t.flags().intersects(TypeFlags::STRING_MAPPING)
     }
 
-    // Go: checker/relater.go:1317 getVariances
+    // Go: checker/relater.go:1341 getVariances
     pub fn get_variances(&mut self, t: TypeId) -> List<VarianceFlags> {
         // Arrays and tuples are known to be covariant, no need to spend time computing this.
         if t == self.global_array_type
@@ -1138,7 +1228,7 @@ impl Checker {
         self.get_variances_worker(t.symbol(), &t.as_interface_type().type_parameters())
     }
 
-    // Go: checker/relater.go:1325 getAliasVariances
+    // Go: checker/relater.go:1349 getAliasVariances
     pub fn get_alias_variances(&mut self, symbol: SymbolId) -> List<VarianceFlags> {
         let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
         self.get_variances_worker(symbol, &type_parameters)
@@ -1149,7 +1239,7 @@ impl Checker {
     // generic type are structurally compared. We infer the variance information by comparing
     // instantiations of the generic type for type arguments with known relations. The function
     // returns an empty slice when invoked recursively for the given generic type.
-    // Go: checker/relater.go:1334 getVariancesWorker
+    // Go: checker/relater.go:1358 getVariancesWorker
     pub fn get_variances_worker(
         &mut self,
         symbol: SymbolId,
@@ -1191,6 +1281,9 @@ impl Checker {
                 // ensures stable results for circular generic types.
                 let mut min_index = stack_index;
                 for i in stack_index + 1..self.variance_stack.len() {
+                    if self.open_variances.again.contains(&i) {
+                        continue;
+                    }
                     let (s, min) = (
                         self.variance_stack[i].symbol,
                         self.variance_stack[min_index].symbol,
@@ -1207,6 +1300,14 @@ impl Checker {
                     self.get_variances_worker(entry.symbol, &entry.type_parameters);
                     self.variance_start = save_variance_start;
                     let group = std::mem::replace(&mut self.variance_group, save_variance_group);
+                    if self.is_guess() || !self.open_variances.again.is_empty() {
+                        for it in &group {
+                            let slot = self.find_variance_links(it.symbol).variances();
+                            self.open_variances
+                                .restarts
+                                .push((it.symbol, self.get(slot)));
+                        }
+                    }
                     self.variance_group.extend(group);
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
@@ -1216,6 +1317,7 @@ impl Checker {
                 }
             } else {
                 let order = Some(OrderTest::OfJob).filter(|_| !self.open_variances.settles_each);
+                let order = self.open_variances.with_order.or(order);
                 let is_done = |c: &Self| !c.get(slot).is_empty();
                 let variances = self.compute_variances(symbol, type_parameters, order, is_done);
                 // Store the results unless a restarted computation has already stored them.
@@ -1246,7 +1348,8 @@ impl Checker {
                     let group = self.variance_group.split_off(group_start);
                     closed.clone_from(&group);
                     let answers = self.open_variances.answers.split_off(answers_start);
-                    let has_changed = self.change_answers(&group, &answers);
+                    let has_changed =
+                        self.change_answers(&group, &answers) || self.restarts_differ(&group);
                     let about_markers =
                         (self.open_variances.marker_answers).split_off(marker_answers_start);
                     let reads_table =
@@ -1268,8 +1371,12 @@ impl Checker {
                             about_markers,
                         );
                         frame = match settled {
-                            Ok(frame) => frame,
-                            Err(frame) => {
+                            Settled::Done(frame) => frame,
+                            Settled::Inner(frame) => {
+                                self.open_variances.answers.extend(answers);
+                                frame
+                            }
+                            Settled::Again(frame) => {
                                 return self.settle_each_variance(frame, symbol, type_parameters);
                             }
                         };
@@ -1294,6 +1401,9 @@ impl Checker {
                     self.set_asks(symbol, &asked);
                 }
                 let _ = self.finish(frame, slot, variances);
+                if self.open_variances.test != VarianceTest::None || self.open_variances.is_round {
+                    self.open_variances.tested.push(symbol);
+                }
             } else {
                 self.end(frame);
             }
@@ -1323,10 +1433,6 @@ impl Checker {
                 self.sees_open_variances(symbol);
             }
         } else if self.has_frames() {
-            if self.has_begun_before(symbol) {
-                self.lose_mixed_group();
-                return variances;
-            }
             self.sees_variances(symbol);
         }
         variances
@@ -1334,19 +1440,44 @@ impl Checker {
 
     /// This job asks for the variances of `symbol`, and they are known.
     fn sees_variances(&mut self, symbol: SymbolId) {
-        self.note_ask(symbol, self.now());
         let links = self.find_variance_links(symbol);
-        // The note of a group that is not final yet is in this thread. The
-        // variances can be public some time before their note: this waits
-        // for it (`goport_cell::commit`).
-        let first = if links.variances().published().is_nil() {
-            self.get(links.first())
-        } else {
+        // One look for all, because another thread can publish the group now. Its
+        // notes are public then (`published` waits for them), and before that the
+        // ones of this job count.
+        let is_public = !links.variances().published().is_nil();
+        if is_public && self.has_begun_before(symbol) {
+            self.lose_mixed_group();
+            return;
+        }
+        self.note_ask(symbol, self.now());
+        let first = if is_public {
+            self.note_table(symbol);
             links.first().published()
+        } else {
+            self.get_unshared(links.first())
         };
-        self.note_table(symbol);
         if first.is_some() {
-            self.sees_variances_after(symbol, first);
+            let same_as_first = links.same_as_first();
+            let known = if first == symbol {
+                ALL_KNOWN
+            } else if is_public {
+                same_as_first.published()
+            } else {
+                self.get_unshared(same_as_first)
+            };
+            self.sees_variances_after(symbol, first, known);
+        }
+        let mut in_circles = links.in_circles().published();
+        if in_circles.is_nil() && !is_public {
+            in_circles = self.get_unshared(links.in_circles());
+        }
+        let variances = self.get(links.variances());
+        if in_circles.is_some() && !variances.is_empty() {
+            let mut others = in_circles.chunks(variances.len());
+            let is_test = self.open_variances.test != VarianceTest::None;
+            if !is_test && !others.all(|other| say_the_same(other, &variances)) {
+                self.first_decides();
+            }
         }
     }
 
@@ -1367,6 +1498,14 @@ impl Checker {
                 self.note_variances(symbol);
             }
         }
+        for (symbol, variances) in std::mem::take(&mut self.open_variances.restarts) {
+            let slot = self.find_variance_links(symbol).variances();
+            let found = self.get(slot);
+            if slot.published().is_nil() && !found.is_nil() && !say_the_same(&variances, &found) {
+                self.first_decides();
+            }
+        }
+        self.open_variances.settled.clear();
     }
 
     /// This job uses the variances of `symbol`, and they can depend on the order.
@@ -1436,6 +1575,9 @@ impl Checker {
                 let type_with_super = self.create_marker_type(symbol, tp, marker_super_type);
                 let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
                 let mut is_assignable = |c: &mut Self, source, target| {
+                    if c.tests_variances() {
+                        c.forget_result(source, target);
+                    }
                     c.open_variances.order = order.filter(|_| c.has_frames());
                     let is_assignable = c.is_type_assignable_to(source, target);
                     c.open_variances.order = None;
@@ -1499,6 +1641,10 @@ impl Checker {
     /// So each file has to find out itself.
     fn sees_open_variances(&mut self, symbol: SymbolId) {
         let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
+        if let Some(open) = open {
+            let low = &mut self.open_variances.tests_low;
+            *low = open.time.min(*low);
+        }
         let resolution = self.type_resolutions.last();
         if let (Some(open), Some(resolution)) = (open, resolution)
             && resolution.time > open.time
@@ -1524,14 +1670,14 @@ impl Checker {
     }
 
     /// A computation of a store reads variances that are only right after
-    /// `first`, or for no order (`settle_variances`).
+    /// `first`, or for no order (`settle_variances`). `known`: the types of the
+    /// group that have them after `symbol`, too (`VarianceLinks::same_as_first`).
     #[cold]
-    fn sees_variances_after(&mut self, symbol: SymbolId, first: SymbolId) {
+    fn sees_variances_after(&mut self, symbol: SymbolId, first: SymbolId, known: u32) {
         if self.open_variances.test != VarianceTest::None {
             return;
         }
-        let same_as_first = self.find_variance_links(symbol).same_as_first();
-        let is_right = first == symbol || self.get(same_as_first) != 0;
+        let is_right = known != 0;
         // In Go the first file of a checker that asks decides. So each file has to
         // ask itself. A library type has too many users for that: there each file
         // has the variances of its own order.
@@ -1539,23 +1685,34 @@ impl Checker {
         if !is_right || asks_itself {
             self.never_final();
         }
-        // The first type of the group that this file asks for decides.
-        if self.has_checked(Once::Variances, first) {
+        // The first type of the group that this file asks for decides about all that
+        // Go computes with it. About the others the next one decides.
+        if self.has_checked(Once::Variances, symbol) {
             return;
         }
-        if asks_itself {
+        let group = self.get(self.find_variance_links(symbol).group());
+        if asks_itself && (!is_right || knows_all(known, group.len())) {
             self.note_first(first, if is_right { first } else { symbol });
-            for &member in self.get(self.find_variance_links(symbol).group()).iter() {
+        }
+        for (i, &member) in group.iter().enumerate() {
+            if is_right && known & 1 << i == 0 || self.has_checked(Once::Variances, member) {
+                continue;
+            }
+            if asks_itself {
                 if is_right {
                     self.note_variances(member);
                 } else {
                     // This job has other ones, and nobody knows them.
                     self.note_first((member, "variances"), symbol);
                 }
+            } else if first == self.unknown_symbol && Self::is_of_checked_file(member) {
+                // This file is checked again. But a later one of its line can have made
+                // its own ones, and in Go it has those of this file.
+                self.note_first_early((member, "variances"), symbol);
             }
-        }
-        if is_right || asks_itself {
-            let _ = self.first_check(Once::Variances, first);
+            if is_right || asks_itself {
+                let _ = self.first_check(Once::Variances, member);
+            }
         }
         if !is_right {
             self.first_decides();
@@ -1599,6 +1756,57 @@ impl Checker {
         })
     }
 
+    /// Would the circle `group` have other variances in the order of a trial in which it
+    /// began again (`OpenVariances::restarts`)?
+    fn restarts_differ(&self, group: &[VarianceStackEntry]) -> bool {
+        self.open_variances
+            .restarts
+            .iter()
+            .any(|(symbol, variances)| {
+                let slot = self.find_variance_links(*symbol).variances();
+                group.iter().any(|it| it.symbol == *symbol)
+                    && !say_the_same(variances, &self.get(slot))
+            })
+    }
+
+    /// A comparison has the same result with other answers to its questions
+    /// (`Checker::settle_doubt`). But it has computed variances of the open circle, when
+    /// the group had `len` types. The run with the other answers finds them, so it does
+    /// not say if they are the same, too.
+    pub(super) fn note_settled(&mut self, len: usize) {
+        if let Some(open) = self.variance_stack.last()
+            && self.variance_group.len() > len
+        {
+            self.open_variances.settled.push(open.symbol);
+        }
+    }
+
+    /// Does the circle `group` have the variances `found` with both ends of the order of
+    /// the types? A proof has tested that, too.
+    #[cold]
+    fn is_same_with_each_end(
+        &mut self,
+        group: &[VarianceStackEntry],
+        found: &[List<VarianceFlags>],
+    ) -> bool {
+        let size = self.size_of_order_test();
+        let outer_size = std::mem::replace(&mut self.job_order.test_size, size);
+        let is_same = [OrderTest::Fewest, OrderTest::Most]
+            .into_iter()
+            .all(|order| {
+                self.open_variances.with_order = Some(order);
+                self.open_variances.results.clear();
+                let is_same = self
+                    .begin_with(&group[0], group, found, VarianceTest::First)
+                    .0;
+                self.open_variances.with_order = None;
+                self.open_variances.results.clear();
+                is_same && !std::mem::take(&mut self.open_variances.has_failed)
+            });
+        self.job_order.test_size = outer_size;
+        is_same
+    }
+
     /// The types of a computation of variances that go out together, when there
     /// is a question about them (`is_settled`: only one about the order of the
     /// types is possible). `first` was asked first, so it is the first. With them,
@@ -1619,7 +1827,7 @@ impl Checker {
             let slot = self.find_variance_links(it.symbol).variances();
             let public = slot.published();
             is_mixed |= !public.is_nil();
-            is_other |= !public.is_nil() && self.get_own(slot)[..] != public[..];
+            is_other |= !public.is_nil() && !say_the_same(&self.get_own(slot), &public);
             public.is_nil() && seen.insert(it.symbol)
         });
         // Another thread can have been faster.
@@ -1634,8 +1842,7 @@ impl Checker {
     }
 
     /// Before the variances of a circle of types go out. `frame` has computed
-    /// them, and `first` was asked first. Gives back a computation in place of
-    /// `frame`, with the variances in it.
+    /// them, and `first` was asked first.
     ///
     /// Go gives a type whose variances are open the largest answer ("related").
     /// It starts a circle again from its smallest symbol, but only at the first
@@ -1644,7 +1851,7 @@ impl Checker {
     /// but `VarianceLinks::first` says for whom they are right.
     ///
     /// `has_question`: the order of the types decides something in them. When
-    /// they can be other ones in another order, this fails and gives `frame` back.
+    /// they can be other ones in another order, they are computed again.
     /// `has_changed`: see `change_answers`. `about_markers`: what this computation
     /// has said about marker types.
     fn settle_variances(
@@ -1656,7 +1863,7 @@ impl Checker {
         has_question: bool,
         has_changed: bool,
         mut about_markers: MarkerAnswers,
-    ) -> Result<Frame, Frame> {
+    ) -> Settled {
         let asked_first = first;
         let mut seen = FxHashSet::default();
         let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
@@ -1674,12 +1881,19 @@ impl Checker {
         };
         let outer_rows = std::mem::take(&mut self.open_variances.read_rows);
         let outer_needed = std::mem::take(&mut self.open_variances.needed);
+        let outer_low = std::mem::replace(&mut self.open_variances.tests_low, FINAL);
+        self.open_variances.others.clear();
+        // This circle needed nothing from outside. But a test has read variances
+        // that are open there, so in another order it is a part of that circle.
+        let open = self.variance_stack.last().map_or(0, |it| it.time);
+        let is_inner = |c: &Self| c.open_variances.tests_low <= open;
         let mut is_proved = self.prove_variances(tests(self));
-        if !is_proved {
+        if !is_proved && !is_inner(self) {
             if has_question {
                 self.open_variances.read_rows = outer_rows;
                 self.open_variances.needed = outer_needed;
-                return Err(self.begin());
+                self.open_variances.tests_low = outer_low;
+                return Settled::Again(self.begin());
             }
             is_proved = is_proved_with(self);
         }
@@ -1687,12 +1901,43 @@ impl Checker {
         // Few groups need this. A large one takes too long: 20 ms for 17 types
         // of a table library, 200 ms for 27 of a server.
         let mut pairs_after = Vec::new();
-        if !is_proved && !has_changed && group.len() <= 20 {
-            for (it, is_right) in group.iter().zip(&mut right_after) {
-                let (is_same, pairs) = self.begin_with(it, group, &found, VarianceTest::First);
-                *is_right = is_same;
+        let mut known_after = vec![ALL_KNOWN; group.len()];
+        if !is_proved && !has_changed && group.len() <= 20 && !is_inner(self) {
+            // Only what the real orders give counts.
+            self.open_variances.others.clear();
+            for (i, it) in group.iter().enumerate() {
+                let pairs;
+                (right_after[i], pairs, known_after[i]) =
+                    self.begin_with(it, group, &found, VarianceTest::First);
                 pairs_after.push(pairs);
             }
+            self.begin_with_others(group, &found);
+        }
+        let others = std::mem::take(&mut self.open_variances.others);
+        let is_inner = is_inner(self);
+        let tests_low = self.open_variances.tests_low;
+        self.open_variances.tests_low = tests_low.min(outer_low);
+        if is_inner {
+            self.open_variances.read_rows = outer_rows;
+            self.open_variances.needed = outer_needed;
+            self.open_variances.markers = markers;
+            self.open_variances.marker_answers.extend(about_markers);
+            if has_question {
+                self.open_variances.questions.push(OrderQuestion {
+                    symbol: first,
+                    time: self.now(),
+                    is_open: false,
+                });
+            }
+            let frame = self.begin();
+            self.depends_on(tests_low);
+            for it in pairs {
+                let _ = self.set(Related(RelationKind::Assignable, it.key), it.result);
+            }
+            for (it, &variances) in group.iter().zip(&found) {
+                let _ = self.set(slot(self, it), variances);
+            }
+            return Settled::Inner(frame);
         }
         // Has somebody asked for one of the group before? The test that begins with it
         // has an answer to that, too. (When it is another one, a file has to know if
@@ -1701,8 +1946,15 @@ impl Checker {
             let mut members = group.iter().zip(&right_after);
             !members.any(|(it, &is_right)| (is_right || has_asked) && it.symbol == symbol)
         });
-        let mut is_same_with = |kind| self.begin_with(&group[0], group, &found, kind).0;
-        if has_changed || !is_proved && !other_answers(&about_markers).all(&mut is_same_with) {
+        let is_member = |it: &mut SymbolId| group.iter().any(|entry| entry.symbol == *it);
+        let settled = self.open_variances.settled.extract_if(.., is_member);
+        let has_settled = settled.count() > 0;
+        let is_right_first = !has_changed
+            && (is_proved
+                || (!has_settled || self.is_same_with_each_end(group, &found))
+                    && other_answers(&about_markers)
+                        .all(|kind| self.begin_with(&group[0], group, &found, kind).0));
+        if !is_right_first {
             right_after.fill(false);
             // Nobody asks for its variances.
             first = self.unknown_symbol;
@@ -1714,7 +1966,7 @@ impl Checker {
         self.depends_on(time);
         if first != self.unknown_symbol {
             for AskedTable { at, column, .. } in needed {
-                self.note_first(at, column);
+                self.note_first((at, "table"), column);
                 self.never_final();
             }
         }
@@ -1726,6 +1978,7 @@ impl Checker {
         for &symbol in &asked {
             self.note_ask(symbol, time);
         }
+        self.note_others(others);
         let is_right = right_after.iter().all(|&is_right| is_right);
         if !is_right && first != self.unknown_symbol {
             let is_public = |it: &VarianceStackEntry| !slot(self, it).published().is_nil();
@@ -1745,25 +1998,34 @@ impl Checker {
                 self.set_table(group, &pairs_after, asked_first);
             }
         }
-        let symbols: SmallVec<[_; 8]> = if is_right {
+        let is_same_after_all = is_right && pairs_after.is_empty();
+        let symbols: SmallVec<[_; 8]> = if is_same_after_all {
             SmallVec::new()
         } else {
             group.iter().map(|it| it.symbol).collect()
         };
         let symbols = self.list(&symbols);
-        for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
+        let mut was_faster = false;
+        for (i, (it, &variances)) in group.iter().zip(&found).enumerate() {
             self.set_asks(it.symbol, &asked);
-            let _ = self.set(slot(self, it), variances);
+            let known = self.set(slot(self, it), variances);
+            was_faster |= known.to_bits() != variances.to_bits();
+            let links = self.find_variance_links(it.symbol);
             if !is_right {
-                let links = self.find_variance_links(it.symbol);
-                let _ = self.set(links.group(), symbols);
                 let _ = self.set(links.first(), first);
-                if right_after {
-                    let _ = self.set(links.same_as_first(), 1);
-                }
+            }
+            if !is_same_after_all {
+                let _ = self.set(links.group(), symbols);
+                let known = if right_after[i] { known_after[i] } else { 0 };
+                let _ = self.set(links.same_as_first(), known);
             }
         }
-        Ok(frame)
+        if was_faster && !is_right && first != self.unknown_symbol {
+            // Another thread has published some of them since the test above. A type
+            // would have `first` of its circle and the rest of this one.
+            self.lose_mixed_group();
+        }
+        Settled::Done(frame)
     }
 
     /// What the comparisons of `markers` with each other have given.
@@ -1774,8 +2036,11 @@ impl Checker {
     fn compared_markers(&mut self, markers: &[OpenMarker]) -> Vec<ComparedPair> {
         let mut pairs = Vec::new();
         for (i, source) in markers.iter().enumerate() {
-            let near = markers.iter().enumerate();
-            for (_, target) in near.filter(|&(j, it)| i != j && it.symbol == source.symbol) {
+            let group = (source.symbol, source.parameter);
+            let others = markers.iter().enumerate();
+            for (_, target) in
+                others.filter(|&(j, it)| i != j && (it.symbol, it.parameter) == group)
+            {
                 let state = IntersectionState::NONE;
                 let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
                 let result = self.related(RelationKind::Assignable, key);
@@ -1793,35 +2058,112 @@ impl Checker {
     }
 
     /// True when Go gives the variances `found` after it was asked for `first`. Also
-    /// what the comparisons of marker types have given then.
+    /// what the comparisons of marker types have given then, and which types of the
+    /// group it knows then (`VarianceLinks::same_as_first`): `first` can be a part of
+    /// the circle only when another one is first.
     fn begin_with(
         &mut self,
         first: &VarianceStackEntry,
         group: &[VarianceStackEntry],
         found: &[List<VarianceFlags>],
         kind: VarianceTest,
-    ) -> (bool, Vec<ComparedPair>) {
+    ) -> (bool, Vec<ComparedPair>, u32) {
         let begin = |c: &mut Self, kind| {
-            let mut pairs = Vec::new();
+            let (mut pairs, mut known) = (Vec::new(), 0);
             let is_same = c.try_variances(kind, |c| {
                 let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
+                c.take_others(group);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
+                for (it, i) in group.iter().zip(0..u32::BITS) {
+                    let slot = c.find_variance_links(it.symbol).variances();
+                    known |= u32::from(!c.get(slot).is_nil()) << i;
+                }
                 let is_same = group.iter().zip(found).all(|(it, variances)| {
-                    c.get_variances_worker(it.symbol, &it.type_parameters)[..] == variances[..]
+                    let new = c.get_variances_worker(it.symbol, &it.type_parameters);
+                    say_the_same(&new, variances)
                 });
                 c.open_variances.settles_each = outer;
                 is_same
             });
-            (is_same, pairs)
+            (is_same, pairs, known)
         };
         self.open_variances.read_rows.clear();
-        let (is_same, pairs) = begin(self, kind);
+        let (is_same, pairs, known) = begin(self, kind);
         self.test_columns(kind, |c, kind| {
             let new = begin(c, kind);
             new.0 == is_same && has_equal_pairs(&new.1, &pairs)
         });
-        (is_same, pairs)
+        (is_same, pairs, known)
+    }
+
+    /// The variances of types outside of `group` that the running test has computed.
+    fn take_others(&mut self, group: &[VarianceStackEntry]) {
+        for symbol in std::mem::take(&mut self.open_variances.tested) {
+            let slot = self.find_variance_links(symbol).variances();
+            let is_member = group.iter().any(|it| it.symbol == symbol);
+            if !is_member && slot.published().is_nil() && !self.get(slot).is_empty() {
+                self.open_variances.others.push((symbol, self.get(slot)));
+            }
+        }
+    }
+
+    /// A type outside of `group` that a test has computed is a part of the circle in
+    /// some orders. So it can be the first, too, and then it can have other variances
+    /// than in the circle (`note_others`).
+    fn begin_with_others(&mut self, group: &[VarianceStackEntry], found: &[List<VarianceFlags>]) {
+        let mut asked = FxHashSet::default();
+        let mut i = 0;
+        while let Some(&(symbol, _)) = self.open_variances.others.get(i) {
+            i += 1;
+            if group.len() + asked.len() >= 20 || !asked.insert(symbol) {
+                continue;
+            }
+            let type_parameters = if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
+                let links = self.find_type_alias_links(symbol);
+                self.get(links.type_parameters()).to_vec()
+            } else {
+                let t = self.get_declared_type_of_symbol(symbol);
+                t.as_interface_type().type_parameters().to_vec()
+            };
+            let none = vec![VarianceFlags::VARIANCE_MASK; type_parameters.len()];
+            let first = VarianceStackEntry {
+                time: FINAL,
+                symbol,
+                type_parameters,
+            };
+            let (is_same, ..) = self.begin_with(&first, group, found, VarianceTest::First);
+            if !is_same {
+                // The circle has other variances then. No variances of `symbol` are
+                // the same as these.
+                let none = self.list_non_nil(&none);
+                self.open_variances.others.push((symbol, none));
+            }
+        }
+    }
+
+    /// The tests of a circle have computed these variances of types that are no part of
+    /// it. In Go they stay, when a type is asked first that needs them. After another
+    /// one they are computed later, when the variances of the circle are known, and they
+    /// can be other ones.
+    fn note_others(&mut self, mut others: Others) {
+        while let Some((symbol, variances)) = others.pop() {
+            let mut all = variances.to_vec();
+            others.retain(|(other, variances)| {
+                let is_known = || {
+                    all.chunks(variances.len())
+                        .any(|it| say_the_same(it, variances))
+                };
+                if *other == symbol && !is_known() {
+                    all.extend_from_slice(variances);
+                }
+                *other != symbol
+            });
+            let _ = self.set(
+                self.find_variance_links(symbol).in_circles(),
+                self.list(&all),
+            );
+        }
     }
 
     /// The comparisons of marker types have given `pairs_after[i]` after `group[i]`
@@ -1846,10 +2188,13 @@ impl Checker {
             let _ = self.set(links.column(), column);
             if it.symbol == first {
                 let time = self.now();
-                self.open_variances
-                    .tables
-                    .push(AskedTable { at, column, time });
-                self.note_first_early(at, column);
+                self.open_variances.tables.push(AskedTable {
+                    at,
+                    column,
+                    known: ALL_KNOWN,
+                    time,
+                });
+                self.note_first_early((at, "table"), column);
             }
         }
         let mut table = vec![lists.len() as u32];
@@ -1867,19 +2212,48 @@ impl Checker {
     }
 
     /// This job asks for the variances of `symbol`. If its group has a table, the
-    /// first type of the group that it asks for decides about the column.
+    /// first type of the group that it asks for decides about the column. If Go does
+    /// not know the whole group then, the next one that it does not know has a column,
+    /// too.
     fn note_table(&mut self, symbol: SymbolId) {
         let links = self.find_variance_links(symbol);
         let at = links.table_at().published();
         // PERF: nearly always.
-        if at.is_nil() || self.open_variances.tables.iter().any(|it| it.at == at) {
+        if at.is_nil() {
             return;
         }
+        let mut place = None;
+        for i in 0..self.open_variances.tables.len() {
+            let asked = self.open_variances.tables[i];
+            if asked.at != at {
+                continue;
+            }
+            if asked.known == ALL_KNOWN {
+                return;
+            }
+            let group = self.get(links.group());
+            let find = || group.iter().position(|&it| it == symbol);
+            let i = *place.get_or_insert_with(|| find().unwrap_or(0));
+            if asked.known & 1 << i != 0 {
+                return;
+            }
+        }
         let (column, time) = (links.column().published(), self.now());
-        self.open_variances
-            .tables
-            .push(AskedTable { at, column, time });
-        self.note_first_early(at, column);
+        let known = match self.get(links.same_as_first()) {
+            // The file is checked again (`sees_variances_after`), or it is `first`.
+            0 => ALL_KNOWN,
+            known if knows_all(known, self.get(links.group()).len()) => ALL_KNOWN,
+            known => known,
+        };
+        self.open_variances.tables.push(AskedTable {
+            at,
+            column,
+            known,
+            time,
+        });
+        if known == ALL_KNOWN {
+            self.note_first_early((at, "table"), column);
+        }
     }
 
     /// What Go knows of two marker types since it has computed the variances of
@@ -1902,14 +2276,20 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let pair = [source.bits(), target.bits()];
-        for i in 0..self.open_variances.tables.len() {
-            let asked = self.open_variances.tables[i];
+        for i_asked in 0..self.open_variances.tables.len() {
+            let asked = self.open_variances.tables[i_asked];
             let table = self.table_at(asked.at);
             let Some((&columns, rows)) = table.split_first() else {
                 continue;
             };
             let mut rows = rows.chunks_exact(2 + columns as usize).zip(0..);
             if let Some((row, i)) = rows.find(|(row, _)| row[..2] == pair) {
+                let result = RelationComparisonResult(row[2 + asked.column as usize]);
+                // This job has asked for a second type of this group (`note_table`).
+                let mut later = self.open_variances.tables[i_asked + 1..].iter();
+                if result == RelationComparisonResult::NONE && later.any(|it| it.at == asked.at) {
+                    continue;
+                }
                 // The computation that runs has to know if it is the same with
                 // the other columns (`test_columns`).
                 self.depends_on(open);
@@ -1918,7 +2298,6 @@ impl Checker {
                 if !read.contains(&(asked, i)) {
                     read.push((asked, i));
                 }
-                let result = RelationComparisonResult(row[2 + asked.column as usize]);
                 // Go asks for their variances here when it has no result.
                 if let Some(symbol) = Self::generic_of(source, target) {
                     self.sees_variances(symbol);
@@ -1984,7 +2363,11 @@ impl Checker {
                     }
                     tried.push(column);
                 }
-                let other = column.map(|column| AskedTable { column, ..own });
+                let other = column.map(|column| AskedTable {
+                    column,
+                    known: ALL_KNOWN,
+                    ..own
+                });
                 self.open_variances.tables = others.clone().chain(other).collect();
                 let kind = if column.is_some() {
                     kind
@@ -2033,9 +2416,18 @@ impl Checker {
                 }
                 let entry = &group[i];
                 let parameters = &entry.type_parameters;
-                let new = c.compute_variances(entry.symbol, parameters, order, |_| false);
+                let outer = std::mem::replace(&mut c.open_variances.is_round, true);
+                // A round goes deeper into nested types, and can make types without end.
+                let most = c.job_order.test_size.cast_unsigned();
+                let new = c.with_most_work(most, |c| {
+                    c.compute_variances(entry.symbol, parameters, order, |_| false)
+                });
+                c.open_variances.is_round = outer;
+                if all_open {
+                    c.take_others(group);
+                }
                 answers.set(std::mem::take(&mut c.open_variances.marker_answers));
-                new[..] == found[i][..]
+                new.is_some_and(|new| say_the_same(&new, &found[i]))
             });
             reads_older.set(reads_older.get() | c.open_variances.reads_older);
             is_right
@@ -2064,34 +2456,64 @@ impl Checker {
         is_proved
     }
 
+    /// Is this a round of a proof? It begins with what this job has found, but it
+    /// is for a checker that has found nothing.
+    pub(super) fn tests_variances(&self) -> bool {
+        self.open_variances.is_round
+    }
+
+    /// A round of a proof compares two marker types. For `Repo<A, B>` they have the
+    /// same key as `Repo<B, MARKER>`, and with the known variances of `Repo` another
+    /// comparison can have its result. That is what the round has to prove.
+    fn forget_result(&mut self, source: TypeId, target: TypeId) {
+        let kind = RelationKind::Assignable;
+        let state = IntersectionState::NONE;
+        let (key, _) = self.get_relation_key(source, target, state, false, false);
+        self.open_variances.results.remove(&key);
+        let is_public = self.relation_of(kind).borrow().get(key) != RelationComparisonResult::NONE;
+        if !is_public && self.related(kind, key) != RelationComparisonResult::NONE {
+            self.set_unfinished(Related(kind, key), RelationComparisonResult::NONE);
+        }
+    }
+
     /// Runs a test and forgets all that it did. Go does not make it, so its
     /// instantiations do not count.
     fn try_variances(&mut self, kind: VarianceTest, test: impl FnOnce(&mut Self) -> bool) -> bool {
         let outer = std::mem::replace(&mut self.open_variances.test, kind);
         let answers_of_markers = std::mem::take(&mut self.open_variances.marker_answers);
+        // They are of the computation that the test repeats.
+        let unsettled = self.unsettled.take();
         let group_len = self.variance_group.len();
         let questions = self.open_variances.questions.len();
         let answers = self.open_variances.answers.len();
         let circles = self.open_variances.circles.len();
+        let restarts = self.open_variances.restarts.len();
+        let settled = self.open_variances.settled.len();
+        self.open_variances.tested.clear();
         let counts = (self.instantiation_count, self.total_instantiation_count);
+        let last_type = self.last_type_id();
         let frame = self.begin();
         self.depends_on(self.now());
         let result = test(self);
         let reads_older = self.has_frames() && self.low() < self.frames.values.start();
         self.open_variances.reads_older = reads_older;
         self.forget(frame);
+        self.note_tried(last_type);
         (self.instantiation_count, self.total_instantiation_count) = counts;
         self.variance_group.truncate(group_len);
         self.open_variances.questions.truncate(questions);
         self.open_variances.answers.truncate(answers);
         self.open_variances.circles.truncate(circles);
+        self.open_variances.restarts.truncate(restarts);
+        self.open_variances.settled.truncate(settled);
         self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
+        self.unsettled = unsettled;
         result
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
-    // Go: checker/relater.go:1437 getVarianceStackIndex
+    // Go: checker/relater.go:1461 getVarianceStackIndex
     pub fn get_variance_stack_index(&self, symbol: SymbolId) -> Option<usize> {
         let start = self.variance_start;
         let mut entries = self.variance_stack[start..].iter();
@@ -2099,7 +2521,7 @@ impl Checker {
         Some(start + index)
     }
 
-    // Go: checker/relater.go:1446 createMarkerType
+    // Go: checker/relater.go:1470 createMarkerType
     pub fn create_marker_type(
         &mut self,
         symbol: SymbolId,
@@ -2112,22 +2534,25 @@ impl Checker {
             return t;
         }
         let result: TypeId;
+        let type_arguments: Vec<TypeId>;
         if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
-            let type_arguments = self.instantiate_types(&type_parameters, mapper);
+            type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.get_type_alias_instantiation(symbol, &type_arguments, TypeAliasId::NIL);
         } else {
             let type_parameters = t.as_interface_type().type_parameters();
-            let type_arguments = self.instantiate_types(&type_parameters, mapper);
+            type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.create_type_reference(t, &type_arguments);
         }
         let _ = self.tables.marker_types.insert(&self.heap, result, result);
         if self.has_frames() {
             // It is open as long as the variances.
             let time = self.variance_stack.last().map_or(self.now(), |it| it.time);
+            let has_many = type_arguments.len() > MOST_PARAMETERS;
             let marker = OpenMarker {
                 t: result,
                 symbol,
+                parameter: if has_many { source } else { TypeId::NIL },
                 time,
             };
             self.open_variances.markers.push(marker);
@@ -2193,16 +2618,19 @@ impl Checker {
 
     /// This job reads the result for two types, which another job can have made.
     /// Go compares them itself, and asks for the variances when they are of one
-    /// generic type.
+    /// generic type. It can also have another type of the same alias here, for which
+    /// it knows no result (`read_alias`).
     #[inline]
     pub(super) fn note_ask_of_known(&mut self, source: TypeId, target: TypeId) {
         if let Some(symbol) = Self::generic_of(source, target) {
             self.note_ask(symbol, self.now());
+            self.read_alias(source);
+            self.read_alias(target);
         }
     }
 
     /// The generic type or alias when both types are of one.
-    fn generic_of(source: TypeId, target: TypeId) -> Option<SymbolId> {
+    pub(super) fn generic_of(source: TypeId, target: TypeId) -> Option<SymbolId> {
         let (alias, other) = (source.alias(), target.alias());
         let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
         let symbol = if alias.is_some() && other.is_some() && alias.symbol() == other.symbol() {
@@ -2216,18 +2644,50 @@ impl Checker {
         symbol.is_some().then_some(symbol)
     }
 
-    // Go: checker/relater.go:1462 isMarkerType
+    // Go: checker/relater.go:1486 isMarkerType
     /// Is `source` or `target` a marker type? They are of one generic type, or with
     /// `of_alias` of one alias.
     #[inline]
     pub fn is_marker_pair(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
+        self.has_marker(source, target, of_alias)
+            && (!self.has_frames() || self.is_marker_in_store(source, target, of_alias))
+    }
+
+    #[inline]
+    fn has_marker(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
         let is_marker = |c: &Self, t| c.tables.marker_types.get(t).is_some();
-        let has_marker = is_marker(self, source) || is_marker(self, target);
-        if !self.has_frames() {
-            return has_marker;
-        }
-        (has_marker || self.can_be_marker(source, of_alias) || self.can_be_marker(target, of_alias))
-            && self.is_marker_in_store(source, target, of_alias)
+        is_marker(self, source)
+            || is_marker(self, target)
+            || self.has_frames()
+                && (self.can_be_marker(source, of_alias) || self.can_be_marker(target, of_alias))
+    }
+
+    /// The result for these two types is known, but Go would not know it here:
+    /// another job has compared them for the variances of their generic type, and
+    /// this job has not asked for these. So Go asks for them now and compares the two
+    /// by them. The result is the same, but not always its flags
+    /// (`marker_matters`).
+    #[cold]
+    pub(super) fn is_too_early(
+        &mut self,
+        kind: RelationKind,
+        key: RelationKey,
+        source: TypeId,
+        target: TypeId,
+    ) -> bool {
+        let is_public = self.relation_of(kind).borrow().get(key) != RelationComparisonResult::NONE;
+        let Some(symbol) = Self::generic_of(source, target).filter(|_| is_public) else {
+            return false;
+        };
+        let of_alias = source.alias().is_some() && source.alias().symbol() == symbol;
+        let mut markers = self.open_variances.markers.iter();
+        !markers.any(|it| it.t == source || it.t == target)
+            && self.has_marker(source, target, of_alias)
+            && match self.open_variances.test {
+                VarianceTest::Marked => false,
+                VarianceTest::Unmarked => true,
+                VarianceTest::None | VarianceTest::First => self.last_ask(symbol).is_none(),
+            }
     }
 
     /// True for `S<T>` when `T` is a marker type. It becomes one itself when
@@ -2350,9 +2810,13 @@ impl Checker {
     /// say the ones that are computed with them. And some types are other ones
     /// when their variances are known, as
     /// `interface Chain<T> { value: T; lift?: Chain<(x: T) => void> }`.
+    ///
+    /// Each type of a circle asks this for the other ones, so trials run inside of
+    /// each other. Without a limit they try each order of the types.
     fn marker_matters(&mut self, symbol: SymbolId) -> bool {
         const NO: u32 = 1;
         const YES: u32 = 2;
+        const MOST_TRIALS: usize = 2;
         let links = self.find_variance_links(symbol);
         let variances = self.get(links.variances());
         if variances.is_empty() {
@@ -2366,6 +2830,9 @@ impl Checker {
         if let Some(known) = links.marker().ready() {
             return known == YES;
         }
+        if self.open_variances.again.len() >= MOST_TRIALS {
+            return true;
+        }
         let type_parameters = if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             self.get(self.find_type_alias_links(symbol).type_parameters())
                 .to_vec()
@@ -2373,26 +2840,35 @@ impl Checker {
             let t = self.get_declared_type_of_symbol(symbol);
             t.as_interface_type().type_parameters().to_vec()
         };
-        let mut is_final = false;
+        let (mut is_final, mut low) = (false, FINAL);
+        let mut restarts = Vec::new();
+        let known_restarts = self.open_variances.restarts.len();
         let table_reads = self.open_variances.table_reads;
         self.open_variances.again.push(self.variance_stack.len());
         let is_same = self.try_variances(VarianceTest::None, |c| {
             let start = c.now();
             let new = c.compute_variances(symbol, &type_parameters, None, |_| false);
-            is_final = c.low() == start;
+            low = c.low();
+            is_final = low == start;
+            restarts = c.open_variances.restarts.split_off(known_restarts);
             let is_sure = c.open_variances.marker_answers.is_empty()
                 && c.open_variances.table_reads == table_reads;
             new[..] == variances[..] && is_sure
         });
         self.open_variances.table_reads = table_reads;
         self.open_variances.again.pop();
+        self.open_variances.restarts.extend(restarts);
         if is_final {
             let _ = self.set_final(links.marker(), if is_same { NO } else { YES });
+        } else {
+            // The structure leads to a type whose variances are open now. When they
+            // are known, the answer can be another one.
+            self.depends_on(low);
         }
         !is_same
     }
 
-    // Go: checker/relater.go:1466 getTypeParameterModifiers
+    // Go: checker/relater.go:1490 getTypeParameterModifiers
     pub fn get_type_parameter_modifiers(&mut self, tp: TypeId) -> ModifierFlags {
         let mut flags = ModifierFlags::default();
         // PERF: the binder looked at the declarations.
@@ -2411,7 +2887,7 @@ impl Checker {
 
     // Return true if the given type reference has a 'void' type argument for a covariant type parameter.
     // See comment at call in recursiveTypeRelatedTo for when this case matters.
-    // Go: checker/relater.go:1478 hasCovariantVoidArgument
+    // Go: checker/relater.go:1502 hasCovariantVoidArgument
     pub fn has_covariant_void_argument(
         &self,
         type_arguments: &[TypeId],
@@ -2427,7 +2903,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:1487 isSignatureAssignableTo
+    // Go: checker/relater.go:1511 isSignatureAssignableTo
     pub fn is_signature_assignable_to(
         &mut self,
         source: SignatureId,
@@ -2776,7 +3252,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:1675 compareTypePredicateRelatedTo
+    // Go: checker/relater.go:1698 compareTypePredicateRelatedTo
     pub fn compare_type_predicate_related_to(
         &mut self,
         source: TypePredicateId,
@@ -2842,7 +3318,7 @@ impl Checker {
     }
 
     // Returns true if `s` is `(...args: A) => R` where `A` is `any`, `any[]`, `never`, or `never[]`, and `R` is `any` or `unknown`.
-    // Go: checker/relater.go:1708 isTopSignature
+    // Go: checker/relater.go:1731 isTopSignature
     pub fn is_top_signature(&mut self, s: SignatureId) -> bool {
         let this_parameter = s.this_parameter();
         if s.type_parameters().is_empty()
@@ -2875,7 +3351,7 @@ impl Checker {
     // parameter. For example, the parameter count of (x: number, y: number, ...z: string[]) is 3 and
     // the parameter count of (x: number, ...args: [number, ...string[], boolean])) is also 3. In the
     // latter example, the effective rest type is [...string[], boolean].
-    // Go: checker/relater.go:1726 getParameterCount
+    // Go: checker/relater.go:1749 getParameterCount
     pub fn get_parameter_count(&mut self, signature: SignatureId) -> i32 {
         let length = signature.parameters().len() as i32;
         if self.signature_has_rest_parameter(signature) {
@@ -2894,12 +3370,12 @@ impl Checker {
         length
     }
 
-    // Go: checker/relater.go:1737 getMinArgumentCount
+    // Go: checker/relater.go:1760 getMinArgumentCount
     pub fn get_min_argument_count(&mut self, signature: SignatureId) -> i32 {
         self.get_min_argument_count_ex(signature, MinArgumentCountFlags::NONE)
     }
 
-    // Go: checker/relater.go:1741 getMinArgumentCountEx
+    // Go: checker/relater.go:1764 getMinArgumentCountEx
     pub fn get_min_argument_count_ex(
         &mut self,
         signature: SignatureId,
@@ -2979,7 +3455,7 @@ impl Checker {
         (min_argument_count, true)
     }
 
-    // Go: checker/relater.go:1782 hasEffectiveRestParameter
+    // Go: checker/relater.go:1805 hasEffectiveRestParameter
     pub fn has_effective_rest_parameter(&mut self, signature: SignatureId) -> bool {
         if self.signature_has_rest_parameter(signature) {
             let last = last_parameter(signature);
@@ -2994,7 +3470,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:1790 getTypeAtPosition
+    // Go: checker/relater.go:1813 getTypeAtPosition
     pub fn get_type_at_position(&mut self, signature: SignatureId, pos: i32) -> TypeId {
         let t = self.try_get_type_at_position(signature, pos);
         if t.is_some() {
@@ -3003,7 +3479,7 @@ impl Checker {
         self.any_type
     }
 
-    // Go: checker/relater.go:1798 tryGetTypeAtPosition
+    // Go: checker/relater.go:1821 tryGetTypeAtPosition
     pub fn try_get_type_at_position(&mut self, signature: SignatureId, pos: i32) -> TypeId {
         let param_count = signature.parameters().len() as i32
             - if self.signature_has_rest_parameter(signature) {
@@ -3045,7 +3521,7 @@ impl Checker {
     // Return the rest type at the given position, transforming `any[]` into just `any`. We do this because
     // in signatures we want `any[]` in a rest position to be compatible with anything, but `any[]` isn't
     // assignable to tuple types with required elements.
-    // Go: checker/relater.go:1819 getRestOrAnyTypeAtPosition
+    // Go: checker/relater.go:1842 getRestOrAnyTypeAtPosition
     pub fn get_rest_or_any_type_at_position(&mut self, source: SignatureId, pos: i32) -> TypeId {
         let rest_type = self.get_rest_type_at_position(source, pos, false);
         if rest_type.is_some() {
@@ -3057,7 +3533,7 @@ impl Checker {
         rest_type
     }
 
-    // Go: checker/relater.go:1829 getRestTypeAtPosition
+    // Go: checker/relater.go:1852 getRestTypeAtPosition
     pub fn get_rest_type_at_position(
         &mut self,
         source: SignatureId,

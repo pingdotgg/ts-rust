@@ -40,7 +40,7 @@ fn doc(name: &str) -> DocumentIdentifier {
     }
 }
 
-// Go: session_completion_test.go:28 TestCompletionSymbolTypeIsResolvable
+// Go: session_completion_test.go:29 TestCompletionSymbolTypeIsResolvable
 // TestCompletionSymbolTypeIsResolvable reproduces a crash where requesting the
 // type of a completion-provided symbol panicked with a nil pointer dereference.
 //
@@ -139,7 +139,7 @@ child_test! {
     }
 }
 
-// Go: session_completion_test.go:101 TestCompletionOnInferredProject
+// Go: session_completion_test.go:102 TestCompletionOnInferredProject
 // TestCompletionOnInferredProject reproduces a crash where requesting completions
 // for a loose file — one not part of any tsconfig.json, so it resolves to an
 // inferred project — panicked with "ConfigFilePath called on non-configured
@@ -211,7 +211,7 @@ fn auto_import_preferences() -> lsutil::UserPreferences {
     }
 }
 
-// Go: session_completion_test.go:143 TestCompletionRetriesWithAutoImports
+// Go: session_completion_test.go:144 TestCompletionRetriesWithAutoImports
 child_test! {
     fn completion_retries_with_auto_imports() {
         const FILE_NAME: &str = "/home/projects/p/src/index.ts";
@@ -336,7 +336,7 @@ fn open_files(names: &[&str]) -> SnapshotRequestChangesParams {
     }
 }
 
-// Go: session_completion_test.go:192 TestCompletionWithSymbolsRequiresPreparedAutoImports (ts#64554)
+// Go: session_completion_test.go:193 TestCompletionWithSymbolsRequiresPreparedAutoImports (ts#64554)
 child_test! {
     fn completion_with_symbols_requires_prepared_auto_imports() {
         error_contains(
@@ -350,7 +350,7 @@ child_test! {
     }
 }
 
-// Go: session_completion_test.go:233 TestCompletionWithSymbolsUsesPreparedSnapshot (ts#64554)
+// Go: session_completion_test.go:234 TestCompletionWithSymbolsUsesPreparedSnapshot (ts#64554)
 child_test! {
     fn completion_with_symbols_uses_prepared_snapshot() {
         let completions = nil_error(complete_some_v(CreateSnapshotParams {
@@ -367,7 +367,7 @@ child_test! {
     }
 }
 
-// Go: session_completion_test.go:282 TestCompletionUsesSnapshotPreferences (ts#64554)
+// Go: session_completion_test.go:283 TestCompletionUsesSnapshotPreferences (ts#64554)
 child_test! {
     fn completion_uses_snapshot_preferences() {
         let completions = nil_error(complete_some_v(CreateSnapshotParams {
@@ -399,7 +399,7 @@ fn is_prepared(snapshot: &ts_goport::project::Snapshot, file_uri: &str, file_nam
     )
 }
 
-// Go: session_completion_test.go:327 TestSnapshotCreatesProgramsAndPreparesAutoImportsInOneClone (ts#64554)
+// Go: session_completion_test.go:328 TestSnapshotCreatesProgramsAndPreparesAutoImportsInOneClone (ts#64554)
 // PORT: each subtest is one test. Go `testutil.RecoverAndFail` is the child
 // runner's panic report.
 fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(operation: &str) {
@@ -559,7 +559,7 @@ fn my_pkg_project(dir: &str, file_text: &str) -> std::rc::Rc<ts_goport::project:
     .0
 }
 
-// Go: session_completion_test.go:375 TestPreparedIndependentSnapshotPreservesLSPOverlays (ts#64554)
+// Go: session_completion_test.go:400 TestPreparedIndependentSnapshotPreservesLSPOverlays (ts#64554)
 child_test! {
     fn prepared_independent_snapshot_preserves_lsp_overlays() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
@@ -612,7 +612,7 @@ child_test! {
     }
 }
 
-// Go: session_completion_test.go:420 TestFreshSnapshotIncludesDependencyAutoImports (ts#64554)
+// Go: session_completion_test.go:445 TestFreshSnapshotIncludesDependencyAutoImports (ts#64554)
 // PORT: the "retry" and "prepared" subtests are one test each.
 fn fresh_snapshot_includes_dependency_auto_imports(prepare: bool) {
     const FILE_NAME: &str = "/home/projects/MixedCase/index.ts";
@@ -672,7 +672,7 @@ child_test! {
     }
 }
 
-// Go: session_completion_test.go:469 TestCompletionWithSymbolsAndExistingImportDoesNotDeadlock
+// Go: session_completion_test.go:494 TestCompletionWithSymbolsAndExistingImportDoesNotDeadlock
 // PORT: the port is one thread, so the request runs on the test thread
 // instead of a goroutine with a 10 second timeout. A deadlock (a checker
 // taken twice) is a panic or a hang here, and the child runner's timeout

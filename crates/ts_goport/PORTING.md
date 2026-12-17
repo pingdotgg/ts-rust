@@ -371,26 +371,35 @@ it is not accepted until Theo approves.
   message, while no message waits (`drop_garbage`); more than 16 are
   dropped even when messages wait. Other threads drop them at once.
 - Static and freeable files (`ast/file_version.rs`). A static file lives
-  until the process ends. All files of a one-program process are static,
-  and so is the first parse of each path in the other processes. A freeable
-  file is a later parse of a path in a language server, API or watch
-  process (`ast::freeable_path`; `tsc --watch` and `tsc -b --watch` set
-  `ast::set_watch_process`). It dies with its last `Arc`, as Go's GC frees
-  a file. The holders are the parse caches, the frontend program, the
-  `VersionTables` of each program version that has the file, an API lease,
-  and what keeps diagnostics (below). An API lease (`acquire_source_file`)
-  notes its path before the parse, so its file is freeable even as the
-  first parse of the path.
+  until the process ends. All files of a one-program process are static.
+  In a language server, API or watch process a later parse of a path is
+  freeable (`ast::freeable_path`; `tsc --watch` and `tsc -b --watch` set
+  `ast::set_watch_process`). In a language server or API process that
+  released a program, the first parse of a path is freeable too, except for
+  a lib (`ast::frees_first_parse`), so a session that opens and closes new
+  files or projects does not grow. Before that release nothing can be given
+  back, and the main project is faster with static files: they need no pin.
+  A freeable file dies with its last `Arc`, as Go's GC frees a file. The
+  holders are the parse caches, the frontend program, the `VersionTables` of
+  each program version that has the file, an API lease, and what keeps
+  diagnostics (below). An API lease (`acquire_source_file`) notes its path
+  before the parse, so its file is always freeable.
   A file owns the memory of its parse, its bind and its caches (lazy JSDoc,
   tokens, API and language service data: `SourceFile::caches`), so all of
   it goes with the file. A read of a node does not ask the registry, so a
   thread reads the nodes of a freeable file only while a holder lives. Two
-  guards help: a thread that reads a freeable file pins it until the next
-  pin release (`release_file_version_pins`: when a `ReleasedProgram` drops,
-  and after the answer when a lease ends) or its own end, and the memory of
-  a dead file stays until the second pin release after its death. A read
-  of a dead file by its id panics ("file version N is released"). File ids
-  are never used again.
+  guards help: a thread that reads a freeable file pins it, and the memory of
+  a dead file stays until the second pin release after its death
+  (`end_pin_epoch`: when a `ReleasedProgram` drops, and after the answer when
+  a lease or a parse for auto-import ends). A pin release drops only the pins
+  of the files that are in no live program (`Pin::is_old`), so an edit in one
+  project does not make the next one pin its files again. A read of a dead
+  file by its id panics ("file version N is released"). File ids are never
+  used again.
+  The nodes of a freeable file get their ids from the file (`node.rs`
+  `FileIds`), in runs of 64, on first use as in a static file. The nodes of a
+  new version of an open file get them at once. The runs come back with the
+  memory of the file.
   `GOPORT_FREE_FILE_VERSIONS=0` makes all files static, and `=1` makes
   later parses freeable in any process (`goport_multiprog`).
 - Parses that watch mode keeps (not in Go, for time). Go `tsc --watch`
@@ -616,7 +625,8 @@ it is not accepted until Theo approves.
   signature (Go's global path): on T3 Code apps/web, after an export change
   of a utils.ts that skips the walk (2.40 s; Go's walk 4.70 s), the next
   body edit of a file with `declare global` took 4.74 s (Go's walk 0.29 s).
-  The diagnostics stay Go's. When an emitting build without declarations
+  The diagnostics stay Go's, but Go can keep an old error after a file is
+  deleted, and ours does not. When an emitting build without declarations
   came in between (one with declarations stores the d.ts hashes again), that
   later run takes Go's walk from the versions, so `affectedFilesPendingEmit`
   also holds the files that import the changed file, and the next emitting
@@ -625,7 +635,9 @@ it is not accepted until Theo approves.
   emitting builds on 91 files (EMIT7 to EMIT9: body edits next to a file
   that affects the global scope), the emitting builds write the same files
   as with Go's walk (`GOPORT_DTS_WALK_FALLBACK=0`) in 43 of 45 cells, and
-  never fewer files in any cell. The other 2 have no declarations (with and
+  never fewer files in any cell. (In 1,250 random projects with edits, 19
+  runs wrote another set of files, one of them fewer files. No old file
+  stayed on the disk.) The other 2 have no declarations (with and
   without `sourceMap`) and run a fresh `--noEmit` build, a `--noEmit` change
   of `Shape` that skips the walk, an emitting build, and a `--noEmit` body
   edit of b5.ts (it imports a.ts). The next emitting build then writes c5.js
@@ -846,9 +858,10 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   `goport_cell::exit` does the same with a child that shares the memory.
 - The launcher drops the same signals and sends SIGINT,
   SIGTERM, SIGHUP and the thrown signals on to its worker. It takes
-  SIGHUP only after the worker has started, so the worker gets the
-  caller's action for it (an exec keeps an ignored signal and gives a
-  caught one its default action). When a signal ends the worker, the
+  them before the worker starts, but not a SIGHUP or SIGINT that the
+  caller ignored, so the worker gets the caller's action for these (an
+  exec keeps an ignored signal and gives a caught one its default
+  action). When a signal ends the worker, the
   launcher ends by the same signal (a pid 1 exits 128 + N). The worker
   gets no environment variable and no file descriptor from the launcher,
   so its children get none: its `arg0` names the launcher, and at exit it
@@ -889,7 +902,7 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
     launcher takes the code from the worker's exit, which waits for the
     worker's memory to unmap.
   - When the worker cannot start, the launcher runs the work itself.
-    SIGINT, SIGTERM, SIGQUIT and SIGSYS get their default actions back
+    SIGINT, SIGTERM, SIGHUP, SIGQUIT and SIGSYS get their default actions back
     until the run sets its own handlers, as in a run that never was a
     launcher. PORT: SIGSTKFLT does nothing there (signal-hook has no
     default action for it). In a pid 1 they do nothing there, as their
@@ -981,9 +994,12 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
     (binder.go:375). A bind here gives no ids: the binder notes the class
     (`FileBindData::private_name_classes`), and `program::bind_all` gives the
     ids on the loading thread after the binds, in Go's `--singleThreaded`
-    bind order (last file first; Go's parallel bind races). The names hold a
-    class key, and the node builder and the API print Go's id
-    (`go_symbol_name`). The 4 check-time private name sites give an id to the
+    bind order (last file first; Go's parallel bind races). The names in our
+    symbol tables hold a class key. So each text of `symbol.Name` that
+    somebody can see, and each order of names, uses `Checker::go_name`. A
+    property that is made from a literal type has such a name and no
+    declaration, so `go_symbol_name` (code without a checker) is only for the
+    symbols of files. The 4 check-time private name sites give an id to the
     symbol that they look in, as Go does
     (`Checker::private_identifier_symbol_name`).
   - With one checker each id comes where Go's does. With more checkers, or
@@ -1052,8 +1068,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - A thread that runs Go code (the work thread of a binary, the parse,
   bind, checker, emit, search and goroutine threads, the `tsc -b` config
   and build info threads, the file watcher thread and the LSP read thread)
-  gets the stack size of `gostd::stack::max_stack_size`: 1 GiB, the Go
-  maximum goroutine stack. A Rust stack does not grow, so it is reserved
+  gets the stack size of `gostd::stack::max_stack_size`: 512 MiB, the
+  largest goroutine stack. A Rust stack does not grow, so it is reserved
   at the start. Under an address space or data limit (`ulimit -v`,
   `ulimit -d`), the size is 1/64 of the limit, so the threads start and the
   heap keeps room. The 1/64 share does not count the threads, so with many
@@ -1582,12 +1598,10 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   more, and only when the client has not sent its next edit yet (no
   notification waits) and nothing from an earlier message waits
   (`gostd::local::drop_after_pause`). So only the releases of one message
-  wait, and the check after a pause holds the old checkers too. On an API
-  connection they are the releases of a pipelined burst, which wait until
-  its inbox is empty (`ApiConnProtocol`). Every other release frees them at
-  once, because the next check then reuses their memory (freecheck1,
-  freecheck2). Other threads free at once. Do not use a synthetic node of a
-  released version in either case.
+  wait, and the check after a pause holds the old checkers too. Every other
+  release frees them at once, because the next check then reuses their memory
+  (freecheck1, freecheck2). Other threads free at once. Do not use a synthetic
+  node of a released version in either case.
 - Parse workers (`CompilerHost::prefetch_parses`, not in Go) run only for
   the first program load of a project. A later load gets its files from
   the parse cache.
@@ -1746,19 +1760,19 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     goroutine: in `requestQueue.Get`, in the sync part of a handler, or in
     goroutine work.
   - Every dispatch level must set the phase of its own turn, and give the
-    outer phase back when it returns. This includes the inner
-    `dispatch_next` that an API connection's read runs while it waits, and
-    the `dispatch_request` that it runs while an API request waits for a
-    client call (`ApiConnProtocol::read_message`).
+    outer phase back when it returns. This includes the `dispatch_request`
+    that runs while a request waits for a call to an API client
+    (`ApiConnProtocol::read_message`).
   - The apisig1 lane (branch `goport-apisig1`, `lsp/run_end.rs`) set the
     phase only at the outermost level. With an API session connection
     open, the sync part of an LSP message ran in `Work`, so a signal or
     the end of stdin ended the run at once, where Go waits.
 - API sessions of the LSP server (`custom/initializeAPISession`) are
-  served on the dispatch thread too (`lsp/server.rs` `ApiConnProtocol`).
-  LSP messages and API requests do not run at the same time. These
-  limits are more than order and timing:
-  - While an API request waits for a client callback, the server serves
+  served on the dispatch thread too: each message of an API connection is
+  an item of the request queue (`lsp/server.rs` `serve_api_message`). LSP
+  messages and the requests of all API sessions do not run at the same
+  time. These limits are more than order and timing:
+  - While a request waits for a callback of an API client, the server serves
     `didChange`, `didClose`, `didSave` and `$/setTrace` in arrival order.
     Other LSP messages, and all messages after the first of them, wait
     until the client answers. `shutdown` and `exit` are served wherever
@@ -1766,11 +1780,9 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     waits behind them is answered later, or not at all after `exit`. Go
     answers the waiting messages, except those that need the snapshot
     that an API request builds for the session.
-  - A second connected API session holds the first until it closes. A
-    client that waits for the first before it closes the second
-    deadlocks.
-  - A client callback from an LSP message served while an API connection
-    waits returns an error. Go makes the call.
+  - The messages of the other API sessions wait for that callback too. A
+    client that needs an answer of a second session before it answers the
+    callback deadlocks.
   - `--api --async` and the API sessions run requests one at a time
     (`ipc/conn_async.rs`). A pipelined request sees the result of the one
     before it. Go runs them at the same time.

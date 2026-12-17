@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Box side of scripts/goal/lsp-api.sh (Boat snapshot `goal-lsp72`): checks one tsgo binary against Go.
+"""Box side of scripts/goal/lsp-api.sh (Boat snapshot `<prefix>-lsp72`): checks one tsgo binary against Go.
 
 usage: run.py check    --bin TSGO --label L [--quick]
        run.py baseline --bin TSGO --label L --name NAME [--commit SHA] [--new]

@@ -12,7 +12,7 @@ pub use crate::frontend::outputpaths::{
     OutputPathsHost, get_output_declaration_file_name_worker, get_output_js_file_name_worker,
 };
 
-// Go: core/core.go:714 IndexAfter
+// Go: core/core.go:732 IndexAfter
 pub fn index_after(s: &str, pattern: &str, start_index: usize) -> isize {
     match s.get(start_index..).and_then(|rest| rest.find(pattern)) {
         None => -1,
@@ -20,7 +20,7 @@ pub fn index_after(s: &str, pattern: &str, start_index: usize) -> isize {
     }
 }
 
-// Go: core/core.go:862 CompareBooleans
+// Go: core/core.go:881 CompareBooleans
 // CompareBooleans treats true as greater than false.
 pub fn compare_booleans(a: bool, b: bool) -> i32 {
     if a && !b {

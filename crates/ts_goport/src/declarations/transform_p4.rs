@@ -24,7 +24,7 @@ use crate::declarations::util::{
 use crate::prelude::*;
 
 impl DeclarationTransformer<'_> {
-    // Go: transformers/declarations/transform.go:2218 DeclarationTransformer.walkBindingPattern
+    // Go: transformers/declarations/transform.go:2282 DeclarationTransformer.walkBindingPattern
     pub(crate) fn walk_binding_pattern(&mut self, pattern: Node, param: Node) -> Nodes {
         let f = self.emit_context.factory();
         let mut elems = Nodes::new();
@@ -58,7 +58,7 @@ impl DeclarationTransformer<'_> {
         elems
     }
 
-    // Go: transformers/declarations/transform.go:2239 DeclarationTransformer.transformVariableStatement
+    // Go: transformers/declarations/transform.go:2303 DeclarationTransformer.transformVariableStatement
     pub(crate) fn transform_variable_statement(&mut self, input: Node) -> Node {
         let mut visible = false;
         for decl in input.declaration_list().declarations().nodes().iter() {
@@ -143,7 +143,7 @@ impl DeclarationTransformer<'_> {
         res
     }
 
-    // Go: transformers/declarations/transform.go:2294 DeclarationTransformer.transformEnumDeclaration
+    // Go: transformers/declarations/transform.go:2372 DeclarationTransformer.transformEnumDeclaration
     pub(crate) fn transform_enum_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -207,7 +207,7 @@ impl DeclarationTransformer<'_> {
         f.update_enum_declaration(input, modifiers, name, f.new_node_list(&members))
     }
 
-    // Go: transformers/declarations/transform.go:2345 DeclarationTransformer.ensureModifiers
+    // Go: transformers/declarations/transform.go:2423 DeclarationTransformer.ensureModifiers
     pub(crate) fn ensure_modifiers(&mut self, node: Node) -> ModifierList {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -231,7 +231,7 @@ impl DeclarationTransformer<'_> {
         f.new_modifier_list(&result)
     }
 
-    // Go: transformers/declarations/transform.go:2365 DeclarationTransformer.ensureModifierFlags
+    // Go: transformers/declarations/transform.go:2443 DeclarationTransformer.ensureModifierFlags
     pub(crate) fn ensure_modifier_flags(&mut self, node: Node) -> ModifierFlags {
         // PORT: Go `All ^ (Public | Async | Override)`; those bits are in All, so XOR clears them.
         let mut mask = ModifierFlags::ALL
@@ -252,7 +252,7 @@ impl DeclarationTransformer<'_> {
         mask_modifier_flags(node, mask, additions)
     }
 
-    // Go: transformers/declarations/transform.go:2382 DeclarationTransformer.ensureTypeParams
+    // Go: transformers/declarations/transform.go:2460 DeclarationTransformer.ensureTypeParams
     pub(crate) fn ensure_type_params(&mut self, node: Node, params: NodeList) -> NodeList {
         let ec = self.emit_context;
         if !self
@@ -304,7 +304,7 @@ impl DeclarationTransformer<'_> {
         type_parameters
     }
 
-    // Go: transformers/declarations/transform.go:2416 DeclarationTransformer.updateParamList
+    // Go: transformers/declarations/transform.go:2494 DeclarationTransformer.updateParamList
     pub(crate) fn update_param_list(&mut self, node: Node, params: NodeList) -> NodeList {
         let ec = self.emit_context;
         if !self
@@ -322,7 +322,7 @@ impl DeclarationTransformer<'_> {
         ec.factory().new_node_list(&results)
     }
 
-    // Go: transformers/declarations/transform.go:2427 DeclarationTransformer.ensureParameter
+    // Go: transformers/declarations/transform.go:2505 DeclarationTransformer.ensureParameter
     pub(crate) fn ensure_parameter(&mut self, p: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -354,7 +354,7 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:2453 DeclarationTransformer.ensureNoInitializer
+    // Go: transformers/declarations/transform.go:2531 DeclarationTransformer.ensureNoInitializer
     pub(crate) fn ensure_no_initializer(&mut self, node: Node) -> Node {
         if self.should_print_with_initializer(node) {
             let unwrapped_initializer = unwrap_parenthesized_expression(node.initializer());
@@ -369,7 +369,7 @@ impl DeclarationTransformer<'_> {
         Node::NIL
     }
 
-    // Go: transformers/declarations/transform.go:2464 DeclarationTransformer.visitBindingName
+    // Go: transformers/declarations/transform.go:2542 DeclarationTransformer.visitBindingName
     pub(crate) fn visit_binding_name(&mut self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::Identifier | SyntaxKind::OmittedExpression => node,
@@ -400,7 +400,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:2480 DeclarationTransformer.transformImportEqualsDeclaration
+    // Go: transformers/declarations/transform.go:2558 DeclarationTransformer.transformImportEqualsDeclaration
     pub(crate) fn transform_import_equals_declaration(&mut self, decl: Node) -> Node {
         if !self.resolver.is_declaration_visible(decl) {
             return Node::NIL;
@@ -427,7 +427,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:2503 DeclarationTransformer.transformImportDeclaration
+    // Go: transformers/declarations/transform.go:2581 DeclarationTransformer.transformImportDeclaration
     pub(crate) fn transform_import_declaration(&mut self, decl: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -558,12 +558,12 @@ impl DeclarationTransformer<'_> {
         Node::NIL
     }
 
-    // Go: transformers/declarations/transform.go:2608 DeclarationTransformer.transformJSDocTypeExpression
+    // Go: transformers/declarations/transform.go:2686 DeclarationTransformer.transformJSDocTypeExpression
     pub(crate) fn transform_js_doc_type_expression(&mut self, input: Node) -> Node {
         self.visit(input.type_())
     }
 
-    // Go: transformers/declarations/transform.go:2612 DeclarationTransformer.transformJSDocTypeLiteral
+    // Go: transformers/declarations/transform.go:2690 DeclarationTransformer.transformJSDocTypeLiteral
     pub(crate) fn transform_js_doc_type_literal(&mut self, input: Node) -> Node {
         let members = self.visit_slice(&input.js_doc_property_tags());
         let ec = self.emit_context;
@@ -573,7 +573,7 @@ impl DeclarationTransformer<'_> {
         replacement
     }
 
-    // Go: transformers/declarations/transform.go:2619 DeclarationTransformer.transformJSDocPropertyTag
+    // Go: transformers/declarations/transform.go:2697 DeclarationTransformer.transformJSDocPropertyTag
     pub(crate) fn transform_js_doc_property_tag(&mut self, input: Node) -> Node {
         let name = self.visit(input.tag_name());
         let type_node = self.visit(input.type_expression());
@@ -589,7 +589,7 @@ impl DeclarationTransformer<'_> {
         replacement
     }
 
-    // Go: transformers/declarations/transform.go:2631 DeclarationTransformer.transformJSDocAllType
+    // Go: transformers/declarations/transform.go:2709 DeclarationTransformer.transformJSDocAllType
     pub(crate) fn transform_js_doc_all_type(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let replacement = ec.factory().new_keyword_type_node(SyntaxKind::AnyKeyword);
@@ -597,7 +597,7 @@ impl DeclarationTransformer<'_> {
         replacement
     }
 
-    // Go: transformers/declarations/transform.go:2637 DeclarationTransformer.transformJSDocNullableType
+    // Go: transformers/declarations/transform.go:2715 DeclarationTransformer.transformJSDocNullableType
     pub(crate) fn transform_js_doc_nullable_type(&mut self, input: Node) -> Node {
         let type_node = self.visit(input.type_());
         let ec = self.emit_context;
@@ -610,12 +610,12 @@ impl DeclarationTransformer<'_> {
         replacement
     }
 
-    // Go: transformers/declarations/transform.go:2646 DeclarationTransformer.transformJSDocNonNullableType
+    // Go: transformers/declarations/transform.go:2724 DeclarationTransformer.transformJSDocNonNullableType
     pub(crate) fn transform_js_doc_non_nullable_type(&mut self, input: Node) -> Node {
         self.visit(input.type_())
     }
 
-    // Go: transformers/declarations/transform.go:2650 DeclarationTransformer.transformJSDocVariadicType
+    // Go: transformers/declarations/transform.go:2728 DeclarationTransformer.transformJSDocVariadicType
     pub(crate) fn transform_js_doc_variadic_type(&mut self, input: Node) -> Node {
         let type_node = self.visit(input.type_());
         let ec = self.emit_context;
@@ -624,7 +624,7 @@ impl DeclarationTransformer<'_> {
         replacement
     }
 
-    // Go: transformers/declarations/transform.go:2656 DeclarationTransformer.transformJSDocOptionalType
+    // Go: transformers/declarations/transform.go:2734 DeclarationTransformer.transformJSDocOptionalType
     pub(crate) fn transform_js_doc_optional_type(&mut self, input: Node) -> Node {
         let type_node = self.visit(input.type_());
         let ec = self.emit_context;
@@ -637,7 +637,7 @@ impl DeclarationTransformer<'_> {
         replacement
     }
 
-    // Go: transformers/declarations/transform.go:2665 DeclarationTransformer.getNameExpressionPreferringIdentifier
+    // Go: transformers/declarations/transform.go:2743 DeclarationTransformer.getNameExpressionPreferringIdentifier
     pub(crate) fn get_name_expression_preferring_identifier(
         &mut self,
         mut name_expr: Node,
@@ -669,7 +669,7 @@ impl DeclarationTransformer<'_> {
         name_expr
     }
 
-    // Go: transformers/declarations/transform.go:2689 DeclarationTransformer.stripDeclareModifiers
+    // Go: transformers/declarations/transform.go:2771 DeclarationTransformer.stripDeclareModifiers
     pub(crate) fn strip_declare_modifiers(&mut self, node: Node) -> Node {
         if node.is_nil() {
             return Node::NIL;
@@ -686,7 +686,7 @@ impl DeclarationTransformer<'_> {
         node // no need to recur into children, only strip at top-level
     }
 
-    // Go: transformers/declarations/transform.go:2704 DeclarationTransformer.visitCJSExportAssignments
+    // Go: transformers/declarations/transform.go:2786 DeclarationTransformer.visitCJSExportAssignments
     pub(crate) fn visit_cjs_export_assignments(&mut self, expression: Node) -> Node {
         if expression.is_some() {
             let (_, cleanup) = self.setup_diagnostic_context(expression);
@@ -719,7 +719,7 @@ impl DeclarationTransformer<'_> {
         Node::NIL
     }
 
-    // Go: transformers/declarations/transform.go:2724 DeclarationTransformer.visitNestedExpression
+    // Go: transformers/declarations/transform.go:2806 DeclarationTransformer.visitNestedExpression
     pub(crate) fn visit_nested_expression(&mut self, expression: Node) -> Node {
         let f = self.emit_context.factory();
         if expression.is_some() {
@@ -765,7 +765,7 @@ impl DeclarationTransformer<'_> {
         Node::NIL
     }
 
-    // Go: transformers/declarations/transform.go:2751 DeclarationTransformer.transformExpandoAssignment
+    // Go: transformers/declarations/transform.go:2833 DeclarationTransformer.transformExpandoAssignment
     pub(crate) fn transform_expando_assignment(&mut self, node: Node) {
         let left = node.left();
 
@@ -944,7 +944,7 @@ impl DeclarationTransformer<'_> {
         cleanup.run(self);
     }
 
-    // Go: transformers/declarations/transform.go:2886 DeclarationTransformer.addExportModifierToExpandoMembers
+    // Go: transformers/declarations/transform.go:2971 DeclarationTransformer.addExportModifierToExpandoMembers
     // PORT: Go keys the members by `ast.NodeId`; the Rust maps are keyed by
     // the host node (`get_expando_host_id`).
     pub(crate) fn add_export_modifier_to_expando_members(&mut self, host_id: Node) {
@@ -958,7 +958,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:2895 DeclarationTransformer.getExpandoHostId
+    // Go: transformers/declarations/transform.go:2980 DeclarationTransformer.getExpandoHostId
     // PORT: Go returns `ast.GetNodeId(mostOriginal)`. The Rust maps are keyed
     // by `Node`, so this returns the node.
     pub(crate) fn get_expando_host_id(&mut self, declaration: Node) -> Node {
@@ -970,7 +970,7 @@ impl DeclarationTransformer<'_> {
         self.emit_context.most_original(root)
     }
 
-    // Go: transformers/declarations/transform.go:2901 DeclarationTransformer.transformExpandoHost
+    // Go: transformers/declarations/transform.go:2986 DeclarationTransformer.transformExpandoHost
     pub(crate) fn transform_expando_host(&mut self, name: Node, declaration: Node) {
         let root = if is_variable_declaration(declaration) {
             declaration.parent().parent()
@@ -1113,7 +1113,7 @@ impl DeclarationTransformer<'_> {
         cleanup.run(self);
     }
 
-    // Go: transformers/declarations/transform.go:2958 DeclarationTransformer.createFullExpandoBlock
+    // Go: transformers/declarations/transform.go:3064 DeclarationTransformer.createFullExpandoBlock
     pub(crate) fn create_full_expando_block(&mut self, id: Node) -> Node {
         // Process any expando assignments on this host that were skipped because it wasn't
         // visible when they were collected - if it's still not visible, they simply get
@@ -1162,7 +1162,7 @@ impl DeclarationTransformer<'_> {
         n
     }
 
-    // Go: transformers/declarations/transform.go:3021 DeclarationTransformer.tryGetPropertyName
+    // Go: transformers/declarations/transform.go:3127 DeclarationTransformer.tryGetPropertyName
     pub(crate) fn try_get_property_name(&mut self, node: Node) -> String {
         if is_element_access_expression(node) {
             return self.resolver.get_element_access_expression_name(node);
@@ -1174,12 +1174,12 @@ impl DeclarationTransformer<'_> {
     }
 }
 
-// Go: transformers/declarations/transform.go:2685 isNotDeclareModifier
+// Go: transformers/declarations/transform.go:2767 isNotDeclareModifier
 fn is_not_declare_modifier(m: Node) -> bool {
     m.kind() != SyntaxKind::DeclareKeyword
 }
 
-// Go: transformers/declarations/transform.go:3007 extractExpandoHostParams
+// Go: transformers/declarations/transform.go:3113 extractExpandoHostParams
 // Returns (typeParameters, parameters, asteriskToken).
 fn extract_expando_host_params(node: Node) -> (NodeList, NodeList, Node) {
     // PORT: Go switches on FunctionExpression, ArrowFunction and (default)

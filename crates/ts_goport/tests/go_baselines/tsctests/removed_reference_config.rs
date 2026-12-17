@@ -4,7 +4,7 @@
 //! PORT: no Go counterpart. The upstream task has no config, so its check
 //! never loads a build info, and the downstream check reads
 //! `upstream.buildInfoEntry.dtsTime` with a nil entry
-//! (build/buildtask.go:889 `getLatestChangedDtsMTime`). Go N panics with a
+//! (build/buildtask.go:1023 `getLatestChangedDtsMTime`). Go N panics with a
 //! nil dereference and exits 2. The port panicked with a port assert and
 //! exited 70.
 

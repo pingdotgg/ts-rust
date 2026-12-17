@@ -17,22 +17,22 @@ fn utf16_is_surrogate(ch: u32) -> bool {
     (0xD800..0xE000).contains(&ch)
 }
 
-// Go: stringutil/util.go:280 IsHighSurrogate
+// Go: stringutil/util.go:282 IsHighSurrogate
 pub fn is_high_surrogate(ch: u32) -> bool {
     utf16_is_surrogate(ch) && ch < SURROGATE_LOW_START
 }
 
-// Go: stringutil/util.go:284 IsLowSurrogate
+// Go: stringutil/util.go:286 IsLowSurrogate
 pub fn is_low_surrogate(ch: u32) -> bool {
     utf16_is_surrogate(ch) && ch >= SURROGATE_LOW_START
 }
 
-// Go: stringutil/util.go:288 IsSurrogate
+// Go: stringutil/util.go:290 IsSurrogate
 pub fn is_surrogate(ch: u32) -> bool {
     utf16_is_surrogate(ch)
 }
 
-// Go: stringutil/util.go:292 SurrogatePairToCodePoint
+// Go: stringutil/util.go:294 SurrogatePairToCodePoint
 pub fn surrogate_pair_to_code_point(high: u32, low: u32) -> u32 {
     // Go utf16.DecodeRune returns U+FFFD for an invalid pair.
     if (0xD800..0xDC00).contains(&high) && (0xDC00..0xE000).contains(&low) {
@@ -616,7 +616,7 @@ pub fn go_decode_rune_bytes(bytes: &[u8]) -> (u32, usize) {
     }
 }
 
-// Go: stringutil/util.go:334 DecodeJSStringRune
+// Go: stringutil/util.go:336 DecodeJSStringRune
 /// Go `DecodeJSStringRune` on Go bytes: the WTF-8 bytes of a lone
 /// surrogate are one rune of size 3.
 pub fn go_decode_js_string_rune_bytes(bytes: &[u8]) -> (u32, usize) {
@@ -648,7 +648,7 @@ pub fn push_js_string_rune(out: &mut String, ch: u32) {
     out.push(c);
 }
 
-// Go: stringutil/util.go:323 EncodeJSStringRune
+// Go: stringutil/util.go:325 EncodeJSStringRune
 // PORT: writes the port form (see GO_STRING_MARKER), not WTF-8.
 pub fn encode_js_string_rune(ch: u32) -> String {
     let mut out = String::with_capacity(8);
@@ -656,7 +656,7 @@ pub fn encode_js_string_rune(ch: u32) -> String {
     out
 }
 
-// Go: stringutil/util.go:334 DecodeJSStringRune
+// Go: stringutil/util.go:336 DecodeJSStringRune
 // PORT: returns the Go `rune` as `u32`, because a lone surrogate is not a
 // valid Rust `char`, and the size in `s`. It reads one unit of the port form
 // (see GO_STRING_MARKER). An empty string gives U+FFFD with size 0, as
@@ -1026,7 +1026,7 @@ pub fn go_unit_cut_at(s: &str, pos: usize) -> Option<(usize, GoUnit, usize)> {
     Some((at, unit, size))
 }
 
-// Go: stringutil/util.go:352 CombineSurrogatePairs
+// Go: stringutil/util.go:354 CombineSurrogatePairs
 // CombineSurrogatePairs canonicalizes a JS-string value produced by
 // concatenation, merging any adjacent high+low surrogate sentinel pair (as
 // written by EncodeJSStringRune) into the single supplementary code point they

@@ -138,7 +138,7 @@ pub fn get_parsed_command_line(
 // export_test.go
 // ---------------------------------------------------------------------------
 
-// Go: export_test.go:9 getTestParseCommandLineWorkerDiagnostics
+// Go: export_test.go:10 getTestParseCommandLineWorkerDiagnostics
 // PORT: `ParseCommandLineWorkerDiagnostics` values are `&'static`, as the
 // Go package-level pointers are. A custom list gets a leaked value.
 pub fn get_test_parse_command_line_worker_diagnostics(
@@ -150,7 +150,7 @@ pub fn get_test_parse_command_line_worker_diagnostics(
     Box::leak(Box::new(get_parse_command_line_worker_diagnostics(decls)))
 }
 
-// Go: export_test.go:16 ParseCommandLineTestWorker
+// Go: export_test.go:17 ParseCommandLineTestWorker
 // PORT: Go nil `decls` is an empty slice. The Rust parser does not store the
 // file system (see `CommandLineParser`); it is passed to `parse_strings`.
 pub fn parse_command_line_test_worker(
@@ -183,7 +183,7 @@ pub fn parse_command_line_test_worker(
     }
 }
 
-// Go: export_test.go:45 TestCommandLineParser
+// Go: export_test.go:46 TestCommandLineParser
 pub struct TestCommandLineParser {
     pub fs: Rc<dyn Fs>,
     pub worker_diagnostics: &'static ParseCommandLineWorkerDiagnostics,
@@ -337,7 +337,7 @@ pub fn capture_writer(f: impl FnOnce(&Writer)) -> String {
     String::from_utf8(bytes).expect("writer output is UTF-8")
 }
 
-// Go: diagnosticwriter/diagnosticwriter.go:461 WriteFormatDiagnostics
+// Go: diagnosticwriter/diagnosticwriter.go:570 WriteFormatDiagnostics
 // (with `FromASTDiagnostics`, which adds nothing in the port).
 pub fn write_format_diagnostics(
     output: &mut String,
@@ -349,7 +349,7 @@ pub fn write_format_diagnostics(
     }));
 }
 
-// Go: diagnosticwriter/diagnosticwriter.go:122 FormatDiagnosticsWithColorAndContext
+// Go: diagnosticwriter/diagnosticwriter.go:225 FormatDiagnosticsWithColorAndContext
 // PORT: the production port has only the singular writer; this is the Go
 // loop over it.
 pub fn format_diagnostics_with_color_and_context(
@@ -386,13 +386,13 @@ pub fn formatting_options(
     }
 }
 
-// Go: json/json.go:14 Marshal. Go ignores the error in the tests
+// Go: json/json.go:13 Marshal. Go ignores the error in the tests
 // (`o, _ := json.Marshal(...)`), which leaves `o` nil.
 pub fn marshal_or_empty<T: MarshalerTo>(input: &T) -> String {
     json_marshal(input, &[]).unwrap_or_default()
 }
 
-// Go: json/json.go:49 MarshalIndentWrite
+// Go: json/json.go:48 MarshalIndentWrite
 pub fn marshal_indent_write<T: MarshalerTo>(
     output: &mut String,
     input: &T,
@@ -458,7 +458,7 @@ impl<'a> OmitZeroWriter<'a> {
         Ok(())
     }
 
-    // Go: core/tristate.go:55 MarshalJSON; the zero value is TSUnknown.
+    // Go: core/tristate.go:54 MarshalJSON; the zero value is TSUnknown.
     fn tristate(&mut self, name: &str, v: Tristate) -> Result<(), JsonError> {
         if v == Tristate::Unknown {
             return Ok(());

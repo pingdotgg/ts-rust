@@ -36,7 +36,7 @@ impl AstDecoder<'_> {
         }
     }
 
-    // Go: api/encoder/decoder_generated.go:36 (*astDecoder).createExtendedNode
+    // Go: api/encoder/decoder_generated.go:39 (*astDecoder).createExtendedNode
     pub fn create_extended_node(
         &self,
         kind: SyntaxKind,
@@ -78,7 +78,7 @@ impl AstDecoder<'_> {
         })
     }
 
-    // Go: api/encoder/decoder_generated.go:61 (*astDecoder).createChildrenNode
+    // Go: api/encoder/decoder_generated.go:64 (*astDecoder).createChildrenNode
     pub fn create_children_node(
         &self,
         kind: SyntaxKind,
@@ -1245,7 +1245,7 @@ impl AstDecoder<'_> {
                     .factory
                     .new_template_literal_type_span(type_node, literal))
             }
-            // Go: api/encoder/decoder.go:362 decodeNodeCommonData_SyntheticExpression
+            // Go: api/encoder/decoder.go:442 decodeNodeCommonData_SyntheticExpression
             SyntaxKind::SyntheticExpression => {
                 panic!("SyntheticExpression should never be decoded")
             }

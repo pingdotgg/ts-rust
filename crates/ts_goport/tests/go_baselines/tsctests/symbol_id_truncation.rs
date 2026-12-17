@@ -2,9 +2,9 @@
 //! (trunc1, from the infmemo1 skeptic fuzz case g106-36).
 //!
 //! The property name of a unique symbol holds its id (`<prefix>@k4@<id>`,
-//! checker/checker.go:23519 getESSymbolLikeTypeForNode), and the node
+//! checker/checker.go:23843 getESSymbolLikeTypeForNode), and the node
 //! builder counts the length of that name toward truncation
-//! (checker/nodebuilderimpl.go:2630 addPropertyToElementList). So the
+//! (checker/nodebuilderimpl.go:2617 addPropertyToElementList). So the
 //! digits of the id move where `... N more ...` starts.
 //!
 //! At the Go pin a `valueSymbolLinks` read (ts#64711) and `getMergedSymbol`

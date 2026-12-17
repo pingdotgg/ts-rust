@@ -29,6 +29,7 @@
 //! all jobs: an error of a cycle or of a limit, one that only who asks finds,
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
+use crate::checker::checker_p18::repeated_export_error;
 use crate::checker::costs::{FOUND_CALLBACK, FOUND_DROPPED, FOUND_ERROR};
 use crate::checker::frames::{Found, Report, Reported};
 use crate::checker::store_stats::Stats;
@@ -131,6 +132,8 @@ pub struct FileJob {
     /// job does not see it when another job has made that type. So the circle can
     /// start at another place, and `backwards` does not show it.
     pub(crate) has_inner_cycle: bool,
+    /// The functions of other files whose return type this job has made.
+    pub(crate) asked_returns: Vec<Node>,
     /// A value needs itself, and no error tells it.
     pub(super) has_silent_cycle: bool,
     /// `expect_cycle_error` was called, and no error of a cycle came after it.
@@ -397,6 +400,8 @@ struct NodesOfFile {
     unused: FxHashSet<SymbolId>,
     /// The errors here of public facts that no check has found.
     errors: Vec<Diagnostic>,
+    /// What `Checker::leave_repeated_export` got.
+    repeated_exports: FxHashSet<(Node, Node, Name)>,
 }
 
 impl ForeignNodes {
@@ -473,6 +478,18 @@ impl ForeignNodes {
                 found.errors.clone()
             })
             .collect()
+    }
+
+    /// The errors of `Checker::leave_repeated_export`, each one time.
+    pub fn repeated_exports(&self) -> Vec<Diagnostic> {
+        let mut errors = Vec::new();
+        for found in self.files.iter().flatten().filter_map(OnceLock::get) {
+            let found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            for &(node, star, name) in &found.repeated_exports {
+                errors.push(repeated_export_error(node, star, name));
+            }
+        }
+        errors
     }
 
     /// The unused private members that another file uses: the index of that file,
@@ -782,6 +799,7 @@ impl Checker {
             ("open_iifes", self.open_iifes.len()),
             ("open_tables", self.open_tables.len()),
             ("open_members", self.open_members.len()),
+            ("resolving_object_types", self.resolving_object_types.len()),
             ("instantiation_stack", self.instantiation_stack.len()),
             ("in_check_identifier", self.in_check_identifier.len()),
             (
@@ -1068,6 +1086,24 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// A walk over the exports of another module has found an error in this one:
+    /// `node`, an `export *`, has an export `name` that `star` has, too
+    /// (`repeated_export_error`). The check of the file finds others when the walk
+    /// has left out modules that it had before. So this is no error of the job. The
+    /// file is checked again when it does not have it (`Pass::results`). False in a
+    /// checker of Go, which has all errors itself.
+    // Not `report_to_reader`: each job then makes the exports of the module
+    // again, and 6,000 files that import from a large one need 14 GB.
+    pub(crate) fn leave_repeated_export(&self, node: Node, star: Node, name: Name) -> bool {
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return false;
+        };
+        if let Some(mut found) = foreign.of(get_source_file_of_node(node)) {
+            found.repeated_exports.insert((node, star, name));
+        }
+        true
     }
 
     /// True when only this job finds that `symbol`, of another file, is used: in
@@ -1621,7 +1657,7 @@ impl Checker {
         ));
     }
 
-    // Go: checker/checker.go:14243 addDeferredDiagnostic
+    // Go: checker/checker.go:14284 addDeferredDiagnostic
     // PORT: `place` is not in Go, the node that gets the error.
     pub fn add_deferred_diagnostic(&mut self, place: Node, callback: Rc<dyn Fn(&mut Checker)>) {
         self.job.finds += 1;
@@ -1656,7 +1692,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14247 produceDeferredDiagnostics
+    // Go: checker/checker.go:14288 produceDeferredDiagnostics
     pub fn produce_deferred_diagnostics(&mut self) {
         self.job.keep_changes();
         let callbacks = std::mem::take(&mut self.job.deferred_diagnostic_callbacks);
@@ -1711,7 +1747,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
+    // Go: checker/checker.go:7265 registerForUnusedIdentifiersCheck
     pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
         let file = get_source_file_of_node(node);
         if !self.is_for_other_job(file) {

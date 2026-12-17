@@ -280,7 +280,7 @@ fn response_file_parsing() {
     t.finish();
 }
 
-// Go: commandlineparser_test.go:135 TestParseCommandLineTypeRootsRelativePath
+// Go: commandlineparser_test.go:162 TestParseCommandLineTypeRootsRelativePath
 #[test]
 fn parse_command_line_type_roots_relative_path() {
     let host = new_vfs_parse_config_host(
@@ -307,7 +307,7 @@ fn parse_command_line_type_roots_relative_path() {
     );
 }
 
-// Go: commandlineparser_test.go:125 TestCustomConditionsNullOverride
+// Go: commandlineparser_test.go:177 TestCustomConditionsNullOverride
 #[test]
 fn custom_conditions_null_override() {
     let files = file_map(&[
@@ -371,7 +371,7 @@ fn custom_conditions_null_override() {
     );
 }
 
-// Go: commandlineparser_test.go:196 TestParseCommandLineVerifyNull
+// Go: commandlineparser_test.go:222 TestParseCommandLineVerifyNull
 #[test]
 fn parse_command_line_verify_null() {
     let mut t = Subtests::new("TestParseCommandLineVerifyNull");
@@ -775,7 +775,7 @@ fn create_sub_scenario(
     }
 }
 
-// Go: commandlineparser_test.go:479 subScenarioInput
+// Go: commandlineparser_test.go:495 subScenarioInput
 struct SubScenarioInput {
     name: &'static str,
     command_line_args: Vec<String>,
@@ -789,7 +789,7 @@ impl SubScenarioInput {
         }
     }
 
-    // Go: commandlineparser_test.go:484 (subScenarioInput).createSubScenario
+    // Go: commandlineparser_test.go:500 (subScenarioInput).createSubScenario
     fn create_sub_scenario(&self, scenario_kind: &str) -> CommandLineSubScenario {
         create_sub_scenario(
             scenario_kind,
@@ -829,7 +829,7 @@ impl FileFixture {
     }
 }
 
-// Go: commandlineparser_test.go:488 commandLineSubScenario
+// Go: commandlineparser_test.go:504 commandLineSubScenario
 struct CommandLineSubScenario {
     baseline: FileFixture,
     test_name: String,
@@ -837,7 +837,7 @@ struct CommandLineSubScenario {
     opt_decls: &'static [&'static CommandLineOption],
 }
 
-// Go: commandlineparser_test.go:495 verifyNull
+// Go: commandlineparser_test.go:511 verifyNull
 struct VerifyNull {
     sub_scenario: &'static str,
     option_name: &'static str,

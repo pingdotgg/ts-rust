@@ -27,7 +27,7 @@ use crate::gostd::Context;
 //   function returns `Option<Vec<..>>` and says so).
 
 impl<P: ProgramView> LanguageService<P> {
-    // Go: ls/findallreferences.go:1354 (*LanguageService).getReferencesForStringLiteral
+    // Go: ls/findallreferences.go:1353 (*LanguageService).getReferencesForStringLiteral
     pub fn get_references_for_string_literal(
         &self,
         ctx: &Context,
@@ -90,7 +90,7 @@ impl<P: ProgramView> LanguageService<P> {
     }
 }
 
-// Go: ls/findallreferences.go:1394 isStringLiteralPropertyReference
+// Go: ls/findallreferences.go:1393 isStringLiteralPropertyReference
 pub fn is_string_literal_property_reference(
     node: Node, /*StringLiteralLike*/
     checker: &mut Checker,
@@ -105,7 +105,7 @@ pub fn is_string_literal_property_reference(
 }
 
 impl<P: ProgramView> LanguageService<P> {
-    // Go: ls/findallreferences.go:1401 (*LanguageService).getReferencedSymbolsForModuleIfDeclaredBySourceFile
+    // Go: ls/findallreferences.go:1400 (*LanguageService).getReferencedSymbolsForModuleIfDeclaredBySourceFile
     // PORT: returns None for Go nil. The caller (`getReferencedSymbolsForNode`)
     // tests `moduleReferences != nil`, and an empty non-nil result stops the
     // search there.
@@ -169,7 +169,7 @@ impl<P: ProgramView> LanguageService<P> {
     }
 }
 
-// Go: ls/findallreferences.go:1421 getReferencedSymbolsSpecial
+// Go: ls/findallreferences.go:1420 getReferencedSymbolsSpecial
 // PORT: every non-nil Go result has one element, so an empty `Vec` is Go nil.
 pub fn get_referenced_symbols_special(
     node: Node,
@@ -243,7 +243,7 @@ pub fn get_referenced_symbols_special(
     Vec::new()
 }
 
-// Go: ls/findallreferences.go:1477 getLabelReferencesInNode
+// Go: ls/findallreferences.go:1476 getLabelReferencesInNode
 pub fn get_label_references_in_node(
     container: Node,
     target_label: Node,
@@ -273,7 +273,7 @@ pub fn get_label_references_in_node(
     )]
 }
 
-// Go: ls/findallreferences.go:1490 getReferencesForThisKeyword
+// Go: ls/findallreferences.go:1489 getReferencesForThisKeyword
 pub fn get_references_for_this_keyword(
     this_or_super_keyword: Node,
     source_files: &[Node],
@@ -286,7 +286,7 @@ pub fn get_references_for_this_keyword(
 
     // Whether 'this' occurs in a static context within a class.
     let mut static_flag = ModifierFlags::STATIC;
-    // Go: ls/findallreferences.go:1495 isParameterName (closure)
+    // Go: ls/findallreferences.go:1494 isParameterName (closure)
     fn is_parameter_name(node: Node) -> bool {
         node.kind() == SyntaxKind::Identifier
             && node.parent().kind() == SyntaxKind::Parameter
@@ -407,7 +407,7 @@ pub fn get_references_for_this_keyword(
     )]
 }
 
-// Go: ls/findallreferences.go:1568 getReferencesForSuperKeyword
+// Go: ls/findallreferences.go:1567 getReferencesForSuperKeyword
 pub fn get_references_for_super_keyword(super_keyword: Node) -> Vec<Rc<RefCell<SymbolAndEntries>>> {
     let mut search_space_node = get_super_container(super_keyword, false /*stopOnFunctions*/);
     if search_space_node.is_nil() {
@@ -463,7 +463,7 @@ pub fn get_references_for_super_keyword(super_keyword: Node) -> Vec<Rc<RefCell<S
     )]
 }
 
-// Go: ls/findallreferences.go:1604 getAllReferencesForImportMeta
+// Go: ls/findallreferences.go:1603 getAllReferencesForImportMeta
 pub fn get_all_references_for_import_meta(
     source_files: &[Node],
 ) -> Vec<Rc<RefCell<SymbolAndEntries>>> {
@@ -492,7 +492,7 @@ pub fn get_all_references_for_import_meta(
     }))]
 }
 
-// Go: ls/findallreferences.go:1620 getAllReferencesForKeyword
+// Go: ls/findallreferences.go:1619 getAllReferencesForKeyword
 pub fn get_all_references_for_keyword(
     source_files: &[Node],
     keyword_kind: SyntaxKind,
@@ -528,10 +528,10 @@ pub fn get_all_references_for_keyword(
     )]
 }
 
-// Go: ls/findallreferences.go:1692 findFirstJsxNode
+// Go: ls/findallreferences.go:1637 findFirstJsxNode
 // findFirstJsxNode recursively searches for the first JSX element, self-closing element, or fragment
 pub fn find_first_jsx_node(root: Node) -> Node {
-    // Go: ls/findallreferences.go:1694 visit (closure)
+    // Go: ls/findallreferences.go:1639 visit (closure)
     fn visit(node: Node) -> Node {
         // Check if this is a JSX node we're looking for
         match node.kind() {
@@ -563,7 +563,7 @@ pub fn find_first_jsx_node(root: Node) -> Node {
     visit(root)
 }
 
-// Go: ls/findallreferences.go:1718 getReferencesForNonModule
+// Go: ls/findallreferences.go:1663 getReferencesForNonModule
 pub fn get_references_for_non_module<P: ProgramView>(
     _referenced_file: Node,
     _program: &P,
@@ -572,7 +572,7 @@ pub fn get_references_for_non_module<P: ProgramView>(
     Vec::new()
 }
 
-// Go: ls/findallreferences.go:1723 getMergedAliasedSymbolOfNamespaceExportDeclaration
+// Go: ls/findallreferences.go:1668 getMergedAliasedSymbolOfNamespaceExportDeclaration
 pub fn get_merged_aliased_symbol_of_namespace_export_declaration(
     node: Node,
     symbol: SymbolId,
@@ -591,7 +591,7 @@ pub fn get_merged_aliased_symbol_of_namespace_export_declaration(
 }
 
 impl<P: ProgramView> LanguageService<P> {
-    // Go: ls/findallreferences.go:1735 (*LanguageService).getReferencedSymbolsForModule
+    // Go: ls/findallreferences.go:1680 (*LanguageService).getReferencedSymbolsForModule
     // ts#64543: the caller passes the checker it holds (acquisitions are not
     // reentrant). Before ts#64543 Go acquired it here.
     pub fn get_referenced_symbols_for_module(
@@ -731,7 +731,7 @@ impl<P: ProgramView> LanguageService<P> {
 
 // -- Core algorithm for find all references --
 
-// Go: ls/findallreferences.go:1835 getSpecialSearchKind
+// Go: ls/findallreferences.go:1780 getSpecialSearchKind
 pub fn get_special_search_kind(node: Node) -> &'static str {
     if node.is_nil() {
         return "none";
@@ -750,7 +750,7 @@ pub fn get_special_search_kind(node: Node) -> &'static str {
     }
 }
 
-// Go: ls/findallreferences.go:1853 getReferencedSymbolsForSymbol
+// Go: ls/findallreferences.go:1798 getReferencedSymbolsForSymbol
 #[allow(clippy::too_many_arguments)]
 pub fn get_referenced_symbols_for_symbol<P: ProgramView>(
     ctx: &Context,
@@ -854,7 +854,7 @@ pub fn get_referenced_symbols_for_symbol<P: ProgramView>(
     state.result
 }
 
-// Go: ls/findallreferences.go:1885 refSearch
+// Go: ls/findallreferences.go:1830 refSearch
 // Symbol that is currently being searched for.
 // This will be replaced if we find an alias for the symbol.
 // PORT: Go `includes` is a closure over `allSearchSymbols`; here it owns a
@@ -877,14 +877,14 @@ pub struct RefSearch {
     pub includes: Rc<dyn Fn(SymbolId) -> bool>,
 }
 
-// Go: ls/findallreferences.go:1903 inheritKey
+// Go: ls/findallreferences.go:1848 inheritKey
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InheritKey {
     pub symbol: SymbolId,
     pub parent: SymbolId,
 }
 
-// Go: ls/findallreferences.go:1908 refState
+// Go: ls/findallreferences.go:1853 refState
 // PORT: the state borrows the checker, the context and the source file list
 // and set for the whole search (`'c`). Go `collections.Set[*ast.Node]` node
 // seen trackers are `FxHashSet<Node>`. `symbolToReferences` and
@@ -907,7 +907,7 @@ pub struct RefState<'c, P> {
     pub source_file_to_seen_symbols: FxHashMap<Node, FxHashSet<SymbolId>>,
 }
 
-// Go: ls/findallreferences.go:1926 newState
+// Go: ls/findallreferences.go:1871 newState
 // PORT: Go returns `*refState`; the state is returned by value.
 #[allow(clippy::too_many_arguments)]
 pub fn new_state<'c, P: ProgramView>(
@@ -940,13 +940,13 @@ pub fn new_state<'c, P: ProgramView>(
 }
 
 impl<'c, P: ProgramView> RefState<'c, P> {
-    // Go: ls/findallreferences.go:1942 (*refState).includesSourceFile
+    // Go: ls/findallreferences.go:1887 (*refState).includesSourceFile
     pub fn includes_source_file(&self, source_file: Node) -> bool {
         self.source_files_set
             .contains(source_file_file_name(source_file))
     }
 
-    // Go: ls/findallreferences.go:1946 (*refState).getImportSearches
+    // Go: ls/findallreferences.go:1891 (*refState).getImportSearches
     // PORT: Go returns `*ImportsResult`; the result is returned by value.
     pub fn get_import_searches(
         &mut self,
@@ -975,7 +975,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         )
     }
 
-    // Go: ls/findallreferences.go:1954 (*refState).createSearch
+    // Go: ls/findallreferences.go:1899 (*refState).createSearch
     // @param allSearchSymbols set of additional symbols for use by `includes`
     // PORT: Go `nil` for `allSearchSymbols` is an empty `Vec`.
     pub fn create_search(
@@ -1024,7 +1024,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         search
     }
 
-    // Go: ls/findallreferences.go:1991 (*refState).referenceAdder
+    // Go: ls/findallreferences.go:1936 (*refState).referenceAdder
     // PORT: the returned Go closure appends to the shared `SymbolAndEntries`;
     // here it owns an `Rc` to it, so it does not borrow the state.
     pub fn reference_adder(&mut self, search_symbol: SymbolId) -> Box<dyn Fn(Node, EntryKind)> {
@@ -1051,7 +1051,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         })
     }
 
-    // Go: ls/findallreferences.go:2003 (*refState).addReference
+    // Go: ls/findallreferences.go:1948 (*refState).addReference
     pub fn add_reference(&mut self, reference_location: Node, symbol: SymbolId, kind: EntryKind) {
         // if rename symbol from default export anonymous function, for example `export default function() {}`, we do not need to add reference
         if self.options.use_ == ReferenceUse::RENAME
@@ -1069,7 +1069,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
     }
 }
 
-// Go: ls/findallreferences.go:2017 getReferenceEntriesForShorthandPropertyAssignment
+// Go: ls/findallreferences.go:1962 getReferenceEntriesForShorthandPropertyAssignment
 pub fn get_reference_entries_for_shorthand_property_assignment(
     node: Node,
     checker: &mut Checker,
@@ -1094,21 +1094,21 @@ pub fn get_reference_entries_for_shorthand_property_assignment(
     }
 }
 
-// Go: ls/findallreferences.go:2032 isMethodOrAccessor
+// Go: ls/findallreferences.go:1977 isMethodOrAccessor
 pub fn is_method_or_accessor(node: Node) -> bool {
     node.kind() == SyntaxKind::MethodDeclaration
         || node.kind() == SyntaxKind::GetAccessor
         || node.kind() == SyntaxKind::SetAccessor
 }
 
-// Go: ls/findallreferences.go:2036 tryGetClassByExtendingIdentifier
+// Go: ls/findallreferences.go:1981 tryGetClassByExtendingIdentifier
 pub fn try_get_class_by_extending_identifier(node: Node) -> Node /*ClassLikeDeclaration*/ {
     try_get_class_extending_expression_with_type_arguments(
         climb_past_property_access(node).parent(),
     )
 }
 
-// Go: ls/findallreferences.go:2040 getClassConstructorSymbol
+// Go: ls/findallreferences.go:1985 getClassConstructorSymbol
 pub fn get_class_constructor_symbol(class_symbol: SymbolId) -> SymbolId {
     let members = class_symbol.members();
     if members.is_nil() {
@@ -1117,12 +1117,12 @@ pub fn get_class_constructor_symbol(class_symbol: SymbolId) -> SymbolId {
     members.get(INTERNAL_SYMBOL_NAME_CONSTRUCTOR)
 }
 
-// Go: ls/findallreferences.go:2047 hasOwnConstructor
+// Go: ls/findallreferences.go:1992 hasOwnConstructor
 pub fn has_own_constructor(class_declaration: Node /*ClassLikeDeclaration*/) -> bool {
     get_class_constructor_symbol(class_declaration.symbol()).is_some()
 }
 
-// Go: ls/findallreferences.go:2051 findOwnConstructorReferences
+// Go: ls/findallreferences.go:1996 findOwnConstructorReferences
 pub fn find_own_constructor_references(
     class_symbol: SymbolId,
     source_file: Node,
@@ -1163,7 +1163,7 @@ pub fn find_own_constructor_references(
     }
 }
 
-// Go: ls/findallreferences.go:2080 findSuperConstructorAccesses
+// Go: ls/findallreferences.go:2025 findSuperConstructorAccesses
 pub fn find_super_constructor_accesses(
     class_declaration: Node, /*ClassLikeDeclaration*/
     add_node: &mut dyn FnMut(Node),
@@ -1187,7 +1187,7 @@ pub fn find_super_constructor_accesses(
     }
 }
 
-// Go: ls/findallreferences.go:2100 forEachDescendantOfKind
+// Go: ls/findallreferences.go:2045 forEachDescendantOfKind
 pub fn for_each_descendant_of_kind(node: Node, kind: SyntaxKind, action: &mut dyn FnMut(Node)) {
     node.for_each_child(|child| {
         if child.kind() == kind {
@@ -1199,7 +1199,7 @@ pub fn for_each_descendant_of_kind(node: Node, kind: SyntaxKind, action: &mut dy
 }
 
 impl<'c, P: ProgramView> RefState<'c, P> {
-    // Go: ls/findallreferences.go:2110 (*refState).addImplementationReferences
+    // Go: ls/findallreferences.go:2055 (*refState).addImplementationReferences
     pub fn add_implementation_references(&mut self, ref_node: Node, add_ref: &mut dyn FnMut(Node)) {
         // Check if we found a function/propertyAssignment/method with an implementation or initializer
         if is_declaration_name(ref_node) && is_implementation(ref_node.parent()) {
@@ -1246,7 +1246,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 .seen_containing_type_references
                 .insert(type_having_node)
         {
-            // Go: ls/findallreferences.go:2145 addIfImplementation (closure)
+            // Go: ls/findallreferences.go:2090 addIfImplementation (closure)
             let mut add_if_implementation = |e: Node /*Expression*/| {
                 if is_implementation_expression(e) {
                     add_ref(e);
@@ -1275,7 +1275,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2170 (*refState).getReferencesInContainerOrFiles
+    // Go: ls/findallreferences.go:2115 (*refState).getReferencesInContainerOrFiles
     pub fn get_references_in_container_or_files(&mut self, symbol: SymbolId, search: &RefSearch) {
         // Try to get the smallest valid scope that we can limit our search to;
         // otherwise we'll need to search globally (i.e. include each file).
@@ -1299,7 +1299,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2185 (*refState).getReferencesInSourceFile
+    // Go: ls/findallreferences.go:2130 (*refState).getReferencesInSourceFile
     pub fn get_references_in_source_file(
         &mut self,
         source_file: Node,
@@ -1310,7 +1310,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         self.get_references_in_container(source_file, source_file, search, add_references_here);
     }
 
-    // Go: ls/findallreferences.go:2190 (*refState).getReferencesInContainer
+    // Go: ls/findallreferences.go:2135 (*refState).getReferencesInContainer
     pub fn get_references_in_container(
         &mut self,
         container: Node,
@@ -1332,7 +1332,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2203 (*refState).markSearchedSymbols
+    // Go: ls/findallreferences.go:2148 (*refState).markSearchedSymbols
     pub fn mark_searched_symbols(&mut self, source_file: Node, symbols: &[SymbolId]) -> bool {
         let seen_symbols = self
             .source_file_to_seen_symbols
@@ -1347,7 +1347,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         any_new_symbols
     }
 
-    // Go: ls/findallreferences.go:2218 (*refState).getReferencesAtLocation
+    // Go: ls/findallreferences.go:2163 (*refState).getReferencesAtLocation
     pub fn get_references_at_location(
         &mut self,
         source_file: Node,
@@ -1455,7 +1455,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         self.get_import_or_export_references(reference_location, reference_symbol, search);
     }
 
-    // Go: ls/findallreferences.go:2289 (*refState).addConstructorReferences
+    // Go: ls/findallreferences.go:2234 (*refState).addConstructorReferences
     pub fn add_constructor_references(
         &mut self,
         reference_location: Node,
@@ -1467,7 +1467,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             self.add_reference(reference_location, symbol, EntryKind::NODE);
         }
 
-        // Go: ls/findallreferences.go:2294 pusher (closure)
+        // Go: ls/findallreferences.go:2239 pusher (closure)
         let pusher = |state: &mut Self| state.reference_adder(search.symbol);
 
         if is_class_like(reference_location.parent()) {
@@ -1488,7 +1488,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2315 (*refState).addClassStaticThisReferences
+    // Go: ls/findallreferences.go:2260 (*refState).addClassStaticThisReferences
     pub fn add_class_static_this_references(
         &mut self,
         reference_location: Node,
@@ -1511,7 +1511,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             // Go: `members == nil`; an empty list has no members to walk either.
             return;
         }
-        // Go: ls/findallreferences.go:2337 cb (closure)
+        // Go: ls/findallreferences.go:2282 cb (closure)
         fn cb(node: Node, add_ref: &dyn Fn(Node, EntryKind)) {
             if node.kind() == SyntaxKind::ThisKeyword {
                 add_ref(node, EntryKind::NODE);
@@ -1533,7 +1533,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2352 (*refState).findInheritedConstructorReferences
+    // Go: ls/findallreferences.go:2297 (*refState).findInheritedConstructorReferences
     pub fn find_inherited_constructor_references(
         &mut self,
         class_declaration: Node, /*ClassLikeDeclaration*/
@@ -1547,7 +1547,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         self.get_references_in_container_or_files(class_symbol, &search);
     }
 
-    // Go: ls/findallreferences.go:2361 (*refState).getImportOrExportReferences
+    // Go: ls/findallreferences.go:2306 (*refState).getImportOrExportReferences
     pub fn get_import_or_export_references(
         &mut self,
         reference_location: Node,
@@ -1581,12 +1581,12 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2375 (*refState).markSeenReExportRHS
+    // Go: ls/findallreferences.go:2320 (*refState).markSeenReExportRHS
     pub fn mark_seen_re_export_rhs(&mut self, node: Node) -> bool {
         self.seen_re_export_rhs.insert(node)
     }
 
-    // Go: ls/findallreferences.go:2379 (*refState).getReferencesAtExportSpecifier
+    // Go: ls/findallreferences.go:2324 (*refState).getReferencesAtExportSpecifier
     pub fn get_references_at_export_specifier(
         &mut self,
         reference_location: Node,
@@ -1683,7 +1683,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2452 (*refState).searchForImportedSymbol
+    // Go: ls/findallreferences.go:2397 (*refState).searchForImportedSymbol
     // Go to the symbol we imported from and find references for it.
     pub fn search_for_imported_symbol(&mut self, symbol: SymbolId) {
         for declaration in symbol.declarations() {
@@ -1696,7 +1696,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2461 (*refState).searchForImportsOfExport
+    // Go: ls/findallreferences.go:2406 (*refState).searchForImportsOfExport
     // Search for all imports of a given exported symbol using `State.getImportSearches`. */
     pub fn search_for_imports_of_export(
         &mut self,
@@ -1767,7 +1767,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2498 (*refState).shouldAddSingleReference
+    // Go: ls/findallreferences.go:2443 (*refState).shouldAddSingleReference
     pub fn should_add_single_reference(&self, single_ref: Node) -> bool {
         if !self.has_matching_meaning(single_ref) {
             return false;
@@ -1784,12 +1784,12 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             && module_export_name_is_default(single_ref))
     }
 
-    // Go: ls/findallreferences.go:2513 (*refState).hasMatchingMeaning
+    // Go: ls/findallreferences.go:2458 (*refState).hasMatchingMeaning
     pub fn has_matching_meaning(&self, reference_location: Node) -> bool {
         get_meaning_from_location(reference_location).intersects(self.search_meaning)
     }
 
-    // Go: ls/findallreferences.go:2517 (*refState).getReferenceForShorthandProperty
+    // Go: ls/findallreferences.go:2462 (*refState).getReferenceForShorthandProperty
     pub fn get_reference_for_shorthand_property(
         &mut self,
         reference_symbol: SymbolId,
@@ -1817,7 +1817,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
 
     // === search ===
 
-    // Go: ls/findallreferences.go:2535 (*refState).populateSearchSymbolSet
+    // Go: ls/findallreferences.go:2480 (*refState).populateSearchSymbolSet
     pub fn populate_search_symbol_set(
         &mut self,
         symbol: SymbolId,
@@ -1856,7 +1856,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         result
     }
 
-    // Go: ls/findallreferences.go:2560 (*refState).getRelatedSymbol
+    // Go: ls/findallreferences.go:2505 (*refState).getRelatedSymbol
     pub fn get_related_symbol(
         &mut self,
         search: &RefSearch,
@@ -1948,7 +1948,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         SymbolId::NIL
     }
 
-    // Go: ls/findallreferences.go:2592 (*refState).forEachRelatedSymbol
+    // Go: ls/findallreferences.go:2537 (*refState).forEachRelatedSymbol
     // PORT: `allowBaseTypes` gets the state, because a caller's closure calls
     // it.
     pub fn for_each_related_symbol(
@@ -2175,7 +2175,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         (SymbolId::NIL, EntryKind::NONE)
     }
 
-    // Go: ls/findallreferences.go:2729 (*refState).searchForName
+    // Go: ls/findallreferences.go:2674 (*refState).searchForName
     // Search for all occurrences of an identifier in a source file (and filter out the ones that match).
     pub fn search_for_name(&mut self, source_file: Node, search: &RefSearch) {
         if source_file_get_name_table(source_file).contains_key(search.escaped_text.as_str()) {
@@ -2187,7 +2187,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
     }
 
-    // Go: ls/findallreferences.go:2735 (*refState).explicitlyInheritsFrom
+    // Go: ls/findallreferences.go:2680 (*refState).explicitlyInheritsFrom
     pub fn explicitly_inherits_from(&mut self, symbol: SymbolId, parent: SymbolId) -> bool {
         if symbol == parent {
             return true;

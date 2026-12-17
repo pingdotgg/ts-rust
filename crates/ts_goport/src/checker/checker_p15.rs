@@ -49,7 +49,7 @@ struct ObjectLiteralBuildState {
 }
 
 impl Checker {
-    // Go: checker/checker.go:13318 checkInExpression
+    // Go: checker/checker.go:13359 checkInExpression
     pub fn check_in_expression(
         &mut self,
         left: Node,
@@ -108,7 +108,7 @@ impl Checker {
         self.boolean_type
     }
 
-    // Go: checker/checker.go:13352 hasEmptyObjectIntersection
+    // Go: checker/checker.go:13393 hasEmptyObjectIntersection
     pub fn has_empty_object_intersection(&mut self, t: TypeId) -> bool {
         self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
             if t == c.unknown_empty_object_type {
@@ -122,7 +122,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:13358 getExactOptionalUnassignableProperties
+    // Go: checker/checker.go:13399 getExactOptionalUnassignableProperties
     pub fn get_exact_optional_unassignable_properties(
         &mut self,
         source: TypeId,
@@ -142,7 +142,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:13367 isExactOptionalPropertyMismatch
+    // Go: checker/checker.go:13408 isExactOptionalPropertyMismatch
     pub fn is_exact_optional_property_mismatch(&mut self, source: TypeId, target: TypeId) -> bool {
         if source.is_nil() || target.is_nil() {
             return false;
@@ -153,7 +153,7 @@ impl Checker {
         self.contains_missing_type(target)
     }
 
-    // Go: checker/checker.go:13371 checkReferenceExpression
+    // Go: checker/checker.go:13412 checkReferenceExpression
     pub fn check_reference_expression(
         &mut self,
         expr: Node,
@@ -176,7 +176,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:13385 checkObjectLiteral
+    // Go: checker/checker.go:13426 checkObjectLiteral
     pub fn check_object_literal(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         // Expando object literals have empty properties but filled exports
         let node_symbol = node.symbol();
@@ -479,7 +479,7 @@ impl Checker {
         self.check_object_literal_create_type(&st)
     }
 
-    // Go: checker/checker.go:13434 checkObjectLiteral.createObjectLiteralType
+    // Go: checker/checker.go:13475 checkObjectLiteral.createObjectLiteralType
     // PORT: the Go closure `createObjectLiteralType` inside `checkObjectLiteral`.
     // Go slices `propertiesArray[offset:]`, which panics when `offset` is past
     // the end; the Rust slice panics in the same case.
@@ -548,7 +548,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:13597 checkContextualDeprecations
+    // Go: checker/checker.go:13638 checkContextualDeprecations
     // Runs as a deferred check of an object literal or JSX attributes node, so
     // each property is checked once and not on every inference pass.
     pub fn check_contextual_deprecations(&mut self, node: Node) {
@@ -564,7 +564,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:13609 checkDeprecatedProperty
+    // Go: checker/checker.go:13650 checkDeprecatedProperty
     pub fn check_deprecated_property(&mut self, name: Node, contextual_type: TypeId) {
         if contextual_type.is_nil() {
             return;
@@ -580,7 +580,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:13622 checkSpreadPropOverrides
+    // Go: checker/checker.go:13663 checkSpreadPropOverrides
     pub fn check_spread_prop_overrides(&mut self, t: TypeId, props: SymbolTable, spread: Node) {
         for right in self.get_properties_of_type(t) {
             if !right.flags().intersects(SymbolFlags::OPTIONAL)
@@ -588,10 +588,7 @@ impl Checker {
             {
                 let left = props.get(right.name());
                 if left.is_some() {
-                    // PORT: a private name holds the key of its class, where
-                    // Go's `left.Name()` holds the class's symbol id, which
-                    // Go prints here (`go_symbol_name`).
-                    let left_name = go_symbol_name(left);
+                    let left_name = self.go_name(left.name());
                     let mut diagnostic = new_diagnostic_for_node(
                         left.value_declaration(),
                         diag::X_0_is_specified_more_than_once_so_this_usage_will_be_overwritten,
@@ -613,7 +610,7 @@ impl Checker {
      * this function should be called in a left folding style, with left = previous result of getSpreadType
      * and right = the new element to be spread.
      */
-    // Go: checker/checker.go:13638 getSpreadType
+    // Go: checker/checker.go:13679 getSpreadType
     pub fn get_spread_type(
         &mut self,
         left: TypeId,
@@ -886,7 +883,7 @@ impl Checker {
         spread
     }
 
-    // Go: checker/checker.go:13748 getIndexInfoWithReadonly
+    // Go: checker/checker.go:13789 getIndexInfoWithReadonly
     pub fn get_index_info_with_readonly(
         &mut self,
         info: IndexInfoId,
@@ -904,7 +901,7 @@ impl Checker {
         info
     }
 
-    // Go: checker/checker.go:13755 isValidSpreadType
+    // Go: checker/checker.go:13796 isValidSpreadType
     pub fn is_valid_spread_type(&mut self, t: TypeId) -> bool {
         let mapped = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
             c.get_base_constraint_or_type(t)
@@ -930,7 +927,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:13761 getUnionIndexInfos
+    // Go: checker/checker.go:13802 getUnionIndexInfos
     pub fn get_union_index_infos(&mut self, types: &[TypeId]) -> Vec<IndexInfoId> {
         let source_infos = self.get_index_infos_of_type(types[0]);
         let mut result: Vec<IndexInfoId> = Vec::new();
@@ -966,12 +963,12 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:13777 isNonGenericObjectType
+    // Go: checker/checker.go:13818 isNonGenericObjectType
     pub fn is_non_generic_object_type(&mut self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t)
     }
 
-    // Go: checker/checker.go:13781 tryMergeUnionOfObjectTypeAndEmptyObject
+    // Go: checker/checker.go:13822 tryMergeUnionOfObjectTypeAndEmptyObject
     // PORT: `place` is the `MadeFrom::place` of a new type, 0 outside of a spread.
     pub fn try_merge_union_of_object_type_and_empty_object(
         &mut self,
@@ -1072,7 +1069,7 @@ impl Checker {
     }
 
     // We approximate own properties as non-methods plus methods that are inside the object literal
-    // Go: checker/checker.go:13831 isSpreadableProperty
+    // Go: checker/checker.go:13872 isSpreadableProperty
     pub fn is_spreadable_property(&self, prop: SymbolId) -> bool {
         !prop
             .declarations()
@@ -1087,7 +1084,7 @@ impl Checker {
                 .any(|&d| d.parent().is_some() && is_class_like(d.parent()))
     }
 
-    // Go: checker/checker.go:13836 getSpreadSymbol
+    // Go: checker/checker.go:13877 getSpreadSymbol
     pub fn get_spread_symbol(&mut self, prop: SymbolId, readonly: bool) -> SymbolId {
         let is_setonly_accessor = prop.flags().intersects(SymbolFlags::SET_ACCESSOR)
             && !prop.flags().intersects(SymbolFlags::GET_ACCESSOR);
@@ -1118,7 +1115,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:13855 isEmptyObjectTypeOrSpreadsIntoEmptyObject
+    // Go: checker/checker.go:13896 isEmptyObjectTypeOrSpreadsIntoEmptyObject
     pub fn is_empty_object_type_or_spreads_into_empty_object(&mut self, t: TypeId) -> bool {
         self.is_empty_object_type(t)
             || t.flags().intersects(
@@ -1134,7 +1131,7 @@ impl Checker {
             )
     }
 
-    // Go: checker/checker.go:13859 hasDefaultValue
+    // Go: checker/checker.go:13900 hasDefaultValue
     pub fn has_default_value(&self, node: Node) -> bool {
         is_binding_element(node) && node.initializer().is_some()
             || is_property_assignment(node) && self.has_default_value(node.initializer())
@@ -1143,7 +1140,7 @@ impl Checker {
             || is_binary_expression(node) && node.operator_token().kind() == SyntaxKind::EqualsToken
     }
 
-    // Go: checker/checker.go:13866 isConstContext
+    // Go: checker/checker.go:13907 isConstContext
     pub fn is_const_context(&mut self, node: Node) -> bool {
         self.is_const_context_ex(node, &mut None)
     }
@@ -1206,7 +1203,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:13891 isValidConstAssertionArgument
+    // Go: checker/checker.go:13932 isValidConstAssertionArgument
     pub fn is_valid_const_assertion_argument(&mut self, node: Node) -> bool {
         match node.kind() {
             SyntaxKind::StringLiteral
@@ -1256,7 +1253,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:13913 isConstTypeVariable
+    // Go: checker/checker.go:13954 isConstTypeVariable
     // PERF (constvar1, not in Go): the answer of a union, intersection or
     // conditional type is kept in `const_type_variable_memo` (see there).
     pub fn is_const_type_variable(&mut self, t: TypeId, depth: i32) -> bool {
@@ -1327,7 +1324,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:13941 checkPropertyAssignment
+    // Go: checker/checker.go:13982 checkPropertyAssignment
     pub fn check_property_assignment(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         // Do not use hasDynamicName here, because that returns false for well known symbols.
         // We want to perform checkComputedPropertyName for all computed properties, including
@@ -1352,7 +1349,7 @@ impl Checker {
         initializer_type
     }
 
-    // Go: checker/checker.go:13957 checkShorthandPropertyAssignment
+    // Go: checker/checker.go:13998 checkShorthandPropertyAssignment
     pub fn check_shorthand_property_assignment(
         &mut self,
         node: Node,
@@ -1382,7 +1379,7 @@ impl Checker {
         expression_type
     }
 
-    // Go: checker/checker.go:13974 isInPropertyInitializerOrClassStaticBlock
+    // Go: checker/checker.go:14015 isInPropertyInitializerOrClassStaticBlock
     pub fn is_in_property_initializer_or_class_static_block(
         &self,
         node: Node,
@@ -1418,7 +1415,7 @@ impl Checker {
         .is_some()
     }
 
-    // Go: checker/checker.go:13991 getNarrowedTypeOfSymbol
+    // Go: checker/checker.go:14032 getNarrowedTypeOfSymbol
     pub fn get_narrowed_type_of_symbol(&mut self, symbol: SymbolId, location: Node) -> TypeId {
         let mut t = self.get_type_of_symbol(symbol);
         let declaration = symbol.value_declaration();
@@ -1474,8 +1471,11 @@ impl Checker {
                             self.sees_unfinished(time);
                         } else {
                             self.in_check_identifier.push((parent, self.now()));
-                            let parent_type =
-                                self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
+                            let parent_type = self.get_type_for_binding_element_parent(
+                                parent,
+                                Node::NIL,
+                                CheckMode::NORMAL,
+                            );
                             let mut parent_type_constraint = TypeId::NIL;
                             if parent_type.is_some() {
                                 parent_type_constraint = self.map_type(
@@ -1594,7 +1594,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:14097 isReadonlyAssignmentDeclaration
+    // Go: checker/checker.go:14138 isReadonlyAssignmentDeclaration
     pub fn is_readonly_assignment_declaration(&mut self, node: Node) -> bool {
         if !is_call_expression(node) {
             return false;
@@ -1620,7 +1620,7 @@ impl Checker {
             .is_nil()
     }
 
-    // Go: checker/checker.go:14117 isReadonlySymbol
+    // Go: checker/checker.go:14158 isReadonlySymbol
     pub fn is_readonly_symbol(&mut self, symbol: SymbolId) -> bool {
         // The following symbols are considered read-only:
         // Properties with a 'readonly' modifier
@@ -1659,7 +1659,7 @@ impl Checker {
             .any(|&d| self.is_readonly_assignment_declaration(d))
     }
 
-    // Go: checker/checker.go:14133 checkObjectLiteralMethod
+    // Go: checker/checker.go:14174 checkObjectLiteralMethod
     pub fn check_object_literal_method(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         // Grammar checking
         self.check_grammar_method(node);
@@ -1678,7 +1678,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:14146 checkExpressionForMutableLocation
+    // Go: checker/checker.go:14187 checkExpressionForMutableLocation
     pub fn check_expression_for_mutable_location(
         &mut self,
         node: Node,
@@ -1701,7 +1701,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14158 getResolvedSymbol
+    // Go: checker/checker.go:14199 getResolvedSymbol
     pub fn get_resolved_symbol(&mut self, node: Node) -> SymbolId {
         if let Some(symbol) = self.known_symbol_of_node(node) {
             return symbol;
@@ -1743,7 +1743,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:14171 getResolvedSymbolOrNil
+    // Go: checker/checker.go:14212 getResolvedSymbolOrNil
     pub fn get_resolved_symbol_or_nil(&mut self, node: Node) -> SymbolId {
         match self.known_symbol_of_node(node) {
             Some(symbol) => symbol,
@@ -1756,7 +1756,7 @@ impl Checker {
         self.linked_symbol(node)
     }
 
-    // Go: checker/checker.go:14175 getReferencedValueOrAliasSymbol
+    // Go: checker/checker.go:14216 getReferencedValueOrAliasSymbol
     pub fn get_referenced_value_or_alias_symbol(&mut self, reference: Node) -> SymbolId {
         let resolved_symbol = self.linked_symbol(reference);
         if resolved_symbol.is_some() && resolved_symbol != self.unknown_symbol {
@@ -1826,7 +1826,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14219 GetDiagnostics
+    // Go: checker/checker.go:14260 GetDiagnostics
     pub fn get_diagnostics_exported(
         &mut self,
         ctx: &Context,
@@ -1835,7 +1835,7 @@ impl Checker {
         self.get_diagnostics(ctx, source_file, false)
     }
 
-    // Go: checker/checker.go:14223 GetSuggestionDiagnostics
+    // Go: checker/checker.go:14264 GetSuggestionDiagnostics
     pub fn get_suggestion_diagnostics(
         &mut self,
         ctx: &Context,
@@ -1844,7 +1844,7 @@ impl Checker {
         self.get_diagnostics(ctx, source_file, true)
     }
 
-    // Go: checker/checker.go:14227 getDiagnostics
+    // Go: checker/checker.go:14268 getDiagnostics
     // PORT: the Go `collection *ast.DiagnosticsCollection` pointer is `is_suggestion`
     // (true selects `suggestion_diagnostics`, false selects `diagnostics`).
     pub fn get_diagnostics(
@@ -1871,7 +1871,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14237 GetGlobalDiagnostics
+    // Go: checker/checker.go:14278 GetGlobalDiagnostics
     pub fn get_global_diagnostics(&mut self) -> Vec<Diagnostic> {
         self.check_not_canceled();
         self.produce_deferred_diagnostics();
@@ -1923,7 +1923,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14262 addSuggestionDiagnostic
+    // Go: checker/checker.go:14304 addSuggestionDiagnostic
     // PORT: the stored diagnostic, or `None` when discarded (see `add_diagnostic`).
     pub fn add_suggestion_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
@@ -1933,14 +1933,14 @@ impl Checker {
         None
     }
 
-    // Go: checker/checker.go:14270 error
+    // Go: checker/checker.go:14312 error
     // PORT: Go (#4825) returns `c.addDiagnostic(...)`. The callers that use the
     // result call `error_diagnostic`: a `Diagnostic` is a large value.
     pub fn error(&mut self, location: Node, message: &'static Message, args: Vec<String>) {
         self.add_diagnostic(new_diagnostic_for_node(location, message, args));
     }
 
-    // Go: checker/checker.go:14270 error
+    // Go: checker/checker.go:14312 error
     /// `error` that gives the stored diagnostic, or the discarded one.
     // PORT: the result is a clone. A caller that changes the stored diagnostic
     // calls `add_diagnostic` and changes the one it returns.
@@ -2041,7 +2041,7 @@ impl ConstTypeVariableMemo {
     }
 }
 
-// Go: checker/checker.go:13875 isInlineImportAttributes
+// Go: checker/checker.go:13916 isInlineImportAttributes
 fn is_inline_import_attributes(node: Node) -> bool {
     let property = node.parent();
     if !is_object_literal_expression(node)

@@ -510,7 +510,7 @@ pub struct Scanner<'a> {
     pub names: Option<NameCache>,
 }
 
-// Go: scanner/scanner.go:225 defaultScanner
+// Go: scanner/scanner.go:270 defaultScanner
 pub(crate) fn default_scanner<'a>() -> Scanner<'a> {
     // Using a function rather than a global is intentional; this function is
     // inlined as pure code (zeroing + moves), whereas a global requires write
@@ -531,13 +531,13 @@ pub(crate) fn default_scanner<'a>() -> Scanner<'a> {
     }
 }
 
-// Go: scanner/scanner.go:232 NewScanner
+// Go: scanner/scanner.go:277 NewScanner
 pub fn new_scanner<'a>() -> Scanner<'a> {
     default_scanner()
 }
 
 impl<'a> Scanner<'a> {
-    // Go: scanner/scanner.go:237 Reset
+    // Go: scanner/scanner.go:282 Reset
     pub fn reset(&mut self) {
         let number_cache = cleared(std::mem::take(&mut self.number_cache));
         let hex_number_cache = cleared(std::mem::take(&mut self.hex_number_cache));
@@ -549,51 +549,51 @@ impl<'a> Scanner<'a> {
     }
 }
 
-// Go: scanner/scanner.go:247 cleared
+// Go: scanner/scanner.go:292 cleared
 pub(crate) fn cleared<K, V>(mut m: FxHashMap<K, V>) -> FxHashMap<K, V> {
     m.clear();
     m
 }
 
 impl<'a> Scanner<'a> {
-    // Go: scanner/scanner.go:252 Text
+    // Go: scanner/scanner.go:297 Text
     pub fn text(&self) -> &'a str {
         self.text
     }
 
-    // Go: scanner/scanner.go:256 Token
+    // Go: scanner/scanner.go:301 Token
     pub fn token(&self) -> SyntaxKind {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:260 TokenFlags
+    // Go: scanner/scanner.go:305 TokenFlags
     pub fn token_flags(&self) -> TokenFlags {
         self.scanner_state.token_flags
     }
 
-    // Go: scanner/scanner.go:264 TokenFullStart
+    // Go: scanner/scanner.go:309 TokenFullStart
     pub fn token_full_start(&self) -> i32 {
         self.scanner_state.full_start_pos
     }
 
-    // Go: scanner/scanner.go:268 TokenStart
+    // Go: scanner/scanner.go:313 TokenStart
     pub fn token_start(&self) -> i32 {
         self.scanner_state.token_start
     }
 
-    // Go: scanner/scanner.go:272 TokenEnd
+    // Go: scanner/scanner.go:317 TokenEnd
     pub fn token_end(&self) -> i32 {
         self.scanner_state.pos
     }
 
-    // Go: scanner/scanner.go:276 TokenText
+    // Go: scanner/scanner.go:321 TokenText
     // PORT: a slice of the text (`'a`), like the Go substring, so a caller
     // can keep it after the next scan.
     pub fn token_text(&self) -> &'a str {
         &self.text[self.scanner_state.token_start as usize..self.scanner_state.pos as usize]
     }
 
-    // Go: scanner/scanner.go:280 TokenValue
+    // Go: scanner/scanner.go:325 TokenValue
     pub fn token_value(&self) -> &'a str {
         if self.scanner_state.token_name.is_empty() {
             self.scanner_state.token_value
@@ -631,27 +631,27 @@ impl<'a> Scanner<'a> {
         self.put_token_value(intern_token_value(value));
     }
 
-    // Go: scanner/scanner.go:284 TokenRange
+    // Go: scanner/scanner.go:329 TokenRange
     pub fn token_range(&self) -> TextRange {
         TextRange::new(self.scanner_state.token_start, self.scanner_state.pos)
     }
 
-    // Go: scanner/scanner.go:288 CommentDirectives
+    // Go: scanner/scanner.go:333 CommentDirectives
     pub fn comment_directives(&self) -> &[CommentDirective] {
         &self.comment_directives[..self.scanner_state.comment_directives_len]
     }
 
-    // Go: scanner/scanner.go:292 Mark
+    // Go: scanner/scanner.go:337 Mark
     pub fn mark(&self) -> ScannerState<'a> {
         self.scanner_state
     }
 
-    // Go: scanner/scanner.go:296 Rewind
+    // Go: scanner/scanner.go:341 Rewind
     pub fn rewind(&mut self, state: ScannerState<'a>) {
         self.scanner_state = state;
     }
 
-    // Go: scanner/scanner.go:300 ResetPos
+    // Go: scanner/scanner.go:345 ResetPos
     pub fn reset_pos(&mut self, pos: i32) {
         if pos < 0 {
             panic!("Cannot reset token state to negative position");
@@ -661,7 +661,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token_start = pos;
     }
 
-    // Go: scanner/scanner.go:309 ResetTokenState
+    // Go: scanner/scanner.go:354 ResetTokenState
     pub fn reset_token_state(&mut self, pos: i32) {
         self.reset_pos(pos);
         self.scanner_state.token = SyntaxKind::Unknown;
@@ -669,7 +669,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token_flags = TokenFlags::NONE;
     }
 
-    // Go: scanner/scanner.go:316 SetSkipJSDocLeadingAsterisks
+    // Go: scanner/scanner.go:361 SetSkipJSDocLeadingAsterisks
     pub fn set_skip_js_doc_leading_asterisks(&mut self, skip: bool) {
         if skip {
             self.scanner_state.skip_js_doc_leading_asterisks += 1;
@@ -678,61 +678,61 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:324 SetSkipTrivia
+    // Go: scanner/scanner.go:369 SetSkipTrivia
     pub fn set_skip_trivia(&mut self, skip: bool) {
         self.skip_trivia = skip;
     }
 
-    // Go: scanner/scanner.go:328 HasUnicodeEscape
+    // Go: scanner/scanner.go:373 HasUnicodeEscape
     pub fn has_unicode_escape(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::UNICODE_ESCAPE)
     }
 
-    // Go: scanner/scanner.go:332 HasExtendedUnicodeEscape
+    // Go: scanner/scanner.go:377 HasExtendedUnicodeEscape
     pub fn has_extended_unicode_escape(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::EXTENDED_UNICODE_ESCAPE)
     }
 
-    // Go: scanner/scanner.go:336 HasPrecedingLineBreak
+    // Go: scanner/scanner.go:381 HasPrecedingLineBreak
     pub fn has_preceding_line_break(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_LINE_BREAK)
     }
 
-    // Go: scanner/scanner.go:340 HasPrecedingJSDocComment
+    // Go: scanner/scanner.go:385 HasPrecedingJSDocComment
     pub fn has_preceding_js_doc_comment(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_COMMENT)
     }
 
-    // Go: scanner/scanner.go:344 HasPrecedingJSDocLeadingAsterisks
+    // Go: scanner/scanner.go:389 HasPrecedingJSDocLeadingAsterisks
     pub fn has_preceding_js_doc_leading_asterisks(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_LEADING_ASTERISKS)
     }
 
-    // Go: scanner/scanner.go:348 HasPrecedingJSDocWithDeprecatedTag
+    // Go: scanner/scanner.go:393 HasPrecedingJSDocWithDeprecatedTag
     pub fn has_preceding_js_doc_with_deprecated_tag(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_WITH_DEPRECATED)
     }
 
-    // Go: scanner/scanner.go:352 HasPrecedingJSDocWithSeeOrLink
+    // Go: scanner/scanner.go:397 HasPrecedingJSDocWithSeeOrLink
     pub fn has_preceding_js_doc_with_see_or_link(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_WITH_SEE_OR_LINK)
     }
 
-    // Go: scanner/scanner.go:358 scanJSDocCommentForTags
+    // Go: scanner/scanner.go:403 scanJSDocCommentForTags
     // scanJSDocCommentForTags scans a JSDoc comment for @deprecated, @see, and @link tags,
     // setting the appropriate token flags. Called during scanning when a JSDoc comment is detected.
     // PORT: Go takes `commentText string` (a slice of `s.text`). This takes the
@@ -768,7 +768,7 @@ impl<'a> Scanner<'a> {
     }
 }
 
-// Go: scanner/scanner.go:380 hasJSDocTag
+// Go: scanner/scanner.go:425 hasJSDocTag
 // hasJSDocTag reports whether text starts with one of the given tag names followed
 // by a valid JSDoc tag terminator (whitespace, '}', '*', or end-of-string).
 pub(crate) fn has_js_doc_tag(text: &str, tags: &[&str]) -> bool {
@@ -788,29 +788,29 @@ pub(crate) fn has_js_doc_tag(text: &str, tags: &[&str]) -> bool {
 }
 
 impl<'a> Scanner<'a> {
-    // Go: scanner/scanner.go:396 SetText
+    // Go: scanner/scanner.go:441 SetText
     pub fn set_text(&mut self, text: &'a str) {
         self.text = text;
         self.end = self.text.len() as i32;
         self.scanner_state = ScannerState::default();
     }
 
-    // Go: scanner/scanner.go:402 SetOnError
+    // Go: scanner/scanner.go:447 SetOnError
     pub fn set_on_error(&mut self, error_callback: Option<ErrorCallback>) {
         self.on_error = error_callback;
     }
 
-    // Go: scanner/scanner.go:406 SetLanguageVariant
+    // Go: scanner/scanner.go:451 SetLanguageVariant
     pub fn set_language_variant(&mut self, language_variant: LanguageVariant) {
         self.language_variant = language_variant;
     }
 
-    // Go: scanner/scanner.go:410 SetScriptTarget
+    // Go: scanner/scanner.go:455 SetScriptTarget
     pub fn set_script_target(&mut self, script_target: ScriptTarget) {
         self.script_target = script_target;
     }
 
-    // Go: scanner/scanner.go:414 languageVersion
+    // Go: scanner/scanner.go:459 languageVersion
     pub(crate) fn language_version(&self) -> ScriptTarget {
         if self.script_target == ScriptTarget::NONE {
             return ScriptTarget::LATEST;
@@ -818,12 +818,12 @@ impl<'a> Scanner<'a> {
         self.script_target
     }
 
-    // Go: scanner/scanner.go:421 error
+    // Go: scanner/scanner.go:466 error
     pub(crate) fn error(&mut self, diagnostic: &'static crate::diagnostics::Message) {
         self.error_at(diagnostic, self.scanner_state.pos, 0, Vec::new());
     }
 
-    // Go: scanner/scanner.go:425 errorAt
+    // Go: scanner/scanner.go:470 errorAt
     pub(crate) fn error_at(
         &mut self,
         diagnostic: &'static crate::diagnostics::Message,
@@ -836,7 +836,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:434 char
+    // Go: scanner/scanner.go:479 char
     // NOTE: even though this returns a rune, it only decodes the current byte.
     // It must be checked against utf8.RuneSelf to verify that a call to charAndSize
     // is not needed.
@@ -852,7 +852,7 @@ impl<'a> Scanner<'a> {
         -1
     }
 
-    // Go: scanner/scanner.go:442 charAt
+    // Go: scanner/scanner.go:487 charAt
     // NOTE: this returns a rune, but only decodes the byte at the offset.
     #[inline]
     pub(crate) fn char_at(&self, offset: i32) -> i32 {
@@ -865,7 +865,7 @@ impl<'a> Scanner<'a> {
         -1
     }
 
-    // Go: scanner/scanner.go:449 charAndSize
+    // Go: scanner/scanner.go:494 charAndSize
     pub(crate) fn char_and_size(&mut self) -> (i32, i32) {
         // Fast path: a single ASCII byte. The vast majority of source bytes are
         // ASCII; handling them here avoids constructing a string slice header and
@@ -917,7 +917,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:464 scanASCIIWhile
+    // Go: scanner/scanner.go:518 scanASCIIWhile
     // scanASCIIWhile advances s.pos over the longest run of ASCII bytes for which
     // pred returns true. It stops at end-of-text, the first non-ASCII byte, or the
     // first byte where pred is false.
@@ -950,7 +950,7 @@ impl<'a> Scanner<'a> {
         scan_conflict_marker_trivia(text, self.scanner_state.pos as usize, Some(&mut report)) as i32
     }
 
-    // Go: scanner/scanner.go:477 Scan
+    // Go: scanner/scanner.go:531 Scan
     pub fn scan(&mut self) -> SyntaxKind {
         let step = self.scan_first();
         self.scan_rest(step)
@@ -1801,7 +1801,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:968 processCommentDirective
+    // Go: scanner/scanner.go:1021 processCommentDirective
     pub(crate) fn process_comment_directive(&mut self, start: i32, end: i32, multiline: bool) {
         let text = self.text.as_bytes();
         let start_u = start as usize;
@@ -1852,7 +1852,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.comment_directives_len = len + 1;
     }
 
-    // Go: scanner/scanner.go:1009 ReScanLessThanToken
+    // Go: scanner/scanner.go:1062 ReScanLessThanToken
     pub fn re_scan_less_than_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token == SyntaxKind::LessThanLessThanToken {
             self.scanner_state.pos = self.scanner_state.token_start + 1;
@@ -1861,7 +1861,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1017 ReScanGreaterThanToken
+    // Go: scanner/scanner.go:1070 ReScanGreaterThanToken
     pub fn re_scan_greater_than_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token == SyntaxKind::GreaterThanToken {
             self.re_scan_greater_than_token_inner();
@@ -1869,7 +1869,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1024 reScanGreaterThanTokenInner
+    // Go: scanner/scanner.go:1077 reScanGreaterThanTokenInner
     pub(crate) fn re_scan_greater_than_token_inner(&mut self) {
         self.scanner_state.pos = self.scanner_state.token_start + 1;
         if self.char() == i32::from(b'>') {
@@ -1895,14 +1895,14 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:1048 ReScanTemplateToken
+    // Go: scanner/scanner.go:1101 ReScanTemplateToken
     pub fn re_scan_template_token(&mut self, is_tagged_template: bool) -> SyntaxKind {
         self.scanner_state.pos = self.scanner_state.token_start;
         self.scanner_state.token = self.scan_template_and_set_token_value(!is_tagged_template);
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1054 ReScanAsteriskEqualsToken
+    // Go: scanner/scanner.go:1107 ReScanAsteriskEqualsToken
     pub fn re_scan_asterisk_equals_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token != SyntaxKind::AsteriskEqualsToken {
             panic!("'ReScanAsteriskEqualsToken' should only be called on a '*='");
@@ -1912,7 +1912,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1063 ReScanSlashToken
+    // Go: scanner/scanner.go:1116 ReScanSlashToken
     // PORT: Go takes `reportErrors ...bool` and reads only the first value.
     pub fn re_scan_slash_token(&mut self, report_errors: bool) -> SyntaxKind {
         let should_report_errors = report_errors;

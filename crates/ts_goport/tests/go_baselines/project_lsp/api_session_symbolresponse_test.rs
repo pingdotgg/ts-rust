@@ -147,7 +147,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_symbolresponse_test.go:47 TestFileOwnedSymbolsAreNotRegisteredInSnapshot
+    // Go: session_symbolresponse_test.go:48 TestFileOwnedSymbolsAreNotRegisteredInSnapshot
     fn file_owned_symbols_are_not_registered_in_snapshot() {
         let source_file = parse_and_bind("/file.ts", CLASS_TEXT);
         let session = TestSession::new();
@@ -164,7 +164,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_symbolresponse_test.go:58 TestTransientSymbolWithFileDeclarationIsSnapshotOwned
+    // Go: session_symbolresponse_test.go:59 TestTransientSymbolWithFileDeclarationIsSnapshotOwned
     fn transient_symbol_with_file_declaration_is_snapshot_owned() {
         let source_file = parse_and_bind("/file.ts", CLASS_TEXT);
         let class = first_statement(&source_file);
@@ -185,7 +185,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_symbolresponse_test.go:77 TestSymbolReferencesIdentifyOwnerWithoutDescriptor
+    // Go: session_symbolresponse_test.go:76 TestSymbolReferencesIdentifyOwnerWithoutDescriptor
     fn symbol_references_identify_owner_without_descriptor() {
         let source_file = parse_and_bind("/file.ts", CLASS_TEXT);
         let class = first_statement(&source_file).symbol();
@@ -207,7 +207,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_symbolresponse_test.go:95 TestContentMappedSymbolsAreSnapshotOwned
+    // Go: session_symbolresponse_test.go:94 TestContentMappedSymbolsAreSnapshotOwned
     fn content_mapped_symbols_are_snapshot_owned() {
         let source_file = parse("/component.vue.ts", CLASS_TEXT);
         source_file.set_content_mapper_info(ContentMapperSourceFileInfo {

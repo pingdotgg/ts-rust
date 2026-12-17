@@ -1633,7 +1633,7 @@ pub fn get_quick_info_and_declaration_at_location(
     }
 }
 
-// Go: ls/hover.go:960 typeParameterToString
+// Go: ls/hover.go:975 typeParameterToString
 // typeParameterToString renders a type parameter declaration (e.g., "T extends FooType").
 pub fn type_parameter_to_string(
     c: &mut Checker,
@@ -1644,7 +1644,7 @@ pub fn type_parameter_to_string(
     c.type_parameter_to_string_ex(t, enclosing_declaration, vc)
 }
 
-// Go: ls/hover.go:964 getNodeForQuickInfo
+// Go: ls/hover.go:979 getNodeForQuickInfo
 pub fn get_node_for_quick_info(node: Node) -> Node {
     if node.parent().is_nil() {
         return node;
@@ -1664,7 +1664,7 @@ pub fn get_node_for_quick_info(node: Node) -> Node {
     node
 }
 
-// Go: ls/hover.go:983 getSymbolAtLocationForQuickInfo
+// Go: ls/hover.go:998 getSymbolAtLocationForQuickInfo
 pub fn get_symbol_at_location_for_quick_info(c: &mut Checker, node: Node) -> SymbolId {
     let object_element = get_containing_object_literal_element(node);
     if object_element.is_some() {
@@ -1684,7 +1684,7 @@ pub fn get_symbol_at_location_for_quick_info(c: &mut Checker, node: Node) -> Sym
     c.get_symbol_at_location_exported(node)
 }
 
-// Go: ls/hover.go:994 getSignaturesAtLocation
+// Go: ls/hover.go:1009 getSignaturesAtLocation
 pub fn get_signatures_at_location(
     c: &mut Checker,
     symbol: SymbolId,
@@ -1705,7 +1705,7 @@ pub fn get_signatures_at_location(
     signatures
 }
 
-// Go: ls/hover.go:1005 getCallOrNewExpression
+// Go: ls/hover.go:1020 getCallOrNewExpression
 pub fn get_call_or_new_expression(node: Node) -> Node {
     if is_source_file(node) {
         return Node::NIL;
@@ -1722,7 +1722,7 @@ pub fn get_call_or_new_expression(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ls/hover.go:1018 containsTypedefTag
+// Go: ls/hover.go:1033 containsTypedefTag
 pub fn contains_typedef_tag(jsdoc: Node) -> bool {
     if jsdoc.kind() == SyntaxKind::JsDoc {
         let tags = jsdoc.tags();
@@ -1739,7 +1739,7 @@ pub fn contains_typedef_tag(jsdoc: Node) -> bool {
     false
 }
 
-// Go: ls/hover.go:1031 writeCode
+// Go: ls/hover.go:1046 writeCode
 pub fn write_code(b: &mut String, lang: &str, code: &str) {
     if code.is_empty() {
         return;
@@ -1761,7 +1761,7 @@ pub fn write_code(b: &mut String, lang: &str, code: &str) {
     b.push('\n');
 }
 
-// Go: ls/hover.go:1052 writeComments
+// Go: ls/hover.go:1067 writeComments
 pub fn write_comments(
     get_mapped_location: DocumentationLocationMapper<'_>,
     b: &mut String,
@@ -1799,7 +1799,7 @@ pub fn write_comments(
     }
 }
 
-// Go: ls/hover.go:1065 writeJSDocLink
+// Go: ls/hover.go:1080 writeJSDocLink
 pub fn write_js_doc_link(
     get_mapped_location: DocumentationLocationMapper<'_>,
     b: &mut String,
@@ -1842,7 +1842,7 @@ pub fn write_js_doc_link(
     write_name_link(get_mapped_location, b, c, name, text, quote, is_markdown);
 }
 
-// Go: ls/hover.go:1097 writeNameLink
+// Go: ls/hover.go:1112 writeNameLink
 pub fn write_name_link(
     get_mapped_location: DocumentationLocationMapper<'_>,
     b: &mut String,
@@ -1891,14 +1891,14 @@ pub fn write_name_link(
     );
 }
 
-// Go: ls/hover.go:1120 trimCommentPrefix
+// Go: ls/hover.go:1135 trimCommentPrefix
 pub fn trim_comment_prefix(text: &str) -> &str {
     let text = text.trim_start_matches(' ');
     let text = text.strip_prefix('|').unwrap_or(text);
     text.trim_start_matches(' ')
 }
 
-// Go: ls/hover.go:1124 writeMarkdownLink
+// Go: ls/hover.go:1139 writeMarkdownLink
 pub fn write_markdown_link(b: &mut String, text: &str, uri: &str, quote: bool) {
     b.push('[');
     write_quoted_string(b, text, quote);
@@ -1907,7 +1907,7 @@ pub fn write_markdown_link(b: &mut String, text: &str, uri: &str, quote: bool) {
     b.push(')');
 }
 
-// Go: ls/hover.go:1132 writeOptionalEntityName
+// Go: ls/hover.go:1147 writeOptionalEntityName
 pub fn write_optional_entity_name(b: &mut String, name: Node) {
     if name.is_some() {
         b.push(' ');
@@ -1915,7 +1915,7 @@ pub fn write_optional_entity_name(b: &mut String, name: Node) {
     }
 }
 
-// Go: ls/hover.go:1139 writeQuotedString
+// Go: ls/hover.go:1154 writeQuotedString
 pub fn write_quoted_string(b: &mut String, str: &str, quote: bool) {
     if quote && !str.contains('`') {
         b.push('`');
@@ -1926,14 +1926,14 @@ pub fn write_quoted_string(b: &mut String, str: &str, quote: bool) {
     }
 }
 
-// Go: ls/hover.go:1149 getEntityNameString
+// Go: ls/hover.go:1164 getEntityNameString
 pub fn get_entity_name_string(name: Node) -> String {
     let mut b = String::new();
     write_entity_name_parts(&mut b, name);
     b
 }
 
-// Go: ls/hover.go:1155 writeEntityNameParts
+// Go: ls/hover.go:1170 writeEntityNameParts
 pub fn write_entity_name_parts(b: &mut String, node: Node) {
     match node.kind() {
         SyntaxKind::Identifier => {

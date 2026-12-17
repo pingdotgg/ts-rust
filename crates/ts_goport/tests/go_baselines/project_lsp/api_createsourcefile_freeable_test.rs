@@ -17,7 +17,7 @@
 //!
 //! Lane apimem1: Go's GC frees a leased `*ast.SourceFile` when its last
 //! lease is released and no program or cache entry has it
-//! (api/session.go:1893 `handleReleaseSourceFile`). The tests at the end
+//! (api/session.go:2409 `handleReleaseSourceFile`). The tests at the end
 //! check that the port frees the version at that release, with no program
 //! release, also in the plain API (`api::new_standalone_session`) and for a
 //! path that no program has (`SourceFileLease::release`).
@@ -402,7 +402,7 @@ child_test! {
 
 child_test! {
     // Go `Session.Close` releases the leases that are left
-    // (api/session.go:4686 `releaseSourceFileLeases`). Their versions are
+    // (api/session.go:2426 `releaseSourceFileLeases`). Their versions are
     // freed.
     fn session_close_frees_the_leases_that_are_left() {
         let (project_session, session) = setup();

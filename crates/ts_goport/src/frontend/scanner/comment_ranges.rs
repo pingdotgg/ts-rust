@@ -8,13 +8,13 @@ use crate::scanner_util::{is_shebang_trivia, scan_shebang_trivia};
 
 use super::scanner_p1::{rune_to_char, utf8_decode_rune_in_string};
 
-// Go: scanner/scanner.go:2799 GetLeadingCommentRanges
+// Go: scanner/scanner.go:2879 GetLeadingCommentRanges
 // PORT: `for_each_comment_range` is Go's `iter.Seq`; these functions collect it into a Vec.
 pub fn get_leading_comment_ranges(f: &NodeFactory, text: &str, pos: i32) -> Vec<CommentRange> {
     iterate_comment_ranges(f, text, pos, false)
 }
 
-// Go: scanner/scanner.go:2803 GetTrailingCommentRanges
+// Go: scanner/scanner.go:2883 GetTrailingCommentRanges
 pub fn get_trailing_comment_ranges(f: &NodeFactory, text: &str, pos: i32) -> Vec<CommentRange> {
     iterate_comment_ranges(f, text, pos, true)
 }
@@ -25,7 +25,7 @@ pub fn get_trailing_comment_ranges(f: &NodeFactory, text: &str, pos: i32) -> Vec
 static BLOCK_COMMENT_END: LazyLock<memmem::Finder<'static>> =
     LazyLock::new(|| memmem::Finder::new("*/"));
 
-// Go: scanner/scanner.go:2814 iterateCommentRanges (the iter.Seq body).
+// Go: scanner/scanner.go:2893 iterateCommentRanges (the iter.Seq body).
 // PORT: Go returns an iter.Seq. This calls `yield_` for each range and stops when it returns false.
 // PERF: callers in the printer use this so that no Vec is returned by value (effectemit1).
 #[inline]
@@ -145,7 +145,7 @@ pub fn for_each_comment_range(
     }
 }
 
-// Go: scanner/scanner.go:2813 iterateCommentRanges
+// Go: scanner/scanner.go:2893 iterateCommentRanges
 fn iterate_comment_ranges(
     f: &NodeFactory,
     text: &str,

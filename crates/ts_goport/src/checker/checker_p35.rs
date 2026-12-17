@@ -1,7 +1,7 @@
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/checker.go:32412 getIndexSignaturesAtLocation
+    // Go: checker/checker.go:32895 getIndexSignaturesAtLocation
     pub fn get_index_signatures_at_location(&mut self, node: Node) -> Vec<Node> {
         let mut signatures: Vec<Node> = Vec::new();
         if is_identifier(node)
@@ -25,7 +25,7 @@ impl Checker {
         signatures
     }
 
-    // Go: checker/checker.go:32428 getSymbolOfNameOrPropertyAccessExpression
+    // Go: checker/checker.go:32911 getSymbolOfNameOrPropertyAccessExpression
     pub fn get_symbol_of_name_or_property_access_expression(&mut self, mut name: Node) -> SymbolId {
         if is_declaration_name(name) {
             return self.get_symbol_of_node(name.parent());
@@ -220,7 +220,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:32578 getTypeOfNode
+    // Go: checker/checker.go:33061 getTypeOfNode
     pub fn get_type_of_node(&mut self, node: Node) -> TypeId {
         if is_source_file(node) && !is_external_or_common_js_module(node) {
             return self.error_type;
@@ -350,7 +350,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:32690 getThisTypeOfObjectLiteralFromContextualType
+    // Go: checker/checker.go:33173 getThisTypeOfObjectLiteralFromContextualType
     pub fn get_this_type_of_object_literal_from_contextual_type(
         &mut self,
         containing_literal: Node,
@@ -372,7 +372,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:32707 getThisTypeFromContextualType
+    // Go: checker/checker.go:33190 getThisTypeFromContextualType
     pub fn get_this_type_from_contextual_type(&mut self, t: TypeId) -> TypeId {
         self.map_type(t, &mut |c: &mut Checker, t: TypeId| -> TypeId {
             if t.flags().intersects(TypeFlags::INTERSECTION) {
@@ -389,7 +389,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:32723 getThisTypeArgument
+    // Go: checker/checker.go:33206 getThisTypeArgument
     pub fn get_this_type_argument(&mut self, t: TypeId) -> TypeId {
         if t.object_flags().intersects(ObjectFlags::REFERENCE)
             && t.target() == self.global_this_type
@@ -399,7 +399,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:32730 getApplicableIndexInfos
+    // Go: checker/checker.go:33213 getApplicableIndexInfos
     pub fn get_applicable_index_infos(&mut self, t: TypeId, key_type: TypeId) -> Vec<IndexInfoId> {
         self.get_index_infos_of_type(t)
             .into_iter()
@@ -407,7 +407,7 @@ impl Checker {
             .collect()
     }
 
-    // Go: checker/checker.go:32734 getApplicableIndexSymbol
+    // Go: checker/checker.go:33217 getApplicableIndexSymbol
     pub fn get_applicable_index_symbol(&mut self, t: TypeId, key_type: TypeId) -> SymbolId {
         let info = self.get_applicable_index_info(t, key_type);
         if info.is_some() && info != self.any_base_type_index_info {
@@ -443,7 +443,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:32763 getRegularTypeOfExpression
+    // Go: checker/checker.go:33246 getRegularTypeOfExpression
     pub fn get_regular_type_of_expression(&mut self, mut expr: Node) -> TypeId {
         if is_right_side_of_qualified_name_or_property_access(expr) {
             expr = expr.parent();
@@ -452,7 +452,7 @@ impl Checker {
         self.get_regular_type_of_literal_type(t)
     }
 
-    // Go: checker/checker.go:32770 containsArgumentsReference
+    // Go: checker/checker.go:33253 containsArgumentsReference
     pub fn contains_arguments_reference(&mut self, node: Node) -> bool {
         if node.body().is_nil() {
             return false;
@@ -468,7 +468,7 @@ impl Checker {
         contains_arguments
     }
 
-    // Go: checker/checker.go:32779 containsArgumentsReference.visit
+    // Go: checker/checker.go:33262 containsArgumentsReference.visit
     // PORT: the Go recursive closure `visit` becomes this helper method.
     fn contains_arguments_reference_visit(&mut self, node: Node) -> bool {
         if node.is_nil() {
@@ -504,12 +504,12 @@ impl Checker {
         node.for_each_child(&mut |child: Node| self.contains_arguments_reference_visit(child))
     }
 
-    // Go: checker/checker.go:32807 GetTypeAtLocation
+    // Go: checker/checker.go:33290 GetTypeAtLocation
     pub fn get_type_at_location(&mut self, node: Node) -> TypeId {
         self.get_type_of_node(get_reparsed_node_for_node(node))
     }
 
-    // Go: checker/checker.go:32815 GetAliasedSymbol
+    // Go: checker/checker.go:33298 GetAliasedSymbol
     pub fn get_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         self.resolve_alias(symbol)
     }

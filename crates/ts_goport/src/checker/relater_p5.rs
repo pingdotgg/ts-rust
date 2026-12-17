@@ -22,7 +22,7 @@ fn msg_eq(m: Option<&'static Message>, target: &'static Message) -> bool {
 }
 
 impl Checker {
-    // Go: checker/relater.go:3936 typeArgumentsRelatedTo
+    // Go: checker/relater.go:4044 typeArgumentsRelatedTo
     pub fn type_arguments_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -156,7 +156,7 @@ impl Checker {
     // A type [P in S]: X is related to a type [Q in T]: Y if T is related to S and X' is
     // related to Y, where X' is an instantiation of X in which P is replaced with Q. Notice
     // that S and T are contra-variant whereas X and Y are co-variant.
-    // Go: checker/relater.go:4005 mappedTypeRelatedTo
+    // Go: checker/relater.go:4113 mappedTypeRelatedTo
     pub fn mapped_type_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -213,7 +213,7 @@ impl Checker {
         Ternary::FALSE
     }
 
-    // Go: checker/relater.go:4022 typeRelatedToDiscriminatedType
+    // Go: checker/relater.go:4130 typeRelatedToDiscriminatedType
     pub fn type_related_to_discriminated_type(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -387,7 +387,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4133 propertiesRelatedTo
+    // Go: checker/relater.go:4241 propertiesRelatedTo
     pub fn properties_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -732,7 +732,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4303 propertyRelatedTo
+    // Go: checker/relater.go:4411 propertyRelatedTo
     pub fn property_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -882,7 +882,7 @@ impl Checker {
         related
     }
 
-    // Go: checker/relater.go:4367 isPropertySymbolTypeRelated
+    // Go: checker/relater.go:4475 isPropertySymbolTypeRelated
     pub fn is_property_symbol_type_related(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -919,7 +919,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:4378 reportUnmatchedProperty
+    // Go: checker/relater.go:4486 reportUnmatchedProperty
     pub fn report_unmatched_property(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1006,7 +1006,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:4412 tryElaborateArrayLikeErrors
+    // Go: checker/relater.go:4520 tryElaborateArrayLikeErrors
     pub fn try_elaborate_array_like_errors(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1054,7 +1054,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/relater.go:4441 tryElaborateErrorsForPrimitivesAndObjects
+    // Go: checker/relater.go:4549 tryElaborateErrorsForPrimitivesAndObjects
     pub fn try_elaborate_errors_for_primitives_and_objects(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1076,7 +1076,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:4450 propertiesIdenticalTo
+    // Go: checker/relater.go:4558 propertiesIdenticalTo
     pub fn properties_identical_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1127,7 +1127,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4474 signaturesRelatedTo
+    // Go: checker/relater.go:4582 signaturesRelatedTo
     pub fn signatures_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1265,7 +1265,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4551 constructorVisibilitiesAreCompatible
+    // Go: checker/relater.go:4659 constructorVisibilitiesAreCompatible
     pub fn constructor_visibilities_are_compatible(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1310,7 +1310,7 @@ impl Checker {
     }
 
     // See signatureAssignableTo, compareSignaturesIdentical
-    // Go: checker/relater.go:4576 signatureRelatedTo
+    // Go: checker/relater.go:4684 signatureRelatedTo
     pub fn signature_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1351,7 +1351,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:4594 signaturesIdenticalTo
+    // Go: checker/relater.go:4702 signaturesIdenticalTo
     pub fn signatures_identical_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1382,7 +1382,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4611 indexSignaturesRelatedTo
+    // Go: checker/relater.go:4719 indexSignaturesRelatedTo
     pub fn index_signatures_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1436,7 +1436,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4636 typeRelatedToIndexInfo
+    // Go: checker/relater.go:4744 typeRelatedToIndexInfo
     pub fn type_related_to_index_info(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1489,7 +1489,7 @@ impl Checker {
     //   - an object literal, object type literal, enum type, or a value module and has no call or construct signatures, or
     //   - a JS expando object literal or a rest type, or
     //   - a reverse mapped type with a source for which one of the above is true.
-    // Go: checker/relater.go:4657 isObjectTypeWithInferableIndex
+    // Go: checker/relater.go:4765 isObjectTypeWithInferableIndex
     pub fn is_object_type_with_inferable_index(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INTERSECTION) {
             return t
@@ -1513,7 +1513,7 @@ impl Checker {
                 && self.is_object_type_with_inferable_index(t.as_reverse_mapped_type().source())
     }
 
-    // Go: checker/relater.go:4667 membersRelatedToIndexInfo
+    // Go: checker/relater.go:4775 membersRelatedToIndexInfo
     pub fn members_related_to_index_info(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1595,7 +1595,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4711 indexInfoRelatedTo
+    // Go: checker/relater.go:4819 indexInfoRelatedTo
     pub fn index_info_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1638,7 +1638,7 @@ impl Checker {
         related
     }
 
-    // Go: checker/relater.go:4723 indexSignaturesIdenticalTo
+    // Go: checker/relater.go:4831 indexSignaturesIdenticalTo
     pub fn index_signatures_identical_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1668,7 +1668,7 @@ impl Checker {
         Ternary::TRUE
     }
 
-    // Go: checker/relater.go:4738 reportErrorResults
+    // Go: checker/relater.go:4846 reportErrorResults
     pub fn report_error_results(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1845,7 +1845,7 @@ impl Checker {
         text
     }
 
-    // Go: checker/relater.go:4784 reportRelationError
+    // Go: checker/relater.go:4892 reportRelationError
     pub fn report_relation_error(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -2009,7 +2009,7 @@ impl Checker {
         self.report_error(r, message, args![&generalized_source_type, target_type]);
     }
 
-    // Go: checker/relater.go:4865 reportError
+    // Go: checker/relater.go:4973 reportError
     pub fn report_error(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -2105,7 +2105,7 @@ impl Checker {
     }
 }
 
-// Go: checker/relater.go:4913 addToDottedName
+// Go: checker/relater.go:5021 addToDottedName
 pub fn add_to_dotted_name(head: &str, tail: &str) -> String {
     let mut head = head.to_string();
     if head.starts_with("new ") {
@@ -2130,7 +2130,7 @@ pub fn add_to_dotted_name(head: &str, tail: &str) -> String {
 }
 
 impl Checker {
-    // Go: checker/relater.go:4935 getChainMessage
+    // Go: checker/relater.go:5043 getChainMessage
     pub fn get_chain_message(
         &self,
         r: &Rc<RefCell<Relater>>,
@@ -2153,7 +2153,7 @@ impl Checker {
     // given arguments (where nil acts as a wildcard).
     // PORT: Go `args ...any` holds strings or nil; a nil wildcard is `None`.
     // Go panics on a nil chain or a short args list; so does this port.
-    // Go: checker/relater.go:4951 chainArgsMatch
+    // Go: checker/relater.go:5059 chainArgsMatch
     pub fn chain_args_match(&self, r: &Rc<RefCell<Relater>>, args: &[Option<&str>]) -> bool {
         let rb = r.borrow();
         let chain = rb.error_chain.as_ref().unwrap();
@@ -2170,7 +2170,7 @@ impl Checker {
 
 // PORT: Go takes `arg any` and asserts a string; diagnostic args are
 // `String` in this port.
-// Go: checker/relater.go:4960 getPropertyNameArg
+// Go: checker/relater.go:5068 getPropertyNameArg
 pub fn get_property_name_arg(arg: &str) -> String {
     let s = arg.as_bytes();
     if !s.is_empty() && (s[0] == b'"' || s[0] == b'\'' || s[0] == b'`') {
@@ -2179,7 +2179,7 @@ pub fn get_property_name_arg(arg: &str) -> String {
     arg.to_string()
 }
 
-// Go: checker/relater.go:4968 isConversionOrInterfaceImplementationMessage
+// Go: checker/relater.go:5076 isConversionOrInterfaceImplementationMessage
 pub fn is_conversion_or_interface_implementation_message(message: &'static Message) -> bool {
     std::ptr::eq(message, diag::Class_0_incorrectly_implements_interface_1)
         || std::ptr::eq(message, diag::Class_0_incorrectly_implements_class_1_Did_you_mean_to_extend_1_and_inherit_its_members_as_a_subclass)
@@ -2189,7 +2189,7 @@ pub fn is_conversion_or_interface_implementation_message(message: &'static Messa
         || std::ptr::eq(message, diag::Its_element_type_0_is_not_a_valid_JSX_element)
 }
 
-// Go: checker/relater.go:4977 chainDepth
+// Go: checker/relater.go:5085 chainDepth
 pub fn chain_depth(chain: &Option<Rc<ErrorChain>>) -> i32 {
     let mut depth = 0;
     let mut chain = chain.clone();
@@ -2211,7 +2211,7 @@ impl Checker {
     // T occurs directly or indirectly in an 'extends' clause of S.
     // Note that this check ignores type parameters and only considers the
     // inheritance hierarchy.
-    // Go: checker/relater.go:4996 isTypeDerivedFrom
+    // Go: checker/relater.go:5104 isTypeDerivedFrom
     pub fn is_type_derived_from(&mut self, source: TypeId, target: TypeId) -> bool {
         let source_flags = source.flags();
         let target_flags = target.flags();
@@ -2253,7 +2253,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:5027 isDistributionDependent
+    // Go: checker/relater.go:5135 isDistributionDependent
     // PERF: the root keeps the answer of the first walk
     // (`ConditionalRootId::distribution_dependent`), and a repeat call returns
     // it. Go walks the result type nodes on every call (vue-macros: 590,519
@@ -2280,7 +2280,7 @@ impl Checker {
         root.distribution_dependent()
     }
 
-    // Go: checker/relater.go:5031 traceUnionsOrIntersectionsTooLarge
+    // Go: checker/relater.go:5139 traceUnionsOrIntersectionsTooLarge
     pub fn trace_unions_or_intersections_too_large(
         &mut self,
         _r: &Rc<RefCell<Relater>>,

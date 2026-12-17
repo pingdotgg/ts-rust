@@ -14,7 +14,7 @@ fn tag(s: &str) -> Locale {
     Locale(language::must_parse(s))
 }
 
-// Go: diagnostics_test.go:11 TestLocalize
+// Go: diagnostics_test.go:23 TestLocalize
 #[test]
 fn test_localize() {
     let english = Locale(language::english());
@@ -130,7 +130,7 @@ fn test_localize() {
     failures.finish();
 }
 
-// Go: diagnostics_test.go:113 TestLocalize_ByKey
+// Go: diagnostics_test.go:125 TestLocalize_ByKey
 #[test]
 fn test_localize_by_key() {
     let english = Locale(language::english());

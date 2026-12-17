@@ -465,7 +465,7 @@ impl Fs for OsFs {
 /// PORT: not in Go (perf). None (not read) for each normalized absolute
 /// path of `paths` whose name is a symbolic link, and `Some` of the mtime
 /// for every other path, on the OS file system, as `osvfs_fs().stat(path)`
-/// gives it (Go os.go:112 Stat, `os.Stat`; `FileInfo::mod_time`, None when
+/// gives it (Go os.go:129 Stat, `os.Stat`; `FileInfo::mod_time`, None when
 /// the stat fails). The `tsc -b` prefetch (build_task.rs `StatusPrefetch`)
 /// leaves a link to the check: its target can be an output that a task of
 /// the build writes before the check. A run of paths in one directory is

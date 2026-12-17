@@ -195,7 +195,7 @@ fn check_rename_span(
 
 child_test! {
     // followups19 item 2: Go `getRenameInfoSuccess` steps the end of a
-    // literal back one Go byte (rename.go:443 `end--`). The literal
+    // literal back one Go byte (rename.go:558 `end--`). The literal
     // `"ab` + a real U+FDD0 (3 Go bytes, two marker chars in the port
     // form) ends 2 bytes into the U+FDD0 there, and Go counts each of
     // those bytes as 1 UTF-16 unit: (0,8)-(0,12). `end -= 1` on port

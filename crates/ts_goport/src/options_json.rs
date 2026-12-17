@@ -54,7 +54,7 @@ goport_cell::shape_newtype!(Json, ScriptKind, "core.ScriptKind");
 
 goport_cell::shape_newtype!(Json, ElementFlags, "checker.ElementFlags");
 
-// Go: core/options_generated.go:860 BuildOptions
+// Go: core/options_generated.go:865 BuildOptions
 json_struct!("core" BuildOptions {
     dry: "dry" omitzero,
     force: "force" omitzero,

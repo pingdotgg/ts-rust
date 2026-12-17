@@ -700,7 +700,7 @@ impl ExpectedJsonKind for ContentMapperFields {
     const JSON_TYPE: &'static str = "unknown";
 }
 
-// Go: packagejson.go:124 typeScriptFields (tsgo#4712)
+// Go: packagejson.go:125 typeScriptFields (tsgo#4712)
 #[derive(Clone, Debug, Default)]
 struct TypeScriptFields {
     content_mapper: Expected<ContentMapperFields>,
@@ -766,7 +766,7 @@ json_struct!("packagejson" DependencyFields {
     optional_dependencies: "optionalDependencies" plain,
 });
 
-// Go: packagejson.go:128 Parse
+// Go: packagejson.go:129 Parse
 // PORT: Go returns `(Fields{}, err)` on error. The `Result` carries the same
 // information; callers use `unwrap_or_default()` for the zero `Fields`.
 // tsgo#4712: Go decodes into an anonymous struct that embeds the three field
@@ -798,11 +798,11 @@ json_struct!(struct ParsedFields {
 // cache.go
 // ---------------------------------------------------------------------------
 
-// Go: cache.go:13 typeScriptVersion
+// Go: cache.go:14 typeScriptVersion
 static TYPE_SCRIPT_VERSION: LazyLock<Version> =
     LazyLock::new(|| must_parse_version(crate::core::version()));
 
-// Go: cache.go:15 PackageJson
+// Go: cache.go:16 PackageJson
 // PORT: Go `sync.Once` plus the `versionPaths` and `versionTraces` fields is
 // one `OnceLock`. Go embeds `Fields`; `Deref` promotes it.
 #[derive(Clone, Debug, Default)]
@@ -819,7 +819,7 @@ impl std::ops::Deref for PackageJson {
     }
 }
 
-// Go: cache.go:23 diagnosticAndArgs
+// Go: cache.go:24 diagnosticAndArgs
 // PORT: Go `[]any` args are already strings here (`args!`).
 #[derive(Clone, Debug)]
 pub struct DiagnosticAndArgs {
@@ -828,7 +828,7 @@ pub struct DiagnosticAndArgs {
 }
 
 impl PackageJson {
-    // Go: cache.go:28 GetVersionPaths
+    // Go: cache.go:29 GetVersionPaths
     // PORT: Go `trace func(m, args ...any)` is an optional boxed closure.
     pub fn get_version_paths(
         &self,
@@ -912,7 +912,7 @@ impl PackageJson {
     }
 }
 
-// Go: cache.go:88 VersionPaths
+// Go: cache.go:89 VersionPaths
 // PORT: Go caches `paths` through a pointer field. Copies made before the
 // first `GetPaths` call do not share the cache; `OnceLock` clones the same.
 #[derive(Clone, Debug, Default)]
@@ -923,13 +923,13 @@ pub struct VersionPaths {
 }
 
 impl VersionPaths {
-    // Go: cache.go:94 Exists
+    // Go: cache.go:95 Exists
     #[must_use]
     pub fn exists(&self) -> bool {
         !self.version.is_empty() && self.paths_json.is_some()
     }
 
-    // Go: cache.go:98 GetPaths
+    // Go: cache.go:99 GetPaths
     #[must_use]
     pub fn get_paths(&self) -> Option<&IndexMap<String, Option<Vec<String>>>> {
         if !self.exists() {
@@ -957,7 +957,7 @@ impl VersionPaths {
     }
 }
 
-// Go: cache.go:182 InfoCacheEntry
+// Go: cache.go:183 InfoCacheEntry
 // PORT: Go `*InfoCacheEntry` is `Arc<InfoCacheEntry>`; a nil entry is `None`
 // at the call site, so the nil-receiver checks are gone.
 #[derive(Clone, Debug, Default)]
@@ -968,13 +968,13 @@ pub struct InfoCacheEntry {
 }
 
 impl InfoCacheEntry {
-    // Go: cache.go:188 Exists
+    // Go: cache.go:189 Exists
     #[must_use]
     pub fn exists(&self) -> bool {
         self.contents.is_some()
     }
 
-    // Go: cache.go:192 GetContents
+    // Go: cache.go:193 GetContents
     #[must_use]
     pub fn get_contents(&self) -> Option<&Arc<PackageJson>> {
         self.contents.as_ref()
@@ -986,7 +986,7 @@ impl InfoCacheEntry {
         &self.package_directory
     }
 
-    // Go: cache.go:208 WithPackageDirectory
+    // Go: cache.go:209 WithPackageDirectory
     // WithPackageDirectory returns an entry whose PackageDirectory matches the
     // caller's value. The package.json info cache is keyed by the canonical
     // path of the package.json file, but multiple callers may look up the same
@@ -1014,25 +1014,30 @@ impl InfoCacheEntry {
     }
 }
 
-// Go: cache.go:219 InfoCache
+// Go: cache.go:224 InfoCache
 // PORT: Go `collections.SyncMap` is a `RefCell` map. The cache is shared as
 // `Rc<InfoCache>`, so its methods take `&self`. The parse tasks of a Go load
 // share one cache. Here each thread of a load has its own, and what one reads
 // goes into `shared` too (`share`), so the load parses each package.json once.
 #[derive(Default)]
 pub struct InfoCache {
-    cache: RefCell<FxHashMap<Path, Arc<InfoCacheEntry>>>,
+    /// The entries that this cache shares with its clones. A key is here or in
+    /// `added`.
+    base: RefCell<Rc<InfoMap>>,
+    added: RefCell<InfoMap>,
     /// The entries of all threads of the load that runs now.
     shared: RefCell<Option<OfThreads<SharedInfoCache>>>,
     /// What only the parse workers of an earlier load read (`end_load`). `range`
     /// and `contains_key` do not see it, nor `shared`: `get` makes the entry of
     /// this cache.
-    pending: RefCell<FxHashMap<Path, Arc<InfoCacheEntry>>>,
+    pending: RefCell<InfoMap>,
     current_directory: String,
     use_case_sensitive_file_names: bool,
 }
 
-// Go: cache.go:224 NewInfoCache
+type InfoMap = FxHashMap<Path, Arc<InfoCacheEntry>>;
+
+// Go: cache.go:230 NewInfoCache
 #[must_use]
 pub fn new_info_cache(current_directory: &str, use_case_sensitive_file_names: bool) -> InfoCache {
     InfoCache {
@@ -1061,14 +1066,23 @@ impl SharedInfoCache {
     }
 }
 
-// Go: packagejson/cache.go:230 (*InfoCache).Clone (ts#64519)
+// Go: packagejson/cache.go:236 (*InfoCache).Clone (ts#64519)
 /// A new cache table with the entries of this one. The entries are shared;
 /// later entries of either cache are not in the other.
 // PORT: the pending entries are copied too: Go's cache already holds them.
+// PERF: each edit makes a clone. Go copies all entries. Here the two caches
+// share the base, and only the entries that are not in it are copied. They go
+// to the base when no other clone has it, or when they are many.
 impl Clone for InfoCache {
     fn clone(&self) -> Self {
+        let mut base = self.base.borrow_mut();
+        let mut added = self.added.borrow_mut();
+        if Rc::strong_count(&base) == 1 || added.len() > base.len() / 8 {
+            Rc::make_mut(&mut base).extend(added.drain());
+        }
         InfoCache {
-            cache: RefCell::new(self.cache.borrow().clone()),
+            base: RefCell::new(Rc::clone(&base)),
+            added: RefCell::new(added.clone()),
             shared: RefCell::default(),
             pending: RefCell::new(self.pending.borrow().clone()),
             current_directory: self.current_directory.clone(),
@@ -1091,12 +1105,21 @@ impl InfoCache {
         let Some(shared) = self.shared.take() else {
             return;
         };
-        let cache = self.cache.borrow();
         let mut pending = self.pending.borrow_mut();
         for (key, entry) in shared.0.take() {
-            if !cache.contains_key(&key) {
+            if !self.contains_key(&key) {
                 pending.entry(key).or_insert(entry);
             }
+        }
+    }
+
+    /// Adds the lookup of a resolve-ahead worker for `key`, when this cache has
+    /// none: the loader took an answer that has it, so in Go the lookup is in
+    /// this cache.
+    // PORT: not in Go.
+    pub fn add_ahead(&self, key: &Path, entry: &Arc<InfoCacheEntry>) {
+        if !self.contains_key(key) {
+            self.added.borrow_mut().insert(key.clone(), entry.clone());
         }
     }
 
@@ -1114,7 +1137,7 @@ impl InfoCache {
         entry
     }
 
-    // Go: cache.go:247 Get
+    // Go: cache.go:259 Get
     // PERF (modpath1): the lookup uses the key text, which is
     // `package_json_path` itself for a rooted normal name on a
     // case-sensitive file system (`to_path_cow`, Go `PathKey`), so a hit
@@ -1126,11 +1149,17 @@ impl InfoCache {
             &self.current_directory,
             self.use_case_sensitive_file_names,
         ))?;
-        if let Some(entry) = self.cache.borrow().get(&key) {
-            return Some(entry.clone());
+        if let Some(entry) = self.find(&key) {
+            return Some(entry);
         }
         let entry = self.find_shared(&key)?;
-        Some(self.cache.borrow_mut().entry(key).or_insert(entry).clone())
+        Some(self.added.borrow_mut().entry(key).or_insert(entry).clone())
+    }
+
+    /// The entry of `key` that this cache has itself.
+    fn find(&self, key: &Path) -> Option<Arc<InfoCacheEntry>> {
+        let entry = self.base.borrow().get(key).cloned();
+        entry.or_else(|| self.added.borrow().get(key).cloned())
     }
 
     /// PORT: not in Go. The key of `package_json_path` (the `toPath` of
@@ -1147,10 +1176,10 @@ impl InfoCache {
     /// PORT: not in Go. True when the cache has an entry for `key`.
     #[must_use]
     pub fn contains_key(&self, key: &Path) -> bool {
-        self.cache.borrow().contains_key(key)
+        self.base.borrow().contains_key(key) || self.added.borrow().contains_key(key)
     }
 
-    // Go: cache.go:254 Set
+    // Go: cache.go:268 Set
     // PORT: Go `LoadOrStore`: the first stored entry wins and is returned, also
     // when another thread of the load stored it.
     pub fn set(&self, package_json_path: &str, info: Arc<InfoCacheEntry>) -> Arc<InfoCacheEntry> {
@@ -1160,18 +1189,22 @@ impl InfoCache {
             (None, Some(shared)) => shared.set(&key, info),
             (None, None) => info,
         };
-        self.cache.borrow_mut().entry(key).or_insert(info).clone()
+        if let Some(first) = self.base.borrow().get(&key) {
+            return first.clone();
+        }
+        self.added.borrow_mut().entry(key).or_insert(info).clone()
     }
 
-    // Go: cache.go:259 Range
+    // Go: cache.go:277 Range
     // PORT: Go `SyncMap.Range` allows writes to the map from `f`. The entries
     // are copied first, so `f` can call `set` without a `RefCell` panic. The
     // order is not defined, as in Go. The cache holds no nil entry.
     pub fn range(&self, mut f: impl FnMut(&Path, &Arc<InfoCacheEntry>) -> bool) {
         let entries: Vec<(Path, Arc<InfoCacheEntry>)> = self
-            .cache
+            .base
             .borrow()
             .iter()
+            .chain(self.added.borrow().iter())
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         for (key, value) in &entries {
@@ -1184,7 +1217,7 @@ impl InfoCache {
     /// Drops every entry (`module::Caches::release`).
     // PORT: not in Go. Go's GC frees the cache with its last resolver.
     pub fn clear(&self) {
-        let entries = self.cache.take();
+        let entries = (self.base.take(), self.added.take());
         let pending = self.pending.take();
         let shared = self.shared.take();
         drop((entries, pending, shared));

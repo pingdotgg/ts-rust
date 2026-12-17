@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use ts_goport::flags::ModuleKind;
 use ts_goport::frontend::bundled;
+use ts_goport::frontend::compiler::NewProgram;
 use ts_goport::frontend::compiler::resolve_ahead::{self, LoadStats, Mode};
 use ts_goport::frontend::tspath;
 use ts_goport::frontend::vfs::osvfs_fs;
@@ -1270,17 +1271,17 @@ os_child_test! {
 }
 
 os_child_test! {
-    /// A load takes the answers of the workers, and the workers' parses of
-    /// the package.json files stay on the workers. A later lookup of the
+    /// A load takes the answers of the workers. A later lookup of the
     /// program's resolver (`Program::get_package_json_info`, as auto-imports
     /// make) must find the package.json lookups of the taken answers, as Go's
     /// one cache of the load's resolutions has them. Here the disk changed
-    /// after the load and the snapshot's lookup cache is empty, so only the
-    /// load job's lookups (`AheadLookupLayer`) give the taken answers; a disk
-    /// call would find the new disk. `broken` has a
-    /// package.json but no types file, and `not-installed` has no directory;
-    /// no file of the program is in them, so the loader did not look them up
-    /// itself.
+    /// after the load, no event came for it, and the snapshot's lookup cache
+    /// is empty: a disk call would find the new disk. An edit of a body makes
+    /// a program without a load, on a new snapshot. It has a copy of the cache
+    /// (Go: program.go:443), so it is asked before the program of the load.
+    /// `broken` has a package.json but no types file, and `not-installed` has
+    /// no directory; no file of the program is in them, so the loader did not
+    /// look them up itself.
     fn a_later_package_json_lookup_uses_the_taken_answers() {
         let root = make_project("pjlookup");
         write(
@@ -1311,8 +1312,8 @@ os_child_test! {
             .expect("the default resolver");
         for name in [&broken, &not_installed] {
             assert!(
-                resolver.package_json_info_cache.get(name).is_none(),
-                "the loader looked up {name} itself"
+                resolver.package_json_info_cache.get(name).is_some(),
+                "the cache of the load lacks {name}"
             );
         }
         std::fs::remove_dir_all(format!("{root}/node_modules/broken")).unwrap();
@@ -1342,21 +1343,38 @@ os_child_test! {
             .expect("the snapshot's lookup cache")
             .fs
             .clear_cache();
-        let info = program
-            .get_package_json_info(&broken)
-            .expect("the package.json of broken");
-        let (name, _) = info
-            .get_contents()
-            .expect("contents")
-            .header_fields
-            .name
-            .get_value();
-        assert_eq!(name, "broken");
-        assert!(
-            program.get_package_json_info(&not_installed).is_none(),
-            "a package.json in a directory that the load found missing"
+        let check = |program: &NewProgram| {
+            let info = program
+                .get_package_json_info(&broken)
+                .expect("the package.json of broken");
+            let (name, _) = info
+                .get_contents()
+                .expect("contents")
+                .header_fields
+                .name
+                .get_value();
+            assert_eq!(name, "broken");
+            assert!(
+                program.get_package_json_info(&not_installed).is_none(),
+                "a package.json in a directory that the load found missing"
+            );
+        };
+        edit(&session, &uri, 3, (0, 0), (0, 0), "/* a comment */ ");
+        let updated = self::program(&session, &uri);
+        let snapshot = session.snapshot();
+        let project = snapshot
+            .project_collection
+            .configured_project(&config)
+            .expect("configured project");
+        assert_eq!(
+            project.borrow().program_update_kind,
+            project::ProgramUpdateKind::CLONED,
+            "the edit loads nothing"
         );
+        check(&updated);
+        check(&program);
         resolve_ahead::set_mode(None);
+        drop(updated);
         drop(program);
         drop(project);
         drop(snapshot);

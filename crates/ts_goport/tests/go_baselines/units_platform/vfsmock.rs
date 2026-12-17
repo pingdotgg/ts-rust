@@ -124,7 +124,7 @@ impl Fs for FsMock {
     }
 }
 
-// Go: vfsmock/wrapper_test.go:11 TestWrap
+// Go: vfsmock/wrapper_test.go:12 TestWrap
 #[test]
 fn test_wrap() {
     let inner = crate::support::vfstest::from_map([("/a/b.txt", "hello")], true);

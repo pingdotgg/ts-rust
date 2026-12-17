@@ -15,7 +15,7 @@ use super::osvfs::osvfs_fs;
 // slices and decodes runes like Go `utf8.DecodeRuneInString` (see
 // `decode_rune`).
 
-// Go: vfs/vfsmatch/vfsmatch.go:19 Usage
+// Go: vfs/vfsmatch/vfsmatch.go:20 Usage
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Usage {
     Files,
@@ -25,7 +25,7 @@ pub enum Usage {
     ContentMapperInclude,
 }
 
-// Go: vfs/vfsmatch/stringer_generated.go:20 Usage.String
+// Go: vfs/vfsmatch/stringer_generated.go:21 Usage.String
 // PORT: a Rust enum has no out-of-range values, so the `Usage(%d)` branch
 // is not needed.
 impl std::fmt::Display for Usage {
@@ -40,12 +40,12 @@ impl std::fmt::Display for Usage {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:28 UnlimitedDepth
+// Go: vfs/vfsmatch/vfsmatch.go:31 UnlimitedDepth
 // PORT: Go `math.MaxInt`. Go `int` is `i32` in this port.
 /// Pass as the depth argument to indicate there is no depth limit.
 pub const UNLIMITED_DEPTH: i32 = i32::MAX;
 
-// Go: vfs/vfsmatch/vfsmatch.go:34 ReadDirectory
+// Go: vfs/vfsmatch/vfsmatch.go:39 ReadDirectory
 pub fn read_directory(
     host: &dyn Fs,
     current_dir: &str,
@@ -102,7 +102,7 @@ pub fn read_os_directory(
     walk.files().unwrap_or_else(serial)
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:41 IsImplicitGlob
+// Go: vfs/vfsmatch/vfsmatch.go:52 IsImplicitGlob
 /// Checks if a path component is implicitly a glob.
 /// An "includes" path "foo" is implicitly a glob "foo/**/*" if its last component has no extension,
 /// and does not contain any glob characters itself.
@@ -110,10 +110,10 @@ pub fn is_implicit_glob(last_path_component: &str) -> bool {
     !last_path_component.contains(['.', '*', '?'])
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:45 wildcardCharCodes
+// Go: vfs/vfsmatch/vfsmatch.go:56 wildcardCharCodes
 const WILDCARD_CHAR_CODES: [char; 2] = ['*', '?'];
 
-// Go: vfs/vfsmatch/vfsmatch.go:47 getIncludeBasePath
+// Go: vfs/vfsmatch/vfsmatch.go:58 getIncludeBasePath
 fn get_include_base_path(absolute: &str) -> String {
     let Some(wildcard_offset) = absolute.find(WILDCARD_CHAR_CODES) else {
         // No "*" or "?" in the path
@@ -133,7 +133,7 @@ fn get_include_base_path(absolute: &str) -> String {
     absolute[..end].to_string()
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:61 getBasePaths
+// Go: vfs/vfsmatch/vfsmatch.go:72 getBasePaths
 /// Computes the unique non-wildcard base paths amongst the provided include patterns.
 fn get_base_paths(
     path: &str,
@@ -193,7 +193,7 @@ fn get_base_paths(
     base_paths
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:101 globPattern
+// Go: vfs/vfsmatch/vfsmatch.go:112 globPattern
 /// A compiled glob pattern for matching file paths without regex.
 #[derive(Clone, Debug, Default)]
 struct GlobPattern {
@@ -214,7 +214,7 @@ struct GlobPattern {
     satisfied: u64,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:110 component
+// Go: vfs/vfsmatch/vfsmatch.go:122 component
 /// A single path segment in a glob pattern.
 /// Examples: "src" (literal), "*" (wildcard), "*.ts" (wildcard), "**" (recursive)
 #[derive(Clone, Debug)]
@@ -231,7 +231,7 @@ struct Component {
     skip_package_folders: bool,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:118 componentKind
+// Go: vfs/vfsmatch/vfsmatch.go:130 componentKind
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ComponentKind {
     /// exact match (e.g., "src")
@@ -242,7 +242,7 @@ enum ComponentKind {
     DoubleAsterisk,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:128 segment
+// Go: vfs/vfsmatch/vfsmatch.go:140 segment
 /// A piece of a wildcard component.
 /// Example: "*.ts" becomes [Star, Literal(".ts")]
 #[derive(Clone, Debug)]
@@ -254,7 +254,7 @@ struct Segment {
     literal_bytes: Vec<u8>,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:133 segmentKind
+// Go: vfs/vfsmatch/vfsmatch.go:145 segmentKind
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegmentKind {
     /// exact text
@@ -325,7 +325,7 @@ fn compile_glob_pattern(
     Some(p)
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:181 parseComponent
+// Go: vfs/vfsmatch/vfsmatch.go:194 parseComponent
 /// Converts a path segment string into a component.
 fn parse_component(s: &str, is_include: bool) -> Component {
     if s == "**" {
@@ -355,7 +355,7 @@ fn parse_component(s: &str, is_include: bool) -> Component {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:196 parseSegments
+// Go: vfs/vfsmatch/vfsmatch.go:209 parseSegments
 /// Breaks "*.ts" into [Star, Literal(".ts")]
 fn parse_segments(s: &str) -> Vec<Segment> {
     // Preallocate based on wildcard count: each wildcard contributes 1 segment,
@@ -400,26 +400,26 @@ fn parse_segments(s: &str) -> Vec<Segment> {
 }
 
 impl GlobPattern {
-    // Go: vfs/vfsmatch/vfsmatch.go:228 (*globPattern).matches
+    // Go: vfs/vfsmatch/vfsmatch.go:241 (*globPattern).matches
     /// Returns true if path matches this pattern.
     fn matches(&self, path: &str) -> bool {
         self.match_path_parts(path, "", 0, 0, false)
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:234 (*globPattern).matchesParts
+    // Go: vfs/vfsmatch/vfsmatch.go:247 (*globPattern).matchesParts
     /// Returns true if prefix+suffix matches this pattern.
     /// This avoids allocating a combined string for common call sites where prefix ends with '/'.
     fn matches_parts(&self, prefix: &str, suffix: &str) -> bool {
         self.match_path_parts(prefix, suffix, 0, 0, false)
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:239 (*globPattern).matchesPrefixParts
+    // Go: vfs/vfsmatch/vfsmatch.go:252 (*globPattern).matchesPrefixParts
     /// Returns true if files under prefix+suffix could match.
     fn matches_prefix_parts(&self, prefix: &str, suffix: &str) -> bool {
         self.match_path_parts(prefix, suffix, 0, 0, true)
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:245 (*globPattern).matchPathParts
+    // Go: vfs/vfsmatch/vfsmatch.go:258 (*globPattern).matchPathParts
     /// Like matchPath, but operates on a virtual path formed by prefix+suffix.
     /// Offsets are in the combined string.
     fn match_path_parts(
@@ -484,7 +484,7 @@ impl GlobPattern {
         }
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:292 (*globPattern).patternSatisfied
+    // Go: vfs/vfsmatch/vfsmatch.go:305 (*globPattern).patternSatisfied
     /// Checks if remaining pattern components can match empty input.
     fn pattern_satisfied(&self, comp_idx: usize) -> bool {
         // A pattern is satisfied when remaining components can match empty input.
@@ -564,7 +564,7 @@ impl GlobPattern {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:304 nextPathPartSingle
+// Go: vfs/vfsmatch/vfsmatch.go:317 nextPathPartSingle
 /// Extracts the next path component from path starting at offset.
 /// PORT: Go returns `(part, nextOffset, ok)`; `None` is `ok == false`.
 fn next_path_part_single(s: &str, mut offset: usize) -> Option<(&str, usize)> {
@@ -588,7 +588,7 @@ fn next_path_part_single(s: &str, mut offset: usize) -> Option<(&str, usize)> {
     Some((rest, b.len()))
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:324 nextPathPartParts
+// Go: vfs/vfsmatch/vfsmatch.go:337 nextPathPartParts
 /// PORT: Go returns `(part, nextOffset, ok)`; `None` is `ok == false`.
 fn next_path_part_parts<'a>(
     prefix: &'a str,
@@ -642,7 +642,7 @@ fn next_path_part_parts<'a>(
 }
 
 impl GlobPattern {
-    // Go: vfs/vfsmatch/vfsmatch.go:370 (*globPattern).matchWildcard
+    // Go: vfs/vfsmatch/vfsmatch.go:383 (*globPattern).matchWildcard
     /// Matches a path component against wildcard segments.
     // PORT: `s` is the Go bytes of the component, and each literal segment
     // is compared by its Go bytes (see `scanner_util::GO_STRING_MARKER`).
@@ -671,7 +671,7 @@ impl GlobPattern {
         self.match_segments(segs, s) && self.should_include_min_js(s, segs)
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:391 (*globPattern).matchSegments
+    // Go: vfs/vfsmatch/vfsmatch.go:404 (*globPattern).matchSegments
     /// Matches segments against string s using an iterative algorithm.
     /// This avoids exponential backtracking by tracking only the last star position.
     /// The algorithm is O(n*m) where n is the string length and m is pattern length.
@@ -734,7 +734,7 @@ impl GlobPattern {
         seg_idx >= segs.len()
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:442 (*globPattern).shouldIncludeMinJs
+    // Go: vfs/vfsmatch/vfsmatch.go:455 (*globPattern).shouldIncludeMinJs
     fn should_include_min_js(&self, filename: &[u8], segs: &[Segment]) -> bool {
         if !self.exclude_min_js {
             return true;
@@ -753,7 +753,7 @@ impl GlobPattern {
         false
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:460 (*globPattern).hasMinJsSuffix
+    // Go: vfs/vfsmatch/vfsmatch.go:473 (*globPattern).hasMinJsSuffix
     fn has_min_js_suffix(&self, filename: &[u8]) -> bool {
         const MIN_JS: &[u8] = b".min.js";
         if self.case_sensitive {
@@ -766,7 +766,7 @@ impl GlobPattern {
         strings::equal_fold(&filename[filename.len() - MIN_JS.len()..], MIN_JS)
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:472 (*globPattern).patternMentionsMinSuffix
+    // Go: vfs/vfsmatch/vfsmatch.go:485 (*globPattern).patternMentionsMinSuffix
     fn pattern_mentions_min_suffix(&self, segs: &[Segment]) -> bool {
         for seg in segs {
             if seg.kind != SegmentKind::Literal {
@@ -784,7 +784,7 @@ impl GlobPattern {
         false
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:489 (*globPattern).stringsEqual
+    // Go: vfs/vfsmatch/vfsmatch.go:502 (*globPattern).stringsEqual
     /// Compares strings with appropriate case sensitivity.
     fn strings_equal(&self, a: &[u8], b: &[u8]) -> bool {
         if self.case_sensitive {
@@ -796,7 +796,7 @@ impl GlobPattern {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:497 isHiddenPath
+// Go: vfs/vfsmatch/vfsmatch.go:510 isHiddenPath
 /// Checks if a path component is hidden (starts with dot).
 fn is_hidden_path(name: &str) -> bool {
     is_hidden_path_bytes(name.as_bytes())
@@ -807,7 +807,7 @@ fn is_hidden_path_bytes(name: &[u8]) -> bool {
     !name.is_empty() && name[0] == b'.'
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:502 isPackageFolder
+// Go: vfs/vfsmatch/vfsmatch.go:515 isPackageFolder
 /// Checks if name is a common package folder (node_modules, etc.)
 fn is_package_folder(name: &str) -> bool {
     let b = name.as_bytes();
@@ -842,7 +842,7 @@ fn decode_rune(s: &[u8]) -> (char, usize) {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:515 globMatcher
+// Go: vfs/vfsmatch/vfsmatch.go:528 globMatcher
 /// Combines include and exclude patterns for file matching.
 struct GlobMatcher {
     includes: Vec<GlobPattern>,
@@ -853,7 +853,7 @@ struct GlobMatcher {
     has_states: bool,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:521 newGlobMatcher
+// Go: vfs/vfsmatch/vfsmatch.go:534 newGlobMatcher
 fn new_glob_matcher(
     include_specs: &[String],
     exclude_specs: &[String],
@@ -883,7 +883,7 @@ fn new_glob_matcher(
 }
 
 impl GlobMatcher {
-    // Go: vfs/vfsmatch/vfsmatch.go:543 (*globMatcher).matchesFileParts
+    // Go: vfs/vfsmatch/vfsmatch.go:556 (*globMatcher).matchesFileParts
     /// Checks if prefix+suffix matches against the glob patterns.
     /// Returns the index of the matching include pattern, or `None` if not matched.
     /// PORT: Go returns `(0, false)` for no match; that is `None`.
@@ -963,7 +963,7 @@ impl GlobMatcher {
         includes.iter().any(|&live| live != 0)
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:564 (*globMatcher).matchesDirectoryParts
+    // Go: vfs/vfsmatch/vfsmatch.go:577 (*globMatcher).matchesDirectoryParts
     /// Checks if files under the directory prefix+suffix could match any pattern.
     fn matches_directory_parts(&self, prefix: &str, suffix: &str) -> bool {
         for exclude in &self.excludes {
@@ -1042,7 +1042,7 @@ impl GlobMatchers {
         paths.iter().rev().map(root).collect()
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:596 (*globVisitor).visit, after the check of the cycles
+    // Go: vfs/vfsmatch/vfsmatch.go:610 (*globVisitor).visit, after the check of the cycles
     /// Collects the files of `directory` that match, and puts the
     /// directories to visit next on `stack`, the first one on top.
     fn visit(
@@ -1277,7 +1277,7 @@ fn flatten(mut parts: Vec<Vec<Vec<String>>>) -> Vec<String> {
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:647 matchFiles (at 673a5f17d713;
-// ts#64159 renames it matchFileNames, vfs/vfsmatch/vfsmatch.go:649)
+// ts#64159 renames it matchFileNames, vfs/vfsmatch/vfsmatch.go:671)
 fn match_files(
     host: &dyn Fs,
     matchers: &GlobMatchers,
@@ -1302,7 +1302,7 @@ fn match_files(
     flatten(vec![results])
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:676 SpecMatcher
+// Go: vfs/vfsmatch/vfsmatch.go:708 SpecMatcher
 /// Wraps multiple glob patterns for matching paths.
 #[derive(Clone, Debug)]
 pub struct SpecMatcher {
@@ -1310,13 +1310,13 @@ pub struct SpecMatcher {
 }
 
 impl SpecMatcher {
-    // Go: vfs/vfsmatch/vfsmatch.go:681 (*SpecMatcher).MatchString
+    // Go: vfs/vfsmatch/vfsmatch.go:713 (*SpecMatcher).MatchString
     /// Returns true if any pattern matches the path.
     pub fn match_string(&self, path: &str) -> bool {
         self.patterns.iter().any(|p| p.matches(path))
     }
 
-    // Go: vfs/vfsmatch/vfsmatch.go:695 (*SpecMatcher).MatchIndex
+    // Go: vfs/vfsmatch/vfsmatch.go:727 (*SpecMatcher).MatchIndex
     /// Returns the index of the first matching pattern, or -1.
     pub fn match_index(&self, path: &str) -> i32 {
         for (i, p) in self.patterns.iter().enumerate() {
@@ -1328,7 +1328,7 @@ impl SpecMatcher {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:710 NewSpecMatcher
+// Go: vfs/vfsmatch/vfsmatch.go:742 NewSpecMatcher
 /// Creates a matcher for one or more glob specs.
 /// It returns a matcher that can test if paths match any of the patterns.
 /// PORT: Go returns a nil pointer for no patterns; that is `None`.

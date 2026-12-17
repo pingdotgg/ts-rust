@@ -53,6 +53,8 @@
 
 use crate::checker::infer_visits::{InferenceAction, InferenceKey, LastWalk, SecondWalk};
 use crate::prelude::*;
+use rustc_hash::FxBuildHasher;
+use std::hash::BuildHasher;
 
 /// Walks with fewer steps (calls of `infer_from_types`) are not kept: the
 /// key costs about as much as the walk.
@@ -413,6 +415,7 @@ impl Checker {
             && !self.is_guess()
         {
             self.repeat_work(last.job);
+            s.questions.extend(&last.questions);
             s.second = Some(SecondWalk::new(last, s.priority));
         } else {
             self.infer_memo.last = Some(last);
@@ -438,6 +441,7 @@ impl Checker {
             let mut last = self.infer_memo.last.take().unwrap_or_default();
             Self::set_blind_key(s, source, target, &mut last.key);
             last.set(&mut s.visited);
+            last.questions.clone_from(&s.questions);
             (last.changes, last.priority) = (changes, s.priority);
             last.job = self.job_of_work(for_job);
             last.contravariant = s.contravariant;
@@ -450,7 +454,7 @@ impl Checker {
     /// It takes the same path when the inferences of the same type parameters
     /// have candidates, and with the priority `RETURN_TYPE`, which no walk adds
     /// or reads before it finds one: Go infers from each contextual return
-    /// type with and without it (inferTypeArguments, checker.go:9612). The
+    /// type with and without it (inferTypeArguments, checker.go:9653). The
     /// direction is in the key: `infer_to_conditional_type` adds a priority
     /// only in a contravariant walk, and then other calls are repeats.
     fn set_blind_key(s: &InferenceState, source: TypeId, target: TypeId, key: &mut Vec<u32>) {
@@ -516,11 +520,13 @@ impl Checker {
         // We stop inferring and report a circularity if we encounter duplicate recursion identities on both
         // the source side and the target side.
         let save_expanding_flags = n.expanding_flags;
+        let save_question = n.question;
         // PORT: perf. Each stack entry keeps its recursion ids, so the
         // deeply nested checks below compare ids instead of reading
         // every entry's type again (see `inference_stack_ids`).
         self.push_inference_stack(&mut n.source_stack, source);
         self.push_inference_stack(&mut n.target_stack, target);
+        self.job_order.asked.set(0);
         let is_nested = self.is_deeply_nested_inference_top(&n.source_stack, 2);
         n.expanding_flags |= self.nested(
             n.expanding_flags,
@@ -539,6 +545,10 @@ impl Checker {
         );
         let expanding_flags = n.expanding_flags;
         let is_unsure = expanding_flags.is_unsure();
+        let asked = self.job_order.asked.get();
+        if asked != 0 {
+            n.question = FxBuildHasher.hash_one((n.question, asked));
+        }
         let caller_calls = n.second.as_mut().map(SecondWalk::start_action);
         let end = if !expanding_flags.contains(ExpandingFlags::BOTH) {
             let end = if is_unsure && !save_expanding_flags.is_unsure() && self.has_frames() {
@@ -549,6 +559,9 @@ impl Checker {
             if n.inference_priority != InferencePriority::CIRCULARITY {
                 if is_unsure {
                     n.inference_priority |= InferencePriority::UNSURE;
+                    if !n.questions.contains(&n.question) {
+                        n.questions.push(n.question);
+                    }
                     if expanding_flags.intersects(ExpandingFlags::BY_CREATOR) {
                         n.inference_priority |= InferencePriority::BY_CREATOR;
                     }
@@ -561,7 +574,7 @@ impl Checker {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
             } else if expanding_flags.is_only_here() {
-                self.never_final();
+                self.stops_only_here(n, source, target, action);
             }
             n.inference_priority = InferencePriority::CIRCULARITY;
             self.walk_counts()
@@ -572,6 +585,7 @@ impl Checker {
         n.target_stack.pop();
         n.source_stack.pop();
         n.expanding_flags = save_expanding_flags;
+        n.question = save_question;
         // The calls in a second walk are not all calls.
         let is_same = n.second.is_some()
             || start.effects == end.effects
@@ -580,6 +594,46 @@ impl Checker {
         n.visited.close(visit, first, n.inference_priority, is_same);
         n.inference_priority = n.inference_priority.lower(save_inference_priority);
         n.nested = end.minus(&start.minus(&caller));
+    }
+
+    /// Go stops at this level of `n` because of the order in which this job has made
+    /// the types. When it goes on in another order and an argument of `source` gives
+    /// a new candidate there, that order decides about the inference.
+    ///
+    /// PERF: this does not look at the levels below. A walk through them took more
+    /// than a minute for a config of Angular.
+    #[cold]
+    #[inline(never)]
+    fn stops_only_here(
+        &self,
+        n: &InferenceState,
+        source: TypeId,
+        target: TypeId,
+        action: InferenceAction,
+    ) {
+        let arguments = |t: TypeId| match action {
+            InferenceAction::AliasArguments => t.alias().type_arguments(),
+            InferenceAction::ReferenceArguments => self.get(t.resolved_type_arguments()),
+            _ => List::default(),
+        };
+        let is_new = |(source, target): (TypeId, TypeId)| {
+            n.inferences.iter().any(|it| {
+                let candidates = match n.contravariant && !n.bivariant {
+                    true => it.contra_candidates(),
+                    false => it.candidates(),
+                };
+                let is_known = n.priority == it.priority() && candidates.contains(&source);
+                it.type_parameter() == target
+                    && !it.is_fixed()
+                    && n.priority <= it.priority()
+                    && !is_known
+            })
+        };
+        let mut pairs = arguments(source).into_iter().zip(arguments(target));
+        if pairs.any(is_new) {
+            self.own_order_decides();
+        }
+        self.never_final();
     }
 
     /// Go stops at this level of `n` or goes on: only the files that were
@@ -609,13 +663,10 @@ impl Checker {
         let visits = n.visited.place();
         let second = n.second.as_ref().map(SecondWalk::place);
         n.is_guess = true;
-        let circles = self.closed_circles();
         let after = self.guess(shared_rules::WORK_OF_INFERENCE, |c| {
             c.infer_action(n, key, action, first, start);
-            // A circle with a value around this walk is an error in Go.
-            (c.closed_circles() == circles).then(|| read(n))
+            read(n)
         });
-        let after = after.flatten();
         n.is_guess = false;
         self.set_inferences(n.inferences, &mut before.iter().copied());
         self.clear_cached_inferences(n.inferences);

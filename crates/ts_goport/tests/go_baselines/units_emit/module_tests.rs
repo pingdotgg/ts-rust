@@ -132,7 +132,7 @@ fn test_types_versions_need_the_package_file_in_the_package_like_go() {
     }
 }
 
-// Go: module/resolver_test.go:54 TestResolveModuleNameTrailingSlash
+// Go: module/resolver_test.go:275 TestResolveModuleNameTrailingSlash
 /// Regression test for https://github.com/microsoft/typescript-go/issues/3526.
 ///
 /// Resolving a node_modules import with a trailing slash (e.g. `pkg/`) must
@@ -174,7 +174,7 @@ fn test_resolve_module_name_trailing_slash() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: module/resolver_test.go:83 TestResolutionDataCaches (ts#64519)
+// Go: module/resolver_test.go:304 TestResolutionDataCaches (ts#64519)
 /// A resolver that `ResolutionData::new_resolver` makes starts with empty
 /// resolution caches. A cloned `ResolutionData` shares the package.json
 /// entries that the original had, and the later entries of each stay apart.
@@ -275,7 +275,7 @@ fn test_resolution_data_caches() {
     assert!(exists(&clone, "/missing-first"));
 }
 
-// Go: module/resolver_test.go:42 TestResolverSharedData (ts#64519)
+// Go: module/resolver_test.go:263 TestResolverSharedData (ts#64519)
 // Not ported: it checks by reflection that the Go `ResolutionData` holds no
 // function, interface or channel. The Rust `ResolutionData` fields are plain
 // data and an `Rc<InfoCache>`; it has no host field.
@@ -320,7 +320,7 @@ fn resolved_file(
         .then(|| resolved.resolved_file_name.clone())
 }
 
-// Go: module/resolver_test.go:128 TestResolveDynamicModuleNameUsingRootDirs (ts#64544)
+// Go: module/resolver_test.go:349 TestResolveDynamicModuleNameUsingRootDirs (ts#64544)
 #[test]
 fn test_resolve_dynamic_module_name_using_root_dirs() {
     let mut t = Subtests::new("TestResolveDynamicModuleNameUsingRootDirs");
@@ -362,7 +362,7 @@ fn test_resolve_dynamic_module_name_using_root_dirs() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:183 TestRootDirsPreservesExceptionalDynamicSegments (ts#64544)
+// Go: module/resolver_test.go:404 TestRootDirsPreservesExceptionalDynamicSegments (ts#64544)
 #[test]
 fn test_root_dirs_preserves_exceptional_dynamic_segments() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/~ts-uri-escape~2e2e~/main.ts";
@@ -386,7 +386,7 @@ fn test_root_dirs_preserves_exceptional_dynamic_segments() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:218 TestRootDirsRejectsUnrepresentableDiskSegments (ts#64544)
+// Go: module/resolver_test.go:439 TestRootDirsRejectsUnrepresentableDiskSegments (ts#64544)
 #[test]
 fn test_root_dirs_rejects_unrepresentable_disk_segments() {
     let mut t = Subtests::new("TestRootDirsRejectsUnrepresentableDiskSegments");
@@ -416,7 +416,7 @@ fn test_root_dirs_rejects_unrepresentable_disk_segments() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:465 TestResolveDynamicPackageSubpathFile (ts#64544)
+// Go: module/resolver_test.go:686 TestResolveDynamicPackageSubpathFile (ts#64544)
 #[test]
 fn test_resolve_dynamic_package_subpath_file() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -441,7 +441,7 @@ fn test_resolve_dynamic_package_subpath_file() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:529 TestResolveDynamicDottedDirectory (ts#64544)
+// Go: module/resolver_test.go:750 TestResolveDynamicDottedDirectory (ts#64544)
 #[test]
 fn test_resolve_dynamic_dotted_directory() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -462,7 +462,7 @@ fn test_resolve_dynamic_dotted_directory() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:562 TestResolvedModuleCarriesCaseInsensitivePath (ts#64159)
+// Go: module/resolver_test.go:783 TestResolvedModuleCarriesCaseInsensitivePath (ts#64159)
 /// The resolver makes the resolved path with its own case sensitivity.
 #[test]
 fn test_resolved_module_carries_case_insensitive_path() {
@@ -489,7 +489,7 @@ fn test_resolved_module_carries_case_insensitive_path() {
     assert_eq!(resolved.resolved_path, expected);
 }
 
-// Go: module/resolver_test.go:588 TestResolvedTypeReferenceDirectiveCarriesPath (ts#64159)
+// Go: module/resolver_test.go:809 TestResolvedTypeReferenceDirectiveCarriesPath (ts#64159)
 #[test]
 fn test_resolved_type_reference_directive_carries_path() {
     let resolver = new_test_resolver(
@@ -522,7 +522,7 @@ fn test_resolved_type_reference_directive_carries_path() {
     assert_eq!(resolved.resolved_path, expected);
 }
 
-// Go: module/resolver_test.go:619 TestResolvedEntrypointCarriesPath (ts#64159)
+// Go: module/resolver_test.go:840 TestResolvedEntrypointCarriesPath (ts#64159)
 #[test]
 fn test_resolved_entrypoint_carries_path() {
     let resolver = new_test_resolver(
@@ -553,7 +553,7 @@ fn test_resolved_entrypoint_carries_path() {
     assert_eq!(entrypoint.resolved_path, expected);
 }
 
-// Go: module/resolver_test.go:427 TestResolveDynamicPackageJSONPath (ts#64544)
+// Go: module/resolver_test.go:648 TestResolveDynamicPackageJSONPath (ts#64544)
 #[test]
 fn test_resolve_dynamic_package_json_path() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -575,7 +575,7 @@ fn test_resolve_dynamic_package_json_path() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:496 TestResolveDynamicESMPackageIndexFromReservedDirectory (ts#64544)
+// Go: module/resolver_test.go:717 TestResolveDynamicESMPackageIndexFromReservedDirectory (ts#64544)
 #[test]
 fn test_resolve_dynamic_esm_package_index_from_reserved_directory() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -596,7 +596,7 @@ fn test_resolve_dynamic_esm_package_index_from_reserved_directory() {
     assert_eq!(resolved.as_deref(), Some(target_file.as_str()));
 }
 
-// Go: module/resolver_test.go:742 TestGeneratedDynamicEntrypointSpecifierResolvesEncodedFile (ts#64544)
+// Go: module/resolver_test.go:963 TestGeneratedDynamicEntrypointSpecifierResolvesEncodedFile (ts#64544)
 #[test]
 fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -680,7 +680,7 @@ fn test_normalize_path_for_cjs_resolution_preserves_directory_intent() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:1224 TestResolveModuleNameExportTargetWithTrailingSlashDoesNotResolveAsFile (ts#64159)
+// Go: module/resolver_test.go:1445 TestResolveModuleNameExportTargetWithTrailingSlashDoesNotResolveAsFile (ts#64159)
 #[test]
 fn test_resolve_module_name_export_target_with_trailing_slash_does_not_resolve_as_file() {
     let fs = vfstest::from_map(
@@ -864,7 +864,7 @@ fn test_extra_extension_type_reference_directives() {
     }
 }
 
-// Go: module/resolver_test.go:112 TestExtraExtensionIncludeModuleSuffixes (ts#65737)
+// Go: module/resolver_test.go:113 TestExtraExtensionIncludeModuleSuffixes (ts#65737)
 #[test]
 fn test_extra_extension_include_module_suffixes() {
     for (name, include, file, mapped) in [
@@ -902,7 +902,7 @@ fn test_extra_extension_include_module_suffixes() {
     }
 }
 
-// Go: module/resolver_test.go:153 TestExtraExtensionModuleFromTypeRoots (ts#65591)
+// Go: module/resolver_test.go:154 TestExtraExtensionModuleFromTypeRoots (ts#65591)
 #[test]
 fn test_extra_extension_module_from_type_roots() {
     let [resolver, _] = extra_extension_resolvers(
@@ -921,7 +921,7 @@ fn test_extra_extension_module_from_type_roots() {
     );
 }
 
-// Go: module/resolver_test.go:172 TestExtraExtensionModuleSuffixes (ts#65417)
+// Go: module/resolver_test.go:173 TestExtraExtensionModuleSuffixes (ts#65417)
 #[test]
 fn test_extra_extension_module_suffixes() {
     const DECLARATION: &str = "/project/blob.d.toml.native.ts";
@@ -1080,7 +1080,7 @@ fn entrypoint_specifiers(
         .collect())
 }
 
-// Go: module/resolver_test.go:258 TestRootDirsEscapesRootLikeDynamicSegments (ts#64159)
+// Go: module/resolver_test.go:479 TestRootDirsEscapesRootLikeDynamicSegments (ts#64159)
 #[test]
 fn test_root_dirs_escapes_root_like_dynamic_segments() {
     let mut t = Subtests::new("TestRootDirsEscapesRootLikeDynamicSegments");
@@ -1121,7 +1121,7 @@ fn test_root_dirs_escapes_root_like_dynamic_segments() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:303 TestRootDirsPreservesRelativeDiskSuffixes (ts#64159)
+// Go: module/resolver_test.go:524 TestRootDirsPreservesRelativeDiskSuffixes (ts#64159)
 #[test]
 fn test_root_dirs_preserves_relative_disk_suffixes() {
     let mut t = Subtests::new("TestRootDirsPreservesRelativeDiskSuffixes");
@@ -1161,7 +1161,7 @@ fn test_root_dirs_preserves_relative_disk_suffixes() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:351 TestRootDirsPreservesRelativeDirectoryIntent (ts#64159)
+// Go: module/resolver_test.go:572 TestRootDirsPreservesRelativeDirectoryIntent (ts#64159)
 #[test]
 fn test_root_dirs_preserves_relative_directory_intent() {
     let mut t = Subtests::new("TestRootDirsPreservesRelativeDirectoryIntent");
@@ -1208,7 +1208,7 @@ fn test_root_dirs_preserves_relative_directory_intent() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:661 TestDynamicExportPatternEntrypointUsesLogicalName (ts#64159)
+// Go: module/resolver_test.go:882 TestDynamicExportPatternEntrypointUsesLogicalName (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_entrypoint_uses_logical_name() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -1258,7 +1258,7 @@ fn test_dynamic_export_pattern_entrypoint_uses_logical_name() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:796 TestDynamicEntrypointsEncodePhysicalPackageNameAndRootLikePath (ts#64159)
+// Go: module/resolver_test.go:1017 TestDynamicEntrypointsEncodePhysicalPackageNameAndRootLikePath (ts#64159)
 #[test]
 fn test_dynamic_entrypoints_encode_physical_package_name_and_root_like_path() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -1336,7 +1336,7 @@ fn assert_single_dynamic_entrypoint(
     );
 }
 
-// Go: module/resolver_test.go:852 TestDynamicExportPatternPreservesStaticSourcePrefix (ts#64159)
+// Go: module/resolver_test.go:1073 TestDynamicExportPatternPreservesStaticSourcePrefix (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_preserves_static_source_prefix() {
     const PACKAGE_DIRECTORY: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg";
@@ -1349,7 +1349,7 @@ fn test_dynamic_export_pattern_preserves_static_source_prefix() {
     );
 }
 
-// Go: module/resolver_test.go:900 TestDynamicExportPatternKeepsPackageForRootLikeMatch (ts#64159)
+// Go: module/resolver_test.go:1121 TestDynamicExportPatternKeepsPackageForRootLikeMatch (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_keeps_package_for_root_like_match() {
     const PACKAGE_DIRECTORY: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg";
@@ -1362,7 +1362,7 @@ fn test_dynamic_export_pattern_keeps_package_for_root_like_match() {
     );
 }
 
-// Go: module/resolver_test.go:1032 TestDynamicExportPatternUnderExceptionalParent (ts#64159)
+// Go: module/resolver_test.go:1253 TestDynamicExportPatternUnderExceptionalParent (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_under_exceptional_parent() {
     const PACKAGE_DIRECTORY: &str =
@@ -1376,12 +1376,12 @@ fn test_dynamic_export_pattern_under_exceptional_parent() {
     );
 }
 
-// Go: module/resolver_test.go:948 TestDynamicEntrypointsPreserveCaseDistinctFiles (ts#64159)
+// Go: module/resolver_test.go:1169 TestDynamicEntrypointsPreserveCaseDistinctFiles (ts#64159)
 #[test]
 fn test_dynamic_entrypoints_preserve_case_distinct_files() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
     const PACKAGE_DIRECTORY: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg";
-    // Go caseInsensitiveViewFS (resolver_test.go:34): a case-sensitive map
+    // Go caseInsensitiveViewFS (resolver_test.go:35): a case-sensitive map
     // that reports a case-insensitive file system.
     let fs = wrapvfs_wrap(
         vfstest::from_map(
@@ -1413,7 +1413,7 @@ fn test_dynamic_entrypoints_preserve_case_distinct_files() {
     assert_eq!(entrypoints.len(), 2, "entrypoints = {entrypoints:?}");
 }
 
-// Go: module/resolver_test.go:992 TestDiskExportPatternKeepsReservedPrefixLiteral (ts#64159)
+// Go: module/resolver_test.go:1213 TestDiskExportPatternKeepsReservedPrefixLiteral (ts#64159)
 #[test]
 fn test_disk_export_pattern_keeps_reserved_prefix_literal() {
     let resolver = new_test_resolver(
@@ -1450,7 +1450,7 @@ fn test_disk_export_pattern_keeps_reserved_prefix_literal() {
     );
 }
 
-// Go: module/resolver_test.go:1081 TestDynamicExportPatternWithEmptyMatch (ts#64159)
+// Go: module/resolver_test.go:1302 TestDynamicExportPatternWithEmptyMatch (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_with_empty_match() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -1482,7 +1482,7 @@ fn test_dynamic_export_pattern_with_empty_match() {
     );
 }
 
-// Go: module/resolver_test.go:1138 TestUnaddressableEmptyExportPatternIsNotAnEntrypoint (ts#64159)
+// Go: module/resolver_test.go:1359 TestUnaddressableEmptyExportPatternIsNotAnEntrypoint (ts#64159)
 #[test]
 fn test_unaddressable_empty_export_pattern_is_not_an_entrypoint() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -1509,7 +1509,7 @@ fn test_unaddressable_empty_export_pattern_is_not_an_entrypoint() {
     );
 }
 
-// Go: module/resolver_test.go:1200 TestResolveModuleNameBlockedByNullExport (ts#64159)
+// Go: module/resolver_test.go:1421 TestResolveModuleNameBlockedByNullExport (ts#64159)
 #[test]
 fn test_resolve_module_name_blocked_by_null_export() {
     let resolver = new_test_resolver(
@@ -1541,7 +1541,7 @@ fn test_resolve_module_name_blocked_by_null_export() {
 /// A second resolution that a wrapped FS runs inside a `FileExists` call.
 type Nested = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
 
-// Go: module/resolver_test.go:141 TestResolveModuleNameTrailingSlashRace
+// Go: module/resolver_test.go:1556 TestResolveModuleNameTrailingSlashRace
 /// Regression test for https://github.com/microsoft/typescript-go/issues/3526.
 ///
 /// Two goroutines resolve the same package via specifiers that differ only by
@@ -1628,7 +1628,7 @@ fn test_resolve_module_name_trailing_slash_race() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: module/resolver_test.go:216 TestResolveSubpathNilContentsRace
+// Go: module/resolver_test.go:1631 TestResolveSubpathNilContentsRace
 /// Regression test for https://github.com/microsoft/typescript-go/issues/1290.
 ///
 /// Two goroutines resolve `pkg/sub` concurrently. Both miss the package.json
@@ -1730,7 +1730,7 @@ fn test_resolve_subpath_nil_contents_race() {
     assert!(second, "\"/repo/src/b/file.ts\" failed to resolve pkg/sub");
 }
 
-// Go: module/resolver_test.go:1495 TestNodeModulePackageRoot (ts#64544 renames
+// Go: module/resolver_test.go:1716 TestNodeModulePackageRoot (ts#64544 renames
 // TestParseNodeModuleFromPath)
 #[test]
 fn test_node_module_package_root() {
@@ -1821,7 +1821,7 @@ fn test_node_module_package_root() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:339 TestResolvePeerDependencyNilContentsRace
+// Go: module/resolver_test.go:1762 TestResolvePeerDependencyNilContentsRace
 /// Regression test for https://github.com/microsoft/typescript-go/issues/4478.
 ///
 /// While resolving a package with peerDependencies, two goroutines look up the
@@ -2123,7 +2123,7 @@ fn test_static_resolver() {
 // modulespecifiers/specifiers_test.go
 // ---------------------------------------------------------------------------
 
-// Go: modulespecifiers/specifiers_test.go:16 mockModuleSpecifierGenerationHost
+// Go: modulespecifiers/specifiers_test.go:98 mockModuleSpecifierGenerationHost
 struct MockModuleSpecifierGenerationHost {
     current_dir: String,
     // tsgo#4712
@@ -2252,7 +2252,7 @@ fn mock_host(symlink_cache: KnownSymlinks) -> MockModuleSpecifierGenerationHost 
     }
 }
 
-// Go: modulespecifiers/specifiers_test.go:82 TestGetEachFileNameOfModule
+// Go: modulespecifiers/specifiers_test.go:179 TestGetEachFileNameOfModule
 #[test]
 fn test_get_each_file_name_of_module() {
     // (name, importingFile, importedFile, preferSymlinks, expectedCount, expectedPaths)
@@ -2315,7 +2315,7 @@ fn test_get_each_file_name_of_module() {
     t.finish();
 }
 
-// Go: modulespecifiers/specifiers_test.go:159 TestGetEachFileNameOfModuleWithSymlinks
+// Go: modulespecifiers/specifiers_test.go:261 TestGetEachFileNameOfModuleWithSymlinks
 #[test]
 fn test_get_each_file_name_of_module_with_symlinks() {
     let mut symlink_cache = KnownSymlinks::new("/project", true);
@@ -2648,7 +2648,7 @@ fn test_node_modules_search_root_tests_rooted_paths_like_go() {
     t.finish();
 }
 
-// Go: modulespecifiers/specifiers_test.go:260 TestTryGetRealFileNameForNonJSDeclarationFileName
+// Go: modulespecifiers/specifiers_test.go:377 TestTryGetRealFileNameForNonJSDeclarationFileName
 #[test]
 fn test_try_get_real_file_name_for_non_js_declaration_file_name() {
     #[rustfmt::skip]

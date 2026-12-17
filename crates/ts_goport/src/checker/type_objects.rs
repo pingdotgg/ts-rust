@@ -49,7 +49,7 @@ heap_struct! {
     /// Go `*checker.Type`. The size here is the common part. `TypeKind::bytes`
     /// gives the size of each kind.
     pub struct TypeId: (24) {
-        // Go: checker/types.go:786 Type
+        // Go: checker/types.go:793 Type
         flags, set_flags: TypeFlags = 0;
         object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS, bits;
         /// The number of this type in its checker, from 1 in creation order.
@@ -114,17 +114,18 @@ macro_rules! kind_fields {
 // type and the union. The fields that the relation and the instantiation
 // read are in the first 64 bytes.
 kind_fields! {
-    // Go: checker/types.go:1065 IntrinsicType, 1099 UniqueESSymbolType
+    // Go: checker/types.go:1080 IntrinsicType, 1099 UniqueESSymbolType
     /// Go `intrinsicName` or `name`.
     name, set_name: Name = 24, |k| matches!(k, K::Intrinsic | K::UniqueESSymbol);
 
-    // Go: checker/types.go:1106 ConstrainedType
+    // Go: checker/types.go:1123 ConstrainedType
     /// Not in Go. Shared rule `depth`: how many levels of constraints are
-    /// below this type (`base_constraint_in_chain`). The offset of
+    /// below this type (`base_constraint_in_chain`). Two threads can find
+    /// different chains at one time: it is the greatest number. The offset of
     /// `literal_kind`.
-    base_constraint_depth, set_base_constraint_depth: u8 = 21, K::is_constrained, shared;
+    base_constraint_depth, raise_base_constraint_depth: u8 = 21, K::is_constrained, max;
 
-    // Go: checker/types.go:1074 LiteralType
+    // Go: checker/types.go:1089 LiteralType
     /// Regular version of type.
     regular_type, set_regular_type: TypeId = 32, |k| k == K::Literal;
     /// PORT: no Go field. The value of a long string literal
@@ -133,17 +134,17 @@ kind_fields! {
     long_text, set_long_text: Str = 36, |k| k == K::Literal;
     // 40: `literal_number`.
 
-    // Go: checker/types.go:1204 ObjectType, 1397 TypeParameter, 1423
+    // Go: checker/types.go:1298 ObjectType, 1397 TypeParameter, 1423
     // IndexType, 1452 StringMappingType
     /// Target of an instantiated type.
     target, set_target: TypeId = 24, |k: K| k.is_object() || matches!(k, K::TypeParameter | K::Index | K::StringMapping);
     /// Type mapper for an instantiated type.
     mapper, set_mapper: MapperId = 32, |k: K| k.is_object() || matches!(k, K::TypeParameter | K::Conditional);
 
-    // Go: checker/types.go:1115 StructuredType
+    // Go: checker/types.go:1132 StructuredType
     // 40 to 59: the members, see `ResolvedMembers`.
 
-    // Go: checker/types.go:1215 TypeReference
+    // Go: checker/types.go:1309 TypeReference
     /// `TypeReferenceNode | ArrayTypeNode | TupleTypeNode` of a deferred
     /// reference, else nil. Of an instantiation expression, its node.
     node, set_node: Node = 60, |k: K| k.is_reference() || k == K::InstantiationExpression;
@@ -151,7 +152,7 @@ kind_fields! {
     /// members (`compare_made_types`), or nil.
     made_from, set_made_from: MadeFrom = 60, |k| k == K::Object;
 
-    // Go: checker/types.go:1225 InterfaceType
+    // Go: checker/types.go:1334 InterfaceType
     /// Type parameters (outer + local + thisType).
     all_type_parameters, set_all_type_parameters: List<TypeId> = 64, K::is_interface;
     /// Count of outer type parameters.
@@ -159,7 +160,7 @@ kind_fields! {
     /// The "this" type (nil if none).
     this_type, set_this_type: TypeId = 72, K::is_interface;
 
-    // Go: checker/types.go:1291 TupleType
+    // Go: checker/types.go:1400 TupleType
     element_infos, set_element_infos: List<TupleElementInfo> = 88, |k| k == K::Tuple;
     /// Number of required or variadic elements.
     min_length, set_min_length: i32 = 92, |k| k == K::Tuple;
@@ -167,20 +168,20 @@ kind_fields! {
     fixed_length, set_fixed_length: i32 = 96, |k| k == K::Tuple;
     combined_flags, set_combined_flags: ElementFlags = 100, |k| k == K::Tuple;
 
-    // Go: checker/types.go:1320 MappedType
+    // Go: checker/types.go:1429 MappedType
     /// `*ast.MappedTypeNode`. The offset of `node`.
     declaration, set_declaration: Node = 60, |k| k == K::Mapped;
     /// Of a mapped type see `mapped_constraint_type`.
     constraint_type, set_constraint_type: TypeId = 68, |k| k == K::ReverseMapped;
 
-    // Go: checker/types.go:1345 ReverseMappedType
+    // Go: checker/types.go:1454 ReverseMappedType
     source, set_source: TypeId = 64, |k| k == K::ReverseMapped;
     mapped_type, set_mapped_type: TypeId = 72, |k| k == K::ReverseMapped;
 
-    // Go: checker/types.go:1354 EvolvingArrayType
+    // Go: checker/types.go:1463 EvolvingArrayType
     element_type, set_element_type: TypeId = 64, |k| k == K::EvolvingArray;
 
-    // Go: checker/types.go:1362 UnionOrIntersectionType
+    // Go: checker/types.go:1471 UnionOrIntersectionType
     types, set_types: List<TypeId> = 36, |k| matches!(k, K::Union | K::Intersection | K::TemplateLiteral);
     /// PERF: no Go field. The OR of the flags of all members and of the
     /// members of nested unions and intersections. Set with the types.
@@ -190,7 +191,7 @@ kind_fields! {
     property_cache_without_function_property_augment,
     set_property_cache_without_function_property_augment: SymbolTable = 68, K::is_union_or_intersection;
 
-    // Go: checker/types.go:1378 UnionType
+    // Go: checker/types.go:1487 UnionType
     /// Denormalized union, intersection, or index type in which union originates.
     origin, set_origin: TypeId = 24, |k| k == K::Union;
     /// PERF: no Go field. What the members add to `includes` in Go
@@ -198,23 +199,23 @@ kind_fields! {
     /// known.
     member_includes, set_member_includes: TypeFlags = 84, |k| k == K::Union, shared;
 
-    // Go: checker/types.go:1389 IntersectionType
+    // Go: checker/types.go:1500 IntersectionType
 
-    // Go: checker/types.go:1459 SubstitutionType
+    // Go: checker/types.go:1571 SubstitutionType
     /// The constraint that the target type is known to satisfy. Of a type
     /// parameter see `type_parameter_constraint`.
     constraint, set_constraint: TypeId = 36, |k| k == K::Substitution;
 
-    // Go: checker/types.go:1423 IndexType
+    // Go: checker/types.go:1534 IndexType
     index_flags, set_index_flags: IndexFlags = 32, |k| k == K::Index;
 
-    // Go: checker/types.go:1433 IndexedAccessType
+    // Go: checker/types.go:1544 IndexedAccessType
     object_type, set_object_type: TypeId = 24, |k| k == K::IndexedAccess;
     index_type, set_index_type: TypeId = 32, |k| k == K::IndexedAccess;
     /// Only includes AccessFlags.Persistent.
     access_flags, set_access_flags: AccessFlags = 36, |k| k == K::IndexedAccess;
 
-    // Go: checker/types.go:1443 TemplateLiteralType
+    // Go: checker/types.go:1555 TemplateLiteralType
     /// Always one element longer than types.
     texts, set_texts: List<Name> = 32, |k| k == K::TemplateLiteral;
     /// PERF: no Go field. `text_ends` of the first and the last text, and a
@@ -222,10 +223,10 @@ kind_fields! {
     text_ends, set_text_ends: u64 = 40, |k| k == K::TemplateLiteral;
     text_ends_mask, set_text_ends_mask: u64 = 48, |k| k == K::TemplateLiteral;
 
-    // Go: checker/types.go:1459 SubstitutionType
+    // Go: checker/types.go:1571 SubstitutionType
     base_type, set_base_type: TypeId = 24, |k| k == K::Substitution;
 
-    // Go: checker/types.go:1479 ConditionalType
+    // Go: checker/types.go:1599 ConditionalType
     root, set_root: ConditionalRootId = 24, |k| k == K::Conditional;
     combined_mapper, set_combined_mapper: MapperId = 36, |k| k == K::Conditional;
     check_type, set_check_type: TypeId = 40, |k| k == K::Conditional;
@@ -234,7 +235,7 @@ kind_fields! {
 
 heap_struct! {
     /// What an interface, class or tuple declares itself.
-    // Go: checker/types.go:1225 InterfaceType
+    // Go: checker/types.go:1334 InterfaceType
     pub struct DeclaredMembers: (16) {
         members, set_members: SymbolTable = 0;
         call_signatures, set_call_signatures: List<SignatureId> = 4;
@@ -244,7 +245,7 @@ heap_struct! {
 
     /// The property with a unique unit type that exists in every object and
     /// intersection of a union.
-    // Go: checker/types.go:1378 UnionType
+    // Go: checker/types.go:1487 UnionType
     pub struct KeyProperty: (8) {
         name, set_name: Name = 0;
         /// Go `constituentMap`: a type of the property and the constituent
@@ -341,10 +342,6 @@ heap_bits! {
     /// PORT: no Go field. `getRestrictiveTypeParameter` made it. The bit of
     /// `contains_error`, which only a mapped type has.
     is_restrictive, set_is_restrictive = 2;
-    // Conditional
-    /// PORT: no Go field. The distributive constraint of the type decided a
-    /// result (`Checker::need_distributive_constraint`).
-    needs_constraint, set_needs_constraint, put_needs_constraint = 0;
     // Object
     /// PORT: no Go field. The constructor of the type set its members, so they
     /// are not lazy (`Checker::for_each_part`). The bit of `is_distributed`.
@@ -366,7 +363,7 @@ heap_bits! {
     /// `scanner_util::GO_STRING_MARKER`: its port form is its Go bytes.
     go_plain_known, set_go_plain_known, put_go_plain_known = 10;
     go_plain, set_go_plain, put_go_plain = 11;
-    // 13: see `ResolvedMembers`.
+    // 12 and 13: see `ResolvedMembers`.
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
     long_inference, set_long_inference, put_long_inference = 14;
@@ -382,7 +379,7 @@ heap_struct! {
     ///
     /// Readers get it from `Checker::resolve_structured_type_members`, never
     /// from the type.
-    // Go: checker/types.go:1115 StructuredType
+    // Go: checker/types.go:1132 StructuredType
     pub struct ResolvedMembers: (64) {
         // 40 and 44: the members and the properties (`member_layout.rs`).
         /// Signatures (call + construct).
@@ -400,6 +397,8 @@ heap_bits! {
     /// clears it.
     weak_known, set_weak_known, put_weak_known = 6;
     is_weak, set_is_weak, put_is_weak = 7;
+    /// PORT: no Go field. `resolve_object_type_members` runs for the type.
+    is_in_work, set_is_in_work = 12;
     /// PORT: there are `LazyMembers` (`member_layout.rs`).
     has_lazy_members, set_has_lazy_members, put_has_lazy_members = 13;
 }
@@ -490,7 +489,7 @@ impl ResolvedMembers {
         self.set_index_infos(index_infos);
     }
 
-    // Go: checker/types.go:1132 StructuredType.CallSignatures
+    // Go: checker/types.go:1149 StructuredType.CallSignatures
     #[inline]
     #[must_use]
     pub fn call_signatures(self) -> Span<SignatureId> {
@@ -498,7 +497,7 @@ impl ResolvedMembers {
             .span(0, self.call_signature_count() as usize)
     }
 
-    // Go: checker/types.go:1139 StructuredType.ConstructSignatures
+    // Go: checker/types.go:1156 StructuredType.ConstructSignatures
     #[inline]
     #[must_use]
     pub fn construct_signatures(self) -> Span<SignatureId> {
@@ -689,7 +688,7 @@ impl TypeId {
 // ── Casts ─────────────────────────────────────────────────────────────
 
 /// Go panics on a cast to the struct of another kind.
-// Go: checker/types.go:820 castType
+// Go: checker/types.go:827 castType
 #[cold]
 #[inline(never)]
 fn invalid_type_cast(t: TypeId) -> ! {
@@ -762,7 +761,7 @@ casts! { nil_struct:
 // ── Methods of the Go structs ─────────────────────────────────────────
 
 impl TypeId {
-    // Go: checker/types.go:827 (*Type).Id
+    // Go: checker/types.go:836 (*Type).Id
     /// The name of this type in keys, in trace files and in the API. An order
     /// reads `number`.
     #[inline(always)]
@@ -831,7 +830,7 @@ impl TypeId {
     }
 
     /// Go `d.value` of a literal type.
-    // Go: checker/types.go:1081 LiteralType.Value
+    // Go: checker/types.go:1096 LiteralType.Value
     #[inline]
     #[must_use]
     pub fn literal_value(self) -> Option<LiteralValue> {
@@ -863,14 +862,14 @@ impl TypeId {
             }
     }
 
-    // Go: checker/types.go:1242 InterfaceType.OuterTypeParameters
+    // Go: checker/types.go:1351 InterfaceType.OuterTypeParameters
     #[must_use]
     pub fn outer_type_parameters(self) -> Span<TypeId> {
         self.all_type_parameters()
             .span(0, self.outer_type_parameter_count() as usize)
     }
 
-    // Go: checker/types.go:1249 InterfaceType.LocalTypeParameters
+    // Go: checker/types.go:1358 InterfaceType.LocalTypeParameters
     #[must_use]
     pub fn local_type_parameters(self) -> Span<TypeId> {
         let all = self.all_type_parameters();
@@ -879,7 +878,7 @@ impl TypeId {
     }
 
     /// All but the "this" type.
-    // Go: checker/types.go:1256 InterfaceType.TypeParameters
+    // Go: checker/types.go:1365 InterfaceType.TypeParameters
     // PORT: not `type_parameters`, the name of the field of a signature.
     #[must_use]
     pub fn type_parameters(self) -> Span<TypeId> {
@@ -887,7 +886,7 @@ impl TypeId {
         all.span(0, all.len().saturating_sub(1))
     }
 
-    // Go: checker/types.go:1302 TupleType.ElementFlags
+    // Go: checker/types.go:1411 TupleType.ElementFlags
     #[must_use]
     pub fn element_flags(self) -> SmallVec<[ElementFlags; 8]> {
         self.element_infos()
@@ -896,7 +895,7 @@ impl TypeId {
             .collect()
     }
 
-    // Go: checker/types.go:931 Type.Distributed
+    // Go: checker/types.go:946 Type.Distributed
     // PORT: a `Vec` of handles that stays on the stack for the default case.
     #[must_use]
     pub fn distributed(self) -> TypeSet {
@@ -910,7 +909,7 @@ impl TypeId {
         smallvec![self]
     }
 
-    // Go: checker/types.go:1301 TupleType.IsReadonly
+    // Go: checker/types.go:1410 TupleType.IsReadonly
     #[inline]
     #[must_use]
     pub fn is_readonly(self) -> bool {
@@ -929,7 +928,7 @@ impl TypeId {
     }
 
     // PORT: Go `ValueToString(nil)` panics; unwrapping here panics the same way.
-    // Go: checker/types.go:1093 LiteralType.String
+    // Go: checker/types.go:1108 LiteralType.String
     #[must_use]
     pub fn literal_string(self) -> String {
         value_to_string(
@@ -939,14 +938,14 @@ impl TypeId {
         )
     }
 
-    // Go: checker/types.go:981 Type.TargetInterfaceType
+    // Go: checker/types.go:996 Type.TargetInterfaceType
     #[inline]
     #[must_use]
     pub fn target_interface_type(self) -> TypeId {
         self.as_type_reference().target().as_interface_type()
     }
 
-    // Go: checker/types.go:985 Type.TargetTupleType
+    // Go: checker/types.go:1000 Type.TargetTupleType
     #[inline]
     #[must_use]
     pub fn target_tuple_type(self) -> TypeId {
@@ -1019,14 +1018,14 @@ impl TypeId {
 // ── The other objects ─────────────────────────────────────────────────
 
 heap_struct! {
-    // Go: checker/types.go:737 TypeAlias
+    // Go: checker/types.go:744 TypeAlias
     /// Go `*TypeAlias`. The getters of nil give nil, as Go's methods do.
     pub struct TypeAliasId: (8) {
         symbol, set_symbol: SymbolId = 0;
         type_arguments, set_type_arguments: List<TypeId> = 4;
     }
 
-    // Go: checker/types.go:1283 TupleElementInfo
+    // Go: checker/types.go:1392 TupleElementInfo
     /// PORT: Go stores the struct in the slice. Here the slice holds handles.
     /// Do not change one after it is made: lists share it.
     pub struct TupleElementInfo: (8) {
@@ -1035,7 +1034,7 @@ heap_struct! {
         labeled_declaration, set_labeled_declaration: Node = 4;
     }
 
-    // Go: checker/types.go:1468 ConditionalRoot
+    // Go: checker/types.go:1580 ConditionalRoot
     /// Go `*ConditionalRoot`: a conditional type and all its instantiations
     /// share it.
     pub struct ConditionalRootId: (40) [
@@ -1056,7 +1055,7 @@ heap_struct! {
         branch_changes, set_branch_changes: u32 = 36;
     }
 
-    // Go: checker/types.go:1523 Signature
+    // Go: checker/types.go:1644 Signature
     /// Go `*Signature`.
     pub struct SignatureId: (56) [
         resolved_return_type: TypeId = 28;
@@ -1080,7 +1079,7 @@ heap_struct! {
         declaration, set_declaration: Node = 52;
     }
 
-    // Go: checker/types.go:1646 CompositeSignature
+    // Go: checker/types.go:1767 CompositeSignature
     pub struct CompositeSignature: (8) {
         /// True for union, false for intersection.
         is_union, set_is_union: bool = 0;
@@ -1088,7 +1087,7 @@ heap_struct! {
         signatures, set_signatures: List<SignatureId> = 4;
     }
 
-    // Go: checker/types.go:1660 TypePredicate
+    // Go: checker/types.go:1781 TypePredicate
     pub struct TypePredicateId: (16) {
         kind, set_kind: TypePredicateKind = 0;
         parameter_index, set_parameter_index: i32 = 4;
@@ -1097,7 +1096,7 @@ heap_struct! {
         type_, set_type: TypeId = 12;
     }
 
-    // Go: checker/types.go:1685 IndexInfo
+    // Go: checker/types.go:1810 IndexInfo
     pub struct IndexInfoId: (24) [
         /// Synthetic property symbol for this index signature.
         index_symbol: SymbolId = 12;
@@ -1126,7 +1125,7 @@ heap_bits! {
 }
 
 impl SignatureId {
-    // Go: checker/types.go:1638 Signature.HasRestParameter
+    // Go: checker/types.go:1759 Signature.HasRestParameter
     #[inline]
     #[must_use]
     pub fn has_rest_parameter(self) -> bool {

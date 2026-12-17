@@ -109,7 +109,7 @@ pub fn get_identifier_from_entity_name_expression(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/grammarchecks.go:69 checkGrammarRegularExpressionLiteral
+    // Go: checker/grammarchecks.go:76 checkGrammarRegularExpressionLiteral
     // PORT: Go caches the scanner in `c.regExpScanner`; that field is not part
     // of the Rust `Checker` (see checker_p01), so a fresh scanner is used here.
     // The scanner is reset to the same state either way. The Go error callback
@@ -180,7 +180,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:100 checkGrammarPrivateIdentifierExpression
+    // Go: checker/grammarchecks.go:107 checkGrammarPrivateIdentifierExpression
     pub fn check_grammar_private_identifier_expression(&mut self, priv_id: Node) -> bool {
         if get_containing_class(priv_id).is_nil() {
             return self.grammar_error_on_node(
@@ -217,7 +217,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:120 checkGrammarMappedType
+    // Go: checker/grammarchecks.go:127 checkGrammarMappedType
     pub fn check_grammar_mapped_type(&mut self, node: Node) -> bool {
         // PORT: Go reads the `Members` field (a `*NodeList`); the Go
         // `Members()` method returns the same nodes for a mapped type.
@@ -232,7 +232,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:127 checkGrammarDecorator
+    // Go: checker/grammarchecks.go:134 checkGrammarDecorator
     pub fn check_grammar_decorator(&mut self, decorator: Node) -> bool {
         let source_file = get_source_file_of_node(decorator);
         if !self.has_parse_diagnostics(source_file) {
@@ -312,7 +312,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:199 checkGrammarExportDeclaration
+    // Go: checker/grammarchecks.go:206 checkGrammarExportDeclaration
     pub fn check_grammar_export_declaration(&mut self, node: Node) -> bool {
         // PORT: Go reads the `IsTypeOnly` field; the Go `IsTypeOnly()` method
         // returns it for an export declaration.
@@ -326,7 +326,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:206 checkGrammarModuleElementContext
+    // Go: checker/grammarchecks.go:213 checkGrammarModuleElementContext
     pub fn check_grammar_module_element_context(
         &mut self,
         node: Node,
@@ -1144,7 +1144,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:571 reportObviousModifierErrors
+    // Go: checker/grammarchecks.go:580 reportObviousModifierErrors
     pub fn report_obvious_modifier_errors(&mut self, node: Node) -> bool {
         let modifier = self.find_first_illegal_modifier(node);
         if modifier.is_nil() {
@@ -1153,7 +1153,7 @@ impl Checker {
         self.grammar_error_on_first_token(modifier, diag::Modifiers_cannot_appear_here, args![])
     }
 
-    // Go: checker/grammarchecks.go:579 findFirstModifierExcept
+    // Go: checker/grammarchecks.go:588 findFirstModifierExcept
     pub fn find_first_modifier_except(&self, node: Node, allowed_modifier: SyntaxKind) -> Node {
         let modifier = find_modifier(node);
         if modifier.is_some() && modifier.kind() != allowed_modifier {
@@ -1162,7 +1162,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/grammarchecks.go:587 findFirstIllegalModifier
+    // Go: checker/grammarchecks.go:596 findFirstIllegalModifier
     pub fn find_first_illegal_modifier(&self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::GetAccessor
@@ -1218,7 +1218,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/grammarchecks.go:642 reportObviousDecoratorErrors
+    // Go: checker/grammarchecks.go:651 reportObviousDecoratorErrors
     pub fn report_obvious_decorator_errors(&mut self, node: Node) -> bool {
         let decorator = self.find_first_illegal_decorator(node);
         if decorator.is_nil() {
@@ -1227,7 +1227,7 @@ impl Checker {
         self.grammar_error_on_first_token(decorator, diag::Decorators_are_not_valid_here, args![])
     }
 
-    // Go: checker/grammarchecks.go:650 findFirstIllegalDecorator
+    // Go: checker/grammarchecks.go:659 findFirstIllegalDecorator
     pub fn find_first_illegal_decorator(&self, node: Node) -> Node {
         if can_have_illegal_decorators(node) {
             node.modifier_nodes()
@@ -1239,7 +1239,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/grammarchecks.go:659 checkGrammarAsyncModifier
+    // Go: checker/grammarchecks.go:668 checkGrammarAsyncModifier
     pub fn check_grammar_async_modifier(&mut self, node: Node, async_modifier: Node) -> bool {
         match node.kind() {
             SyntaxKind::MethodDeclaration
@@ -1258,7 +1258,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/grammarchecks.go:671 checkGrammarForDisallowedTrailingComma
+    // Go: checker/grammarchecks.go:680 checkGrammarForDisallowedTrailingComma
     pub fn check_grammar_for_disallowed_trailing_comma(
         &mut self,
         list: NodeList,
@@ -1277,7 +1277,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:678 checkGrammarTypeParameterList
+    // Go: checker/grammarchecks.go:687 checkGrammarTypeParameterList
     pub fn check_grammar_type_parameter_list(
         &mut self,
         type_parameters: NodeList,
@@ -1298,7 +1298,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:687 checkGrammarParameterList
+    // Go: checker/grammarchecks.go:696 checkGrammarParameterList
     pub fn check_grammar_parameter_list(&mut self, parameters: NodeList) -> bool {
         let mut seen_optional_parameter = false;
         let parameter_nodes = parameters.nodes();
@@ -1362,7 +1362,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:722 checkGrammarForUseStrictSimpleParameterList
+    // Go: checker/grammarchecks.go:731 checkGrammarForUseStrictSimpleParameterList
     pub fn check_grammar_for_use_strict_simple_parameter_list(&mut self, node: Node) -> bool {
         if self.language_version >= ScriptTarget::ES2016 {
             let body = node.body();
@@ -1422,7 +1422,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:758 checkGrammarFunctionLikeDeclaration
+    // Go: checker/grammarchecks.go:767 checkGrammarFunctionLikeDeclaration
     pub fn check_grammar_function_like_declaration(&mut self, node: Node) -> bool {
         // Prevent cascading error by short-circuit
         let file = get_source_file_of_node(node);
@@ -1439,14 +1439,14 @@ impl Checker {
                 && self.check_grammar_for_use_strict_simple_parameter_list(node))
     }
 
-    // Go: checker/grammarchecks.go:767 checkGrammarClassLikeDeclaration
+    // Go: checker/grammarchecks.go:776 checkGrammarClassLikeDeclaration
     pub fn check_grammar_class_like_declaration(&mut self, node: Node) -> bool {
         let file = get_source_file_of_node(node);
         self.check_grammar_class_declaration_heritage_clauses(node, file)
             || self.check_grammar_type_parameter_list(node.type_parameter_list(), file)
     }
 
-    // Go: checker/grammarchecks.go:772 checkGrammarArrowFunction
+    // Go: checker/grammarchecks.go:781 checkGrammarArrowFunction
     pub fn check_grammar_arrow_function(&mut self, node: Node, file: Node) -> bool {
         if !is_arrow_function(node) {
             return false;
@@ -1483,7 +1483,7 @@ impl Checker {
             )
     }
 
-    // Go: checker/grammarchecks.go:796 checkGrammarIndexSignatureParameters
+    // Go: checker/grammarchecks.go:805 checkGrammarIndexSignatureParameters
     pub fn check_grammar_index_signature_parameters(&mut self, node: Node) -> bool {
         let parameters = node.parameter_list();
         let param_nodes = parameters.nodes();
@@ -1575,7 +1575,7 @@ impl Checker {
         self.check_grammar_modifiers(node) || self.check_grammar_index_signature_parameters(node)
     }
 
-    // Go: checker/grammarchecks.go:845 checkGrammarForAtLeastOneTypeArgument
+    // Go: checker/grammarchecks.go:851 checkGrammarForAtLeastOneTypeArgument
     pub fn check_grammar_for_at_least_one_type_argument(
         &mut self,
         node: Node,
@@ -1597,7 +1597,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:855 checkGrammarTypeArguments
+    // Go: checker/grammarchecks.go:861 checkGrammarTypeArguments
     pub fn check_grammar_type_arguments(&mut self, node: Node, type_arguments: NodeList) -> bool {
         self.check_grammar_for_disallowed_trailing_comma(
             type_arguments,
@@ -1605,7 +1605,7 @@ impl Checker {
         ) || self.check_grammar_for_at_least_one_type_argument(node, type_arguments)
     }
 
-    // Go: checker/grammarchecks.go:859 checkGrammarTaggedTemplateChain
+    // Go: checker/grammarchecks.go:865 checkGrammarTaggedTemplateChain
     pub fn check_grammar_tagged_template_chain(&mut self, node: Node) -> bool {
         if node.question_dot_token().is_some() || node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
         {
@@ -1618,7 +1618,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:866 checkGrammarHeritageClause
+    // Go: checker/grammarchecks.go:872 checkGrammarHeritageClause
     pub fn check_grammar_heritage_clause(&mut self, node: Node) -> bool {
         let types = node.types();
         if self.check_grammar_for_disallowed_trailing_comma(types, diag::Trailing_comma_not_allowed)
@@ -1645,7 +1645,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:885 checkGrammarExpressionWithTypeArguments
+    // Go: checker/grammarchecks.go:891 checkGrammarExpressionWithTypeArguments
     pub fn check_grammar_expression_with_type_arguments(
         &mut self,
         node: Node, /*Union[ExpressionWithTypeArguments, TypeQuery]*/
@@ -1663,7 +1663,7 @@ impl Checker {
         self.check_grammar_type_arguments(node, node.type_argument_list())
     }
 
-    // Go: checker/grammarchecks.go:892 checkGrammarClassDeclarationHeritageClauses
+    // Go: checker/grammarchecks.go:898 checkGrammarClassDeclarationHeritageClauses
     pub fn check_grammar_class_declaration_heritage_clauses(
         &mut self,
         node: Node,
@@ -1742,7 +1742,7 @@ fn file_extension_is_one_of_gc1(path: &str, extensions: &[&str]) -> bool {
 }
 
 impl Checker {
-    // Go: checker/grammarchecks.go:2142 checkGrammarImportAttributeValues
+    // Go: checker/grammarchecks.go:2147 checkGrammarImportAttributeValues
     // PORT: in Go this follows checkGrammarImportClause (grammarchecks_p3.rs).
     // The children of an ImportAttributes node are its `Attributes` list.
     pub fn check_grammar_import_attribute_values(&mut self, node: Node) -> bool {
@@ -1769,7 +1769,7 @@ impl Checker {
         has_error
     }
 
-    // Go: checker/grammarchecks.go:2229 checkGrammarImportAttributesType
+    // Go: checker/grammarchecks.go:2234 checkGrammarImportAttributesType
     pub fn check_grammar_import_attributes_type(&mut self, attributes: Node) -> bool {
         let members = attributes.members();
         for member in members {

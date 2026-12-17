@@ -71,7 +71,7 @@ pub struct Binder<'a> {
     stack_end: usize,
 }
 
-// Go: binder/binder.go:84 ActiveLabel
+// Go: binder/binder.go:88 ActiveLabel
 #[derive(Clone, Copy, Debug)]
 pub struct ActiveLabel {
     pub(super) break_target: FlowNodeId,
@@ -80,7 +80,7 @@ pub struct ActiveLabel {
     pub(super) referenced: bool,
 }
 
-// Go: binder/binder.go:95 BindSourceFile
+// Go: binder/binder.go:99 BindSourceFile
 //
 // PORT: the `OnceLock` of `SourceFile::file_bind` is Go's `file.BindOnce`.
 // Threads can bind different files at the same time.
@@ -96,18 +96,16 @@ pub fn bind_source_file(file: Node) {
 #[must_use]
 pub struct BoundFile {
     /// `None` when the output is taken.
-    file: Option<FileRef<SourceFile>>,
+    file: Option<SharedFile>,
     data: FileBindData,
 }
 
 impl BoundFile {
     /// Gives the output to the file. Panics when the file is bound.
-    pub fn install(self) {
-        let file = self.file.clone().expect("the output is not taken");
-        assert!(
-            file.file_bind.set(self.take()).is_ok(),
-            "file already bound"
-        );
+    pub fn install(mut self) {
+        let file = self.file.take().expect("the output is not taken");
+        let data = std::mem::take(&mut self.data);
+        assert!(file.file_bind.set(data).is_ok(), "file already bound");
     }
 
     fn take(mut self) -> FileBindData {
@@ -135,7 +133,7 @@ pub(crate) static TEST_PANIC_IN_BIND: std::sync::Mutex<Option<(usize, usize)>> =
 #[cfg(test)]
 pub(crate) static TEST_PANIC_BINDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-// Go: binder/binder.go:120 bindSourceFile
+// Go: binder/binder.go:124 bindSourceFile
 /// Binds `file`, which no other thread binds. `program::bind_all` binds the
 /// files this way before anything must see their binder output.
 pub fn bind_source_file_detached(file: Node) -> BoundFile {
@@ -166,7 +164,7 @@ fn bind_source_file_above(file: Node, stack_end: usize) -> BoundFile {
     let source = source_file(file);
     assert!(source.file_bind.get().is_none(), "file already bound");
     let mut bound = BoundFile {
-        file: Some(source.clone()),
+        file: Some(source.share()),
         data: FileBindData::default(),
     };
     let mut b = Binder::new(&source);
@@ -311,7 +309,7 @@ fn statement_count(container: Node) -> usize {
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:132 newSymbol
+    // Go: binder/binder.go:136 newSymbol
     pub(super) fn new_symbol(&mut self, flags: SymbolFlags, name: impl Into<Name>) -> SymbolId {
         self.file_bind.symbol_count += 1;
         #[cfg(test)]
@@ -339,7 +337,7 @@ impl Binder<'_> {
      * @param includes - The SymbolFlags that node has in addition to its declaration type (eg: export, ambient, etc.)
      * @param excludes - The flags which node cannot be declared alongside in a symbol table. Used to report forbidden declarations.
      */
-    // Go: binder/binder.go:148 declareSymbol
+    // Go: binder/binder.go:152 declareSymbol
     pub(super) fn declare_symbol(
         &mut self,
         symbol_table: SymbolTable,
@@ -359,7 +357,7 @@ impl Binder<'_> {
         )
     }
 
-    // Go: binder/binder.go:152 declareSymbolEx
+    // Go: binder/binder.go:156 declareSymbolEx
     pub(super) fn declare_symbol_ex(
         &mut self,
         symbol_table: SymbolTable,
@@ -554,7 +552,7 @@ impl Binder<'_> {
 
     // Should not be called on a declaration with a computed property name,
     // unless it is a well known Symbol.
-    // Go: binder/binder.go:301 getDeclarationName
+    // Go: binder/binder.go:305 getDeclarationName
     pub(super) fn get_declaration_name(&mut self, node: Node) -> Name {
         if is_export_assignment(node) {
             return if node.is_export_equals() {
@@ -644,7 +642,7 @@ impl Binder<'_> {
         ))
     }
 
-    // Go: binder/binder.go:362 getDisplayName
+    // Go: binder/binder.go:366 getDisplayName
     pub(super) fn get_display_name(&mut self, node: Node) -> String {
         let name_node = node.name();
         if name_node.is_some() {
@@ -660,11 +658,11 @@ impl Binder<'_> {
 
 // Private names
 //
-// Go `GetSymbolNameForPrivateIdentifier` (binder.go:374) puts the id of the
+// Go `GetSymbolNameForPrivateIdentifier` (binder.go:378) puts the id of the
 // class symbol in the name. An id depends on the order in which threads take
-// it, so the number here is a key of the class (`class_key`), and
-// `go_symbol_name` puts the id of Go back where the text of a name is shown:
-// in the API and in the node builder.
+// it, so the number here is a key of the class (`class_key`). Where somebody
+// can see a name, or the order of names, `Checker::go_name` puts the id of Go
+// back. `go_symbol_name` is for code without a checker.
 
 fn private_name(number: u128, description: &str) -> String {
     format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{number}@{description}")
@@ -688,7 +686,7 @@ fn key_of_class(class: Node) -> Option<u128> {
     Some(class_key(file.file_name(), index))
 }
 
-// Go: binder/binder.go:374 GetSymbolNameForPrivateIdentifier
+// Go: binder/binder.go:378 GetSymbolNameForPrivateIdentifier
 /// The name that the binder gave to private member `description` of the class
 /// of `containing_class_symbol`. For any other symbol (an interface, a merged
 /// copy of a class) no member has the name, and it is the name of Go.
@@ -708,15 +706,15 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
     private_name(key, description)
 }
 
-/// The text of Go `symbol.Name`, as the API returns it.
+/// The text of Go `symbol.Name` for a symbol of a file. A symbol that a checker
+/// makes can have a private name and no declaration: `Checker::go_name`.
 #[must_use]
 pub fn go_symbol_name(symbol: SymbolId) -> String {
     go_private_name(symbol).unwrap_or_else(|| symbol.name().to_string())
 }
 
 /// `go_symbol_name` for the name of a private member, else None.
-#[must_use]
-pub fn go_private_name(symbol: SymbolId) -> Option<String> {
+fn go_private_name(symbol: SymbolId) -> Option<String> {
     if !symbol.name().is_internal() {
         return None;
     }
@@ -770,7 +768,7 @@ impl PrivateNumbers {
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:378 declareModuleMember
+    // Go: binder/binder.go:382 declareModuleMember
     pub(super) fn declare_module_member(
         &mut self,
         node: Node,
@@ -864,7 +862,7 @@ impl Binder<'_> {
         )
     }
 
-    // Go: binder/binder.go:419 declareClassMember
+    // Go: binder/binder.go:423 declareClassMember
     pub(super) fn declare_class_member(
         &mut self,
         node: Node,
@@ -880,7 +878,7 @@ impl Binder<'_> {
         self.declare_symbol(table, class_symbol, node, symbol_flags, symbol_excludes)
     }
 
-    // Go: binder/binder.go:426 declareSourceFileMember
+    // Go: binder/binder.go:430 declareSourceFileMember
     pub(super) fn declare_source_file_member(
         &mut self,
         node: Node,
@@ -899,7 +897,7 @@ impl Binder<'_> {
         )
     }
 
-    // Go: binder/binder.go:433 declareSymbolAndAddToSymbolTable
+    // Go: binder/binder.go:437 declareSymbolAndAddToSymbolTable
     pub(super) fn declare_symbol_and_add_to_symbol_table(
         &mut self,
         node: Node,
@@ -948,24 +946,24 @@ impl Binder<'_> {
         self.declare_symbol(table, parent, node, symbol_flags, symbol_excludes)
     }
 
-    // Go: binder/binder.go:454 newFlowNode
+    // Go: binder/binder.go:458 newFlowNode
     pub(super) fn new_flow_node(&self, flags: FlowFlags) -> FlowNodeId {
         self.flow_count.set(self.flow_count.get() + 1);
         FlowNodeId::new(&self.heap, flags)
     }
 
-    // Go: binder/binder.go:460 newFlowNodeEx
+    // Go: binder/binder.go:464 newFlowNodeEx
     fn new_flow_node_ex(&self, flags: FlowFlags, node: Node, antecedent: FlowNodeId) -> FlowNodeId {
         self.flow_count.set(self.flow_count.get() + 1);
         FlowNodeId::new_ex(&self.heap, flags, node, antecedent)
     }
 
-    // Go: binder/binder.go:467 createLoopLabel
+    // Go: binder/binder.go:471 createLoopLabel
     pub(super) fn create_loop_label(&self) -> FlowNodeId {
         self.new_flow_node(FlowFlags::LOOP_LABEL)
     }
 
-    // Go: binder/binder.go:471 createBranchLabel
+    // Go: binder/binder.go:475 createBranchLabel
     pub(super) fn create_branch_label(&mut self) -> FlowNodeId {
         match self.free_labels.pop() {
             Some(label) => label,
@@ -973,7 +971,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:475 createReduceLabel
+    // Go: binder/binder.go:479 createReduceLabel
     pub(super) fn create_reduce_label(
         &self,
         target: FlowNodeId,
@@ -1028,7 +1026,7 @@ impl Binder<'_> {
         self.new_flow_node_ex(flags, expression, antecedent)
     }
 
-    // Go: binder/binder.go:499 createFlowMutation
+    // Go: binder/binder.go:509 createFlowMutation
     pub(super) fn create_flow_mutation(
         &mut self,
         flags: FlowFlags,
@@ -1044,7 +1042,7 @@ impl Binder<'_> {
         result
     }
 
-    // Go: binder/binder.go:509 createFlowSwitchClause
+    // Go: binder/binder.go:519 createFlowSwitchClause
     pub(super) fn create_flow_switch_clause(
         &self,
         antecedent: FlowNodeId,
@@ -1062,14 +1060,14 @@ impl Binder<'_> {
         FlowNodeId::new_switch_clause(&self.heap, data, antecedent)
     }
 
-    // Go: binder/binder.go:514 createFlowCall
+    // Go: binder/binder.go:524 createFlowCall
     pub(super) fn create_flow_call(&mut self, antecedent: FlowNodeId, node: Node) -> FlowNodeId {
         set_flow_node_referenced(antecedent);
         self.has_flow_effects = true;
         self.new_flow_node_ex(FlowFlags::CALL, node, antecedent)
     }
 
-    // Go: binder/binder.go:547 addAntecedent
+    // Go: binder/binder.go:557 addAntecedent
     pub(super) fn add_antecedent(&self, label: FlowNodeId, antecedent: FlowNodeId) {
         if antecedent.flags().intersects(FlowFlags::UNREACHABLE) {
             return;
@@ -1083,7 +1081,7 @@ impl Binder<'_> {
         set_flow_node_referenced(antecedent);
     }
 
-    // Go: binder/binder.go:567 finishFlowLabel
+    // Go: binder/binder.go:577 finishFlowLabel
     //
     // PORT: a label with fewer than two antecedents is not in the flow graph.
     // The next `create_branch_label` uses it again, with a new list.
@@ -1100,7 +1098,7 @@ impl Binder<'_> {
     }
 }
 
-// Go: binder/binder.go:538 setFlowNodeReferenced
+// Go: binder/binder.go:548 setFlowNodeReferenced
 fn set_flow_node_referenced(flow: FlowNodeId) {
     // On first reference we set the Referenced flag, thereafter we set the Shared flag
     let flags = flow.flags();
@@ -1130,7 +1128,7 @@ pub(super) fn note_parse_error(mut node: Node) {
 }
 
 impl Binder<'_> {
-    // Go: binder/binder.go:577 bind
+    // Go: binder/binder.go:587 bind
     //
     // PERF: half of all nodes are tokens. Every call here is a tail call, so
     // the function saves no register for them.
@@ -1471,7 +1469,7 @@ impl Binder<'_> {
         self.check_strict_mode_binary_expression(node);
     }
 
-    // Go: binder/binder.go:752 bindPropertyWorker
+    // Go: binder/binder.go:762 bindPropertyWorker
     pub(super) fn bind_property_worker(&mut self, node: Node) {
         let (includes, excludes) = if is_auto_accessor_property_declaration(node) {
             (SymbolFlags::ACCESSOR, SymbolFlags::ACCESSOR_EXCLUDES)
@@ -1485,7 +1483,7 @@ impl Binder<'_> {
         );
     }
 
-    // Go: binder/binder.go:759 bindSourceFileIfExternalModule
+    // Go: binder/binder.go:769 bindSourceFileIfExternalModule
     pub(super) fn bind_source_file_if_external_module(&mut self) {
         let file = self.file;
         set_export_context_flag(file);
@@ -1506,13 +1504,13 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:772 bindSourceFileAsExternalModule
+    // Go: binder/binder.go:782 bindSourceFileAsExternalModule
     pub(super) fn bind_source_file_as_external_module(&mut self) {
         let name = format!("\"{}\"", remove_file_extension(self.info.file_name()));
         self.bind_anonymous_declaration(self.file, SymbolFlags::VALUE_MODULE, name);
     }
 
-    // Go: binder/binder.go:776 bindModuleDeclaration
+    // Go: binder/binder.go:786 bindModuleDeclaration
     pub(super) fn bind_module_declaration(&mut self, node: Node) {
         set_export_context_flag(node);
         if is_ambient_module(node) {
@@ -1582,7 +1580,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:821 declareModuleSymbol
+    // Go: binder/binder.go:831 declareModuleSymbol
     pub(super) fn declare_module_symbol(&mut self, node: Node) -> ModuleInstanceState {
         let state = get_module_instance_state_in(node, &mut self.searched_blocks);
         // PERF: only a trace shows the ids.
@@ -1604,7 +1602,7 @@ impl Binder<'_> {
         state
     }
 
-    // Go: binder/binder.go:828 bindNamespaceExportDeclaration
+    // Go: binder/binder.go:838 bindNamespaceExportDeclaration
     pub(super) fn bind_namespace_export_declaration(&mut self, node: Node) {
         if !node.modifiers().is_nil() {
             self.error_on_node(node, diag::Modifiers_cannot_appear_here, args![]);
@@ -1639,7 +1637,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:844 bindImportClause
+    // Go: binder/binder.go:854 bindImportClause
     pub(super) fn bind_import_clause(&mut self, node: Node) {
         if node.name().is_some() {
             self.declare_symbol_and_add_to_symbol_table(
@@ -1650,7 +1648,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:850 bindExportDeclaration
+    // Go: binder/binder.go:860 bindExportDeclaration
     pub(super) fn bind_export_declaration(&mut self, node: Node) {
         let export_clause = node.export_clause();
         let container_symbol = self.container.symbol();
@@ -1678,7 +1676,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:863 bindExportAssignment
+    // Go: binder/binder.go:873 bindExportAssignment
     pub(super) fn bind_export_assignment(&mut self, node: Node) {
         let container_symbol = self.container.symbol();
         if container_symbol.is_nil() && is_export_assignment(node) {
@@ -1707,7 +1705,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:880 bindJsxAttributes
+    // Go: binder/binder.go:890 bindJsxAttributes
     pub(super) fn bind_jsx_attributes(&mut self, node: Node) {
         self.bind_anonymous_declaration(
             node,
@@ -1716,7 +1714,7 @@ impl Binder<'_> {
         );
     }
 
-    // Go: binder/binder.go:884 bindJsxAttribute
+    // Go: binder/binder.go:894 bindJsxAttribute
     pub(super) fn bind_jsx_attribute(
         &mut self,
         node: Node,
@@ -1727,7 +1725,7 @@ impl Binder<'_> {
     }
 }
 
-// Go: binder/binder.go:888 setExportContextFlag
+// Go: binder/binder.go:898 setExportContextFlag
 fn set_export_context_flag(node: Node) {
     // A declaration source file or ambient module declaration that contains no export declarations (but possibly regular
     // declarations with export modifiers) is an export context in which declarations are implicitly exported.
@@ -1739,7 +1737,7 @@ fn set_export_context_flag(node: Node) {
     }
 }
 
-// Go: binder/binder.go:898 hasExportDeclarations
+// Go: binder/binder.go:908 hasExportDeclarations
 fn has_export_declarations(node: Node) -> bool {
     let block = if is_module_declaration(node) {
         node.body()

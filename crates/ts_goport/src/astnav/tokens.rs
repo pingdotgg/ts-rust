@@ -13,7 +13,7 @@ use crate::gostd::strings::memmem;
 use std::borrow::Cow;
 use std::cell::Cell;
 
-// Go: astnav/tokens.go:12 shouldRescanLessThanLessThanToken
+// Go: astnav/tokens.go:14 shouldRescanLessThanLessThanToken
 fn should_rescan_less_than_less_than_token(
     s: &Scanner,
     containing_node: Node,
@@ -22,7 +22,7 @@ fn should_rescan_less_than_less_than_token(
     token == SyntaxKind::LessThanLessThanToken && is_jsx_child(containing_node)
 }
 
-// Go: astnav/tokens.go:16 scanNavigationToken
+// Go: astnav/tokens.go:18 scanNavigationToken
 fn scan_navigation_token(s: &mut Scanner, containing_node: Node) -> SyntaxKind {
     let token = s.token();
     if should_rescan_less_than_less_than_token(s, containing_node, token) {
@@ -31,7 +31,7 @@ fn scan_navigation_token(s: &mut Scanner, containing_node: Node) -> SyntaxKind {
     token
 }
 
-// Go: astnav/tokens.go:24 GetTouchingPropertyName
+// Go: astnav/tokens.go:26 GetTouchingPropertyName
 pub fn get_touching_property_name(source_file: Node, position: i32) -> Node {
     get_token_at_position_unexported(
         source_file,
@@ -169,7 +169,7 @@ pub fn get_possible_symbol_reference_positions(
     positions
 }
 
-// Go: astnav/tokens.go:30 GetTouchingToken
+// Go: astnav/tokens.go:91 GetTouchingToken
 pub fn get_touching_token(source_file: Node, position: i32) -> Node {
     get_token_at_position_unexported(
         source_file,
@@ -179,7 +179,7 @@ pub fn get_touching_token(source_file: Node, position: i32) -> Node {
     )
 }
 
-// Go: astnav/tokens.go:34 GetTokenAtPosition
+// Go: astnav/tokens.go:95 GetTokenAtPosition
 pub fn get_token_at_position(source_file: Node, position: i32) -> Node {
     get_token_at_position_unexported(
         source_file,
@@ -192,7 +192,7 @@ pub fn get_token_at_position(source_file: Node, position: i32) -> Node {
 // PORT: Go `getTokenAtPosition` has the same snake name as the exported
 // `GetTokenAtPosition`. The exported one keeps the plain name because other
 // packages call it; this private one gets the `_unexported` suffix.
-// Go: astnav/tokens.go:38 getTokenAtPosition
+// Go: astnav/tokens.go:99 getTokenAtPosition
 fn get_token_at_position_unexported(
     source_file: Node,
     position: i32,
@@ -459,7 +459,7 @@ fn get_token_at_position_unexported(
     }
 }
 
-// Go: astnav/tokens.go:276 getPosition
+// Go: astnav/tokens.go:338 getPosition
 fn get_position(node: Node, source_file: Node, allow_position_in_leading_trivia: bool) -> i32 {
     if allow_position_in_leading_trivia {
         return node.pos();
@@ -467,7 +467,7 @@ fn get_position(node: Node, source_file: Node, allow_position_in_leading_trivia:
     get_token_pos_of_node(node, source_file, true /*includeJSDoc*/)
 }
 
-// Go: astnav/tokens.go:312 VisitEachChildAndJSDoc
+// Go: astnav/tokens.go:374 VisitEachChildAndJSDoc
 /// Calls `visit_node` for each JSDoc comment and each child node of `node`,
 /// and `visit_nodes` for each child list, in Go's order.
 // PORT: Go's callbacks return the node for the update of `VisitEachChild`,
@@ -506,14 +506,14 @@ pub fn visit_each_child_and_js_doc(
     }
 }
 
-// Go: astnav/tokens.go:330 comparisonLessThan
+// Go: astnav/tokens.go:395 comparisonLessThan
 const COMPARISON_LESS_THAN: i32 = -1;
-// Go: astnav/tokens.go:331 comparisonEqualTo
+// Go: astnav/tokens.go:396 comparisonEqualTo
 const COMPARISON_EQUAL_TO: i32 = 0;
-// Go: astnav/tokens.go:332 comparisonGreaterThan
+// Go: astnav/tokens.go:397 comparisonGreaterThan
 const COMPARISON_GREATER_THAN: i32 = 1;
 
-// Go: astnav/tokens.go:339 FindPrecedingToken
+// Go: astnav/tokens.go:404 FindPrecedingToken
 /// Finds the leftmost token satisfying `position < token.End()`.
 /// If the leftmost token satisfying `position < token.End()` is invalid, or if position
 /// is in the trivia of that leftmost token,
@@ -703,7 +703,7 @@ fn previous_non_reparsed(nodes: &[Node], index: usize) -> Node {
         .unwrap_or(Node::NIL)
 }
 
-// Go: astnav/tokens.go:465 isValidPrecedingNode
+// Go: astnav/tokens.go:562 isValidPrecedingNode
 fn is_valid_preceding_node(node: Node, source_file: Node) -> bool {
     if node.kind() == SyntaxKind::EndOfFile {
         return node.js_doc(source_file).len() > 0;
@@ -713,12 +713,12 @@ fn is_valid_preceding_node(node: Node, source_file: Node) -> bool {
     !(is_whitespace_only_jsx_text(node) || width == 0)
 }
 
-// Go: astnav/tokens.go:474 GetStartOfNode
+// Go: astnav/tokens.go:571 GetStartOfNode
 pub fn get_start_of_node(node: Node, file: Node, include_js_doc: bool) -> i32 {
     get_token_pos_of_node(node, file, include_js_doc)
 }
 
-// Go: astnav/tokens.go:480 findRightmostValidToken
+// Go: astnav/tokens.go:577 findRightmostValidToken
 /// Looks for rightmost valid token in the range [startPos, endPos).
 /// If position is >= 0, looks for rightmost valid token that precedes or touches that position.
 fn find_rightmost_valid_token(
@@ -995,7 +995,7 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
     find(parent, previous_token, file)
 }
 
-// Go: astnav/tokens.go:728 shouldSkipChild
+// Go: astnav/tokens.go:823 shouldSkipChild
 fn should_skip_child(node: Node) -> bool {
     node.kind() == SyntaxKind::JsDoc
         || node.kind() == SyntaxKind::JsDocText
@@ -1005,7 +1005,7 @@ fn should_skip_child(node: Node) -> bool {
         || is_js_doc_tag(node)
 }
 
-// Go: astnav/tokens.go:739 FindChildOfKind
+// Go: astnav/tokens.go:834 FindChildOfKind
 /// FindChildOfKind searches for a child node or token of the specified kind within a containing node.
 /// This function scans through both AST nodes and intervening tokens to find the first match.
 pub fn find_child_of_kind(containing_node: Node, kind: SyntaxKind, source_file: Node) -> Node {

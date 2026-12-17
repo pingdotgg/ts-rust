@@ -6,7 +6,7 @@ use ts_goport::lsp::lsproto;
 use super::lsp_server_completion_test::init_completion_client;
 
 child_test! {
-    // Go: server_projectreference_updates_test.go:67 TestReferencesAfterAncestorProjectConfigDeletion1
+    // Go: server_projectreference_updates_test.go:68 TestReferencesAfterAncestorProjectConfigDeletion1
     fn references_after_ancestor_project_config_deletion1() {
         // Go: initMutableLSPClient (server_projectreference_updates_test.go:19) is
         // initCompletionClient with Cwd "/root" and the map FS kept for edits.

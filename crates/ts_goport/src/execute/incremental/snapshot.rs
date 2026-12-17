@@ -206,7 +206,7 @@ impl BuildInfoDiagnostic {
         }
     }
 
-    // Go: incremental/programtosnapshot.go:448 astDiagToBuildInfoDiag
+    // Go: incremental/programtosnapshot.go:485 astDiagToBuildInfoDiag
     #[must_use]
     pub fn from_diagnostic(d: &Diagnostic) -> Self {
         let mut b = Self::new(d, d.file());
@@ -341,13 +341,13 @@ impl Snapshot {
         }
     }
 
-    // Go: incremental/snapshot.go:354 addFileToChangeSet
+    // Go: incremental/snapshot.go:357 addFileToChangeSet
     pub fn add_file_to_change_set(&mut self, file_path: Path) {
         self.changed_files_set.insert(file_path);
         self.build_info_emit_pending = true;
     }
 
-    // Go: incremental/snapshot.go:359 addFileToAffectedFilesPendingEmit
+    // Go: incremental/snapshot.go:362 addFileToAffectedFilesPendingEmit
     pub fn add_file_to_affected_files_pending_emit(
         &mut self,
         file_path: Path,
@@ -366,7 +366,7 @@ impl Snapshot {
         self.build_info_emit_pending = true;
     }
 
-    // Go: incremental/snapshot.go:368 getAllFilesExcludingDefaultLibraryFile
+    // Go: incremental/snapshot.go:371 getAllFilesExcludingDefaultLibraryFile
     pub fn get_all_files_excluding_default_library_file(&self, first_source_file: Node) -> &[Node] {
         self.all_files_excluding_default_library_file
             .get_or_init(|| {
@@ -389,7 +389,7 @@ impl Snapshot {
             })
     }
 
-    // Go: incremental/snapshot.go:396 computeSignatureWithDiagnostics
+    // Go: incremental/snapshot.go:399 computeSignatureWithDiagnostics
     #[must_use]
     pub fn compute_signature_with_diagnostics(
         &self,
@@ -400,13 +400,13 @@ impl Snapshot {
         compute_signature_with_diagnostics(file, text, data, self.hash_with_text)
     }
 
-    // Go: incremental/snapshot.go:437 computeHash
+    // Go: incremental/snapshot.go:440 computeHash
     #[must_use]
     pub fn compute_hash(&self, text: &str) -> String {
         compute_hash(text, self.hash_with_text)
     }
 
-    // Go: incremental/snapshot.go:441 canUseIncrementalState
+    // Go: incremental/snapshot.go:444 canUseIncrementalState
     #[must_use]
     pub fn can_use_incremental_state(&self) -> bool {
         if !self.options.is_incremental() && self.options.build.is_true() {
@@ -417,7 +417,7 @@ impl Snapshot {
     }
 }
 
-// Go: incremental/snapshot.go:389 getTextHandlingSourceMapForSignature
+// Go: incremental/snapshot.go:392 getTextHandlingSourceMapForSignature
 // The position does not count the BOM of `emitBOM`, so the cut can be in a char.
 #[must_use]
 pub fn get_text_handling_source_map_for_signature<'a>(
@@ -430,7 +430,7 @@ pub fn get_text_handling_source_map_for_signature<'a>(
     Cow::Borrowed(text)
 }
 
-// Go: incremental/snapshot.go:396 computeSignatureWithDiagnostics
+// Go: incremental/snapshot.go:399 computeSignatureWithDiagnostics
 // PORT: the body of the Go method, as a free function over `hashWithText`,
 // so emit `WriteFile` callbacks on the checker threads can call it without
 // the snapshot.
@@ -449,7 +449,7 @@ pub fn compute_signature_with_diagnostics(
     compute_hash(&builder, hash_with_text)
 }
 
-// Go: incremental/snapshot.go:405 diagnosticToStringBuilder
+// Go: incremental/snapshot.go:408 diagnosticToStringBuilder
 pub fn diagnostic_to_string_builder(
     diagnostic: Option<&Diagnostic>,
     file: Node,

@@ -529,7 +529,7 @@ pub fn unmarshal_read_value(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonErr
 /// the method is wrapped in a `SemanticError` for the JSON kind of the value
 /// and the Go type `go_type` (`T`), and stays in the error chain.
 ///
-/// Used for `lsproto.Message` (lsp server.go:121 `json.Unmarshal(data, req)`).
+/// Used for `lsproto.Message` (lsp server.go:146 `json.Unmarshal(data, req)`).
 ///
 /// PORT: Go collapses a `SemanticError` that the method returns into the
 /// outer one; no port method returns one.

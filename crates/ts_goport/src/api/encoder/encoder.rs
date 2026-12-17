@@ -46,7 +46,7 @@ pub const NODE_DATA_TYPE_MASK: u32 = 0xc0_00_00_00;
 pub const NODE_DATA_CHILD_MASK: u32 = 0x00_00_00_ff;
 pub const NODE_DATA_STRING_INDEX_MASK: u32 = 0x00_ff_ff_ff;
 
-// Go: api/encoder/encoder.go:45 SyntaxKindNodeList
+// Go: api/encoder/encoder.go:47 SyntaxKindNodeList
 pub const SYNTAX_KIND_NODE_LIST: u32 = u32::MAX;
 
 // Go: api/encoder/encoder.go:49 HeaderOffsetMetadata ... HeaderSize
@@ -348,13 +348,13 @@ pub fn go_kind_string(kind: i16) -> String {
     format!("Kind({kind})")
 }
 
-// Go: api/encoder/encoder.go:312 SourceFileHash
+// Go: api/encoder/encoder.go:313 SourceFileHash
 /// SourceFileHash returns the 128-bit content hash for a source file as a hex string.
 pub fn source_file_hash(source_file: Node) -> String {
     format!("{:032x}", content_hash(source_file))
 }
 
-// Go: api/encoder/encoder.go:318 encodeParseOptions
+// Go: api/encoder/encoder.go:319 encodeParseOptions
 /// encodeParseOptions encodes the per-file ExternalModuleIndicatorOptions as a uint32 bitmask.
 fn encode_parse_options(opts: ExternalModuleIndicatorOptions) -> u32 {
     let mut bits: u32 = 0;
@@ -367,7 +367,7 @@ fn encode_parse_options(opts: ExternalModuleIndicatorOptions) -> u32 {
     bits
 }
 
-// Go: api/encoder/encoder.go:330 NodeIndexTable
+// Go: api/encoder/encoder.go:331 NodeIndexTable
 /// NodeIndexTable maps between AST nodes and their encoder indices for O(1) node handle resolution.
 // PORT: Go `sortedOnce sync.Once` and `sortedIdx []uint32` are one `OnceLock`.
 pub struct NodeIndexTable {
@@ -377,7 +377,7 @@ pub struct NodeIndexTable {
     sorted_idx: OnceLock<Vec<u32>>,
 }
 
-// Go: api/encoder/encoder.go:336 nodeIndexTableKey
+// Go: api/encoder/encoder.go:337 nodeIndexTableKey
 static NODE_INDEX_TABLE_KEY: LazyLock<SourceFileDataKey<Arc<NodeIndexTable>>> =
     LazyLock::new(new_source_file_data_key::<Arc<NodeIndexTable>>);
 
@@ -389,7 +389,7 @@ impl NodeIndexTable {
         })
     }
 
-    // Go: api/encoder/encoder.go:342 (*NodeIndexTable).GetIndex
+    // Go: api/encoder/encoder.go:343 (*NodeIndexTable).GetIndex
     /// GetIndex returns the encoder index for the given node.
     /// On the first call the sortedIdx array is built (O(n log n) sort on a flat []uint32),
     /// then subsequent calls use binary search (O(log n)). This turns out to be much faster than
@@ -444,7 +444,7 @@ fn sort_by_node(nodes: &[Node]) -> Vec<u32> {
     by_node
 }
 
-// Go: api/encoder/encoder.go:370 BuildNodeIndexTable
+// Go: api/encoder/encoder.go:386 BuildNodeIndexTable
 /// BuildNodeIndexTable walks the AST in the same order as encodeTree and builds
 /// a NodeIndexTable without performing the full binary encoding. This is used to
 /// eagerly create index tables for files that need node handles before getSourceFile
@@ -488,7 +488,7 @@ pub fn build_node_index_table(source_file: Node) -> Arc<NodeIndexTable> {
     NodeIndexTable::new(nodes)
 }
 
-// Go: api/encoder/encoder.go:416 GetNodeIndexTable
+// Go: api/encoder/encoder.go:432 GetNodeIndexTable
 pub fn get_node_index_table(source_file: Node) -> Arc<NodeIndexTable> {
     crate::ast::source_file_ls::source_file_get_or_compute_data(
         source_file,
@@ -497,7 +497,7 @@ pub fn get_node_index_table(source_file: Node) -> Arc<NodeIndexTable> {
     )
 }
 
-// Go: api/encoder/encoder.go:422 EncodeSourceFile
+// Go: api/encoder/encoder.go:438 EncodeSourceFile
 /// EncodeSourceFile encodes an entire source file AST into the binary format.
 /// Returns the encoded bytes and a NodeIndexTable mapping encoder indices to AST nodes.
 pub fn encode_source_file(source_file: Node) -> Result<(Vec<u8>, Arc<NodeIndexTable>), GoError> {
@@ -517,14 +517,14 @@ pub fn set_source_file_lease(data: &mut [u8], lease: u64) {
         .copy_from_slice(&lease.to_le_bytes());
 }
 
-// Go: api/encoder/encoder.go:439 SetSourceFileID (ts#64518)
+// Go: api/encoder/encoder.go:455 SetSourceFileID (ts#64518)
 /// SetSourceFileID sets the source file node ID used to validate remote references.
 pub fn set_source_file_id(data: &mut [u8], id: u64) {
     data[HEADER_OFFSET_SOURCE_FILE_ID..HEADER_OFFSET_SOURCE_FILE_ID + 8]
         .copy_from_slice(&id.to_le_bytes());
 }
 
-// Go: api/encoder/encoder.go:442 EncodeNode
+// Go: api/encoder/encoder.go:463 EncodeNode
 /// EncodeNode encodes an arbitrary AST node and its descendants into the binary format.
 /// The sourceFile is needed to provide the source text for efficient string encoding.
 /// When encoding a non-SourceFile node, the header hash and parse options fields will be zero.
@@ -537,7 +537,7 @@ pub fn encode_node(
     encode_tree(node, source_file)
 }
 
-// Go: api/encoder/encoder.go:446 encodeTree
+// Go: api/encoder/encoder.go:467 encodeTree
 fn encode_tree(
     root_node: Node,
     source_file: Node,
@@ -808,20 +808,20 @@ impl TreeEncoder<'_> {
         mask
     }
 
-    // Go: api/encoder/encoder.go:662 getNodeData
+    // Go: api/encoder/encoder.go:683 getNodeData
     /// `visit` adds the mask of the children.
     fn node_data(&mut self, node: Node, kind: SyntaxKind) -> u32 {
         let t = get_node_data_type(kind);
         t | get_node_common_data(node, kind)
             | match t {
                 NODE_DATA_TYPE_CHILDREN => 0,
-                // Go: api/encoder/encoder_generated.go:661 recordNodeStrings
+                // Go: api/encoder/encoder_generated.go:666 recordNodeStrings
                 NODE_DATA_TYPE_STRING => self.strs.add(node.text(), kind, node.pos(), node.end()),
                 _ => self.record_extended_data(node, kind),
             }
     }
 
-    // Go: api/encoder/encoder_generated.go:682 recordExtendedData
+    // Go: api/encoder/encoder_generated.go:687 recordExtendedData
     /// The text, the raw text of a template part, and the flags of a literal,
     /// or the fields of a SourceFile. Returns the offset of the record.
     fn record_extended_data(&mut self, node: Node, kind: SyntaxKind) -> u32 {
@@ -848,7 +848,7 @@ impl TreeEncoder<'_> {
         offset
     }
 
-    // Go: api/encoder/encoder.go:678 recordExtendedData_SourceFile
+    // Go: api/encoder/encoder.go:699 recordExtendedData_SourceFile
     fn record_source_file(&mut self, sf: Node) {
         let file = crate::ast::source_file(sf);
         let unknown = SyntaxKind::Unknown;
@@ -938,7 +938,7 @@ impl TreeEncoder<'_> {
     }
 }
 
-// Go: api/encoder/encoder.go:655 appendUint32s
+// Go: api/encoder/encoder.go:676 appendUint32s
 pub fn append_uint32s(buf: &mut Vec<u8>, values: &[u32]) {
     for &value in values {
         buf.extend_from_slice(&value.to_le_bytes());
@@ -950,10 +950,10 @@ fn put_uint32(buf: &mut [u8], offset: usize, value: u32) {
     buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-// Go: api/encoder/encoder.go:676 noStructuredData
+// Go: api/encoder/encoder.go:697 noStructuredData
 const NO_STRUCTURED_DATA: u32 = 0xFFFFFFFF;
 
-// Go: api/encoder/encoder.go:750 encodeFileReferences
+// Go: api/encoder/encoder.go:771 encodeFileReferences
 /// encodeFileReferences encodes a slice of FileReferences as a msgpack array of tuples
 /// into the structured data buffer. Returns the byte offset into the buffer, or
 /// noStructuredData (0xFFFFFFFF) if the slice is empty.
@@ -979,7 +979,7 @@ fn encode_file_references(
     offset
 }
 
-// Go: api/encoder/encoder.go:771 encodeNodeIndexArray, :786 encodeModuleAugmentations
+// Go: api/encoder/encoder.go:792 encodeNodeIndexArray, :807 encodeModuleAugmentations
 /// encodeNodeIndexArray encodes a slice of LiteralLikeNodes as a msgpack array of
 /// uint node indices. Returns the byte offset into the buffer, or noStructuredData
 /// if the slice is empty.
@@ -999,7 +999,7 @@ fn encode_node_index_array(
     offset
 }
 
-// Go: api/encoder/encoder.go:800 encodeStringArray
+// Go: api/encoder/encoder.go:821 encodeStringArray
 /// encodeStringArray encodes a slice of strings as a msgpack array of strings.
 /// Returns the byte offset into the buffer, or noStructuredData if the slice is empty.
 fn encode_string_array(strs: &[impl AsRef<str>], buf: &mut Vec<u8>) -> u32 {
@@ -1014,7 +1014,7 @@ fn encode_string_array(strs: &[impl AsRef<str>], buf: &mut Vec<u8>) -> u32 {
     offset
 }
 
-// Go: api/encoder/encoder.go:812 encodeSpanMap
+// Go: api/encoder/encoder.go:833 encodeSpanMap
 fn encode_span_map(
     m: &spanmap::SpanMap,
     virtual_positions: &PositionMap,
@@ -1046,7 +1046,7 @@ fn encode_span_map(
     offset
 }
 
-// Go: api/encoder/encoder.go:841 encodeDiagnosticDirectives
+// Go: api/encoder/encoder.go:862 encodeDiagnosticDirectives
 fn encode_diagnostic_directives(
     directives: &[MappedDiagnosticDirective],
     virtual_positions: &PositionMap,
@@ -1073,7 +1073,7 @@ fn encode_diagnostic_directives(
 
 // Minimal msgpack writers for the structured data section.
 
-// Go: api/encoder/encoder.go:865 msgpackWriteArrayHeader
+// Go: api/encoder/encoder.go:886 msgpackWriteArrayHeader
 fn msgpack_write_array_header(buf: &mut Vec<u8>, length: usize) {
     if length <= 0x0f {
         buf.push(0x90 | length as u8);
@@ -1092,7 +1092,7 @@ fn msgpack_write_array_header(buf: &mut Vec<u8>, length: usize) {
     ]);
 }
 
-// Go: api/encoder/encoder.go:875 msgpackWriteUint
+// Go: api/encoder/encoder.go:896 msgpackWriteUint
 fn msgpack_write_uint(buf: &mut Vec<u8>, value: u32) {
     if value <= 0x7f {
         buf.push(value as u8);
@@ -1115,7 +1115,7 @@ fn msgpack_write_uint(buf: &mut Vec<u8>, value: u32) {
     ]);
 }
 
-// Go: api/encoder/encoder.go:888 msgpackWriteString
+// Go: api/encoder/encoder.go:909 msgpackWriteString
 fn msgpack_write_string(buf: &mut Vec<u8>, s: &str) {
     let n = s.len();
     if n <= 0x1f {
@@ -1136,7 +1136,7 @@ fn msgpack_write_string(buf: &mut Vec<u8>, s: &str) {
     buf.extend_from_slice(s.as_bytes());
 }
 
-// Go: api/encoder/encoder.go:902 msgpackWriteBool
+// Go: api/encoder/encoder.go:923 msgpackWriteBool
 fn msgpack_write_bool(buf: &mut Vec<u8>, value: bool) {
     if value {
         buf.push(0xc3);

@@ -5,19 +5,19 @@ use crate::prelude::*;
 
 // ── Access kinds ──────────────────────────────────────────────────────
 
-// Go: ast.go:1193 IsWriteOnlyAccess
+// Go: ast.go:1198 IsWriteOnlyAccess
 #[must_use]
 pub fn is_write_only_access(node: Node) -> bool {
     access_kind(node) == AccessKind::WRITE
 }
 
-// Go: ast.go:1197 IsWriteAccess
+// Go: ast.go:1202 IsWriteAccess
 #[must_use]
 pub fn is_write_access(node: Node) -> bool {
     access_kind(node) != AccessKind::READ
 }
 
-// Go: ast.go:1201 IsWriteAccessForReference
+// Go: ast.go:1206 IsWriteAccessForReference
 #[must_use]
 pub fn is_write_access_for_reference(node: Node) -> bool {
     let decl = get_declaration_from_name(node);
@@ -26,7 +26,7 @@ pub fn is_write_access_for_reference(node: Node) -> bool {
         || is_write_access(node)
 }
 
-// Go: ast.go:1206 GetDeclarationFromName
+// Go: ast.go:1211 GetDeclarationFromName
 /// The declaration that `name` names, or nil.
 #[must_use]
 pub fn get_declaration_from_name(name: Node) -> Node {
@@ -81,7 +81,7 @@ pub fn get_declaration_from_name(name: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast.go:1252 declarationIsWriteAccess
+// Go: ast.go:1257 declarationIsWriteAccess
 fn declaration_is_write_access(decl: Node) -> bool {
     if decl.is_nil() {
         return false;
@@ -139,7 +139,7 @@ fn declaration_is_write_access(decl: Node) -> bool {
     }
 }
 
-// Go: ast.go:1331 IsArrayLiteralOrObjectLiteralDestructuringPattern
+// Go: ast.go:1336 IsArrayLiteralOrObjectLiteralDestructuringPattern
 #[must_use]
 pub fn is_array_literal_or_object_literal_destructuring_pattern(node: Node) -> bool {
     if !(is_array_literal_expression(node) || is_object_literal_expression(node)) {
@@ -165,7 +165,7 @@ pub fn is_array_literal_or_object_literal_destructuring_pattern(node: Node) -> b
     is_array_literal_or_object_literal_destructuring_pattern(parent)
 }
 
-// Go: ast.go:1355 accessKind
+// Go: ast.go:1360 accessKind
 fn access_kind(node: Node) -> AccessKind {
     let parent = node.parent();
     let write_if = |cond: bool| {
@@ -226,7 +226,7 @@ fn access_kind(node: Node) -> AccessKind {
     }
 }
 
-// Go: ast.go:1416 reverseAccessKind
+// Go: ast.go:1421 reverseAccessKind
 fn reverse_access_kind(a: AccessKind) -> AccessKind {
     if a == AccessKind::READ {
         AccessKind::WRITE
@@ -239,20 +239,20 @@ fn reverse_access_kind(a: AccessKind) -> AccessKind {
     }
 }
 
-// Go: ast.go:1757 IsTypeOrJSTypeAliasDeclaration
+// Go: ast.go:1766 IsTypeOrJSTypeAliasDeclaration
 #[must_use]
 pub fn is_type_or_js_type_alias_declaration(node: Node) -> bool {
     node.kind() == SyntaxKind::TypeAliasDeclaration
         || node.kind() == SyntaxKind::JsTypeAliasDeclaration
 }
 
-// Go: ast.go:1803 IsImportDeclarationOrJSImportDeclaration
+// Go: ast.go:1812 IsImportDeclarationOrJSImportDeclaration
 #[must_use]
 pub fn is_import_declaration_or_js_import_declaration(node: Node) -> bool {
     node.kind() == SyntaxKind::ImportDeclaration || node.kind() == SyntaxKind::JsImportDeclaration
 }
 
-// Go: ast.go:1829 IsAnyExportAssignment
+// Go: ast.go:1838 IsAnyExportAssignment
 #[must_use]
 pub fn is_any_export_assignment(node: Node) -> bool {
     node.kind() == SyntaxKind::ExportAssignment
@@ -261,7 +261,7 @@ pub fn is_any_export_assignment(node: Node) -> bool {
 // ── JSDoc ─────────────────────────────────────────────────────────────
 
 impl Node {
-    // Go: ast.go:1488 JSDoc
+    // Go: ast.go:1497 JSDoc
     /// The JSDoc nodes of this node. Pass `Node::NIL` for `file` to walk up
     /// to the source file. The parse of `file` must be complete
     /// (`register_source_file`).
@@ -270,7 +270,7 @@ impl Node {
         self.js_doc_or(file, SourceFile::resolve_js_doc)
     }
 
-    // Go: ast.go:1506 EagerJSDoc
+    // Go: ast.go:1515 EagerJSDoc
     /// JSDoc nodes that are already parsed and cached. It never parses.
     #[must_use]
     pub fn eager_js_doc(self, file: Node) -> NodeSlice {
@@ -303,7 +303,7 @@ impl Node {
 // ── Import attributes ─────────────────────────────────────────────────
 
 impl Node {
-    // Go: ast.go:2142 (*ImportAttributesNode).GetResolutionModeOverride
+    // Go: ast.go:2151 (*ImportAttributesNode).GetResolutionModeOverride
     /// The `resolution-mode` from an import attributes node, and whether
     /// one was given. The node can be nil.
     // PORT: Go `grammarErrorOnNode` is a nil-able func; `None` is Go nil.

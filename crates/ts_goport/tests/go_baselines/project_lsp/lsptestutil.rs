@@ -73,12 +73,12 @@ impl lsp::Writer for LspWriter {
     }
 }
 
-// Go: lspclient.go:60 ServerRequestHandler
+// Go: lspclient.go:50 ServerRequestHandler
 // ServerRequestHandler handles server-initiated requests and returns the response to send back.
 pub type ServerRequestHandler =
     Arc<dyn Fn(&lsproto::RequestMessage) -> Option<lsproto::ResponseMessage> + Send + Sync>;
 
-// Go: lspclient.go:63 ServerNotificationHandler
+// Go: lspclient.go:53 ServerNotificationHandler
 // ServerNotificationHandler handles server-initiated notifications (e.g., $/progress).
 pub type ServerNotificationHandler = Arc<dyn Fn(&lsproto::RequestMessage) + Send + Sync>;
 
@@ -101,7 +101,7 @@ pub struct ServerSetup {
     pub run_external_code: bool,
 }
 
-// Go: lspclient.go:66 LSPClient
+// Go: lspclient.go:56 LSPClient
 // LSPClient provides infrastructure for communicating with an LSP server in tests.
 pub struct LspClient {
     input_writer: SyncSender<Option<lsproto::Message>>,
@@ -139,7 +139,7 @@ pub fn os_server_setup(cwd: &str) -> ServerSetup {
     }
 }
 
-// Go: lspclient.go:86 NewLSPClient
+// Go: lspclient.go:91 NewLSPClient
 // NewLSPClient creates an LSPClient wrapping the given server and pipes.
 // PORT: Go returns the close function; here it is `LspClient::close` (also
 // run on drop). The notification handler is given here (Go sets the
@@ -230,7 +230,7 @@ fn spawn_fn(new_spawner: fn() -> Rc<dyn contentmapper::Spawner>) -> Rc<contentma
     )
 }
 
-// Go: lspclient.go:137 MessageRouter
+// Go: lspclient.go:141 MessageRouter
 // MessageRouter runs in a goroutine and routes incoming messages from the server.
 fn message_router(
     ctx: &Context,
@@ -262,7 +262,7 @@ fn message_router(
     }
 }
 
-// Go: lspclient.go:180 handleResponse
+// Go: lspclient.go:184 handleResponse
 // handleResponse routes a response message to the waiting request goroutine.
 fn handle_response(pending: &Pending, resp: lsproto::ResponseMessage) {
     let Some(id) = resp.id.clone() else {
@@ -277,7 +277,7 @@ fn handle_response(pending: &Pending, resp: lsproto::ResponseMessage) {
     }
 }
 
-// Go: lspclient.go:203 handleServerRequest
+// Go: lspclient.go:207 handleServerRequest
 // handleServerRequest handles requests initiated by the server (e.g., workspace/configuration).
 fn handle_server_request(
     input_writer: &SyncSender<Option<lsproto::Message>>,
@@ -307,7 +307,7 @@ fn handle_server_request(
 }
 
 impl LspClient {
-    // Go: lspclient.go:127 NextID
+    // Go: lspclient.go:131 NextID
     // NextID returns the next request ID.
     pub fn next_id(&self) -> i32 {
         let id = self.id.get();
@@ -315,7 +315,7 @@ impl LspClient {
         id
     }
 
-    // Go: lspclient.go:238 WriteMsg
+    // Go: lspclient.go:242 WriteMsg
     // WriteMsg sends a message to the server.
     pub fn write_msg(&self, msg: lsproto::Message) {
         self.input_writer
@@ -323,7 +323,7 @@ impl LspClient {
             .unwrap_or_else(|err| panic!("failed to write message: {err}"));
     }
 
-    // Go: lspclient.go:246 SendRequest
+    // Go: lspclient.go:250 SendRequest
     // SendRequest sends a typed request and waits for the response.
     // PORT: returns the response message and the typed result (`None` for
     // Go's `ok == false`).
@@ -338,7 +338,7 @@ impl LspClient {
         self.send_request_async(info, params)()
     }
 
-    // Go: lspclient.go:260 SendRequestAsync
+    // Go: lspclient.go:265 SendRequestAsync
     // SendRequestAsync sends a typed request and returns a waiter for its response.
     pub fn send_request_async<
         P: Shaped<Json> + Send + 'static,
@@ -404,7 +404,7 @@ impl LspClient {
         rx
     }
 
-    // Go: lspclient.go:312 SendNotification
+    // Go: lspclient.go:317 SendNotification
     // SendNotification sends a typed notification.
     pub fn send_notification<P: Shaped<Json> + Send + 'static>(
         &self,

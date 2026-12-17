@@ -46,7 +46,7 @@ macro_rules! kind_unions {
     )*};
 }
 
-// Go: ast/ast_generated.go:655 IsToken
+// Go: ast/ast_generated.go:662 IsToken
 #[inline]
 #[must_use]
 pub fn is_token(node: Node) -> bool {

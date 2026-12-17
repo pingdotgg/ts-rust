@@ -153,7 +153,7 @@ impl DocumentUri {
     }
 }
 
-// Go: lsp.go:85 DynamicFileNameToDocumentUri (ts#64544)
+// Go: lsp.go:135 DynamicFileNameToDocumentUri (ts#64544)
 #[must_use]
 pub fn dynamic_file_name_to_document_uri(file_name: &str) -> DocumentUri {
     match dynamic_file_name_to_document_uri_worker(file_name, false) {
@@ -162,14 +162,14 @@ pub fn dynamic_file_name_to_document_uri(file_name: &str) -> DocumentUri {
     }
 }
 
-// Go: lsp.go:93 TryDynamicFileNameToDocumentUri (ts#64544)
+// Go: lsp.go:143 TryDynamicFileNameToDocumentUri (ts#64544)
 // `None` is Go's `ok == false`: the name is not a valid dynamic file name.
 #[must_use]
 pub fn try_dynamic_file_name_to_document_uri(file_name: &str) -> Option<DocumentUri> {
     dynamic_file_name_to_document_uri_worker(file_name, true)
 }
 
-// Go: lsp.go:97 dynamicFileNameToDocumentUri (ts#64544)
+// Go: lsp.go:147 dynamicFileNameToDocumentUri (ts#64544)
 // It decodes the encoded names (`^/~ts-uri~/...`) and takes the literal
 // names (`^/<scheme>/...`) as they are.
 fn dynamic_file_name_to_document_uri_worker(file_name: &str, strict: bool) -> Option<DocumentUri> {
@@ -249,7 +249,7 @@ fn has_rooted_url_suffix(path: &str) -> bool {
     after_scheme.contains(['?', '#'])
 }
 
-// Go: lsp.go:144 fixWindowsURIPath
+// Go: lsp.go:194 fixWindowsURIPath
 pub fn fix_windows_uri_path(path: &str) -> String {
     if let Some(rest) = path.strip_prefix('/') {
         let bytes = rest.as_bytes();
@@ -260,22 +260,22 @@ pub fn fix_windows_uri_path(path: &str) -> String {
     path.to_string()
 }
 
-// Go: lsp.go:153 HasTextDocumentURI
+// Go: lsp.go:203 HasTextDocumentURI
 pub trait HasTextDocumentURI {
     fn text_document_uri(&self) -> DocumentUri;
 }
 
-// Go: lsp.go:157 HasTextDocumentPosition
+// Go: lsp.go:207 HasTextDocumentPosition
 pub trait HasTextDocumentPosition: HasTextDocumentURI {
     fn text_document_position(&self) -> Position;
 }
 
-// Go: lsp.go:162 HasLocations
+// Go: lsp.go:212 HasLocations
 pub trait HasLocations {
     fn get_locations(&self) -> Option<&Vec<Location>>;
 }
 
-// Go: lsp.go:166 HasLocation
+// Go: lsp.go:216 HasLocation
 pub trait HasLocation {
     fn get_location(&self) -> Location;
 }
@@ -284,7 +284,7 @@ pub trait HasLocation {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct URI(pub String);
 
-// Go: lsp.go:172 Method
+// Go: lsp.go:233 Method
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Method(pub Cow<'static, str>);
 
@@ -478,7 +478,7 @@ goport_cell::shape_custom!(Json, Registration);
 
 // Inspired by https://www.youtube.com/watch?v=dab3I-HcTVk
 
-// Go: lsp.go:275 RequestInfo
+// Go: lsp.go:336 RequestInfo
 // PORT: Go `_ [0]Params` / `_ [0]Resp` are `PhantomData`. Go builds the
 // value with a struct literal; `new` is the const constructor the
 // generated `*_INFO` consts use.
@@ -499,7 +499,7 @@ impl<P, R> RequestInfo<P, R> {
 }
 
 impl<P, R: UnmarshalerFrom + Default> RequestInfo<P, R> {
-    // Go: lsp.go:281 UnmarshalResult
+    // Go: lsp.go:342 UnmarshalResult
     // PORT: Go type assertion on `any`. `None` is a nil `any`. `%T` in the
     // error prints the type name.
     pub fn unmarshal_result(&self, result: Option<AnyValue>) -> Result<R, GoError> {
@@ -522,7 +522,7 @@ fn unmarshal_result_dyn(result: Option<AnyValue>, r: Mut<'_, Json>) -> Result<()
 }
 
 impl<P: MarshalerTo + Send + 'static, R> RequestInfo<P, R> {
-    // Go: lsp.go:294 NewRequestMessage
+    // Go: lsp.go:355 NewRequestMessage
     pub fn new_request_message(&self, id: Option<crate::jsonrpc::ID>, params: P) -> RequestMessage {
         RequestMessage {
             id,
@@ -533,7 +533,7 @@ impl<P: MarshalerTo + Send + 'static, R> RequestInfo<P, R> {
     }
 }
 
-// Go: lsp.go:302 NotificationInfo
+// Go: lsp.go:363 NotificationInfo
 pub struct NotificationInfo<P> {
     _params: PhantomData<fn() -> P>,
     pub method: &'static Method,
@@ -549,7 +549,7 @@ impl<P> NotificationInfo<P> {
 }
 
 impl<P: MarshalerTo + Send + 'static> NotificationInfo<P> {
-    // Go: lsp.go:307 NewNotificationMessage
+    // Go: lsp.go:368 NewNotificationMessage
     pub fn new_notification_message(&self, params: P) -> RequestMessage {
         RequestMessage {
             method: self.method.clone(),
@@ -559,7 +559,7 @@ impl<P: MarshalerTo + Send + 'static> NotificationInfo<P> {
     }
 }
 
-// Go: lsp.go:353 Null
+// Go: lsp.go:414 Null
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Null;
 
@@ -591,7 +591,7 @@ impl Custom<Json> for Null {
 }
 goport_cell::shape_custom!(Json, Null);
 
-// Go: lsp.go:322 UnmarshalParams
+// Go: lsp.go:383 UnmarshalParams
 // UnmarshalParams decodes the params of an inbound request or notification
 // message into the requested type. Inbound messages store their params as a
 // raw [json.Value] (see [Message.UnmarshalJSON]); decoding is deferred to the
@@ -671,25 +671,25 @@ pub fn unmarshal_params_dyn(
     Ok(())
 }
 
-// Go: lsp.go:370 NoParams
+// Go: lsp.go:431 NoParams
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NoParams;
 
 // Go v2 default struct arshaler for `struct{}`.
 json_type!(copy NoParams: Plain("lsproto.") {});
 
-// Go: lsp.go:374 clientCapabilitiesKey
+// Go: lsp.go:435 clientCapabilitiesKey
 static CLIENT_CAPABILITIES_KEY: gostd::context::ContextKey<Arc<ResolvedClientCapabilities>> =
     gostd::context::ContextKey::new("clientCapabilitiesKey");
 
-// Go: lsp.go:376 WithClientCapabilities
+// Go: lsp.go:437 WithClientCapabilities
 // PORT: Go stores the `*ResolvedClientCapabilities` pointer; the context
 // holds an `Arc` to it.
 pub fn with_client_capabilities(ctx: &Context, caps: Arc<ResolvedClientCapabilities>) -> Context {
     gostd::context::with_value(ctx, &CLIENT_CAPABILITIES_KEY, caps)
 }
 
-// Go: lsp.go:380 GetClientCapabilities
+// Go: lsp.go:441 GetClientCapabilities
 pub fn get_client_capabilities(ctx: &Context) -> Arc<ResolvedClientCapabilities> {
     if let Some(caps) = ctx.value(&CLIENT_CAPABILITIES_KEY) {
         return (*caps).clone();
@@ -697,7 +697,7 @@ pub fn get_client_capabilities(ctx: &Context) -> Arc<ResolvedClientCapabilities>
     Arc::new(ResolvedClientCapabilities::default())
 }
 
-// Go: lsp.go:389 PreferredMarkupKind
+// Go: lsp.go:450 PreferredMarkupKind
 // PreferredMarkupKind returns the first (most preferred) markup kind from the given formats,
 // or MarkupKindPlainText if the slice is empty.
 pub fn preferred_markup_kind(formats: &[MarkupKind]) -> MarkupKind {
@@ -708,7 +708,7 @@ pub fn preferred_markup_kind(formats: &[MarkupKind]) -> MarkupKind {
 }
 
 impl CodeActionKind {
-    // Go: lsp.go:397 (CodeActionKind).Contains
+    // Go: lsp.go:458 (CodeActionKind).Contains
     // Contains reports whether other is this code action kind or one of its children.
     #[must_use]
     pub fn contains(&self, other: &CodeActionKind) -> bool {
@@ -754,10 +754,9 @@ mod unmarshal_error_tests {
             .error()
     }
 
-    // Expected texts come from Go at the pin (tsgo-oracle-52168999f3dc; the
-    // probe is in continuation-r97-goport/upstream/bumpA2/evidence/
-    // lsp-invalid-params-N.txt). Since tsgo#4471 Go decodes params at
-    // dispatch; the text is the old inner JSON error after "InvalidParams: ".
+    // The expected texts are those of the Go server at 37bcb0e907ba. Since
+    // tsgo#4471 Go decodes params at dispatch; the text is the old inner JSON
+    // error after "InvalidParams: ".
     // Go writes "cannot" or "unable to".
     #[test]
     fn params_errors_match_go() {
@@ -881,7 +880,7 @@ mod unmarshal_error_tests {
 
     // A Go `map[string]*T` value may be null (Go's pointer arshaler sets a nil
     // pointer); a field error inside a `documentChanges` union element keeps
-    // Go's JSON pointer. Expected texts come from Go at 3e9236361fa9: a probe
+    // Go's JSON pointer. Expected texts come from Go at 37bcb0e907ba: a probe
     // test in package lsproto that calls `UnmarshalParams[T]()` and
     // `json.Marshal` of the value.
     #[test]

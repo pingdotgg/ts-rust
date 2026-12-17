@@ -24,14 +24,14 @@ use crate::printer::{EmitContext, EmitResolver};
 use crate::transformers::transformer::impl_transformer;
 use crate::transformers::utilities::is_original_node_single_line;
 
-// Go: transformers/declarations/transform.go:23 ReferencedFilePair
+// Go: transformers/declarations/transform.go:24 ReferencedFilePair
 #[derive(Clone)]
 pub struct ReferencedFilePair {
     pub file: Node,
     pub r#ref: FileReference,
 }
 
-// Go: transformers/declarations/transform.go:44 thisPropertyAssignmentKey
+// Go: transformers/declarations/transform.go:45 thisPropertyAssignmentKey
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ThisPropertyAssignmentKey {
     pub(crate) name: String,
@@ -40,7 +40,7 @@ pub(crate) struct ThisPropertyAssignmentKey {
     pub(crate) is_private: bool,
 }
 
-// Go: transformers/declarations/transform.go:51 getThisPropertyAssignmentKey
+// Go: transformers/declarations/transform.go:52 getThisPropertyAssignmentKey
 pub(crate) fn get_this_property_assignment_key(
     name: Node,
     node: Node,
@@ -66,7 +66,7 @@ pub(crate) fn get_this_property_assignment_key(
     }
 }
 
-// Go: transformers/declarations/transform.go:61 DeclarationTransformer
+// Go: transformers/declarations/transform.go:62 DeclarationTransformer
 // PORT: Go maps keyed by `ast.NodeId` are keyed by `Node`.
 pub struct DeclarationTransformer<'a> {
     pub(crate) emit_context: &'a EmitContext,
@@ -105,7 +105,7 @@ pub struct DeclarationTransformer<'a> {
     pub(crate) in_class_expression_declaration: bool,
 }
 
-// Go: transformers/declarations/transform.go:100 NewDeclarationTransformer
+// Go: transformers/declarations/transform.go:101 NewDeclarationTransformer
 // TODO: Convert to transformers.TransformerFactory signature to allow more automatic composition with other transforms
 // ts#64649: takes the emit resolver, and the emit context is the resolver's.
 // Go panics when the resolver or its context is nil; neither is nil here.
@@ -160,7 +160,7 @@ pub fn new_declaration_transformer<'a>(
 }
 
 /// Go `declarationEmitNodeBuilderFlags`.
-// Go: transformers/declarations/transform.go:214 declarationEmitNodeBuilderFlags
+// Go: transformers/declarations/transform.go:215 declarationEmitNodeBuilderFlags
 pub(crate) const DECLARATION_EMIT_NODE_BUILDER_FLAGS: NodeBuilderFlags =
     NodeBuilderFlags::MULTILINE_OBJECT_LITERALS
         .union(NodeBuilderFlags::WRITE_CLASS_EXPRESSION_AS_TYPE_LITERAL)
@@ -171,7 +171,7 @@ pub(crate) const DECLARATION_EMIT_NODE_BUILDER_FLAGS: NodeBuilderFlags =
         .union(NodeBuilderFlags::NO_TRUNCATION);
 
 /// Go `declarationEmitInternalNodeBuilderFlags`.
-// Go: transformers/declarations/transform.go:222 declarationEmitInternalNodeBuilderFlags
+// Go: transformers/declarations/transform.go:223 declarationEmitInternalNodeBuilderFlags
 pub(crate) const DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS: InternalNodeBuilderFlags =
     InternalNodeBuilderFlags::ALLOW_UNRESOLVED_NAMES
         .union(InternalNodeBuilderFlags::REWRITE_MODULE_SPECIFIERS);
@@ -187,7 +187,7 @@ pub(crate) struct CleanupDiagnosticContext {
 }
 
 impl CleanupDiagnosticContext {
-    // Go: transformers/declarations/transform.go:546 setupDiagnosticContext cleanup func
+    // Go: transformers/declarations/transform.go:553 setupDiagnosticContext cleanup func
     pub(crate) fn run(self, tx: &mut DeclarationTransformer) {
         {
             let mut state = tx.state.borrow_mut();
@@ -201,12 +201,12 @@ impl CleanupDiagnosticContext {
 impl_transformer!(DeclarationTransformer);
 
 impl DeclarationTransformer<'_> {
-    // Go: transformers/declarations/transform.go:141 DeclarationTransformer.GetDiagnostics
+    // Go: transformers/declarations/transform.go:142 DeclarationTransformer.GetDiagnostics
     pub fn get_diagnostics(&self) -> Vec<Diagnostic> {
         self.state.borrow().diagnostics.clone()
     }
 
-    // Go: transformers/declarations/transform.go:145 DeclarationTransformer.shouldStripInternal
+    // Go: transformers/declarations/transform.go:146 DeclarationTransformer.shouldStripInternal
     pub(crate) fn should_strip_internal(&self, node: Node) -> bool {
         let (strip_internal, current_source_file) = {
             let state = self.state.borrow();
@@ -215,7 +215,7 @@ impl DeclarationTransformer<'_> {
         strip_internal && node.is_some() && self.is_internal_declaration(node, current_source_file)
     }
 
-    // Go: transformers/declarations/transform.go:149 DeclarationTransformer.isInternalDeclaration
+    // Go: transformers/declarations/transform.go:150 DeclarationTransformer.isInternalDeclaration
     fn is_internal_declaration(&self, node: Node, source_file: Node) -> bool {
         if node.is_nil() {
             return false;
@@ -278,7 +278,7 @@ impl DeclarationTransformer<'_> {
         false
     }
 
-    // Go: transformers/declarations/transform.go:202 DeclarationTransformer.getLeadingCommentRangesOfNode
+    // Go: transformers/declarations/transform.go:203 DeclarationTransformer.getLeadingCommentRangesOfNode
     fn get_leading_comment_ranges_of_node(
         &self,
         node: Node,
@@ -294,7 +294,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:225 DeclarationTransformer.visit
+    // Go: transformers/declarations/transform.go:226 DeclarationTransformer.visit
     // functions as both `visitDeclarationStatements` and `transformRoot`, utilitzing SyntaxList nodes
     pub fn visit(&mut self, node: Node) -> Node {
         if node.is_nil() {
@@ -342,7 +342,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:279 DeclarationTransformer.visitSourceFile
+    // Go: transformers/declarations/transform.go:280 DeclarationTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
         self.cjs_export_assignment_name = Node::NIL;
         if source_file_info(node).is_declaration_file {
@@ -375,7 +375,7 @@ impl DeclarationTransformer<'_> {
         updated
     }
 
-    // Go: transformers/declarations/transform.go:309 DeclarationTransformer.collectFileReferences
+    // Go: transformers/declarations/transform.go:310 DeclarationTransformer.collectFileReferences
     fn collect_file_references(&mut self, source_file: Node) {
         let info = source_file_info(source_file);
         self.raw_referenced_files
@@ -389,7 +389,7 @@ impl DeclarationTransformer<'_> {
             .extend(info.lib_reference_directives.iter().cloned());
     }
 
-    // Go: transformers/declarations/transform.go:326 DeclarationTransformer.appendCjsExports
+    // Go: transformers/declarations/transform.go:327 DeclarationTransformer.appendCjsExports
     fn append_cjs_exports(&self, combined_statements: NodeList) -> NodeList {
         let f = self.emit_context.factory();
         let mut result = Nodes::new();
@@ -405,7 +405,7 @@ impl DeclarationTransformer<'_> {
         combined_statements
     }
 
-    // Go: transformers/declarations/transform.go:340 DeclarationTransformer.transformSourceFile
+    // Go: transformers/declarations/transform.go:341 DeclarationTransformer.transformSourceFile
     fn transform_source_file(&mut self, node: Node) -> Node {
         let f = self.emit_context.factory();
         self.cjs_export_assignment = Node::NIL;
@@ -496,7 +496,7 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:384 DeclarationTransformer.transformAndReplaceLatePaintedStatements
+    // Go: transformers/declarations/transform.go:385 DeclarationTransformer.transformAndReplaceLatePaintedStatements
     pub(crate) fn transform_and_replace_late_painted_statements(
         &mut self,
         statements: NodeList,
@@ -579,7 +579,7 @@ impl DeclarationTransformer<'_> {
         f.new_node_list(&results)
     }
 
-    // Go: transformers/declarations/transform.go:462 DeclarationTransformer.getReferencedFiles
+    // Go: transformers/declarations/transform.go:463 DeclarationTransformer.getReferencedFiles
     fn get_referenced_files(&self, output_file_path: &str) -> Vec<FileReference> {
         let mut results = Vec::new();
         // Handle path rewrites for triple slash ref comments
@@ -638,19 +638,19 @@ impl DeclarationTransformer<'_> {
         results
     }
 
-    // Go: transformers/declarations/transform.go:514 DeclarationTransformer.getLibReferences
+    // Go: transformers/declarations/transform.go:515 DeclarationTransformer.getLibReferences
     fn get_lib_references(&self) -> Vec<FileReference> {
         // clone retained references
         retained_references(&self.raw_lib_reference_directives)
     }
 
-    // Go: transformers/declarations/transform.go:530 DeclarationTransformer.getTypeReferences
+    // Go: transformers/declarations/transform.go:531 DeclarationTransformer.getTypeReferences
     fn get_type_references(&self) -> Vec<FileReference> {
         // clone retained references
         retained_references(&self.raw_type_reference_directives)
     }
 
-    // Go: transformers/declarations/transform.go:546 DeclarationTransformer.setupDiagnosticContext
+    // Go: transformers/declarations/transform.go:553 DeclarationTransformer.setupDiagnosticContext
     pub(crate) fn setup_diagnostic_context(
         &mut self,
         input: Node,
@@ -685,7 +685,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:568 DeclarationTransformer.visitDeclarationSubtree
+    // Go: transformers/declarations/transform.go:579 DeclarationTransformer.visitDeclarationSubtree
     fn visit_declaration_subtree(&mut self, input: Node) -> Node {
         if self.should_strip_internal(input) {
             return Node::NIL;
@@ -826,7 +826,7 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:703 DeclarationTransformer.checkName
+    // Go: transformers/declarations/transform.go:714 DeclarationTransformer.checkName
     pub(crate) fn check_name(&mut self, node: Node) {
         let old_diag = self.state.borrow().diagnostic_context;
         if !self.suppress_new_diagnostic_contexts {
@@ -843,7 +843,7 @@ impl DeclarationTransformer<'_> {
         self.state.borrow_mut().error_name_node = Node::NIL;
     }
 
-    // Go: transformers/declarations/transform.go:718 DeclarationTransformer.transformMappedTypeNode
+    // Go: transformers/declarations/transform.go:729 DeclarationTransformer.transformMappedTypeNode
     fn transform_mapped_type_node(&mut self, input: Node) -> Node {
         // handle missing template type nodes, since the printer does not
         let type_node = if input.type_().is_nil() {
@@ -866,7 +866,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:737 DeclarationTransformer.transformHeritageClause
+    // Go: transformers/declarations/transform.go:748 DeclarationTransformer.transformHeritageClause
     fn transform_heritage_clause(&mut self, clause: Node) -> Node {
         let types = clause.types().nodes();
         let f = self.emit_context.factory();
@@ -890,15 +890,15 @@ impl DeclarationTransformer<'_> {
     }
 }
 
-// Go: transformers/declarations/transform.go:209 hasInternalAnnotation
+// Go: transformers/declarations/transform.go:210 hasInternalAnnotation
 fn has_internal_annotation(comment_range: &CommentRange, source_file: Node) -> bool {
     let comment =
         &source_file_text(source_file)[comment_range.pos() as usize..comment_range.end() as usize];
     comment.contains("@internal")
 }
 
-// Go: transformers/declarations/transform.go:315 nodeOrSyntaxListChildren
-// Go: transformers/declarations/transform.go:322 flattenSyntaxLists
+// Go: transformers/declarations/transform.go:316 nodeOrSyntaxListChildren
+// Go: transformers/declarations/transform.go:323 flattenSyntaxLists
 /// The nodes, with the children of a SyntaxList in its place.
 pub(crate) fn flatten_syntax_lists(f: &NodeFactory, nodes: &[Node]) -> Nodes {
     let mut flat = Nodes::new();
@@ -908,7 +908,7 @@ pub(crate) fn flatten_syntax_lists(f: &NodeFactory, nodes: &[Node]) -> Nodes {
     flat
 }
 
-// Go: transformers/declarations/transform.go:380 createEmptyExports
+// Go: transformers/declarations/transform.go:381 createEmptyExports
 pub(crate) fn create_empty_exports(factory: &NodeFactory) -> Node {
     factory.new_export_declaration(
         ModifierList::NIL,
@@ -919,7 +919,7 @@ pub(crate) fn create_empty_exports(factory: &NodeFactory) -> Node {
     )
 }
 
-// Go: transformers/declarations/transform.go:514 getLibReferences loop body
+// Go: transformers/declarations/transform.go:515 getLibReferences loop body
 // PORT: `getLibReferences` and `getTypeReferences` have the same loop over a
 // different field; it is shared here.
 fn retained_references(refs: &[FileReference]) -> Vec<FileReference> {

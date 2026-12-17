@@ -76,7 +76,7 @@ fn emit_files(
     (result, statistics, reported.get())
 }
 
-// Go: tsc/emit_test.go:24 cancellingProgram
+// Go: tsc/emit_test.go:25 cancellingProgram
 struct CancellingProgram {
     cancel: CancelFunc,
     phase: &'static str,
@@ -115,7 +115,7 @@ impl ProgramLike for CancellingProgram {
     }
 }
 
-// Go: tsc/emit_test.go:64 TestEmitStopsOnCancellation
+// Go: tsc/emit_test.go:62 TestEmitStopsOnCancellation
 fn emit_stops_on_cancellation(phase: &'static str) {
     let (ctx, cancel) = context::with_cancel(&context::background());
     if phase == "before" {
@@ -175,7 +175,7 @@ fn test_emit_stops_on_cancellation_emit() {
     );
 }
 
-// Go: tsc/emit_test.go:114 cancellingListingWriter
+// Go: tsc/emit_test.go:110 cancellingListingWriter
 struct CancellingListingWriter {
     text: Vec<u8>,
     cancel: CancelFunc,
@@ -197,7 +197,7 @@ impl std::io::Write for CancellingListingWriter {
     }
 }
 
-// Go: tsc/emit_test.go:130 TestExplainFilesStopsOnCancellation
+// Go: tsc/emit_test.go:126 TestExplainFilesStopsOnCancellation
 fn explain_files_stops_on_cancellation(cancel_after: usize) {
     let (ctx, cancel) = context::with_cancel(&context::background());
     let output = Rc::new(RefCell::new(CancellingListingWriter {

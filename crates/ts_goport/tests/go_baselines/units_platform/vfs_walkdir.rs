@@ -26,7 +26,7 @@ fn entry(entry: Option<&DirEntry>) -> &DirEntry {
     entry.expect("WalkDir passes an entry when there is no error")
 }
 
-// Go: walkdir_test.go:14 TestWalkDir
+// Go: walkdir_test.go:15 TestWalkDir
 #[test]
 fn test_walk_dir() {
     let base = vfstest::from_map(
@@ -100,7 +100,7 @@ fn test_walk_dir() {
     );
 }
 
-// Go: walkdir_test.go:63 TestWalkDirDoesNotFollowRootSymlink
+// Go: walkdir_test.go:65 TestWalkDirDoesNotFollowRootSymlink
 #[test]
 fn test_walk_dir_does_not_follow_root_symlink() {
     let base = vfstest::from_map(
@@ -137,7 +137,7 @@ fn test_walk_dir_does_not_follow_root_symlink() {
     assert_eq!(paths, ["/root/link"]);
 }
 
-// Go: walkdir_test.go:95 TestWalkDirReportsRootFileSymlink
+// Go: walkdir_test.go:98 TestWalkDirReportsRootFileSymlink
 #[test]
 fn test_walk_dir_reports_root_file_symlink() {
     let base = vfstest::from_map([("/target/file.ts", "")], true);
@@ -172,7 +172,7 @@ fn test_walk_dir_reports_root_file_symlink() {
     assert!(result.is_ok(), "unexpected error: {result:?}");
 }
 
-// Go: walkdir_test.go:126 TestWalkDirSkipDir
+// Go: walkdir_test.go:130 TestWalkDirSkipDir
 #[test]
 fn test_walk_dir_skip_dir() {
     let file_system = vfstest::from_map([("/root/a/hidden.ts", ""), ("/root/b.ts", "")], true);
@@ -189,7 +189,7 @@ fn test_walk_dir_skip_dir() {
     assert_eq!(paths, ["/root", "/root/a", "/root/b.ts"]);
 }
 
-// Go: walkdir_test.go:146 TestWalkDirSkipAll
+// Go: walkdir_test.go:151 TestWalkDirSkipAll
 #[test]
 fn test_walk_dir_skip_all() {
     let file_system = vfstest::from_map([("/root/a.ts", ""), ("/root/b.ts", "")], true);
@@ -206,7 +206,7 @@ fn test_walk_dir_skip_all() {
     assert_eq!(paths, ["/root", "/root/a.ts"]);
 }
 
-// Go: walkdir_test.go:166 TestWalkDirConsumesSkipDirForRootFile
+// Go: walkdir_test.go:172 TestWalkDirConsumesSkipDirForRootFile
 #[test]
 fn test_walk_dir_consumes_skip_dir_for_root_file() {
     let file_system = vfstest::from_map([("/root.ts", "")], true);
@@ -217,7 +217,7 @@ fn test_walk_dir_consumes_skip_dir_for_root_file() {
     assert!(result.is_ok(), "unexpected error: {result:?}");
 }
 
-// Go: walkdir_test.go:177 TestWalkDirConsumesSkipForMissingRoot
+// Go: walkdir_test.go:183 TestWalkDirConsumesSkipForMissingRoot
 #[test]
 fn test_walk_dir_consumes_skip_for_missing_root() {
     let file_system = vfstest::from_map(Vec::<(&str, &str)>::new(), true);
@@ -234,7 +234,7 @@ fn test_walk_dir_consumes_skip_for_missing_root() {
     }
 }
 
-// Go: walkdir_test.go:190 TestWalkDirUsesSymlinkMetadataWithoutRealpathCalls
+// Go: walkdir_test.go:196 TestWalkDirUsesSymlinkMetadataWithoutRealpathCalls
 #[test]
 fn test_walk_dir_uses_symlink_metadata_without_realpath_calls() {
     let base = vfstest::from_map([("/root/dir/file.ts", "")], true);

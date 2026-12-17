@@ -175,9 +175,9 @@ impl Checker {
         let result = evaluate(self);
         // The end notes a read when the frame depends on an older one, or when
         // another thread was the first with one of its values.
-        let reads = self.unfinished_reads();
+        let (reads, asks) = (self.unfinished_reads(), self.asked());
         self.end(frame);
-        let is_final = reads == self.unfinished_reads();
+        let is_final = reads == self.unfinished_reads() && asks == 0;
         let deepest = self.deepest_instantiation;
         self.deepest_instantiation = deepest.max(outer);
         let is_reliable = self.reliability_flags == RelationComparisonResult::NONE;
@@ -284,7 +284,7 @@ impl Checker {
     }
 
     /// Go resolves the members of `extends_type` before it compares
-    /// (relater.go:679 isWeakType): it instantiates the base types and the types
+    /// (relater.go:701 isWeakType): it instantiates the base types and the types
     /// of the index signatures. That can count, nest, and report errors.
     fn resolves_with_tag(&mut self, extends_type: TypeId) -> bool {
         !self.get_index_infos_of_type(extends_type).is_empty()

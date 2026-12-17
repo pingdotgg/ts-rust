@@ -9,7 +9,7 @@ use super::projecttestutil::files;
 use super::util::uri;
 
 child_test! {
-    // Go: server_semantictokens_test.go:23 TestSemanticTokensCRLF
+    // Go: server_semantictokens_test.go:24 TestSemanticTokensCRLF
     fn semantic_tokens_crlf() {
         // Enough lines so the cumulative \r\n vs \n offset difference
         // causes an LF-based position to land on a \r in the CRLF text.

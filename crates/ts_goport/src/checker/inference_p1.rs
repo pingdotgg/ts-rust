@@ -329,6 +329,11 @@ pub struct InferenceState {
     // this pooled state. An empty slot holds pair 0, which no real pair is.
     pub definitely_unrelated: Option<DefinitelyUnrelatedCache>,
     pub generation: u64,
+    /// Not in Go: the open questions about the order of the types on the stacks
+    /// (`Checker::order_is_open`), and all that `inference_priority` had in this
+    /// inference.
+    pub question: u64,
+    pub questions: Vec<u64>,
     // PORT: perf. Not in Go. The work in the calls that the open action of
     // `invoke_once` made.
     pub nested: WalkCounts,
@@ -410,6 +415,8 @@ impl Checker {
                 target_stack,
                 definitely_unrelated: _,
                 generation,
+                question,
+                questions,
                 nested: _,
                 second: _,
                 is_guess: _,
@@ -417,6 +424,8 @@ impl Checker {
             } = &mut *guard;
             // Go `clear(n.visited)`.
             visited.clear();
+            *question = 0;
+            questions.clear();
             source_stack.clear();
             target_stack.clear();
             // The cache slots of this inference are stale from here on.
@@ -812,6 +821,8 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
+        self.read_alias(source);
+        self.read_alias(target);
         let symbol = source.alias().symbol();
         let source_arguments = source.alias().type_arguments();
         let target_arguments = target.alias().type_arguments();
@@ -973,7 +984,8 @@ impl Checker {
         if n.is_guess {
             // `infer_in_doubt` sees the change.
         } else if n.expanding_flags.is_unsure() {
-            self.order_is_open(n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR));
+            let by_creator = n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR);
+            self.order_is_open(by_creator, n.question);
         } else if n.expanding_flags.is_only_here() {
             self.own_order_decides();
         }
@@ -987,7 +999,7 @@ impl Checker {
     // compares the known ids and runs the Go code for the probe and the
     // entries with unknown ids, so `get_recursion_identity_target` runs for
     // the same types in Go order.
-    // Go: checker/relater.go:766 isDeeplyNestedType
+    // Go: checker/relater.go:788 isDeeplyNestedType
     #[inline]
     pub fn is_deeply_nested_inference_top(
         &mut self,
@@ -1022,7 +1034,7 @@ impl Checker {
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` on an
     // inference stack of at least `max_depth` entries, for a probe whose ids
     // are unknown: the Go code.
-    // Go: checker/relater.go:766 isDeeplyNestedType
+    // Go: checker/relater.go:788 isDeeplyNestedType
     fn is_deeply_nested_inference_type(
         &mut self,
         t: TypeId,
@@ -1056,7 +1068,7 @@ impl Checker {
     // PORT: perf. The scan of Go `isDeeplyNestedType` for `identity` (as
     // `key`, `NONE` when it has none): known ids are compared, and an entry
     // with unknown ids runs Go `hasMatchingRecursionIdentity`.
-    // Go: checker/relater.go:766 isDeeplyNestedType
+    // Go: checker/relater.go:788 isDeeplyNestedType
     fn inference_stack_scan_id(
         &mut self,
         stack: &InferenceStack,
@@ -1135,8 +1147,8 @@ impl Checker {
     // `steps` mapped types: the modifiers type of a circular mapped type can
     // be the type itself. Go reads the ids of an entry only on a deeper
     // stack, so it can come to an end where this walk does not.
-    // Go: checker/relater.go:797 hasMatchingRecursionIdentity
-    // Go: checker/relater.go:820 getRecursionIdentityTarget
+    // Go: checker/relater.go:819 hasMatchingRecursionIdentity
+    // Go: checker/relater.go:842 getRecursionIdentityTarget
     fn push_recursion_identities(
         &self,
         t: TypeId,
@@ -1387,7 +1399,10 @@ impl Checker {
                     if lowest_priority.intersects(InferencePriority::UNSURE) {
                         if !n.is_guess {
                             let by_creator = InferencePriority::BY_CREATOR;
-                            self.order_is_open(lowest_priority.intersects(by_creator));
+                            let by_creator = lowest_priority.intersects(by_creator);
+                            for i in 0..n.questions.len() {
+                                self.order_is_open(by_creator, n.questions[i]);
+                            }
                         }
                     } else if lowest_priority.intersects(InferencePriority::ONLY_HERE) {
                         self.own_order_decides();
@@ -1503,7 +1518,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:577 inferToTemplateLiteralType
+    // Go: checker/inference.go:578 inferToTemplateLiteralType
     pub fn infer_to_template_literal_type(
         &mut self,
         n: &mut InferenceState,
@@ -1671,7 +1686,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:698 inferFromGenericMappedTypes
+    // Go: checker/inference.go:699 inferFromGenericMappedTypes
     pub fn infer_from_generic_mapped_types(
         &mut self,
         n: &mut InferenceState,
@@ -1693,7 +1708,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:710 inferFromObjectTypes
+    // Go: checker/inference.go:711 inferFromObjectTypes
     pub fn infer_from_object_types(
         &mut self,
         n: &mut InferenceState,
@@ -1979,7 +1994,7 @@ impl Checker {
         self.infer_from_index_types(n, source, target);
     }
 
-    // Go: checker/inference.go:839 inferFromProperties
+    // Go: checker/inference.go:840 inferFromProperties
     pub fn infer_from_properties(
         &mut self,
         n: &mut InferenceState,
@@ -2010,7 +2025,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:849 inferFromSignatures
+    // Go: checker/inference.go:850 inferFromSignatures
     pub fn infer_from_signatures(
         &mut self,
         n: &mut InferenceState,
@@ -2034,7 +2049,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:864 inferFromSignature
+    // Go: checker/inference.go:865 inferFromSignature
     pub fn infer_from_signature(
         &mut self,
         n: &mut InferenceState,
@@ -2074,7 +2089,7 @@ impl Checker {
 
     // PORT: Go `callback func(s, t *Type)` closes over the checker; the Rust
     // callback receives it as its first argument.
-    // Go: checker/inference.go:879 applyToParameterTypes
+    // Go: checker/inference.go:880 applyToParameterTypes
     pub fn apply_to_parameter_types(
         &mut self,
         source: SignatureId,
@@ -2115,7 +2130,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:907 applyToReturnTypes
+    // Go: checker/inference.go:908 applyToReturnTypes
     pub fn apply_to_return_types(
         &mut self,
         source: SignatureId,
@@ -2145,7 +2160,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:922 inferFromIndexTypes
+    // Go: checker/inference.go:923 inferFromIndexTypes
     pub fn infer_from_index_types(
         &mut self,
         n: &mut InferenceState,
@@ -2200,7 +2215,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:959 inferToMappedType
+    // Go: checker/inference.go:960 inferToMappedType
     pub fn infer_to_mapped_type(
         &mut self,
         n: &mut InferenceState,
@@ -2309,7 +2324,36 @@ impl Checker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
     use crate::checker::inference_p2::clone_inference_info;
+
+    /// microsoft/TypeScript#65030: an answer from the identity cache has the
+    /// flags of that comparison. The inference for `Y` finds
+    /// what the one for `X` has compared. Without the flags `Y` is strict in `T`.
+    #[test]
+    fn an_identity_that_is_known_keeps_its_flags() {
+        let text = r#"
+interface IA<T> { a: { [K in keyof T]: T[K] } }
+interface IB<T> { a: { [K in keyof T]: T[K] | 1 } }
+interface X<T extends { v: number }> {
+  m: (<U>(this: (x: T["v"]) => T["v"]) => IA<T> | U) | ((this: (x: T["v"]) => T["v"]) => IA<T> | IB<T>);
+}
+interface Y<T extends { v: number }> {
+  m: (<U>(this: (x: T["v"]) => T["v"]) => IA<T> | U) | ((this: (x: T["v"]) => T["v"]) => IA<T> | IB<T>);
+}
+declare const x: X<{ v: 2; id: string }>;
+export const x2: X<{ v: 2 }> = x;
+declare const y: Y<{ v: 2; id: string }>;
+export const y2: Y<{ v: 2 }> = y;
+"#;
+        let options = r#""strict": true, "target": "esnext", "noEmit": true"#;
+        let errors = with_diagnostics_of_a(&[("a.ts", text.to_string())], options, |_, d, _| {
+            d.iter()
+                .map(crate::program::format_diagnostic)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(errors, Vec::<String>::new());
+    }
 
     /// `count` types with the ids 1 to `count`.
     fn types(heap: &Bump, count: u32) -> Vec<TypeId> {

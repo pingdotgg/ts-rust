@@ -394,7 +394,7 @@ impl NodeFactory {
     // Utilities
     //
 
-    // Go: printer/factory.go:284 CreateExpressionFromEntityName
+    // Go: printer/factory.go:295 CreateExpressionFromEntityName
     pub fn create_expression_from_entity_name(&self, node: Node) -> Node {
         if is_qualified_name(node) {
             let left = self.create_expression_from_entity_name(node.left());
@@ -414,7 +414,7 @@ impl NodeFactory {
         res
     }
 
-    // Go: printer/factory.go:302 RestoreEnclosingLabel
+    // Go: printer/factory.go:313 RestoreEnclosingLabel
     pub fn restore_enclosing_label(&self, node: Node, outermost_labeled_statement: Node) -> Node {
         if outermost_labeled_statement.is_nil() {
             return node;
@@ -431,7 +431,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:318 CreateForOfBindingStatement
+    // Go: printer/factory.go:329 CreateForOfBindingStatement
     /// CreateForOfBindingStatement creates a statement to bind the iteration value.
     pub fn create_for_of_binding_statement(&self, node: Node, bound_value: Node) -> Node {
         if is_variable_declaration_list(node) {
@@ -466,7 +466,7 @@ impl NodeFactory {
         statement
     }
 
-    // Go: printer/factory.go:346 NewTypeCheck
+    // Go: printer/factory.go:357 NewTypeCheck
     pub fn new_type_check(&self, value: Node, tag: &str) -> Node {
         if tag == "null" {
             self.new_strict_equality_expression(
@@ -483,7 +483,7 @@ impl NodeFactory {
         }
     }
 
-    // Go: printer/factory.go:356 NewMethodCall
+    // Go: printer/factory.go:367 NewMethodCall
     pub fn new_method_call(
         &self,
         object: Node,
@@ -507,7 +507,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:376 NewGlobalMethodCall
+    // Go: printer/factory.go:387 NewGlobalMethodCall
     pub fn new_global_method_call(
         &self,
         global_object_name: &str,
@@ -521,7 +521,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:380 NewFunctionCallCall
+    // Go: printer/factory.go:391 NewFunctionCallCall
     pub fn new_function_call_call(
         &self,
         target: Node,
@@ -536,7 +536,7 @@ impl NodeFactory {
         self.new_method_call(target, self.new_identifier("call"), &args)
     }
 
-    // Go: printer/factory.go:388 NewArraySliceCall
+    // Go: printer/factory.go:399 NewArraySliceCall
     pub fn new_array_slice_call(&self, array: Node, start: i32) -> Node {
         let mut args = Nodes::new();
         if start != 0 {
@@ -548,7 +548,7 @@ impl NodeFactory {
         self.new_method_call(array, self.new_identifier("slice"), &args)
     }
 
-    // Go: printer/factory.go:408 isIgnorableParen
+    // Go: printer/factory.go:419 isIgnorableParen
     /// Determines whether a node is a parenthesized expression that can be ignored when recreating outer expressions.
     ///
     /// A parenthesized expression can be ignored when all of the following are true:
@@ -570,7 +570,7 @@ impl NodeFactory {
         // len(emitContext.SyntheticTrailingComments(node)) == 0
     }
 
-    // Go: printer/factory.go:417 updateOuterExpression
+    // Go: printer/factory.go:428 updateOuterExpression
     fn update_outer_expression(
         &self,
         outer_expression: Node, /*OuterExpression*/
@@ -608,7 +608,7 @@ impl NodeFactory {
         }
     }
 
-    // Go: printer/factory.go:438 RestoreOuterExpressions
+    // Go: printer/factory.go:449 RestoreOuterExpressions
     pub fn restore_outer_expressions(
         &self,
         outer_expression: Node,
@@ -631,7 +631,7 @@ impl NodeFactory {
         inner_expression
     }
 
-    // Go: printer/factory.go:449 EnsureUseStrict
+    // Go: printer/factory.go:460 EnsureUseStrict
     /// Ensures `"use strict"` is the first statement of a slice of statements.
     pub fn ensure_use_strict(&self, statements: &[Node]) -> Nodes {
         let mut result = Nodes::new();
@@ -645,7 +645,7 @@ impl NodeFactory {
         result
     }
 
-    // Go: printer/factory.go:463 SplitStandardPrologue
+    // Go: printer/factory.go:474 SplitStandardPrologue
     /// Splits a slice of statements into two parts: standard prologue statements and the rest of the statements
     // PORT: Go returns a nil `rest` slice when every statement is a prologue;
     // here it is an empty slice.
@@ -659,7 +659,7 @@ impl NodeFactory {
         (source, &[])
     }
 
-    // Go: printer/factory.go:473 SplitCustomPrologue
+    // Go: printer/factory.go:484 SplitCustomPrologue
     /// Splits a slice of statements into two parts: custom prologue statements (e.g., with `EFCustomPrologue` set) and the rest of the statements
     // PORT: Go returns a nil `prologue` slice when no statement stops the
     // scan; here it is an empty slice.
@@ -683,7 +683,7 @@ impl NodeFactory {
 // Declaration Names
 //
 
-// Go: printer/factory.go:486 NameOptions
+// Go: printer/factory.go:497 NameOptions
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NameOptions {
     /// indicates whether comments may be emitted for the name.
@@ -692,7 +692,7 @@ pub struct NameOptions {
     pub allow_source_maps: bool,
 }
 
-// Go: printer/factory.go:491 AssignedNameOptions
+// Go: printer/factory.go:502 AssignedNameOptions
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AssignedNameOptions {
     /// indicates whether comments may be emitted for the name.
@@ -704,7 +704,7 @@ pub struct AssignedNameOptions {
 }
 
 impl NodeFactory {
-    // Go: printer/factory.go:497 getName
+    // Go: printer/factory.go:508 getName
     fn get_name(&self, node: Node, mut emit_flags: EmitFlags, opts: AssignedNameOptions) -> Node {
         let mut node_name = Node::NIL;
         if node.is_some() {
@@ -730,7 +730,7 @@ impl NodeFactory {
         self.new_generated_name_for_node(node)
     }
 
-    // Go: printer/factory.go:525 GetLocalName
+    // Go: printer/factory.go:536 GetLocalName
     /// Gets the local name of a declaration. This is primarily used for declarations that can be referred to by name in the
     /// declaration's immediate scope (classes, enums, namespaces). A local name will *never* be prefixed with a module or
     /// namespace export modifier like "exports." when emitted as an expression.
@@ -738,7 +738,7 @@ impl NodeFactory {
         self.get_local_name_ex(node, AssignedNameOptions::default())
     }
 
-    // Go: printer/factory.go:532 GetLocalNameEx
+    // Go: printer/factory.go:543 GetLocalNameEx
     /// Gets the local name of a declaration. This is primarily used for declarations that can be referred to by name in the
     /// declaration's immediate scope (classes, enums, namespaces). A local name will *never* be prefixed with a module or
     /// namespace export modifier like "exports." when emitted as an expression.
@@ -746,7 +746,7 @@ impl NodeFactory {
         self.get_name(node, EmitFlags::LOCAL_NAME, opts)
     }
 
-    // Go: printer/factory.go:540 GetExportName
+    // Go: printer/factory.go:551 GetExportName
     /// Gets the export name of a declaration. This is primarily used for declarations that can be
     /// referred to by name in the declaration's immediate scope (classes, enums, namespaces). An
     /// export name will *always* be prefixed with an module or namespace export modifier like
@@ -755,7 +755,7 @@ impl NodeFactory {
         self.get_export_name_ex(node, AssignedNameOptions::default())
     }
 
-    // Go: printer/factory.go:548 GetExportNameEx
+    // Go: printer/factory.go:559 GetExportNameEx
     /// Gets the export name of a declaration. This is primarily used for declarations that can be
     /// referred to by name in the declaration's immediate scope (classes, enums, namespaces). An
     /// export name will *always* be prefixed with an module or namespace export modifier like
@@ -764,13 +764,13 @@ impl NodeFactory {
         self.get_name(node, EmitFlags::EXPORT_NAME, opts)
     }
 
-    // Go: printer/factory.go:553 GetDeclarationName
+    // Go: printer/factory.go:564 GetDeclarationName
     /// Gets the name of a declaration to use during emit.
     pub fn get_declaration_name(&self, node: Node) -> Node {
         self.get_declaration_name_ex(node, NameOptions::default())
     }
 
-    // Go: printer/factory.go:558 GetDeclarationNameEx
+    // Go: printer/factory.go:569 GetDeclarationNameEx
     /// Gets the name of a declaration to use during emit.
     pub fn get_declaration_name_ex(&self, node: Node, opts: NameOptions) -> Node {
         self.get_name(
@@ -784,7 +784,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:562 GetNamespaceMemberName
+    // Go: printer/factory.go:573 GetNamespaceMemberName
     pub fn get_namespace_member_name(&self, ns: Node, mut name: Node, opts: NameOptions) -> Node {
         if !self.emit_context().has_auto_generate_info(name) {
             name = self.as_node_factory().clone_node(name);
@@ -808,7 +808,7 @@ impl NodeFactory {
         qualified_name
     }
 
-    // Go: printer/factory.go:581 GetExternalModuleOrNamespaceExportName
+    // Go: printer/factory.go:592 GetExternalModuleOrNamespaceExportName
     /// Gets the export name of a declaration for use in expressions.
     ///
     /// An export name will *always* be prefixed with a module or namespace export modifier like
@@ -845,7 +845,7 @@ impl NodeFactory {
     // Emit Helpers
     //
 
-    // Go: printer/factory.go:594 NewUnscopedHelperName
+    // Go: printer/factory.go:605 NewUnscopedHelperName
     /// Allocates a new Identifier representing a reference to a helper function.
     pub fn new_unscoped_helper_name(&self, name: &str) -> Node {
         let node = self.new_identifier(name);
@@ -929,7 +929,7 @@ impl NodeFactory {
 
     // TypeScript Helpers
 
-    // Go: printer/factory.go:602 NewDecorateHelper
+    // Go: printer/factory.go:613 NewDecorateHelper
     pub fn new_decorate_helper(
         &self,
         decorator_expressions: &[Node],
@@ -949,7 +949,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:624 NewMetadataHelper
+    // Go: printer/factory.go:635 NewMetadataHelper
     pub fn new_metadata_helper(&self, metadata_key: &str, metadata_value: Node) -> Node {
         self.new_helper_call(
             &METADATA_HELPER,
@@ -960,7 +960,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:639 NewParamHelper
+    // Go: printer/factory.go:650 NewParamHelper
     pub fn new_param_helper(
         &self,
         expression: Node,
@@ -975,7 +975,7 @@ impl NodeFactory {
 
     // ESNext Helpers
 
-    // Go: printer/factory.go:654 NewAddDisposableResourceHelper
+    // Go: printer/factory.go:665 NewAddDisposableResourceHelper
     pub fn new_add_disposable_resource_helper(
         &self,
         env_binding: Node,
@@ -988,7 +988,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:665 NewDisposeResourcesHelper
+    // Go: printer/factory.go:676 NewDisposeResourcesHelper
     pub fn new_dispose_resources_helper(&self, env_binding: Node) -> Node {
         self.new_helper_call(&DISPOSE_RESOURCES_HELPER, &[env_binding])
     }
@@ -996,7 +996,7 @@ impl NodeFactory {
 
 // Class Fields Helpers
 
-// Go: printer/factory.go:678 PrivateIdentifierKind
+// Go: printer/factory.go:689 PrivateIdentifierKind
 /// Go `type PrivateIdentifierKind string`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PrivateIdentifierKind(pub &'static str);
@@ -1009,7 +1009,7 @@ impl PrivateIdentifierKind {
 }
 
 impl NodeFactory {
-    // Go: printer/factory.go:687 NewClassPrivateFieldGetHelper
+    // Go: printer/factory.go:698 NewClassPrivateFieldGetHelper
     pub fn new_class_private_field_get_helper(
         &self,
         receiver: Node,
@@ -1024,7 +1024,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:704 NewClassPrivateFieldSetHelper
+    // Go: printer/factory.go:715 NewClassPrivateFieldSetHelper
     pub fn new_class_private_field_set_helper(
         &self,
         receiver: Node,
@@ -1040,12 +1040,12 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:721 NewClassPrivateFieldInHelper
+    // Go: printer/factory.go:732 NewClassPrivateFieldInHelper
     pub fn new_class_private_field_in_helper(&self, state: Node, receiver: Node) -> Node {
         self.new_helper_call(&CLASS_PRIVATE_FIELD_IN_HELPER, &[state, receiver])
     }
 
-    // Go: printer/factory.go:733 NewObjectDefinePropertyCall
+    // Go: printer/factory.go:744 NewObjectDefinePropertyCall
     /// Creates `Object.defineProperty(target, name, descriptor)`.
     pub fn new_object_define_property_call(
         &self,
@@ -1056,13 +1056,13 @@ impl NodeFactory {
         self.new_global_method_call("Object", "defineProperty", &[target, name, descriptor])
     }
 
-    // Go: printer/factory.go:749 NewReflectGetCall
+    // Go: printer/factory.go:760 NewReflectGetCall
     /// Creates `Reflect.get(target, propertyKey, receiver)`.
     pub fn new_reflect_get_call(&self, target: Node, property_key: Node, receiver: Node) -> Node {
         self.new_global_method_call("Reflect", "get", &[target, property_key, receiver])
     }
 
-    // Go: printer/factory.go:765 NewReflectSetCall
+    // Go: printer/factory.go:776 NewReflectSetCall
     /// Creates `Reflect.set(target, propertyKey, value, receiver)`.
     pub fn new_reflect_set_call(
         &self,
@@ -1074,7 +1074,7 @@ impl NodeFactory {
         self.new_global_method_call("Reflect", "set", &[target, property_key, value, receiver])
     }
 
-    // Go: printer/factory.go:781 NewFunctionBindCall
+    // Go: printer/factory.go:792 NewFunctionBindCall
     /// Creates `target.bind(thisArg, ...args)`.
     pub fn new_function_bind_call(
         &self,
@@ -1088,20 +1088,20 @@ impl NodeFactory {
         self.new_method_call(target, self.new_identifier("bind"), &args)
     }
 
-    // Go: printer/factory.go:789 NewImmediatelyInvokedArrowFunction
+    // Go: printer/factory.go:800 NewImmediatelyInvokedArrowFunction
     /// Creates `(() => { ...statements })()` — an immediately invoked arrow function.
     pub fn new_immediately_invoked_arrow_function(&self, statements: &[Node]) -> Node {
         let arrow = self.new_plain_arrow_function(&[], self.new_block_of(statements, true));
         self.new_call(self.new_parenthesized_expression(arrow), &[])
     }
 
-    // Go: printer/factory.go:809 NewExportDefault
+    // Go: printer/factory.go:820 NewExportDefault
     /// Creates `export default <expression>;`.
     pub fn new_export_default(&self, expression: Node) -> Node {
         self.new_export_assignment(ModifierList::NIL, false, Node::NIL, expression)
     }
 
-    // Go: printer/factory.go:814 NewExternalModuleExport
+    // Go: printer/factory.go:825 NewExternalModuleExport
     /// Creates `export { <name> };`.
     pub fn new_external_module_export(&self, name: Node) -> Node {
         let specifier = self.new_export_specifier(false, Node::NIL, name);
@@ -1117,7 +1117,7 @@ impl NodeFactory {
 
     // ES2018 Helpers
 
-    // Go: printer/factory.go:822 NewAssignHelper
+    // Go: printer/factory.go:833 NewAssignHelper
     /// Chains a sequence of expressions using the __assign helper or Object.assign if available in the target
     pub fn new_assign_helper(
         &self,
@@ -1129,7 +1129,7 @@ impl NodeFactory {
 
     // ES2018 Destructuring Helpers
 
-    // Go: printer/factory.go:828 NewRestHelper
+    // Go: printer/factory.go:839 NewRestHelper
     // PORT: Go `computedTempVariables == nil` is `None`.
     pub fn new_rest_helper(
         &self,
@@ -1180,13 +1180,13 @@ impl NodeFactory {
 
     // ES2018 Helpers
 
-    // Go: printer/factory.go:872 NewAwaitHelper
+    // Go: printer/factory.go:883 NewAwaitHelper
     /// Allocates a new Call expression to the `__await` helper.
     pub fn new_await_helper(&self, expression: Node) -> Node {
         self.new_helper_call(&AWAIT_HELPER, &[expression])
     }
 
-    // Go: printer/factory.go:884 NewAsyncGeneratorHelper
+    // Go: printer/factory.go:895 NewAsyncGeneratorHelper
     /// Allocates a new Call expression to the `__asyncGenerator` helper.
     pub fn new_async_generator_helper(&self, generator_func: Node, has_lexical_this: bool) -> Node {
         self.emit_context().request_emit_helper(&AWAIT_HELPER);
@@ -1207,14 +1207,14 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:915 NewAsyncDelegatorHelper
+    // Go: printer/factory.go:926 NewAsyncDelegatorHelper
     /// Allocates a new Call expression to the `__asyncDelegator` helper.
     pub fn new_async_delegator_helper(&self, expression: Node) -> Node {
         self.emit_context().request_emit_helper(&AWAIT_HELPER);
         self.new_helper_call(&ASYNC_DELEGATOR_HELPER, &[expression])
     }
 
-    // Go: printer/factory.go:928 NewAsyncValuesHelper
+    // Go: printer/factory.go:939 NewAsyncValuesHelper
     /// Allocates a new Call expression to the `__asyncValues` helper.
     pub fn new_async_values_helper(&self, expression: Node) -> Node {
         self.new_helper_call(&ASYNC_VALUES_HELPER, &[expression])
@@ -1222,7 +1222,7 @@ impl NodeFactory {
 
     // !!! ES2017 Helpers
 
-    // Go: printer/factory.go:942 NewAwaiterHelper
+    // Go: printer/factory.go:953 NewAwaiterHelper
     /// Allocates a new Call expression to the `__awaiter` helper.
     pub fn new_awaiter_helper(
         &self,
@@ -1318,7 +1318,7 @@ impl NodeFactory {
         self.new_object_of(&nodes, false)
     }
 
-    // Go: printer/factory.go:1001 NewESDecorateClassContextObject
+    // Go: printer/factory.go:1012 NewESDecorateClassContextObject
     pub fn new_es_decorate_class_context_object(&self, name_expr: Node, metadata: Node) -> Node {
         self.new_context_object(&[
             ("kind", self.new_string_literal("class", TokenFlags::NONE)),
@@ -1337,7 +1337,7 @@ impl NodeFactory {
         }
     }
 
-    // Go: printer/factory.go:1010 NewESDecorateClassElementAccessGetMethod
+    // Go: printer/factory.go:1021 NewESDecorateClassElementAccessGetMethod
     pub fn new_es_decorate_class_element_access_get_method(
         &self,
         name_computed: bool,
@@ -1348,7 +1348,7 @@ impl NodeFactory {
         self.new_named_property("get", self.new_plain_arrow_function(&[obj_param], accessor))
     }
 
-    // Go: printer/factory.go:1034 NewESDecorateClassElementAccessSetMethod
+    // Go: printer/factory.go:1045 NewESDecorateClassElementAccessSetMethod
     pub fn new_es_decorate_class_element_access_set_method(
         &self,
         name_computed: bool,
@@ -1362,7 +1362,7 @@ impl NodeFactory {
         self.new_named_property("set", self.new_plain_arrow_function(&parameters, body))
     }
 
-    // Go: printer/factory.go:1063 NewESDecorateClassElementAccessHasMethod
+    // Go: printer/factory.go:1074 NewESDecorateClassElementAccessHasMethod
     pub fn new_es_decorate_class_element_access_has_method(
         &self,
         name_computed: bool,
@@ -1383,7 +1383,7 @@ impl NodeFactory {
         self.new_named_property("has", self.new_plain_arrow_function(&[obj_param], in_expr))
     }
 
-    // Go: printer/factory.go:1099 NewESDecorateClassElementAccessObject
+    // Go: printer/factory.go:1110 NewESDecorateClassElementAccessObject
     /// Creates the "access" object for a class element decorator context.
     ///
     /// 15.7.3 CreateDecoratorAccessObject (kind, name)
@@ -1428,7 +1428,7 @@ impl NodeFactory {
         self.new_object_of(&access_props, false)
     }
 
-    // Go: printer/factory.go:1123 NewESDecorateClassElementContextObject
+    // Go: printer/factory.go:1134 NewESDecorateClassElementContextObject
     #[allow(clippy::too_many_arguments)]
     pub fn new_es_decorate_class_element_context_object(
         &self,
@@ -1469,7 +1469,7 @@ impl NodeFactory {
         ])
     }
 
-    // Go: printer/factory.go:1169 NewESDecorateHelper
+    // Go: printer/factory.go:1180 NewESDecorateHelper
     pub fn new_es_decorate_helper(
         &self,
         ctor: Node,
@@ -1492,7 +1492,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:1180 NewRunInitializersHelper
+    // Go: printer/factory.go:1191 NewRunInitializersHelper
     pub fn new_run_initializers_helper(
         &self,
         this_arg: Node,
@@ -1504,17 +1504,17 @@ impl NodeFactory {
 
     // ES2015 Helpers
 
-    // Go: printer/factory.go:1199 NewTemplateObjectHelper
+    // Go: printer/factory.go:1210 NewTemplateObjectHelper
     pub fn new_template_object_helper(&self, cooked_array: Node, raw_array: Node) -> Node {
         self.new_helper_call(&MAKE_TEMPLATE_OBJECT_HELPER, &[cooked_array, raw_array])
     }
 
-    // Go: printer/factory.go:1210 NewPropKeyHelper
+    // Go: printer/factory.go:1221 NewPropKeyHelper
     pub fn new_prop_key_helper(&self, expr: Node) -> Node {
         self.new_helper_call(&PROP_KEY_HELPER, &[expr])
     }
 
-    // Go: printer/factory.go:1221 NewSetFunctionNameHelper
+    // Go: printer/factory.go:1232 NewSetFunctionNameHelper
     pub fn new_set_function_name_helper(&self, fn_: Node, name: Node, prefix: &str) -> Node {
         let prefix = if prefix.is_empty() {
             Node::NIL
@@ -1526,19 +1526,19 @@ impl NodeFactory {
 
     // ES Module Helpers
 
-    // Go: printer/factory.go:1241 NewImportDefaultHelper
+    // Go: printer/factory.go:1252 NewImportDefaultHelper
     /// Allocates a new Call expression to the `__importDefault` helper.
     pub fn new_import_default_helper(&self, expression: Node) -> Node {
         self.new_helper_call(&IMPORT_DEFAULT_HELPER, &[expression])
     }
 
-    // Go: printer/factory.go:1253 NewImportStarHelper
+    // Go: printer/factory.go:1264 NewImportStarHelper
     /// Allocates a new Call expression to the `__importStar` helper.
     pub fn new_import_star_helper(&self, expression: Node) -> Node {
         self.new_helper_call(&IMPORT_STAR_HELPER, &[expression])
     }
 
-    // Go: printer/factory.go:1265 NewExportStarHelper
+    // Go: printer/factory.go:1276 NewExportStarHelper
     /// Allocates a new Call expression to the `__exportStar` helper.
     pub fn new_export_star_helper(
         &self,
@@ -1551,7 +1551,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: printer/factory.go:1276 NewAssignmentTargetWrapper
+    // Go: printer/factory.go:1287 NewAssignmentTargetWrapper
     pub fn new_assignment_target_wrapper(&self, param_name: Node, expression: Node) -> Node {
         let body = self.new_block_of(&[self.new_expression_statement(expression)], false);
         let set_accessor = self.new_set_accessor_declaration(
@@ -1568,7 +1568,7 @@ impl NodeFactory {
         self.new_property_access(self.new_parenthesized_expression(obj_literal), "value")
     }
 
-    // Go: printer/factory.go:1301 NewRewriteRelativeImportExtensionsHelper (ts#64581)
+    // Go: printer/factory.go:1312 NewRewriteRelativeImportExtensionsHelper (ts#64581)
     /// Allocates a new Call expression to the `__rewriteRelativeImportExtension` helper.
     /// ts#64581: with content mapper extension rewrites, the call also passes
     /// `preserveJsx` as a boolean, the rewrites as an object literal and, for

@@ -43,7 +43,7 @@ pub struct CommonJSModuleTransformer<'a> {
     pub(super) use_case_sensitive_file_names: bool,
 }
 
-// Go: transformers/moduletransforms/commonjsmodule.go:34 NewCommonJSModuleTransformer
+// Go: transformers/moduletransforms/commonjsmodule.go:35 NewCommonJSModuleTransformer
 pub fn new_commonjs_module_transformer<'a>(opts: &TransformOptions<'a>) -> TransformerBox<'a> {
     let compiler_options = opts.compiler_options;
     let emit_context = opts.context;
@@ -87,7 +87,7 @@ impl CommonJSModuleTransformer<'_> {
             .expect("currentModuleInfo is nil")
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:48 CommonJSModuleTransformer.pushNode
+    // Go: transformers/moduletransforms/commonjsmodule.go:50 CommonJSModuleTransformer.pushNode
     /// Pushes a new child node onto the ancestor tracking stack, returning the grandparent node to be restored later via `popNode`.
     pub(super) fn push_node(&mut self, node: Node) -> Node {
         let grandparent_node = self.parent_node;
@@ -96,14 +96,14 @@ impl CommonJSModuleTransformer<'_> {
         grandparent_node
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:56 CommonJSModuleTransformer.popNode
+    // Go: transformers/moduletransforms/commonjsmodule.go:58 CommonJSModuleTransformer.popNode
     /// Pops the last child node off the ancestor tracking stack, restoring the grandparent node.
     pub(super) fn pop_node(&mut self, grandparent_node: Node) {
         self.current_node = self.parent_node;
         self.parent_node = grandparent_node;
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:62 CommonJSModuleTransformer.visitTopLevel
+    // Go: transformers/moduletransforms/commonjsmodule.go:64 CommonJSModuleTransformer.visitTopLevel
     /// Visits a node at the top level of the source file.
     pub(super) fn visit_top_level(&mut self, node: Node) -> Node {
         let grandparent_node = self.push_node(node);
@@ -124,7 +124,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:88 CommonJSModuleTransformer.visitTopLevelNested
+    // Go: transformers/moduletransforms/commonjsmodule.go:90 CommonJSModuleTransformer.visitTopLevelNested
     /// Visits nested elements at the top-level of a module.
     pub(super) fn visit_top_level_nested(&mut self, node: Node) -> Node {
         let grandparent_node = self.push_node(node);
@@ -133,7 +133,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:96 CommonJSModuleTransformer.visitTopLevelNestedNoStack
+    // Go: transformers/moduletransforms/commonjsmodule.go:98 CommonJSModuleTransformer.visitTopLevelNestedNoStack
     /// Visits nested elements at the top-level of a module without ancestor tracking.
     fn visit_top_level_nested_no_stack(&mut self, node: Node) -> Node {
         match node.kind() {
@@ -159,7 +159,7 @@ impl CommonJSModuleTransformer<'_> {
         }
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:133 CommonJSModuleTransformer.visit
+    // Go: transformers/moduletransforms/commonjsmodule.go:135 CommonJSModuleTransformer.visit
     /// Visits source elements that are not top-level or top-level nested statements.
     pub(super) fn visit(&mut self, node: Node) -> Node {
         let grandparent_node = self.push_node(node);
@@ -168,7 +168,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:141 CommonJSModuleTransformer.visitNoStack
+    // Go: transformers/moduletransforms/commonjsmodule.go:143 CommonJSModuleTransformer.visitNoStack
     /// Visits source elements that are not top-level or top-level nested statements without ancestor tracking.
     pub(super) fn visit_no_stack(&mut self, node: Node, result_is_discarded: bool) -> Node {
         // This visitor does not need to descend into the tree if there are no dynamic imports or identifiers in the subtree
@@ -212,7 +212,7 @@ impl CommonJSModuleTransformer<'_> {
         }
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:184 CommonJSModuleTransformer.visitDiscardedValue
+    // Go: transformers/moduletransforms/commonjsmodule.go:186 CommonJSModuleTransformer.visitDiscardedValue
     /// Visits source elements whose value is discarded if they are expressions.
     pub(super) fn visit_discarded_value(&mut self, node: Node) -> Node {
         let grandparent_node = self.push_node(node);
@@ -221,7 +221,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:191 CommonJSModuleTransformer.visitAssignmentPattern
+    // Go: transformers/moduletransforms/commonjsmodule.go:193 CommonJSModuleTransformer.visitAssignmentPattern
     pub(super) fn visit_assignment_pattern(&mut self, node: Node) -> Node {
         let grandparent_node = self.push_node(node);
         let result = self.visit_assignment_pattern_no_stack(node);
@@ -229,7 +229,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:198 CommonJSModuleTransformer.visitAssignmentPatternNoStack
+    // Go: transformers/moduletransforms/commonjsmodule.go:200 CommonJSModuleTransformer.visitAssignmentPatternNoStack
     pub(super) fn visit_assignment_pattern_no_stack(&mut self, node: Node) -> Node {
         match node.kind() {
             // AssignmentPattern
@@ -260,7 +260,7 @@ impl CommonJSModuleTransformer<'_> {
         }
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:230 CommonJSModuleTransformer.visitSourceFile
+    // Go: transformers/moduletransforms/commonjsmodule.go:232 CommonJSModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
         if source_file_info(node).is_declaration_file
             || !(is_effective_external_module(node, self.compiler_options)
@@ -283,7 +283,7 @@ impl CommonJSModuleTransformer<'_> {
         updated
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:245 CommonJSModuleTransformer.shouldEmitUnderscoreUnderscoreESModule
+    // Go: transformers/moduletransforms/commonjsmodule.go:247 CommonJSModuleTransformer.shouldEmitUnderscoreUnderscoreESModule
     fn should_emit_underscore_underscore_es_module(&self) -> bool {
         let file = self.current_source_file;
         if tspath::file_extension_is_one_of(
@@ -304,7 +304,7 @@ impl CommonJSModuleTransformer<'_> {
         false
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:257 CommonJSModuleTransformer.createUnderscoreUnderscoreESModule
+    // Go: transformers/moduletransforms/commonjsmodule.go:259 CommonJSModuleTransformer.createUnderscoreUnderscoreESModule
     fn create_underscore_underscore_es_module(&self) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -323,7 +323,7 @@ impl CommonJSModuleTransformer<'_> {
         statement
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:291 CommonJSModuleTransformer.transformCommonJSModule
+    // Go: transformers/moduletransforms/commonjsmodule.go:293 CommonJSModuleTransformer.transformCommonJSModule
     fn transform_common_js_module(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -436,7 +436,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:388 CommonJSModuleTransformer.appendExportEqualsIfNeeded
+    // Go: transformers/moduletransforms/commonjsmodule.go:390 CommonJSModuleTransformer.appendExportEqualsIfNeeded
     /// Adds the down-level representation of `export=` to the statement list if one exists in the source file.
     ///
     /// - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -460,7 +460,7 @@ impl CommonJSModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:412 CommonJSModuleTransformer.visitExportEquals
+    // Go: transformers/moduletransforms/commonjsmodule.go:414 CommonJSModuleTransformer.visitExportEquals
     fn visit_export_equals(&mut self, node: Node) -> Node {
         let grandparent_node = self.push_node(node);
         let result = self.visit_node(node.expression());
@@ -468,7 +468,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:422 CommonJSModuleTransformer.appendExportsOfImportDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:424 CommonJSModuleTransformer.appendExportsOfImportDeclaration
     /// Appends the exports of an ImportDeclaration to a statement list, returning the statement list.
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -522,7 +522,7 @@ impl CommonJSModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:457 CommonJSModuleTransformer.appendExportsOfVariableStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:459 CommonJSModuleTransformer.appendExportsOfVariableStatement
     /// Appends the exports of a VariableStatement to a statement list, returning the statement list.
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -539,7 +539,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:465 CommonJSModuleTransformer.appendExportsOfVariableDeclarationList
+    // Go: transformers/moduletransforms/commonjsmodule.go:467 CommonJSModuleTransformer.appendExportsOfVariableDeclarationList
     /// Appends the exports of a VariableDeclarationList to a statement list, returning the statement list.
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -565,7 +565,7 @@ impl CommonJSModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:481 CommonJSModuleTransformer.appendExportsOfBindingElement
+    // Go: transformers/moduletransforms/commonjsmodule.go:483 CommonJSModuleTransformer.appendExportsOfBindingElement
     /// Appends the exports of a VariableDeclaration or BindingElement to a statement list, returning the statement list.
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -604,7 +604,7 @@ impl CommonJSModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:504 CommonJSModuleTransformer.appendExportsOfClassOrFunctionDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:506 CommonJSModuleTransformer.appendExportsOfClassOrFunctionDeclaration
     /// Appends the exports of a ClassDeclaration or FunctionDeclaration to a statement list, returning the statement list.
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -652,7 +652,7 @@ impl CommonJSModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:533 CommonJSModuleTransformer.appendExportsOfDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:535 CommonJSModuleTransformer.appendExportsOfDeclaration
     /// Appends the exports of a declaration to a statement list, returning the statement list.
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -698,7 +698,7 @@ impl CommonJSModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:563 CommonJSModuleTransformer.appendExportStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:565 CommonJSModuleTransformer.appendExportStatement
     /// Appends the down-level representation of an export to a statement list, returning the statement list.
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
@@ -736,7 +736,7 @@ impl CommonJSModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:580 CommonJSModuleTransformer.createExportStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:582 CommonJSModuleTransformer.createExportStatement
     /// Creates a call to the current file's export function to export a value.
     ///
     ///   - The `name` parameter is the bound name of the export.
@@ -770,7 +770,7 @@ impl CommonJSModuleTransformer<'_> {
         statement
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:597 CommonJSModuleTransformer.createExportExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:599 CommonJSModuleTransformer.createExportExpression
     /// Creates a call to the current file's export function to export a value.
     ///
     ///   - The `name` parameter is the bound name of the export.
@@ -843,7 +843,7 @@ impl CommonJSModuleTransformer<'_> {
         expression
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:681 CommonJSModuleTransformer.createRequireCall
+    // Go: transformers/moduletransforms/commonjsmodule.go:683 CommonJSModuleTransformer.createRequireCall
     /// Creates a `require()` call to import an external module.
     fn create_require_call(
         &self,
@@ -865,7 +865,7 @@ impl CommonJSModuleTransformer<'_> {
         f.new_call(f.new_identifier("require"), &args)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:696 CommonJSModuleTransformer.getHelperExpressionForExport
+    // Go: transformers/moduletransforms/commonjsmodule.go:698 CommonJSModuleTransformer.getHelperExpressionForExport
     fn get_helper_expression_for_export(&mut self, node: Node, inner_expr: Node) -> Node {
         if get_export_needs_import_star_helper(node) {
             let helper = self
@@ -877,7 +877,7 @@ impl CommonJSModuleTransformer<'_> {
         inner_expr
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:703 CommonJSModuleTransformer.getHelperExpressionForImport
+    // Go: transformers/moduletransforms/commonjsmodule.go:705 CommonJSModuleTransformer.getHelperExpressionForImport
     fn get_helper_expression_for_import(&mut self, node: Node, inner_expr: Node) -> Node {
         if get_import_needs_import_star_helper(node) {
             let helper = self
@@ -896,7 +896,7 @@ impl CommonJSModuleTransformer<'_> {
         inner_expr
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:713 CommonJSModuleTransformer.visitTopLevelImportDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:715 CommonJSModuleTransformer.visitTopLevelImportDeclaration
     fn visit_top_level_import_declaration(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -947,7 +947,7 @@ impl CommonJSModuleTransformer<'_> {
         single_or_many(Some(&statements), f)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:779 CommonJSModuleTransformer.visitTopLevelImportEqualsDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:781 CommonJSModuleTransformer.visitTopLevelImportEqualsDeclaration
     fn visit_top_level_import_equals_declaration(&mut self, node: Node) -> Node {
         if !is_external_module_import_equals_declaration(node) {
             // import m = n;
@@ -989,7 +989,7 @@ impl CommonJSModuleTransformer<'_> {
         single_or_many(Some(&statements), f)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:825 CommonJSModuleTransformer.visitTopLevelExportDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:827 CommonJSModuleTransformer.visitTopLevelExportDeclaration
     fn visit_top_level_export_declaration(&mut self, node: Node) -> Node {
         if node.module_specifier().is_nil() {
             // Elide export declarations with no module specifier as they are handled
@@ -1086,7 +1086,7 @@ impl CommonJSModuleTransformer<'_> {
         statement
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:928 CommonJSModuleTransformer.visitTopLevelExportAssignment
+    // Go: transformers/moduletransforms/commonjsmodule.go:930 CommonJSModuleTransformer.visitTopLevelExportAssignment
     fn visit_top_level_export_assignment(&mut self, node: Node) -> Node {
         if node.is_export_equals() {
             return Node::NIL;
@@ -1103,7 +1103,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:942 CommonJSModuleTransformer.visitTopLevelFunctionDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:944 CommonJSModuleTransformer.visitTopLevelFunctionDeclaration
     fn visit_top_level_function_declaration(&mut self, node: Node) -> Node {
         if has_syntactic_modifier(node, ModifierFlags::EXPORT) {
             let ec = self.emit_context;
@@ -1128,7 +1128,7 @@ impl CommonJSModuleTransformer<'_> {
         }
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:960 CommonJSModuleTransformer.visitTopLevelClassDeclaration
+    // Go: transformers/moduletransforms/commonjsmodule.go:962 CommonJSModuleTransformer.visitTopLevelClassDeclaration
     fn visit_top_level_class_declaration(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();

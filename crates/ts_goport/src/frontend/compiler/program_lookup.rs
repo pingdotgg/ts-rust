@@ -7,7 +7,7 @@ use crate::gostd::context::Context;
 use goport_cell::once::OnceLock;
 use std::sync::Arc;
 
-// Go: program.go:92 packageNamesInfo
+// Go: program.go:95 packageNamesInfo
 // PORT: U21 dropped the `packageNames` field and this type. It is here
 // because only `collectPackageNames` uses it. Go `*collections.Set[string]`
 // is an `FxHashSet<String>`.
@@ -33,13 +33,13 @@ impl NewProgram {
         )
     }
 
-    // Go: program.go:2107 (*Program).GetSourceFile
+    // Go: program.go:2344 (*Program).GetSourceFile
     pub fn get_source_file(&self, filename: &str) -> Option<Arc<SourceFile>> {
         let path = self.to_path(filename);
         self.get_source_file_by_path(&path)
     }
 
-    // Go: program.go:2111 (*Program).GetSourceFileForResolvedModule
+    // Go: program.go:2348 (*Program).GetSourceFileForResolvedModule
     // ts#64159: a lookup by the resolution's path. An empty path misses, as
     // in Go; then only the parse redirect of the name can give a file.
     pub fn get_source_file_for_resolved_module(
@@ -49,7 +49,7 @@ impl NewProgram {
         self.get_source_file_with_redirect(&resolved.resolved_file_name, &resolved.resolved_path)
     }
 
-    // Go: program.go:2115 (*Program).getSourceFileWithRedirect
+    // Go: program.go:2352 (*Program).getSourceFileWithRedirect
     pub fn get_source_file_with_redirect(
         &self,
         file_name: &str,
@@ -65,12 +65,12 @@ impl NewProgram {
         file
     }
 
-    // Go: program.go:2126 (*Program).FilesByPath
+    // Go: program.go:2363 (*Program).FilesByPath
     pub fn files_by_path(&self) -> &FxHashMap<Path, Arc<SourceFile>> {
         &self.processed_files.files_by_path
     }
 
-    // Go: program.go:2130 (*Program).GetSourceFileByPath
+    // Go: program.go:2367 (*Program).GetSourceFileByPath
     pub fn get_source_file_by_path(&self, path: &Path) -> Option<Arc<SourceFile>> {
         self.processed_files.files_by_path.get(path).cloned()
     }
@@ -88,7 +88,7 @@ impl NewProgram {
             .unwrap_or(Node::NIL)
     }
 
-    // Go: program.go:2134 (*Program).HasSameFileNames
+    // Go: program.go:2381 (*Program).HasSameFileNames
     // PORT: Go `maps.EqualFunc` treats a nil map as empty; a `None`
     // `redirect_files_by_path` is an empty map here.
     pub fn has_same_file_names(&self, other: &NewProgram) -> bool {
@@ -123,12 +123,12 @@ impl NewProgram {
         )
     }
 
-    // Go: program.go:2143 (*Program).GetSourceFiles
+    // Go: program.go:2390 (*Program).GetSourceFiles
     pub fn get_source_files(&self) -> &[Arc<SourceFile>] {
         &self.processed_files.files
     }
 
-    // Go: program.go:2148 (*Program).GetIncludeReasons
+    // Go: program.go:2395 (*Program).GetIncludeReasons
     // Testing only
     pub fn get_include_reasons(&self) -> &FxHashMap<Path, Vec<Rc<FileIncludeReason>>> {
         self.processed_files
@@ -137,7 +137,7 @@ impl NewProgram {
             .map_for_tests()
     }
 
-    // Go: program.go:2153 (*Program).IsMissingPath
+    // Go: program.go:2400 (*Program).IsMissingPath
     // Testing only
     pub fn is_missing_path(&self, path: &Path) -> bool {
         self.processed_files
@@ -249,7 +249,7 @@ impl NewProgram {
         );
     }
 
-    // Go: program.go:2200 (*Program).GetLibFileFromReference
+    // Go: program.go:2473 (*Program).GetLibFileFromReference
     pub fn get_lib_file_from_reference(&self, ref_: &FileReference) -> Option<Arc<SourceFile>> {
         let (name, ok) = get_lib_file_name(&ref_.file_name);
         if !ok {
@@ -264,7 +264,7 @@ impl NewProgram {
             .and_then(|(path, _)| self.processed_files.files_by_path.get(path).cloned())
     }
 
-    // Go: program.go:2213 (*Program).GetResolvedTypeReferenceDirectiveFromTypeReferenceDirective
+    // Go: program.go:2486 (*Program).GetResolvedTypeReferenceDirectiveFromTypeReferenceDirective
     pub fn get_resolved_type_reference_directive_from_type_reference_directive(
         &self,
         type_ref: &FileReference,
@@ -277,7 +277,7 @@ impl NewProgram {
         )
     }
 
-    // Go: program.go:2217 (*Program).GetResolvedTypeReferenceDirective (ts#64247)
+    // Go: program.go:2490 (*Program).GetResolvedTypeReferenceDirective (ts#64247)
     pub fn get_resolved_type_reference_directive(
         &self,
         file: &dyn HasFileName,
@@ -295,14 +295,14 @@ impl NewProgram {
         resolutions.get(&key).cloned()
     }
 
-    // Go: program.go:2226 (*Program).GetResolvedTypeReferenceDirectives
+    // Go: program.go:2499 (*Program).GetResolvedTypeReferenceDirectives
     pub fn get_resolved_type_reference_directives(
         &self,
     ) -> &FxHashMap<Path, ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>> {
         &self.processed_files.type_resolutions_in_file
     }
 
-    // Go: program.go:2230 (*Program).getModeForTypeReferenceDirectiveInFile
+    // Go: program.go:2503 (*Program).getModeForTypeReferenceDirectiveInFile
     pub fn get_mode_for_type_reference_directive_in_file(
         &self,
         ref_: &FileReference,
@@ -314,14 +314,14 @@ impl NewProgram {
         self.get_default_resolution_mode_for_file(source_file)
     }
 
-    // Go: program.go:2237 (*Program).IsSourceFileFromExternalLibrary
+    // Go: program.go:2510 (*Program).IsSourceFileFromExternalLibrary
     pub fn is_source_file_from_external_library(&self, file: &SourceFile) -> bool {
         self.processed_files
             .source_files_found_searching_node_modules
             .contains(file.path())
     }
 
-    // Go: program.go:2241 (*Program).GetJSXRuntimeImportSpecifier
+    // Go: program.go:2514 (*Program).GetJSXRuntimeImportSpecifier
     // PORT: a Go nil map is `None`.
     pub fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Node) {
         if let Some(result) = self
@@ -335,7 +335,7 @@ impl NewProgram {
         (String::new(), Node::NIL)
     }
 
-    // Go: program.go:2248 (*Program).GetImportHelpersImportSpecifier
+    // Go: program.go:2521 (*Program).GetImportHelpersImportSpecifier
     // PORT: a Go nil map is `None`; a missing entry is `Node::NIL`.
     pub fn get_import_helpers_import_specifier(&self, path: &Path) -> Node {
         self.processed_files
@@ -345,7 +345,7 @@ impl NewProgram {
             .unwrap_or(Node::NIL)
     }
 
-    // Go: program.go:2252 (*Program).SourceFileMayBeEmitted
+    // Go: program.go:2525 (*Program).SourceFileMayBeEmitted
     pub fn source_file_may_be_emitted(
         &self,
         source_file: &SourceFile,
@@ -355,31 +355,27 @@ impl NewProgram {
         source_file_may_be_emitted(source_file, self, force_dts_emit, false)
     }
 
-    // Go: program.go:2256 (*Program).ResolvedPackageNames
+    // Go: program.go:2529 (*Program).ResolvedPackageNames
     pub fn resolved_package_names(&self) -> &FxHashSet<String> {
         &self.collect_package_names().resolved
     }
 
-    // Go: program.go:2260 (*Program).UnresolvedPackageNames
+    // Go: program.go:2533 (*Program).UnresolvedPackageNames
     pub fn unresolved_package_names(&self) -> &FxHashSet<String> {
         &self.collect_package_names().unresolved
     }
 
-    // Go: program.go:2264 (*Program).DeepImportPackageNames
+    // Go: program.go:2537 (*Program).DeepImportPackageNames
     pub fn deep_import_package_names(&self) -> &FxHashSet<String> {
         &self.collect_package_names().deep_import_packages
     }
 
-    // Go: program.go:2268 (*Program).collectPackageNames
+    // Go: program.go:2541 (*Program).collectPackageNames
     // PORT: `package_names` is Go `packageNames lazyValue[*packageNamesInfo]`.
     fn collect_package_names(&self) -> &PackageNamesInfo {
         self.package_names.get_value(|| {
             let mut package_names = PackageNamesInfo::default();
-            let resolver = self
-                .processed_files
-                .resolver
-                .as_ref()
-                .expect("program has a resolver");
+            let resolver = self.new_resolver();
             for file in self.processed_files.files.iter() {
                 if self.is_source_file_default_library(file.path())
                     || self.is_source_file_from_external_library(file)
@@ -471,14 +467,14 @@ impl NewProgram {
         })
     }
 
-    // Go: program.go:2326 (*Program).IsLibFile
+    // Go: program.go:2599 (*Program).IsLibFile
     pub fn is_lib_file(&self, source_file: &SourceFile) -> bool {
         self.processed_files
             .lib_files
             .contains_key(source_file.path())
     }
 
-    // Go: program.go:2331 (*Program).HasTSFile
+    // Go: program.go:2604 (*Program).HasTSFile
     // PORT: Go `hasTSFileOnce` plus `hasTSFile` is `has_ts_file: OnceCell<bool>`.
     pub fn has_ts_file(&self) -> bool {
         *self.has_ts_file.get_or_init(|| {
@@ -489,7 +485,7 @@ impl NewProgram {
         })
     }
 
-    // Go: program.go:2343 (*Program).GetSymlinkCache
+    // Go: program.go:2616 (*Program).GetSymlinkCache
     // PORT: `known_symlinks` is Go `knownSymlinks lazyValue[*symlinks.KnownSymlinks]`.
     pub fn get_symlink_cache(&self) -> Arc<KnownSymlinks> {
         self.known_symlinks
@@ -497,21 +493,11 @@ impl NewProgram {
             .clone()
     }
 
-    /// The symlink cache when the program has computed it (Go
-    /// `knownSymlinks.initialized`).
-    pub fn symlink_cache_if_built(&self) -> Option<Arc<KnownSymlinks>> {
-        self.known_symlinks.get().cloned()
-    }
-
     /// The value that Go `GetSymlinkCache` computes on first use, without
     /// storing it in the program.
-    // Go: program.go:2344 (the getValue callback)
+    // Go: program.go:2617 (the getValue callback)
     pub fn build_symlink_cache(&self) -> KnownSymlinks {
-        let resolver = self
-            .processed_files
-            .resolver
-            .as_ref()
-            .expect("program has a resolver");
+        let resolver = self.new_resolver();
         self.symlink_cache_seed().finish(|dep, package_json_name| {
             resolver.resolve_package_directory(
                 dep,
@@ -585,13 +571,13 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:673 (*Program).ModuleResolutionError (ts#64299)
+    // Go: program.go:744 (*Program).ModuleResolutionError (ts#64299)
     // PORT: a nil Go `error` is `None`.
     pub fn module_resolution_error(&self) -> Option<crate::gostd::GoError> {
         self.module_resolution_error.clone()
     }
 
-    // Go: program.go:2397 (*Program).ForEachResolvedTypeReferenceDirective
+    // Go: program.go:2670 (*Program).ForEachResolvedTypeReferenceDirective
     pub fn for_each_resolved_type_reference_directive(
         &self,
         callback: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
@@ -605,7 +591,7 @@ impl NewProgram {
     }
 }
 
-// Go: program.go:2401 forEachResolution
+// Go: program.go:2674 forEachResolution
 pub fn for_each_resolution<T>(
     resolution_cache: &FxHashMap<Path, ModeAwareCache<T>>,
     callback: &mut ResolutionCallback<'_, T>,
@@ -626,7 +612,7 @@ pub fn for_each_resolution<T>(
     }
 }
 
-// Go: program.go:2417 plainJSErrors
+// Go: program.go:2690 plainJSErrors
 // PORT: Go package-level set; built once on first use.
 pub fn plain_js_errors() -> &'static FxHashSet<i32> {
     static PLAIN_JS_ERRORS: OnceLock<FxHashSet<i32>> = OnceLock::new();
@@ -791,7 +777,7 @@ impl KnownSymlinks {
 }
 
 impl NewProgram {
-    // Go: program.go:649 (*Program).GetResolvedModule
+    // Go: program.go:720 (*Program).GetResolvedModule
     pub fn get_resolved_module(
         &self,
         file: &dyn HasFileName,
@@ -809,7 +795,7 @@ impl NewProgram {
         None
     }
 
-    // Go: program.go:658 (*Program).GetResolvedModuleFromModuleSpecifier
+    // Go: program.go:729 (*Program).GetResolvedModuleFromModuleSpecifier
     pub fn get_resolved_module_from_module_specifier(
         &self,
         file: &dyn HasFileName,
@@ -826,7 +812,7 @@ impl NewProgram {
         self.get_resolved_module(file, module_specifier.text(), mode)
     }
 
-    // Go: program.go:1776 (*Program).GetSourceFileMetaData
+    // Go: program.go:1935 (*Program).GetSourceFileMetaData
     // PORT: a missing Go map entry is the zero value.
     pub fn get_source_file_meta_data(&self, path: &Path) -> SourceFileMetaData {
         self.processed_files
@@ -887,7 +873,7 @@ impl NewProgram {
         )
     }
 
-    // Go: program.go:1796 (*Program).GetModeForResolutionAtIndex (ts#64292)
+    // Go: program.go:1955 (*Program).GetModeForResolutionAtIndex (ts#64292)
     // PORT: `file` is the SourceFile node. Go `index int` is `usize`.
     pub fn get_mode_for_resolution_at_index(&self, file: Node, index: usize) -> ResolutionMode {
         let file = source_file(file);
@@ -919,12 +905,12 @@ impl NewProgram {
         )
     }
 
-    // Go: program.go:1817 (*Program).IsSourceFileDefaultLibrary
+    // Go: program.go:1976 (*Program).IsSourceFileDefaultLibrary
     pub fn is_source_file_default_library(&self, path: &Path) -> bool {
         self.processed_files.lib_files.contains_key(path)
     }
 
-    // Go: program.go:1836 (*Program).CommonSourceDirectory
+    // Go: program.go:1995 (*Program).CommonSourceDirectory
     // PORT: Go `checkSourceFilesBelongToPath` adds processing diagnostics
     // through the include processor, which uses interior mutability here.
     pub fn common_source_directory(&self) -> String {
@@ -960,7 +946,7 @@ impl NewProgram {
             .clone()
     }
 
-    // Go: program.go:904 (*Program).getSourceFilesToEmit
+    // Go: program.go:1059 (*Program).getSourceFilesToEmit
     // PORT: Go nil `targetSourceFiles` is `None`; an empty slice is
     // `Some(&[])` (#4699: a slice of targets and `forceJsEmit`).
     pub fn get_source_files_to_emit(
@@ -979,7 +965,7 @@ impl NewProgram {
     }
 }
 
-// Go: emitter.go:478 sourceFileMayBeEmitted
+// Go: emitter.go:498 sourceFileMayBeEmitted
 // PORT: the Go host is `SourceFileMayBeEmittedHost`; the program is the only
 // host the frontend uses.
 pub fn source_file_may_be_emitted(
@@ -1098,7 +1084,7 @@ pub fn json_file_may_be_emitted(
     true
 }
 
-// Go: emitter.go:540 getSourceFilesToEmit
+// Go: emitter.go:560 getSourceFilesToEmit
 // PORT: Go nil `targetSourceFiles` is `None` (#4699: a slice of targets and
 // `forceJsEmit`).
 pub fn get_source_files_to_emit(
@@ -1142,7 +1128,7 @@ impl OutputPathsHost for NewProgram {
 }
 
 impl NewProgram {
-    // Go: program.go:1854 (*Program).checkSourceFilesBelongToPath
+    // Go: program.go:2013 (*Program).checkSourceFilesBelongToPath
     // PERF: Go makes the path key of every file before the
     // `ContainsPath` test, but only the diagnostic of a file outside
     // `rootDirectory` reads it. It is a pure function of the file name, so

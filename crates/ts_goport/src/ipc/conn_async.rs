@@ -11,7 +11,7 @@
 //! goroutines allow. So the responses can come in a different order than
 //! in Go.
 //!
-//! PORT: the reads have two forms.
+//! PORT: the reads have three forms.
 //! - With `read_on_thread` (`--api --async`), `run` reads on a thread of
 //!   its own, as Go's `Run` goroutine reads: it checks `ctx` before each
 //!   read (Go :83), so it reads exactly 1 message after `ctx` is done. The
@@ -49,6 +49,9 @@
 //!   deferred function of `Run` closes the pending calls, the call returns
 //!   `terminal`, and the panic leaves `run` once that handler returns (Go's
 //!   deferred function waits for the handlers).
+//! - With `run_turn` (an API connection of the LSP server), a thread of the
+//!   owner reads, and the owner gives each message to `run_turn`. Only a
+//!   `call` reads on the dispatch thread, as in the second form.
 
 use crate::ipc::prelude::*;
 
@@ -219,12 +222,45 @@ impl AsyncConn {
         };
         deferred.err = result.as_ref().err().cloned();
         drop(deferred);
-        let request_err = self.request_errors.borrow_mut().take();
-        if let Some(request_err) = request_err {
-            result = Err(errors::join([result.err(), Some(request_err)])
-                .expect("the request error is non-nil"));
-        }
+        self.join_request_error(&mut result);
         result
+    }
+
+    /// PORT: not in Go. One turn of `run`, for an owner that reads the
+    /// messages itself and has other work on this thread between them: the LSP
+    /// server has one dispatch thread for all its connections. It handles the
+    /// message that the owner read (`None`: a `call` took it). `Some`: the read
+    /// loop ended with this result, and the owner cancels `ctx` (Go
+    /// `cancelHandlers`). A panic is one of Go's `Run`: the owner then calls
+    /// `close_pending_calls`.
+    pub fn run_turn(
+        &self,
+        ctx: &Context,
+        read: Option<Result<Message, GoError>>,
+    ) -> Option<Result<(), GoError>> {
+        self.running.set(true);
+        let mut result = match read {
+            Some(Err(err)) => read_loop_result(err),
+            read => {
+                if let Some(Ok(msg)) = read {
+                    self.dispatch(ctx, msg, None);
+                }
+                self.loop_end(ctx)?
+            }
+        };
+        self.close_pending_calls(result.as_ref().err());
+        self.join_request_error(&mut result);
+        Some(result)
+    }
+
+    /// The end of the deferred function of Go `Run`: the error of a request
+    /// goes to the result.
+    fn join_request_error(&self, result: &mut Result<(), GoError>) {
+        if let Some(request_err) = self.request_errors.borrow_mut().take() {
+            let err = std::mem::replace(result, Ok(())).err();
+            *result =
+                Err(errors::join([err, Some(request_err)]).expect("the request error is non-nil"));
+        }
     }
 
     /// The loop of Go `Run`, without its deferred function. Requests and
@@ -232,18 +268,7 @@ impl AsyncConn {
     fn run_loop(&self, ctx: &Context, handler_ctx: &Context) -> Result<(), GoError> {
         self.running.set(true);
         loop {
-            // PORT: a read in `call` panicked. Go's `Run` panicked at that
-            // read, before it checked `ctx` again.
-            if let Some(payload) = self.read_panic.take() {
-                resume_unwind(payload);
-            }
-            if let Some(err) = ctx.err() {
-                return Err(err);
-            }
-
-            // PORT: when a read in `call` ended the read loop, there is
-            // nothing more to read.
-            if let Some(end) = self.read_loop_end.borrow().clone() {
+            if let Some(end) = self.loop_end(ctx) {
                 return end;
             }
             let result = self.protocol.borrow_mut().read_message();
@@ -254,6 +279,21 @@ impl AsyncConn {
 
             self.dispatch(handler_ctx, msg, None);
         }
+    }
+
+    /// The end of the loop of Go `Run` before its next read, if it ends there.
+    fn loop_end(&self, ctx: &Context) -> Option<Result<(), GoError>> {
+        // PORT: a read in `call` panicked. Go's `Run` panicked at that read,
+        // before it checked `ctx` again.
+        if let Some(payload) = self.read_panic.take() {
+            resume_unwind(payload);
+        }
+        if let Some(err) = ctx.err() {
+            return Some(Err(err));
+        }
+        // PORT: when a read in `call` ended the read loop, there is nothing
+        // more to read.
+        self.read_loop_end.borrow().clone()
     }
 
     /// The loop of Go `Run` when `run` reads on its thread: the dispatch
@@ -388,7 +428,7 @@ impl AsyncConn {
     // PORT: Go closes each pending response channel, and the `Call` that
     // waits on it returns `terminal`. Here a call whose entry is gone
     // without a response returns `terminal` when it looks again.
-    fn close_pending_calls(&self, run_err: Option<&GoError>) {
+    pub fn close_pending_calls(&self, run_err: Option<&GoError>) {
         self.record_terminal_error_locked(run_err);
         self.close_pending_calls_locked();
     }
@@ -1260,7 +1300,7 @@ pub(crate) mod tests {
     /// needs. Go's `synctest` finds a deadlock itself.
     const DEADLOCK: Duration = Duration::from_secs(60);
 
-    // Go: ipc/conn_async_test.go:19 noOpHandler
+    // Go: ipc/conn_async_test.go:20 noOpHandler
     pub(crate) struct NoOpHandler;
 
     impl Handler for NoOpHandler {
@@ -1321,7 +1361,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:29 queuedProtocol
+    // Go: ipc/conn_async_test.go:30 queuedProtocol
     struct QueuedProtocol {
         messages: Vec<Message>,
         response_err: Option<GoError>,
@@ -1369,7 +1409,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:59 blockingHandler
+    // Go: ipc/conn_async_test.go:60 blockingHandler
     // PORT: Go `started` is a buffered channel. Go `<-h.release` returns when
     // the test closes `release`; here the test drops the sender, and `recv`
     // returns.
@@ -1402,7 +1442,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:76 contextHandler
+    // Go: ipc/conn_async_test.go:77 contextHandler
     // PORT: Go waits for the handler context to be done and returns its
     // error. The Rust handler runs inline, before `run` reads the EOF that
     // cancels the context, so a wait would never end. The handler keeps its
@@ -1433,7 +1473,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:88 TestAsyncConnRunWaitsForHandlers
+    // Go: ipc/conn_async_test.go:89 TestAsyncConnRunWaitsForHandlers
     // PORT: Go receives both `started` signals before it checks `Run`. Here
     // the notification handler starts only after the request handler
     // returns, so the test checks `Run` after the first signal and receives
@@ -1600,7 +1640,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Go: ipc/conn_async_test.go:138 TestAsyncConnResponseWriteFailureWithNilTransport
+    // Go: ipc/conn_async_test.go:132 TestAsyncConnResponseWriteFailureWithNilTransport
     #[test]
     fn test_async_conn_response_write_failure_with_nil_transport() {
         let response_err = response_write_failed();
@@ -1624,7 +1664,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Go: ipc/conn_async_test.go:153 closeSignal
+    // Go: ipc/conn_async_test.go:147 closeSignal
     // PORT: Go closes the `closed` channel once; here `close` drops the
     // sender once, and the receiver's `recv` returns.
     struct CloseSignal {
@@ -1651,7 +1691,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:171 failingResponseProtocol
+    // Go: ipc/conn_async_test.go:165 failingResponseProtocol
     struct FailingResponseProtocol {
         closed: Receiver<()>,
         request_read: bool,
@@ -1748,7 +1788,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:202 TestAsyncConnCallReturnsWhenPeerCloses
+    // Go: ipc/conn_async_test.go:196 TestAsyncConnCallReturnsWhenPeerCloses
     #[test]
     fn test_async_conn_call_returns_when_peer_closes() {
         let (client, server) = UnixStream::pair().expect("socket pair");
@@ -1892,7 +1932,7 @@ pub(crate) mod tests {
         drop(server);
     }
 
-    // Go: ipc/conn_async_test.go:247 TestAsyncConnTerminalErrorIncludesResponseWriteFailure
+    // Go: ipc/conn_async_test.go:243 TestAsyncConnTerminalErrorIncludesResponseWriteFailure
     #[test]
     fn test_async_conn_terminal_error_includes_response_write_failure() {
         let response_err = response_write_failed();

@@ -154,7 +154,7 @@ pub fn compare_strings_case_insensitive_eslint_compatible(a: &str, b: &str) -> C
     compare_strings_case_sensitive(&a, &b)
 }
 
-// Go: stringutil/util.go:256 TruncateByRunes
+// Go: stringutil/util.go:258 TruncateByRunes
 pub fn truncate_by_runes(str: &str, max_length: i32) -> String {
     if (str.len() as i32) < max_length {
         return str.to_string();

@@ -16,7 +16,7 @@ const LENGTH: Known = Known::new("length");
 const MOST_CONSTANTS: u32 = 1_000;
 
 impl Checker {
-    // Go: checker/checker.go:23778 getTypeArgumentsFromNode
+    // Go: checker/checker.go:24149 getTypeArgumentsFromNode
     pub fn get_type_arguments_from_node(&mut self, node: Node) -> Vec<TypeId> {
         let mut result = Vec::new();
         for n in node.type_arguments() {
@@ -25,7 +25,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:23782 checkNoTypeArguments
+    // Go: checker/checker.go:24153 checkNoTypeArguments
     pub fn check_no_type_arguments(&mut self, node: Node, symbol: SymbolId) -> bool {
         if node.type_arguments().len() != 0 {
             let type_name = if symbol.is_some() {
@@ -41,7 +41,7 @@ impl Checker {
 
     // Return true if the given type reference node is directly aliased or if it needs to be deferred
     // because it is possibly contained in a circular chain of eagerly resolved types.
-    // Go: checker/checker.go:23798 isDeferredTypeReferenceNode
+    // Go: checker/checker.go:24169 isDeferredTypeReferenceNode
     pub fn is_deferred_type_reference_node(
         &mut self,
         node: Node,
@@ -84,7 +84,7 @@ impl Checker {
     // Return true when the given node is transitively contained in type constructs that eagerly
     // resolve their constituent types. We include SyntaxKind.TypeReference because type arguments
     // of type aliases are eagerly resolved.
-    // Go: checker/checker.go:23819 isResolvedByTypeAlias
+    // Go: checker/checker.go:24190 isResolvedByTypeAlias
     pub fn is_resolved_by_type_alias(&self, node: Node) -> bool {
         let parent = node.parent();
         match parent.kind() {
@@ -105,7 +105,7 @@ impl Checker {
 
     // Return true if resolving the given node (i.e. getTypeFromTypeNode) possibly causes resolution
     // of a type alias.
-    // Go: checker/checker.go:23833 mayResolveTypeAlias
+    // Go: checker/checker.go:24204 mayResolveTypeAlias
     pub fn may_resolve_type_alias(&mut self, node: Node) -> bool {
         match node.kind() {
             SyntaxKind::TypeReference => {
@@ -146,7 +146,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:23858 createNormalizedTypeReference
+    // Go: checker/checker.go:24229 createNormalizedTypeReference
     pub fn create_normalized_type_reference(
         &mut self,
         target: TypeId,
@@ -158,7 +158,7 @@ impl Checker {
         self.create_type_reference(target, type_arguments)
     }
 
-    // Go: checker/checker.go:23865 createNormalizedTupleTypeEx
+    // Go: checker/checker.go:24236 createNormalizedTupleTypeEx
     pub fn create_normalized_tuple_type_ex(
         &mut self,
         target: TypeId,
@@ -225,7 +225,7 @@ impl Checker {
         tuple_target
     }
 
-    // Go: checker/checker.go:23913 createNormalizedTupleType
+    // Go: checker/checker.go:24284 createNormalizedTupleType
     pub fn create_normalized_tuple_type(
         &mut self,
         target: TypeId,
@@ -238,7 +238,7 @@ impl Checker {
 // PORT: Go `TupleNormalizer` stores the checker in field `c`. Here the
 // checker is passed to `normalize` and `add` instead, because the normalizer
 // lives on the stack while the checker is mutably borrowed.
-// Go: checker/checker.go:23917 TupleNormalizer
+// Go: checker/checker.go:24288 TupleNormalizer
 #[derive(Clone, Debug, Default)]
 pub struct TupleNormalizer {
     pub types: Vec<TypeId>,
@@ -348,7 +348,7 @@ impl TupleNormalizer {
         true
     }
 
-    // Go: checker/checker.go:23992 TupleNormalizer.add
+    // Go: checker/checker.go:24370 TupleNormalizer.add
     pub fn add(&mut self, c: &mut Checker, t: TypeId, info: TupleElementInfo) {
         if info.flags().intersects(ElementFlags::REQUIRED) {
             self.last_required_index = self.types.len() as i32;
@@ -373,7 +373,7 @@ impl TupleNormalizer {
 }
 
 // Return count of starting consecutive tuple elements of the given kind(s)
-// Go: checker/checker.go:24007 getStartElementCount
+// Go: checker/checker.go:24385 getStartElementCount
 pub fn get_start_element_count(t: TypeId, flags: ElementFlags) -> i32 {
     let element_infos = t.element_infos();
     for (i, info) in element_infos.into_iter().enumerate() {
@@ -385,7 +385,7 @@ pub fn get_start_element_count(t: TypeId, flags: ElementFlags) -> i32 {
 }
 
 // Return count of ending consecutive tuple elements of the given kind(s)
-// Go: checker/checker.go:24017 getEndElementCount
+// Go: checker/checker.go:24395 getEndElementCount
 pub fn get_end_element_count(t: TypeId, flags: ElementFlags) -> i32 {
     let element_infos = t.element_infos();
     let mut i = element_infos.len();
@@ -398,66 +398,66 @@ pub fn get_end_element_count(t: TypeId, flags: ElementFlags) -> i32 {
     element_infos.len() as i32
 }
 
-// Go: checker/checker.go:24026 getTotalFixedElementCount
+// Go: checker/checker.go:24404 getTotalFixedElementCount
 pub fn get_total_fixed_element_count(t: TypeId) -> i32 {
     t.fixed_length() + get_end_element_count(t, ElementFlags::FIXED)
 }
 
 impl Checker {
-    // Go: checker/checker.go:24030 getElementTypes
+    // Go: checker/checker.go:24408 getElementTypes
     pub fn get_element_types(&mut self, t: TypeId) -> Span<TypeId> {
         let type_arguments = self.get_type_arguments(t);
         let arity = self.get_type_reference_arity(t) as usize;
         type_arguments.span(0, arity)
     }
 
-    // Go: checker/checker.go:24039 getTypeReferenceArity
+    // Go: checker/checker.go:24417 getTypeReferenceArity
     pub fn get_type_reference_arity(&self, t: TypeId) -> i32 {
         t.target_interface_type().type_parameters().len() as i32
     }
 
-    // Go: checker/checker.go:24043 isArrayType
+    // Go: checker/checker.go:24421 isArrayType
     pub fn is_array_type(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::REFERENCE)
             && (t.target() == self.global_array_type
                 || t.target() == self.global_readonly_array_type)
     }
 
-    // Go: checker/checker.go:24047 isReadonlyArrayType
+    // Go: checker/checker.go:24425 isReadonlyArrayType
     pub fn is_readonly_array_type(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::REFERENCE)
             && t.target() == self.global_readonly_array_type
     }
 
-    // Go: checker/checker.go:24051 isTupleType
+    // Go: checker/checker.go:24429 isTupleType
     #[inline]
     pub fn is_tuple_type(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::REFERENCE)
             && t.target().object_flags().intersects(ObjectFlags::TUPLE)
     }
 
-    // Go: checker/checker.go:24055 isMutableTupleType
+    // Go: checker/checker.go:24433 isMutableTupleType
     pub fn is_mutable_tuple_type(&self, t: TypeId) -> bool {
         self.is_tuple_type(t) && !t.target().as_tuple_type().readonly()
     }
 
-    // Go: checker/checker.go:24063 isSingleElementGenericTupleType
+    // Go: checker/checker.go:24441 isSingleElementGenericTupleType
     pub fn is_single_element_generic_tuple_type(&self, t: TypeId) -> bool {
         self.is_generic_tuple_type(t) && t.target().element_infos().len() == 1
     }
 
-    // Go: checker/checker.go:24067 isArrayOrTupleType
+    // Go: checker/checker.go:24445 isArrayOrTupleType
     pub fn is_array_or_tuple_type(&self, t: TypeId) -> bool {
         self.is_array_type(t) || self.is_tuple_type(t)
     }
 
-    // Go: checker/checker.go:24071 isMutableArrayOrTuple
+    // Go: checker/checker.go:24449 isMutableArrayOrTuple
     pub fn is_mutable_array_or_tuple(&self, t: TypeId) -> bool {
         self.is_array_type(t) && !self.is_readonly_array_type(t)
             || self.is_tuple_type(t) && !t.target().as_tuple_type().readonly()
     }
 
-    // Go: checker/checker.go:24075 getElementTypeOfArrayType
+    // Go: checker/checker.go:24453 getElementTypeOfArrayType
     pub fn get_element_type_of_array_type(&mut self, t: TypeId) -> TypeId {
         if self.is_array_type(t) {
             return self.get_type_arguments(t)[0];
@@ -465,7 +465,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:24082 isArrayLikeType
+    // Go: checker/checker.go:24460 isArrayLikeType
     pub fn is_array_like_type(&mut self, t: TypeId) -> bool {
         // A type is array-like if it is a reference to the global Array or global ReadonlyArray type,
         // or if it is not the undefined or null type and if it is assignable to ReadonlyArray<any>
@@ -479,7 +479,7 @@ impl Checker {
         self.is_type_assignable_to(t, any_readonly_array_type)
     }
 
-    // Go: checker/checker.go:24088 isMutableArrayLikeType
+    // Go: checker/checker.go:24466 isMutableArrayLikeType
     pub fn is_mutable_array_like_type(&mut self, t: TypeId) -> bool {
         // A type is mutable-array-like if it is a reference to the global Array type, or if it is not the
         // any, undefined, null or never type and if it is assignable to Array<any>
@@ -495,13 +495,13 @@ impl Checker {
         self.is_type_assignable_to(t, any_array_type)
     }
 
-    // Go: checker/checker.go:24094 isEmptyArrayLiteralType
+    // Go: checker/checker.go:24472 isEmptyArrayLiteralType
     pub fn is_empty_array_literal_type(&mut self, t: TypeId) -> bool {
         let element_type = self.get_element_type_of_array_type(t);
         element_type.is_some() && self.is_empty_literal_type(element_type)
     }
 
-    // Go: checker/checker.go:24099 isEmptyLiteralType
+    // Go: checker/checker.go:24477 isEmptyLiteralType
     pub fn is_empty_literal_type(&self, t: TypeId) -> bool {
         if self.strict_null_checks {
             return t == self.implicit_never_type;
@@ -509,7 +509,7 @@ impl Checker {
         t == self.undefined_widening_type
     }
 
-    // Go: checker/checker.go:24106 isTupleLikeType
+    // Go: checker/checker.go:24484 isTupleLikeType
     pub fn is_tuple_like_type(&mut self, t: TypeId) -> bool {
         if self.is_tuple_type(t) || self.get_property_of_type(t, ZERO).is_some() {
             return true;
@@ -525,18 +525,18 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:24118 isArrayOrTupleLikeType
+    // Go: checker/checker.go:24496 isArrayOrTupleLikeType
     pub fn is_array_or_tuple_like_type(&mut self, t: TypeId) -> bool {
         self.is_array_like_type(t) || self.is_tuple_like_type(t)
     }
 
-    // Go: checker/checker.go:24122 isArrayOrTupleOrIntersection
+    // Go: checker/checker.go:24500 isArrayOrTupleOrIntersection
     pub fn is_array_or_tuple_or_intersection(&self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::INTERSECTION)
             && t.types().iter().all(|&t| self.is_array_or_tuple_type(t))
     }
 
-    // Go: checker/checker.go:24126 getTupleElementType
+    // Go: checker/checker.go:24504 getTupleElementType
     pub fn get_tuple_element_type(&mut self, t: TypeId, index: i32) -> TypeId {
         let prop_type = self.get_type_of_property_of_type(t, &index.to_string());
         if prop_type.is_some() {
@@ -563,7 +563,7 @@ impl Checker {
      * references to the type parameters of the alias. We replace those with the actual type arguments by instantiating the
      * declared type. Instantiations are cached using the type identities of the type arguments as the key.
      */
-    // Go: checker/checker.go:24142 getTypeFromTypeAliasReference
+    // Go: checker/checker.go:24520 getTypeFromTypeAliasReference
     pub fn get_type_from_type_alias_reference(&mut self, node: Node, symbol: SymbolId) -> TypeId {
         let type_arguments = node.type_arguments();
         if symbol.check_flags().intersects(CheckFlags::UNRESOLVED) {
@@ -652,7 +652,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:24203 getTypeAliasInstantiation
+    // Go: checker/checker.go:24581 getTypeAliasInstantiation
     pub fn get_type_alias_instantiation(
         &mut self,
         symbol: SymbolId,
@@ -728,7 +728,7 @@ impl Checker {
         times.map_or(key, |&times| instantiation_key(times, key))
     }
 
-    // Go: checker/checker.go:24227 isLocalTypeAlias
+    // Go: checker/checker.go:24605 isLocalTypeAlias
     pub fn is_local_type_alias(&self, symbol: SymbolId) -> bool {
         let declaration = symbol
             .declarations()
@@ -739,7 +739,7 @@ impl Checker {
         declaration.is_some() && get_containing_function(declaration).is_some()
     }
 
-    // Go: checker/checker.go:24232 getDeclaredTypeOfSymbol
+    // Go: checker/checker.go:24610 getDeclaredTypeOfSymbol
     pub fn get_declared_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let mut result = self.try_get_declared_type_of_symbol(symbol);
         if result.is_nil() {
@@ -748,7 +748,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:24240 tryGetDeclaredTypeOfSymbol
+    // Go: checker/checker.go:24618 tryGetDeclaredTypeOfSymbol
     pub fn try_get_declared_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
         if symbol.is_nil() {
             // Go reads `symbol.Flags` of a nil symbol: `getTypeOfNode` on a
@@ -775,7 +775,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:24258 getTypeReferenceName
+// Go: checker/checker.go:24636 getTypeReferenceName
 pub fn get_type_reference_name(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::TypeReference => {
@@ -795,7 +795,7 @@ pub fn get_type_reference_name(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:24273 getAliasForTypeNode
+    // Go: checker/checker.go:24651 getAliasForTypeNode
     pub fn get_alias_for_type_node(&mut self, node: Node) -> TypeAliasId {
         let symbol = self.get_alias_symbol_for_type_node(node);
         if symbol.is_some() {
@@ -805,7 +805,7 @@ impl Checker {
         TypeAliasId::NIL
     }
 
-    // Go: checker/checker.go:24281 getAliasSymbolForTypeNode
+    // Go: checker/checker.go:24659 getAliasSymbolForTypeNode
     pub fn get_alias_symbol_for_type_node(&mut self, node: Node) -> SymbolId {
         let mut host = node.parent();
         while is_parenthesized_type_node(host)
@@ -819,7 +819,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:24292 getTypeArgumentsForAliasSymbol
+    // Go: checker/checker.go:24670 getTypeArgumentsForAliasSymbol
     pub fn get_type_arguments_for_alias_symbol(&mut self, symbol: SymbolId) -> Vec<TypeId> {
         if symbol.is_some() {
             return self.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol);
@@ -827,7 +827,7 @@ impl Checker {
         Vec::new()
     }
 
-    // Go: checker/checker.go:24299 getOuterTypeParametersOfClassOrInterface
+    // Go: checker/checker.go:24677 getOuterTypeParametersOfClassOrInterface
     pub fn get_outer_type_parameters_of_class_or_interface(
         &mut self,
         symbol: SymbolId,
@@ -840,7 +840,7 @@ impl Checker {
         self.get_outer_type_parameters(declaration, false /*includeThisTypes*/)
     }
 
-    // Go: checker/checker.go:24306 getClassOrInterfaceLikeDeclaration
+    // Go: checker/checker.go:24684 getClassOrInterfaceLikeDeclaration
     // Returns the declaration used to obtain a class, interface, or function symbol's outer type parameters.
     pub fn get_class_or_interface_like_declaration(&self, symbol: SymbolId) -> Node {
         if symbol
@@ -866,14 +866,14 @@ impl Checker {
             .unwrap_or_default()
     }
 
-    // Go: checker/checker.go:24322 canGetTypeParametersOfClassOrInterface
+    // Go: checker/checker.go:24700 canGetTypeParametersOfClassOrInterface
     pub fn can_get_type_parameters_of_class_or_interface(&self, symbol: SymbolId) -> bool {
         self.get_class_or_interface_like_declaration(symbol)
             .is_some()
     }
 
     // Return the outer type parameters of a node or undefined if the node has no outer type parameters.
-    // Go: checker/checker.go:24327 getOuterTypeParameters
+    // Go: checker/checker.go:24705 getOuterTypeParameters
     pub fn get_outer_type_parameters(
         &mut self,
         mut node: Node,
@@ -955,7 +955,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:24365 getInferTypeParameters
+    // Go: checker/checker.go:24743 getInferTypeParameters
     pub fn get_infer_type_parameters(&mut self, node: Node) -> Vec<TypeId> {
         let mut result = Vec::new();
         for symbol in node.locals().values() {
@@ -973,7 +973,7 @@ impl Checker {
 
     // The local type parameters are the combined set of type parameters from all declarations of the class,
     // interface, or type alias.
-    // Go: checker/checker.go:24378 getLocalTypeParametersOfClassOrInterfaceOrTypeAlias
+    // Go: checker/checker.go:24756 getLocalTypeParametersOfClassOrInterfaceOrTypeAlias
     pub fn get_local_type_parameters_of_class_or_interface_or_type_alias(
         &mut self,
         symbol: SymbolId,
@@ -981,7 +981,7 @@ impl Checker {
         self.append_local_type_parameters_of_class_or_interface_or_type_alias(Vec::new(), symbol)
     }
 
-    // Go: checker/checker.go:24382 appendLocalTypeParametersOfClassOrInterfaceOrTypeAlias
+    // Go: checker/checker.go:24760 appendLocalTypeParametersOfClassOrInterfaceOrTypeAlias
     pub fn append_local_type_parameters_of_class_or_interface_or_type_alias(
         &mut self,
         mut types: Vec<TypeId>,
@@ -1006,7 +1006,7 @@ impl Checker {
     // Appends the type parameters given by a list of declarations to a set of type parameters and returns the resulting set.
     // The function allocates a new array if the input type parameter set is undefined, but otherwise it modifies the set
     // in-place and returns the same array.
-    // Go: checker/checker.go:24394 appendTypeParameters
+    // Go: checker/checker.go:24772 appendTypeParameters
     pub fn append_type_parameters(
         &mut self,
         mut type_parameters: Vec<TypeId>,
@@ -1023,7 +1023,7 @@ impl Checker {
         type_parameters
     }
 
-    // Go: checker/checker.go:24401 getDeclaredTypeOfTypeParameter
+    // Go: checker/checker.go:24779 getDeclaredTypeOfTypeParameter
     pub fn get_declared_type_of_type_parameter(&mut self, symbol: SymbolId) -> TypeId {
         // No frame: the new type depends on nothing.
         let declared_type = self.declared_type_links(symbol).declared_type();
@@ -1035,7 +1035,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:24409 getDeclaredTypeOfTypeAlias
+    // Go: checker/checker.go:24787 getDeclaredTypeOfTypeAlias
     pub fn get_declared_type_of_type_alias(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.type_alias_links(symbol);
         if self.get(links.declared_type()).is_nil() {
@@ -1093,7 +1093,7 @@ impl Checker {
         self.get(links.declared_type())
     }
 
-    // Go: checker/checker.go:24447 getDeclaredTypeOfEnum
+    // Go: checker/checker.go:24825 getDeclaredTypeOfEnum
     pub fn get_declared_type_of_enum(&mut self, symbol: SymbolId) -> TypeId {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut enum_type = self.get(declared_type);
@@ -1158,7 +1158,7 @@ impl Checker {
         enum_type
     }
 
-    // Go: checker/checker.go:24484 getEnumMemberValue
+    // Go: checker/checker.go:24862 getEnumMemberValue
     pub fn get_enum_member_value(&mut self, node: Node) -> EvaluatorResult {
         self.compute_enum_member_values(node.parent());
         let value = self.find_enum_member_links(node).value();
@@ -1173,7 +1173,7 @@ impl Checker {
         self.enum_member_value(node)
     }
 
-    // Go: checker/checker.go:24489 createComputedEnumType
+    // Go: checker/checker.go:24867 createComputedEnumType
     pub fn create_computed_enum_type(&mut self, symbol: SymbolId) -> TypeId {
         let regular_type = self.new_literal_type(TypeFlags::ENUM, None, TypeId::NIL);
         regular_type.set_symbol(symbol);
@@ -1184,7 +1184,7 @@ impl Checker {
         regular_type
     }
 
-    // Go: checker/checker.go:24499 getDeclaredTypeOfEnumMember
+    // Go: checker/checker.go:24877 getDeclaredTypeOfEnumMember
     pub fn get_declared_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
         let declared_type = self.declared_type_links(symbol).declared_type();
         if self.get(declared_type).is_nil() {
@@ -1199,7 +1199,7 @@ impl Checker {
         self.get(declared_type)
     }
 
-    // Go: checker/checker.go:24510 computeEnumMemberValues
+    // Go: checker/checker.go:24888 computeEnumMemberValues
     pub fn compute_enum_member_values(&mut self, node: Node) {
         let slot = EnumValues(node);
         if self.get(slot) == NodeCheckFlags::NONE {
@@ -1227,7 +1227,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:24530 computeEnumMemberValue
+    // Go: checker/checker.go:24908 computeEnumMemberValue
     pub fn compute_enum_member_value(
         &mut self,
         member: Node,
@@ -1294,7 +1294,7 @@ impl Checker {
         new_result(Some(LiteralValue::Number(auto_value)), false, false, false)
     }
 
-    // Go: checker/checker.go:24567 computeConstantEnumMemberValue
+    // Go: checker/checker.go:24945 computeConstantEnumMemberValue
     pub fn compute_constant_enum_member_value(&mut self, member: Node) -> EvaluatorResult {
         let is_const_enum = is_enum_const(member.parent());
         let initializer = member.initializer();
@@ -1477,7 +1477,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:24649 evaluateEnumMember
+    // Go: checker/checker.go:25027 evaluateEnumMember
     pub fn evaluate_enum_member(
         &mut self,
         expr: Node,
@@ -1526,7 +1526,7 @@ impl Checker {
         value
     }
 
-    // Go: checker/checker.go:24666 getDeclaredTypeOfAlias
+    // Go: checker/checker.go:25044 getDeclaredTypeOfAlias
     pub fn get_declared_type_of_alias(&mut self, symbol: SymbolId) -> TypeId {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
@@ -1539,7 +1539,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:24674 getTypeFromTypeQueryNode
+    // Go: checker/checker.go:25052 getTypeFromTypeQueryNode
     pub fn get_type_from_type_query_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -1557,7 +1557,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:24687 getTypeFromArrayOrTupleTypeNode
+    // Go: checker/checker.go:25065 getTypeFromArrayOrTupleTypeNode
     pub fn get_type_from_array_or_tuple_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {

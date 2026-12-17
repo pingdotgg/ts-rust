@@ -45,7 +45,7 @@ impl OptionsSyntax {
         }
     }
 
-    // Go: program.go:1127 forEachOptionPathsSyntax (closure)
+    // Go: program.go:1282 forEachOptionPathsSyntax (closure)
     /// The object of the option `paths`.
     fn paths_object_literal(&self) -> Option<Node> {
         let paths = find_property_assignment(self.compiler_options_object_literal, &["paths"])?;
@@ -68,7 +68,7 @@ fn marshal_json_string(value: &str) -> String {
 // methods that return the index of the new diagnostic in
 // `program_diagnostics`, so a caller can still add a message chain.
 impl NewProgram {
-    // Go: program.go:947 createOptionDiagnosticInObjectLiteralSyntax (closure)
+    // Go: program.go:1102 createOptionDiagnosticInObjectLiteralSyntax (closure)
     #[allow(clippy::too_many_arguments)]
     fn create_option_diagnostic_in_object_literal_syntax(
         &mut self,
@@ -96,7 +96,7 @@ impl NewProgram {
         Some(self.program_diagnostics.len() - 1)
     }
 
-    // Go: program.go:957 createCompilerOptionsDiagnostic (closure)
+    // Go: program.go:1112 createCompilerOptionsDiagnostic (closure)
     fn create_compiler_options_diagnostic(
         &mut self,
         syntax: &OptionsSyntax,
@@ -117,7 +117,7 @@ impl NewProgram {
         self.program_diagnostics.len() - 1
     }
 
-    // Go: program.go:969 createDiagnosticForOption (closure)
+    // Go: program.go:1124 createDiagnosticForOption (closure)
     fn create_diagnostic_for_option(
         &mut self,
         syntax: &OptionsSyntax,
@@ -142,7 +142,7 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:977 createDiagnosticForOptionName (closure)
+    // Go: program.go:1132 createDiagnosticForOptionName (closure)
     fn create_diagnostic_for_option_name(
         &mut self,
         syntax: &OptionsSyntax,
@@ -161,7 +161,7 @@ impl NewProgram {
         );
     }
 
-    // Go: program.go:984 createOptionValueDiagnostic (closure)
+    // Go: program.go:1139 createOptionValueDiagnostic (closure)
     fn create_option_value_diagnostic(
         &mut self,
         syntax: &OptionsSyntax,
@@ -172,7 +172,7 @@ impl NewProgram {
         self.create_diagnostic_for_option(syntax, false /*onKey*/, option1, "", message, args);
     }
 
-    // Go: program.go:988 createRemovedOptionDiagnostic (closure)
+    // Go: program.go:1143 createRemovedOptionDiagnostic (closure)
     fn create_removed_option_diagnostic(
         &mut self,
         syntax: &OptionsSyntax,
@@ -202,7 +202,7 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:1131 createDiagnosticForOptionPaths (closure)
+    // Go: program.go:1286 createDiagnosticForOptionPaths (closure)
     fn create_diagnostic_for_option_paths(
         &mut self,
         syntax: &OptionsSyntax,
@@ -222,7 +222,7 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:1144 createDiagnosticForOptionPathKeyValue (closure)
+    // Go: program.go:1299 createDiagnosticForOptionPathKeyValue (closure)
     fn create_diagnostic_for_option_path_key_value(
         &mut self,
         syntax: &OptionsSyntax,
@@ -248,7 +248,7 @@ impl NewProgram {
         self.create_compiler_options_diagnostic(syntax, message, args)
     }
 
-    // Go: program.go:914 (*Program).verifyCompilerOptions (ts#64581: external outputs, ts#64832)
+    // Go: program.go:1069 (*Program).verifyCompilerOptions (ts#64581: external outputs, ts#64832)
     pub fn verify_compiler_options(&mut self) {
         // PORT: Go holds a `*core.CompilerOptions`. The `Rc` is cloned so
         // `self` can be borrowed mutably.
@@ -668,8 +668,10 @@ impl NewProgram {
                 &self.base_directory(),
                 self.use_case_sensitive_file_names(),
             );
+            // `dir` ends with a separator.
+            let compared = ensure_trailing_directory_separator(&dir59);
             if !dir59.is_empty()
-                && compare_rooted_text(&dir, &dir59, self.use_case_sensitive_file_names()) != 0
+                && compare_rooted_text(&dir, &compared, self.use_case_sensitive_file_names()) != 0
             {
                 // change in layout
                 let option1 = if !options.out_file.is_empty() {
@@ -692,11 +694,11 @@ impl NewProgram {
                     diag::The_common_source_directory_of_0_is_1_The_rootDir_setting_must_be_explicitly_set_to_this_or_another_path_to_adjust_your_output_s_file_layout,
                     &args![
                         get_base_file_name(&options.config_file_path),
-                        // ts#64159 (program.go:1261): the relative path with the
-                        // file system's case sensitivity, or the absolute one on
-                        // another root (rule R4), which
-                        // `get_relative_path_from_file` already gives.
-                        get_relative_path_from_file(&options.config_file_path, &dir59, &self.case_sensitivity())
+                        ensure_path_is_non_module_name(&relative_name_from_directory(
+                            &get_directory_path(&options.config_file_path),
+                            &dir59,
+                            self.use_case_sensitive_file_names(),
+                        ))
                     ],
                 );
                 self.program_diagnostics[diag].add_message_chain(Some(new_compiler_diagnostic(
@@ -976,7 +978,7 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:1382 verifyEmitFilePath (closure)
+    // Go: program.go:1537 verifyEmitFilePath (closure)
     // Verify that all the emit files are unique and don't overwrite input files
     fn verify_emit_file_path(
         &mut self,
@@ -1024,20 +1026,20 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:1422 (*Program).blockEmittingOfFile
+    // Go: program.go:1577 (*Program).blockEmittingOfFile
     pub fn block_emitting_of_file(&mut self, emit_file_name: &str, diag: Diagnostic) {
         let path = self.to_path(emit_file_name);
         self.has_emit_blocking_diagnostics.insert(path);
         self.program_diagnostics.push(diag);
     }
 
-    // Go: program.go:1427 (*Program).IsEmitBlocked
+    // Go: program.go:1582 (*Program).IsEmitBlocked
     pub fn is_emit_blocked(&self, emit_file_name: &str) -> bool {
         self.has_emit_blocking_diagnostics
             .contains(&self.to_path(emit_file_name))
     }
 
-    // Go: program.go:1431 (*Program).verifyProjectReferences
+    // Go: program.go:1586 (*Program).verifyProjectReferences
     pub fn verify_project_references(&mut self) {
         let build_info_file_name = if !self.options().suppress_output_path_check.is_true() {
             self.opts.config.get_build_info_file_name()
@@ -1049,7 +1051,7 @@ impl NewProgram {
         // after the range ends.
         let mut diagnostics: Vec<Diagnostic> = Vec::new();
         let mut blocked_paths: Vec<Path> = Vec::new();
-        // Go: program.go:1433 createDiagnosticForReference (closure)
+        // Go: program.go:1588 createDiagnosticForReference (closure)
         let create_diagnostic_for_reference =
             |diagnostics: &mut Vec<Diagnostic>,
              config: &ParsedCommandLine,
@@ -1123,7 +1125,7 @@ impl NewProgram {
     }
 }
 
-// Go: program.go:1468 hasZeroOrOneAsteriskCharacter
+// Go: program.go:1623 hasZeroOrOneAsteriskCharacter
 pub fn has_zero_or_one_asterisk_character(str: &str) -> bool {
     let mut seen_asterisk = false;
     for ch in str.chars() {
@@ -1139,7 +1141,7 @@ pub fn has_zero_or_one_asterisk_character(str: &str) -> bool {
     true
 }
 
-// Go: program.go:1483 moduleResolutionSupportsPackageJsonExportsAndImports
+// Go: program.go:1638 moduleResolutionSupportsPackageJsonExportsAndImports
 pub fn module_resolution_supports_package_json_exports_and_imports(
     module_resolution: ModuleResolutionKind,
 ) -> bool {
@@ -1148,7 +1150,7 @@ pub fn module_resolution_supports_package_json_exports_and_imports(
         || module_resolution == ModuleResolutionKind::BUNDLER
 }
 
-// Go: program.go:1488 emitModuleKindIsNonNodeESM
+// Go: program.go:1643 emitModuleKindIsNonNodeESM
 pub fn emit_module_kind_is_non_node_esm(module_kind: ModuleKind) -> bool {
     module_kind >= ModuleKind::ES2015 && module_kind <= ModuleKind::ES_NEXT
 }

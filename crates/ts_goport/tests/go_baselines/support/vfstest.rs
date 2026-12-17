@@ -575,7 +575,7 @@ impl Inner {
         Ok(())
     }
 
-    // Go: vfstest.go:549 AppendFile (under the lock)
+    // Go: vfstest.go:550 AppendFile (under the lock)
     fn append_file(&mut self, path: &str, data: &str, perm: FileMode) -> Result<(), FsError> {
         let parent = dir_name(path);
         if !parent.is_empty() {
@@ -849,17 +849,17 @@ impl MapFs {
         self.write().write_file(path, data, perm)
     }
 
-    // Go: vfstest.go:549 AppendFile
+    // Go: vfstest.go:550 AppendFile
     pub fn append_file(&self, path: &str, data: &str, perm: FileMode) -> Result<(), FsError> {
         self.write().append_file(path, data, perm)
     }
 
-    // Go: vfstest.go:598 Remove
+    // Go: vfstest.go:599 Remove
     pub fn remove(&self, path: &str) -> Result<(), FsError> {
         self.write().remove(path)
     }
 
-    // Go: vfstest.go:605 Chtimes
+    // Go: vfstest.go:606 Chtimes
     // PORT: `None` is the Go zero time. The access time is not kept.
     pub fn chtimes(
         &self,
@@ -877,7 +877,7 @@ impl MapFs {
         Ok(())
     }
 
-    // Go: vfstest.go:619 GetTargetOfSymlink
+    // Go: vfstest.go:620 GetTargetOfSymlink
     pub fn get_target_of_symlink(&self, path: &str) -> Option<String> {
         let path = path.strip_prefix('/').unwrap_or(path);
         let m = self.read();
@@ -893,7 +893,7 @@ impl MapFs {
         None
     }
 
-    // Go: vfstest.go:633 GetModTime
+    // Go: vfstest.go:634 GetModTime
     // PORT: `None` is the Go zero time.
     pub fn get_mod_time(&self, path: &str) -> Option<SystemTime> {
         let path = path.strip_prefix('/').unwrap_or(path);
@@ -903,7 +903,7 @@ impl MapFs {
             .and_then(|file_info| file_info.file.mod_time)
     }
 
-    // Go: vfstest.go:645 Entries
+    // Go: vfstest.go:646 Entries
     // PORT: Go yields each entry while it holds the read lock; the port
     // returns copies in the same order.
     pub fn entries(&self) -> Vec<(String, MapFile)> {
@@ -924,7 +924,7 @@ impl MapFs {
             .collect()
     }
 
-    // Go: vfstest.go:665 GetFileInfo
+    // Go: vfstest.go:666 GetFileInfo
     pub fn get_file_info(&self, path: &str) -> Option<MapFile> {
         let path = path.strip_prefix('/').unwrap_or(path);
         let m = self.read();

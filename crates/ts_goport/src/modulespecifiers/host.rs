@@ -111,7 +111,7 @@ impl HostFsCache {
     // Go: vfs/cachedvfs/cachedvfs.go:65 FileExists
     /// The cached answer for `path`, or the answer of `probe`, which is then
     /// cached.
-    pub(crate) fn file_exists(&self, path: &str, probe: impl FnOnce() -> bool) -> bool {
+    pub(crate) fn file_exists(&self, path: &str, probe: &dyn Fn() -> bool) -> bool {
         if let Some(&ret) = read(&self.file_exists).get(path) {
             return ret;
         }
@@ -120,7 +120,7 @@ impl HostFsCache {
         ret
     }
 
-    // Go: packagejson/cache.go:247 Get
+    // Go: packagejson/cache.go:259 Get
     fn get_package_json_info(&self, key: &tspath::Path) -> Option<Arc<InfoCacheEntry>> {
         let entry = read(&self.package_json_info).get(key).cloned();
         if entry.is_some() {
@@ -147,7 +147,7 @@ impl HostFsCache {
         }
     }
 
-    // Go: packagejson/cache.go:254 Set (the first stored value stays)
+    // Go: packagejson/cache.go:268 Set (the first stored value stays)
     fn set_package_json_info(
         &self,
         key: tspath::Path,
@@ -194,7 +194,7 @@ fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
-// Go: module/resolver.go:1985 getPackageJsonInfo
+// Go: module/resolver.go:2051 getPackageJsonInfo
 // PORT: off the loading thread only (see `ProgramHost`). Tracing is not
 // ported. The entries are in the program's `HostFsCache`, not in the
 // frontend resolver's cache; the build info reads both
@@ -259,7 +259,7 @@ fn get_package_json_info_for_directory(package_directory: &str) -> Option<Arc<In
     None
 }
 
-// Go: module/resolver.go:707 getPackageScopeForPath
+// Go: module/resolver.go:735 getPackageScopeForPath
 fn get_package_scope_for_path(directory: &str) -> Option<Arc<InfoCacheEntry>> {
     tspath::for_each_ancestor_directory_stopping_at_global_cache(
         &crate::program::get_global_typings_cache_location(),
@@ -291,14 +291,14 @@ impl OutputPathsHost for ProgramHost {
         crate::program::content_mapper_extension_for_file_name(file_name)
     }
 
-    // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
+    // Go: compiler/program.go:613 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite> {
         crate::program::content_mapper_extension_rewrites()
     }
 }
 
 impl ModuleSpecifierGenerationHost for ProgramHost {
-    // Go: compiler/program.go:2343 GetSymlinkCache
+    // Go: compiler/program.go:2616 GetSymlinkCache
     fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>> {
         Some(crate::program::get_symlink_cache())
     }
@@ -312,12 +312,12 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         crate::program::content_mapper_extension_for_file_name(file_name)
     }
 
-    // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
+    // Go: compiler/program.go:613 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite> {
         crate::program::content_mapper_extension_rewrites()
     }
 
-    // Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
+    // Go: compiler/program.go:170 GetGlobalTypingsCacheLocation
     fn get_global_typings_cache_location(&self) -> String {
         crate::program::get_global_typings_cache_location()
     }
@@ -330,7 +330,7 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         crate::program::get_current_directory().to_string()
     }
 
-    // Go: compiler/program.go:215 GetProjectReferenceFromSource
+    // Go: compiler/program.go:221 GetProjectReferenceFromSource
     fn get_project_reference_from_source(
         &self,
         path: &tspath::Path,
@@ -338,12 +338,12 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         crate::program::get_project_reference_from_source(path)
     }
 
-    // Go: compiler/program.go:199 GetRedirectTargets
+    // Go: compiler/program.go:205 GetRedirectTargets
     fn get_redirect_targets(&self, path: &tspath::Path) -> Vec<String> {
         crate::program::get_redirect_targets(path)
     }
 
-    // Go: compiler/program.go:207 GetSourceOfProjectReferenceIfOutputIncluded
+    // Go: compiler/program.go:213 GetSourceOfProjectReferenceIfOutputIncluded
     fn get_source_of_project_reference_if_output_included(&self, file: Node) -> String {
         crate::program::get_source_of_project_reference_if_output_included(file)
     }
@@ -352,7 +352,7 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         crate::program::file_exists(path)
     }
 
-    // Go: compiler/program.go:169 GetNearestAncestorDirectoryWithPackageJson
+    // Go: compiler/program.go:175 GetNearestAncestorDirectoryWithPackageJson
     // PORT: on the loading thread, the frontend program asks its resolver,
     // as Go does: its cache holds the package.json files of the program
     // load, and it reads the program host's file system (in the language
@@ -369,7 +369,7 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         }
     }
 
-    // Go: compiler/program.go:178 GetPackageJsonInfo
+    // Go: compiler/program.go:184 GetPackageJsonInfo
     // PORT: see `get_nearest_ancestor_directory_with_package_json`.
     fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         if let Some(frontend) = crate::program::loading_thread_frontend() {
@@ -410,7 +410,7 @@ mod tests {
     use super::*;
 
     // specstat1 skeptic: Go getPackageJsonInfo gives the cached entry the
-    // caller's directory (packagejson/cache.go:158 WithPackageDirectory).
+    // caller's directory (packagejson/cache.go:209 WithPackageDirectory).
     // Two spellings of one directory have one cache key: here a trailing
     // separator, on a case-insensitive file system also another case. The
     // port gave the first spelling's entry as is, so GetPackageJsonInfo

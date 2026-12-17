@@ -5,7 +5,7 @@ use crate::frontend::outputpaths::get_output_extension;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
-// Go: transformers/moduletransforms/utilities.go:12 isDeclarationNameOfEnumOrNamespace
+// Go: transformers/moduletransforms/utilities.go:13 isDeclarationNameOfEnumOrNamespace
 pub(crate) fn is_declaration_name_of_enum_or_namespace(
     emit_context: &EmitContext,
     node: Node,
@@ -87,7 +87,7 @@ pub(crate) fn rewrite_module_specifier(
     node
 }
 
-// Go: transformers/moduletransforms/utilities.go:44 createEmptyImports
+// Go: transformers/moduletransforms/utilities.go:51 createEmptyImports
 pub(crate) fn create_empty_imports(factory: &NodeFactory) -> Node {
     factory.new_export_declaration(
         ModifierList::NIL, /*modifiers*/
@@ -98,7 +98,7 @@ pub(crate) fn create_empty_imports(factory: &NodeFactory) -> Node {
     )
 }
 
-// Go: transformers/moduletransforms/utilities.go:61 getExternalModuleNameLiteral
+// Go: transformers/moduletransforms/utilities.go:68 getExternalModuleNameLiteral
 /// Get the name of a target module from an import/export declaration as should be written in the emitted output.
 /// The emitted output name can be different from the input if:
 ///  1. The module has a /// <amd-module name="<new name>" />
@@ -131,7 +131,7 @@ pub(crate) fn get_external_module_name_literal(
     Node::NIL
 }
 
-// Go: transformers/moduletransforms/utilities.go:82 tryGetModuleNameFromFile
+// Go: transformers/moduletransforms/utilities.go:89 tryGetModuleNameFromFile
 /// Get the name of a module as should be written in the emitted output.
 /// The emitted output name can be different from the input if:
 ///  1. The module has a /// <amd-module name="<new name>" />
@@ -153,7 +153,7 @@ pub(crate) fn try_get_module_name_from_file(
     Node::NIL
 }
 
-// Go: transformers/moduletransforms/utilities.go:93 tryGetModuleNameFromDeclaration
+// Go: transformers/moduletransforms/utilities.go:100 tryGetModuleNameFromDeclaration
 pub(crate) fn try_get_module_name_from_declaration(
     declaration: Node, /*ImportEqualsDeclaration | ImportDeclaration | ExportDeclaration | ImportCall*/
     factory: &NodeFactory,
@@ -170,7 +170,7 @@ pub(crate) fn try_get_module_name_from_declaration(
     )
 }
 
-// Go: transformers/moduletransforms/utilities.go:108 tryRenameExternalModule
+// Go: transformers/moduletransforms/utilities.go:115 tryRenameExternalModule
 /// Some bundlers (SystemJS builder) sometimes want to rename dependencies.
 /// Here we check if alternative name was provided for a given moduleName and return it if possible.
 pub(crate) fn try_rename_external_module(
@@ -182,7 +182,7 @@ pub(crate) fn try_rename_external_module(
     Node::NIL
 }
 
-// Go: transformers/moduletransforms/utilities.go:113 isFileLevelReservedGeneratedIdentifier
+// Go: transformers/moduletransforms/utilities.go:120 isFileLevelReservedGeneratedIdentifier
 pub(crate) fn is_file_level_reserved_generated_identifier(
     emit_context: &EmitContext,
     name: Node,
@@ -197,7 +197,7 @@ pub(crate) fn is_file_level_reserved_generated_identifier(
     }
 }
 
-// Go: transformers/moduletransforms/utilities.go:124 isSimpleInlineableExpression
+// Go: transformers/moduletransforms/utilities.go:131 isSimpleInlineableExpression
 /// A simple inlinable expression is an expression which can be copied into multiple locations
 /// without risk of repeating any sideeffects and whose value could not possibly change between
 /// any such locations

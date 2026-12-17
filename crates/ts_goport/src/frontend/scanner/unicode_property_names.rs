@@ -435,7 +435,7 @@ pub const SCRIPT_VALUES: &[&str] = &[
     "Unknown",
 ];
 
-// Go: scanner/unicodeproperties.go:140 valuesOfNonBinaryUnicodeProperties["General_Category"]
+// Go: scanner/unicodeproperties.go:139 valuesOfNonBinaryUnicodeProperties["General_Category"]
 // PORT: Go keeps this set inline in the map literal. Rust names it.
 pub const GENERAL_CATEGORY_VALUES: &[&str] = &[
     "C",

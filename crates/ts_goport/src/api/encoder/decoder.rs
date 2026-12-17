@@ -34,7 +34,7 @@ pub struct AstDecoder<'d> {
     pub node_lists: Vec<NodeList>,
 }
 
-// Go: api/encoder/decoder.go:33 DecodeSourceFile
+// Go: api/encoder/decoder.go:34 DecodeSourceFile
 /// DecodeSourceFile decodes binary-encoded data into an *ast.SourceFile.
 pub fn decode_source_file(data: &[u8]) -> Result<Node, GoError> {
     let node = decode_nodes(data)?;
@@ -50,7 +50,7 @@ pub fn decode_source_file(data: &[u8]) -> Result<Node, GoError> {
     Ok(node)
 }
 
-// Go: api/encoder/decoder.go:45 DecodeNodes
+// Go: api/encoder/decoder.go:46 DecodeNodes
 /// DecodeNodes decodes binary-encoded AST data into a tree of *ast.Node objects.
 pub fn decode_nodes(data: &[u8]) -> Result<Node, GoError> {
     decode_nodes_with_callback(data, &mut |_, _| {})
@@ -132,7 +132,7 @@ pub fn new_ast_decoder(data: &[u8]) -> Result<AstDecoder<'_>, GoError> {
 }
 
 impl AstDecoder<'_> {
-    // Go: api/encoder/decoder.go:107 (*astDecoder).nodeField
+    // Go: api/encoder/decoder.go:113 (*astDecoder).nodeField
     /// nodeField reads a uint32 field from node i at the given field offset.
     pub fn node_field(&self, i: i64, field: usize) -> u32 {
         read_le32(
@@ -176,7 +176,7 @@ impl AstDecoder<'_> {
             })
     }
 
-    // Go: api/encoder/decoder.go:120 (*astDecoder).collectChildren
+    // Go: api/encoder/decoder.go:132 (*astDecoder).collectChildren
     /// collectChildren returns indices of direct children of node i.
     /// The returned slice is reused across calls; callers must not retain it.
     // PORT: the reused buffer moves out to the caller, which puts it back in
@@ -286,7 +286,7 @@ impl AstDecoder<'_> {
         Ok((!position_map.is_ascii_only()).then_some(position_map))
     }
 
-    // Go: api/encoder/decoder.go:183 (*astDecoder).getModifierList
+    // Go: api/encoder/decoder.go:236 (*astDecoder).getModifierList
     /// getModifierList creates a *ast.ModifierList from a child index that is a NodeList.
     pub fn get_modifier_list(&self, ci: i64) -> ModifierList {
         let nl = self.node_lists[ci as usize];
@@ -298,20 +298,20 @@ impl AstDecoder<'_> {
     }
 }
 
-// Go: api/encoder/decoder.go:197 childIterator
+// Go: api/encoder/decoder.go:247 childIterator
 /// childIterator helps walk through children based on a bitmask.
 pub struct ChildIterator<'a> {
     indices: &'a [i64],
     pos: i64,
 }
 
-// Go: api/encoder/decoder.go:202 newChildIter
+// Go: api/encoder/decoder.go:252 newChildIter
 pub fn new_child_iter(indices: &[i64]) -> ChildIterator<'_> {
     ChildIterator { indices, pos: 0 }
 }
 
 impl ChildIterator<'_> {
-    // Go: api/encoder/decoder.go:204 (*childIterator).next
+    // Go: api/encoder/decoder.go:257 (*childIterator).next
     /// next returns the index of the next child, advancing the position.
     pub fn next(&mut self) -> i64 {
         if self.pos >= self.indices.len() as i64 {
@@ -322,7 +322,7 @@ impl ChildIterator<'_> {
         ci
     }
 
-    // Go: api/encoder/decoder.go:214 (*childIterator).nextIf
+    // Go: api/encoder/decoder.go:267 (*childIterator).nextIf
     /// nextIf returns the index of the next child if the corresponding mask bit is set.
     pub fn next_if(&mut self, mask: u8, bit: u8) -> i64 {
         if mask & (1 << bit) == 0 {
@@ -333,7 +333,7 @@ impl ChildIterator<'_> {
 }
 
 impl AstDecoder<'_> {
-    // Go: api/encoder/decoder.go:221 (*astDecoder).nodeAt
+    // Go: api/encoder/decoder.go:274 (*astDecoder).nodeAt
     pub fn node_at(&self, ci: i64) -> Node {
         if ci == 0 {
             return Node::NIL;
@@ -341,7 +341,7 @@ impl AstDecoder<'_> {
         self.nodes[ci as usize]
     }
 
-    // Go: api/encoder/decoder.go:228 (*astDecoder).nodeListAt
+    // Go: api/encoder/decoder.go:281 (*astDecoder).nodeListAt
     pub fn node_list_at(&self, ci: i64) -> NodeList {
         if ci == 0 {
             return NodeList::NIL;
@@ -349,7 +349,7 @@ impl AstDecoder<'_> {
         self.node_lists[ci as usize]
     }
 
-    // Go: api/encoder/decoder.go:235 (*astDecoder).modifierListAt
+    // Go: api/encoder/decoder.go:288 (*astDecoder).modifierListAt
     pub fn modifier_list_at(&self, ci: i64) -> ModifierList {
         if ci == 0 {
             return ModifierList::NIL;
@@ -357,7 +357,7 @@ impl AstDecoder<'_> {
         self.get_modifier_list(ci)
     }
 
-    // Go: api/encoder/decoder.go:242 (*astDecoder).createNode
+    // Go: api/encoder/decoder.go:295 (*astDecoder).createNode
     pub fn create_node(
         &self,
         kind: SyntaxKind,
@@ -374,7 +374,7 @@ impl AstDecoder<'_> {
         }
     }
 
-    // Go: api/encoder/decoder.go:256 (*astDecoder).decodeExtendedData_SourceFile
+    // Go: api/encoder/decoder.go:309 (*astDecoder).decodeExtendedData_SourceFile
     pub fn decode_extended_data_source_file(
         &self,
         data: u32,
@@ -446,7 +446,7 @@ impl AstDecoder<'_> {
         Ok(node)
     }
 
-    // Go: api/encoder/decoder.go:317 (*astDecoder).singleChild
+    // Go: api/encoder/decoder.go:417 (*astDecoder).singleChild
     pub fn single_child(&self, child_indices: &[i64]) -> Node {
         if child_indices.is_empty() {
             return Node::NIL;
@@ -454,7 +454,7 @@ impl AstDecoder<'_> {
         self.nodes[child_indices[0] as usize]
     }
 
-    // Go: api/encoder/decoder.go:324 (*astDecoder).singleNodeListChild
+    // Go: api/encoder/decoder.go:424 (*astDecoder).singleNodeListChild
     pub fn single_node_list_child(&self, child_indices: &[i64]) -> NodeList {
         if child_indices.is_empty() {
             return NodeList::NIL;
@@ -463,7 +463,7 @@ impl AstDecoder<'_> {
     }
 }
 
-// Go: api/encoder/decoder.go:343 readLE32
+// Go: api/encoder/decoder.go:431 readLE32
 pub(super) fn read_le32(data: &[u8], offset: i64) -> u32 {
     if offset < 0 || offset + 4 > data.len() as i64 {
         return 0;

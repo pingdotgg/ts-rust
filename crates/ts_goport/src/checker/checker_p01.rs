@@ -8,6 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
+use crate::checker::costs::ForMemo;
 use crate::checker::job_order::JobOrder;
 use crate::checker::member_layout::{MemberLayouts, ResolvingObjectType};
 use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
@@ -28,7 +29,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-// Go: checker/checker.go:53 TypeSystemEntity
+// Go: checker/checker.go:54 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
 // pass a declaration node, a symbol, a type or a signature, so the Rust type
 // is an enum over those four handles. Go compares targets with `==` on the
@@ -65,13 +66,19 @@ impl From<SignatureId> for TypeSystemEntity {
     }
 }
 
-// Go: checker/checker.go:70 TypeResolution
+// Go: checker/checker.go:71 TypeResolution
 #[derive(Clone, Copy, Debug)]
 pub struct TypeResolution {
     pub time: Time,
     pub target: TypeSystemEntity,
     pub property_name: TypeSystemPropertyName,
     pub result: bool,
+}
+
+impl TypeResolution {
+    pub(super) fn is_of_base_constraint(&self) -> bool {
+        self.property_name == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
+    }
 }
 
 /// `Checker::resolution_mark`: how many entries `type_resolutions` and
@@ -84,7 +91,7 @@ pub(super) struct ResolutionMark {
 
 // ContextualInfo
 
-// Go: checker/checker.go:78 ContextualInfo
+// Go: checker/checker.go:79 ContextualInfo
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ContextualInfo {
     pub time: Time,
@@ -104,7 +111,7 @@ pub struct ContextualInfo {
 
 // InferenceContextInfo
 
-// Go: checker/checker.go:86 InferenceContextInfo
+// Go: checker/checker.go:87 InferenceContextInfo
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InferenceContextInfo {
     pub time: Time,
@@ -114,7 +121,7 @@ pub struct InferenceContextInfo {
 
 // EnumLiteralKey
 
-// Go: checker/checker.go:104 EnumLiteralKey
+// Go: checker/checker.go:105 EnumLiteralKey
 // PORT: Go `value any` holds a `LiteralValue`. `LiteralValue` is not `Hash`
 // (it holds `f64`), so the key stores `LiteralValueKey`, which compares like
 // Go interface `==` (numbers as floats, -0 == +0). Build it with
@@ -150,7 +157,7 @@ impl From<&LiteralValue> for LiteralValueKey {
 
 // EnumRelationKey
 
-// Go: checker/checker.go:111 EnumRelationKey
+// Go: checker/checker.go:112 EnumRelationKey
 // PORT: Go `ast.SymbolId` values are symbol handles here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct EnumRelationKey {
@@ -160,7 +167,7 @@ pub struct EnumRelationKey {
 
 // CachedTypeKey
 
-// Go: checker/checker.go:149 CachedTypeKey
+// Go: checker/checker.go:151 CachedTypeKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedTypeKey {
     pub kind: CachedTypeKind,
@@ -176,7 +183,7 @@ impl FlatKey for CachedTypeKey {
 
 // NarrowedTypeKey
 
-// Go: checker/checker.go:156 NarrowedTypeKey
+// Go: checker/checker.go:158 NarrowedTypeKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NarrowedTypeKey {
     pub t: TypeId,
@@ -187,7 +194,7 @@ pub struct NarrowedTypeKey {
 
 // UnionOfUnionKey
 
-// Go: checker/checker.go:165 UnionOfUnionKey
+// Go: checker/checker.go:167 UnionOfUnionKey
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnionOfUnionKey {
     pub id1: TypeId,
@@ -198,7 +205,7 @@ pub struct UnionOfUnionKey {
 
 // CachedSignatureKey
 
-// Go: checker/checker.go:174 CachedSignatureKey
+// Go: checker/checker.go:176 CachedSignatureKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedSignatureKey {
     pub sig: SignatureId,
@@ -213,18 +220,18 @@ impl FlatKey for CachedSignatureKey {
     }
 }
 
-// Go: checker/checker.go:180 SignatureKeyErased
+// Go: checker/checker.go:182 SignatureKeyErased
 pub const SIGNATURE_KEY_ERASED: CacheHashKey = CacheHashKey::special(b'-');
-// Go: checker/checker.go:182 SignatureKeyBase
+// Go: checker/checker.go:183 SignatureKeyBase
 pub const SIGNATURE_KEY_BASE: CacheHashKey = CacheHashKey::special(b'#');
-// Go: checker/checker.go:183 SignatureKeyInner
+// Go: checker/checker.go:184 SignatureKeyInner
 pub const SIGNATURE_KEY_INNER: CacheHashKey = CacheHashKey::special(b'<');
-// Go: checker/checker.go:184 SignatureKeyOuter
+// Go: checker/checker.go:185 SignatureKeyOuter
 pub const SIGNATURE_KEY_OUTER: CacheHashKey = CacheHashKey::special(b'>');
 
 // StringMappingKey
 
-// Go: checker/checker.go:189 StringMappingKey
+// Go: checker/checker.go:190 StringMappingKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StringMappingKey {
     pub s: SymbolId,
@@ -233,7 +240,7 @@ pub struct StringMappingKey {
 
 // AssignmentReducedKey
 
-// Go: checker/checker.go:196 AssignmentReducedKey
+// Go: checker/checker.go:197 AssignmentReducedKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AssignmentReducedKey {
     pub id1: TypeId,
@@ -242,7 +249,7 @@ pub struct AssignmentReducedKey {
 
 // DiscriminatedContextualTypeKey
 
-// Go: checker/checker.go:203 DiscriminatedContextualTypeKey
+// Go: checker/checker.go:204 DiscriminatedContextualTypeKey
 // PORT: Go `ast.NodeId` is the node handle here (a `Node` is unique per
 // node, like a Go node id).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -253,7 +260,7 @@ pub struct DiscriminatedContextualTypeKey {
 
 // InstantiationExpressionKey
 
-// Go: checker/checker.go:210 InstantiationExpressionKey
+// Go: checker/checker.go:211 InstantiationExpressionKey
 // PORT: Go `ast.NodeId` is the node handle here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InstantiationExpressionKey {
@@ -263,7 +270,7 @@ pub struct InstantiationExpressionKey {
 
 // SubstitutionTypeKey
 
-// Go: checker/checker.go:217 SubstitutionTypeKey
+// Go: checker/checker.go:218 SubstitutionTypeKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SubstitutionTypeKey {
     pub base_id: TypeId,
@@ -272,7 +279,7 @@ pub struct SubstitutionTypeKey {
 
 // ReverseMappedTypeKey
 
-// Go: checker/checker.go:224 ReverseMappedTypeKey
+// Go: checker/checker.go:225 ReverseMappedTypeKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ReverseMappedTypeKey {
     pub source_id: TypeId,
@@ -282,7 +289,7 @@ pub struct ReverseMappedTypeKey {
 
 // IterationTypesKey
 
-// Go: checker/checker.go:232 IterationTypesKey
+// Go: checker/checker.go:233 IterationTypesKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct IterationTypesKey {
     pub type_id: TypeId,
@@ -291,7 +298,7 @@ pub struct IterationTypesKey {
 
 // PropertiesTypesKey
 
-// Go: checker/checker.go:239 PropertiesTypesKey
+// Go: checker/checker.go:240 PropertiesTypesKey
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PropertiesTypesKey {
     pub type_id: TypeId,
@@ -301,14 +308,14 @@ pub struct PropertiesTypesKey {
 
 // FlowLoopKey
 
-// Go: checker/checker.go:255 FlowLoopKey
+// Go: checker/checker.go:256 FlowLoopKey
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FlowLoopKey {
     pub flow_node: FlowNodeId,
     pub ref_key: CacheHashKey,
 }
 
-// Go: checker/checker.go:260 FlowLoopInfo
+// Go: checker/checker.go:261 FlowLoopInfo
 #[derive(Clone)]
 pub struct FlowLoopInfo {
     pub time: Time,
@@ -318,7 +325,7 @@ pub struct FlowLoopInfo {
     pub is_read: std::cell::Cell<bool>,
 }
 
-// Go: checker/checker.go:364 intrinsicTypeKinds
+// Go: checker/checker.go:365 intrinsicTypeKinds
 // PORT: Go package map var; read with `INTRINSIC_TYPE_KINDS.get(name)`.
 pub static INTRINSIC_TYPE_KINDS: LazyLock<FxHashMap<&'static str, IntrinsicTypeKind>> =
     LazyLock::new(|| {
@@ -331,7 +338,7 @@ pub static INTRINSIC_TYPE_KINDS: LazyLock<FxHashMap<&'static str, IntrinsicTypeK
         m
     });
 
-// Go: checker/checker.go:511 IterationTypes
+// Go: checker/checker.go:512 IterationTypes
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct IterationTypes {
     pub yield_type: TypeId,
@@ -339,7 +346,7 @@ pub struct IterationTypes {
     pub next_type: TypeId,
 }
 
-// Go: checker/checker.go:541 WideningContext
+// Go: checker/checker.go:542 WideningContext
 // PORT: Go `*WideningContext` links become `Rc<RefCell<WideningContext>>`;
 // a nil parent is `None`.
 #[derive(Clone, Default)]
@@ -359,7 +366,7 @@ pub struct WideningContext {
     pub widened_types: FxHashMap<TypeId, TypeId>,
 }
 
-// Go: checker/checker.go:550 VarianceStackEntry
+// Go: checker/checker.go:551 VarianceStackEntry
 #[derive(Clone, Debug, Default)]
 pub struct VarianceStackEntry {
     pub time: Time,
@@ -367,7 +374,7 @@ pub struct VarianceStackEntry {
     pub type_parameters: Vec<TypeId>,
 }
 
-// Go: checker/checker.go:555 maxSerializationLevel
+// Go: checker/checker.go:563 maxSerializationLevel
 pub const MAX_SERIALIZATION_LEVEL: i32 = 2;
 
 // PORT: Go `Program` and `Host` interfaces (checker.go:555-583) are not
@@ -425,8 +432,11 @@ pub struct SymbolTableID(pub u64);
 pub struct ActiveMapperCache {
     pub plain: ClearMap<TypeId, TypeId>,
     pub aliased: ClearMap<CacheHashKey, TypeId>,
-    /// The oldest unfinished state that a value depends on.
+    /// The oldest unfinished state that a value depends on, or `ASKED`.
     pub low: Time,
+    /// The first `Checker::asks_until` of its values. Only for a `low` that is
+    /// not `FINAL`.
+    pub asked: Time,
     /// The type parameters that `plain` does not have, but Go's cache has:
     /// bit `i` is the place `i` of `MapperId::map_plain`.
     pub sources: u64,
@@ -772,7 +782,7 @@ impl Fixed {
 
 // Checker
 
-// Go: checker/checker.go:588 Checker
+// Go: checker/checker.go:596 Checker
 // PORT: Go fields keep their order and snake names. Differences:
 // - `program Program` is `&'static GoProgram` (the installed `prog()`).
 // - What does not change after `NewChecker` is in `Fixed`.
@@ -841,7 +851,7 @@ pub struct Checker {
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
-    /// IsEmptyAnonymousObjectType (checker.go:27077) reads
+    /// IsEmptyAnonymousObjectType (checker.go:27493) reads
     /// `MEMBERS_RESOLVED` and does not resolve, so its answer for such a
     /// type goes from false to true at that resolve and at no other time
     /// outside it. `normalize_for_matching` keeps a normalized type only
@@ -887,6 +897,9 @@ pub struct Checker {
     pub open_members: Vec<(TypeId, ResolvedMembers)>,
     /// Go `resolvingObjectTypeStack`: only the types with bases.
     pub resolving_object_types: Vec<ResolvingObjectType>,
+    /// Not in Go: the last place of each type in `resolving_object_types`,
+    /// when it is not one of the first (`FEW_OBJECT_TYPES`).
+    pub deep_object_types: FxHashMap<TypeId, usize>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -1001,7 +1014,7 @@ pub struct Checker {
     pub(crate) named_members_scratch: crate::checker::checker_p24::NamedMembersScratch,
     /// PERF: not in Go. The `(symbol, enclosing declaration)` calls of
     /// `get_alternative_containing_modules` whose import loop found nothing.
-    pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
+    pub(crate) alternative_module_import_misses: FxHashMap<(SymbolId, Node), ForMemo>,
     /// PERF: not in Go. The searches of `get_alias_for_symbol_in_container`:
     /// for an exports table and a symbol, the `merge_version` from before the
     /// search and what it found.
@@ -1036,7 +1049,7 @@ pub struct Checker {
     pub(crate) weak_bits_off: bool,
     /// PERF: not in Go. See `is_type_subset_of_union`.
     pub(crate) union_subset_answers: FxHashMap<(TypeId, TypeId), bool>,
-    /// Go `freePropertyCounts` (checker.go:694): the empty count maps that
+    /// Go `freePropertyCounts` (checker.go:708): the empty count maps that
     /// `some_property_reduces_to_never` reuses
     /// (`get_temporary_property_counts`).
     pub(crate) free_property_counts: Vec<crate::checker::checker_p24::TemporaryPropertyCounts>,
@@ -1067,7 +1080,7 @@ pub struct Checker {
     pub binary_frames: Vec<CheckBinaryFrame>,
 }
 
-// Go: checker/checker.go:936 NewChecker
+// Go: checker/checker.go:950 NewChecker
 // PORT: Go `NewChecker(program) (*Checker, *sync.Mutex)` becomes
 // `Checker::new(checker_index)`. The program is the installed `prog()`; the
 // mutex is dropped, and the tracer comes from the process tracing session
@@ -1160,6 +1173,7 @@ impl Checker {
             members_in_progress: 0,
             open_members: Vec::new(),
             resolving_object_types: Vec::new(),
+            deep_object_types: FxHashMap::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
@@ -1235,7 +1249,7 @@ impl Checker {
             named_members_scratch: Default::default(),
             member_layouts,
             long_lists: Default::default(),
-            alternative_module_import_misses: FxHashSet::default(),
+            alternative_module_import_misses: FxHashMap::default(),
             aliases_in_exports: FxHashMap::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),

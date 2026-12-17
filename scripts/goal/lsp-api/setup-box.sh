@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the data of the Boat snapshot `goal-lsp72` on an xlarge Boat box, from public sources only.
+# Builds the data of the Boat snapshot `<prefix>-lsp72` on an xlarge Boat box, from public sources only.
 # usage (on the box): setup-box.sh all | next | <stage>...
 #   all    on a fresh box, about 3 h 30 min. Before it: push the repo to /home/theo/Code/sandbox/ts-rust (`sudo mkdir -p
 #          /home/theo && sudo chown $USER /home/theo`, then `boat push <id> <worktree> --to /home/theo/Code/sandbox/ts-rust`)

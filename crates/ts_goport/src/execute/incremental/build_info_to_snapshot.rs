@@ -80,7 +80,7 @@ pub fn build_info_to_snapshot(
     to.snapshot
 }
 
-// Go: incremental/buildinfotosnapshot.go:46 toSnapshot
+// Go: incremental/buildinfotosnapshot.go:47 toSnapshot
 struct ToSnapshot<'a> {
     build_info: &'a BuildInfo,
     build_info_directory: String,
@@ -93,18 +93,18 @@ struct ToSnapshot<'a> {
 
 impl ToSnapshot<'_> {
     // Go: incremental/buildinfotosnapshot.go:57 toAbsolutePath (at 673a5f17d713; ts#64159
-    // renames it toAbsoluteFileName, buildinfotosnapshot.go:54)
+    // renames it toAbsoluteFileName, buildinfotosnapshot.go:55)
     fn to_absolute_path(&self, path: &str) -> String {
         get_normalized_absolute_path(path, &self.build_info_directory)
     }
 
     // Go: incremental/buildinfotosnapshot.go:61 toFilePath (at 673a5f17d713; ts#64159
-    // renames it filePathKey, buildinfotosnapshot.go:58)
+    // renames it filePathKey, buildinfotosnapshot.go:59)
     fn to_file_path(&self, file_id: BuildInfoFileId) -> Path {
         go_index(&self.file_paths, i64::from(file_id.0) - 1).clone()
     }
 
-    // Go: incremental/buildinfotosnapshot.go:62 toFilePathSet
+    // Go: incremental/buildinfotosnapshot.go:63 toFilePathSet
     fn to_file_path_set(&self, file_id_list_id: BuildInfoFileIdListId) -> Arc<FxIndexSet<Path>> {
         Arc::clone(go_index(
             &self.file_path_set,
@@ -112,8 +112,8 @@ impl ToSnapshot<'_> {
         ))
     }
 
-    // Go: incremental/buildinfotosnapshot.go:93 toDiagnosticsOrBuildInfoDiagnosticsWithFileName
-    // and incremental/buildinfotosnapshot.go:66 toBuildInfoDiagnosticsWithFileName
+    // Go: incremental/buildinfotosnapshot.go:94 toDiagnosticsOrBuildInfoDiagnosticsWithFileName
+    // and incremental/buildinfotosnapshot.go:67 toBuildInfoDiagnosticsWithFileName
     fn to_diagnostics_or_build_info_diagnostics_with_file_name(
         &self,
         dig: &BuildInfoDiagnosticsOfFile,
@@ -130,7 +130,7 @@ impl ToSnapshot<'_> {
         }
     }
 
-    // Go: incremental/buildinfotosnapshot.go:111 setCompilerOptions
+    // Go: incremental/buildinfotosnapshot.go:112 setCompilerOptions
     fn set_compiler_options(&mut self) {
         let options = self
             .build_info
@@ -138,7 +138,7 @@ impl ToSnapshot<'_> {
         self.snapshot.options = crate::program::intern_compiler_options(&options);
     }
 
-    // Go: incremental/buildinfotosnapshot.go:115 setFileInfoAndEmitSignatures
+    // Go: incremental/buildinfotosnapshot.go:116 setFileInfoAndEmitSignatures
     fn set_file_info_and_emit_signatures(&mut self) {
         let is_composite = self.snapshot.options.composite.is_true();
         for (index, build_info_file_info) in items(&self.build_info.file_infos).iter().enumerate() {
@@ -170,7 +170,7 @@ impl ToSnapshot<'_> {
         }
     }
 
-    // Go: incremental/buildinfotosnapshot.go:137 setReferencedMap
+    // Go: incremental/buildinfotosnapshot.go:138 setReferencedMap
     fn set_referenced_map(&mut self) {
         for entry in items(&self.build_info.referenced_map) {
             let path = self.to_file_path(entry.file_id);
@@ -179,7 +179,7 @@ impl ToSnapshot<'_> {
         }
     }
 
-    // Go: incremental/buildinfotosnapshot.go:143 setChangeFileSet
+    // Go: incremental/buildinfotosnapshot.go:144 setChangeFileSet
     fn set_change_file_set(&mut self) {
         for &file_id in items(&self.build_info.change_file_set) {
             let file_path = self.to_file_path(file_id);
@@ -187,7 +187,7 @@ impl ToSnapshot<'_> {
         }
     }
 
-    // Go: incremental/buildinfotosnapshot.go:150 setSemanticDiagnostics
+    // Go: incremental/buildinfotosnapshot.go:151 setSemanticDiagnostics
     fn set_semantic_diagnostics(&mut self) {
         let snapshot = &mut self.snapshot;
         for path in snapshot.file_infos.keys() {
@@ -224,7 +224,7 @@ impl ToSnapshot<'_> {
         }
     }
 
-    // Go: incremental/buildinfotosnapshot.go:169 setEmitDiagnostics
+    // Go: incremental/buildinfotosnapshot.go:170 setEmitDiagnostics
     fn set_emit_diagnostics(&mut self) {
         for diagnostic in items(&self.build_info.emit_diagnostics_per_file) {
             let file_path = self.to_file_path(diagnostic.file_id);
@@ -235,7 +235,7 @@ impl ToSnapshot<'_> {
         }
     }
 
-    // Go: incremental/buildinfotosnapshot.go:176 setAffectedFilesPendingEmit
+    // Go: incremental/buildinfotosnapshot.go:177 setAffectedFilesPendingEmit
     fn set_affected_files_pending_emit(&mut self) {
         let own_options_emit_kind = get_file_emit_kind(self.snapshot.options);
         for pending_emit in items(&self.build_info.affected_files_pending_emit) {
@@ -251,7 +251,7 @@ impl ToSnapshot<'_> {
         }
     }
 
-    // Go: incremental/buildinfotosnapshot.go:186 setPackageJsons
+    // Go: incremental/buildinfotosnapshot.go:187 setPackageJsons
     fn set_package_jsons(&mut self) {
         let absolute = |package_jsons: &Option<Vec<String>>| {
             let paths = items(package_jsons).iter();
@@ -261,19 +261,5 @@ impl ToSnapshot<'_> {
         let missing_package_jsons = absolute(&self.build_info.missing_package_jsons);
         self.snapshot.package_jsons = package_jsons;
         self.snapshot.missing_package_jsons = missing_package_jsons;
-    }
-}
-
-/// Go `s[i]`. An id of a bad `.tsbuildinfo` can be out of range, and Go
-/// panics with the runtime text.
-#[track_caller]
-fn go_index<T>(s: &[T], i: i64) -> &T {
-    match usize::try_from(i).ok().and_then(|at| s.get(at)) {
-        Some(item) => item,
-        None if i < 0 => go_panic(format!("runtime error: index out of range [{i}]")),
-        None => go_panic(format!(
-            "runtime error: index out of range [{i}] with length {}",
-            s.len()
-        )),
     }
 }

@@ -471,7 +471,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         (Some(entry), loaded)
     }
 
-    // Go: project/dirty/syncmap.go:268 Delete
+    // Go: project/dirty/syncmap.go:273 Delete
     pub fn delete(&self, key: &K) {
         let new_entry = new_sync_map_entry(
             &self.this,
@@ -489,7 +489,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         }
     }
 
-    // Go: project/dirty/syncmap.go:274 Range
+    // Go: project/dirty/syncmap.go:285 Range
     // PORT: the entries are copied out first so `fn_` can change the map
     // (Go sync.Map.Range may or may not see entries stored meanwhile). Go
     // keeps going with the base map after `fn_` stops the dirty Range; the
@@ -529,7 +529,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         }
     }
 
-    // Go: project/dirty/syncmap.go:308 finalize
+    // Go: project/dirty/syncmap.go:319 finalize
     // PORT: returns an owned map for callers that keep a plain `FxHashMap`.
     // When nothing changed, that is a copy of the base map.
     // `finalize_shared` returns the base map itself, as Go does.
@@ -538,7 +538,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         (Rc::unwrap_or_clone(result), changed)
     }
 
-    // Go: project/dirty/syncmap.go:308 finalize
+    // Go: project/dirty/syncmap.go:319 finalize
     // PORT: when nothing changed, the result is the base map (an `Rc` clone),
     // as in Go. When an entry changed, it is a new map. No borrow is held
     // while a hook runs.
@@ -591,19 +591,19 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         (result, changed)
     }
 
-    // Go: project/dirty/syncmap.go:349 Finalize
+    // Go: project/dirty/syncmap.go:360 Finalize
     // PORT: `_exported`, because Go also has the unexported `finalize`.
     pub fn finalize_exported(&self) -> (FxHashMap<K, V>, bool) {
         self.finalize(FinalizationHooks::default())
     }
 
-    // Go: project/dirty/syncmap.go:353 FinalizeWith
+    // Go: project/dirty/syncmap.go:364 FinalizeWith
     pub fn finalize_with(&self, hooks: FinalizationHooks<'_, K, V>) -> (FxHashMap<K, V>, bool) {
         self.finalize(hooks)
     }
 }
 
-// Go: project/dirty/syncmap.go:302 FinalizationHooks
+// Go: project/dirty/syncmap.go:313 FinalizationHooks
 // PORT: Go func fields; nil is `None`. Values are `Option<&V>` because Go can
 // pass the zero value (nil).
 pub struct FinalizationHooks<'a, K, V> {

@@ -172,6 +172,8 @@ impl Checker {
         for t in self.augment_globals() {
             self.resolve_structured_type_members(t);
         }
+        // Go does it at the end of the first file that each checker checks.
+        self.produce_deferred_diagnostics();
         self.publish_start();
         self.start_errors = Arc::new(self.job.diagnostics.all().to_vec());
         let nodes = ForeignNodes::new(&self.job);

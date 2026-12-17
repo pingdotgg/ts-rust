@@ -166,14 +166,14 @@ impl MembersAndExportsLinks {
 }
 
 impl ValueSymbolLinks {
-    // Go: checker/types.go:203 getNameType
+    // Go: checker/types.go:210 getNameType
     #[inline]
     #[must_use]
     pub fn name_type(self) -> TypeId {
         find::<ValueSymbolExtra>(self.extra().plain()).name_type()
     }
 
-    // Go: checker/types.go:196 getWriteType
+    // Go: checker/types.go:203 getWriteType
     #[inline]
     #[must_use]
     pub fn write_type(self) -> Fact<TypeId> {
@@ -187,14 +187,14 @@ impl ValueSymbolLinks {
         find_or_add::<ValueSymbolExtra>(heap, self.extra(), true).write_type()
     }
 
-    // Go: checker/types.go:210 getContainingType
+    // Go: checker/types.go:217 getContainingType
     #[inline]
     #[must_use]
     pub fn containing_type(self) -> TypeId {
         find::<ValueSymbolExtra>(self.extra().plain()).containing_type()
     }
 
-    // Go: checker/types.go:227 setNameType
+    // Go: checker/types.go:234 setNameType
     /// For a symbol that only this checker has.
     pub fn set_name_type(self, heap: &Bump, t: TypeId) {
         if let Some(extra) = self.extra_for(heap, t) {
@@ -202,7 +202,7 @@ impl ValueSymbolLinks {
         }
     }
 
-    // Go: checker/types.go:237 setContainingType
+    // Go: checker/types.go:244 setContainingType
     /// For a symbol that only this checker has.
     pub fn set_containing_type(self, heap: &Bump, t: TypeId) {
         if let Some(extra) = self.extra_for(heap, t) {

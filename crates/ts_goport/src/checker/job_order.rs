@@ -36,10 +36,13 @@ use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
 
-use crate::checker::shared_rules::OtherCreator;
+use crate::checker::asks::{CONSTRAINT, FORM, NEEDED, NO_CONSTRAINT};
+use crate::checker::shared_rules::{OtherCreator, WORK_OF_ONE};
 use crate::checker::store_stats::Stats;
+use crate::checker::tables::ObjectIds;
+use crate::checker::utilities_p1::GIVEN_OBJECT_FLAGS;
 use crate::prelude::*;
-use crate::program::{goes_before, is_small_program, line_before};
+use crate::program::{files_to_check_before, goes_before, is_small_program};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
@@ -50,16 +53,13 @@ pub struct JobOrder {
     /// Rule `known`: the conditional types that are the restrictive form of a
     /// type, when this job has asked for that form. True when it has asked for
     /// their distributive constraint before: Go keeps that one.
-    restrictive: Notes<bool>,
-    /// The restrictive forms that only a lost computation has asked for. The next
-    /// one can find what it has made, and then it does not ask. Not the ones that
-    /// keep their constraint (`distributive`).
-    lost_forms: Vec<TypeId>,
+    restrictive: RefCell<Notes<bool>>,
     /// Rule `known`: the conditional types whose distributive constraint this
-    /// job has asked for. The ones without a constraint are not here. True when
-    /// nobody had asked for the type as a restrictive form then: so this job is
-    /// the first, and no value of another one hides that Go asks for the form.
-    distributive: Notes<bool>,
+    /// job has asked for. False when it asked for them as a restrictive form
+    /// before. The ones without a constraint are not here.
+    distributive: RefCell<Notes<bool>>,
+    /// `Checker::find_for_others` runs.
+    pub looks_for_others: bool,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -68,7 +68,16 @@ pub struct JobOrder {
     pub constraints: Notes<ConstraintOfJob>,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
-    /// `Checker::try_constraint_of_start` runs.
+    /// Where a chain of base constraints came to the last level of Go
+    /// (`Checker::has_passed_last_level`).
+    pub last_levels: Vec<TypeId>,
+    /// A chain of base constraints was cut. Go makes each value in this checker, and
+    /// asks for base constraints on its way. So the chain can end at one of these in
+    /// Go when this job has found the value (the type of a method that returns
+    /// `Kinds[Of<k>["a"]]`). Then a type has another constraint there, and a
+    /// comparison that fails here does not fail.
+    pub has_cut_chain: bool,
+    /// `Checker::try_chain` runs.
     pub tries_constraint: bool,
     /// PERF: it has no answer, so what is left of it does not matter.
     pub trial_fails: bool,
@@ -87,9 +96,20 @@ pub struct JobOrder {
     pub guess: Cell<Option<u32>>,
     /// How much of `MORE_OF_JOB` its guesses have used.
     pub more_work: u32,
-    /// Where the order of the types of other jobs decides, this check takes them
-    /// as nested (`Checker::order_is_open`).
+    /// The same for its types (`Checker::type_count`), or 0.
+    pub guess_types: u32,
+    /// A trial has found that a value needs itself which was in evaluation before
+    /// it (`Checker::try_out`).
+    pub closes_cycle: bool,
+    /// Where the order of the types of other jobs decides an inference, this check
+    /// takes them as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
+    /// The questions about that order whose answer has changed an inference
+    /// (`Checker::order_is_open`). Two checks have both answers only when there is
+    /// one.
+    pub open_questions: RefCell<FxHashSet<u64>>,
+    /// The questions that `Checker::nested` has left open since somebody took this.
+    pub asked: Cell<u64>,
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
@@ -117,8 +137,15 @@ pub struct JobOrder {
     pub own_order_decides: Cell<bool>,
     /// `Checker::has_files_before`.
     has_files_before: OnceCell<bool>,
+    /// The types of the last comparison that decides if there is an error
+    /// (`Checker::check_type_related_to_and_optionally_elaborate`).
+    pub decides_error: Cell<(TypeId, TypeId)>,
+    /// `files_to_check_before`: the check of only this file says what Go says.
+    is_like_go: OnceCell<bool>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
+    /// `Checker::keep_from_loop`.
+    pub loops: RefCell<Loops>,
     /// `Checker::asks`.
     asks: Cell<u32>,
     /// How many times `Checker::nesting` did not know it.
@@ -129,8 +156,19 @@ pub struct JobOrder {
     parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
+    /// PERF: the sources and unions for which `Checker::is_constraint_related` has
+    /// said no.
+    pub unrelated: FxHashSet<(TypeId, TypeId)>,
 }
 
+/// Has an `infer T` made the type parameter `t`? It can get a constraint without a
+/// declaration of one.
+fn is_infer_type(t: TypeId) -> bool {
+    let is_infer = |it: Node| is_infer_type_node(it.parent());
+    !t.is_restrictive()
+        && t.symbol().is_some()
+        && t.symbol().declarations().into_iter().any(is_infer)
+}
 /// A question of `Checker::note_first` about a conditional type: did a file ask
 /// for it as a restrictive form before it asked for its distributive constraint?
 const FORM_FIRST: &str = "form first";
@@ -147,6 +185,25 @@ pub struct First {
     /// The file needs the answer. Else only the later files of its line need to
     /// know that it has asked.
     pub is_needed: bool,
+}
+
+impl First {
+    pub fn new(answer: impl Hash) -> First {
+        First {
+            answer: FxBuildHasher.hash_one(answer),
+            is_public: false,
+            is_needed: true,
+        }
+    }
+}
+
+/// What a job has kept from open loops (`Checker::keep_from_loop`).
+#[derive(Default)]
+pub struct Loops {
+    /// The files of the loops.
+    pub files: FxHashSet<Node>,
+    /// The values that only this job has at its end, by the codes of their slots.
+    pub values: FxHashMap<u64, u32>,
 }
 
 /// What the checks that follow a sign cost together (`Checker::all_work`). The
@@ -209,6 +266,11 @@ pub struct EarlySigns {
     /// on it again: 1,000 values for each file and more. Sentry has 10, most
     /// projects 0 to 2, and one with many open orders 50.
     private: AtomicU64,
+    /// The most of these values that one job has. Go makes them too, so a job
+    /// alone does no work again.
+    // PERF: a test file of TanStack's Vue router has 79,000 of the 103,000 values
+    // of its program.
+    most_of_job: AtomicU64,
     most_private: u64,
 }
 
@@ -239,6 +301,7 @@ impl EarlySigns {
             }),
             changed: Condvar::new(),
             private: AtomicU64::new(0),
+            most_of_job: AtomicU64::new(0),
             most_private: 30_000 + 100 * files as u64,
         }
     }
@@ -340,19 +403,21 @@ impl JobOrder {
     /// All computations since `start` are lost, and what they have noted, too.
     /// True when that was something.
     pub fn lose(&mut self, start: Time) -> bool {
-        let lost = self.restrictive.since(start);
-        let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
-        self.lost_forms.extend(changes);
-        self.restrictive.lose(start)
-            | self.distributive.lose(start)
+        self.restrictive.get_mut().lose(start)
+            | self.distributive.get_mut().lose(start)
             | self.aliases.lose(start)
             | self.constraints.lose(start)
     }
 }
 
 /// What the job knows about types, in the order in which it noted them.
-#[derive(Default)]
 pub struct Notes<T>(FxIndexMap<TypeId, (T, Time)>);
+
+impl<T> Default for Notes<T> {
+    fn default() -> Self {
+        Notes(FxIndexMap::default())
+    }
+}
 
 impl<T: Copy> Notes<T> {
     #[inline]
@@ -376,6 +441,12 @@ impl<T: Copy> Notes<T> {
 
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+
+    /// The types whose note is as `is_one` says.
+    pub fn types_with(&self, is_one: impl Fn(&T) -> bool) -> impl Iterator<Item = TypeId> {
+        let notes = self.0.iter();
+        notes.filter_map(move |(&t, (note, _))| is_one(note).then_some(t))
     }
 
     /// `now`: `Checker::now`. False when `t` had a note.
@@ -445,6 +516,27 @@ enum Order {
     OfJob,
 }
 
+/// `max_depth` of `isDeeplyNestedType` in an inference. A comparison has more.
+pub const DEPTH_OF_INFERENCE: usize = 2;
+
+/// Is the object literal of `symbol` the default of a name in a pattern, or a
+/// branch of it, as in `{ a = b ? {} : c }`?
+fn is_default_in_pattern(symbol: SymbolId) -> bool {
+    let mut node = symbol.value_declaration();
+    if node.is_nil() || node.kind() != SyntaxKind::ObjectLiteralExpression {
+        return false;
+    }
+    while matches!(
+        node.parent().kind(),
+        SyntaxKind::ParenthesizedExpression
+            | SyntaxKind::ConditionalExpression
+            | SyntaxKind::BinaryExpression
+    ) {
+        node = node.parent();
+    }
+    is_binding_element(node.parent()) && node.parent().initializer() == node
+}
+
 /// Is `t` the type of a conditional type node? Its instantiations are made
 /// from it, so it is older than all of them.
 fn is_declared_conditional(t: TypeId) -> bool {
@@ -459,14 +551,12 @@ impl Checker {
         let is_new = before.file != file;
         self.job_order = JobOrder {
             file,
-            lost_forms: before.lost_forms,
             has_told: before.has_told,
             has_outputs: before.has_outputs,
             told_private: before.told_private,
             ..JobOrder::default()
         };
         if is_new {
-            self.job_order.lost_forms.clear();
             self.job_order.has_told.set(false);
             self.job_order.has_outputs = false;
             self.job_order.told_private.set(0);
@@ -681,9 +771,9 @@ impl Checker {
     }
 
     /// A statement has ended. Tells how many values only this job knows. When
-    /// all jobs have too many, the way of Go is faster, so the pass ends. Their
-    /// number at the end of the jobs is the same in each run, and until then it
-    /// only grows.
+    /// all jobs but the one with the most have too many, the way of Go is faster,
+    /// so the pass ends. Their number at the end of the jobs is the same in each
+    /// run, and until then it only grows.
     pub(crate) fn tell_private_values(&self) {
         let count = self.private_values() as u64;
         let before = self.job_order.told_private.get();
@@ -692,7 +782,10 @@ impl Checker {
         {
             self.job_order.told_private.set(count);
             let new = count - before;
-            let all = signs.private.fetch_add(new, Ordering::Relaxed) + new;
+            // In this order, so that the number is never too large for a moment.
+            signs.most_of_job.fetch_max(count, Ordering::Relaxed);
+            let all = signs.private.fetch_add(new, Ordering::AcqRel) + new;
+            let all = all.saturating_sub(signs.most_of_job.load(Ordering::Relaxed));
             let most = signs.most_private;
             // PERF: of the configs with such a job, 41 of 46 with half of the most
             // have no result, and 53 of 90 with an eighth. Many jobs with some each
@@ -727,9 +820,8 @@ impl Checker {
     // ── The files before this one ─────────────────────────────────────
 
     /// The order of this job decides a result. Another file can have made the
-    /// types in another order. So when a checker of Go has files before this
-    /// one, a new checker checks them and then this file
-    /// (`fast_check::Pass::check_alone`).
+    /// types in another order. So when there are files before this one, a new
+    /// checker checks them and then this file (`fast_check::Pass::check_alone`).
     #[cold]
     #[inline(never)]
     #[track_caller]
@@ -742,11 +834,30 @@ impl Checker {
         self.never_final();
     }
 
-    /// Does the checker of Go that checks this file have others before it?
+    /// Does the check of only this file check others before it?
     pub fn has_files_before(&self) -> bool {
         let file = self.job_order.file;
-        let has_files = || file.is_some() && !line_before(file).is_empty();
+        let has_files = || file.is_some() && !files_to_check_before(file).0.is_empty();
         *self.job_order.has_files_before.get_or_init(has_files)
+    }
+
+    /// The order of the files decides if this file has an error. A check of only
+    /// this file (`fast_check::Pass::check_alone`) mostly has not all files before
+    /// it that its checker of Go has. Then the program is checked again as Go does,
+    /// so the answer is the one of the default mode in each run.
+    #[cold]
+    #[inline(never)]
+    pub fn order_shows(&self) {
+        if self.has_frames() && !self.fails_guess() && !self.is_like_go() {
+            self.stop_workers("the order of the files decides about an error");
+        }
+    }
+
+    /// `files_to_check_before` for the file of the job.
+    pub fn is_like_go(&self) -> bool {
+        let file = self.job_order.file;
+        let is_like_go = || file.is_nil() || files_to_check_before(file).1;
+        *self.job_order.is_like_go.get_or_init(is_like_go)
     }
 
     /// In Go the first file that asks for `question` decides it for all later
@@ -819,6 +930,9 @@ impl Checker {
             (true, true) => return Some(is_later),
             (is_start, _) => return Some(!is_start),
         }
+        if let Some(is_newer) = self.is_newer_marker(t, last) {
+            return Some(is_newer);
+        }
         // An import that made the older one first does not change the order.
         if order != Order::Any
             && self.is_of_this_job(t)
@@ -835,18 +949,102 @@ impl Checker {
         }
     }
 
-    /// Rule `type_order`: is `source` the older one of two forms of `T[K]`? The
-    /// form of an expression has `AccessFlags::INCLUDE_UNDEFINED` with
-    /// `noUncheckedIndexedAccess`, the one of a type node does not. Each is a
-    /// subtype of the other, so a union keeps the one that Go made first.
-    pub fn is_older_form(&self, source: TypeId, target: TypeId) -> bool {
-        if !self.shared_rules.type_order
-            || source.kind() != TypeKind::IndexedAccess
-            || target.kind() != TypeKind::IndexedAccess
-            || source.object_type() != target.object_type()
-            || source.index_type() != target.index_type()
-        {
+    /// `is_newer` for two marker types of one generic type, such as `Box<K, SUPER>`
+    /// and `Box<K, SUB>`. Go makes them in this order (`compute_variances`), and
+    /// nothing else makes a type with the other type parameters of `Box` itself.
+    fn is_newer_marker(&self, t: TypeId, last: TypeId) -> Option<bool> {
+        if self.variance_stack.is_empty() {
+            return None;
+        }
+        let markers = [
+            self.marker_super_type,
+            self.marker_sub_type,
+            self.marker_other_type,
+        ];
+        let place = |t: TypeId| markers.iter().position(|&marker| marker == t);
+        let (alias, last_alias) = (t.alias(), last.alias());
+        let is_reference = |t: TypeId| {
+            t.object_flags().intersects(ObjectFlags::REFERENCE)
+                && t.as_type_reference().node().is_nil()
+        };
+        let compare = |new: &[TypeId], old: &[TypeId], parameters: &[TypeId]| {
+            let mut is_newer = None;
+            for ((&new, &old), &parameter) in new.iter().zip(old).zip(parameters) {
+                if new != old && is_newer.is_none() {
+                    is_newer = Some(place(new)? > place(old)?);
+                } else if new != old || new != parameter {
+                    return None;
+                }
+            }
+            is_newer.filter(|_| parameters.len() > 1)
+        };
+        if alias.is_some() && last_alias.is_some() {
+            if alias.symbol() != last_alias.symbol() {
+                return None;
+            }
+            let links = self.find_type_alias_links(alias.symbol());
+            let parameters = self.get(links.type_parameters());
+            compare(
+                &alias.type_arguments(),
+                &last_alias.type_arguments(),
+                &parameters,
+            )
+        } else if is_reference(t) && is_reference(last) && t.target() == last.target() {
+            compare(
+                &t.resolved_type_arguments().plain(),
+                &last.resolved_type_arguments().plain(),
+                &t.target().as_interface_type().type_parameters(),
+            )
+        } else {
+            None
+        }
+    }
+
+    /// Rule `type_order`: `source` is a subtype of `target`. Is it the older one of
+    /// two types that are subtypes of each other? A union keeps the one that Go made
+    /// first.
+    /// - Two forms of `T[K]`. The form of an expression has
+    ///   `AccessFlags::INCLUDE_UNDEFINED` with `noUncheckedIndexedAccess`, the one of
+    ///   a type node does not.
+    /// - Two types of one object literal with other flags: fresh, regular or
+    ///   widened. In `do { x = c() ? f(x) : {} } while (c())` the walk of the loop
+    ///   checks the literal and widens its type. The check of the statement makes a
+    ///   fresh type later. The order of the types in the union says nothing about
+    ///   that (`compare_made_types`). A regular type in a union can still get the
+    ///   properties of the other members (`{ b?: undefined }`), a widened one can
+    ///   not. So the older one decides which properties the union has.
+    ///   When the literal is the default of a name in a pattern, as in
+    ///   `({ a = {} } = {}) => a`, the fresh one is always later: the type of the
+    ///   pattern, which has the other one, comes before the type of the name
+    ///   (`get_binding_element_type_from_parent_type`).
+    pub fn is_older_form(&mut self, source: TypeId, target: TypeId) -> bool {
+        if !self.shared_rules.type_order || source.kind() != target.kind() {
             return false;
+        }
+        let is_fresh = |t: TypeId| t.object_flags().intersects(ObjectFlags::FRESH_LITERAL);
+        let flags = |t: TypeId| t.object_flags() & GIVEN_OBJECT_FLAGS;
+        let are_forms = match source.kind() {
+            TypeKind::IndexedAccess => {
+                source.object_type() == target.object_type()
+                    && source.index_type() == target.index_type()
+            }
+            TypeKind::Object => {
+                source.symbol() == target.symbol()
+                    && flags(source) != flags(target)
+                    // Else Go puts the one with a mapper first (`compare_types`).
+                    && self.compare_type_mappers(source.mapper(), target.mapper()) == 0
+                    && self.is_type_strict_subtype_of(target, source)
+            }
+            _ => false,
+        };
+        if !are_forms {
+            return false;
+        }
+        if source.kind() == TypeKind::Object
+            && is_fresh(source) != is_fresh(target)
+            && is_default_in_pattern(source.symbol())
+        {
+            return !is_fresh(source);
         }
         let is_newer = self.is_newer(source, target, Order::OfJob);
         if is_newer.is_none() {
@@ -895,12 +1093,75 @@ impl Checker {
             // All types are of this checker.
             return by_number();
         }
-        self.order_is_open(false);
+        // PERF: the file has a sign by now (`Pass::check_file`), or nobody can use the
+        // answer. A chain that goes on has a further question at each level (the typed
+        // paths of a form library: 10,900 types in place of 150).
+        let has_sign = self.is_checked_again() || self.job_order.open_questions.borrow().len() > 1;
+        if has_sign || self.job_order.tries_constraint || self.fails_guess() {
+            self.never_final();
+            return true;
+        }
+        self.order_is_open(false, FxBuildHasher.hash_one((t, types)));
         self.job_order.in_other_order
+    }
+
+    /// Rule `type_order`: a union has a regular type of an object literal and two or
+    /// more widened ones. One of these can have the properties of other members
+    /// (`{ b?: undefined }`). It is a subtype of the plain widened type, that one of
+    /// the regular type, and the regular type of the first one. So the order of all of
+    /// them decides which one the union keeps. Puts them in the order of this job, and
+    /// gives the list as it was.
+    pub fn sort_forms(&mut self, types: &mut TypeSet) -> Option<TypeSet> {
+        if !self.shared_rules.type_order || types.len() < 3 {
+            return None;
+        }
+        let mut sorted = None;
+        // `Checker::compare_types` puts the types of one symbol together.
+        let mut start = 0;
+        while start + 2 < types.len() {
+            let symbol = types[start].symbol();
+            let is_form = |t: &&TypeId| {
+                t.kind() == TypeKind::Object
+                    && t.symbol() == symbol
+                    && symbol.flags().intersects(SymbolFlags::OBJECT_LITERAL)
+            };
+            let forms = types[start..].iter().take_while(is_form);
+            let end = start + forms.count();
+            let is_regular = |t: &&TypeId| t.object_flags().intersects(ObjectFlags::OBJECT_LITERAL);
+            let regular = types[start..end].iter().filter(is_regular).count();
+            if regular > 0 && end - start - regular > 1 {
+                sorted.get_or_insert_with(|| types.clone());
+                self.sort_by_age(&mut types[start..end]);
+            }
+            start = end.max(start + 1);
+        }
+        sorted
+    }
+
+    /// Puts `types` in the order in which this job made them.
+    fn sort_by_age(&mut self, types: &mut [TypeId]) {
+        for i in 1..types.len() {
+            for at in (1..=i).rev() {
+                match self.is_newer(types[at - 1], types[at], Order::OfJob) {
+                    Some(true) => types.swap(at - 1, at),
+                    Some(false) => break,
+                    None => {
+                        self.first_decides();
+                        break;
+                    }
+                }
+            }
+        }
+        self.never_final();
     }
 
     /// False when `t` is older than `last` in each order.
     pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
+        // PERF: `is_newer` can look into both types.
+        if t != last && !self.is_of_start(t) && !self.is_of_start(last) {
+            return (!self.contains_part(last, t) || is_declared_conditional(last))
+                && self.is_newer_marker(t, last) != Some(false);
+        }
         self.is_newer(t, last, Order::Any) != Some(false)
     }
 
@@ -948,6 +1209,9 @@ impl Checker {
         }
         seen.insert(t);
         let mut parts: SmallVec<[TypeId; 8]> = SmallVec::new();
+        // An inference between two types of one alias looks only at these
+        // (`type Tag<T> = { kind: 1 }`).
+        parts.extend(t.alias().type_arguments());
         let mut add = |part| parts.push(part);
         let is_instance = t.object_flags().intersects(ObjectFlags::INSTANTIATED);
         match t.kind() {
@@ -1015,6 +1279,29 @@ impl Checker {
         size
     }
 
+    /// How many levels Go counts in `same` when it makes the types in the order
+    /// in which the checkers have made them here, at most. A recursion makes the
+    /// levels from the first to the last. But when each has a declaration, the
+    /// last can be the first.
+    fn levels_in_seen_order(same: &[TypeId]) -> usize {
+        // What the nearest types say that one checker has made.
+        let mut is_older = vec![None; same.len()];
+        for distance in 1..same.len() {
+            for i in distance..same.len() {
+                let [above, t] = [same[i - distance], same[i]].map(TypeId::number);
+                if let Some(before) = ObjectIds::is_before(t, above) {
+                    for step in &mut is_older[i - distance + 1..=i] {
+                        step.get_or_insert(before);
+                    }
+                }
+            }
+        }
+        is_older
+            .iter()
+            .filter(|&&older| older != Some(true))
+            .count()
+    }
+
     // ── Go `isDeeplyNestedType` ───────────────────────────────────────
 
     /// The types up to this number count in `isDeeplyNestedType` also when they
@@ -1068,7 +1355,7 @@ impl Checker {
         };
         if nesting != Nesting::No || !self.shared_rules.creators || flags.intersects(side.unsure())
         {
-            return self.flags_of(nesting, side);
+            return self.flags_of(nesting, side, max_depth);
         }
         // Go keeps only what the first creator of a type reference was
         // (`FROM_TYPE_NODE`, relater.go:849 and 856).
@@ -1076,7 +1363,8 @@ impl Checker {
             None => ExpandingFlags::NONE,
             Some(OtherCreator::Later) => side.only_here(),
             Some(OtherCreator::Known) => {
-                self.flags_of(Nesting::Unsure, side) | ExpandingFlags::BY_CREATOR
+                self.leave_question(stack);
+                self.flags_of(Nesting::Unsure, side, max_depth) | ExpandingFlags::BY_CREATOR
             }
         }
     }
@@ -1089,16 +1377,24 @@ impl Checker {
             return ExpandingFlags::BOTH;
         }
         let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
-        self.flags_of(nesting, ExpandingFlags::BOTH)
+        self.flags_of(nesting, ExpandingFlags::BOTH, 10)
     }
 
-    fn flags_of(&self, nesting: Nesting, side: ExpandingFlags) -> ExpandingFlags {
+    /// `types` have an open question about their order.
+    fn leave_question(&self, types: &[TypeId]) {
+        let asked = &self.job_order.asked;
+        asked.set(FxBuildHasher.hash_one((asked.get(), types)));
+    }
+
+    fn flags_of(&self, nesting: Nesting, side: ExpandingFlags, max_depth: usize) -> ExpandingFlags {
+        // A comparison settles its questions itself (`Checker::settle_doubt`).
+        let in_other_order = self.job_order.in_other_order && max_depth == DEPTH_OF_INFERENCE;
         match nesting {
             Nesting::Yes => side,
             Nesting::YesHere => side | side.only_here(),
             Nesting::NoHere => side.only_here(),
             Nesting::Cut => side | ExpandingFlags::CUT,
-            Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
+            Nesting::Unsure if in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
             Nesting::No => ExpandingFlags::NONE,
         }
@@ -1125,6 +1421,7 @@ impl Checker {
         if same.len() < max_depth {
             return Nesting::No;
         }
+        same.iter().for_each(|&t| self.read_alias(t));
         let mut nesting = self.count_levels(&same, max_depth, Order::Any);
         if !nesting.is_open() {
             return nesting;
@@ -1147,6 +1444,9 @@ impl Checker {
             };
         } else if nesting == Nesting::Unsure && self.job_order.goes_on_too_often() {
             nesting = Nesting::Cut;
+        }
+        if nesting == Nesting::Unsure {
+            self.leave_question(&same);
         }
         nesting
     }
@@ -1175,11 +1475,12 @@ impl Checker {
             Nesting::No
         } else if highest < max_depth + MORE_LEVELS {
             Nesting::Unsure
-        } else if self.is_growing(same) {
+        } else if self.is_growing(same) && Self::levels_in_seen_order(same) >= max_depth {
             // Each order cuts this at some level, and nothing until here
             // depends on the level.
             Nesting::Yes
-        } else if max_depth == 2 && highest < max_depth + MORE_LEVELS_OF_INFERENCE {
+        } else if max_depth == DEPTH_OF_INFERENCE && highest < max_depth + MORE_LEVELS_OF_INFERENCE
+        {
             Nesting::Unsure
         } else {
             Nesting::Cut
@@ -1200,132 +1501,254 @@ impl Checker {
             return;
         }
         self.count_ask();
-        if self.job_order.restrictive.get(form).is_none() {
-            let keeps_constraint = self.job_order.distributive.get(form).is_some();
-            let now = self.now();
-            (self.job_order.restrictive).insert(form, keeps_constraint, now);
-            self.note_first_early((form, FORM_FIRST), true);
-            self.test_restrictive_form(form);
-        }
+        self.note_restrictive_form(form);
+        self.ask_with_value(form, FORM);
     }
 
     /// This job asks for the constraint of the distributive conditional type `t`,
-    /// and there is one (`JobOrder::restrictive`).
+    /// and there is one, or it has none because of `is_restrictive_in_job`.
     #[inline]
     pub fn ask_distributive_constraint(&mut self, t: TypeId) {
         if !self.shared_rules.known {
             return;
         }
         self.count_ask();
-        if self.job_order.restrictive.get(t).is_none()
-            && self.job_order.distributive.get(t).is_none()
-        {
-            let form = self.get(CachedType(CachedTypeKey {
-                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
-                type_id: t,
-            }));
-            let now = self.now();
-            self.job_order.distributive.insert(t, form != t, now);
-            self.note_first_early((t, FORM_FIRST), false);
+        self.note_distributive_constraint(t);
+        let has_none = self.is_restrictive_in_job(t);
+        self.ask_with_value(t, if has_none { NO_CONSTRAINT } else { CONSTRAINT });
+    }
+
+    pub(super) fn note_restrictive_form(&self, form: TypeId) {
+        let mut forms = self.job_order.restrictive.borrow_mut();
+        if forms.get(form).is_none() {
+            forms.insert(form, self.has_asked_constraint(form), self.now());
+            self.note_first_early((form, FORM_FIRST), true);
         }
     }
 
-    /// What others compared with the constraint of `form` is known here. That is
-    /// a sign when it is another answer without the constraint, and this job can
-    /// have none.
-    fn test_restrictive_form(&mut self, form: TypeId) {
-        if self.job_order.distributive.get(form) == Some(true) {
-            return;
+    /// Has this job asked for the constraint of `t` before it asked for `t` as a
+    /// restrictive form?
+    pub(super) fn has_asked_constraint(&self, t: TypeId) -> bool {
+        self.job_order.distributive.borrow().get(t) == Some(true)
+    }
+
+    /// True when this job asks here for the first time about `t`.
+    pub(super) fn note_distributive_constraint(&self, t: TypeId) -> bool {
+        let mut asked = self.job_order.distributive.borrow_mut();
+        if asked.get(t).is_some() {
+            return false;
         }
-        let conditional = form.as_conditional_type();
-        let constraint = self.get(conditional.resolved_constraint_of_distributive());
-        if constraint.is_nil() || constraint == self.no_constraint_type {
-            return;
+        let is_first = self.asked_form(t).is_none();
+        asked.insert(t, is_first, self.now());
+        if is_first {
+            self.note_first_early((t, FORM_FIRST), false);
         }
-        let known = self.get(form.resolved_base_constraint());
-        if form.needs_constraint()
-            || known.is_some() && {
-                let default = self.get_default_constraint_of_conditional_type(form);
-                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
+        is_first
+    }
+
+    /// Has this job asked for the constraint of `t` and for `t` as a restrictive
+    /// form?
+    pub(super) fn has_asked_both(&self, t: TypeId) -> bool {
+        self.has_other_constraint(t) && self.job_order.distributive.borrow().get(t).is_some()
+    }
+
+    /// The check of the file has ended. A file before it can have asked in another
+    /// order for the constraints that this one has asked for, and then the types
+    /// that need them can have another base.
+    pub(super) fn note_needed_constraints(&mut self) {
+        let asked: Vec<TypeId> = self.job_order.distributive.get_mut().since(0).collect();
+        for t in asked {
+            if self.can_have_both_answers(t) && !self.has_one_constraint(t, false) {
+                self.note_who_asks_first(t);
             }
-        {
-            self.first_decides();
         }
+    }
+
+    /// `JobOrder::restrictive` of `form`.
+    #[inline]
+    fn asked_form(&self, form: TypeId) -> Option<bool> {
+        self.job_order.restrictive.borrow().get(form)
+    }
+
+    /// Can the distributive conditional type `t` have a constraint, and also be a
+    /// restrictive form, which has none?
+    pub(super) fn can_have_both_answers(&mut self, t: TypeId) -> bool {
+        // There is a constraint only when the check type has one
+        // (checker.go:17456).
+        let check_type = t.as_conditional_type().check_type();
+        let has_constraint = if check_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+            check_type.as_type_parameter().is_distributed() || is_infer_type(check_type)
+        } else {
+            (check_type.flags())
+                .intersects(TypeFlags::INSTANTIABLE | TypeFlags::UNION_OR_INTERSECTION)
+                || self.is_generic_tuple_type(check_type)
+        };
+        has_constraint && self.can_be_form(t, &mut BUDGET.clone())
+    }
+
+    /// Can `t` be a restrictive form, or a part of one? Not when a type parameter in
+    /// it has a constraint (checker.go:25083).
+    fn can_be_form(&mut self, t: TypeId, budget: &mut u32) -> bool {
+        let Some(left) = budget.checked_sub(1) else {
+            return true;
+        };
+        *budget = left;
+        let flags = t.flags();
+        let mut can_all = |types: &[TypeId]| types.iter().all(|&t| self.can_be_form(t, budget));
+        if flags.intersects(TypeFlags::TYPE_PARAMETER) {
+            let t = self.get_non_distributed_type_parameter(t);
+            let constraint = self.look(t.as_type_parameter().type_parameter_constraint(), |_| ());
+            constraint == self.no_constraint_type
+                || is_infer_type(t)
+                || constraint.is_nil() && self.get_constraint_declaration(t).is_nil()
+        } else if flags.intersects(TypeFlags::INDEX | TypeFlags::STRING_MAPPING) {
+            can_all(&[t.target()])
+        } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
+            can_all(&[t.object_type(), t.index_type()])
+        } else if flags.intersects(TypeFlags::SUBSTITUTION) {
+            can_all(&[t.base_type(), t.constraint()])
+        } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::TEMPLATE_LITERAL) {
+            can_all(&t.types())
+        } else if flags.intersects(TypeFlags::CONDITIONAL) {
+            // The type arguments decide if an instantiation is another type.
+            let mapper = t.mapper();
+            let mut parameters = t
+                .as_conditional_type()
+                .root()
+                .outer_type_parameters()
+                .into_iter();
+            parameters.all(|parameter| {
+                let argument = if mapper.is_some() {
+                    self.get_mapped_type(parameter, mapper)
+                } else {
+                    parameter
+                };
+                self.can_be_form(argument, budget)
+            })
+        } else {
+            true
+        }
+    }
+
+    /// Has the conditional type `t` another base constraint with its distributive
+    /// constraint than without it?
+    pub(super) fn constraint_decides_base(&mut self, t: TypeId) -> bool {
+        // This only looks. So the job has not asked what these values say.
+        let slot = t
+            .as_conditional_type()
+            .resolved_constraint_of_distributive();
+        let constraint = self.look(slot, |_| ());
+        if constraint.is_nil() || constraint == self.no_constraint_type {
+            return false;
+        }
+        let known = self.look(t.resolved_base_constraint(), |_| ());
+        known.is_some()
+            && self.find_for_others(WORK_OF_ONE, |c| {
+                let default = c.get_default_constraint_of_conditional_type(t);
+                c.base_constraint_for_others(default) == c.base_constraint_or_nil(known)
+            }) != Some(true)
     }
 
     /// The constraint of the distributive conditional type `t` decides a
-    /// result. A job that asks for `t` as a restrictive form has another one
-    /// (`test_restrictive_form`).
+    /// result. A job that has asked for `t` as a restrictive form before has
+    /// another one (`end_constraints`). `by_base`: the result is the same
+    /// when the default constraint has the same base.
     #[inline(never)]
-    pub fn need_distributive_constraint(&mut self, t: TypeId) {
+    pub fn need_distributive_constraint(&mut self, t: TypeId, by_base: bool) {
         let form = CachedTypeKey {
             kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
             type_id: t,
         };
-        let has_asked = self.job_order.restrictive.get(t).is_some();
-        if has_asked || self.shared_rules.known && self.get(CachedType(form)) == t {
+        let has_asked = self.has_other_constraint(t);
+        if has_asked || self.shared_rules.known && self.look(CachedType(form), |_| ()) == t {
             // Another job has asked for the form, or can have asked for it first.
-            // PERF: with the mark all later jobs that ask would get a sign, and
-            // each keeps what it finds for itself.
+            // PERF: all later jobs that ask would get a sign, and each keeps what
+            // it finds for itself.
             self.never_final();
-            if !has_asked && !self.has_one_constraint(t) {
-                // Go asks for the form when it makes a conditional type that
-                // checks `t`. This job can have found such a type.
+            if !has_asked && !self.has_one_constraint(t, by_base) {
+                // A file before this one that asks for the form takes the
+                // constraint away.
                 self.first_decides();
             }
-        } else if self.shared_rules.known
-            && !t.needs_constraint()
-            // A guess leaves nothing.
-            && self.job_order.guess.get().is_none()
-        {
-            t.put_needs_constraint(true, self.has_frames());
+        } else if self.shared_rules.known {
+            self.ask_with_value(t, CONSTRAINT | NEEDED);
         }
     }
 
-    /// Has the conditional type `t` the same base constraint with and without its
-    /// distributive constraint? None, or `unknown`, tells nothing: a part of a union
-    /// can have a better one.
-    fn has_one_constraint(&mut self, t: TypeId) -> bool {
-        let default = self.get_default_constraint_of_conditional_type(t);
-        let distributive = self.get_distributive_constraint(t);
-        let base = self.try_base_constraint(default);
-        let has_base = base.is_some() && base != self.unknown_type;
-        default == distributive || has_base && base == self.try_base_constraint(distributive)
+    /// Has the conditional type `t` the same constraint with and without its
+    /// distributive constraint, or the same base of it? No base, or `unknown`, tells
+    /// nothing: a part of a union can have a better one.
+    fn has_one_constraint(&mut self, t: TypeId, by_base: bool) -> bool {
+        let is_same = self.find_for_others(WORK_OF_ONE, |c| {
+            let default = c.get_default_constraint_of_conditional_type(t);
+            let distributive = c.get_distributive_constraint(t);
+            if default == distributive || !by_base {
+                return default == distributive;
+            }
+            let base = c.try_base_constraint(default);
+            base.is_some() && base != c.unknown_type && base == c.try_base_constraint(distributive)
+        });
+        is_same == Some(true)
     }
 
-    /// Without the distributive constraint of `t` a comparison would fail. In Go it
-    /// does when a file before this one has asked for `t` as a restrictive form.
-    pub fn note_related_by_constraint(&self, t: TypeId) {
-        self.note_first((t, FORM_FIRST), false);
+    /// The distributive constraint of `t` decides a comparison, or that there is
+    /// none. In Go a file before this one can have asked in the other order for it
+    /// and for `t` as a restrictive form.
+    pub fn note_who_asks_first(&self, t: TypeId) {
+        self.note_first((t, FORM_FIRST), self.is_restrictive_in_job(t));
     }
 
     /// Has this job asked for the restrictive form of a type, and it was `t`,
     /// before it asked for the constraint of `t`?
     #[inline]
     pub fn is_restrictive_in_job(&self, t: TypeId) -> bool {
-        self.job_order.restrictive.get(t) == Some(false)
+        self.asked_form(t) == Some(false)
+    }
+
+    /// Has this job asked for `t` as a restrictive form? Then a job that asked in
+    /// another order can have `constraint_in_other_order`.
+    pub fn has_other_constraint(&self, t: TypeId) -> bool {
+        self.asked_form(t).is_some()
     }
 
     /// The constraint that the conditional type `t` has in a job that asked in
     /// the other order for it and for `t` as a restrictive form. Nil when this
     /// job has not asked for both.
     pub fn constraint_in_other_order(&mut self, t: TypeId) -> TypeId {
-        match self.job_order.restrictive.get(t) {
+        match self.asked_form(t) {
             None => TypeId::NIL,
             Some(false) => self.get_distributive_constraint(t),
             Some(true) => self.get_default_constraint_of_conditional_type(t),
         }
     }
 
-    /// The check of the file has ended. Another job can have made a constraint
-    /// since `ask_restrictive_form`.
-    pub fn end_restrictive_forms(&mut self) {
-        let mut forms = std::mem::take(&mut self.job_order.lost_forms);
-        forms.extend(self.job_order.restrictive.since(0));
-        self.job_order.restrictive.0.clear();
-        for form in forms {
-            self.test_restrictive_form(form);
+    /// Can a checker of other files have a constraint of the distributive
+    /// conditional type `t`? This job has none (`is_restrictive_in_job`).
+    pub fn others_have_constraint(&mut self, t: TypeId) -> bool {
+        let slot = t
+            .as_conditional_type()
+            .resolved_constraint_of_distributive();
+        let known = self.look(slot, |_| ());
+        if known.is_some() {
+            return known != self.no_constraint_type;
         }
+        self.find_for_others(WORK_OF_ONE, |c| c.get_distributive_constraint(t).is_some())
+            != Some(false)
+    }
+
+    /// `guess`: what `run` finds in a checker of other files. Go does not look for it
+    /// here, so this job has asked for nothing in it. The values of others are right
+    /// for it.
+    #[cold]
+    #[inline(never)]
+    pub fn find_for_others<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        let looks = std::mem::replace(&mut self.job_order.looks_for_others, true);
+        let result = self.guess(most, |c| {
+            let result = run(c);
+            (!c.has_read_unfinished()).then_some(result)
+        });
+        self.job_order.looks_for_others = looks;
+        result.flatten()
     }
 
     /// The type of a member that Go gets from the member `declaration` of a
@@ -1335,8 +1758,8 @@ impl Checker {
     /// Go instantiates the type when it is not known yet, and else it keeps the
     /// member with its type (checker.go:21205). It is known when this checker has
     /// checked the file of the declaration before. In all other cases this file
-    /// can have asked for it before or not. That shows only in a text
-    /// (`read_alias`).
+    /// can have asked for it before or not. That shows only where Go reads the
+    /// arguments of the alias (`read_alias`).
     #[cold]
     #[inline(never)]
     pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
@@ -1360,7 +1783,9 @@ impl Checker {
         instantiated
     }
 
-    /// A text has the alias of `t`.
+    /// A text has the alias of `t`, or a comparison or an inference reads the
+    /// arguments of it, or the age of `t` decides (`nesting`). Go also has two types
+    /// where this checker compares `t` with itself.
     #[inline]
     pub fn read_alias(&self, t: TypeId) {
         if self.job_order.aliases.get(t).is_some() {

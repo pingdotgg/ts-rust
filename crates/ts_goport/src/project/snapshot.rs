@@ -87,7 +87,7 @@ impl Snapshot {
     }
 }
 
-// Go: project/snapshot.go:218 (*Snapshot).LSPLineMap, as a function of the
+// Go: project/snapshot.go:221 (*Snapshot).LSPLineMap, as a function of the
 // snapshot's file system.
 // PORT: Go gives NewConverters the method value `s.LSPLineMap`, which keeps
 // the snapshot alive. `s.fs` never changes after NewSnapshot, so the port's
@@ -183,7 +183,7 @@ fn new_snapshot_with_host(
     })
 }
 
-// Go: project/snapshot.go:193 overlayFileHandles (ts#64291)
+// Go: project/snapshot.go:196 overlayFileHandles (ts#64291)
 // PORT: Go `map[tspath.Path]FileHandle` keeps the overlay map's order here.
 pub fn overlay_file_handles(
     overlays: &IndexMap<tspath::Path, Rc<Overlay>>,
@@ -324,13 +324,13 @@ impl Snapshot {
         file_changes
     }
 
-    // Go: project/snapshot.go:201 GetDefaultProject
+    // Go: project/snapshot.go:204 GetDefaultProject
     pub fn get_default_project(&self, uri: &lsproto::DocumentUri) -> Option<Rc<RefCell<Project>>> {
         self.project_collection
             .get_default_project(&uri.path(self.use_case_sensitive_file_names()))
     }
 
-    // Go: project/snapshot.go:207 GetLanguageServiceProjectsContainingFile (ts#64204: was GetProjectsContainingFile)
+    // Go: project/snapshot.go:210 GetLanguageServiceProjectsContainingFile (ts#64204: was GetProjectsContainingFile)
     // GetLanguageServiceProjectsContainingFile does not consider synthetic projects
     // (ones created by API via createProgram).
     pub fn get_language_service_projects_containing_file(
@@ -344,12 +344,12 @@ impl Snapshot {
             .get_language_service_projects_containing_file(&path)
     }
 
-    // Go: project/snapshot.go:214 GetFile
+    // Go: project/snapshot.go:217 GetFile
     pub fn get_file(&self, file_name: &str) -> Option<Rc<dyn FileHandle>> {
         self.fs.get_file(file_name)
     }
 
-    // Go: project/snapshot.go:218 LSPLineMap
+    // Go: project/snapshot.go:221 LSPLineMap
     pub fn lsp_line_map(&self, file_name: &str) -> Option<Rc<lsconv::LSPLineMap>> {
         if let Some(file) = self.fs.get_file(file_name) {
             return Some(file.lsp_line_map());
@@ -357,7 +357,7 @@ impl Snapshot {
         None
     }
 
-    // Go: project/snapshot.go:225 GetECMALineInfo
+    // Go: project/snapshot.go:228 GetECMALineInfo
     pub fn get_ecma_line_info(
         &self,
         file_name: &str,
@@ -368,7 +368,7 @@ impl Snapshot {
         None
     }
 
-    // Go: project/snapshot.go:232 GetPreferences
+    // Go: project/snapshot.go:235 GetPreferences
     pub fn get_preferences(&self, _active_file: &str) -> lsutil::UserPreferences {
         self.user_preferences.clone()
     }
@@ -378,22 +378,22 @@ impl Snapshot {
         &self.host.options.initial_workspace_folders
     }
 
-    // Go: project/snapshot.go:236 UserPreferences
+    // Go: project/snapshot.go:243 UserPreferences
     pub fn user_preferences(&self) -> lsutil::UserPreferences {
         self.user_preferences.clone()
     }
 
-    // Go: project/snapshot.go:240 Converters
+    // Go: project/snapshot.go:247 Converters
     pub fn converters(&self) -> Rc<lsconv::Converters> {
         self.converters.clone()
     }
 
-    // Go: project/snapshot.go:244 AutoImportRegistry
+    // Go: project/snapshot.go:251 AutoImportRegistry
     pub fn auto_import_registry(&self) -> Option<Rc<autoimport::Registry>> {
         self.auto_imports.clone()
     }
 
-    // Go: project/snapshot.go:248 ID
+    // Go: project/snapshot.go:255 ID
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -403,12 +403,12 @@ impl Snapshot {
         (self.host.to_path)(file_name)
     }
 
-    // Go: project/snapshot.go:256 isOpenFile (ts#64291)
+    // Go: project/snapshot.go:263 isOpenFile (ts#64291)
     pub fn is_open_file(&self, file_name: &str) -> bool {
         self.overlays().contains_key(&self.to_path(file_name))
     }
 
-    // Go: project/snapshot.go:261 hasOverlayWithin (ts#64291)
+    // Go: project/snapshot.go:268 hasOverlayWithin (ts#64291)
     pub fn has_overlay_within(&self, path: &tspath::Path) -> bool {
         for overlay_path in self.overlays().keys() {
             if path.contains_path(overlay_path) {
@@ -419,25 +419,25 @@ impl Snapshot {
     }
 
     // Go: project/snapshot.go:270 UseCaseSensitiveFileNames (at 673a5f17d713; ts#64159
-    // renames it CaseSensitivity, snapshot.go:252)
+    // renames it CaseSensitivity, snapshot.go:259)
     pub fn use_case_sensitive_file_names(&self) -> bool {
         self.fs.fs.use_case_sensitive_file_names()
     }
 
-    // Go: project/snapshot.go:271 FileSystem (ts#64115)
+    // Go: project/snapshot.go:278 FileSystem (ts#64115)
     // FileSystem returns the filesystem backing this snapshot.
     pub fn file_system(&self) -> Rc<dyn vfs::Fs> {
         self.fs.fs.clone()
     }
 
-    // Go: project/snapshot.go:277 HasFileSystemOverride (ts#64115)
+    // Go: project/snapshot.go:284 HasFileSystemOverride (ts#64115)
     // HasFileSystemOverride reports whether this snapshot uses an API-supplied
     // filesystem instead of the session host filesystem.
     pub fn has_file_system_override(&self) -> bool {
         self.file_system_override
     }
 
-    // Go: project/snapshot.go:281 ReadFile
+    // Go: project/snapshot.go:288 ReadFile
     pub fn read_file(&self, file_name: &str) -> (String, bool) {
         let (text, ok) = self.read_file_shared(file_name);
         (text.to_string(), ok)
@@ -452,22 +452,22 @@ impl Snapshot {
         (FileText::Shared(handle.shared_content()), true)
     }
 
-    // Go: project/snapshot.go:289 DirectoryExists
+    // Go: project/snapshot.go:296 DirectoryExists
     pub fn directory_exists(&self, path: &str) -> bool {
         self.fs.fs.directory_exists(path)
     }
 
-    // Go: project/snapshot.go:293 FileExists
+    // Go: project/snapshot.go:300 FileExists
     pub fn file_exists(&self, path: &str) -> bool {
         self.fs.fs.file_exists(path)
     }
 
-    // Go: project/snapshot.go:297 GetDirectories
+    // Go: project/snapshot.go:304 GetDirectories
     pub fn get_directories(&self, path: &str) -> Vec<String> {
         self.fs.fs.get_accessible_entries(path).directories
     }
 
-    // Go: project/snapshot.go:301 ReadDirectory
+    // Go: project/snapshot.go:308 ReadDirectory
     pub fn read_directory(
         &self,
         current_dir: &str,
@@ -488,18 +488,18 @@ impl Snapshot {
         )
     }
 
-    // Go: project/snapshot.go:305 Snapshot.FS (ts#64299)
+    // Go: project/snapshot.go:312 Snapshot.FS (ts#64299)
     // PORT: the field `fs` is Go's `s.fs`; this method is Go `FS()`.
     pub fn fs(&self) -> Rc<dyn vfs::Fs> {
         new_source_fs(false, self.fs.clone(), self.host.to_path.clone())
     }
 
-    // Go: project/snapshot.go:309 Snapshot.GetCurrentDirectory (ts#64299)
+    // Go: project/snapshot.go:316 Snapshot.GetCurrentDirectory (ts#64299)
     pub fn get_current_directory(&self) -> String {
         self.host.get_current_directory()
     }
 
-    // Go: project/snapshot.go:313 Snapshot.ContentMapperExtensions (ts#64299)
+    // Go: project/snapshot.go:320 Snapshot.ContentMapperExtensions (ts#64299)
     pub fn content_mapper_extensions(&self) -> Vec<String> {
         let (extensions, _) = self.content_mapper_watch_state();
         extensions
@@ -570,7 +570,7 @@ impl ls::Host for Snapshot {
     }
 }
 
-// Go: project/snapshot.go:318 APICreateProgramRequest (ts#64204)
+// Go: project/snapshot.go:325 APICreateProgramRequest (ts#64204)
 // PORT: Go `*core.CompilerOptions` is `Arc<CompilerOptions>`: every Go
 // caller (the API session) sets it.
 #[derive(Clone, Default)]
@@ -584,7 +584,7 @@ pub struct APICreateProgramRequest {
     pub module_resolver_id: u64,
 }
 
-// Go: project/snapshot.go:327 ModuleResolverFactory (ts#64299)
+// Go: project/snapshot.go:334 ModuleResolverFactory (ts#64299)
 pub trait ModuleResolverFactory {
     // Go: NewResolver(ctx context.Context, options module.ResolverOptions) (module.Resolver, func())
     // (ts#64519 adds ctx, snapshot.go:328 at fed0bf24149f)
@@ -595,7 +595,7 @@ pub trait ModuleResolverFactory {
     ) -> (Rc<dyn crate::frontend::module::Resolver>, Box<dyn FnOnce()>);
 }
 
-// Go: project/snapshot.go:331 APIReconfigureProgramRequest (ts#64204)
+// Go: project/snapshot.go:338 APIReconfigureProgramRequest (ts#64204)
 // PORT: Go embeds `APICreateProgramRequest`; here it is the field
 // `api_create_program_request`.
 #[derive(Clone, Default)]
@@ -605,7 +605,7 @@ pub struct APIReconfigureProgramRequest {
     pub api_create_program_request: APICreateProgramRequest,
 }
 
-// Go: project/snapshot.go:336 APISnapshotRequest
+// Go: project/snapshot.go:343 APISnapshotRequest
 // PORT: Go `*collections.Set[T]` is `Option<FxHashSet<T>>` (nil is `None`).
 // Go `map[tspath.Path]string` (`open_files`, `ensure_files`, ts#64391) is
 // `Option<IndexMap>`, so API-opened files enter the API state in request
@@ -656,7 +656,7 @@ impl std::fmt::Debug for APISnapshotRequest {
     }
 }
 
-// Go: project/snapshot.go:355 ProjectTreeRequest
+// Go: project/snapshot.go:362 ProjectTreeRequest
 #[derive(Clone, Debug, Default)]
 pub struct ProjectTreeRequest {
     // If null, all project trees need to be loaded, otherwise only those that are referenced
@@ -664,12 +664,12 @@ pub struct ProjectTreeRequest {
 }
 
 impl ProjectTreeRequest {
-    // Go: project/snapshot.go:360 IsAllProjects
+    // Go: project/snapshot.go:367 IsAllProjects
     pub fn is_all_projects(&self) -> bool {
         self.referenced_projects.is_none()
     }
 
-    // Go: project/snapshot.go:364 IsProjectReferenced
+    // Go: project/snapshot.go:371 IsProjectReferenced
     // PORT: Go `Set.Has` returns false on a nil set.
     pub fn is_project_referenced(&self, project_id: &tspath::Path) -> bool {
         self.referenced_projects
@@ -677,7 +677,7 @@ impl ProjectTreeRequest {
             .is_some_and(|referenced_projects| referenced_projects.contains(project_id))
     }
 
-    // Go: project/snapshot.go:368 Projects
+    // Go: project/snapshot.go:375 Projects
     // PORT: a Go nil slice is empty. Go map order is random; FxHashSet order here.
     pub fn projects(&self) -> Vec<tspath::Path> {
         let Some(referenced_projects) = &self.referenced_projects else {
@@ -687,7 +687,7 @@ impl ProjectTreeRequest {
     }
 }
 
-// Go: project/snapshot.go:375 ResourceRequest
+// Go: project/snapshot.go:382 ResourceRequest
 // PORT: Go `*ProjectTreeRequest` is `Option<ProjectTreeRequest>` (nil is `None`).
 #[derive(Clone, Debug, Default)]
 pub struct ResourceRequest {
@@ -711,7 +711,7 @@ pub struct ResourceRequest {
     pub auto_imports: lsproto::DocumentUri,
 }
 
-// Go: project/snapshot.go:395 SnapshotChange
+// Go: project/snapshot.go:402 SnapshotChange
 // PORT: Go embeds `ResourceRequest`; here it is the field
 // `resource_request`. Go `*core.CompilerOptions` is
 // `Option<Arc<CompilerOptions>>`, Go `*lsutil.UserPreferences` is
@@ -745,7 +745,7 @@ pub struct SnapshotChange {
     pub clean_file_cache: bool,
 }
 
-// Go: project/snapshot.go:419 ATAStateChange
+// Go: project/snapshot.go:426 ATAStateChange
 // ATAStateChange represents a change to a project's ATA state.
 // PORT: Go `*ata.TypingsInfo` is `Option<Rc<ata::TypingsInfo>>`.
 #[derive(Clone, Default)]
@@ -772,7 +772,7 @@ fn fmt_uris(uris: &[lsproto::DocumentUri]) -> String {
 }
 
 impl Snapshot {
-    // Go: project/snapshot.go:429 Clone
+    // Go: project/snapshot.go:436 Clone
     // PORT: Go `Clone` is `clone_` (Rust `Clone::clone` copies a value).
     // The deferred `recover()` is `catch_unwind` around the body
     // (`clone_body`); the panic is logged and raised again, as in Go
@@ -814,7 +814,7 @@ impl Snapshot {
         self.clone_body(ctx, change, overlays, false, client, &mut logger)
     }
 
-    // Go: project/snapshot.go:429 Clone (the body after the deferred recover)
+    // Go: project/snapshot.go:436 Clone (the body after the deferred recover)
     // PORT: split out of `clone_` so the recover can wrap it; `logger` is
     // the Go local that the deferred function reads. `make_logger` is Go
     // `store.options.LoggingEnabled && sessionLogger != nil`.
@@ -1195,6 +1195,7 @@ impl Snapshot {
         // PORT: Go `autoImports, err := ...`; on an error Go `autoImports` is nil.
         let auto_imports: Option<Rc<autoimport::Registry>> = match clone_result {
             Ok(auto_imports) => {
+                auto_import_host.release_older_files(&auto_imports);
                 auto_imports_watch = WatchedFiles::clone_(
                     self.auto_imports_watch.as_deref(),
                     auto_imports.node_modules_directories(),
@@ -1322,7 +1323,7 @@ impl Snapshot {
         new_snapshot
     }
 
-    // Go: project/snapshot.go:731 ref
+    // Go: project/snapshot.go:743 ref
     // ref increments the snapshot's reference count, preventing it from being
     // disposed until a corresponding Deref is called. The snapshot must still
     // be alive (refCount > 0) when ref is called.
@@ -1338,7 +1339,7 @@ impl Snapshot {
         }
     }
 
-    // Go: project/snapshot.go:740 tryRef
+    // Go: project/snapshot.go:752 tryRef
     // tryRef attempts to increment the snapshot's reference count. If the
     // snapshot is already disposed (refCount == 0), it returns false without
     // modifying the count. On success the caller must eventually call Deref.
@@ -1352,7 +1353,7 @@ impl Snapshot {
         true
     }
 
-    // Go: project/snapshot.go:754 Deref
+    // Go: project/snapshot.go:766 Deref
     // Deref decrements the snapshot's reference count. When the count reaches
     // zero, the snapshot is disposed and its store-owned resources are released.
     pub fn deref(&self) {
@@ -1370,7 +1371,7 @@ impl Snapshot {
         }
     }
 
-    // Go: project/snapshot.go:764 dispose
+    // Go: project/snapshot.go:776 dispose
     pub fn dispose(&self) {
         let store = &self.host;
         for project in self.project_collection.projects() {
