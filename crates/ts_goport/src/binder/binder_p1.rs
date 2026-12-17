@@ -653,9 +653,9 @@ impl Binder<'_> {
 //
 // Go `GetSymbolNameForPrivateIdentifier` (binder.go:374) puts the id of the
 // class symbol in the name. An id depends on the order in which threads take
-// it, so the number here is a key of the class (`class_key`), and
-// `go_symbol_name` puts the id of Go back where the text of a name is shown:
-// in the API and in the node builder.
+// it, so the number here is a key of the class (`class_key`). Where somebody
+// can see a name, or the order of names, `Checker::go_name` puts the id of Go
+// back. `go_symbol_name` is for code without a checker.
 
 fn private_name(number: u128, description: &str) -> String {
     format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{number}@{description}")
@@ -699,15 +699,15 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
     private_name(key, description)
 }
 
-/// The text of Go `symbol.Name`, as the API returns it.
+/// The text of Go `symbol.Name` for a symbol of a file. A symbol that a checker
+/// makes can have a private name and no declaration: `Checker::go_name`.
 #[must_use]
 pub fn go_symbol_name(symbol: SymbolId) -> String {
     go_private_name(symbol).unwrap_or_else(|| symbol.name().to_string())
 }
 
 /// `go_symbol_name` for the name of a private member, else None.
-#[must_use]
-pub fn go_private_name(symbol: SymbolId) -> Option<String> {
+fn go_private_name(symbol: SymbolId) -> Option<String> {
     if !symbol.name().is_internal() {
         return None;
     }

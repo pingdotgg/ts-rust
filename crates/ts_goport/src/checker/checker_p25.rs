@@ -1271,7 +1271,7 @@ impl Checker {
                 let mut b = String::new();
                 b.push_str(INTERNAL_SYMBOL_NAME_PREFIX);
                 b.push('@');
-                b.push_str(&symbol.name());
+                b.push_str(&self.go_name(symbol.name()));
                 b.push('@');
                 b.push_str(&symbol_handle_number(symbol).to_string());
                 let unique_type = self.new_unique_es_symbol_type(symbol, &b);

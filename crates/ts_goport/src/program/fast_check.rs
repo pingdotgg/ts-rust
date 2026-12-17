@@ -18,7 +18,9 @@
 //! - When the order of types decides (`Checker::first_file_decides`), its answer
 //!   is the result. When only the order of this job decides
 //!   (`Checker::own_order_decides`), the pass has this answer for a file without
-//!   others in its line.
+//!   others in its line. When nobody knows which one of two types is older, the
+//!   job checks its file again with the other answers first
+//!   (`check_in_other_order`). The same end is no sign.
 //! - Near a limit (`Checker::limit_decides`) Go mostly has more than one
 //!   answer. When the new checker finds other errors, the pass gives no result.
 //! - The first file that asks for some values decides them for all later files of
@@ -74,7 +76,10 @@
 //! A job can find errors in other files. After the last job they go to the
 //! results of their files (`Pass::change_errors`). A private member of a class
 //! that only another file uses is unused in Go, but not when the same checker
-//! checks that file first (`ForeignNodes::hidden_uses`).
+//! checks that file first (`ForeignNodes::hidden_uses`). A module that exports a
+//! name of two modules has an error for each such name. Each job that reads the
+//! module finds all of them, so a job only leaves the places, and most files with
+//! such an error have it from their own check (`Pass::files_with_repeats`).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
