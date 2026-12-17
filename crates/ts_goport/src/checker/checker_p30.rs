@@ -1229,19 +1229,10 @@ impl Checker {
         result
     }
 
-    /// The base constraint of `t` or nil, which Go does not ask for here. So a
-    /// cycle through the open type resolutions is none, and this job has asked for
-    /// nothing in its chain.
-    #[cold]
-    #[inline(never)]
-    pub fn try_base_constraint(&mut self, t: TypeId) -> TypeId {
-        let ((constraint, is_final), _) = self.try_out(|c| {
-            let constraint = c.get_resolved_base_constraint(t);
-            (constraint, !c.has_read_unfinished())
-        });
-        if !is_final {
-            self.never_final();
-        }
+    /// The base constraint of `t` or nil. A cycle through the open type resolutions
+    /// is none.
+    pub fn base_constraint_for_others(&mut self, t: TypeId) -> TypeId {
+        let constraint = self.find_for_others(|c| c.get_resolved_base_constraint(t));
         self.base_constraint_or_nil(constraint)
     }
 
@@ -1385,7 +1376,7 @@ impl Checker {
             let base = self.get_next_base_constraint(constraint, chain);
             // A checker of other files can have this one.
             let other = self.constraint_in_other_order(t);
-            if other.is_some() && self.try_base_constraint(other) != base {
+            if other.is_some() && self.base_constraint_for_others(other) != base {
                 self.never_final();
             }
             return base;

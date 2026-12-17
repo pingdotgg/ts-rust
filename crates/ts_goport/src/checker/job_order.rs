@@ -1175,7 +1175,7 @@ impl Checker {
     }
 
     /// This job asks for the constraint of the distributive conditional type `t`,
-    /// and there is one (`JobOrder::restrictive`).
+    /// and there is one, or it has none because of `is_restrictive_in_job`.
     #[inline]
     pub fn ask_distributive_constraint(&mut self, t: TypeId) {
         if !self.shared_rules.known {
@@ -1292,8 +1292,9 @@ impl Checker {
         let known = self.look(form.resolved_base_constraint(), |_| ());
         if form.needs_constraint()
             || known.is_some() && {
-                let default = self.get_default_constraint_of_conditional_type(form);
-                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
+                let default =
+                    self.find_for_others(|c| c.get_default_constraint_of_conditional_type(form));
+                self.base_constraint_for_others(default) != self.base_constraint_or_nil(known)
             }
         {
             self.first_decides();
@@ -1338,9 +1339,41 @@ impl Checker {
     pub fn constraint_in_other_order(&mut self, t: TypeId) -> TypeId {
         match self.asked_form(t) {
             None => TypeId::NIL,
-            Some(false) => self.get_distributive_constraint(t),
-            Some(true) => self.get_default_constraint_of_conditional_type(t),
+            Some(false) => self.constraint_for_others(t),
+            Some(true) => self.find_for_others(|c| c.get_default_constraint_of_conditional_type(t)),
         }
+    }
+
+    /// The constraint of the distributive conditional type `t`, or nil. This job
+    /// has none, because it has asked for the form `t` before
+    /// (`is_restrictive_in_job`).
+    pub fn constraint_for_others(&mut self, t: TypeId) -> TypeId {
+        let slot = t
+            .as_conditional_type()
+            .resolved_constraint_of_distributive();
+        let known = self.look(slot, |_| ());
+        if known == self.no_constraint_type {
+            TypeId::NIL
+        } else if known.is_some() {
+            known
+        } else {
+            self.find_for_others(|c| c.get_distributive_constraint(t))
+        }
+    }
+
+    /// What `run` finds. Go does not look for it here, only a checker of other files
+    /// can have it. So this job has asked for nothing in it.
+    #[cold]
+    #[inline(never)]
+    pub fn find_for_others<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        let ((result, is_final), _) = self.try_out(|c| {
+            let result = run(c);
+            (result, !c.has_read_unfinished())
+        });
+        if !is_final {
+            self.never_final();
+        }
+        result
     }
 
     /// The check of the file has ended. Another job can have made a constraint

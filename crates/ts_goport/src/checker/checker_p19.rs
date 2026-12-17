@@ -686,7 +686,7 @@ impl Checker {
     pub fn get_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
             if self.is_restrictive_in_job(t) {
-                if self.get_distributive_constraint(t).is_some() {
+                if self.constraint_for_others(t).is_some() {
                     // Another job can get that one.
                     self.never_final();
                 }
@@ -754,6 +754,7 @@ impl Checker {
     // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.is_restrictive_in_job(t) {
+            self.ask_distributive_constraint(t);
             return TypeId::NIL;
         }
         self.get_distributive_constraint(t)
