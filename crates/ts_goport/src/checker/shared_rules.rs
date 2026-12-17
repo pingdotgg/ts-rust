@@ -1047,7 +1047,6 @@ impl Checker {
             self.job_order.work = work;
             is_settled = below.is_none_or(|run| run.is_same(&first));
         }
-        let error_node = r.borrow().error_node;
         let mut others = less.iter().chain(&more).flatten();
         if error_node.is_some() && others.any(|it| (it.answer == Ternary::FALSE) != fails) {
             self.order_shows();
