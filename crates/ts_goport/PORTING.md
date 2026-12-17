@@ -884,9 +884,12 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
     (binder.go:375). A bind here gives no ids: the binder notes the class
     (`FileBindData::private_name_classes`), and `program::bind_all` gives the
     ids on the loading thread after the binds, in Go's `--singleThreaded`
-    bind order (last file first; Go's parallel bind races). The names hold a
-    class key, and the node builder and the API print Go's id
-    (`go_symbol_name`). The 4 check-time private name sites give an id to the
+    bind order (last file first; Go's parallel bind races). The names in our
+    symbol tables hold a class key. So each text of `symbol.Name` that
+    somebody can see, and each order of names, uses `Checker::go_name`. A
+    property that is made from a literal type has such a name and no
+    declaration, so `go_symbol_name` (code without a checker) is only for the
+    symbols of files. The 4 check-time private name sites give an id to the
     symbol that they look in, as Go does
     (`Checker::private_identifier_symbol_name`).
   - With one checker each id comes where Go's does. With more checkers, or
