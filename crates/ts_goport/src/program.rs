@@ -187,7 +187,7 @@ struct CheckerPool {
     /// Fast mode: the first check pass.
     pass: Option<OfThreads<fast_check::Pass>>,
     /// The first check pass until it starts, when it is made before.
-    next_pass: StoreOnly<fast_check::Pass>,
+    next_pass: Option<fast_check::Pass>,
     /// The checkers are workers of a store (`checker/worker.rs`).
     store: StoreOnly<StoreAnswers>,
 }
@@ -3266,7 +3266,7 @@ fn start_checkers(count: usize, store: bool, new: fn(usize) -> Checker) -> Check
         emit: None,
         split: None,
         pass: None,
-        next_pass: StoreOnly::default(),
+        next_pass: None,
         store: StoreOnly::new(store, StoreAnswers::default),
     }
 }
@@ -3279,7 +3279,7 @@ fn start_checkers(count: usize, _store: bool, _new: fn(usize) -> Checker) -> Che
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
         split: None,
         pass: None,
-        next_pass: StoreOnly::default(),
+        next_pass: None,
         store: StoreOnly::default(),
     }
 }
@@ -3746,10 +3746,9 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
         // PERF: most often the check of all files comes next, so its queue is
         // made while the first checker is. The check of VS Code and Sentry
         // starts 3 ms earlier.
-        if with_pool(|pool| pool.pass.is_none() && !pool.next_pass.is_some())
-            && let Some(pass) = new_pass(&source_files())
-        {
-            with_pool(|pool| pool.next_pass = StoreOnly::new(true, || pass));
+        if with_pool(|pool| pool.pass.is_none() && pool.next_pass.is_none()) {
+            let pass = new_pass(&source_files());
+            with_pool(|pool| pool.next_pass = pass);
         }
         let mut found = wait_job(start);
         with_pool(|pool| {

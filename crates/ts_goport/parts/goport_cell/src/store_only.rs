@@ -42,11 +42,6 @@ impl<T> StoreOnly<T> {
     pub fn get_mut(&mut self) -> Option<&mut T> {
         self.0.as_mut()
     }
-
-    /// Takes the value out.
-    pub fn take(&mut self) -> Option<T> {
-        self.0.take()
-    }
 }
 
 #[cfg(target_family = "wasm")]
@@ -65,10 +60,6 @@ impl<T> StoreOnly<T> {
     #[inline]
     #[must_use]
     pub fn get_mut(&mut self) -> Option<&mut T> {
-        None
-    }
-
-    pub fn take(&mut self) -> Option<T> {
         None
     }
 }
