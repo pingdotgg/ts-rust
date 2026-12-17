@@ -1772,14 +1772,15 @@ impl Checker {
 
     /// True when the properties of `t` have the order that
     /// `get_named_members` gives to a type that is no class or interface. So
-    /// this is also the order for a type with the same members.
+    /// this is also the order for a type with the same members. A module can
+    /// have members that a type made from it leaves out, such as those of an
+    /// `export type *`.
     pub(crate) fn has_plain_property_order(&self, t: TypeId) -> bool {
-        t.flags().intersects(TypeFlags::OBJECT)
-            && (t.symbol().is_nil()
-                || !t
-                    .symbol()
-                    .flags()
-                    .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
+        let others = SymbolFlags::CLASS
+            | SymbolFlags::INTERFACE
+            | SymbolFlags::VALUE_MODULE
+            | SymbolFlags::NAMESPACE_MODULE;
+        t.flags().intersects(TypeFlags::OBJECT) && !t.symbol().flags().intersects(others)
     }
 
     /// Go `isDeclarationContainedBy`, with the ranges of the container's

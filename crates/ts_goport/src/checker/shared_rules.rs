@@ -866,6 +866,11 @@ impl Checker {
     /// of other files? So it leaves nothing: else it could fix a type parameter
     /// of a call that is inferred now. None when that takes too long.
     pub fn ask_more<T>(&mut self, question: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        // With a question in a guess each level of a chain costs twice. So the
+        // number of questions has a limit, too.
+        if self.is_guess() && self.count_work(1) {
+            return None;
+        }
         self.guess(WORK_OF_ONE, question)
     }
 
