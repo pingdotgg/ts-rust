@@ -1883,12 +1883,12 @@ impl Checker {
     /// is printed in the print of another type. No memo keeps a check that
     /// reports: a later check can store the error that is lost now, and it
     /// adds the related information again.
-    pub(crate) fn keeps_errors(&mut self) -> bool {
+    pub(crate) fn keeps_error(&mut self, error: &Diagnostic) -> bool {
         lazy::touch();
         self.managed_memo.note_other();
         let keeps = self.serialization_level < MAX_SERIALIZATION_LEVEL;
         if !keeps {
-            self.hide_error();
+            self.hide_error(error);
         }
         keeps
     }
@@ -1901,7 +1901,7 @@ impl Checker {
     // not seen.
     pub fn add_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
-        if self.keeps_errors() {
+        if self.keeps_error(&diagnostic) {
             return Some(self.add_error(diagnostic));
         }
         None
@@ -1924,7 +1924,7 @@ impl Checker {
     // PORT: the stored diagnostic, or `None` when discarded (see `add_diagnostic`).
     pub fn add_suggestion_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
-        if self.keeps_errors() {
+        if self.keeps_error(&diagnostic) {
             return Some(self.add_suggestion(diagnostic));
         }
         None
@@ -1949,7 +1949,7 @@ impl Checker {
     ) -> Diagnostic {
         let diagnostic = new_diagnostic_for_node(location, message, args);
         // Inlined `c.addDiagnostic`, so the discarded diagnostic can be returned.
-        if self.keeps_errors() {
+        if self.keeps_error(&diagnostic) {
             return self.add_error(diagnostic).clone();
         }
         diagnostic

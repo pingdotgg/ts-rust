@@ -21,7 +21,7 @@
 //!   This is also the note of code that reads another value that can still
 //!   change: the type of an inference that is not fixed, the cache of an
 //!   active mapper, a circular answer, an empty variance list. A reported
-//!   error counts too (`Checker::keeps_errors`).
+//!   error counts too (`Checker::keeps_error`).
 //! - No computation was open that shows a part of its result before its end
 //!   (`open`): the members of an anonymous or mapped type, a flag before its
 //!   answer, a field with a first value that is replaced. When such a
