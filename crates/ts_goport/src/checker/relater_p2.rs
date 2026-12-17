@@ -1816,30 +1816,24 @@ impl Checker {
         }
     }
 
-    /// Does the circle `group` have the variances `found` with both ends of the order of
-    /// the types? A proof has tested that, too.
+    /// Is `test` right with both ends of the order of the types? A proof has tested that,
+    /// too.
     #[cold]
-    fn is_same_with_each_end(
-        &mut self,
-        group: &[VarianceStackEntry],
-        found: &[List<VarianceFlags>],
-    ) -> bool {
+    fn is_right_with_each_end(&mut self, mut test: impl FnMut(&mut Self) -> bool) -> bool {
         let size = self.size_of_order_test();
         let outer_size = std::mem::replace(&mut self.job_order.test_size, size);
-        let is_same = [OrderTest::Fewest, OrderTest::Most]
+        let is_right = [OrderTest::Fewest, OrderTest::Most]
             .into_iter()
             .all(|order| {
                 self.open_variances.with_order = Some(order);
                 self.open_variances.results.clear();
-                let is_same = self
-                    .begin_with(&group[0], group, found, VarianceTest::First)
-                    .0;
+                let is_right = test(self);
                 self.open_variances.with_order = None;
                 self.open_variances.results.clear();
-                is_same && !std::mem::take(&mut self.open_variances.has_failed)
+                is_right && !std::mem::take(&mut self.open_variances.has_failed)
             });
         self.job_order.test_size = outer_size;
-        is_same
+        is_right
     }
 
     /// The types of a computation of variances that go out together, when there
@@ -1990,7 +1984,10 @@ impl Checker {
         let is_right_first = !has_changed
             && !is_inner
             && (is_proved
-                || (!has_settled || self.is_same_with_each_end(group, &found))
+                || (!has_settled
+                    || self.is_right_with_each_end(|c| {
+                        (c.begin_with(&group[0], group, &found, VarianceTest::First)).0
+                    }))
                     && other_answers(&about_markers)
                         .all(|kind| self.begin_with(&group[0], group, &found, kind).0));
         if !is_right_first {
@@ -2025,8 +2022,7 @@ impl Checker {
         if is_tested {
             let is_public = |it: &VarianceStackEntry| !slot(self, it).published().is_nil();
             // The first test repeats the computation.
-            let is_same =
-                pairs_after.is_empty() || right_after[0] || crate::fast_mode::is_one_thread();
+            let is_same = pairs_after.is_empty() || right_after[0];
             if !is_right && (is_mixed || !is_same) || group.iter().any(is_public) {
                 self.lose_mixed_group();
             }
@@ -2110,11 +2106,13 @@ impl Checker {
         found: &[List<VarianceFlags>],
         kind: VarianceTest,
     ) -> (bool, Vec<ComparedPair>, u32) {
+        let has_settled = std::cell::Cell::new(false);
         let begin = |c: &mut Self, kind| {
             let (mut pairs, mut known) = (Vec::new(), 0);
             let has_sign = c.first_file_decides.replace(false);
             let is_same = c.try_variances(kind, |c| {
                 let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
+                let settled = c.open_variances.settled.len();
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
                 // Go keeps the first ones that it finds. Here a comparison with a question
                 // forgets them (`Checker::settle_doubt`), and this job can find others when
@@ -2137,6 +2135,7 @@ impl Checker {
                         say_the_same(&new, variances)
                     });
                 c.open_variances.settles_each = outer;
+                has_settled.set(c.open_variances.settled.len() > settled);
                 is_same
             });
             // With a sign the test can end in another way when the types have another order.
@@ -2145,12 +2144,20 @@ impl Checker {
             (is_same && !is_open, pairs, known)
         };
         self.open_variances.read_rows.clear();
-        let (is_same, pairs, known) = begin(self, kind);
+        let (is_same, pairs, mut known) = begin(self, kind);
+        let has_question = has_settled.get() && self.open_variances.with_order.is_none();
+        let is_right = is_same
+            && (!has_question
+                || self.is_right_with_each_end(|c| {
+                    let new = begin(c, kind);
+                    known &= new.2;
+                    new.0 && has_equal_pairs(&new.1, &pairs)
+                }));
         self.test_columns(kind, |c, kind| {
             let new = begin(c, kind);
             new.0 == is_same && has_equal_pairs(&new.1, &pairs)
         });
-        (is_same, pairs, known)
+        (is_right, pairs, known)
     }
 
     /// The variances of types outside of `group` that the running test has computed.
