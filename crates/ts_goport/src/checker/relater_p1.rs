@@ -880,9 +880,14 @@ impl Checker {
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
                 let flags = related & RelationComparisonResult::REPORTS_MASK;
+                let is_of_other = || {
+                    let relation = self.relation_of(kind).borrow();
+                    // Not when this job has its own answer.
+                    relation.is_of_other(id) && relation.get(id) == related
+                };
                 if self.has_frames()
                     && flags != RelationComparisonResult::NONE
-                    && (self.tests_variances() || self.relation_of(kind).borrow().is_of_other(id))
+                    && (self.tests_variances() || is_of_other())
                 {
                     // Go computes the relation of two marker types here, so
                     // its variances get the flags. Another job that needs the

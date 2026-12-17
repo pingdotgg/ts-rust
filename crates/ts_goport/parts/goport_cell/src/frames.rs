@@ -1366,6 +1366,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.get_own(code)
     }
 
+    /// As `get`, but the running computation does not depend on the value.
+    #[must_use]
+    pub fn peek(&self, code: u64) -> u32 {
+        self.find(code).map_or(0, |at| self.privates[at].value)
+    }
+
     /// The last `get` was for `code`. When it has read the mark of a cycle
     /// (`put_unfinished`), the running computation has closed a circle: the codes
     /// of the computations in it, newest first, without the one of the mark.

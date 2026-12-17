@@ -1108,6 +1108,8 @@ pub struct Frames {
     rounds: u32,
     /// The last comparison with two answers, and `rounds` then (`Checker::lose_to`).
     other_answer: Option<(Related, u32)>,
+    /// This job has a value that is only for it (`Checker::set_for_job`).
+    has_job_values: bool,
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     /// The newest loop that was read (`Checker::reads_loop`).
@@ -1316,6 +1318,7 @@ impl Frames {
             count_start: 0,
             rounds: 0,
             other_answer: None,
+            has_job_values: false,
             contexts: Vec::new(),
             read_loop: Cell::new(0),
             open_links: Vec::new(),
@@ -1351,6 +1354,7 @@ impl Frames {
     /// The check of a file has ended, and no other computation runs.
     pub(super) fn drop_private_values(&mut self) {
         let left = self.values.take_all();
+        self.has_job_values = false;
         self.costs.get_mut().forget();
         self.asks.get_mut().forget();
         let left = left.iter().flat_map(|left| &left.values);
@@ -2940,6 +2944,7 @@ impl Checker {
     /// As `set`, for a value that is right for this job only. Others compute
     /// the fact again. Only for a store.
     pub(crate) fn set_for_job<S: Slot>(&mut self, slot: S, value: S::Value) {
+        self.frames.has_job_values = true;
         let values = &mut self.frames.values;
         values.put_for_job(slot.code(), slot.place(), value.to_bits());
     }
@@ -2987,7 +2992,30 @@ impl Checker {
         if result == RelationComparisonResult::NONE && self.shares() {
             return without_maker(self.get_private(Related(kind, key)));
         }
+        if self.frames.has_job_values {
+            return self.own_answer(kind, key, result);
+        }
         result
+    }
+
+    /// The order of this job can decide the result of a comparison (`set_for_job`).
+    /// Another job can make another answer public after that. Go has only the one of
+    /// this job then.
+    #[cold]
+    #[inline(never)]
+    fn own_answer(
+        &self,
+        kind: RelationKind,
+        key: RelationKey,
+        public: RelationComparisonResult,
+    ) -> RelationComparisonResult {
+        let slot = Related(kind, key);
+        let own = RelationComparisonResult(value_of(self.frames.values.peek(slot.code())));
+        let succeeds = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
+        if own == RelationComparisonResult::NONE || succeeds(own) == succeeds(public) {
+            return public;
+        }
+        without_maker(self.get_unshared(slot))
     }
 
     /// Go `typeNodeLinks.Get(node).resolvedType`.
