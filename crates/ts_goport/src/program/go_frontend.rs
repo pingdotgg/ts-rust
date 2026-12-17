@@ -673,7 +673,7 @@ pub(super) fn file_exists(path: &str) -> bool {
     super::with_tables(|tables| {
         tables
             .host_fs_cache
-            .file_exists(path, || WORKER_FS.with(|fs| fs.file_exists(path)))
+            .file_exists(path, &|| WORKER_FS.with(|fs| fs.file_exists(path)))
     })
 }
 

@@ -573,7 +573,8 @@ impl SearchView {
     }
 
     /// The program file named `file_name`, if the program has a file with
-    /// that path (not a redirect to another path).
+    /// that path (not a redirect to another path). The snapshot has the text
+    /// of the file itself, not the text that a content mapper made from it.
     fn program_file(&self, file_name: &str) -> Option<&SourceFile> {
         let path = self.to_path(file_name);
         let file = self.data.files_by_path.get(&path)?;
@@ -583,7 +584,7 @@ impl SearchView {
     // Go: project/snapshot.go ReadFile
     fn read_file(&self, file_name: &str) -> (FileText, bool) {
         match self.program_file(file_name) {
-            Some(file) => (file.text.clone(), true),
+            Some(file) => (source_file_original_text(file.root), true),
             None => {
                 let file = self.read_other_file(file_name);
                 (file.text.clone(), file.exists)
@@ -623,7 +624,9 @@ impl SearchView {
                 .line_maps
                 .borrow_mut()
                 .entry(file.root)
-                .or_insert_with(|| lsconv::compute_lsp_line_starts(&file.text))
+                .or_insert_with(|| {
+                    lsconv::compute_lsp_line_starts(&source_file_original_text(file.root))
+                })
                 .clone();
             return Some(line_map);
         }
@@ -645,7 +648,7 @@ impl SearchView {
                 .line_infos
                 .borrow_mut()
                 .entry(file.root)
-                .or_insert_with(|| line_info(&file.text))
+                .or_insert_with(|| line_info(&source_file_original_text(file.root)))
                 .clone();
             return Some(line_info);
         }

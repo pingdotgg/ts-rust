@@ -856,10 +856,10 @@ impl Checker {
         signatures: &[SignatureId],
         call_chain_flags: SignatureFlags,
     ) -> SmallVec<[SignatureId; 4]> {
-        // PERF: one signature has no order. Go gets the symbol of its
-        // declaration, and only the late binding of that has an effect.
+        // PERF: one signature has no order. But the symbol of its declaration
+        // gets an id.
         if let &[signature] = signatures {
-            self.get_late_bound_symbol(signature.declaration().symbol());
+            self.get_symbol_of_declaration(signature.declaration());
             return smallvec![if call_chain_flags.0 != 0 {
                 self.get_optional_call_signature(signature, call_chain_flags)
             } else {

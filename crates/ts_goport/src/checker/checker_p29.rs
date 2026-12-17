@@ -1147,10 +1147,15 @@ impl Checker {
             return self.filter_type(t, &mut |_c: &mut Checker, t: TypeId| t != target_type);
         }
         let types = t.types();
+        if types.len() == 2 {
+            // Two pointer comparisons decide a 2-member union.
+            return match target_type {
+                _ if target_type == types[0] => types[1],
+                _ if target_type == types[1] => types[0],
+                _ => t,
+            };
+        }
         if let Some(i) = self.find_type(&types, target_type) {
-            if types.len() == 2 {
-                return types[1 - i];
-            }
             // Remove the target type from the slice.
             // PORT: Go borrows a temporary type set here. A stack `TypeSet`
             // measured slower than this `Vec` on most perf cells.
@@ -1198,16 +1203,25 @@ impl Checker {
         found.then_some(i)
     }
 
-    /// Go `containsType(targets, t)` for each `t` of `sources` in order, up
-    /// to the first that is not found. Both are member lists of unions.
-    // PERF: the lists have one order, so this walks them together.
+    /// The loops of `isTypeSubsetOfUnion` (relater.go:2947): `targets` has all
+    /// of `sources`. Both are member lists of unions.
     pub(crate) fn contains_types(&self, targets: &[TypeId], sources: &[TypeId]) -> bool {
-        let mut rest = targets.iter();
-        let in_order = !self.type_order.not_transitive.get()
-            // A search is about 256 steps.
-            && sources.len() * 256 >= targets.len();
-        let mut sources = sources.iter();
-        sources.all(|&t| in_order && rest.any(|&x| x == t) || self.contains_type(targets, t))
+        if sources.len() > targets.len() {
+            return false;
+        }
+        // Scan by identity unless a few source types are looked for in a large target.
+        // Union types are sorted by CompareTypes, so the next source type can only appear after this one.
+        let steps = (usize::BITS - targets.len().leading_zeros()) as usize;
+        if sources.len() * steps * 8 >= targets.len() {
+            let mut rest = targets.iter();
+            return sources.iter().all(|&t| rest.any(|&x| x == t));
+        }
+        let mut rest = targets;
+        sources.iter().all(|&t| {
+            let (i, found) = self.search_union_types(rest, t);
+            rest = rest.get(i + 1..).unwrap_or_default();
+            found
+        })
     }
 
     // Go: checker/checker.go:27672 insertType

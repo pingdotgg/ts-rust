@@ -225,7 +225,11 @@ impl Orchestrator {
 
     // Go: build/orchestrator.go:94 (*Orchestrator).relativeFileName
     pub fn relative_file_name(&self, file_name: &str) -> String {
-        convert_to_relative_path(file_name, &self.compare_paths_options)
+        relative_name_from_directory(
+            &self.compare_paths_options.current_directory,
+            file_name,
+            self.compare_paths_options.use_case_sensitive_file_names,
+        )
     }
 
     // Go: build/orchestrator.go:97 (*Orchestrator).toPath (at 673a5f17d713; removed by

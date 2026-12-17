@@ -1087,17 +1087,6 @@ impl Checker {
         export
     }
 
-    /// The merge rule that the declaration test in `is_matching_reference`
-    /// depends on: when `export_symbol` is the merged symbol of `target` (Go
-    /// `getMergedSymbol(target.Symbol())`), `target` is one of the
-    /// declarations of `export_symbol`. Only `debug_assert!` calls it.
-    fn merge_rule_holds(&self, export_symbol: SymbolId, target: Node) -> bool {
-        let symbol = target.symbol();
-        symbol.is_nil()
-            || self.get_merged_symbol_without_id(symbol) != export_symbol
-            || export_symbol.declarations().contains(&target)
-    }
-
     // Go: checker/flow.go:1603 isMatchingReference
     pub fn is_matching_reference(&mut self, source: Node, target: Node) -> bool {
         let target_kind = target.kind();
@@ -1156,49 +1145,16 @@ impl Checker {
                 if target_kind == SyntaxKind::VariableDeclaration
                     || target_kind == SyntaxKind::BindingElement
                 {
-                    // Go compares the names first and does not look for the symbol when
-                    // they differ. That shows only for a private name: nothing else looks
-                    // for it before, and it can be an error.
-                    if source.kind() == SyntaxKind::PrivateIdentifier
-                        && is_identifier(target.name())
-                    {
+                    // A declaration's symbol is named by its identifier, so a reference with a
+                    // different name cannot resolve to it. Nothing looks for `source` then, so
+                    // it has no error and no use here.
+                    let name = target.name();
+                    if is_identifier(name) && name.text_name() != source.text_name() {
                         return false;
                     }
+                    // Both symbols get an id, also when they differ.
                     let export_symbol = self.memo_export_symbol(source);
-                    // PERF: Go compares `export_symbol` with
-                    // `getMergedSymbol(target.Symbol())`. The binder puts
-                    // `target` in the declarations of its symbol, and only a
-                    // merge (`merge_symbol`, `clone_symbol`) gives a symbol
-                    // another merged symbol. Both copy the declarations of
-                    // their source into the merged symbol, which only grows.
-                    // So the two are equal only when `target` is one of the
-                    // declarations of `export_symbol`. Any other target gives
-                    // false with no read of its symbol and no merge lookup.
-                    // Debug builds check the rule (`merge_rule_holds`).
-                    if export_symbol.is_some() && !export_symbol.declarations().contains(&target) {
-                        debug_assert!(self.merge_rule_holds(export_symbol, target));
-                        return false;
-                    }
-                    // PERF: Go `getSymbolOfDeclaration(target)` without its
-                    // `getLateBoundSymbol` step, which returns its argument
-                    // here: the binder symbol of a variable or binding
-                    // element has an identifier name, never the internal
-                    // computed name. So the symbol is not read.
-                    let symbol = target.symbol();
-                    debug_assert_eq!(
-                        symbol,
-                        if symbol.is_some() {
-                            self.get_late_bound_symbol(symbol)
-                        } else {
-                            symbol
-                        }
-                    );
-                    let declared = if symbol.is_some() {
-                        self.get_merged_symbol(symbol)
-                    } else {
-                        SymbolId::NIL
-                    };
-                    return export_symbol == declared;
+                    return export_symbol == self.get_symbol_of_declaration(target);
                 }
                 return false;
             }

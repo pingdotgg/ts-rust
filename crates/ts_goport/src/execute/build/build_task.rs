@@ -1651,7 +1651,8 @@ impl BuildTask {
                 }
                 // Lib files bundled with the compiler can change only with the version of the compiler,
                 // which is already verified with buildInfo.Version
-                if is_build_info_file_name_default_library(&file_names[index]) {
+                let file_name = go_index(file_names, index as i64);
+                if is_build_info_file_name_default_library(file_name) {
                     continue;
                 }
                 let (input_file, input_path) = &parts.file_names[index];

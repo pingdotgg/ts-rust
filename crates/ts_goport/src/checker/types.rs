@@ -307,7 +307,8 @@ heap_struct! {
 
     // Go: checker/types.go:470 ComputedNameNodeLinks
     pub struct ComputedNameNodeLinks: (12) [
-        /// PORT: `INTERNAL_SYMBOL_NAME_MISSING` for Go `hasName == TSFalse`.
+        /// PORT: `INTERNAL_SYMBOL_NAME_MISSING` for Go `hasName == TSFalse`,
+        /// and `INTERNAL_SYMBOL_NAME_COMPUTED` for the name "".
         name: Name = 8; // Resolved name associated with the type of the node
     ] {}
 

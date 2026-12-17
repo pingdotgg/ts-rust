@@ -581,7 +581,7 @@ impl DefaultResolver {
         let trace_builder = self.new_trace_builder();
 
         let from_inferred_types_containing_file =
-            containing_file.ends_with(INFERRED_TYPES_CONTAINING_FILE);
+            get_base_file_name(containing_file) == INFERRED_TYPES_CONTAINING_FILE;
 
         let cache_key = TypeRefDirectiveResolutionCacheKey {
             containing_directory: containing_directory.clone(),
@@ -1838,7 +1838,9 @@ impl ResolutionState<'_> {
                 } else {
                     &target_parts[..]
                 };
-                let parts_after_first = &parts[1..];
+                let Some(parts_after_first) = parts.get(1..) else {
+                    go_panic("runtime error: slice bounds out of range [1:0]".to_string());
+                };
                 if parts_after_first
                     .iter()
                     .any(|p| matches!(*p, ".." | "." | "node_modules"))
@@ -2066,7 +2068,7 @@ impl ResolutionState<'_> {
                     use_case_sensitive_file_names,
                 ) {
                     // The matched export is looking up something in either the out declaration or js dir, now map the written path back into the source dir and source extension
-                    let possible_input_base = combine_paths(&root_dir, &[&path_fragment]);
+                    let possible_input_base = resolve_relative_file(&root_dir, &path_fragment);
                     let js_and_dts_extensions = [
                         EXTENSION_MJS,
                         EXTENSION_CJS,

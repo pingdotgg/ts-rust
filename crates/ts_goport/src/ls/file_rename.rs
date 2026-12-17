@@ -327,7 +327,7 @@ pub fn try_update_config_string(
     let (lsp_range, fidelity) = converters.to_lsp_range(&config_file, text_range);
     crate::go_assert!(fidelity.is_exact(), "config files are not content-mapped");
     let new_text = escape_json_string(
-        &relative_path_from_directory(config_dir, &updated, use_case_sensitive_file_names),
+        &tspath::relative_name_from_directory(config_dir, &updated, use_case_sensitive_file_names),
         lsutil::quote_char_of_literal(element),
     );
     change_tracker.replace_range_with_text(config_file, lsp_range, &new_text);
@@ -355,7 +355,10 @@ fn new_path_updater(
         if let Some(relative_path) =
             tspath::relative_path_within_directory(&old_path, path, use_case_sensitive_file_names)
         {
-            return (resolve_relative_file(&new_path, &relative_path), true);
+            return (
+                tspath::resolve_relative_file(&new_path, &relative_path),
+                true,
+            );
         }
         (String::new(), false)
     })
@@ -370,21 +373,6 @@ fn resolve_file(directory: &str, path: &str) -> String {
         return directory.to_string();
     }
     tspath::get_normalized_absolute_path(path, directory)
-}
-
-// Go: tspath/rooted_path.go:749 RootedDirectoryPath.ResolveRelativeFile (ts#64159)
-fn resolve_relative_file(directory: &str, path: &str) -> String {
-    if path.is_empty() {
-        return directory.to_string();
-    }
-    if path == ".." || path.starts_with("../") || tspath::has_trailing_directory_separator(path) {
-        return tspath::get_normalized_absolute_path(path, directory);
-    }
-    if tspath::has_trailing_directory_separator(directory) {
-        format!("{directory}{path}")
-    } else {
-        format!("{directory}/{path}")
-    }
 }
 
 impl LanguageService {
@@ -716,17 +704,6 @@ pub fn for_each_object_property(object_literal: Node, cb: &mut dyn FnMut(Node, &
             cb(property, &name);
         }
     }
-}
-
-// Go: ls/file_rename.go:413 relativePathFromDirectory
-// ts#64159: the absolute name when the roots differ (R4).
-pub fn relative_path_from_directory(
-    from_directory: &str,
-    to: &str,
-    use_case_sensitive_file_names: bool,
-) -> String {
-    tspath::relative_path_from_directory(from_directory, to, use_case_sensitive_file_names)
-        .unwrap_or_else(|| to.to_string())
 }
 
 // Go: ls/file_rename.go:420 relativeImportPathFromDirectory

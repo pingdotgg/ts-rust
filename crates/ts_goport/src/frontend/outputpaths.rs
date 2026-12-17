@@ -364,7 +364,7 @@ fn change_to_declaration_extension_for_source(
     if let Some(rewritten) = rewrite_content_mapper_extension(path, &extension, host) {
         return change_to_declaration_extension_unexported(&rewritten);
     }
-    format!("{}.d{}.ts", remove_extension(path, &extension), extension)
+    replace_file_extension(path, &extension, &format!(".d{extension}.ts"))
 }
 
 // Go: outputpaths/outputpaths.go:212 changeToDeclarationExtension (ts#64581)
@@ -412,17 +412,14 @@ fn get_output_path_without_changing_extension(
     host: &dyn OutputPathsHost,
 ) -> String {
     if !output_directory.is_empty() {
-        return resolve_path(
-            output_directory,
-            &[&get_relative_path_from_directory(
-                &host.common_source_directory(),
-                input_file_name,
-                &ComparePathsOptions {
-                    use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
-                    current_directory: host.get_current_directory(),
-                },
-            )],
+        let relative_path = relative_path_from_directory(
+            &host.common_source_directory(),
+            input_file_name,
+            host.use_case_sensitive_file_names(),
         );
+        if let Some(relative_path) = relative_path {
+            return resolve_relative_file(output_directory, &relative_path);
+        }
     }
     input_file_name.to_string()
 }
@@ -452,7 +449,7 @@ pub fn get_source_file_path_in_new_dir_worker(
         &source_file_path,
         use_case_sensitive_file_names,
     ) {
-        Some(relative) => combine_paths(new_dir_path, &[&relative]),
+        Some(relative) => resolve_relative_file(new_dir_path, &relative),
         None => source_file_path,
     }
 }
@@ -512,8 +509,7 @@ pub fn get_build_info_file_name(options: &CompilerOptions, opts: &ComparePathsOp
                 config_file_name,
                 opts.use_case_sensitive_file_names,
             ) {
-                // Go: options.OutDir.ResolveRelativeFile(relativePath)
-                Some(relative_path) => resolve_path(&options.out_dir, &[&relative_path]),
+                Some(relative_path) => resolve_relative_file(&options.out_dir, &relative_path),
                 None => config_file_name.to_string(),
             }
         } else {
@@ -588,15 +584,11 @@ pub fn get_computed_common_source_directory(
     current_directory: &str,
     use_case_sensitive_file_names: bool,
 ) -> String {
-    let mut common_source_directory = compute_common_source_directory_of_filenames(
+    compute_common_source_directory_of_filenames(
         emitted_files,
         current_directory,
         use_case_sensitive_file_names,
-    );
-    if !common_source_directory.is_empty() {
-        common_source_directory = ensure_trailing_directory_separator(&common_source_directory);
-    }
-    common_source_directory
+    )
 }
 
 // Go: outputpaths/commonsourcedirectory.go:20 GetCommonSourceDirectory
