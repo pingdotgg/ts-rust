@@ -664,9 +664,13 @@ impl Checker {
             for (i, &declaration) in declarations.iter().enumerate() {
                 if is_binary_expression(declaration) && declaration.type_().is_some() {
                     // An assignment to a read-only property is an error, and its check does
-                    // not look at the type.
+                    // not look at the type. With `Object.defineProperty` the question itself
+                    // checks an object literal, which can ask for this type.
                     let get_type = |c: &mut Self| c.get_type_from_type_node(declaration.type_());
-                    t = if self.is_readonly_symbol(symbol) {
+                    let is_readonly = self.has_frames()
+                        && !declarations.iter().any(|&it| is_call_expression(it))
+                        && self.is_readonly_symbol(symbol);
+                    t = if is_readonly {
                         self.report_to_reader(get_type)
                     } else {
                         get_type(self)
