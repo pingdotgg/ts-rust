@@ -704,7 +704,7 @@ impl Checker {
             RecursionFlags::BOTH,
         );
         if r.borrow().doubt.is_some() {
-            self.settle_doubt(&r, source, target, None, result);
+            self.settle_doubt(&r, source, target, Node::NIL, None, result);
         }
         let (overflow, has_error_chain) = {
             let rb = r.borrow();

@@ -478,6 +478,24 @@ enum Order {
 /// `max_depth` of `isDeeplyNestedType` in an inference. A comparison has more.
 pub const DEPTH_OF_INFERENCE: usize = 2;
 
+/// Is the object literal of `symbol` the default of a name in a pattern, or a
+/// branch of it, as in `{ a = b ? {} : c }`?
+fn is_default_in_pattern(symbol: SymbolId) -> bool {
+    let mut node = symbol.value_declaration();
+    if node.is_nil() || node.kind() != SyntaxKind::ObjectLiteralExpression {
+        return false;
+    }
+    while matches!(
+        node.parent().kind(),
+        SyntaxKind::ParenthesizedExpression
+            | SyntaxKind::ConditionalExpression
+            | SyntaxKind::BinaryExpression
+    ) {
+        node = node.parent();
+    }
+    is_binding_element(node.parent()) && node.parent().initializer() == node
+}
+
 /// Is `t` the type of a conditional type node? Its instantiations are made
 /// from it, so it is older than all of them.
 fn is_declared_conditional(t: TypeId) -> bool {
@@ -935,7 +953,10 @@ impl Checker {
     ///   `do { x = c() ? f(x) : {} } while (c())` the walk of the loop checks the
     ///   literal and widens its type. The check of the statement makes a fresh type
     ///   later. The order of the types in the union says nothing about that
-    ///   (`compare_made_types`).
+    ///   (`compare_made_types`). When the literal is the default of a name in a
+    ///   pattern, as in `({ a = {} } = {}) => a`, the fresh one is always later:
+    ///   the type of the pattern, which has the other one, comes before the type
+    ///   of the name (`get_binding_element_type_from_parent_type`).
     pub fn is_older_form(&mut self, source: TypeId, target: TypeId) -> bool {
         if !self.shared_rules.type_order || source.kind() != target.kind() {
             return false;
@@ -955,6 +976,9 @@ impl Checker {
         };
         if !are_forms {
             return false;
+        }
+        if source.kind() == TypeKind::Object && is_default_in_pattern(source.symbol()) {
+            return !is_fresh(source);
         }
         let is_newer = self.is_newer(source, target, Order::OfJob);
         if is_newer.is_none() {
