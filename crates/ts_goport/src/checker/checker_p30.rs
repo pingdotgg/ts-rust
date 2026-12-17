@@ -1189,15 +1189,18 @@ impl Checker {
         self.set_final(t.resolved_base_constraint(), constraint)
     }
 
-    /// The base constraint of `t` or nil, which Go does not ask for here: a
-    /// cycle through the open type resolutions is none.
+    /// The base constraint of `t` or nil, which Go does not ask for here. So a
+    /// cycle through the open type resolutions is none, and this job has asked for
+    /// nothing in its chain.
     #[cold]
     #[inline(never)]
     pub fn try_base_constraint(&mut self, t: TypeId) -> TypeId {
-        let results: Vec<bool> = self.type_resolutions.iter().map(|r| r.result).collect();
-        let constraint = self.get_resolved_base_constraint(t);
-        for (resolution, result) in self.type_resolutions.iter_mut().zip(results) {
-            resolution.result = result;
+        let ((constraint, is_final), _) = self.try_out(|c| {
+            let constraint = c.get_resolved_base_constraint(t);
+            (constraint, !c.has_read_unfinished())
+        });
+        if !is_final {
+            self.never_final();
         }
         self.base_constraint_or_nil(constraint)
     }
