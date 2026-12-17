@@ -29,6 +29,7 @@
 //! all jobs: an error of a cycle or of a limit, one that only who asks finds,
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
+use crate::checker::checker_p18::repeated_export_error;
 use crate::checker::costs::{FOUND_CALLBACK, FOUND_DROPPED, FOUND_ERROR};
 use crate::checker::frames::{Found, Report, Reported};
 use crate::checker::store_stats::Stats;
@@ -397,6 +398,8 @@ struct NodesOfFile {
     unused: FxHashSet<SymbolId>,
     /// The errors here of public facts that no check has found.
     errors: Vec<Diagnostic>,
+    /// What `Checker::leave_repeated_export` got.
+    repeated_exports: FxHashSet<(Node, Node, Name)>,
 }
 
 impl ForeignNodes {
@@ -473,6 +476,17 @@ impl ForeignNodes {
                 found.errors.clone()
             })
             .collect()
+    }
+
+    /// The errors of `Checker::leave_repeated_export`, each one time.
+    pub fn repeated_exports(&self) -> Vec<Diagnostic> {
+        let mut errors = Vec::new();
+        for found in self.files.iter().flatten().filter_map(OnceLock::get) {
+            let found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            let repeated = found.repeated_exports.iter();
+            errors.extend(repeated.map(|&(node, star, name)| repeated_export_error(node, star, name)));
+        }
+        errors
     }
 
     /// The unused private members that another file uses: the index of that file,
@@ -1068,6 +1082,24 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// A walk over the exports of another module has found an error in this one:
+    /// `node`, an `export *`, has an export `name` that `star` has, too
+    /// (`repeated_export_error`). The check of the file finds others when the walk
+    /// has left out modules that it had before. So this is no error of the job. The
+    /// file is checked again when it does not have it (`Pass::results`). False in a
+    /// checker of Go, which has all errors itself.
+    // Not `report_to_reader`: each job then makes the exports of the module
+    // again, and 6,000 files that import from a large one need 14 GB.
+    pub(crate) fn leave_repeated_export(&self, node: Node, star: Node, name: Name) -> bool {
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return false;
+        };
+        if let Some(mut found) = foreign.of(get_source_file_of_node(node)) {
+            found.repeated_exports.insert((node, star, name));
+        }
+        true
     }
 
     /// True when only this job finds that `symbol`, of another file, is used: in

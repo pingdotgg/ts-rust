@@ -45,6 +45,16 @@ fn checker_entity_name_to_string(name: Node) -> String {
     entity_name_to_string(name, Some(&get_text_of_node))
 }
 
+/// The error of `node`, an `export *` with an export `name` that `star`, one
+/// before it in the module, has, too.
+pub(crate) fn repeated_export_error(node: Node, star: Node, name: Name) -> Diagnostic {
+    create_diagnostic_for_node(
+        node,
+        diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
+        args![&get_text_of_node(star.module_specifier()), name],
+    )
+}
+
 impl ExportWalk {
     fn add(&mut self, name: Name, symbol: SymbolId) {
         let number = self.found.len() as u32 + 1;
@@ -863,20 +873,11 @@ impl Checker {
         // (diagnostics are sorted later). In a store the time counts: what the
         // later stars have read decides who needs the errors.
         for (node, star, name) in conflicts {
-            let diagnostic = create_diagnostic_for_node(
-                node,
-                diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
-                args![&get_text_of_node(star.module_specifier()), name],
-            );
             // The check of a file asks only for the exports of the file. In a
             // circle, a walk from another module finds other errors here.
             let is_own = export_star.is_nil() && is_source_file(node.parent());
-            if self.has_frames() && !is_own {
-                self.report_to_reader(|c| {
-                    c.add_diagnostic(diagnostic);
-                });
-            } else {
-                self.add_diagnostic(diagnostic);
+            if is_own || !self.leave_repeated_export(node, star, name) {
+                self.add_diagnostic(repeated_export_error(node, star, name));
             }
         }
         if is_type_only_star {

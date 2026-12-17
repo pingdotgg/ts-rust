@@ -1316,6 +1316,20 @@ impl Pass {
         // The check of a file as Go has no doubt.
         let is_new = |&i: &usize| !results[i].is_as_go;
         again.extend(doubts.iter().filter_map(open).filter(is_new));
+        // In Go a file before this one can have asked for the exports of another
+        // module.
+        let repeated = foreign.iter().flat_map(|foreign| foreign.repeated_exports());
+        let repeated: Vec<Diagnostic> = repeated.collect();
+        if !repeated.is_empty() {
+            let public = errors.iter().filter(|error| error.is_public);
+            let known = public.map(|error| &error.error);
+            let known = known.chain(results.iter().flat_map(|result| &result.own));
+            let place = |error: &Diagnostic| (error.file, error.pos, error.message_args.clone());
+            let known = known.filter(|error| error.code == repeated[0].code);
+            let known: FxHashSet<_> = known.map(place).collect();
+            let unknown = repeated.iter().filter(|error| !known.contains(&place(error)));
+            again.extend(unknown.filter_map(|error| self.place_of(error)).filter(is_new));
+        }
         let is_in_text = |e: &&LaterError| {
             !e.is_public
                 && results[e.job].has_private_text
