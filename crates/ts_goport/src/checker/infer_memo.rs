@@ -417,9 +417,7 @@ impl Checker {
         let before = mark(self);
         let flags = std::mem::take(&mut self.reliability_flags);
         let result = self.get_intersection_type(&t.types());
-        if before == mark(self)
-            && self.reliability_flags == RelationComparisonResult::NONE
-        {
+        if before == mark(self) && self.reliability_flags == RelationComparisonResult::NONE {
             self.infer_memo.intersections.insert(t, (result, changes));
         }
         self.reliability_flags |= flags;
