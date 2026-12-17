@@ -631,6 +631,8 @@ pub(crate) struct VersionTables {
     /// As `places_in_go`, for Go with more checkers (`line_before`). None when
     /// the lines are the ones of `places_in_go`.
     places_in_lines: OnceLock<Option<Vec<(usize, usize)>>>,
+    /// `is_small_program`.
+    is_small: OnceLock<bool>,
     /// `has_rare_import`.
     rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
@@ -683,6 +685,7 @@ impl VersionTables {
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
             places_in_lines: OnceLock::new(),
+            is_small: OnceLock::new(),
             rare_imports: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
@@ -2945,6 +2948,18 @@ fn places_in_lines(tables: &VersionTables) -> Option<&Vec<(usize, usize)>> {
             .then(|| places_with(tables, &tables.go_split.split(count)))
     };
     tables.places_in_lines.get_or_init(places).as_ref()
+}
+
+/// Fast mode: the program has so few files that are no declaration files that each
+/// one is alone in its line, or nearly.
+pub(crate) fn is_small_program() -> bool {
+    with_tables(|tables| {
+        *tables.is_small.get_or_init(|| {
+            let files = checked_files().into_iter();
+            let files = files.filter(|&file| !source_file_info(file).is_declaration_file);
+            files.count() <= FILES_IN_LINE
+        })
+    })
 }
 
 /// Fast mode: the files that are checked before `file` in its line.

@@ -350,7 +350,9 @@ impl Run {
 
 /// The most work of a run with other answers (`Checker::guess`): so many times
 /// the work of the first run, but only so much more, or so much in all. All
-/// files need the variances of an alias, so they are worth more.
+/// files need the variances of an alias, so they are worth more. And a file has
+/// some more for the few comparisons that need it (`MORE_OF_JOB`): to check it a
+/// second time takes much longer.
 ///
 /// PERF: 1,000 units take 4 ms. In 455 configs of real projects all but 18 of 20,346
 /// answers came with less. With 20,000 for a variance the runs without an answer
@@ -358,6 +360,7 @@ impl Run {
 const MOST_TIMES: u32 = 4;
 const WORK_OF_ONE: u32 = 2_000;
 const MORE_FOR_ONE: u32 = 25_000;
+const MORE_OF_JOB: u32 = 8_000;
 const WORK_OF_VARIANCE: u32 = 5_500;
 /// The same for an inference.
 pub const WORK_OF_INFERENCE: u32 = 500;
@@ -827,7 +830,10 @@ impl Checker {
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
         let (least, more) = match self.variance_stack.is_empty() {
-            true => (WORK_OF_ONE, MORE_FOR_ONE),
+            true => {
+                let more_of_job = MORE_OF_JOB.saturating_sub(self.job_order.more_work);
+                (WORK_OF_ONE + more_of_job, MORE_FOR_ONE)
+            }
             false => (WORK_OF_VARIANCE, WORK_OF_VARIANCE),
         };
         let most = work.saturating_mul(MOST_TIMES);
@@ -836,6 +842,7 @@ impl Checker {
             if !is_useful {
                 return None;
             }
+            let before = self.job_order.work;
             let run = self.guess(most, |c| {
                 let reports = {
                     let rb = &mut *r.borrow_mut();
@@ -855,6 +862,8 @@ impl Checker {
                     c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
                 r.borrow_mut().end_run(answer, c.reliability_flags)
             });
+            let work = self.job_order.work - before;
+            self.job_order.more_work += work.saturating_sub(WORK_OF_ONE);
             if run.is_none() && self.job_order.guess.get().is_none() {
                 self.doubts.or(pair(source, target), IN_VAIN);
             }

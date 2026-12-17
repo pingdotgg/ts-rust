@@ -39,7 +39,7 @@ use goport_cell::small::SmallVec;
 use crate::checker::shared_rules::OtherCreator;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use crate::program::{goes_before, line_before};
+use crate::program::{goes_before, is_small_program, line_before};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
@@ -85,6 +85,8 @@ pub struct JobOrder {
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
+    /// How much of `MORE_OF_JOB` its guesses have used.
+    pub more_work: u32,
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
@@ -871,6 +873,13 @@ impl Checker {
         };
         if let Some(is_newer) = answer(Order::Any) {
             return is_newer;
+        }
+        // Neither is a part of the other, so the walk from `types` has made `t`. It
+        // is older only when a file has asked for it before, in another way.
+        // PERF: a large program does not look for that. 48 files of one ask here
+        // (TanStack Router), and each would need a second check.
+        if self.has_frames() && !is_small_program() {
+            return true;
         }
         if (!self.shared_rules.values || self.import_in_evaluation().is_nil())
             && let Some(is_newer) = answer(Order::OfJob)
