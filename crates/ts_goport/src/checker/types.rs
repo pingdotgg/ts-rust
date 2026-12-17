@@ -240,7 +240,7 @@ heap_struct! {
         table_at: SymbolId = 28;
         /// The column of `pairs` that is right when this type was asked first.
         column: u32 = 32;
-        /// The number of columns. Then for each pair of marker types: its relation key
+        /// The number of columns. Then for each pair of marker types: the two types
         /// and the result in each column (`Checker::set_table`).
         pairs: List<u32> = 36;
         /// Not in Go. The types of the group, when there is a `first`.

@@ -1086,8 +1086,15 @@ impl Checker {
                 if self.related(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
-            } else if !has_failed {
-                unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
+            } else {
+                // Go can know a failure from here on, too. A later comparison of the
+                // same types would find another answer where they are nested too deep.
+                let other = guess.unwrap_or_default();
+                let results = match has_failed {
+                    true => [result, other],
+                    false => [other, result],
+                };
+                unsettled.insert((kind, key), results);
             }
         }
         self.unsettled = Some(unsettled);
@@ -1112,14 +1119,9 @@ impl Checker {
     /// Without this one type of vitest took 6 ms, and 400 ms to see that there is
     /// no proof.
     pub(super) fn size_of_order_test(&self) -> i32 {
-        let most = (self.work_of_variances()).saturating_add(MORE_THAN_VARIANCES);
+        let work = self.job_order.work - self.job_order.variances_from.1;
+        let most = work.saturating_add(MORE_THAN_VARIANCES);
         most.min(TEST_SIZE as u32) as i32
-    }
-
-    /// The work of this job since it has asked for the variances that it computes.
-    pub(super) fn work_of_variances(&self) -> u32 {
-        let from = self.job_order.variances_from.1;
-        self.job_order.work.saturating_sub(from)
     }
 
     /// A comparison for variances begins (`OrderTest`).
@@ -1249,15 +1251,13 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
-        let result = match r.doubt.as_deref().is_some_and(is_guess) {
+        r.questions += 1;
+        let doubt = r.doubt.get_or_insert_default();
+        doubt.has_unsure = true;
+        match is_guess(doubt) {
             true => fewest,
             false => most,
-        };
-        if result != RelationComparisonResult::NONE {
-            r.questions += 1;
-            r.doubt.get_or_insert_default().has_unsure = true;
         }
-        result
     }
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.

@@ -172,16 +172,6 @@ impl RelationKey {
         }
     }
 
-    /// The length of `parts`.
-    pub(super) const PARTS: u32 = 4;
-
-    /// All bits, for a list of numbers (`Checker::set_table`).
-    pub(super) fn parts(self) -> [u32; Self::PARTS as usize] {
-        let parts = |it: u64| [(it >> 32) as u32, it as u32];
-        let ([a, b], [c, d]) = (parts(self.hi), parts(self.lo));
-        [a, b, c, d]
-    }
-
     /// The key for `Relation::wide`.
     #[inline]
     fn words(self) -> CacheHashKey {
@@ -848,10 +838,12 @@ impl Checker {
                 let flags = related & RelationComparisonResult::REPORTS_MASK;
                 if self.has_frames()
                     && flags != RelationComparisonResult::NONE
-                    && !self.is_known_in_go(kind, id)
+                    && (self.tests_variances() || self.relation_of(kind).borrow().is_of_other(id))
                 {
-                    // Go compares the types here, so its variances get the flags.
-                    // Another job that needs the same variances can be faster.
+                    // Go computes the relation of two marker types here, so
+                    // its variances get the flags. Another job that needs the
+                    // same variances can be faster. When this job has made the
+                    // result, a circle has started again, and Go adds nothing.
                     self.reliability_flags |= flags;
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
