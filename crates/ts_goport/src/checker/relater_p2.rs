@@ -172,6 +172,8 @@ pub(super) struct AskedTable {
     at: SymbolId,
     /// The one of the type that it has asked for first.
     column: u32,
+    /// The types of the group that Go knows then (`VarianceLinks::same_as_first`).
+    known: u32,
     time: Time,
 }
 
@@ -181,6 +183,14 @@ struct ComparedPair {
     target: TypeId,
     key: RelationKey,
     result: RelationComparisonResult,
+}
+
+/// Go knows all types of a group (`VarianceLinks::same_as_first`).
+const ALL_KNOWN: u32 = u32::MAX;
+
+/// Are these the bits of all types of a group with `len` types?
+fn knows_all(known: u32, len: usize) -> bool {
+    known.count_ones() as usize >= len
 }
 
 fn has_equal_pairs(a: &[ComparedPair], b: &[ComparedPair]) -> bool {
@@ -1385,13 +1395,14 @@ impl Checker {
         };
         if first.is_some() {
             let same_as_first = links.same_as_first();
-            let is_right = first == symbol
-                || 0 != if is_public {
-                    same_as_first.published()
-                } else {
-                    self.get_unshared(same_as_first)
-                };
-            self.sees_variances_after(symbol, first, is_right);
+            let known = if first == symbol {
+                ALL_KNOWN
+            } else if is_public {
+                same_as_first.published()
+            } else {
+                self.get_unshared(same_as_first)
+            };
+            self.sees_variances_after(symbol, first, known);
         }
         let mut in_circles = links.in_circles().published();
         if in_circles.is_nil() && !is_public {
@@ -1400,8 +1411,9 @@ impl Checker {
         let variances = self.get(links.variances());
         if in_circles.is_some() && !variances.is_empty() {
             let mut others = in_circles.chunks(variances.len());
-            if !others.all(|other| say_the_same(other, &variances)) {
-                self.sees_variances_after(symbol, self.unknown_symbol, false);
+            let is_test = self.open_variances.test != VarianceTest::None;
+            if !is_test && !others.all(|other| say_the_same(other, &variances)) {
+                self.first_decides();
             }
         }
     }
@@ -1595,13 +1607,14 @@ impl Checker {
     }
 
     /// A computation of a store reads variances that are only right after
-    /// `first`, or for no order (`settle_variances`). `is_right`: they are the same
-    /// after `symbol`.
+    /// `first`, or for no order (`settle_variances`). `known`: the types of the
+    /// group that have them after `symbol`, too (`VarianceLinks::same_as_first`).
     #[cold]
-    fn sees_variances_after(&mut self, symbol: SymbolId, first: SymbolId, is_right: bool) {
+    fn sees_variances_after(&mut self, symbol: SymbolId, first: SymbolId, known: u32) {
         if self.open_variances.test != VarianceTest::None {
             return;
         }
+        let is_right = known != 0;
         // In Go the first file of a checker that asks decides. So each file has to
         // ask itself. A library type has too many users for that: there each file
         // has the variances of its own order.
@@ -1609,13 +1622,20 @@ impl Checker {
         if !is_right || asks_itself {
             self.never_final();
         }
-        // The first type of the group that this file asks for decides.
-        if self.has_checked(Once::Variances, first) {
+        // The first type of the group that this file asks for decides about all that
+        // Go computes with it. About the others the next one decides.
+        if self.has_checked(Once::Variances, symbol) {
             return;
         }
-        if asks_itself {
+        let group = self.get(self.find_variance_links(symbol).group());
+        if asks_itself && (!is_right || knows_all(known, group.len())) {
             self.note_first(first, if is_right { first } else { symbol });
-            for &member in self.get(self.find_variance_links(symbol).group()).iter() {
+        }
+        for (i, &member) in group.iter().enumerate() {
+            if is_right && known & 1 << i == 0 || self.has_checked(Once::Variances, member) {
+                continue;
+            }
+            if asks_itself {
                 if is_right {
                     self.note_variances(member);
                 } else {
@@ -1623,9 +1643,9 @@ impl Checker {
                     self.note_first((member, "variances"), symbol);
                 }
             }
-        }
-        if is_right || asks_itself {
-            let _ = self.first_check(Once::Variances, first);
+            if is_right || asks_itself {
+                let _ = self.first_check(Once::Variances, member);
+            }
         }
         if !is_right {
             self.first_decides();
@@ -1814,14 +1834,17 @@ impl Checker {
         // Few groups need this. A large one takes too long: 20 ms for 17 types
         // of a table library, 200 ms for 27 of a server.
         let mut pairs_after = Vec::new();
+        let mut known_after = vec![ALL_KNOWN; group.len()];
         if !is_proved && !has_changed && group.len() <= 20 && !is_inner(self) {
             // Only what the real orders give counts.
             self.open_variances.others.clear();
-            for (it, is_right) in group.iter().zip(&mut right_after) {
-                let (is_same, pairs) = self.begin_with(it, group, &found, VarianceTest::First);
-                *is_right = is_same;
+            for (i, it) in group.iter().enumerate() {
+                let pairs;
+                (right_after[i], pairs, known_after[i]) =
+                    self.begin_with(it, group, &found, VarianceTest::First);
                 pairs_after.push(pairs);
             }
+            self.begin_with_others(group, &found);
         }
         let others = std::mem::take(&mut self.open_variances.others);
         let is_inner = is_inner(self);
@@ -1908,23 +1931,32 @@ impl Checker {
                 self.set_table(group, &pairs_after, asked_first);
             }
         }
-        let symbols: SmallVec<[_; 8]> = if is_right {
+        let is_same_after_all = is_right && pairs_after.is_empty();
+        let symbols: SmallVec<[_; 8]> = if is_same_after_all {
             SmallVec::new()
         } else {
             group.iter().map(|it| it.symbol).collect()
         };
         let symbols = self.list(&symbols);
-        for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
+        let mut was_faster = false;
+        for (i, (it, &variances)) in group.iter().zip(&found).enumerate() {
             self.set_asks(it.symbol, &asked);
-            let _ = self.set(slot(self, it), variances);
+            let known = self.set(slot(self, it), variances);
+            was_faster |= known.to_bits() != variances.to_bits();
+            let links = self.find_variance_links(it.symbol);
             if !is_right {
-                let links = self.find_variance_links(it.symbol);
-                let _ = self.set(links.group(), symbols);
                 let _ = self.set(links.first(), first);
-                if right_after {
-                    let _ = self.set(links.same_as_first(), 1);
-                }
             }
+            if !is_same_after_all {
+                let _ = self.set(links.group(), symbols);
+                let known = if right_after[i] { known_after[i] } else { 0 };
+                let _ = self.set(links.same_as_first(), known);
+            }
+        }
+        if was_faster && !is_right && first != self.unknown_symbol {
+            // Another thread has published some of them since the test above. A type
+            // would have `first` of its circle and the rest of this one.
+            self.lose_mixed_group();
         }
         Settled::Done(frame)
     }
@@ -1956,21 +1988,27 @@ impl Checker {
     }
 
     /// True when Go gives the variances `found` after it was asked for `first`. Also
-    /// what the comparisons of marker types have given then.
+    /// what the comparisons of marker types have given then, and which types of the
+    /// group it knows then (`VarianceLinks::same_as_first`): `first` can be a part of
+    /// the circle only when another one is first.
     fn begin_with(
         &mut self,
         first: &VarianceStackEntry,
         group: &[VarianceStackEntry],
         found: &[List<VarianceFlags>],
         kind: VarianceTest,
-    ) -> (bool, Vec<ComparedPair>) {
+    ) -> (bool, Vec<ComparedPair>, u32) {
         let begin = |c: &mut Self, kind| {
-            let mut pairs = Vec::new();
+            let (mut pairs, mut known) = (Vec::new(), 0);
             let is_same = c.try_variances(kind, |c| {
                 let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
                 c.take_others(group);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
+                for (it, i) in group.iter().zip(0..u32::BITS) {
+                    let slot = c.find_variance_links(it.symbol).variances();
+                    known |= u32::from(!c.get(slot).is_nil()) << i;
+                }
                 let is_same = group.iter().zip(found).all(|(it, variances)| {
                     let new = c.get_variances_worker(it.symbol, &it.type_parameters);
                     say_the_same(&new, variances)
@@ -1978,15 +2016,15 @@ impl Checker {
                 c.open_variances.settles_each = outer;
                 is_same
             });
-            (is_same, pairs)
+            (is_same, pairs, known)
         };
         self.open_variances.read_rows.clear();
-        let (is_same, pairs) = begin(self, kind);
+        let (is_same, pairs, known) = begin(self, kind);
         self.test_columns(kind, |c, kind| {
             let new = begin(c, kind);
             new.0 == is_same && has_equal_pairs(&new.1, &pairs)
         });
-        (is_same, pairs)
+        (is_same, pairs, known)
     }
 
     /// The variances of types outside of `group` that the running test has computed.
@@ -1996,6 +2034,40 @@ impl Checker {
             let is_member = group.iter().any(|it| it.symbol == symbol);
             if !is_member && slot.published().is_nil() && !self.get(slot).is_empty() {
                 self.open_variances.others.push((symbol, self.get(slot)));
+            }
+        }
+    }
+
+    /// A type outside of `group` that a test has computed is a part of the circle in
+    /// some orders. So it can be the first, too, and then it can have other variances
+    /// than in the circle (`note_others`).
+    fn begin_with_others(&mut self, group: &[VarianceStackEntry], found: &[List<VarianceFlags>]) {
+        let mut asked = FxHashSet::default();
+        let mut i = 0;
+        while let Some(&(symbol, _)) = self.open_variances.others.get(i) {
+            i += 1;
+            if group.len() + asked.len() >= 20 || !asked.insert(symbol) {
+                continue;
+            }
+            let type_parameters = if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
+                let links = self.find_type_alias_links(symbol);
+                self.get(links.type_parameters()).to_vec()
+            } else {
+                let t = self.get_declared_type_of_symbol(symbol);
+                t.as_interface_type().type_parameters().to_vec()
+            };
+            let none = vec![VarianceFlags::VARIANCE_MASK; type_parameters.len()];
+            let first = VarianceStackEntry {
+                time: FINAL,
+                symbol,
+                type_parameters,
+            };
+            let (is_same, ..) = self.begin_with(&first, group, found, VarianceTest::First);
+            if !is_same {
+                // The circle has other variances then. No variances of `symbol` are
+                // the same as these.
+                let none = self.list_non_nil(&none);
+                self.open_variances.others.push((symbol, none));
             }
         }
     }
@@ -2046,9 +2118,12 @@ impl Checker {
             let _ = self.set(links.column(), column);
             if it.symbol == first {
                 let time = self.now();
-                self.open_variances
-                    .tables
-                    .push(AskedTable { at, column, time });
+                self.open_variances.tables.push(AskedTable {
+                    at,
+                    column,
+                    known: ALL_KNOWN,
+                    time,
+                });
                 self.note_first_early((at, "table"), column);
             }
         }
@@ -2067,19 +2142,48 @@ impl Checker {
     }
 
     /// This job asks for the variances of `symbol`. If its group has a table, the
-    /// first type of the group that it asks for decides about the column.
+    /// first type of the group that it asks for decides about the column. If Go does
+    /// not know the whole group then, the next one that it does not know has a column,
+    /// too.
     fn note_table(&mut self, symbol: SymbolId) {
         let links = self.find_variance_links(symbol);
         let at = links.table_at().published();
         // PERF: nearly always.
-        if at.is_nil() || self.open_variances.tables.iter().any(|it| it.at == at) {
+        if at.is_nil() {
             return;
         }
+        let mut place = None;
+        for i in 0..self.open_variances.tables.len() {
+            let asked = self.open_variances.tables[i];
+            if asked.at != at {
+                continue;
+            }
+            if asked.known == ALL_KNOWN {
+                return;
+            }
+            let group = self.get(links.group());
+            let find = || group.iter().position(|&it| it == symbol);
+            let i = *place.get_or_insert_with(|| find().unwrap_or(0));
+            if asked.known & 1 << i != 0 {
+                return;
+            }
+        }
         let (column, time) = (links.column().published(), self.now());
-        self.open_variances
-            .tables
-            .push(AskedTable { at, column, time });
-        self.note_first_early((at, "table"), column);
+        let known = match self.get(links.same_as_first()) {
+            // The file is checked again (`sees_variances_after`), or it is `first`.
+            0 => ALL_KNOWN,
+            known if knows_all(known, self.get(links.group()).len()) => ALL_KNOWN,
+            known => known,
+        };
+        self.open_variances.tables.push(AskedTable {
+            at,
+            column,
+            known,
+            time,
+        });
+        if known == ALL_KNOWN {
+            self.note_first_early((at, "table"), column);
+        }
     }
 
     /// What Go knows of two marker types since it has computed the variances of
@@ -2102,14 +2206,20 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let pair = [source.bits(), target.bits()];
-        for i in 0..self.open_variances.tables.len() {
-            let asked = self.open_variances.tables[i];
+        for i_asked in 0..self.open_variances.tables.len() {
+            let asked = self.open_variances.tables[i_asked];
             let table = self.table_at(asked.at);
             let Some((&columns, rows)) = table.split_first() else {
                 continue;
             };
             let mut rows = rows.chunks_exact(2 + columns as usize).zip(0..);
             if let Some((row, i)) = rows.find(|(row, _)| row[..2] == pair) {
+                let result = RelationComparisonResult(row[2 + asked.column as usize]);
+                // This job has asked for a second type of this group (`note_table`).
+                let mut later = self.open_variances.tables[i_asked + 1..].iter();
+                if result == RelationComparisonResult::NONE && later.any(|it| it.at == asked.at) {
+                    continue;
+                }
                 // The computation that runs has to know if it is the same with
                 // the other columns (`test_columns`).
                 self.depends_on(open);
@@ -2118,7 +2228,6 @@ impl Checker {
                 if !read.contains(&(asked, i)) {
                     read.push((asked, i));
                 }
-                let result = RelationComparisonResult(row[2 + asked.column as usize]);
                 // Go asks for their variances here when it has no result.
                 if let Some(symbol) = Self::generic_of(source, target) {
                     self.sees_variances(symbol);
@@ -2184,7 +2293,11 @@ impl Checker {
                     }
                     tried.push(column);
                 }
-                let other = column.map(|column| AskedTable { column, ..own });
+                let other = column.map(|column| AskedTable {
+                    column,
+                    known: ALL_KNOWN,
+                    ..own
+                });
                 self.open_variances.tables = others.clone().chain(other).collect();
                 let kind = if column.is_some() {
                     kind

@@ -1204,6 +1204,11 @@ impl Checker {
         if order != OrderTest::OfJob {
             self.open_variances.results = doubt.results;
             self.open_variances.has_failed |= std::mem::take(&mut r.overflow);
+            if self.open_variances.has_failed {
+                // From here on each comparison of the test fails at once. The
+                // variances that it computes now would go out as a fact.
+                self.never_final();
+            }
         } else if let Some(open) = self.variance_stack.last() {
             // The variances are not known before `settle_variances`.
             self.depends_on(open.time);
