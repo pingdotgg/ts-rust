@@ -675,6 +675,11 @@ impl Checker {
                     None => self.deep_object_types.remove(&resolving.t),
                 };
             }
+            if self.resolving_place(resolving.t).is_some() && !self.has_frames() {
+                // `t` was resolved once more inside of its own resolve. Who has read
+                // a member of the outer one gets another symbol now.
+                goport_cell::lazy::change();
+            }
             let slots = self.member_slots(lazy);
             for (name, member) in resolving.resolved_members {
                 let Some(i) = layout.members().position(name) else {
@@ -690,6 +695,16 @@ impl Checker {
         resolved.set_lazy_members(lazy);
     }
 
+    /// The last entry of `resolving_object_types` with `t`.
+    #[inline]
+    fn resolving_place(&self, t: TypeId) -> Option<usize> {
+        self.deep_object_types.get(&t).copied().or_else(|| {
+            let entries = &self.resolving_object_types;
+            let few = &entries[..entries.len().min(FEW_OBJECT_TYPES)];
+            few.iter().rposition(|entry| entry.t == t)
+        })
+    }
+
     /// We allow accessing declared members of a class or interface while building its member layout. This
     /// means that base classes of a class or interface can access members declared in the class or interface
     /// during its resolution without causing a circularity error. Members resolved by this function are
@@ -701,13 +716,7 @@ impl Checker {
         t: TypeId,
         name: TableKey<'_>,
     ) -> SymbolId {
-        let deep = self.deep_object_types.get(&t).copied();
-        let place = deep.or_else(|| {
-            let entries = &self.resolving_object_types;
-            let few = &entries[..entries.len().min(FEW_OBJECT_TYPES)];
-            few.iter().rposition(|entry| entry.t == t)
-        });
-        let Some(place) = place else {
+        let Some(place) = self.resolving_place(t) else {
             return SymbolId::NIL;
         };
         if self.get(Members(t)).is_some() {
@@ -1096,6 +1105,21 @@ type T1 = Derived<string>;
             assert_eq!(c.get_properties(members).len(), 3);
             assert_eq!(c.symbol_count, count + 2);
         });
+    }
+
+    /// A comparison resolves `T12` once more inside of its own resolve. Then `T12`
+    /// has a new `d`, and the comparison reads that one. Go makes 59 symbols.
+    #[test]
+    fn a_nested_resolve_gives_new_members() {
+        let count = |text: &str| {
+            with_diagnostics_of_a(&[("a.ts", text.into())], OPTIONS, |c, _, _| c.symbol_count)
+        };
+        let nested = count(
+            "interface T9<A> { d; a: A }
+type T11<A> = T9<((A) extends { a: infer X extends T9<any> } ? any : never)>
+interface T12<A extends T12<A>> extends T11<T9<A>> { d }",
+        );
+        assert_eq!(nested - count("export {}"), 59);
     }
 
     /// A type with no type arguments and no bases has the declared table, as
