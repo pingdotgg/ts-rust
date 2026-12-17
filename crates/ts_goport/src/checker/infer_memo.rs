@@ -454,7 +454,7 @@ impl Checker {
     /// It takes the same path when the inferences of the same type parameters
     /// have candidates, and with the priority `RETURN_TYPE`, which no walk adds
     /// or reads before it finds one: Go infers from each contextual return
-    /// type with and without it (inferTypeArguments, checker.go:9612). The
+    /// type with and without it (inferTypeArguments, checker.go:9653). The
     /// direction is in the key: `infer_to_conditional_type` adds a priority
     /// only in a contravariant walk, and then other calls are repeats.
     fn set_blind_key(s: &InferenceState, source: TypeId, target: TypeId, key: &mut Vec<u32>) {

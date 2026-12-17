@@ -276,7 +276,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_test.go:104 TestSnapshotFileSystemKinds
+    // Go: session_snapshot_filesystem_test.go:111 TestSnapshotFileSystemKinds
     fn snapshot_file_system_kinds() {
         const KINDS: [Option<Kind>; 3] = [None, Some(Kind::LAYER), Some(Kind::FULL)];
         for source_kind in KINDS {
@@ -331,7 +331,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_test.go:169 TestSnapshotFileSystemRejectsInactiveSnapshots
+    // Go: session_snapshot_filesystem_test.go:173 TestSnapshotFileSystemRejectsInactiveSnapshots
     fn snapshot_file_system_rejects_inactive_snapshots() {
         let api = Api::new(&[]);
         let snapshot = api.create(Default::default());
@@ -356,7 +356,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_test.go:209 TestCreateSnapshotWithSnapshotFileSystem
+    // Go: session_snapshot_filesystem_test.go:213 TestCreateSnapshotWithSnapshotFileSystem
     fn create_snapshot_with_snapshot_file_system() {
         for kind in [Kind::LAYER, Kind::FULL] {
             let api = Api::new(&[("/host.ts", "host")]);
@@ -409,7 +409,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_test.go:267 TestSnapshotFileSystemRejectsInvalidDescriptors
+    // Go: session_snapshot_filesystem_test.go:275 TestSnapshotFileSystemRejectsInvalidDescriptors
     fn snapshot_file_system_rejects_invalid_descriptors() {
         let api = Api::new(&[]);
         let source = api.create(Default::default());
@@ -511,7 +511,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:81 TestSnapshotFullFileSystemRemovesUnlistedFiles
+    // Go: session_snapshot_filesystem_changes_test.go:78 TestSnapshotFullFileSystemRemovesUnlistedFiles
     fn snapshot_full_file_system_removes_unlisted_files() {
         let api = Api::new(&[]);
         let config = (
@@ -541,7 +541,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:128 TestSnapshotFileSystemComparesTargetSnapshotContents
+    // Go: session_snapshot_filesystem_changes_test.go:122 TestSnapshotFileSystemComparesTargetSnapshotContents
     fn snapshot_file_system_compares_target_snapshot_contents() {
         const OLD: &str = "export const value = 1;";
         const NEW: &str = "export const value = 2;";
@@ -586,7 +586,7 @@ fn update_kind(snapshot: &project::Snapshot) -> ProgramUpdateKind {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:195 TestSnapshotFileSystemUnchangedListingPreservesIncrementalState
+    // Go: session_snapshot_filesystem_changes_test.go:185 TestSnapshotFileSystemUnchangedListingPreservesIncrementalState
     fn snapshot_file_system_unchanged_listing_preserves_incremental_state() {
         let api = Api::new(&[]);
         let listings = || directories(vec![("/", listing(&["index.ts", "tsconfig.json"], &[]))]);
@@ -628,7 +628,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:248 TestSnapshotFileSystemGeneratedFilesAreRelativeToTarget
+    // Go: session_snapshot_filesystem_changes_test.go:231 TestSnapshotFileSystemGeneratedFilesAreRelativeToTarget
     fn snapshot_file_system_generated_files_are_relative_to_target() {
         const COUNT: usize = 200;
         const OTHER: &str = "/other/tsconfig.json";
@@ -693,7 +693,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:329 TestSnapshotFileSystemPreservesFullInvalidation
+    // Go: session_snapshot_filesystem_changes_test.go:307 TestSnapshotFileSystemPreservesFullInvalidation
     fn snapshot_file_system_preserves_full_invalidation() {
         const NEW: &str = "export const value = 2;";
         let api = Api::new(&[("/index.ts", "export const value = 1;")]);
@@ -724,7 +724,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:368 TestSnapshotFileSystemRefreshesDependencyAutoImports
+    // Go: session_snapshot_filesystem_changes_test.go:340 TestSnapshotFileSystemRefreshesDependencyAutoImports
     fn snapshot_file_system_refreshes_dependency_auto_imports() {
         const FILE_NAME: &str = "/home/project/index.ts";
         const DEPENDENCY: &str = "/home/project/node_modules/my-pkg/index.d.ts";
@@ -789,7 +789,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:437 TestSelfSnapshotFileSystemMatchesUpdateProgramState
+    // Go: session_snapshot_filesystem_changes_test.go:398 TestSelfSnapshotFileSystemMatchesUpdateProgramState
     fn self_snapshot_file_system_matches_update_program_state() {
         const INDEX: (&str, &str) = ("/index.ts", "export const value = 1;");
         const OTHER: (&str, &str) = ("/other.ts", "export const other = true;");

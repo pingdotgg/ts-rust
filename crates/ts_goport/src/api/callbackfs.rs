@@ -866,7 +866,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:105 TestNodeFileModeToGoFileMode
+    // Go: callbackfs_test.go:102 TestNodeFileModeToGoFileMode
     fn check_node_file_mode(node: u32, go_mode: FileMode) {
         let got = node_file_mode_to_go_file_mode(node);
         assert_eq!(
@@ -906,7 +906,7 @@ mod callbackfs_tests {
         check_node_file_mode(0o104755, FileMode::SETUID | FileMode(0o755));
     }
 
-    // Go: callbackfs_test.go:131 TestCallbackFSWriteFilePassthrough
+    // Go: callbackfs_test.go:127 TestCallbackFSWriteFilePassthrough
     #[test]
     fn test_callback_fs_write_file_passthrough() {
         let base = MapFs::new(&[], true);
@@ -936,7 +936,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:161 TestCallbackFSWriteFileNoop
+    // Go: callbackfs_test.go:159 TestCallbackFSWriteFileNoop
     #[test]
     fn test_callback_fs_write_file_noop() {
         let base = MapFs::new(&[], true);
@@ -949,7 +949,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:175 TestCallbackFSPerCallFakeStat
+    // Go: callbackfs_test.go:173 TestCallbackFSPerCallFakeStat
     #[test]
     fn test_callback_fs_per_call_fake_stat() {
         let base = MapFs::new(&[], true);
@@ -974,7 +974,7 @@ mod callbackfs_tests {
         assert!(!info.is_dir(), "{info:?}");
     }
 
-    // Go: callbackfs_test.go:194 TestCallbackFSPerCallIdentityRealpath
+    // Go: callbackfs_test.go:192 TestCallbackFSPerCallIdentityRealpath
     #[test]
     fn test_callback_fs_per_call_identity_realpath() {
         let base = MapFs::new(&[], true);
@@ -987,7 +987,7 @@ mod callbackfs_tests {
         assert_eq!(fs.realpath("/virtual.ts"), "/virtual.ts", "want identity");
     }
 
-    // Go: callbackfs_test.go:209 TestCallbackFSError
+    // Go: callbackfs_test.go:208 TestCallbackFSError
     #[test]
     fn test_callback_fs_error() {
         let names = [
@@ -1033,7 +1033,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:249 TestCallbackFSRemoveFileNoop
+    // Go: callbackfs_test.go:248 TestCallbackFSRemoveFileNoop
     #[test]
     fn test_callback_fs_remove_file_noop() {
         let base = MapFs::new(&[("/retained.ts", "content")], true);

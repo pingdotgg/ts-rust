@@ -2526,7 +2526,7 @@ fn test_linux_fanotify_maybe_wrap_unsupported_filesystem() {
     );
 }
 
-// Go: fanotify_linux_test.go:147 TestLinuxFanotifyMarkENODEVTagged
+// Go: fanotify_linux_test.go:148 TestLinuxFanotifyMarkENODEVTagged
 #[cfg(target_os = "linux")]
 #[test]
 fn test_linux_fanotify_mark_enodev_tagged() {
@@ -2548,7 +2548,7 @@ fn test_linux_fanotify_mark_enodev_tagged() {
     );
 }
 
-// Go: fanotify_linux_test.go:164 TestLinuxFanotifyUnsupportedTagSurvivesDirWatchError
+// Go: fanotify_linux_test.go:165 TestLinuxFanotifyUnsupportedTagSurvivesDirWatchError
 /// PORT: Go's `dirWatchError` literal has a nil `dirWatch`; the Rust field
 /// is not optional, so the error gets a direct watcher that is never used.
 #[cfg(target_os = "linux")]

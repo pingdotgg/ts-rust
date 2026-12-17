@@ -695,19 +695,19 @@ impl BuildTask {
     // tasks are done (see top).
     pub fn wait_on_upstream(&self) {}
 
-    // Go: build/buildtask.go:110 (*BuildTask).unblockDownstream
+    // Go: build/buildtask.go:115 (*BuildTask).unblockDownstream
     pub fn unblock_downstream(&mut self) {
         self.pending = false;
         self.is_initial_cycle = false;
     }
 
-    // Go: build/buildtask.go:116 (*BuildTask).reportDiagnostic
+    // Go: build/buildtask.go:121 (*BuildTask).reportDiagnostic
     pub fn report_diagnostic(&mut self, err: Diagnostic) {
         (self.result_mut().diagnostic_reporter)(&err);
         self.errors.push(err);
     }
 
-    // Go: build/buildtask.go:121 (*BuildTask).report
+    // Go: build/buildtask.go:126 (*BuildTask).report
     // PORT: the orchestrator calls it in `order` when the task is built
     // (ts#64220: Go no longer waits for the previous task here). Go writes
     // the buffered output to `Sys.Writer()` and merges into the
@@ -730,7 +730,7 @@ impl BuildTask {
         (result, self.errors.clone())
     }
 
-    // Go: build/buildtask.go:147 (*BuildTask).buildProject, up to the
+    // Go: build/buildtask.go:152 (*BuildTask).buildProject, up to the
     // program that `compileAndEmit` makes (`compile_and_emit_start`).
     // PORT: Go runs up to `numRoutines` tasks at the same time, and a task
     // that runs beside others makes its program before they write their
@@ -777,7 +777,7 @@ impl BuildTask {
         let Some(panic) = payload.downcast_mut::<crate::core::GoPanic>() else {
             std::panic::resume_unwind(payload);
         };
-        // Go: orchestrator.go:944 `wg.Queue(runTask)` unless one builder
+        // Go: orchestrator.go:1055 `wg.Queue(runTask)` unless one builder
         // runs (`numRoutines`, see `Orchestrator::num_routines`). The
         // goroutine of `sync.WaitGroup.Go` panics again (see
         // `go_wait_group_task`).
@@ -863,7 +863,7 @@ impl BuildTask {
         }
     }
 
-    // Go: build/buildtask.go:147 (*BuildTask).buildProject, from the emit
+    // Go: build/buildtask.go:152 (*BuildTask).buildProject, from the emit
     // of `compileAndEmit` on (see `build_project_start`).
     // PORT: a `go_panic` here (a bad diagnostic of a `.tsbuildinfo` panics
     // when it is reported) is kept for `report` too.
@@ -912,7 +912,7 @@ impl BuildTask {
         starts_again
     }
 
-    // Go: build/buildtask.go:178 (*BuildTask).updateDownstream
+    // Go: build/buildtask.go:199 (*BuildTask).updateDownstream
     // PORT: only watch mode has downstream tasks (`down_stream`).
     pub fn update_downstream(&mut self, orchestrator: &Orchestrator) {
         if self.is_initial_cycle || !orchestrator.watches() {
@@ -972,7 +972,7 @@ impl BuildTask {
         }
     }
 
-    // Go: build/buildtask.go:223 (*BuildTask).compileAndEmit, up to
+    // Go: build/buildtask.go:244 (*BuildTask).compileAndEmit, up to
     // `incremental.NewProgram` (see `build_project_start`). It returns
     // false when Go returns before the program (the content mapper project
     // failed, or the run is cancelled): then there is nothing for
@@ -997,7 +997,7 @@ impl BuildTask {
         let host = orchestrator.host.clone();
         let testing = orchestrator.opts.testing.clone();
         let resolved = self.resolved().clone();
-        // Go: build/buildtask.go:114 (*BuildTask).reportDiagnostic. The
+        // Go: build/buildtask.go:121 (*BuildTask).reportDiagnostic. The
         // diagnostics go to `t.errors` in `compile_and_emit_finish`.
         let errors: Rc<RefCell<Vec<Diagnostic>>> = Rc::default();
         let report_diagnostic: DiagnosticReporter = {
@@ -1157,7 +1157,7 @@ impl BuildTask {
         true
     }
 
-    // Go: build/buildtask.go:243 (*BuildTask).compileAndEmit, from
+    // Go: build/buildtask.go:244 (*BuildTask).compileAndEmit, from
     // `EmitAndReportStatistics` on (see `compile_and_emit_start`).
     pub fn compile_and_emit_finish(&mut self, ctx: &Context, orchestrator: &Orchestrator) {
         let PendingCompile {
@@ -1272,7 +1272,7 @@ impl BuildTask {
                 result.status = ExitStatus::DiagnosticsPresentOutputsGenerated;
             }
         }
-        // Go: build/buildtask.go:906 (*BuildTask).writeFile, the build info
+        // Go: build/buildtask.go:1044 (*BuildTask).writeFile, the build info
         // part (`onBuildInfoEmit`), with the time of the write.
         // PORT: it runs when the emit is done (see `new_task_write_file`).
         // The build info is the last file that the emit writes, so
@@ -1296,7 +1296,7 @@ impl BuildTask {
         if ctx.err().is_some() {
             return;
         }
-        // Go: build/buildtask.go:236 `t.packageJsons = t.result.program.PackageJsonLookupPaths()`.
+        // Go: build/buildtask.go:306 `t.packageJsons = t.result.program.PackageJsonLookupPaths()`.
         // It reads `prog()`, so the task's program is current.
         if orchestrator.watches() {
             let _scope = crate::core::enter_program(Some(program));
@@ -1837,7 +1837,7 @@ impl BuildTask {
         }
     }
 
-    // Go: build/buildtask.go:640 (*BuildTask).reportUpToDateStatus
+    // Go: build/buildtask.go:746 (*BuildTask).reportUpToDateStatus
     pub fn report_up_to_date_status(&mut self, orchestrator: &Orchestrator) {
         if !orchestrator.opts.command.build_options.verbose.is_true() {
             return;
@@ -2048,7 +2048,7 @@ impl BuildTask {
         }
     }
 
-    // Go: build/buildtask.go:825 (*BuildTask).updateWatch
+    // Go: build/buildtask.go:956 (*BuildTask).updateWatch
     // PORT: in orchestrator_watch.rs.
 
     /// PORT: not in Go (perf). Drops what a prefetch thread made for the
@@ -2058,8 +2058,8 @@ impl BuildTask {
     /// entry can outlive the build (watch reuses it when the compile writes
     /// no build info), and the mtimes in it are of this build: the check of
     /// a later build reads the file system, as Go's does
-    /// (build/host.go:102 loadOrStoreMTime, with the new mtime cache of
-    /// build/orchestrator.go:498 updateWatch). The orchestrator calls this
+    /// (build/host.go:98 loadOrStoreMTime, with the new mtime cache of
+    /// build/orchestrator.go:580 updateWatch). The orchestrator calls this
     /// for each task at the end of a build.
     pub fn drop_status_prefetch(&mut self) {
         if let Some(prefetch) = self
@@ -2071,7 +2071,7 @@ impl BuildTask {
         }
     }
 
-    // Go: build/buildtask.go:835 (*BuildTask).resetStatus
+    // Go: build/buildtask.go:966 (*BuildTask).resetStatus
     pub fn reset_status(&mut self) {
         self.status = None;
         self.pending = true;
@@ -2082,10 +2082,10 @@ impl BuildTask {
         self.held_file_versions = Vec::new();
     }
 
-    // Go: build/buildtask.go:841 (*BuildTask).resetConfig
+    // Go: build/buildtask.go:972 (*BuildTask).resetConfig
     // PORT: in orchestrator_watch.rs.
 
-    // Go: build/buildtask.go:846 (*BuildTask).loadOrStoreBuildInfo
+    // Go: build/buildtask.go:977 (*BuildTask).loadOrStoreBuildInfo
     pub fn load_or_store_build_info(
         &mut self,
         orchestrator: &Orchestrator,
@@ -2107,7 +2107,7 @@ impl BuildTask {
         build_info
     }
 
-    // Go: build/buildtask.go:866 (*BuildTask).onBuildInfoEmit
+    // Go: build/buildtask.go:997 (*BuildTask).onBuildInfoEmit
     // PORT: Go takes `mTime := orchestrator.opts.Sys.Now()` here, in the
     // `writeFile` call of the build info, before the test `OnEmittedFiles`
     // stamps the emitted files. `new_task_write_file` takes the time at
@@ -2133,7 +2133,7 @@ impl BuildTask {
         self.build_info_entry = Some(entry);
     }
 
-    // Go: build/buildtask.go:885 (*BuildTask).hasConflictingBuildInfo
+    // Go: build/buildtask.go:1016 (*BuildTask).hasConflictingBuildInfo
     pub fn has_conflicting_build_info(&self, upstream: &BuildTask) -> bool {
         if let (Some(entry), Some(upstream_entry)) =
             (&self.build_info_entry, &upstream.build_info_entry)
@@ -2143,7 +2143,7 @@ impl BuildTask {
         false
     }
 
-    // Go: build/buildtask.go:892 (*BuildTask).getLatestChangedDtsMTime
+    // Go: build/buildtask.go:1023 (*BuildTask).getLatestChangedDtsMTime
     pub fn get_latest_changed_dts_m_time(
         &mut self,
         orchestrator: &Orchestrator,
@@ -2181,16 +2181,16 @@ impl BuildTask {
         dts_time
     }
 
-    // Go: build/buildtask.go:909 (*BuildTask).storeOutputTimeStamp
+    // Go: build/buildtask.go:1040 (*BuildTask).storeOutputTimeStamp
     pub fn store_output_time_stamp(&self, orchestrator: &Orchestrator) -> bool {
         orchestrator.watches() && !self.resolved().compiler_options().is_incremental()
     }
 
-    // Go: build/buildtask.go:913 (*BuildTask).writeFile
+    // Go: build/buildtask.go:1044 (*BuildTask).writeFile
     // PORT: see `new_task_write_file`.
 }
 
-// Go: build/buildtask.go:752 (*BuildTask).canUpdateJsDtsOutputTimestamps
+// Go: build/buildtask.go:858 (*BuildTask).canUpdateJsDtsOutputTimestamps
 pub fn can_update_js_dts_output_timestamps(options: &CompilerOptions) -> bool {
     !options.no_emit.is_true() && !options.is_incremental()
 }
@@ -2219,7 +2219,7 @@ fn is_content_mapper_virtual_file_path(input_path: &Path, roots: &BuildInfoRootI
 /// taken at the write.
 type WrittenBuildInfo = Arc<Mutex<Option<(String, Arc<BuildInfo>, SystemTime)>>>;
 
-// Go: build/buildtask.go:913 (*BuildTask).writeFile
+// Go: build/buildtask.go:1044 (*BuildTask).writeFile
 // PORT: emit writes the source outputs on the checker threads, so the
 // callback is `Send` and cannot hold the task, the `Rc` system or the `Rc`
 // file system. Go writes through `orchestrator.host.FS()` (cachedvfs over
@@ -2508,7 +2508,7 @@ mod tests {
         }
     }
 
-    // Go: build/buildtask_contentmapper_test.go:55 TestContentMapperVirtualFilePathsUseOriginalRoots (ts#64898)
+    // Go: build/buildtask_contentmapper_test.go:54 TestContentMapperVirtualFilePathsUseOriginalRoots (ts#64898)
     #[test]
     fn test_content_mapper_virtual_file_paths_use_original_roots() {
         let roots = root_reader(&BuildInfo {

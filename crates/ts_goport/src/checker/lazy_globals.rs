@@ -120,7 +120,7 @@ lazy_globals! {
         get_global_types(&["ArrayIterator", "MapIterator", "SetIterator", "StringIterator"], 1);
     get_global_builtin_async_iterator_types: List<TypeId> =
         get_global_types(&["ReadableStreamAsyncIterator"], 1);
-    // Go: checker/checker.go:25254 getGlobalImportMetaExpressionType
+    // Go: checker/checker.go:25637 getGlobalImportMetaExpressionType
     get_global_import_meta_expression_type: TypeId = create_import_meta_expression_type();
 }
 
@@ -143,7 +143,7 @@ impl Checker {
         value
     }
 
-    // Go: checker/checker.go:1213 getGlobalTypesResolver
+    // Go: checker/checker.go:1226 getGlobalTypesResolver
     fn get_global_types(&mut self, names: &[&str], arity: i32) -> List<TypeId> {
         let types: Vec<TypeId> = names
             .iter()
@@ -153,7 +153,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:525 IterationTypesResolver
+// Go: checker/checker.go:526 IterationTypesResolver
 pub struct IterationTypesResolver {
     pub iterator_symbol_name: &'static str,
     pub get_global_iterator_type: fn(&mut Checker) -> TypeId,
@@ -170,7 +170,7 @@ pub struct IterationTypesResolver {
     pub must_have_a_value_diagnostic: &'static Message,
 }
 
-// Go: checker/checker.go:1295 initializeIterationResolvers
+// Go: checker/checker.go:1309 initializeIterationResolvers
 pub static SYNC_ITERATION_TYPES_RESOLVER: IterationTypesResolver = IterationTypesResolver {
     iterator_symbol_name: "iterator",
     get_global_iterator_type: Checker::get_global_iterator_type,

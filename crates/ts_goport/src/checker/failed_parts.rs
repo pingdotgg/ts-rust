@@ -248,7 +248,7 @@ impl Checker {
         is_cut
     }
 
-    /// Go `isDeeplyNestedType` (relater.go:766) for the last type of `stack`, in some
+    /// Go `isDeeplyNestedType` (relater.go:788) for the last type of `stack`, in some
     /// order of the files and for some creators.
     fn can_be_nested(&self, stack: &[(TypeId, Kinds)]) -> bool {
         let Some((_, kinds)) = stack.last().filter(|_| stack.len() >= 3) else {

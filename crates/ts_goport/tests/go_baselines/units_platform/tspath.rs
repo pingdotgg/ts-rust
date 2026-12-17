@@ -242,7 +242,7 @@ fn test_remove_any_file_extension() {
     );
 }
 
-// Go: path_test.go:175 TestGetPathComponents
+// Go: path_test.go:191 TestGetPathComponents
 #[test]
 fn test_get_path_components() {
     assert_eq!(tspath::get_path_components("", ""), vec!["".to_string()]);
@@ -341,7 +341,7 @@ fn test_get_path_components() {
     );
 }
 
-// Go: path_test.go:221 TestCombinePaths
+// Go: path_test.go:237 TestCombinePaths
 #[test]
 fn test_combine_paths() {
     // Non-rooted
@@ -392,7 +392,7 @@ fn test_combine_paths() {
     assert_eq!(tspath::combine_paths("/a/..", &["/b"]), "/b");
 }
 
-// Go: path_test.go:266 TestResolvePath
+// Go: path_test.go:282 TestResolvePath
 #[test]
 fn test_resolve_path() {
     assert_eq!(tspath::resolve_path("", &[]), "");
@@ -425,7 +425,7 @@ fn test_resolve_path() {
     assert_eq!(tspath::resolve_path("a", &["b", "../c"]), "a/c");
 }
 
-// Go: path_test.go:298 TestGetNormalizedAbsolutePath
+// Go: path_test.go:329 TestGetNormalizedAbsolutePath
 #[test]
 fn test_get_normalized_absolute_path() {
     assert_eq!(tspath::get_normalized_absolute_path("/", ""), "/");
@@ -640,7 +640,7 @@ fn test_get_normalized_absolute_path_without_root() {
     );
 }
 
-// Go: path_test.go:497 TestGetRelativePathToDirectoryOrUrl
+// Go: path_test.go:530 TestGetRelativePathToDirectoryOrUrl
 #[test]
 fn test_get_relative_path_to_directory_or_url() {
     // !!!
@@ -828,7 +828,7 @@ fn test_get_relative_path_to_directory_or_url() {
     );
 }
 
-// Go: path_test.go:524 TestToFileNameLowerCase
+// Go: path_test.go:557 TestToFileNameLowerCase
 #[test]
 fn test_to_file_name_lower_case() {
     assert_eq!(
@@ -942,7 +942,7 @@ fn test_to_path() {
     );
 }
 
-// Go: path_test.go:628 pathIsRelativeTests (with the `init` copies that
+// Go: path_test.go:707 pathIsRelativeTests (with the `init` copies that
 // use backslashes)
 fn path_is_relative_tests() -> Vec<(String, bool)> {
     let mut tests: Vec<(String, bool)> = vec![
@@ -968,7 +968,7 @@ fn path_is_relative_tests() -> Vec<(String, bool)> {
     tests
 }
 
-// Go: path_test.go:658 TestPathIsRelative
+// Go: path_test.go:737 TestPathIsRelative
 #[test]
 fn test_path_is_relative() {
     let mut failures = Failures::new("TestPathIsRelative");
@@ -994,7 +994,7 @@ fn common_parents(paths: &[&str], min_components: i32) -> (Vec<String>, Vec<Stri
     (got, ignored)
 }
 
-// Go: path_test.go:716 TestGetCommonParents
+// Go: path_test.go:795 TestGetCommonParents
 #[test]
 fn test_get_common_parents() {
     let none: Vec<String> = Vec::new();
@@ -1568,7 +1568,7 @@ fn test_path_key_contains_path() {
     ));
 }
 
-// `Path::contains_path` is Go `PathKey.ContainsPath` (pathkey.go:155). The
+// `Path::contains_path` is Go `PathKey.ContainsPath` (pathkey.go:168). The
 // answers are those of a followups79 probe of Go at 3e9236361fa9: roots
 // compare without case, dynamic roots with case.
 #[test]

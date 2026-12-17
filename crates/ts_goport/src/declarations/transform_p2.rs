@@ -48,7 +48,7 @@ impl DeclarationTransformer<'_> {
         Some(self.tracker.clone())
     }
 
-    // Go: transformers/declarations/transform.go:756 DeclarationTransformer.transformImportTypeNode
+    // Go: transformers/declarations/transform.go:767 DeclarationTransformer.transformImportTypeNode
     pub(super) fn transform_import_type_node(&mut self, input: Node) -> Node {
         if !is_literal_import_type_node(input) {
             return input;
@@ -69,7 +69,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:773 DeclarationTransformer.transformConstructorTypeNode
+    // Go: transformers/declarations/transform.go:784 DeclarationTransformer.transformConstructorTypeNode
     pub(super) fn transform_constructor_type_node(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
@@ -85,7 +85,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:783 DeclarationTransformer.transformFunctionTypeNode
+    // Go: transformers/declarations/transform.go:794 DeclarationTransformer.transformFunctionTypeNode
     pub(super) fn transform_function_type_node(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let type_parameters = self.visit_nodes(input.type_parameter_list());
@@ -95,7 +95,7 @@ impl DeclarationTransformer<'_> {
             .update_function_type_node(input, type_parameters, parameters, type_node)
     }
 
-    // Go: transformers/declarations/transform.go:792 DeclarationTransformer.transformConditionalTypeNode
+    // Go: transformers/declarations/transform.go:803 DeclarationTransformer.transformConditionalTypeNode
     pub(super) fn transform_conditional_type_node(&mut self, input: Node) -> Node {
         let check_type = self.visit(input.check_type());
         let extends_type = self.visit(input.extends_type());
@@ -115,13 +115,13 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:810 DeclarationTransformer.transformTypeReference
+    // Go: transformers/declarations/transform.go:821 DeclarationTransformer.transformTypeReference
     pub(super) fn transform_type_reference(&mut self, input: Node) -> Node {
         self.check_entity_name_visibility(input.type_name(), self.enclosing_declaration);
         self.visit_each_child(input)
     }
 
-    // Go: transformers/declarations/transform.go:815 DeclarationTransformer.transformExpressionWithTypeArguments
+    // Go: transformers/declarations/transform.go:826 DeclarationTransformer.transformExpressionWithTypeArguments
     pub(super) fn transform_expression_with_type_arguments(&mut self, input: Node) -> Node {
         if is_entity_name(input.expression()) || is_entity_name_expression(input.expression()) {
             self.check_entity_name_visibility(input.expression(), self.enclosing_declaration);
@@ -129,7 +129,7 @@ impl DeclarationTransformer<'_> {
         self.visit_each_child(input)
     }
 
-    // Go: transformers/declarations/transform.go:822 DeclarationTransformer.transformTypeParameterDeclaration
+    // Go: transformers/declarations/transform.go:833 DeclarationTransformer.transformTypeParameterDeclaration
     pub(super) fn transform_type_parameter_declaration(&mut self, input: Node) -> Node {
         if is_private_method_type_parameter(&*self.resolver, input)
             && (input.default_type().is_some() || input.constraint().is_some())
@@ -147,7 +147,7 @@ impl DeclarationTransformer<'_> {
         self.visit_each_child(input)
     }
 
-    // Go: transformers/declarations/transform.go:836 DeclarationTransformer.transformVariableDeclaration
+    // Go: transformers/declarations/transform.go:847 DeclarationTransformer.transformVariableDeclaration
     pub(super) fn transform_variable_declaration(&mut self, input: Node) -> Node {
         let current_source_file = self.state.borrow().current_source_file;
         if source_file(current_source_file)
@@ -178,7 +178,7 @@ impl DeclarationTransformer<'_> {
             .update_variable_declaration(input, name, Node::NIL, type_node, initializer)
     }
 
-    // Go: transformers/declarations/transform.go:870 DeclarationTransformer.transformCjsRequireVariableDeclaration
+    // Go: transformers/declarations/transform.go:905 DeclarationTransformer.transformCjsRequireVariableDeclaration
     pub(super) fn transform_cjs_require_variable_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -248,7 +248,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:902 DeclarationTransformer.recreateBindingPattern
+    // Go: transformers/declarations/transform.go:958 DeclarationTransformer.recreateBindingPattern
     pub(super) fn recreate_binding_pattern(&mut self, input: Node) -> Node {
         self.recreate_binding_elements(&input.elements())
     }
@@ -278,7 +278,7 @@ impl DeclarationTransformer<'_> {
         ec.factory().new_syntax_list(&results)
     }
 
-    // Go: transformers/declarations/transform.go:924 DeclarationTransformer.recreateBindingElement
+    // Go: transformers/declarations/transform.go:984 DeclarationTransformer.recreateBindingElement
     pub(super) fn recreate_binding_element(&mut self, e: Node) -> Node {
         if e.name().is_nil() {
             return Node::NIL;
@@ -299,7 +299,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:942 DeclarationTransformer.transformIndexSignatureDeclaration
+    // Go: transformers/declarations/transform.go:1002 DeclarationTransformer.transformIndexSignatureDeclaration
     pub(super) fn transform_index_signature_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -312,7 +312,7 @@ impl DeclarationTransformer<'_> {
         f.update_index_signature_declaration(input, modifiers, parameters, t)
     }
 
-    // Go: transformers/declarations/transform.go:955 DeclarationTransformer.transformCallSignatureDeclaration
+    // Go: transformers/declarations/transform.go:1015 DeclarationTransformer.transformCallSignatureDeclaration
     pub(super) fn transform_call_signature_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
@@ -326,7 +326,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:964 DeclarationTransformer.transformPropertySignatureDeclaration
+    // Go: transformers/declarations/transform.go:1024 DeclarationTransformer.transformPropertySignatureDeclaration
     pub(super) fn transform_property_signature_declaration(&mut self, input: Node) -> Node {
         if is_private_identifier(input.name()) {
             return Node::NIL;
@@ -347,7 +347,7 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:980 DeclarationTransformer.transformPropertyDeclaration
+    // Go: transformers/declarations/transform.go:1040 DeclarationTransformer.transformPropertyDeclaration
     pub(super) fn transform_property_declaration(&mut self, input: Node) -> Node {
         if is_private_identifier(input.name()) {
             return Node::NIL;
@@ -371,7 +371,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:999 DeclarationTransformer.transformSetAccessorDeclaration
+    // Go: transformers/declarations/transform.go:1059 DeclarationTransformer.transformSetAccessorDeclaration
     pub(super) fn transform_set_accessor_declaration(&mut self, input: Node) -> Node {
         if is_private_identifier(input.name()) {
             return Node::NIL;
@@ -396,7 +396,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1016 DeclarationTransformer.transformGetAccesorDeclaration
+    // Go: transformers/declarations/transform.go:1076 DeclarationTransformer.transformGetAccesorDeclaration
     pub(super) fn transform_get_accesor_declaration(&mut self, input: Node) -> Node {
         if is_private_identifier(input.name()) {
             return Node::NIL;
@@ -421,7 +421,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1032 DeclarationTransformer.updateAccessorParamList
+    // Go: transformers/declarations/transform.go:1092 DeclarationTransformer.updateAccessorParamList
     pub(super) fn update_accessor_param_list(&mut self, input: Node, is_private: bool) -> NodeList {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -462,7 +462,7 @@ impl DeclarationTransformer<'_> {
         f.new_node_list(&new_params)
     }
 
-    // Go: transformers/declarations/transform.go:1069 DeclarationTransformer.transformConstructorDeclaration
+    // Go: transformers/declarations/transform.go:1129 DeclarationTransformer.transformConstructorDeclaration
     pub(super) fn transform_constructor_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
@@ -479,7 +479,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1082 DeclarationTransformer.transformConstructSignatureDeclaration
+    // Go: transformers/declarations/transform.go:1142 DeclarationTransformer.transformConstructSignatureDeclaration
     pub(super) fn transform_construct_signature_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
@@ -493,7 +493,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1091 DeclarationTransformer.omitPrivateMethodType
+    // Go: transformers/declarations/transform.go:1151 DeclarationTransformer.omitPrivateMethodType
     pub(super) fn omit_private_method_type(&mut self, input: Node) -> Node {
         let symbol = input.symbol();
         if symbol.is_some() {
@@ -527,7 +527,7 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:1117 DeclarationTransformer.transformMethodSignatureDeclaration
+    // Go: transformers/declarations/transform.go:1177 DeclarationTransformer.transformMethodSignatureDeclaration
     pub(super) fn transform_method_signature_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         if !self
@@ -555,7 +555,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:1135 DeclarationTransformer.transformMethodDeclaration
+    // Go: transformers/declarations/transform.go:1195 DeclarationTransformer.transformMethodDeclaration
     pub(super) fn transform_method_declaration(&mut self, input: Node) -> Node {
         let ec = self.emit_context;
         if !self
@@ -586,7 +586,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:1156 DeclarationTransformer.visitDeclarationStatements
+    // Go: transformers/declarations/transform.go:1216 DeclarationTransformer.visitDeclarationStatements
     pub(super) fn visit_declaration_statements(&mut self, input: Node) -> Node {
         if self.should_strip_internal(input) {
             return Node::NIL;
@@ -633,7 +633,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:1187 DeclarationTransformer.tryGetNameOfAssignedExpression
+    // Go: transformers/declarations/transform.go:1247 DeclarationTransformer.tryGetNameOfAssignedExpression
     pub(super) fn try_get_name_of_assigned_expression(&mut self, unwrapped: Node) -> Node {
         let mut name_node = Node::NIL;
         let mut name_text = "";
@@ -658,7 +658,7 @@ impl DeclarationTransformer<'_> {
         name_node
     }
 
-    // Go: transformers/declarations/transform.go:1207 DeclarationTransformer.getNameOfExportedAssignedExpression
+    // Go: transformers/declarations/transform.go:1267 DeclarationTransformer.getNameOfExportedAssignedExpression
     pub(super) fn get_name_of_exported_assigned_expression(
         &mut self,
         unwrapped: Node,
@@ -680,7 +680,7 @@ impl DeclarationTransformer<'_> {
         name_node
     }
 
-    // Go: transformers/declarations/transform.go:1222 DeclarationTransformer.transformExportAssignment
+    // Go: transformers/declarations/transform.go:1282 DeclarationTransformer.transformExportAssignment
     pub(super) fn transform_export_assignment(
         &mut self,
         input: Node,
@@ -786,7 +786,7 @@ impl DeclarationTransformer<'_> {
         f.new_syntax_list(&[statement, export_assignment])
     }
 
-    // Go: transformers/declarations/transform.go:1300 DeclarationTransformer.transformFunctionLikeToDeclaration
+    // Go: transformers/declarations/transform.go:1360 DeclarationTransformer.transformFunctionLikeToDeclaration
     pub(super) fn transform_function_like_to_declaration(
         &mut self,
         unwrapped: Node,
@@ -835,7 +835,7 @@ impl DeclarationTransformer<'_> {
         }
     }
 
-    // Go: transformers/declarations/transform.go:1326 DeclarationTransformer.transformBinaryExpressionToExportDeclaration
+    // Go: transformers/declarations/transform.go:1386 DeclarationTransformer.transformBinaryExpressionToExportDeclaration
     pub(super) fn transform_binary_expression_to_export_declaration(
         &mut self,
         input: Node,
@@ -868,7 +868,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1345 DeclarationTransformer.transformCommonJSExport
+    // Go: transformers/declarations/transform.go:1405 DeclarationTransformer.transformCommonJSExport
     pub(super) fn transform_common_js_export(&mut self, input: Node, name: Node) -> Node {
         let res = self.transform_common_js_export_worker(input, name);
         if res.is_nil() {
@@ -877,7 +877,7 @@ impl DeclarationTransformer<'_> {
         self.wrap_in_cjs_export_namespace(res)
     }
 
-    // Go: transformers/declarations/transform.go:1353 DeclarationTransformer.transformCommonJSExportWorker
+    // Go: transformers/declarations/transform.go:1413 DeclarationTransformer.transformCommonJSExportWorker
     pub(super) fn transform_common_js_export_worker(&mut self, input: Node, name: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -1134,7 +1134,7 @@ fn is_cjs_require_importable_binding(elem: Node) -> bool {
         && (property_name.is_nil() || !is_dynamic_name(property_name))
 }
 
-// Go: transformers/declarations/transform.go:854 hasAnyBindingInitializers
+// Go: transformers/declarations/transform.go:871 hasAnyBindingInitializers
 fn has_any_binding_initializers(binding_pattern: Node) -> bool {
     for elem in binding_pattern.elements().iter() {
         if !is_binding_element(elem) {

@@ -111,7 +111,7 @@ pub fn is_identifier_reference(name: Node, parent: Node) -> bool {
     }
 }
 
-// Go: transformers/utilities.go:112 convertBindingElementToArrayAssignmentElement
+// Go: transformers/utilities.go:111 convertBindingElementToArrayAssignmentElement
 fn convert_binding_element_to_array_assignment_element(
     emit_context: &EmitContext,
     element: Node,
@@ -140,7 +140,7 @@ fn convert_binding_element_to_array_assignment_element(
     expression
 }
 
-// Go: transformers/utilities.go:135 convertBindingElementToObjectAssignmentElement
+// Go: transformers/utilities.go:134 convertBindingElementToObjectAssignmentElement
 fn convert_binding_element_to_object_assignment_element(
     emit_context: &EmitContext,
     element: Node,
@@ -189,9 +189,9 @@ fn convert_binding_element_to_object_assignment_element(
     assignment
 }
 
-// Go: transformers/utilities.go:169 ConvertBindingPatternToAssignmentPattern
-// Go: transformers/utilities.go:180 convertBindingElementToObjectAssignmentPattern
-// Go: transformers/utilities.go:193 convertBindingElementToArrayAssignmentPattern
+// Go: transformers/utilities.go:168 ConvertBindingPatternToAssignmentPattern
+// Go: transformers/utilities.go:179 convertBindingElementToObjectAssignmentPattern
+// Go: transformers/utilities.go:192 convertBindingElementToArrayAssignmentPattern
 pub fn convert_binding_pattern_to_assignment_pattern(
     emit_context: &EmitContext,
     element: Node,
@@ -223,7 +223,7 @@ pub fn convert_binding_pattern_to_assignment_pattern(
     pattern
 }
 
-// Go: transformers/utilities.go:206 convertBindingNameToAssignmentElementTarget
+// Go: transformers/utilities.go:205 convertBindingNameToAssignmentElementTarget
 fn convert_binding_name_to_assignment_element_target(
     emit_context: &EmitContext,
     element: Node,
@@ -234,7 +234,7 @@ fn convert_binding_name_to_assignment_element_target(
     element
 }
 
-// Go: transformers/utilities.go:213 ConvertVariableDeclarationToAssignmentExpression
+// Go: transformers/utilities.go:212 ConvertVariableDeclarationToAssignmentExpression
 pub fn convert_variable_declaration_to_assignment_expression(
     emit_context: &EmitContext,
     element: Node,
@@ -252,7 +252,7 @@ pub fn convert_variable_declaration_to_assignment_expression(
     assignment
 }
 
-// Go: transformers/utilities.go:224 SingleOrMany
+// Go: transformers/utilities.go:223 SingleOrMany
 // PORT: Go distinguishes a nil slice (result nil) from an empty one (an
 // empty SyntaxList). `None` is the nil slice.
 pub fn single_or_many(nodes: Option<&[Node]>, factory: &NodeFactory) -> Node {
@@ -265,7 +265,7 @@ pub fn single_or_many(nodes: Option<&[Node]>, factory: &NodeFactory) -> Node {
     factory.new_syntax_list(nodes)
 }
 
-// Go: transformers/utilities.go:241 IsSimpleCopiableExpression
+// Go: transformers/utilities.go:240 IsSimpleCopiableExpression
 // Used in the module transformer to check if an expression is reasonably without sideeffect,
 //
 //	and thus better to copy into multiple places rather than to cache in a temporary variable
@@ -280,7 +280,7 @@ pub fn is_simple_copiable_expression(expression: Node) -> bool {
         || is_identifier(expression)
 }
 
-// Go: transformers/utilities.go:248 IsOriginalNodeSingleLine
+// Go: transformers/utilities.go:247 IsOriginalNodeSingleLine
 pub fn is_original_node_single_line(emit_context: &EmitContext, node: Node) -> bool {
     if node.is_nil() {
         return false;
@@ -298,7 +298,7 @@ pub fn is_original_node_single_line(emit_context: &EmitContext, node: Node) -> b
     start_line == end_line
 }
 
-// Go: transformers/utilities.go:270 IsSimpleInlineableExpression
+// Go: transformers/utilities.go:269 IsSimpleInlineableExpression
 /// A simple inlinable expression is an expression which can be copied into multiple locations
 /// without risk of repeating any sideeffects and whose value could not possibly change between
 /// any such locations
@@ -306,7 +306,7 @@ pub fn is_simple_inlineable_expression(expression: Node) -> bool {
     !is_identifier(expression) && is_simple_copiable_expression(expression)
 }
 
-// Go: transformers/utilities.go:275 FindSuperStatementIndexPath
+// Go: transformers/utilities.go:274 FindSuperStatementIndexPath
 // FindSuperStatementIndexPath finds a path of indices to a statement containing a `super()` call.
 // PORT: Go returns a nil slice when there is no `super()` call; that is an
 // empty `Vec` here (Go callers only check `len`).
@@ -317,7 +317,7 @@ pub fn find_super_statement_index_path(statements: &[Node], start: usize) -> Vec
     indices
 }
 
-// Go: transformers/utilities.go:281 findSuperStatementIndexPathWorker
+// Go: transformers/utilities.go:280 findSuperStatementIndexPathWorker
 fn find_super_statement_index_path_worker(
     statements: &[Node],
     start: usize,
@@ -341,7 +341,7 @@ fn find_super_statement_index_path_worker(
     None
 }
 
-// Go: transformers/utilities.go:296 GetSuperCallFromStatement
+// Go: transformers/utilities.go:295 GetSuperCallFromStatement
 // GetSuperCallFromStatement extracts the super() call expression from an expression statement, if any.
 pub fn get_super_call_from_statement(statement: Node) -> Node {
     if !is_expression_statement(statement) {
@@ -354,7 +354,7 @@ pub fn get_super_call_from_statement(statement: Node) -> Node {
     Node::NIL
 }
 
-// Go: transformers/utilities.go:308 MoveRangePastModifiers
+// Go: transformers/utilities.go:307 MoveRangePastModifiers
 // MoveRangePastModifiers returns a text range that starts past any modifiers on the node.
 pub fn move_range_past_modifiers(node: Node) -> TextRange {
     if is_property_declaration(node) || is_method_declaration(node) {
@@ -372,7 +372,7 @@ pub fn move_range_past_modifiers(node: Node) -> TextRange {
     move_range_past_decorators(node)
 }
 
-// Go: transformers/utilities.go:325 MoveRangePastDecorators
+// Go: transformers/utilities.go:324 MoveRangePastDecorators
 // MoveRangePastDecorators returns a text range that starts past any decorators on the node.
 pub fn move_range_past_decorators(node: Node) -> TextRange {
     let mut last_decorator = Node::NIL;
@@ -391,7 +391,7 @@ pub fn move_range_past_decorators(node: Node) -> TextRange {
     node.loc()
 }
 
-// Go: transformers/utilities.go:341 GetNonAssignmentOperatorForCompoundAssignment
+// Go: transformers/utilities.go:340 GetNonAssignmentOperatorForCompoundAssignment
 // GetNonAssignmentOperatorForCompoundAssignment returns the non-assignment operator for a compound assignment.
 pub fn get_non_assignment_operator_for_compound_assignment(kind: SyntaxKind) -> SyntaxKind {
     match kind {

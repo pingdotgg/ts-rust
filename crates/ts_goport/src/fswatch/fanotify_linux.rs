@@ -475,7 +475,7 @@ impl WatcherImpl for FanotifyBackend {
         Ok(())
     }
 
-    // Go: fanotify_linux.go:736 fanotifyBackend.closeWatch
+    // Go: fanotify_linux.go:738 fanotifyBackend.closeWatch
     fn close_watch(&self, w: &Arc<DirWatch>) -> Result<(), GoError> {
         let mut l = self.locked.lock().unwrap();
         let fanotify_fd = l.fanotify_fd;
@@ -682,7 +682,7 @@ impl FanotifyBackend {
         Ok(())
     }
 
-    // Go: fanotify_linux.go:439 fanotifyBackend.handleOverflow
+    // Go: fanotify_linux.go:441 fanotifyBackend.handleOverflow
     pub fn handle_overflow(&self, touched: &mut FxHashMap<usize, Arc<DirWatch>>) {
         let _b = self.base.mu.lock().unwrap();
         let l = self.locked.lock().unwrap();
@@ -700,7 +700,7 @@ impl FanotifyBackend {
         }
     }
 
-    // Go: fanotify_linux.go:455 fanotifyBackend.handleRenameEvent
+    // Go: fanotify_linux.go:457 fanotifyBackend.handleRenameEvent
     pub fn handle_rename_event(
         &self,
         mask: u64,
@@ -774,7 +774,7 @@ impl FanotifyBackend {
             .unwrap_or_default()
     }
 
-    // Go: fanotify_linux.go:497 fanotifyBackend.handleParsedEvent
+    // Go: fanotify_linux.go:499 fanotifyBackend.handleParsedEvent
     pub fn handle_parsed_event(
         &self,
         mask: u64,
@@ -797,7 +797,7 @@ impl FanotifyBackend {
         }
     }
 
-    // Go: fanotify_linux.go:511 fanotifyBackend.handleSubscription
+    // Go: fanotify_linux.go:513 fanotifyBackend.handleSubscription
     pub fn handle_subscription(
         &self,
         mask: u64,
@@ -907,7 +907,7 @@ impl FanotifyBackend {
         touched
     }
 
-    // Go: fanotify_linux.go:696 fanotifyBackend.dropSubsForPathLocked
+    // Go: fanotify_linux.go:698 fanotifyBackend.dropSubsForPathLocked
     /// dropSubsForPathLocked removes every subscription whose s.path equals
     /// path, regardless of which fanotify handle key it lives under. Must be
     /// called with b.mu held.
@@ -919,7 +919,7 @@ impl FanotifyBackend {
         });
     }
 
-    // Go: fanotify_linux.go:719 fanotifyBackend.dropSubsForPathAndDescendantsLocked
+    // Go: fanotify_linux.go:721 fanotifyBackend.dropSubsForPathAndDescendantsLocked
     /// dropSubsForPathAndDescendantsLocked removes every subscription whose
     /// s.path equals path or lives strictly under path. The kernel mark on
     /// the moved-out inode itself remains active (fanotify provides no
@@ -956,7 +956,7 @@ pub fn maybe_wrap_unsupported_filesystem(err: GoError) -> GoError {
     err
 }
 
-// Go: fanotify_linux.go:602 parseFanotifyDfidNames
+// Go: fanotify_linux.go:604 parseFanotifyDfidNames
 /// parseFanotifyDfidNames extracts DFID_NAME info records from the event's
 /// info record area. Returns a primary record (DFID_NAME or OLD_DFID_NAME)
 /// and an optional second record (NEW_DFID_NAME, for FAN_RENAME events).
@@ -1018,7 +1018,7 @@ pub fn parse_fanotify_dfid_names(
     (primary, rename)
 }
 
-// Go: fanotify_linux.go:649 parseFanotifyFidRecord
+// Go: fanotify_linux.go:651 parseFanotifyFidRecord
 /// parseFanotifyFidRecord parses a single fanotify_event_info_fid record.
 pub fn parse_fanotify_fid_record(data: &[u8], has_name: bool) -> Option<FanotifyDfidName> {
     const INFO_HDR_SIZE: usize = 4;

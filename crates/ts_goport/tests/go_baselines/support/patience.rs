@@ -406,7 +406,7 @@ pub fn unified_diff_text(diffs: &[DiffLine<'_>]) -> String {
     )
 }
 
-// Go: stringutil/util.go:87 SplitLines
+// Go: stringutil/util.go:89 SplitLines
 /// Splits `text` at `\r\n`, `\r` and `\n`. A final line break does not add
 /// an empty line.
 pub fn split_lines(text: &str) -> Vec<&str> {

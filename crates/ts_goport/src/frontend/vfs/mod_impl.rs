@@ -475,7 +475,7 @@ impl Common {
     }
 }
 
-// Go: internal.go:158 decodeBytes
+// Go: internal.go:159 decodeBytes
 // PORT: takes the bytes instead of a Go string that holds them. Go returns
 // the bytes unchanged, so a Go string can hold invalid UTF-8. A Rust String
 // cannot, so the text is the port form of the Go string
@@ -505,7 +505,7 @@ pub(super) fn decode_bytes(mut s: Vec<u8>) -> (String, bool) {
     (crate::scanner_util::go_string_from_bytes(s), true)
 }
 
-// Go: internal.go:176 decodeUtf16
+// Go: internal.go:177 decodeUtf16
 // PORT: `order binary.ByteOrder` is `big_endian`. Go `binary.Read` reads
 // len(s)/2 values and ignores an odd last byte; it cannot fail here.
 // `utf16.Decode` replaces unpaired surrogates with U+FFFD, like

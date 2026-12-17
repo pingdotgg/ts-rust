@@ -106,7 +106,7 @@ pub enum SyntheticImportKind {
     JsxRuntime,
 }
 
-// Go: fileInclude.go:44 referenceFileLocation
+// Go: fileInclude.go:66 referenceFileLocation
 // PORT: `node` is `Node::NIL` for the Go nil. `ref_` is `None` for the Go nil.
 #[derive(Clone)]
 pub struct ReferenceFileLocation {
@@ -118,7 +118,7 @@ pub struct ReferenceFileLocation {
 }
 
 impl ReferenceFileLocation {
-    // Go: fileInclude.go:52 (*referenceFileLocation).text
+    // Go: fileInclude.go:74 (*referenceFileLocation).text
     #[must_use]
     pub fn text(&self) -> String {
         if !self.node.is_nil() {
@@ -139,7 +139,7 @@ impl ReferenceFileLocation {
         }
     }
 
-    // Go: fileInclude.go:64 (*referenceFileLocation).diagnosticAt
+    // Go: fileInclude.go:86 (*referenceFileLocation).diagnosticAt
     #[must_use]
     pub fn diagnostic_at(&self, message: &'static Message, args: Vec<String>) -> Diagnostic {
         if !self.node.is_nil() {
@@ -155,7 +155,7 @@ impl ReferenceFileLocation {
     }
 }
 
-// Go: fileInclude.go:72 automaticTypeDirectiveFileData
+// Go: fileInclude.go:94 automaticTypeDirectiveFileData
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AutomaticTypeDirectiveFileData {
     pub type_reference: String,
@@ -163,7 +163,7 @@ pub struct AutomaticTypeDirectiveFileData {
 }
 
 impl FileIncludeReason {
-    // Go: fileInclude.go:77 (*FileIncludeReason).asIndex
+    // Go: fileInclude.go:99 (*FileIncludeReason).asIndex
     // PORT: a Go failed type assertion panics.
     #[must_use]
     pub fn as_index(&self) -> i32 {
@@ -173,7 +173,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:81 (*FileIncludeReason).asLibFileIndex
+    // Go: fileInclude.go:103 (*FileIncludeReason).asLibFileIndex
     #[must_use]
     pub fn as_lib_file_index(&self) -> (i32, bool) {
         match &self.data {
@@ -182,14 +182,14 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:85 (*FileIncludeReason).isReferencedFile
+    // Go: fileInclude.go:107 (*FileIncludeReason).isReferencedFile
     // PORT: the Go nil receiver check is on the caller (`Option`).
     #[must_use]
     pub fn is_referenced_file(&self) -> bool {
         self.kind <= FileIncludeKind::LIB_REFERENCE_DIRECTIVE
     }
 
-    // Go: fileInclude.go:89 (*FileIncludeReason).asReferencedFileData
+    // Go: fileInclude.go:111 (*FileIncludeReason).asReferencedFileData
     #[must_use]
     pub fn as_referenced_file_data(&self) -> &ReferencedFileData {
         match &self.data {
@@ -198,7 +198,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:93 (*FileIncludeReason).asAutomaticTypeDirectiveFileData
+    // Go: fileInclude.go:115 (*FileIncludeReason).asAutomaticTypeDirectiveFileData
     #[must_use]
     pub fn as_automatic_type_directive_file_data(&self) -> &AutomaticTypeDirectiveFileData {
         match &self.data {
@@ -289,7 +289,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:148 (*FileIncludeReason).toDiagnostic
+    // Go: fileInclude.go:172 (*FileIncludeReason).toDiagnostic
     // ts#64519: the diagnostic is cached by the program, not by the reason,
     // so a program that shares the reasons (`ReuseProgram`) computes its
     // own. PORT: Go returns the cached pointer; this returns a copy.
@@ -327,7 +327,7 @@ impl FileIncludeReason {
             .clone()
     }
 
-    // Go: fileInclude.go:165 (*FileIncludeReason).computeDiagnostic
+    // Go: fileInclude.go:189 (*FileIncludeReason).computeDiagnostic
     #[must_use]
     pub fn compute_diagnostic(
         &self,
@@ -437,7 +437,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:219 (*FileIncludeReason).computeReferenceFileDiagnostic
+    // Go: fileInclude.go:243 (*FileIncludeReason).computeReferenceFileDiagnostic
     #[must_use]
     pub fn compute_reference_file_diagnostic(
         &self,
@@ -522,7 +522,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:258 (*FileIncludeReason).toRelatedInfo
+    // Go: fileInclude.go:282 (*FileIncludeReason).toRelatedInfo
     // PORT: Go nil is `None`. The tsoptions syntax helpers return
     // `Node::NIL` for the Go nil.
     #[must_use]
@@ -646,7 +646,7 @@ impl FileIncludeReason {
         None
     }
 
-    // Go: fileInclude.go:303 (*FileIncludeReason).computeReferenceFileRelatedInfo
+    // Go: fileInclude.go:327 (*FileIncludeReason).computeReferenceFileRelatedInfo
     #[must_use]
     pub fn compute_reference_file_related_info(&self, program: &NewProgram) -> Option<Diagnostic> {
         let reference_location = program

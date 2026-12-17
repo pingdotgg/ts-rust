@@ -197,7 +197,7 @@ struct RawMessage {
 
 json_struct!(struct RawMessage { jsonrpc: "jsonrpc" plain, method: "method" plain, id: "id" plain, params: "params" plain, result: "result" plain, error: "error" plain, });
 
-// Go: jsonrpc.go:80 RequestMessage
+// Go: jsonrpc.go:82 RequestMessage
 #[derive(Debug, Default)]
 pub struct RequestMessage {
     pub jsonrpc: crate::jsonrpc::JSONRPCVersion,
@@ -207,7 +207,7 @@ pub struct RequestMessage {
 }
 
 impl RequestMessage {
-    // Go: jsonrpc.go:91 Message
+    // Go: jsonrpc.go:19 Message
     // PORT: Go wraps the pointer; Rust moves the request into the message.
     pub fn message(self) -> Message {
         let mut kind = crate::jsonrpc::MessageKind::REQUEST;
@@ -220,7 +220,7 @@ impl RequestMessage {
         }
     }
 
-    // Go: jsonrpc.go:102 UnmarshalJSON
+    // Go: jsonrpc.go:100 UnmarshalJSON
     pub fn unmarshal_json(&mut self, data: &[u8]) -> Result<(), GoError> {
         let mut raw = RawRequestMessage::default();
         // Go `json.Unmarshal(data, &raw)`, with the v2 error texts.
@@ -277,7 +277,7 @@ struct RawRequestMessage {
 
 json_struct!(struct RawRequestMessage { jsonrpc: "jsonrpc" plain, id: "id" plain, method: "method" plain, params: "params" plain, });
 
-// Go: jsonrpc.go:118 ResponseMessage
+// Go: jsonrpc.go:120 ResponseMessage
 // PORT: `id` has no omitzero in Go, so a nil id writes `null`.
 #[derive(Debug, Default)]
 pub struct ResponseMessage {
@@ -288,7 +288,7 @@ pub struct ResponseMessage {
 }
 
 impl ResponseMessage {
-    // Go: jsonrpc.go:132 Message
+    // Go: jsonrpc.go:19 Message
     // PORT: Go wraps the pointer; Rust moves the response into the message.
     pub fn message(self) -> Message {
         Message {

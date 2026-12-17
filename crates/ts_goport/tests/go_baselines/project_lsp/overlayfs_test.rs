@@ -16,7 +16,7 @@ use ts_goport::project::{
 use super::util::uri;
 use crate::support::vfstest;
 
-// Go: overlayfs_test.go:16 createOverlayFS
+// Go: overlayfs_test.go:17 createOverlayFS
 fn create_overlay_fs() -> Rc<OverlayFS> {
     let test_fs = vfstest::from_map(
         [
@@ -68,7 +68,7 @@ fn file(fs: &OverlayFS, u: &str) -> Rc<dyn FileHandle> {
     fs.get_file(&uri(u).file_name()).expect("file handle")
 }
 
-// Go: overlayfs_test.go:37 TestProcessChanges/multiple opens should panic
+// Go: overlayfs_test.go:14 TestProcessChanges/multiple opens should panic
 #[test]
 fn multiple_opens_should_panic() {
     let fs = create_overlay_fs();
@@ -95,7 +95,7 @@ fn multiple_opens_should_panic() {
     assert!(panicked);
 }
 
-// Go: overlayfs_test.go:69 TestProcessChanges/watch create then delete becomes nothing
+// Go: overlayfs_test.go:14 TestProcessChanges/watch create then delete becomes nothing
 #[test]
 fn watch_create_then_delete_becomes_nothing() {
     let fs = create_overlay_fs();
@@ -109,7 +109,7 @@ fn watch_create_then_delete_becomes_nothing() {
     assert!(result.is_empty());
 }
 
-// Go: overlayfs_test.go:88 TestProcessChanges/watch delete then create becomes change
+// Go: overlayfs_test.go:14 TestProcessChanges/watch delete then create becomes change
 #[test]
 fn watch_delete_then_create_becomes_change() {
     let fs = create_overlay_fs();
@@ -126,7 +126,7 @@ fn watch_delete_then_create_becomes_change() {
     assert!(result.changed.contains(&uri(TEST_URI1)));
 }
 
-// Go: overlayfs_test.go:110 TestProcessChanges/multiple watch changes deduplicated
+// Go: overlayfs_test.go:14 TestProcessChanges/multiple watch changes deduplicated
 #[test]
 fn multiple_watch_changes_deduplicated() {
     let fs = create_overlay_fs();
@@ -144,7 +144,7 @@ fn multiple_watch_changes_deduplicated() {
     assert!(result.disk_changed.contains(&uri(TEST_URI1)));
 }
 
-// Go: overlayfs_test.go:135 TestProcessChanges/save marks overlay as matching disk
+// Go: overlayfs_test.go:14 TestProcessChanges/save marks overlay as matching disk
 #[test]
 fn save_marks_overlay_as_matching_disk() {
     let fs = create_overlay_fs();
@@ -168,7 +168,7 @@ fn save_marks_overlay_as_matching_disk() {
     assert!(fh.matches_disk_text());
 }
 
-// Go: overlayfs_test.go:167 TestProcessChanges/save followed by edit records disk change
+// Go: overlayfs_test.go:14 TestProcessChanges/save followed by edit records disk change
 #[test]
 fn save_followed_by_edit_records_disk_change() {
     let fs = create_overlay_fs();
@@ -199,7 +199,7 @@ fn save_followed_by_edit_records_disk_change() {
     assert!(!file(&fs, TEST_URI1).matches_disk_text());
 }
 
-// Go: overlayfs_test.go:203 TestProcessChanges (the body of the table)
+// Go: overlayfs_test.go:14 TestProcessChanges (the body of the table)
 fn disk_change_then_transition(disk_change: FileChangeKind, transition: FileChangeKind) {
     let fs = create_overlay_fs();
     const SAVED_CONTENT: &str = "const x = 1;";
@@ -230,25 +230,25 @@ fn disk_change_then_transition(disk_change: FileChangeKind, transition: FileChan
     assert_eq!(result.changed.len(), 0);
 }
 
-// Go: overlayfs_test.go:203 TestProcessChanges/watch then open
+// Go: overlayfs_test.go:14 TestProcessChanges/watch then open
 #[test]
 fn watch_then_open() {
     disk_change_then_transition(FileChangeKind::WATCH_CHANGE, FileChangeKind::OPEN);
 }
 
-// Go: overlayfs_test.go:204 TestProcessChanges/save then reopen
+// Go: overlayfs_test.go:14 TestProcessChanges/save then reopen
 #[test]
 fn save_then_reopen() {
     disk_change_then_transition(FileChangeKind::SAVE, FileChangeKind::OPEN);
 }
 
-// Go: overlayfs_test.go:205 TestProcessChanges/save then close
+// Go: overlayfs_test.go:14 TestProcessChanges/save then close
 #[test]
 fn save_then_close() {
     disk_change_then_transition(FileChangeKind::SAVE, FileChangeKind::CLOSE);
 }
 
-// Go: overlayfs_test.go:166 TestProcessChanges/open falls back to file extension for unknown language kind
+// Go: overlayfs_test.go:14 TestProcessChanges/open falls back to file extension for unknown language kind
 #[test]
 fn open_falls_back_to_file_extension_for_unknown_language_kind() {
     let fs = create_overlay_fs();
@@ -265,7 +265,7 @@ fn open_falls_back_to_file_extension_for_unknown_language_kind() {
     assert_eq!(fh.kind(), ScriptKind::TS);
 }
 
-// Go: overlayfs_test.go:187 TestProcessChanges/open extensionless file preserves unknown script kind
+// Go: overlayfs_test.go:14 TestProcessChanges/open extensionless file preserves unknown script kind
 // PORT: tsgo #4712 renamed this #4628 test (was "open extensionless file with
 // unknown language kind falls back to TS") and flipped it to `ScriptKindUnknown`.
 #[test]
@@ -284,7 +284,7 @@ fn open_extensionless_file_preserves_unknown_script_kind() {
     assert_eq!(fh.kind(), ScriptKind::UNKNOWN);
 }
 
-// Go: overlayfs_test.go:207 TestProcessChanges/extensionless disk file preserves unknown script kind
+// Go: overlayfs_test.go:14 TestProcessChanges/extensionless disk file preserves unknown script kind
 // PORT: tsgo #4712 renamed this #4628 test (was "extensionless disk file falls
 // back to TS") and flipped it to `ScriptKindUnknown`.
 #[test]
@@ -295,7 +295,7 @@ fn extensionless_disk_file_preserves_unknown_script_kind() {
     assert_eq!(fh.kind(), ScriptKind::UNKNOWN);
 }
 
-// Go: overlayfs_test.go:186 TestProcessChanges/watch change on overlay marks as not matching disk
+// Go: overlayfs_test.go:14 TestProcessChanges/watch change on overlay marks as not matching disk
 #[test]
 fn watch_change_on_overlay_marks_as_not_matching_disk() {
     let fs = create_overlay_fs();
@@ -322,7 +322,7 @@ fn watch_change_on_overlay_marks_as_not_matching_disk() {
     assert!(!file(&fs, TEST_URI1).matches_disk_text());
 }
 
-// Go: overlayfs_test.go:326 TestProcessChanges/save and watch create compare overlay with disk in either order (the body of the table)
+// Go: overlayfs_test.go:14 TestProcessChanges/save and watch create compare overlay with disk in either order (the body of the table)
 fn compares_overlay_with_disk(changes: [FileChangeKind; 2]) {
     let fs = create_overlay_fs();
     const OVERLAY_CONTENT: &str = "const value = 'overlay';";
@@ -341,19 +341,19 @@ fn compares_overlay_with_disk(changes: [FileChangeKind; 2]) {
     assert!(!file.matches_disk_text());
 }
 
-// Go: overlayfs_test.go:333 TestProcessChanges/save and watch create compare overlay with disk in either order/save then create
+// Go: overlayfs_test.go:14 TestProcessChanges/save and watch create compare overlay with disk in either order/save then create
 #[test]
 fn save_then_create() {
     compares_overlay_with_disk([FileChangeKind::SAVE, FileChangeKind::WATCH_CREATE]);
 }
 
-// Go: overlayfs_test.go:340 TestProcessChanges/save and watch create compare overlay with disk in either order/create then save
+// Go: overlayfs_test.go:14 TestProcessChanges/save and watch create compare overlay with disk in either order/create then save
 #[test]
 fn create_then_save() {
     compares_overlay_with_disk([FileChangeKind::WATCH_CREATE, FileChangeKind::SAVE]);
 }
 
-// Go: overlayfs_test.go:221 TestProcessChanges/save without overlay should not panic
+// Go: overlayfs_test.go:14 TestProcessChanges/save without overlay should not panic
 #[test]
 fn save_without_overlay_should_not_panic() {
     let fs = create_overlay_fs();
@@ -364,7 +364,7 @@ fn save_without_overlay_should_not_panic() {
     assert!(result.changed.contains(&uri(TEST_URI1)));
 }
 
-// Go: overlayfs_test.go:268 TestProcessChanges/close and change without overlay should not panic (ts#64036)
+// Go: overlayfs_test.go:14 TestProcessChanges/close and change without overlay should not panic (ts#64036)
 #[test]
 fn close_and_change_without_overlay_should_not_panic() {
     let fs = create_overlay_fs();
@@ -397,7 +397,7 @@ fn close_and_change_without_overlay_should_not_panic() {
     assert!(result.is_empty());
 }
 
-// Go: overlayfs_test.go:238 TestProcessChanges/close then open in same batch marks as changed
+// Go: overlayfs_test.go:14 TestProcessChanges/close then open in same batch marks as changed
 #[test]
 fn close_then_open_in_same_batch_marks_as_changed() {
     let fs = create_overlay_fs();
@@ -436,7 +436,7 @@ fn close_then_open_in_same_batch_marks_as_changed() {
     assert_eq!(fh.content(), "const x = 2;");
 }
 
-// Go: overlayfs_test.go:356 TestOverlayFSFileSystem (ts#64291)
+// Go: overlayfs_test.go:476 TestOverlayFSFileSystem (ts#64291)
 #[test]
 fn overlay_fs_file_system() {
     let host = vfstest::from_map(

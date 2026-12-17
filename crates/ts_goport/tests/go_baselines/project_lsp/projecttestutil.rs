@@ -27,7 +27,7 @@ use ts_goport::project::{
 
 use crate::support::vfstest::{MapFile, MapFs};
 
-// Go: projecttestutil.go:33 TestTypingsLocation
+// Go: projecttestutil.go:28 TestTypingsLocation
 pub const TEST_TYPINGS_LOCATION: &str = "/home/src/Library/Caches/typescript";
 
 /// Go `map[string]any` of file contents (strings, bytes or `vfstest.Symlink`).
@@ -157,7 +157,7 @@ pub type RefreshCodeLensFunc = Box<dyn Fn(&Context) -> Result<(), GoError>>;
 pub type RegisterContentMapperSelectorsFunc =
     Box<dyn Fn(&Context, &[ContentMapperSelector]) -> Result<(), GoError>>;
 
-// Go: clientmock_generated.go:58 ClientMock
+// Go: clientmock_generated.go:71 ClientMock
 #[derive(Default)]
 pub struct ClientMock {
     pub watch_files_func: RefCell<Option<WatchFilesFunc>>,
@@ -335,7 +335,7 @@ pub struct NpmInstallCall {
 
 pub type NpmInstallFunc = Box<dyn Fn(&Context, &str, &[String]) -> (Vec<u8>, Option<GoError>)>;
 
-// Go: npmexecutormock_generated.go:28 NpmExecutorMock
+// Go: npmexecutormock_generated.go:33 NpmExecutorMock
 #[derive(Default)]
 pub struct NpmExecutorMock {
     pub npm_install_func: RefCell<Option<NpmInstallFunc>>,
@@ -376,7 +376,7 @@ impl ata::NpmExecutor for NpmExecutorMock {
 // SessionUtils
 // ---------------------------------------------------------------------------
 
-// Go: projecttestutil.go:36 TypingsInstallerOptions
+// Go: projecttestutil.go:32 TypingsInstallerOptions
 #[derive(Clone, Default)]
 pub struct TypingsInstallerOptions {
     pub types_registry: Vec<String>,
@@ -384,7 +384,7 @@ pub struct TypingsInstallerOptions {
     pub package_to_file: BTreeMap<String, String>,
 }
 
-// Go: projecttestutil.go:41 SessionUtils
+// Go: projecttestutil.go:37 SessionUtils
 pub struct SessionUtils {
     current_directory: String,
     fs_from_file_map: Option<MapFs>,
@@ -396,22 +396,22 @@ pub struct SessionUtils {
 }
 
 impl SessionUtils {
-    // Go: projecttestutil.go:51 FsFromFileMap
+    // Go: projecttestutil.go:47 FsFromFileMap
     pub fn fs_from_file_map(&self) -> &MapFs {
         self.fs_from_file_map.as_ref().expect("no file map")
     }
 
-    // Go: projecttestutil.go:55 Client
+    // Go: projecttestutil.go:51 Client
     pub fn client(&self) -> &Rc<ClientMock> {
         &self.client
     }
 
-    // Go: projecttestutil.go:59 NpmExecutor
+    // Go: projecttestutil.go:55 NpmExecutor
     pub fn npm_executor(&self) -> &Rc<NpmExecutorMock> {
         &self.npm_executor
     }
 
-    // Go: projecttestutil.go:63 SetupNpmExecutorForTypingsInstaller
+    // Go: projecttestutil.go:59 SetupNpmExecutorForTypingsInstaller
     fn setup_npm_executor_for_typings_installer(&self) {
         let Some(ti_options) = self.ti_options.clone() else {
             return;
@@ -499,7 +499,7 @@ impl SessionUtils {
         &self.fs
     }
 
-    // Go: projecttestutil.go:125 WatchesFile
+    // Go: projecttestutil.go:124 WatchesFile
     // WatchesFile reports whether any registered file watcher would match the given
     // file path. It handles both absolute glob patterns and relative patterns with
     // a base URI. On case-insensitive file systems the paths in glob patterns are
@@ -538,7 +538,7 @@ impl SessionUtils {
         false
     }
 
-    // Go: projecttestutil.go:151 Logs
+    // Go: projecttestutil.go:158 Logs
     pub fn logs(&self) -> String {
         self.logger.string()
     }
@@ -553,7 +553,7 @@ fn fs_error(err: FsError) -> GoError {
     gostd::errors::new(format!("{err:?}"))
 }
 
-// Go: projecttestutil.go:166 TypesRegistryConfigText
+// Go: projecttestutil.go:173 TypesRegistryConfigText
 // PORT: Go ranges over the `TypesRegistryConfig` map in random order; the
 // port uses the Go literal order.
 pub fn types_registry_config_text() -> String {
@@ -567,7 +567,7 @@ pub fn types_registry_config_text() -> String {
     result
 }
 
-// Go: projecttestutil.go:186 TypesRegistryConfig
+// Go: projecttestutil.go:193 TypesRegistryConfig
 pub fn types_registry_config() -> Vec<(&'static str, &'static str)> {
     vec![
         ("latest", "1.3.0"),
@@ -582,7 +582,7 @@ pub fn types_registry_config() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-// Go: projecttestutil.go:203 createTypesRegistryFileContent
+// Go: projecttestutil.go:210 createTypesRegistryFileContent
 pub fn create_types_registry_file_content(ti_options: &TypingsInstallerOptions) -> String {
     let mut builder = String::new();
     builder.push_str("{\n  \"entries\": {");
@@ -600,7 +600,7 @@ pub fn create_types_registry_file_content(ti_options: &TypingsInstallerOptions) 
     builder
 }
 
-// Go: projecttestutil.go:220 appendTypesRegistryConfig
+// Go: projecttestutil.go:227 appendTypesRegistryConfig
 fn append_types_registry_config(builder: &mut String, index: usize, entry: &str) {
     if index > 0 {
         builder.push(',');
@@ -611,12 +611,12 @@ fn append_types_registry_config(builder: &mut String, index: usize, entry: &str)
     ));
 }
 
-// Go: projecttestutil.go:227 Setup
+// Go: projecttestutil.go:234 Setup
 pub fn setup(files: FileMap) -> (Rc<Session>, SessionUtils) {
     setup_with_typings_installer(files, TypingsInstallerOptions::default())
 }
 
-// Go: projecttestutil.go:265 SetupWithOptions
+// Go: projecttestutil.go:272 SetupWithOptions
 pub fn setup_with_options(files: FileMap, options: SessionOptions) -> (Rc<Session>, SessionUtils) {
     setup_with_options_and_typings_installer(
         files,
@@ -625,7 +625,7 @@ pub fn setup_with_options(files: FileMap, options: SessionOptions) -> (Rc<Sessio
     )
 }
 
-// Go: projecttestutil.go:269 SetupWithTypingsInstaller
+// Go: projecttestutil.go:276 SetupWithTypingsInstaller
 pub fn setup_with_typings_installer(
     files: FileMap,
     ti_options: TypingsInstallerOptions,
@@ -633,7 +633,7 @@ pub fn setup_with_typings_installer(
     setup_with_options_and_typings_installer(files, None, ti_options)
 }
 
-// Go: projecttestutil.go:273 SetupWithOptionsAndTypingsInstaller
+// Go: projecttestutil.go:280 SetupWithOptionsAndTypingsInstaller
 pub fn setup_with_options_and_typings_installer(
     files: FileMap,
     options: Option<SessionOptions>,
@@ -644,7 +644,7 @@ pub fn setup_with_options_and_typings_installer(
     (session, session_utils)
 }
 
-// Go: projecttestutil.go:280 WithRequestID
+// Go: projecttestutil.go:287 WithRequestID
 pub fn with_request_id(ctx: &Context) -> Context {
     ts_goport::frontend::core_context::with_request_id(ctx, "0")
 }
@@ -679,7 +679,7 @@ pub fn session_options(current_directory: &str) -> SessionOptions {
     }
 }
 
-// Go: projecttestutil.go:284 GetSessionInitOptions
+// Go: projecttestutil.go:291 GetSessionInitOptions
 pub fn get_session_init_options(
     files: FileMap,
     options: Option<SessionOptions>,

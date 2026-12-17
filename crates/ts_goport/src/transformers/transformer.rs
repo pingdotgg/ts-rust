@@ -85,7 +85,7 @@ pub struct TransformOptions<'a> {
 /// A constructed transformer (Go `*transformers.Transformer`).
 pub type TransformerBox<'a> = Box<dyn NodeVisitor<'a> + 'a>;
 
-// Go: transformers/chain.go:37 TransformerFactory
+// Go: transformers/chain.go:38 TransformerFactory
 /// Go `TransformerFactory`. `None` is Go nil.
 pub type TransformerFactory = for<'a> fn(&TransformOptions<'a>) -> Option<TransformerBox<'a>>;
 

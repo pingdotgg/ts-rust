@@ -60,7 +60,7 @@ pub fn parse_lsp_flags(args: &[String]) -> Result<LSPFlags, GoError> {
     })
 }
 
-// Go: cmd/tsc/lsp.go:44 runLSP (ts#64836)
+// Go: cmd/tsc/lsp.go:42 runLSP (ts#64836)
 pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
     let Ok(flags) = parse_lsp_flags(args) else {
         return 2;
@@ -126,7 +126,7 @@ pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
     0
 }
 
-// Go: cmd/tsc/lsp.go:81 newParentProcessWatchdog
+// Go: cmd/tsc/lsp.go:92 newParentProcessWatchdog
 // newParentProcessWatchdog returns a SetParentProcessID callback if the platform
 // supports process-alive checking and no client process ID override was provided,
 // or nil otherwise.
@@ -151,7 +151,7 @@ pub fn new_parent_process_watchdog(
     }))
 }
 
-// Go: cmd/tsc/lsp.go:97 startParentProcessWatchdog
+// Go: cmd/tsc/lsp.go:108 startParentProcessWatchdog
 // startParentProcessWatchdog starts a goroutine that monitors the parent process
 // and cancels the context if the parent dies. This prevents orphaned language
 // server processes when the editor crashes or is killed.

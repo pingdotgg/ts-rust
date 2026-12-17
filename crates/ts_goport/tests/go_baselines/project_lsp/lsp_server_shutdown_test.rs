@@ -60,14 +60,14 @@ fn root_uri(uri: &str) -> lsproto::DocumentUriOrNull {
     }
 }
 
-// Go: server_test.go:46 TestGetContentMapperWorkspaceRoots/no workspace (ts#64837)
+// Go: server_test.go:43 TestGetContentMapperWorkspaceRoots/no workspace (ts#64837)
 #[test]
 fn content_mapper_workspace_roots_no_workspace() {
     let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams::default());
     assert!(roots.is_empty(), "{roots:?}");
 }
 
-// Go: server_test.go:52 TestGetContentMapperWorkspaceRoots/all file workspace folders (ts#64837)
+// Go: server_test.go:43 TestGetContentMapperWorkspaceRoots/all file workspace folders (ts#64837)
 #[test]
 fn content_mapper_workspace_roots_all_file_workspace_folders() {
     let folders = [
@@ -91,7 +91,7 @@ fn content_mapper_workspace_roots_all_file_workspace_folders() {
     assert_eq!(roots, ["/home/first", "/home/second"]);
 }
 
-// Go: server_test.go:66 TestGetContentMapperWorkspaceRoots/root URI fallback (ts#64837)
+// Go: server_test.go:43 TestGetContentMapperWorkspaceRoots/root URI fallback (ts#64837)
 #[test]
 fn content_mapper_workspace_roots_root_uri_fallback() {
     let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams {
@@ -219,7 +219,7 @@ fn server_outgoing_queue_does_not_block_without_writer() {
     }
 }
 
-// Go: server_test.go:150 TestWriteLoopRecoversFromUnserializableResponse
+// Go: server_test.go:184 TestWriteLoopRecoversFromUnserializableResponse
 // PORT: Go renamed `server_shutdown_test.go` to `server_test.go` (#4896);
 // this file keeps its name. The Go bad result is a selection range 20000
 // levels deep, which the Go JSON encoder rejects (jsontext
@@ -241,7 +241,7 @@ impl ts_goport::frontend::json_shape::Custom<ts_goport::frontend::json_shape::Js
 }
 goport_cell::shape_custom!(ts_goport::frontend::json_shape::Json, text_only UnserializableResult);
 
-// Go: server_test.go:24 cancelingTestWriter (ts#64215)
+// Go: server_test.go:26 cancelingTestWriter (ts#64215)
 // PORT: `lsproto::Message` is not `Clone`, so the writer records what the
 // checks read from each written response: its id and its error code.
 struct CancelingTestWriter {
@@ -254,7 +254,7 @@ struct CancelingTestWriter {
 type RecordedResponse = (Option<ts_goport::jsonrpc::ID>, Option<i32>);
 
 impl lsp::Writer for CancelingTestWriter {
-    // Go: server_test.go:30 cancelingTestWriter.Write
+    // Go: server_test.go:32 cancelingTestWriter.Write
     fn write(&mut self, msg: &lsproto::Message) -> Result<(), GoError> {
         self.writer.write(msg)?;
         let resp = msg.as_response();

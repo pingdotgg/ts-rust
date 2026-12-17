@@ -37,7 +37,7 @@ fn concat_args(args: &[String], extra: &[&str]) -> Vec<String> {
         .collect()
 }
 
-// Go: tsc_test.go:2380 TestTscModuleResolution
+// Go: tsc_test.go:2947 TestTscModuleResolution
 fn tsc_module_resolution_inputs() -> Vec<TscInput> {
     fn get_build_module_resolution_in_project_ref_test_case(preserve_symlinks: bool) -> TscInput {
         TscInput {
@@ -1038,7 +1038,7 @@ fn tsc_module_resolution_watch() {
     );
 }
 
-// Go: tsc_test.go:3150 TestTscNoCheck
+// Go: tsc_test.go:3783 TestTscNoCheck
 fn tsc_no_check_inputs() -> Vec<TscInput> {
     struct NoCheckScenario {
         sub_scenario: &'static str,
@@ -1152,7 +1152,7 @@ fn tsc_no_check() {
     run_tsc_inputs("noCheck", tsc_no_check_inputs(), WatchFilter::NonWatch);
 }
 
-// Go: tsc_test.go:3233 TestTscNoEmit
+// Go: tsc_test.go:3866 TestTscNoEmit
 fn tsc_no_emit_inputs() -> Vec<TscInput> {
     struct TscNoEmitScenario {
         sub_scenario: &'static str,
@@ -1763,7 +1763,7 @@ fn tsc_no_emit_watch() {
     run_tsc_inputs("noEmit", tsc_no_emit_inputs(), WatchFilter::WatchOnly);
 }
 
-// Go: tsc_test.go:3703 TestTscNoEmitOnError
+// Go: tsc_test.go:4336 TestTscNoEmitOnError
 fn tsc_no_emit_on_error_inputs() -> Vec<TscInput> {
     struct TscNoEmitOnErrorScenario {
         sub_scenario: &'static str,
@@ -2088,7 +2088,7 @@ fn tsc_no_emit_on_error_watch() {
     );
 }
 
-// Go: tsc_test.go:3947 TestTscProjectReferences
+// Go: tsc_test.go:4580 TestTscProjectReferences
 fn tsc_project_references_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -2782,7 +2782,7 @@ fn tsc_project_references() {
     );
 }
 
-// Go: tsc_test.go:4538 TestTypeAcquisition
+// Go: tsc_test.go:5237 TestTypeAcquisition
 #[test]
 fn type_acquisition() {
     run_tsc_inputs(

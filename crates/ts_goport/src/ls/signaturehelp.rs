@@ -1663,7 +1663,7 @@ pub fn get_required_tuple_element_count(tuple_type: TypeId) -> i32 {
         .map_or(fixed_length, |i| i as i32)
 }
 
-// Go: ls/signaturehelp.go:1105 getArgumentIndex
+// Go: ls/signaturehelp.go:1101 getArgumentIndex
 pub fn get_argument_index(
     node: Node,
     arguments: NodeList,
@@ -1677,7 +1677,7 @@ pub fn get_argument_index(
     )
 }
 
-// Go: ls/signaturehelp.go:1109 getArgumentCount
+// Go: ls/signaturehelp.go:1105 getArgumentCount
 pub fn get_argument_count(
     node: Node,
     arguments: NodeList,
@@ -1691,7 +1691,7 @@ pub fn get_argument_count(
     )
 }
 
-// Go: ls/signaturehelp.go:1113 getArgumentIndexOrCount
+// Go: ls/signaturehelp.go:1109 getArgumentIndexOrCount
 pub fn get_argument_index_or_count(arguments: &[Node], node: Node, c: &mut Checker) -> i32 {
     let mut argument_index: i32 = 0;
     let mut skip_comma = false;
@@ -1734,7 +1734,7 @@ pub fn get_argument_index_or_count(arguments: &[Node], node: Node, c: &mut Check
     argument_count
 }
 
-// Go: ls/signaturehelp.go:1155 argumentOrParameterListInfo
+// Go: ls/signaturehelp.go:1151 argumentOrParameterListInfo
 #[derive(Clone, Copy, Debug)]
 pub struct ArgumentOrParameterListInfo {
     pub list: NodeList,
@@ -1743,7 +1743,7 @@ pub struct ArgumentOrParameterListInfo {
     pub arguments_span: TextRange,
 }
 
-// Go: ls/signaturehelp.go:1162 getArgumentOrParameterListInfo
+// Go: ls/signaturehelp.go:1158 getArgumentOrParameterListInfo
 pub fn get_argument_or_parameter_list_info(
     node: Node,
     source_file: Node,
@@ -1762,7 +1762,7 @@ pub fn get_argument_or_parameter_list_info(
     })
 }
 
-// Go: ls/signaturehelp.go:1179 getApplicableSpanForArguments
+// Go: ls/signaturehelp.go:1175 getApplicableSpanForArguments
 pub fn get_applicable_span_for_arguments(
     argument_list: NodeList,
     node: Node,
@@ -1796,7 +1796,7 @@ pub fn get_applicable_span_for_arguments(
     TextRange::new(applicable_span_start, applicable_span_end)
 }
 
-// Go: ls/signaturehelp.go:1211 ensureMinimumSpanSize
+// Go: ls/signaturehelp.go:1207 ensureMinimumSpanSize
 // ensureMinimumSpanSize ensures that a span includes at least one position.
 // TextRange.Contains uses a half-open interval, so an empty span would not contain
 // the cursor immediately after typing an opening paren in a call like foo(bar(|)).
@@ -1807,14 +1807,14 @@ pub fn ensure_minimum_span_size(start: i32, end: i32) -> i32 {
     end
 }
 
-// Go: ls/signaturehelp.go:1218 argumentOrParameterListAndIndex
+// Go: ls/signaturehelp.go:1214 argumentOrParameterListAndIndex
 #[derive(Clone, Copy, Debug)]
 pub struct ArgumentOrParameterListAndIndex {
     pub list: NodeList,
     pub argument_index: i32,
 }
 
-// Go: ls/signaturehelp.go:1223 getArgumentOrParameterListAndIndex
+// Go: ls/signaturehelp.go:1219 getArgumentOrParameterListAndIndex
 pub fn get_argument_or_parameter_list_and_index(
     node: Node,
     source_file: Node,
@@ -1847,7 +1847,7 @@ pub fn get_argument_or_parameter_list_and_index(
     }
 }
 
-// Go: ls/signaturehelp.go:1251 getChildListThatStartsWithOpenerToken
+// Go: ls/signaturehelp.go:1247 getChildListThatStartsWithOpenerToken
 pub fn get_child_list_that_starts_with_opener_token(parent: Node, opener_token: Node) -> NodeList {
     if is_call_expression(parent) {
         if opener_token.kind() == SyntaxKind::LessThanToken {
@@ -1863,7 +1863,7 @@ pub fn get_child_list_that_starts_with_opener_token(parent: Node, opener_token: 
     NodeList::NIL
 }
 
-// Go: ls/signaturehelp.go:1268 tryGetParameterInfo
+// Go: ls/signaturehelp.go:1264 tryGetParameterInfo
 pub fn try_get_parameter_info(
     starting_token: Node,
     source_file: Node,
@@ -1910,7 +1910,7 @@ pub fn try_get_parameter_info(
     })
 }
 
-// Go: ls/signaturehelp.go:1309 chooseBetterSymbol
+// Go: ls/signaturehelp.go:1305 chooseBetterSymbol
 pub fn choose_better_symbol(s: SymbolId) -> SymbolId {
     if s.name() == INTERNAL_SYMBOL_NAME_TYPE {
         for d in s.declarations() {
@@ -1922,7 +1922,7 @@ pub fn choose_better_symbol(s: SymbolId) -> SymbolId {
     s
 }
 
-// Go: ls/signaturehelp.go:1320 getContextualSignatureLocationInfo
+// Go: ls/signaturehelp.go:1316 getContextualSignatureLocationInfo
 pub fn get_contextual_signature_location_info(
     node: Node,
     source_file: Node,
@@ -1980,7 +1980,7 @@ pub fn get_contextual_signature_location_info(
     }
 }
 
-// Go: ls/signaturehelp.go:1368 getHighestBinary
+// Go: ls/signaturehelp.go:1364 getHighestBinary
 pub fn get_highest_binary(b: Node) -> Node {
     if is_binary_expression(b.parent()) {
         return get_highest_binary(b.parent());
@@ -1988,7 +1988,7 @@ pub fn get_highest_binary(b: Node) -> Node {
     b
 }
 
-// Go: ls/signaturehelp.go:1375 countBinaryExpressionParameters
+// Go: ls/signaturehelp.go:1371 countBinaryExpressionParameters
 pub fn count_binary_expression_parameters(b: Node) -> i32 {
     if is_binary_expression(b.left()) {
         return count_binary_expression_parameters(b.left()) + 1;
@@ -1996,7 +1996,7 @@ pub fn count_binary_expression_parameters(b: Node) -> i32 {
     2
 }
 
-// Go: ls/signaturehelp.go:1382 getTokenFromNodeList
+// Go: ls/signaturehelp.go:1378 getTokenFromNodeList
 pub fn get_token_from_node_list(
     node_list: NodeList,
     node_list_parent: Node,
@@ -2034,7 +2034,7 @@ pub fn get_token_from_node_list(
     tokens
 }
 
-// Go: ls/signaturehelp.go:1406 getArgumentListInfoForTemplate
+// Go: ls/signaturehelp.go:1402 getArgumentListInfoForTemplate
 pub fn get_argument_list_info_for_template(
     tag_expression: Node,
     argument_index: i32,
@@ -2062,7 +2062,7 @@ pub fn get_argument_list_info_for_template(
     })
 }
 
-// Go: ls/signaturehelp.go:1424 getApplicableRangeForTaggedTemplate
+// Go: ls/signaturehelp.go:1420 getApplicableRangeForTaggedTemplate
 pub fn get_applicable_range_for_tagged_template(
     tagged_template: Node,
     source_file: Node,

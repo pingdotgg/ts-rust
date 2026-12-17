@@ -77,7 +77,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_program_test.go:55 TestProgramStatisticsUseAPIChecker
+    // Go: session_program_test.go:50 TestProgramStatisticsUseAPIChecker
     fn program_statistics_use_api_checker() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
         let (project_session, _) =

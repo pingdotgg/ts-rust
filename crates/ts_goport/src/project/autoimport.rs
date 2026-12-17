@@ -19,9 +19,9 @@ pub struct AutoImportBuilderFS {
     pub untracked_files: RefCell<FxHashMap<tspath::Path, Option<Rc<dyn FileHandle>>>>,
 }
 
-// Go: project/autoimport.go:20 `var _ FileSource = (*autoImportBuilderFS)(nil)`
+// Go: project/autoimport.go:21 `var _ FileSource = (*autoImportBuilderFS)(nil)`
 impl FileSource for AutoImportBuilderFS {
-    // Go: project/autoimport.go:23 FS
+    // Go: project/autoimport.go:24 FS
     // FS implements FileSource.
     fn fs(&self) -> Rc<dyn vfs::Fs> {
         self.snapshot_fs_builder.fs.clone()
@@ -130,7 +130,7 @@ pub fn new_auto_import_registry_clone_host(
 // PORT: Go `autoimport.RegistryCloneHost` embeds `module.ResolutionHost`;
 // its `FS` and `GetCurrentDirectory` are this supertrait.
 impl module::ResolutionHost for AutoImportRegistryCloneHost {
-    // Go: project/autoimport.go:95 FS
+    // Go: project/autoimport.go:85 FS
     // FS implements autoimport.RegistryCloneHost.
     fn fs(&self) -> &dyn vfs::Fs {
         &*self.fs
@@ -143,7 +143,7 @@ impl module::ResolutionHost for AutoImportRegistryCloneHost {
     }
 }
 
-// Go: project/autoimport.go:77 `var _ autoimport.RegistryCloneHost = (*autoImportRegistryCloneHost)(nil)`
+// Go: project/autoimport.go:70 `var _ autoimport.RegistryCloneHost = (*autoImportRegistryCloneHost)(nil)`
 impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
     // Go: project/autoimport.go:90 GetDefaultProject
     // GetDefaultProject implements autoimport.RegistryCloneHost.

@@ -13,12 +13,12 @@ pub struct EnteredExpression {
 }
 
 impl Checker {
-    // Go: checker/checker.go:7751 checkExpression
+    // Go: checker/checker.go:7778 checkExpression
     pub fn check_expression(&mut self, node: Node) -> TypeId {
         self.check_expression_ex(node, CheckMode::NORMAL)
     }
 
-    // Go: checker/checker.go:7755 checkExpressionEx
+    // Go: checker/checker.go:7782 checkExpressionEx
     // PORT: the steps before and after `check_expression_worker` are
     // `enter_check_expression` and `exit_check_expression`, which the binary
     // frames (`check_binary_like_expression`) also run for an operand.
@@ -74,7 +74,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:7771 checkConstEnumAccess
+    // Go: checker/checker.go:7798 checkConstEnumAccess
     pub fn check_const_enum_access(&mut self, node: Node, t: TypeId) {
         // enum object type for const enums are only permitted in:
         // - 'left' in property access
@@ -142,7 +142,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:7797 instantiateTypeWithSingleGenericCallSignature
+    // Go: checker/checker.go:7824 instantiateTypeWithSingleGenericCallSignature
     pub fn instantiate_type_with_single_generic_call_signature(
         &mut self,
         node: Node,
@@ -271,7 +271,7 @@ impl Checker {
         self.get_or_create_type_from_signature(instantiated)
     }
 
-    // Go: checker/checker.go:7882 getUniqueTypeParameters
+    // Go: checker/checker.go:7909 getUniqueTypeParameters
     pub fn get_unique_type_parameters(
         &mut self,
         context: InferenceContextId,
@@ -308,12 +308,12 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:7909 hasTypeParameterByName
+    // Go: checker/checker.go:7936 hasTypeParameterByName
     pub fn has_type_parameter_by_name(&self, type_parameters: &[TypeId], name: &str) -> bool {
         type_parameters.iter().any(|&tp| tp.symbol().name() == name)
     }
 
-    // Go: checker/checker.go:7915 getUniqueTypeParameterName
+    // Go: checker/checker.go:7942 getUniqueTypeParameterName
     pub fn get_unique_type_parameter_name(
         &self,
         type_parameters: &[TypeId],
@@ -335,7 +335,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:7929 checkExpressionWorker
+    // Go: checker/checker.go:7956 checkExpressionWorker
     pub fn check_expression_worker(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         match node.kind() {
             SyntaxKind::Identifier => return self.check_identifier(node, check_mode),
@@ -460,7 +460,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:8035 checkPrivateIdentifierExpression
+    // Go: checker/checker.go:8062 checkPrivateIdentifierExpression
     pub fn check_private_identifier_expression(&mut self, node: Node) -> TypeId {
         self.check_grammar_private_identifier_expression(node);
         let symbol = self.get_symbol_for_private_identifier_expression(node);
@@ -475,7 +475,7 @@ impl Checker {
         self.any_type
     }
 
-    // Go: checker/checker.go:8044 getSymbolForPrivateIdentifierExpression
+    // Go: checker/checker.go:8071 getSymbolForPrivateIdentifierExpression
     pub fn get_symbol_for_private_identifier_expression(&mut self, node: Node) -> SymbolId {
         let mut linked = self.linked_symbol(node);
         if linked.is_nil() {
@@ -488,7 +488,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:8052 checkSuperExpression
+    // Go: checker/checker.go:8079 checkSuperExpression
     pub fn check_super_expression(&mut self, node: Node) -> TypeId {
         let is_call_expression =
             is_call_expression(node.parent()) && node.parent().expression() == node;
@@ -664,7 +664,7 @@ impl Checker {
         self.get_type_with_this_argument(base_class_type, class_type.this_type(), false)
     }
 
-    // Go: checker/checker.go:8162 isInConstructorArgumentInitializer
+    // Go: checker/checker.go:8189 isInConstructorArgumentInitializer
     pub fn is_in_constructor_argument_initializer(
         &mut self,
         node: Node,
@@ -682,7 +682,7 @@ impl Checker {
         .is_some()
     }
 
-    // Go: checker/checker.go:8174 checkTemplateExpression
+    // Go: checker/checker.go:8201 checkTemplateExpression
     pub fn check_template_expression(&mut self, node: Node) -> TypeId {
         let template_spans = node.template_spans().nodes();
         let length = template_spans.len();
@@ -734,14 +734,14 @@ impl Checker {
         self.string_type
     }
 
-    // Go: checker/checker.go:8201 isTemplateLiteralContext
+    // Go: checker/checker.go:8228 isTemplateLiteralContext
     pub fn is_template_literal_context(&mut self, node: Node) -> bool {
         let parent = node.parent();
         is_parenthesized_expression(parent) && self.is_template_literal_context(parent)
             || is_element_access_expression(parent) && parent.argument_expression() == node
     }
 
-    // Go: checker/checker.go:8206 isTemplateLiteralContextualType
+    // Go: checker/checker.go:8233 isTemplateLiteralContextualType
     pub fn is_template_literal_contextual_type(&mut self, t: TypeId) -> bool {
         let flags = t.flags();
         flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL)
@@ -756,7 +756,7 @@ impl Checker {
             }
     }
 
-    // Go: checker/checker.go:8210 checkRegularExpressionLiteral
+    // Go: checker/checker.go:8237 checkRegularExpressionLiteral
     pub fn check_regular_expression_literal(&mut self, node: Node) -> TypeId {
         if self.first_check(Once::Node, node) {
             self.check_grammar_regular_expression_literal(node);
@@ -776,7 +776,7 @@ impl Checker {
         is_nil
     }
 
-    // Go: checker/checker.go:8219 checkArrayLiteral
+    // Go: checker/checker.go:8246 checkArrayLiteral
     pub fn check_array_literal(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let elements = node.elements();
         let mut element_types: Vec<TypeId> = vec![TypeId::NIL; elements.len()];
@@ -923,7 +923,7 @@ impl Checker {
         self.create_array_literal_type(array_type)
     }
 
-    // Go: checker/checker.go:8301 createArrayLiteralType
+    // Go: checker/checker.go:8328 createArrayLiteralType
     pub fn create_array_literal_type(&mut self, t: TypeId) -> TypeId {
         if !t.object_flags().intersects(ObjectFlags::REFERENCE) {
             return t;
@@ -946,14 +946,14 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:8315 isSpreadIntoCallOrNew
+// Go: checker/checker.go:8342 isSpreadIntoCallOrNew
 pub fn is_spread_into_call_or_new(node: Node) -> bool {
     let parent = walk_up_parenthesized_expressions(node.parent());
     is_spread_element(parent) && is_call_or_new_expression(parent.parent())
 }
 
 impl Checker {
-    // Go: checker/checker.go:8320 checkQualifiedName
+    // Go: checker/checker.go:8347 checkQualifiedName
     pub fn check_qualified_name(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let left = node.left();
         let left_type;
@@ -973,7 +973,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:8331 checkIndexedAccess
+    // Go: checker/checker.go:8358 checkIndexedAccess
     pub fn check_indexed_access(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         if node.flags().intersects(NodeFlags::OPTIONAL_CHAIN) {
             return self.check_element_access_chain(node, check_mode);
@@ -982,7 +982,7 @@ impl Checker {
         self.check_element_access_expression(node, expr_type, check_mode)
     }
 
-    // Go: checker/checker.go:8338 checkElementAccessChain
+    // Go: checker/checker.go:8365 checkElementAccessChain
     pub fn check_element_access_chain(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let expr_type = self.check_expression(node.expression());
         let non_optional_type = self.get_optional_expression_type(expr_type, node.expression());
@@ -991,7 +991,7 @@ impl Checker {
         self.propagate_optional_type_marker(access_type, node, non_optional_type != expr_type)
     }
 
-    // Go: checker/checker.go:8344 checkElementAccessExpression
+    // Go: checker/checker.go:8371 checkElementAccessExpression
     pub fn check_element_access_expression(
         &mut self,
         node: Node,
@@ -1062,7 +1062,7 @@ impl Checker {
 
     // Return true if given node is an expression consisting of an identifier (possibly parenthesized)
     // that references a for-in variable for an object with numeric property names.
-    // Go: checker/checker.go:8377 isForInVariableForNumericPropertyNames
+    // Go: checker/checker.go:8404 isForInVariableForNumericPropertyNames
     pub fn is_for_in_variable_for_numeric_property_names(&mut self, expr: Node) -> bool {
         let e = skip_parentheses(expr);
         if is_identifier(e) {
@@ -1090,7 +1090,7 @@ impl Checker {
     }
 
     // Return the symbol of the for-in variable declared or referenced by the given for-in statement.
-    // Go: checker/checker.go:8397 getForInVariableSymbol
+    // Go: checker/checker.go:8424 getForInVariableSymbol
     pub fn get_for_in_variable_symbol(&mut self, node: Node) -> SymbolId {
         let initializer = node.initializer();
         if is_variable_declaration_list(initializer) {
@@ -1108,13 +1108,13 @@ impl Checker {
     }
 
     // Return true if the given type is considered to have numeric property names.
-    // Go: checker/checker.go:8414 hasNumericPropertyNames
+    // Go: checker/checker.go:8441 hasNumericPropertyNames
     pub fn has_numeric_property_names(&mut self, t: TypeId) -> bool {
         self.get_index_infos_of_type(t).len() == 1
             && self.get_index_info_of_type(t, self.number_type).is_some()
     }
 
-    // Go: checker/checker.go:8418 checkIndexedAccessIndexType
+    // Go: checker/checker.go:8445 checkIndexedAccessIndexType
     pub fn check_indexed_access_index_type(&mut self, t: TypeId, access_node: Node) -> TypeId {
         if !t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
             return t;
@@ -1174,7 +1174,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:8448 getConstituentProperty
+    // Go: checker/checker.go:8475 getConstituentProperty
     pub fn get_constituent_property(
         &mut self,
         object_type: TypeId,
@@ -1418,7 +1418,7 @@ impl Checker {
         return_type
     }
 
-    // Go: checker/checker.go:8568 checkDeprecatedSignature
+    // Go: checker/checker.go:8608 checkDeprecatedSignature
     pub fn check_deprecated_signature(&mut self, sig: SignatureId, node: Node) {
         if sig
             .flags()
@@ -1441,7 +1441,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:8579 addDeprecatedSuggestionWithSignature
+    // Go: checker/checker.go:8619 addDeprecatedSuggestionWithSignature
     pub fn add_deprecated_suggestion_with_signature(
         &mut self,
         location: Node,
@@ -1462,7 +1462,7 @@ impl Checker {
         self.add_deprecated_suggestion_worker(&[declaration], diagnostic)
     }
 
-    // Go: checker/checker.go:8585 isSymbolOrSymbolForCall
+    // Go: checker/checker.go:8625 isSymbolOrSymbolForCall
     pub fn is_symbol_or_symbol_for_call(&mut self, node: Node) -> bool {
         if !is_call_expression(node) {
             return false;
@@ -1497,7 +1497,7 @@ impl Checker {
      *    the function will fill it up with appropriate candidate signatures
      * @return a signature of the call-like expression or undefined if one can't be found
      */
-    // Go: checker/checker.go:8611 getResolvedSignature
+    // Go: checker/checker.go:8651 getResolvedSignature
     pub fn get_resolved_signature(
         &mut self,
         node: Node,
@@ -1581,7 +1581,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:8657 resolveSignature
+    // Go: checker/checker.go:8697 resolveSignature
     pub fn resolve_signature(
         &mut self,
         node: Node,

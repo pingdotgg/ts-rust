@@ -2,7 +2,7 @@
 
 use crate::frontend::prelude::*;
 
-// Go: core/options_generated.go:853 TypeAcquisition (ts#64457 generates it)
+// Go: core/options_generated.go:858 TypeAcquisition (ts#64457 generates it)
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeAcquisition {
     pub enable: Tristate,
@@ -71,7 +71,7 @@ impl HasFileName for SourceFile {
     }
 }
 
-// Go: core/core.go:525 GetScriptKindFromFileName
+// Go: core/core.go:543 GetScriptKindFromFileName
 pub fn get_script_kind_from_file_name(file_name: &str) -> ScriptKind {
     if let Some(dot_pos) = file_name.rfind('.') {
         let ext = crate::gostd::strings::to_lower(&file_name[dot_pos..]);
@@ -87,7 +87,7 @@ pub fn get_script_kind_from_file_name(file_name: &str) -> ScriptKind {
     ScriptKind::UNKNOWN
 }
 
-// Go: core/core.go:544 GetDefaultExtensionForScriptKind (tsgo#4712)
+// Go: core/core.go:561 GetDefaultExtensionForScriptKind (tsgo#4712)
 #[must_use]
 pub fn get_default_extension_for_script_kind(script_kind: ScriptKind) -> &'static str {
     match script_kind {
@@ -102,7 +102,7 @@ pub fn get_default_extension_for_script_kind(script_kind: ScriptKind) -> &'stati
 // EnsureScriptKindFromFileName is like GetScriptKindFromFileName, but defaults to
 // ScriptKindTS when the file name has no recognized extension (e.g. files included
 // with allowNonTsExtensions), so the result is always safe to hand to the parser.
-// Go: core/core.go:562 EnsureScriptKindFromFileName
+// Go: core/core.go:579 EnsureScriptKindFromFileName
 pub fn ensure_script_kind_from_file_name(file_name: &str) -> ScriptKind {
     let kind = get_script_kind_from_file_name(file_name);
     if kind != ScriptKind::UNKNOWN {

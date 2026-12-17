@@ -22,7 +22,7 @@ use goport_cell::heap_struct;
 use goport_cell::list::{List, Word};
 use goport_cell::table::NameMap;
 
-// Go: checker/types.go:37 IndexKind
+// Go: checker/types.go:44 IndexKind
 // PORT: `flags.rs` was generated at an older pin, so this enum (ts#64264) is
 // declared here.
 crate::flags_macros::go_enum!(IndexKind, i32 {
@@ -56,16 +56,16 @@ impl TypeFormatFlags {
     );
 }
 
-// Go: checker/types.go:166 externalHelpersModuleNameText
+// Go: checker/types.go:173 externalHelpersModuleNameText
 pub const EXTERNAL_HELPERS_MODULE_NAME_TEXT: &str = "tslib";
 
 // Links for symbols
 
-// PORT: Go `SymbolReferenceLinks` (types.go:177) is some bits of
+// PORT: Go `SymbolReferenceLinks` (types.go:184) is some bits of
 // `ValueSymbolLinks::state` (`Checker::reference_kinds`).
 
 heap_struct! {
-    // Go: checker/types.go:183 ValueSymbolLinks
+    // Go: checker/types.go:190 ValueSymbolLinks
     /// Links for value symbols, for one checker: a part of the symbol object
     /// (`SymbolId::links`), or an object of its own (`links.rs`).
     pub struct ValueSymbolLinks: (24) [
@@ -82,8 +82,8 @@ heap_struct! {
         mapper, set_mapper: MapperId = 16;
     }
 
-    // Go: checker/types.go:190 valueSymbolExtra
-    // Go: checker/types.go:249 MappedSymbolLinks
+    // Go: checker/types.go:197 valueSymbolExtra
+    // Go: checker/types.go:256 MappedSymbolLinks
     /// The rare fields of `ValueSymbolLinks`, and the additional links for
     /// mapped symbols, which have both.
     pub struct ValueSymbolExtra: (28) [
@@ -97,7 +97,7 @@ heap_struct! {
 
     // Additional links for deferred type symbols
 
-    // Go: checker/types.go:256 DeferredSymbolLinks
+    // Go: checker/types.go:263 DeferredSymbolLinks
     pub struct DeferredSymbolLinks: (20) {
         parent, set_parent: TypeId = 8; // Source union/intersection of a deferred type
         constituents, set_constituents: List<TypeId> = 12; // Calculated list of constituents for a deferred type
@@ -106,7 +106,7 @@ heap_struct! {
 
     // Links for alias symbols
 
-    // Go: checker/types.go:264 AliasSymbolLinks
+    // Go: checker/types.go:271 AliasSymbolLinks
     pub struct AliasSymbolLinks: (24) [
         immediate_target: SymbolId = 8; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
         alias_target: SymbolId = 12; // Resolved (non-alias) target of an alias
@@ -118,7 +118,7 @@ heap_struct! {
 
     // Links for module symbols
 
-    // Go: checker/types.go:273 ModuleSymbolLinks
+    // Go: checker/types.go:280 ModuleSymbolLinks
     pub struct ModuleSymbolLinks: (16) [
         resolved_exports: SymbolTable = 8; // Resolved exports of module or combined early- and late-bound static members of a class.
         type_only_export_star_map: NameMap<StarExport> = 12; // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
@@ -129,7 +129,7 @@ heap_struct! {
         declaration, set_declaration: Node = 0;
     }
 
-    // Go: checker/types.go:279 ReverseMappedSymbolLinks
+    // Go: checker/types.go:286 ReverseMappedSymbolLinks
     pub struct ReverseMappedSymbolLinks: (20) {
         property_type, set_property_type: TypeId = 8;
         mapped_type, set_mapped_type: TypeId = 12; // References a mapped type
@@ -138,14 +138,14 @@ heap_struct! {
 
     // Links for late-bound symbols
 
-    // Go: checker/types.go:287 LateBoundLinks
+    // Go: checker/types.go:294 LateBoundLinks
     pub struct LateBoundLinks: (12) [
         late_symbol: SymbolId = 8;
     ] {}
 
     // Links for export type symbols
 
-    // Go: checker/types.go:293 ExportTypeLinks
+    // Go: checker/types.go:300 ExportTypeLinks
     pub struct ExportTypeLinks: (16) {
         target, set_target: SymbolId = 8; // Target symbol
         originating_import, set_originating_import: Node = 12; // Import declaration which produced the symbol, present if the symbol is marked as uncallable but had call signatures in `resolveESModuleSymbol`
@@ -153,7 +153,7 @@ heap_struct! {
 
     // Links for type aliases
 
-    // Go: checker/types.go:300 TypeAliasLinks
+    // Go: checker/types.go:307 TypeAliasLinks
     // PORT: Go `instantiations` is in `Checker::instantiations`.
     pub struct TypeAliasLinks: (16) [
         declared_type: TypeId = 8;
@@ -164,7 +164,7 @@ heap_struct! {
 
     // Links for declared types (type parameters, class types, interface types, enums)
 
-    // Go: checker/types.go:309 DeclaredTypeLinks
+    // Go: checker/types.go:316 DeclaredTypeLinks
     // PORT: the marks for checks that ran are in `FileJob`.
     pub struct DeclaredTypeLinks: (12) [
         declared_type: TypeId = 8;
@@ -173,7 +173,7 @@ heap_struct! {
 
 // Links for switch clauses
 
-// Go: checker/types.go:319 ExhaustiveState
+// Go: checker/types.go:326 ExhaustiveState
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ExhaustiveState(pub u32);
 goport_cell::word!(ExhaustiveState);
@@ -187,7 +187,7 @@ impl ExhaustiveState {
 }
 
 heap_struct! {
-    // Go: checker/types.go:328 SwitchStatementLinks
+    // Go: checker/types.go:335 SwitchStatementLinks
     pub struct SwitchStatementLinks: (20) [
         /// PORT: nil until computed, as `witnesses`. Go has a bool for each.
         switch_types: List<TypeId> = 8;
@@ -195,7 +195,7 @@ heap_struct! {
         exhaustive_state: ExhaustiveState = 16; // Switch statement exhaustiveness
     ] {}
 
-    // Go: checker/types.go:336 ArrayLiteralLinks
+    // Go: checker/types.go:343 ArrayLiteralLinks
     pub struct ArrayLiteralLinks: (16) {
         first_spread, set_first_spread: i32 = 8, shared; // Index of first spread expression (or -1 if none) + 2
         last_spread, set_last_spread: i32 = 12, shared; // Index of last spread expression (or -1 if none) + 2
@@ -203,7 +203,7 @@ heap_struct! {
 
     // Links for late-binding containers
 
-    // Go: checker/types.go:351 MembersAndExportsLinks
+    // Go: checker/types.go:358 MembersAndExportsLinks
     /// Go has an array by `MembersOrExportsResolutionKind` (`table`).
     pub struct MembersAndExportsLinks: (16) [
         exports: SymbolTable = 8;
@@ -212,7 +212,7 @@ heap_struct! {
 
     // Links for synthetic spread properties
 
-    // Go: checker/types.go:355 SpreadLinks
+    // Go: checker/types.go:362 SpreadLinks
     pub struct SpreadLinks: (16) {
         left_spread, set_left_spread: SymbolId = 8; // Left source for synthetic spread property
         right_spread, set_right_spread: SymbolId = 12; // Right source for synthetic spread property
@@ -220,7 +220,7 @@ heap_struct! {
 
     // Links for variances of type aliases and interface types
 
-    // Go: checker/types.go:362 VarianceLinks
+    // Go: checker/types.go:369 VarianceLinks
     pub struct VarianceLinks: (48) [
         variances: List<VarianceFlags> = 8;
         /// Not in Go. The variances depend on which type of a group is asked
@@ -252,7 +252,7 @@ heap_struct! {
         in_circles: List<VarianceFlags> = 44;
     ] {}
 
-    // Go: checker/types.go:380 MarkedAssignmentSymbolLinks
+    // Go: checker/types.go:387 MarkedAssignmentSymbolLinks
     pub struct MarkedAssignmentSymbolLinks: (12) [
         /// Not a fact (`Links::mark_last_assignment`).
         last_pos: u32 = 8;
@@ -261,7 +261,7 @@ heap_struct! {
     }
 }
 
-// Go: checker/types.go:385 accessibleChainCacheKey
+// Go: checker/types.go:392 accessibleChainCacheKey
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct AccessibleChainCacheKey {
     pub use_only_external_aliasing: bool,
@@ -271,7 +271,7 @@ pub struct AccessibleChainCacheKey {
     pub meaning: SymbolFlags,
 }
 
-// Go: checker/types.go:391 ContainingSymbolLinks
+// Go: checker/types.go:398 ContainingSymbolLinks
 #[derive(Clone, Debug, Default)]
 pub struct ContainingSymbolLinks {
     // PORT: each with a `ForMemo`, and Go keys by `ast.NodeId` of the file node; the
@@ -285,26 +285,26 @@ pub struct ContainingSymbolLinks {
 heap_struct! {
     // Common links
 
-    // Go: checker/types.go:430 NodeLinks
+    // Go: checker/types.go:437 NodeLinks
     pub struct NodeLinks: (12) [
         /// Go `flags`: set of flags specific to Node. Not a fact.
         flag_bits: NodeCheckFlags = 8;
     ] {
         declaration_requires_scope_change, set_declaration_requires_scope_change: Tristate = 5, shared; // Set by `useOuterVariableScopeInParameter` in checker when downlevel emit would change the name resolution scope inside of a parameter.
-        // Go: checker/emitresolver.go:26 DeclarationLinks
+        // Go: checker/emitresolver.go:25 DeclarationLinks
         /// PORT: Go has a store of its own for this one.
         is_visible, set_is_visible: Tristate = 7; // if declaration is depended upon by exported declarations
     }
 
-    // PORT: Go `SymbolNodeLinks` (types.go:436) is `Checker::linked_symbol`.
+    // PORT: Go `SymbolNodeLinks` (types.go:443) is `Checker::linked_symbol`.
 
-    // Go: checker/types.go:440 TypeNodeLinks
+    // Go: checker/types.go:447 TypeNodeLinks
     // PORT: Go `resolvedType` is `Checker::linked_type`.
     pub struct TypeNodeLinks: (12) [
         outer_type_parameters: List<TypeId> = 8; // Outer type parameters of anonymous object type. Nil until computed.
     ] {}
 
-    // Go: checker/types.go:463 ComputedNameNodeLinks
+    // Go: checker/types.go:470 ComputedNameNodeLinks
     pub struct ComputedNameNodeLinks: (12) [
         /// PORT: `INTERNAL_SYMBOL_NAME_MISSING` for Go `hasName == TSFalse`.
         name: Name = 8; // Resolved name associated with the type of the node
@@ -312,14 +312,14 @@ heap_struct! {
 
     // Signature specific links
 
-    // Go: checker/types.go:498 SignatureLinks
+    // Go: checker/types.go:505 SignatureLinks
     // PORT: Go `resolvedSignature` is `Checker::linked_signature`.
     pub struct SignatureLinks: (16) [
         effects_signature: SignatureId = 8; // Signature with possible control flow effects
         decorator_signature: SignatureId = 12; // Signature for decorator as if invoked by the runtime
     ] {}
 
-    // Go: checker/types.go:470 EnumMemberLinks
+    // Go: checker/types.go:477 EnumMemberLinks
     pub struct EnumMemberLinks: (12) [
         value: EnumMemberValue = 8; // Constant value of enum member
     ] {}
@@ -337,14 +337,14 @@ heap_struct! {
 
 // SourceFile links
 
-// Go: checker/types.go:482 SourceFileLinks
+// Go: checker/types.go:489 SourceFileLinks
 #[derive(Clone, Debug, Default)]
 pub struct SourceFileLinks {
     pub type_checked: bool,
     pub unused_checked: bool,
     /// Effect-TS/tsgo: the Effect rules ran on this file (see `check_source_file`).
     pub effect_checked: bool,
-    // Go: checker/emitresolver.go:30 DeclarationFileLinks
+    // Go: checker/emitresolver.go:29 DeclarationFileLinks
     /// PORT: Go has a store of its own for this one.
     pub aliases_marked: bool, // if file has had alias visibility marked
     pub external_helpers_module: SymbolId,
@@ -359,7 +359,7 @@ pub struct SourceFileLinks {
     pub local_jsx_fragment_factory: Node,
 }
 
-// Go: checker/types.go:593 typeFlagNames
+// Go: checker/types.go:600 typeFlagNames
 static TYPE_FLAG_NAMES: [(TypeFlags, &str); 29] = [
     (TypeFlags::ANY, "Any"),
     (TypeFlags::UNKNOWN, "Unknown"),
@@ -393,7 +393,7 @@ static TYPE_FLAG_NAMES: [(TypeFlags, &str); 29] = [
 ];
 
 // FormatTypeFlags returns the individual flag names as a slice of strings.
-// Go: checker/types.go:629 FormatTypeFlags
+// Go: checker/types.go:636 FormatTypeFlags
 pub fn format_type_flags(flags: TypeFlags) -> Vec<String> {
     let mut result: Vec<String> = Vec::with_capacity(flags.0.count_ones() as usize);
     for (flag, name) in TYPE_FLAG_NAMES.iter() {
@@ -410,14 +410,14 @@ pub fn format_type_flags(flags: TypeFlags) -> Vec<String> {
 // String returns a pipe-separated string of flag names.
 // PORT: Go `String()` methods on flag types become `Display` impls so Go
 // `%v` formatting ports to `{}`.
-// Go: checker/types.go:643 TypeFlags.String
+// Go: checker/types.go:650 TypeFlags.String
 impl std::fmt::Display for TypeFlags {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&format_type_flags(*self).join("|"))
     }
 }
 
-// Go: checker/types.go:647 VarianceFlags.String
+// Go: checker/types.go:654 VarianceFlags.String
 impl std::fmt::Display for VarianceFlags {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let variance = *self & VarianceFlags::VARIANCE_MASK;
@@ -474,7 +474,7 @@ impl std::ops::BitOrAssign for Ternary {
     }
 }
 
-// Go: checker/types.go:1727 TypeComparer
+// Go: checker/types.go:1856 TypeComparer
 /// PORT: a func value in Go. Only these two are kept in an inference context.
 /// `Checker::compare_types_by` calls it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -490,7 +490,7 @@ pub enum TypeComparer {
     },
 }
 
-// Go: checker/types.go:1729 LanguageFeatureMinimumTargetMap
+// Go: checker/types.go:1858 LanguageFeatureMinimumTargetMap
 #[derive(Clone, Copy, Debug)]
 pub struct LanguageFeatureMinimumTargetMap {
     pub exponentiation: ScriptTarget,
@@ -517,7 +517,7 @@ pub struct LanguageFeatureMinimumTargetMap {
 
 // PORT: Go package var `LanguageFeatureMinimumTarget` is never mutated, so
 // it is a Rust const.
-// Go: checker/types.go:1752 LanguageFeatureMinimumTarget
+// Go: checker/types.go:1881 LanguageFeatureMinimumTarget
 pub const LANGUAGE_FEATURE_MINIMUM_TARGET: LanguageFeatureMinimumTargetMap =
     LanguageFeatureMinimumTargetMap {
         exponentiation: ScriptTarget::ES2016,

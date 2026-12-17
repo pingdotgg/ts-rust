@@ -63,7 +63,7 @@ pub(super) fn parse_string_map(
     None
 }
 
-// Go: tsoptions/parsinghelpers.go:56 ParseString
+// Go: tsoptions/parsinghelpers.go:62 ParseString
 pub fn parse_string(value: &CompilerOptionsValue) -> String {
     if let CompilerOptionsValue::String(str) = value {
         return str.clone();
@@ -71,7 +71,7 @@ pub fn parse_string(value: &CompilerOptionsValue) -> String {
     String::new()
 }
 
-// Go: tsoptions/parsinghelpers.go:96 parseNumber
+// Go: tsoptions/parsinghelpers.go:102 parseNumber
 // PORT: Go `*int` (64-bit) is `Option<i64>`. Go `int(float64)` truncates
 // toward zero, as `as i64` does in range. Out of range and NaN, Go leaves the
 // result to the platform: amd64 gives the min int64, and Rust `as` would
@@ -92,7 +92,7 @@ pub fn parse_number(value: &CompilerOptionsValue) -> Option<i64> {
     None
 }
 
-// Go: tsoptions/parsinghelpers.go:107 projectReferenceParseResult
+// Go: tsoptions/parsinghelpers.go:113 projectReferenceParseResult
 #[derive(Clone, Debug, Default)]
 pub struct ProjectReferenceParseResult {
     pub reference: ProjectReference,
@@ -102,7 +102,7 @@ pub struct ProjectReferenceParseResult {
     pub circular_valid: bool,
 }
 
-// Go: tsoptions/parsinghelpers.go:116 parseProjectReference
+// Go: tsoptions/parsinghelpers.go:122 parseProjectReference
 // PORT: Go returns a nilable pointer; that is `Option`.
 pub fn parse_project_reference(json: &CompilerOptionsValue) -> Option<ProjectReferenceParseResult> {
     if let CompilerOptionsValue::Map(v) = json {
@@ -190,7 +190,7 @@ pub(super) fn parse_content_mapper(
     }
 }
 
-// Go: tsoptions/parsinghelpers.go:183 parseStringStringMapStrict (ts#64581)
+// Go: tsoptions/parsinghelpers.go:194 parseStringStringMapStrict (ts#64581)
 // PORT: Go `(map[string]string, bool)` is an `Option`; the Go map is a
 // `SortedMap` (see `contentmapper::Definition`).
 pub fn parse_string_string_map_strict(
@@ -209,7 +209,7 @@ pub fn parse_string_string_map_strict(
     Some(result)
 }
 
-// Go: tsoptions/parsinghelpers.go:201 parseStringArrayStrict (tsgo#4712)
+// Go: tsoptions/parsinghelpers.go:212 parseStringArrayStrict (tsgo#4712)
 // parseStringArrayStrict returns the string slice and true only if value is an array whose
 // elements are all strings. A missing element or wrong element type yields false.
 // PORT: Go `([]string, bool)` is `Option<Vec<String>>`.
@@ -227,7 +227,7 @@ pub fn parse_string_array_strict(value: &CompilerOptionsValue) -> Option<Vec<Str
     Some(result)
 }
 
-// Go: tsoptions/parsinghelpers.go:217 parseJsonToStringKey
+// Go: tsoptions/parsinghelpers.go:228 parseJsonToStringKey
 // PORT: Go returns a map pointer that is never nil. It is `Option` so it
 // can go straight to the nilable `json` argument of
 // `parseJsonConfigFileContentWorker`; it is always `Some`.
@@ -256,7 +256,7 @@ pub fn parse_json_to_string_key(
     Some(result)
 }
 
-// Go: tsoptions/parsinghelpers.go:254 optionParser
+// Go: tsoptions/parsinghelpers.go:265 optionParser
 // PORT: Go `*diagnostics.Message` results are never nil for the ported
 // parsers, so they are `&'static Message`.
 pub trait OptionParser {
@@ -265,7 +265,7 @@ pub trait OptionParser {
     fn unknown_did_you_mean_diagnostic(&self) -> &'static Message;
 }
 
-// Go: tsoptions/parsinghelpers.go:260 compilerOptionsParser
+// Go: tsoptions/parsinghelpers.go:271 compilerOptionsParser
 // PORT: the embedded Go `*core.CompilerOptions` is a mutable borrow.
 pub struct CompilerOptionsParser<'a> {
     pub compiler_options: &'a mut CompilerOptions,
@@ -274,7 +274,7 @@ pub struct CompilerOptionsParser<'a> {
 }
 
 impl OptionParser for CompilerOptionsParser<'_> {
-    // Go: tsoptions/parsinghelpers.go:265 (*compilerOptionsParser).ParseOption
+    // Go: tsoptions/parsinghelpers.go:276 (*compilerOptionsParser).ParseOption
     fn parse_option(&mut self, key: &str, value: CompilerOptionsValue) -> Vec<Diagnostic> {
         if let Some(unresolved_paths) = &mut self.unresolved_paths
             && compiler_option_contains_config_dir_template(key, &value)
@@ -285,24 +285,24 @@ impl OptionParser for CompilerOptionsParser<'_> {
         parse_compiler_options(key, value, self.compiler_options)
     }
 
-    // Go: tsoptions/parsinghelpers.go:298 (*compilerOptionsParser).UnknownOptionDiagnostic
+    // Go: tsoptions/parsinghelpers.go:309 (*compilerOptionsParser).UnknownOptionDiagnostic
     fn unknown_option_diagnostic(&self) -> &'static Message {
         extra_key_diagnostics("compilerOptions").expect("known key")
     }
 
-    // Go: tsoptions/parsinghelpers.go:302 (*compilerOptionsParser).UnknownDidYouMeanDiagnostic
+    // Go: tsoptions/parsinghelpers.go:313 (*compilerOptionsParser).UnknownDidYouMeanDiagnostic
     fn unknown_did_you_mean_diagnostic(&self) -> &'static Message {
         extra_key_did_you_mean_diagnostics("compilerOptions").expect("known key")
     }
 }
 
-// Go: tsoptions/parsinghelpers.go:273 unresolvedCompilerOptionPaths
+// Go: tsoptions/parsinghelpers.go:284 unresolvedCompilerOptionPaths
 /// The path options with a `${configDir}`, by option name, until the config
 /// that is parsed is known. An option that a config extends is replaced here
 /// or in the `CompilerOptions`, never in both.
 pub type UnresolvedCompilerOptionPaths = IndexMap<String, CompilerOptionsValue>;
 
-// Go: tsoptions/parsinghelpers.go:275 compilerOptionContainsConfigDirTemplate
+// Go: tsoptions/parsinghelpers.go:286 compilerOptionContainsConfigDirTemplate
 fn compiler_option_contains_config_dir_template(key: &str, value: &CompilerOptionsValue) -> bool {
     let Some(option) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(key) else {
         return false;
@@ -320,33 +320,33 @@ fn compiler_option_contains_config_dir_template(key: &str, value: &CompilerOptio
         && matches!(value, CompilerOptionsValue::String(path) if starts_with_config_dir_template(path))
 }
 
-// Go: tsoptions/parsinghelpers.go:306 typeAcquisitionParser
+// Go: tsoptions/parsinghelpers.go:317 typeAcquisitionParser
 // PORT: the embedded Go `*core.TypeAcquisition` is a mutable borrow.
 pub struct TypeAcquisitionParser<'a> {
     pub type_acquisition: &'a mut TypeAcquisition,
 }
 
 impl OptionParser for TypeAcquisitionParser<'_> {
-    // Go: tsoptions/parsinghelpers.go:310 (*typeAcquisitionParser).ParseOption
+    // Go: tsoptions/parsinghelpers.go:321 (*typeAcquisitionParser).ParseOption
     fn parse_option(&mut self, key: &str, value: CompilerOptionsValue) -> Vec<Diagnostic> {
         parse_type_acquisition(key, value, self.type_acquisition)
     }
 
-    // Go: tsoptions/parsinghelpers.go:314 (*typeAcquisitionParser).UnknownOptionDiagnostic
+    // Go: tsoptions/parsinghelpers.go:325 (*typeAcquisitionParser).UnknownOptionDiagnostic
     fn unknown_option_diagnostic(&self) -> &'static Message {
         extra_key_diagnostics("typeAcquisition").expect("known key")
     }
 
-    // Go: tsoptions/parsinghelpers.go:318 (*typeAcquisitionParser).UnknownDidYouMeanDiagnostic
+    // Go: tsoptions/parsinghelpers.go:329 (*typeAcquisitionParser).UnknownDidYouMeanDiagnostic
     fn unknown_did_you_mean_diagnostic(&self) -> &'static Message {
         extra_key_did_you_mean_diagnostics("typeAcquisition").expect("known key")
     }
 }
 
-// Go: tsoptions/parsinghelpers.go:322 buildOptionsParser
+// Go: tsoptions/parsinghelpers.go:333 buildOptionsParser
 // PORT: ported next to `core.BuildOptions` in execute/build/command_line.rs.
 
-// Go: tsoptions/parsinghelpers.go:338 ParseCompilerOptions
+// Go: tsoptions/parsinghelpers.go:349 ParseCompilerOptions
 // PORT: Go `allOptions` can be nil; every Rust caller has options, so the
 // nil check is dropped.
 pub fn parse_compiler_options(
@@ -361,7 +361,7 @@ pub fn parse_compiler_options(
     Vec::new()
 }
 
-// Go: tsoptions/options_generated.go:11 parseCompilerOptions (ts#64457 generates it)
+// Go: tsoptions/options_generated.go:13 parseCompilerOptions (ts#64457 generates it)
 // PORT: renamed, because the snake_case form of the Go name is the same as
 // `ParseCompilerOptions`. Go `[]string` results go to `Option<Vec<String>>`
 // fields, so an explicit empty list stays different from nil.
@@ -399,7 +399,7 @@ fn parse_compiler_options_worker(
     true
 }
 
-// Go: tsoptions/parsinghelpers.go:348 floatOrInt32ToFlag
+// Go: tsoptions/parsinghelpers.go:359 floatOrInt32ToFlag
 // PORT: the part for a value that is not of the enum type (`option_fields.rs`
 // has the Go `value.(T)`); the caller converts the int. Go `value.(float64)`
 // panics on another type; so does this port. A JSON value of another type
@@ -420,7 +420,7 @@ pub(super) fn float_or_int32_to_flag(value: &CompilerOptionsValue) -> i32 {
     ))
 }
 
-// Go: tsoptions/options_generated.go:322 ParseTypeAcquisition (ts#64457 generates it)
+// Go: tsoptions/options_generated.go:326 ParseTypeAcquisition (ts#64457 generates it)
 // PORT: Go `allOptions` can be nil; every Rust caller has one, so the nil
 // check is dropped. Go `[]string` fields are `Vec<String>`.
 pub fn parse_type_acquisition(
@@ -444,7 +444,7 @@ pub fn parse_type_acquisition(
     Vec::new()
 }
 
-// Go: tsoptions/options_generated.go:342 ParseBuildOptions (ts#64457 generates it)
+// Go: tsoptions/options_generated.go:346 ParseBuildOptions (ts#64457 generates it)
 // PORT: ported in execute/build/command_line.rs.
 
 /// Effect-TS/tsgo patch 013 `mergeCompilerOptions` with the source config
@@ -471,7 +471,7 @@ pub fn merge_compiler_options_with_paths<'a>(
     target_options
 }
 
-// Go: tsoptions/parsinghelpers.go:359 mergeCompilerOptions
+// Go: tsoptions/parsinghelpers.go:370 mergeCompilerOptions
 // mergeCompilerOptions merges the source compiler options into the target compiler options
 // with optional awareness of explicitly set null values in the raw JSON.
 // Fields in the source options will overwrite the corresponding fields in the target options,
@@ -502,7 +502,7 @@ pub fn merge_compiler_options<'a>(
     target_options
 }
 
-// Go: tsoptions/parsinghelpers.go:409 convertToOptionsWithAbsolutePaths
+// Go: tsoptions/parsinghelpers.go:420 convertToOptionsWithAbsolutePaths
 // PORT: Go changes the map through its pointer and returns it. The Rust
 // port takes the map by value and returns it.
 pub fn convert_to_options_with_absolute_paths(
@@ -522,7 +522,7 @@ pub fn convert_to_options_with_absolute_paths(
     Some(options_base)
 }
 
-// Go: tsoptions/parsinghelpers.go:424 ConvertOptionToAbsolutePath
+// Go: tsoptions/parsinghelpers.go:435 ConvertOptionToAbsolutePath
 pub fn convert_option_to_absolute_path(
     o: &str,
     v: &CompilerOptionsValue,
@@ -582,7 +582,7 @@ pub fn convert_option_to_absolute_path(
     (CompilerOptionsValue::Nil, false)
 }
 
-// Go: tsoptions/rawcompileroptions.go:67 RawCompilerOptions.Finalize (ts#64159, ts#64843)
+// Go: tsoptions/rawcompileroptions.go:71 RawCompilerOptions.Finalize (ts#64159, ts#64843)
 /// Compiler options from raw JSON values (the API's `compilerOptions`), with
 /// each file system path option rooted against `base_path` (a
 /// `${configDir}` prefix is replaced by it). Only exact option names and the

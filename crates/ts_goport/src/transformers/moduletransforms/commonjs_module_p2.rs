@@ -18,7 +18,7 @@ use crate::transformers::utilities::{
 };
 
 impl<'a> FlattenHost<'a> for CommonJSModuleTransformer<'a> {
-    // Go: transformers/moduletransforms/commonjsmodule.go:1490 CommonJSModuleTransformer.createAllExportExpressions
+    // Go: transformers/moduletransforms/commonjsmodule.go:1498 CommonJSModuleTransformer.createAllExportExpressions
     /// createAllExportExpressions is the callback used during destructuring flattening to create
     /// export expressions for each exported identifier binding.
     fn create_assignment(&mut self, name: Node, value: Node, location: TextRange) -> Option<Node> {
@@ -61,7 +61,7 @@ impl<'a> FlattenHost<'a> for CommonJSModuleTransformer<'a> {
 }
 
 impl CommonJSModuleTransformer<'_> {
-    // Go: transformers/moduletransforms/commonjsmodule.go:978 CommonJSModuleTransformer.visitTopLevelVariableStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:980 CommonJSModuleTransformer.visitTopLevelVariableStatement
     pub(super) fn visit_top_level_variable_statement(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -220,7 +220,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_top_level_nested_variable_statement(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1112 CommonJSModuleTransformer.transformInitializedVariable
+    // Go: transformers/moduletransforms/commonjsmodule.go:1114 CommonJSModuleTransformer.transformInitializedVariable
     fn transform_initialized_variable(&mut self, node: Node) -> Node {
         if node.initializer().is_nil() {
             return Node::NIL;
@@ -252,7 +252,7 @@ impl CommonJSModuleTransformer<'_> {
         f.new_assignment_expression(property_access, node.initializer())
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1141 CommonJSModuleTransformer.visitTopLevelNestedVariableStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1143 CommonJSModuleTransformer.visitTopLevelNestedVariableStatement
     /// Visits a top-level nested variable statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     fn visit_top_level_nested_variable_statement(&mut self, node: Node) -> Node {
@@ -262,7 +262,7 @@ impl CommonJSModuleTransformer<'_> {
         single_or_many(Some(&statements), f)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1150 CommonJSModuleTransformer.visitTopLevelNestedForStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1152 CommonJSModuleTransformer.visitTopLevelNestedForStatement
     /// Visits a top-level nested `for` statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_for_statement(&mut self, node: Node) -> Node {
@@ -329,7 +329,7 @@ impl CommonJSModuleTransformer<'_> {
         f.update_for_statement(node, initializer, condition, incrementor, body)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1192 CommonJSModuleTransformer.visitTopLevelNestedForInOrOfStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1194 CommonJSModuleTransformer.visitTopLevelNestedForInOrOfStatement
     /// Visits a top-level nested `for..in` or `for..of` statement as it may contain `var` declarations that are hoisted and
     /// may still be exported with `export {}`.
     pub(super) fn visit_top_level_nested_for_in_or_of_statement(&mut self, node: Node) -> Node {
@@ -394,7 +394,7 @@ impl CommonJSModuleTransformer<'_> {
         f.update_for_in_or_of_statement(node, node.await_modifier(), initializer, expression, body)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1234 CommonJSModuleTransformer.visitTopLevelNestedDoStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1236 CommonJSModuleTransformer.visitTopLevelNestedDoStatement
     /// Visits a top-level nested `do` statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_do_statement(&mut self, node: Node) -> Node {
@@ -407,7 +407,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_do_statement(node, statement, expression)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1244 CommonJSModuleTransformer.visitTopLevelNestedWhileStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1246 CommonJSModuleTransformer.visitTopLevelNestedWhileStatement
     /// Visits a top-level nested `while` statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_while_statement(&mut self, node: Node) -> Node {
@@ -420,7 +420,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_while_statement(node, expression, statement)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1254 CommonJSModuleTransformer.visitTopLevelNestedLabeledStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1256 CommonJSModuleTransformer.visitTopLevelNestedLabeledStatement
     /// Visits a top-level nested labeled statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_labeled_statement(&mut self, node: Node) -> Node {
@@ -435,7 +435,7 @@ impl CommonJSModuleTransformer<'_> {
         f.update_labeled_statement(node, node.label(), statement)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1264 CommonJSModuleTransformer.visitTopLevelNestedWithStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1266 CommonJSModuleTransformer.visitTopLevelNestedWithStatement
     /// Visits a top-level nested `with` statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_with_statement(&mut self, node: Node) -> Node {
@@ -452,7 +452,7 @@ impl CommonJSModuleTransformer<'_> {
         f.update_with_statement(node, expression, statement)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1278 CommonJSModuleTransformer.visitTopLevelNestedIfStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1280 CommonJSModuleTransformer.visitTopLevelNestedIfStatement
     /// Visits a top-level nested `if` statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_if_statement(&mut self, node: Node) -> Node {
@@ -471,7 +471,7 @@ impl CommonJSModuleTransformer<'_> {
         f.update_if_statement(node, expression, then_statement, else_statement)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1290 CommonJSModuleTransformer.visitTopLevelNestedSwitchStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1292 CommonJSModuleTransformer.visitTopLevelNestedSwitchStatement
     /// Visits a top-level nested `switch` statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_switch_statement(&mut self, node: Node) -> Node {
@@ -484,7 +484,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_switch_statement(node, expression, case_block)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1300 CommonJSModuleTransformer.visitTopLevelNestedCaseBlock
+    // Go: transformers/moduletransforms/commonjsmodule.go:1302 CommonJSModuleTransformer.visitTopLevelNestedCaseBlock
     /// Visits a top-level nested case block as it may contain `var` declarations that are hoisted and may still be exported
     /// with `export {}`.
     pub(super) fn visit_top_level_nested_case_block(&mut self, node: Node) -> Node {
@@ -514,7 +514,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_default_clause(node, statements)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1316 CommonJSModuleTransformer.visitTopLevelNestedTryStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1324 CommonJSModuleTransformer.visitTopLevelNestedTryStatement
     /// Visits a top-level nested `try` statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_try_statement(&mut self, node: Node) -> Node {
@@ -522,7 +522,7 @@ impl CommonJSModuleTransformer<'_> {
             .visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1322 CommonJSModuleTransformer.visitTopLevelNestedCatchClause
+    // Go: transformers/moduletransforms/commonjsmodule.go:1330 CommonJSModuleTransformer.visitTopLevelNestedCatchClause
     /// Visits a top-level nested `catch` clause as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_catch_clause(&mut self, node: Node) -> Node {
@@ -535,7 +535,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_catch_clause(node, variable_declaration, block)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1332 CommonJSModuleTransformer.visitTopLevelNestedBlock
+    // Go: transformers/moduletransforms/commonjsmodule.go:1340 CommonJSModuleTransformer.visitTopLevelNestedBlock
     /// Visits a top-level nested block as it may contain `var` declarations that are hoisted and may still be exported with
     /// `export {}`.
     pub(super) fn visit_top_level_nested_block(&mut self, node: Node) -> Node {
@@ -543,7 +543,7 @@ impl CommonJSModuleTransformer<'_> {
             .visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1336 CommonJSModuleTransformer.visitForStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1344 CommonJSModuleTransformer.visitForStatement
     pub(super) fn visit_for_statement(&mut self, node: Node) -> Node {
         let initializer = self
             .with(Self::visit_discarded_value)
@@ -562,7 +562,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1346 CommonJSModuleTransformer.visitForInOrOfStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1354 CommonJSModuleTransformer.visitForInOrOfStatement
     pub(super) fn visit_for_in_or_of_statement(&mut self, node: Node) -> Node {
         let initializer = self
             .with(Self::visit_discarded_value)
@@ -578,21 +578,21 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1357 CommonJSModuleTransformer.visitExpressionStatement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1365 CommonJSModuleTransformer.visitExpressionStatement
     /// Visits an expression statement whose value will be discarded at runtime.
     pub(super) fn visit_expression_statement(&mut self, node: Node) -> Node {
         self.with(Self::visit_discarded_value)
             .visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1362 CommonJSModuleTransformer.visitVoidExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1370 CommonJSModuleTransformer.visitVoidExpression
     /// Visits a `void` expression whose value will be discarded at runtime.
     pub(super) fn visit_void_expression(&mut self, node: Node) -> Node {
         self.with(Self::visit_discarded_value)
             .visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1367 CommonJSModuleTransformer.visitParenthesizedExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1375 CommonJSModuleTransformer.visitParenthesizedExpression
     /// Visits a parenthesized expression whose value may be discarded at runtime.
     pub(super) fn visit_parenthesized_expression(
         &mut self,
@@ -610,7 +610,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_parenthesized_expression(node, expression)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1373 CommonJSModuleTransformer.visitPartiallyEmittedExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1381 CommonJSModuleTransformer.visitPartiallyEmittedExpression
     /// Visits a partially emitted expression whose value may be discarded at runtime.
     pub(super) fn visit_partially_emitted_expression(
         &mut self,
@@ -628,7 +628,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_partially_emitted_expression(node, expression)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1380 CommonJSModuleTransformer.visitBinaryExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1388 CommonJSModuleTransformer.visitBinaryExpression
     /// Visits a binary expression whose value may be discarded, or which might contain an assignment to an exported
     /// identifier.
     pub(super) fn visit_binary_expression(
@@ -651,7 +651,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1396 CommonJSModuleTransformer.visitAssignmentExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1404 CommonJSModuleTransformer.visitAssignmentExpression
     fn visit_assignment_expression(&mut self, node: Node) -> Node {
         // When we see an assignment expression whose left-hand side is an exported symbol,
         // we should ensure all exports of that symbol are updated with the correct value.
@@ -685,7 +685,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1421 CommonJSModuleTransformer.visitDestructuringAssignment
+    // Go: transformers/moduletransforms/commonjsmodule.go:1429 CommonJSModuleTransformer.visitDestructuringAssignment
     /// Visits a destructuring assignment which might target an exported identifier.
     fn visit_destructuring_assignment(&mut self, node: Node, value_is_discarded: bool) -> Node {
         if self.destructuring_needs_flattening(node.left()) {
@@ -699,7 +699,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1436 CommonJSModuleTransformer.destructuringNeedsFlattening
+    // Go: transformers/moduletransforms/commonjsmodule.go:1444 CommonJSModuleTransformer.destructuringNeedsFlattening
     /// destructuringNeedsFlattening checks whether a destructuring assignment target contains any
     /// exported identifiers that need to be flattened into individual export assignments.
     fn destructuring_needs_flattening(&mut self, node: Node) -> bool {
@@ -764,7 +764,7 @@ impl CommonJSModuleTransformer<'_> {
         false
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1540 CommonJSModuleTransformer.isDirectExport
+    // Go: transformers/moduletransforms/commonjsmodule.go:1548 CommonJSModuleTransformer.isDirectExport
     /// isDirectExport checks whether the identifier is directly exported from the source file
     /// (e.g., `export let x` or `export function f()`), as opposed to being re-exported via
     /// `export { x }` for a locally-declared variable.
@@ -776,7 +776,7 @@ impl CommonJSModuleTransformer<'_> {
         export_container.is_some() && is_source_file(export_container)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1545 CommonJSModuleTransformer.visitAssignmentProperty
+    // Go: transformers/moduletransforms/commonjsmodule.go:1553 CommonJSModuleTransformer.visitAssignmentProperty
     pub(super) fn visit_assignment_property(&mut self, node: Node) -> Node {
         let name = self.visit_node(node.name());
         let initializer = self
@@ -792,7 +792,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1556 CommonJSModuleTransformer.visitShorthandAssignmentProperty
+    // Go: transformers/moduletransforms/commonjsmodule.go:1564 CommonJSModuleTransformer.visitShorthandAssignmentProperty
     pub(super) fn visit_shorthand_assignment_property(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -836,7 +836,7 @@ impl CommonJSModuleTransformer<'_> {
         updated
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1594 CommonJSModuleTransformer.visitAssignmentRestProperty
+    // Go: transformers/moduletransforms/commonjsmodule.go:1602 CommonJSModuleTransformer.visitAssignmentRestProperty
     pub(super) fn visit_assignment_rest_property(&mut self, node: Node) -> Node {
         let expression = self.visit_destructuring_assignment_target(node.expression());
         self.emit_context
@@ -844,7 +844,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_spread_assignment(node, expression)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1601 CommonJSModuleTransformer.visitAssignmentRestElement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1609 CommonJSModuleTransformer.visitAssignmentRestElement
     pub(super) fn visit_assignment_rest_element(&mut self, node: Node) -> Node {
         let expression = self.visit_destructuring_assignment_target(node.expression());
         self.emit_context
@@ -852,7 +852,7 @@ impl CommonJSModuleTransformer<'_> {
             .update_spread_element(node, expression)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1608 CommonJSModuleTransformer.visitAssignmentElement
+    // Go: transformers/moduletransforms/commonjsmodule.go:1616 CommonJSModuleTransformer.visitAssignmentElement
     pub(super) fn visit_assignment_element(&mut self, node: Node) -> Node {
         if is_binary_expression(node) {
             let n = node;
@@ -873,7 +873,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_destructuring_assignment_target_no_stack(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1626 CommonJSModuleTransformer.visitDestructuringAssignmentTarget
+    // Go: transformers/moduletransforms/commonjsmodule.go:1634 CommonJSModuleTransformer.visitDestructuringAssignmentTarget
     fn visit_destructuring_assignment_target(&mut self, node: Node) -> Node {
         let grandparent_node = self.push_node(node);
 
@@ -887,7 +887,7 @@ impl CommonJSModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1639 CommonJSModuleTransformer.visitDestructuringAssignmentTargetNoStack
+    // Go: transformers/moduletransforms/commonjsmodule.go:1647 CommonJSModuleTransformer.visitDestructuringAssignmentTargetNoStack
     fn visit_destructuring_assignment_target_no_stack(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         if is_identifier(node)
@@ -951,7 +951,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_no_stack(node, false /*resultIsDiscarded*/)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1692 CommonJSModuleTransformer.visitCommaExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1700 CommonJSModuleTransformer.visitCommaExpression
     /// Visits a comma expression whose left-hand value is always discard, and whose right-hand value may be discarded at runtime.
     fn visit_comma_expression(&mut self, node: Node, result_is_discarded: bool) -> Node {
         let left = self
@@ -973,7 +973,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1699 CommonJSModuleTransformer.visitPrefixUnaryExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1707 CommonJSModuleTransformer.visitPrefixUnaryExpression
     /// Visits a prefix unary expression that might modify an exported identifier.
     pub(super) fn visit_prefix_unary_expression(
         &mut self,
@@ -1030,7 +1030,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1737 CommonJSModuleTransformer.visitPostfixUnaryExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1745 CommonJSModuleTransformer.visitPostfixUnaryExpression
     /// Visits a postfix unary expression that might modify an exported identifier.
     pub(super) fn visit_postfix_unary_expression(
         &mut self,
@@ -1118,7 +1118,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1808 CommonJSModuleTransformer.visitCallExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1816 CommonJSModuleTransformer.visitCallExpression
     /// Visits a call expression that might reference an imported symbol and thus require an indirect call, or that might
     /// be an `import()` or `require()` call that may need to be rewritten.
     pub(super) fn visit_call_expression(&mut self, node: Node) -> Node {
@@ -1174,7 +1174,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1848 CommonJSModuleTransformer.shouldTransformImportCall
+    // Go: transformers/moduletransforms/commonjsmodule.go:1858 CommonJSModuleTransformer.shouldTransformImportCall
     fn should_transform_import_call(&self) -> bool {
         should_transform_import_call(
             source_file_file_name(self.current_source_file),
@@ -1183,7 +1183,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1852 CommonJSModuleTransformer.visitImportCallExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:1862 CommonJSModuleTransformer.visitImportCallExpression
     fn visit_import_call_expression(&mut self, node: Node, rewrite_or_shim: bool) -> Node {
         if self.module_kind == ModuleKind::NONE && self.language_version >= ScriptTarget::ES2020 {
             return self.visit_each_child(node);
@@ -1225,7 +1225,7 @@ impl CommonJSModuleTransformer<'_> {
         self.create_import_call_expression_common_js(argument)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1876 CommonJSModuleTransformer.createImportCallExpressionCommonJS
+    // Go: transformers/moduletransforms/commonjsmodule.go:1886 CommonJSModuleTransformer.createImportCallExpressionCommonJS
     fn create_import_call_expression_common_js(&self, arg: Node) -> Node {
         // import(x)
         // emit as
@@ -1288,7 +1288,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1969 CommonJSModuleTransformer.shimOrRewriteImportOrRequireCall
+    // Go: transformers/moduletransforms/commonjsmodule.go:1979 CommonJSModuleTransformer.shimOrRewriteImportOrRequireCall
     fn shim_or_rewrite_import_or_require_call(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -1330,7 +1330,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:2003 CommonJSModuleTransformer.visitTaggedTemplateExpression
+    // Go: transformers/moduletransforms/commonjsmodule.go:2013 CommonJSModuleTransformer.visitTaggedTemplateExpression
     /// Visits a tagged template expression that might reference an imported symbol and thus require an indirect call.
     pub(super) fn visit_tagged_template_expression(&mut self, node: Node) -> Node {
         if is_identifier(node.tag()) {
@@ -1362,7 +1362,7 @@ impl CommonJSModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:2032 CommonJSModuleTransformer.visitShorthandPropertyAssignment
+    // Go: transformers/moduletransforms/commonjsmodule.go:2042 CommonJSModuleTransformer.visitShorthandPropertyAssignment
     /// Visits a shorthand property assignment that might reference an imported or exported symbol.
     pub(super) fn visit_shorthand_property_assignment(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
@@ -1400,7 +1400,7 @@ impl CommonJSModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:2062 CommonJSModuleTransformer.visitIdentifier
+    // Go: transformers/moduletransforms/commonjsmodule.go:2072 CommonJSModuleTransformer.visitIdentifier
     /// Visits an identifier that, if it is in an expression position, might reference an imported or exported symbol.
     pub(super) fn visit_identifier(&mut self, node: Node) -> Node {
         if is_identifier_reference(node, self.parent_node) {
@@ -1409,7 +1409,7 @@ impl CommonJSModuleTransformer<'_> {
         node
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:2070 CommonJSModuleTransformer.visitExpressionIdentifier
+    // Go: transformers/moduletransforms/commonjsmodule.go:2080 CommonJSModuleTransformer.visitExpressionIdentifier
     /// Visits an identifier in an expression position that might reference an imported or exported symbol.
     pub(super) fn visit_expression_identifier(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
@@ -1487,7 +1487,7 @@ impl CommonJSModuleTransformer<'_> {
         node
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:2133 CommonJSModuleTransformer.getExports
+    // Go: transformers/moduletransforms/commonjsmodule.go:2143 CommonJSModuleTransformer.getExports
     /// Gets the exported names of an identifier, if it is exported.
     pub(super) fn get_exports(&self, name: Node) -> Nodes {
         let ec = self.emit_context;

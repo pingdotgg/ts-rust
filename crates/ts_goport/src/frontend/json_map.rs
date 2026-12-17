@@ -60,7 +60,7 @@ trait StringMap {
 
 // ---- Go collections.OrderedMap ----------------------------------------------
 
-// Go: collections/ordered_map.go:263 (*OrderedMap).UnmarshalJSONFrom
+// Go: collections/ordered_map.go:280 (*OrderedMap).UnmarshalJSONFrom
 fn read_ordered_map(dec: &mut JsonDecoder<'_>, map: &mut dyn StringMap) -> Result<(), JsonError> {
     match dec.read_token()? {
         // By convention, to approximate the behavior of Unmarshal itself,

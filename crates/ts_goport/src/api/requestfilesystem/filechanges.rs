@@ -15,7 +15,7 @@ use crate::ls::lsconv;
 use crate::lsp::lsproto;
 use crate::project::{self, FileHandle as _};
 
-// Go: api/requestfilesystem/filechanges.go:14 requestFileSystem.ExpandFileChanges
+// Go: api/requestfilesystem/filechanges.go:15 requestFileSystem.ExpandFileChanges
 // (project.FileChangeExpander)
 impl project::FileChangeExpander for RequestFileSystemImpl {
     fn expand_file_changes(

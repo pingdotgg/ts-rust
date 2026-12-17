@@ -491,7 +491,7 @@ fn content_mapper_include_incremental_emit_build_empty() {
     content_mapper_include_incremental_emit(true, "[]");
 }
 
-// Go: contentmapper_watch_test.go:151 TestContentMapperSupplementalDiagnosticUsesOriginalFileName (ts#63936)
+// Go: contentmapper_watch_test.go:213 TestContentMapperSupplementalDiagnosticUsesOriginalFileName (ts#63936)
 #[test]
 fn content_mapper_supplemental_diagnostic_uses_original_file_name() {
     run_test_in_child(
@@ -541,7 +541,7 @@ fn content_mapper_supplemental_diagnostic_uses_original_file_name() {
     );
 }
 
-// Go: contentmapper_watch_test.go:175 TestContentMapperBuildDetectsNewPhysicalSupplementalFile (ts#63936)
+// Go: contentmapper_watch_test.go:237 TestContentMapperBuildDetectsNewPhysicalSupplementalFile (ts#63936)
 #[test]
 fn content_mapper_build_detects_new_physical_supplemental_file() {
     run_test_in_child(
@@ -599,7 +599,7 @@ fn content_mapper_build_detects_new_physical_supplemental_file() {
     );
 }
 
-// Go: contentmapper_watch_test.go:204 TestContentMapperBuildIdentityFailureExitStatus
+// Go: contentmapper_watch_test.go:266 TestContentMapperBuildIdentityFailureExitStatus
 #[test]
 fn content_mapper_build_identity_failure_exit_status() {
     run_test_in_child(
@@ -649,7 +649,7 @@ fn content_mapper_build_identity_failure_exit_status() {
     );
 }
 
-// Go: contentmapper_watch_test.go:233 TestContentMapperWatchLifecycle
+// Go: contentmapper_watch_test.go:295 TestContentMapperWatchLifecycle
 fn content_mapper_watch_lifecycle(args: &[&str]) {
     const CONFIG_FILE_NAME: &str = "/home/src/workspaces/project/tsconfig.json";
     let input = TscInput {
@@ -734,7 +734,7 @@ fn content_mapper_watch_lifecycle(args: &[&str]) {
     assert_eq!(sys.spawner.closes(), 3);
 }
 
-// Go: contentmapper_watch_test.go:233 TestContentMapperWatchLifecycle, subtest "watch"
+// Go: contentmapper_watch_test.go:295 TestContentMapperWatchLifecycle, subtest "watch"
 #[test]
 fn content_mapper_watch_lifecycle_watch() {
     run_test_in_child(
@@ -743,7 +743,7 @@ fn content_mapper_watch_lifecycle_watch() {
     );
 }
 
-// Go: contentmapper_watch_test.go:233 TestContentMapperWatchLifecycle, subtest "build watch"
+// Go: contentmapper_watch_test.go:295 TestContentMapperWatchLifecycle, subtest "build watch"
 #[test]
 fn content_mapper_watch_lifecycle_build_watch() {
     run_test_in_child(
@@ -752,7 +752,7 @@ fn content_mapper_watch_lifecycle_build_watch() {
     );
 }
 
-// Go: contentmapper_watch_test.go:307 TestContentMapperSupplementalCollisionWatch
+// Go: contentmapper_watch_test.go:364 TestContentMapperSupplementalCollisionWatch
 #[test]
 fn content_mapper_supplemental_collision_watch() {
     run_test_in_child(
@@ -819,7 +819,7 @@ fn content_mapper_supplemental_collision_watch() {
     );
 }
 
-// Go: contentmapper_watch_test.go:339 TestDynamicContentMapperWatchDependency
+// Go: contentmapper_watch_test.go:396 TestDynamicContentMapperWatchDependency
 #[test]
 fn dynamic_content_mapper_watch_dependency() {
     run_test_in_child(
@@ -880,7 +880,7 @@ fn dynamic_content_mapper_watch_dependency() {
     );
 }
 
-// Go: contentmapper_watch_test.go:373 TestContentMapperMixedWatchBatchForcesFullRebuild
+// Go: contentmapper_watch_test.go:430 TestContentMapperMixedWatchBatchForcesFullRebuild
 #[test]
 fn content_mapper_mixed_watch_batch_forces_full_rebuild() {
     run_test_in_child(
@@ -955,7 +955,7 @@ fn content_mapper_mixed_watch_batch_forces_full_rebuild() {
     );
 }
 
-// Go: contentmapper_watch_test.go:414 TestDynamicContentMapperBuildWatchDependency
+// Go: contentmapper_watch_test.go:471 TestDynamicContentMapperBuildWatchDependency
 #[test]
 fn dynamic_content_mapper_build_watch_dependency() {
     run_test_in_child(
@@ -1011,7 +1011,7 @@ fn dynamic_content_mapper_build_watch_dependency() {
     );
 }
 
-// Go: contentmapper_watch_test.go:446 TestContentMapperBuildWatchSymlinkedManifestChange (ts#63936)
+// Go: contentmapper_watch_test.go:503 TestContentMapperBuildWatchSymlinkedManifestChange (ts#63936)
 #[test]
 fn content_mapper_build_watch_symlinked_manifest_change() {
     run_test_in_child(
@@ -1068,7 +1068,7 @@ fn content_mapper_build_watch_symlinked_manifest_change() {
     );
 }
 
-// Go: contentmapper_watch_test.go:477 TestContentMapperWatchManifestChangeIgnoresCase (ts#64544)
+// Go: contentmapper_watch_test.go:534 TestContentMapperWatchManifestChangeIgnoresCase (ts#64544)
 #[test]
 fn content_mapper_watch_manifest_change_ignores_case() {
     run_test_in_child(
@@ -1186,7 +1186,7 @@ fn content_mapper_watch_new_uppercase_extension_case_insensitive() {
     );
 }
 
-// Go: contentmapper_watch_test.go:513 TestContentMapperBuildWatchSymlinkedManifestDelete (ts#63936)
+// Go: contentmapper_watch_test.go:618 TestContentMapperBuildWatchSymlinkedManifestDelete (ts#63936)
 #[test]
 fn content_mapper_build_watch_symlinked_manifest_delete() {
     run_test_in_child(
@@ -1251,7 +1251,7 @@ fn content_mapper_build_watch_symlinked_manifest_delete() {
     );
 }
 
-// Go: contentmapper_watch_test.go:545 TestContentMapperBuildWatchSharedLifecycle
+// Go: contentmapper_watch_test.go:650 TestContentMapperBuildWatchSharedLifecycle
 #[test]
 fn content_mapper_build_watch_shared_lifecycle() {
     run_test_in_child(
@@ -1418,7 +1418,7 @@ impl TscCompilationHooks for OsTestingHooks {
 /// and the build that follows (buildtask.go:233-239) writes no build info
 /// that would replace the entry. In `tsc -b -w` the entry stays for the
 /// next cycles, whose checks read the disk in Go (build/host.go:102
-/// loadOrStoreMTime, after build/orchestrator.go:498 updateWatch made a new
+/// loadOrStoreMTime, after build/orchestrator.go:580 updateWatch made a new
 /// mtime cache). So no prefetched mtime may outlive its build: after the
 /// mapper is fixed, the edit of `a/a.ts` made while it was broken makes
 /// the build info older than its input, and `a` builds again.

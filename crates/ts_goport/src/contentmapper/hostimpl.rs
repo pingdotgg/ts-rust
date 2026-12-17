@@ -80,7 +80,7 @@ pub const METHOD_OPEN_PROJECT: &str = "openProject";
 pub const METHOD_CLOSE_PROJECT: &str = "closeProject";
 pub const METHOD_TRANSFORM: &str = "transform";
 
-// Go: contentmapper/hostimpl.go:43 InitializeParams
+// Go: contentmapper/protocol_generated.go:21 InitializeParams
 // InitializeParams is the parameter object for the initialize request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitializeParams {
@@ -95,7 +95,7 @@ json_struct!("contentmapper" InitializeParams {
     position_encodings: "positionEncodings" plain,
 });
 
-// Go: contentmapper/hostimpl.go:51 InitializeResult
+// Go: contentmapper/protocol_generated.go:29 InitializeResult
 // InitializeResult is the mapper's response to the initialize request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitializeResult {
@@ -110,7 +110,7 @@ json_struct!("contentmapper" InitializeResult {
     diagnostic_source: "diagnosticSource" plain,
 });
 
-// Go: contentmapper/hostimpl.go:59 OpenProjectParams
+// Go: contentmapper/protocol_generated.go:37 OpenProjectParams
 // OpenProjectParams is the parameter object for the openProject request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OpenProjectParams {
@@ -131,7 +131,7 @@ json_struct!("contentmapper" OpenProjectParams {
     compiler_options: "compilerOptions" plain,
 });
 
-// Go: contentmapper/hostimpl.go:72 OpenProjectResult
+// Go: contentmapper/protocol_generated.go:50 OpenProjectResult
 // OpenProjectResult is the mapper's response to an openProject request. ConfigIdentity and WatchedFiles
 // may only be returned by mappers that declare dynamicConfig.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -150,7 +150,7 @@ json_struct!("contentmapper" OpenProjectResult {
     option_diagnostics: "optionDiagnostics" omitempty,
 });
 
-// Go: contentmapper/hostimpl.go:81 OptionDiagnosticResult
+// Go: contentmapper/protocol_generated.go:59 OptionDiagnosticResult
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OptionDiagnosticResult {
     pub path: Vec<JsonValue>,
@@ -164,7 +164,7 @@ json_struct!("contentmapper" OptionDiagnosticResult {
     code: "code" plain,
 });
 
-// Go: contentmapper/hostimpl.go:88 CloseProjectParams
+// Go: contentmapper/protocol_generated.go:67 CloseProjectParams
 // CloseProjectParams is the parameter object for the closeProject request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CloseProjectParams {
@@ -189,7 +189,7 @@ impl PositionEncoding {
 
 goport_cell::shape_newtype!(Json, PositionEncoding, "contentmapper.PositionEncoding");
 
-// Go: contentmapper/hostimpl.go:101 TransformParams
+// Go: contentmapper/protocol_generated.go:81 TransformParams
 // TransformParams is the parameter object for the transform request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TransformParams {
@@ -207,7 +207,7 @@ json_struct!("contentmapper" TransformParams {
     project_handle: "projectHandle" plain,
 });
 
-// Go: contentmapper/hostimpl.go:111 MappedOutput
+// Go: contentmapper/protocol_generated.go:91 MappedOutput
 // MappedOutput is virtual source text and its mapping to an original input.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MappedOutput {
@@ -234,7 +234,7 @@ json_struct!("contentmapper" MappedOutput {
 // Go: contentmapper/protocol_generated.go:104 SpanMapSegment
 pub use spanmap::SegmentTuple as SpanMapSegment;
 
-// Go: contentmapper/hostimpl.go:125 DiagnosticDirectivePolicy
+// Go: contentmapper/protocol_generated.go:107 DiagnosticDirectivePolicy
 // DiagnosticDirectivePolicy is the numeric policy stored in a mapped diagnostic directive tuple.
 go_enum!(DiagnosticDirectivePolicy, u8 {
     IGNORE = 0;
@@ -247,7 +247,7 @@ goport_cell::shape_newtype!(
     "contentmapper.DiagnosticDirectivePolicy"
 );
 
-// Go: contentmapper/hostimpl.go:132 UnusedExpectDirectiveDiagnostic
+// Go: contentmapper/protocol_generated.go:115 UnusedExpectDirectiveDiagnostic
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnusedExpectDirectiveDiagnostic {
     pub code: i32,
@@ -272,7 +272,7 @@ json_struct!("contentmapper" DiagnosticDirectives {
     directives: "directives" plain,
 });
 
-// Go: contentmapper/hostimpl.go:146 MappedDiagnosticDirective
+// Go: contentmapper/protocol_generated.go:130 MappedDiagnosticDirective
 // MappedDiagnosticDirective is encoded as
 // [originalStart, originalLength, virtualStart, virtualEnd, policy, unusedExpectDirectiveIndex?].
 // An omitted index selects the only unused-expect diagnostic and is invalid when there is not exactly one.
@@ -287,8 +287,8 @@ pub struct MappedDiagnosticDirective {
     pub unused_expect_directive_index: Option<i32>,
 }
 
-// Go: contentmapper/hostimpl.go:160 MappedDiagnosticDirective.MarshalJSONTo
-// Go: contentmapper/hostimpl.go:168 MappedDiagnosticDirective.UnmarshalJSONFrom
+// Go: contentmapper/protocol_generated.go:150 MappedDiagnosticDirective.MarshalJSONTo
+// Go: contentmapper/protocol_generated.go:158 MappedDiagnosticDirective.UnmarshalJSONFrom
 // PORT: Go returns plain `fmt.Errorf` errors from the method; here they are
 // `JsonError`s with the same text (the JSON layer wraps method errors).
 impl Custom<Json> for MappedDiagnosticDirective {
@@ -340,7 +340,7 @@ impl Custom<Json> for MappedDiagnosticDirective {
 }
 goport_cell::shape_custom!(Json, MappedDiagnosticDirective);
 
-// Go: contentmapper/hostimpl.go:193 SupplementalOutput
+// Go: contentmapper/protocol_generated.go:182 SupplementalOutput
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SupplementalOutput {
     pub mapped_output: MappedOutput,
@@ -350,7 +350,7 @@ json_struct!("contentmapper" SupplementalOutput {
     mapped_output: "" inline,
 });
 
-// Go: contentmapper/hostimpl.go:198 TransformResult
+// Go: contentmapper/protocol_generated.go:188 TransformResult
 // TransformResult is the canonical output for one input file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TransformResult {
@@ -367,7 +367,7 @@ json_struct!("contentmapper" TransformResult {
     supplemental: "supplemental" omitempty,
 });
 
-// Go: contentmapper/hostimpl.go:207 Diagnostic
+// Go: contentmapper/protocol_generated.go:197 Diagnostic
 // Diagnostic is an error reported by a mapper in original-source coordinates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Diagnostic {
@@ -386,7 +386,7 @@ json_struct!("contentmapper" Diagnostic {
     code: "code" plain,
 });
 
-// Go: contentmapper/hostimpl.go:221 host
+// Go: contentmapper/hostimpl.go:39 host
 // host manages one child process per mapper identity. It is the production implementation of Host.
 // PORT: Go unexported `host`; other packages see it through the `Host`
 // interface, so the Rust name is `HostImpl` (as `CompilerHostImpl`). Close
@@ -418,7 +418,7 @@ pub struct HostImpl {
     this: Weak<HostImpl>,
 }
 
-// Go: contentmapper/hostimpl.go:238 projectEntry
+// Go: contentmapper/hostimpl.go:56 projectEntry
 // PORT: Go `spec` is the spec of the lease.
 struct ProjectEntry {
     mapper: Rc<Mapper>,
@@ -448,7 +448,7 @@ struct OpenProject {
     option_diagnostics: Vec<OptionDiagnostic>,
 }
 
-// Go: contentmapper/hostimpl.go:248 mapperConn
+// Go: contentmapper/hostimpl.go:66 mapperConn
 #[derive(Default)]
 struct MapperConn {
     // The connection, or the error with which this mapper failed to start; it is cached so we do not repeatedly
@@ -516,7 +516,7 @@ impl Connection {
         result
     }
 
-    // Go: contentmapper/hostimpl.go:772 host.transformLocked
+    // Go: contentmapper/hostimpl.go:590 host.transformLocked
     // PORT: Go gets the connection again here, and tests the handle; the
     // caller has the connection of an open project, whose handle is set.
     fn transform(
@@ -567,7 +567,7 @@ fn close_all(connections: Vec<Connection>) -> std::result::Result<(), GoError> {
 /// The timing of one operation of a mapper.
 type Operation = fn(&mut MapperTimings) -> &mut OperationTiming;
 
-// Go: contentmapper/hostimpl.go:274 timingCollector
+// Go: contentmapper/hostimpl.go:92 timingCollector
 // PORT: Go has atomic counters for each operation (`operationTiming`,
 // `mapperTimingCollector`) beside the fields that `mu` guards. Here `mu`
 // guards the timings too, so that a snapshot is a copy of them. The parse
@@ -587,7 +587,7 @@ struct TimingState {
 }
 
 impl TimingState {
-    // Go: contentmapper/hostimpl.go:265 operationTiming.record, :291 timingCollector.mapper
+    // Go: contentmapper/hostimpl.go:83 operationTiming.record, :109 timingCollector.mapper
     fn record(&mut self, identity: &str, operation: Operation, start: Instant) {
         let timing = operation(
             self.timings
@@ -606,7 +606,7 @@ impl TimingState {
 }
 
 impl TimingCollector {
-    // Go: contentmapper/hostimpl.go:302 timingCollector.snapshot, :270 operationTiming.snapshot
+    // Go: contentmapper/hostimpl.go:120 timingCollector.snapshot, :88 operationTiming.snapshot
     fn snapshot(&self) -> Timings {
         let state = lock(&self.mu);
         let mut timings = state.timings.clone();
@@ -614,7 +614,7 @@ impl TimingCollector {
         timings
     }
 
-    // Go: contentmapper/hostimpl.go:324 mapperTimingCollector.startRequest
+    // Go: contentmapper/hostimpl.go:142 mapperTimingCollector.startRequest
     fn start_request(&self) -> Instant {
         let mut state = lock(&self.mu);
         state.active_requests += 1;
@@ -623,7 +623,7 @@ impl TimingCollector {
         now
     }
 
-    // Go: contentmapper/hostimpl.go:334 mapperTimingCollector.finishRequest
+    // Go: contentmapper/hostimpl.go:152 mapperTimingCollector.finishRequest
     fn finish_request(&self, identity: &str, operation: Operation, start: Instant) {
         let mut state = lock(&self.mu);
         state.record(identity, operation, start);
@@ -636,7 +636,7 @@ impl TimingCollector {
     }
 }
 
-// Go: contentmapper/hostimpl.go:349 Spawner
+// Go: contentmapper/hostimpl.go:167 Spawner
 // Spawner starts a child process, returning its stdio as an io.ReadWriteCloser (Read is the
 // process's stdout, Write is its stdin) whose Close tears the process down. This seam keeps os/exec out
 // of this package: production hosts spawn a real process, tests supply an in-process pipe.
@@ -651,7 +651,7 @@ pub trait Spawner {
     ) -> std::result::Result<Arc<dyn ProcessExitState>, GoError>;
 }
 
-// Go: contentmapper/hostimpl.go:353 processExitState
+// Go: contentmapper/hostimpl.go:171 processExitState
 // PORT: Go type-asserts the spawned `io.ReadWriteCloser` for
 // `ExitCode() (int, bool)`. Rust has no dynamic interface check, so a
 // spawned process is this trait: an `ipc::ReadWriteCloser` whose
@@ -670,12 +670,12 @@ pub type SpawnFn = dyn Fn(
     Option<Box<dyn Write + Send>>,
 ) -> std::result::Result<Arc<dyn ProcessExitState>, GoError>;
 
-// Go: contentmapper/hostimpl.go:358 SpawnerFunc
+// Go: contentmapper/hostimpl.go:176 SpawnerFunc
 // SpawnerFunc adapts a spawn function to the Spawner interface.
 pub struct SpawnerFunc(pub Box<SpawnFn>);
 
 impl Spawner for SpawnerFunc {
-    // Go: contentmapper/hostimpl.go:360 SpawnerFunc.Spawn
+    // Go: contentmapper/hostimpl.go:178 SpawnerFunc.Spawn
     fn spawn(
         &self,
         command: &[String],
@@ -686,12 +686,12 @@ impl Spawner for SpawnerFunc {
     }
 }
 
-// Go: contentmapper/hostimpl.go:365 Logger
+// Go: contentmapper/hostimpl.go:183 Logger
 // Logger receives content mapper protocol and process output as complete log lines.
 // PORT: the stderr lines come from the spawner's thread, so it is `Send + Sync`.
 pub type Logger = Arc<dyn Fn(&str) + Send + Sync>;
 
-// Go: contentmapper/hostimpl.go:368 HostOptions
+// Go: contentmapper/hostimpl.go:186 HostOptions
 // HostOptions configures optional content mapper process logging.
 // PORT: Go nil `Logger` is `None`.
 #[derive(Clone, Default)]
@@ -699,7 +699,7 @@ pub struct HostOptions {
     pub logger: Option<Logger>,
 }
 
-// Go: contentmapper/hostimpl.go:372 loggingProtocol
+// Go: contentmapper/hostimpl.go:190 loggingProtocol
 // PORT: Go embeds `ipc.Protocol`; the methods below forward to `protocol`.
 struct LoggingProtocol {
     protocol: Box<dyn ipc::Protocol>,
@@ -708,7 +708,7 @@ struct LoggingProtocol {
 }
 
 impl LoggingProtocol {
-    // Go: contentmapper/hostimpl.go:378 loggingProtocol.log
+    // Go: contentmapper/hostimpl.go:196 loggingProtocol.log
     fn log(&self, direction: &str, message: Ref<'_, Json>) {
         match crate::frontend::json::json_marshal_dyn(message, &[]) {
             Err(err) => (self.logger)(&format!(
@@ -724,7 +724,7 @@ impl LoggingProtocol {
 }
 
 impl ipc::Protocol for LoggingProtocol {
-    // Go: contentmapper/hostimpl.go:387 loggingProtocol.ReadMessage
+    // Go: contentmapper/hostimpl.go:205 loggingProtocol.ReadMessage
     fn read_message(&mut self) -> std::result::Result<ipc::Message, GoError> {
         let message = self.protocol.read_message();
         if let Ok(message) = &message {
@@ -733,7 +733,7 @@ impl ipc::Protocol for LoggingProtocol {
         message
     }
 
-    // Go: contentmapper/hostimpl.go:395 loggingProtocol.WriteRequest
+    // Go: contentmapper/hostimpl.go:213 loggingProtocol.WriteRequest
     // PORT: Go logs a message that shares `params` with the write. The Rust
     // params are owned, so the message is logged first and the params move
     // on to the write.
@@ -754,7 +754,7 @@ impl ipc::Protocol for LoggingProtocol {
         self.protocol.write_request(id, method, params)
     }
 
-    // Go: contentmapper/hostimpl.go:401 loggingProtocol.WriteNotification
+    // Go: contentmapper/hostimpl.go:219 loggingProtocol.WriteNotification
     fn write_notification(
         &mut self,
         method: &str,
@@ -770,7 +770,7 @@ impl ipc::Protocol for LoggingProtocol {
         self.protocol.write_notification(method, params)
     }
 
-    // Go: contentmapper/hostimpl.go:407 loggingProtocol.WriteResponse
+    // Go: contentmapper/hostimpl.go:225 loggingProtocol.WriteResponse
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
@@ -786,7 +786,7 @@ impl ipc::Protocol for LoggingProtocol {
         self.protocol.write_response(id, result)
     }
 
-    // Go: contentmapper/hostimpl.go:413 loggingProtocol.WriteError
+    // Go: contentmapper/hostimpl.go:231 loggingProtocol.WriteError
     fn write_error(
         &mut self,
         id: Option<&jsonrpc::ID>,
@@ -802,7 +802,7 @@ impl ipc::Protocol for LoggingProtocol {
     }
 }
 
-// Go: contentmapper/hostimpl.go:419 stderrLogger
+// Go: contentmapper/hostimpl.go:237 stderrLogger
 // PORT: Go keeps `pending` as a string of raw bytes. Here it is bytes too,
 // so a character split between two writes stays whole; each complete line
 // goes to the logger as text (invalid UTF-8 becomes U+FFFD).
@@ -813,7 +813,7 @@ struct StderrLogger {
 }
 
 impl StderrLogger {
-    // Go: contentmapper/hostimpl.go:426 stderrLogger.Write
+    // Go: contentmapper/hostimpl.go:244 stderrLogger.Write
     fn write(&self, data: &[u8]) -> usize {
         let mut pending = lock(&self.pending);
         pending.extend_from_slice(data);
@@ -828,7 +828,7 @@ impl StderrLogger {
         data.len()
     }
 
-    // Go: contentmapper/hostimpl.go:441 stderrLogger.flush
+    // Go: contentmapper/hostimpl.go:259 stderrLogger.flush
     fn flush(&self) {
         let mut pending = lock(&self.pending);
         if !pending.is_empty() {
@@ -837,7 +837,7 @@ impl StderrLogger {
         }
     }
 
-    // Go: contentmapper/hostimpl.go:450 stderrLogger.log
+    // Go: contentmapper/hostimpl.go:268 stderrLogger.log
     fn log(&self, message: &[u8]) {
         (self.logger)(&format!(
             "[content mapper: {}] stderr: {}",
@@ -862,7 +862,7 @@ impl Write for StderrLoggerWriter {
     }
 }
 
-// Go: contentmapper/hostimpl.go:465 closeOnceReadWriteCloser, :454 loggedProcess
+// Go: contentmapper/hostimpl.go:283 closeOnceReadWriteCloser, :272 loggedProcess
 /// A started process that closes once, and then writes what is left of its
 /// stderr to the log.
 struct StartedProcess {
@@ -885,7 +885,7 @@ impl ipc::ReadWriteCloser for StartedProcess {
         self.inner.flush()
     }
 
-    // Go: contentmapper/hostimpl.go:471 closeOnceReadWriteCloser.Close, :459 loggedProcess.Close
+    // Go: contentmapper/hostimpl.go:289 closeOnceReadWriteCloser.Close, :277 loggedProcess.Close
     fn close(&self) -> std::result::Result<(), GoError> {
         self.closed
             .get_or_init(|| {
@@ -900,7 +900,7 @@ impl ipc::ReadWriteCloser for StartedProcess {
 }
 
 impl ProcessExitState for StartedProcess {
-    // Go: contentmapper/hostimpl.go:476 closeOnceReadWriteCloser.ExitCode
+    // Go: contentmapper/hostimpl.go:294 closeOnceReadWriteCloser.ExitCode
     // PORT: Go `loggedProcess` embeds `io.ReadWriteCloser`, which does not
     // promote the spawned value's `ExitCode` method, so a logged process
     // reports no exit state.
@@ -952,7 +952,7 @@ impl ConcurrentTransform {
     }
 }
 
-// Go: contentmapper/hostimpl.go:487 NewHost
+// Go: contentmapper/hostimpl.go:305 NewHost
 // NewHost creates a Host that spawns each mapper's process via the given spawner and drives it over a
 // JSON-RPC connection. The host's lifetime is bound to ctx: cancelling it (e.g. the CLI's signal context
 // on SIGINT, or a build/watch session ending) tears every mapper process down, so owners of a session
@@ -965,7 +965,7 @@ pub fn new_host(
     new_host_with_options(ctx, spawner, diagnostic_locale, HostOptions::default())
 }
 
-// Go: contentmapper/hostimpl.go:492 NewHostWithOptions, :555 newWithDial
+// Go: contentmapper/hostimpl.go:310 NewHostWithOptions, :373 newWithDial
 // NewHostWithOptions creates a Host with optional protocol and process logging.
 // PORT: Go's `AfterFunc(ctx, func() { _ = h.Close() })` would close the
 // host from another goroutine. The host is dispatch-thread state, so the
@@ -1148,7 +1148,7 @@ impl HostImpl {
         }))
     }
 
-    // Go: contentmapper/hostimpl.go:827 host.connFor, :833 host.connForLocked
+    // Go: contentmapper/hostimpl.go:645 host.connFor, :651 host.connForLocked
     // connFor returns the connection for a mapper's identity, spawning its process on first use. Mappers
     // sharing an identity share a single process.
     fn connection(&self, mapper: &Mapper) -> std::result::Result<Connection, GoError> {
@@ -1166,7 +1166,7 @@ impl HostImpl {
         conns.entry(mapper.identity()).or_default().refs += 1;
     }
 
-    // Go: contentmapper/hostimpl.go:1069 host.release
+    // Go: contentmapper/hostimpl.go:887 host.release
     /// Removes a reference that `retain` added for each mapper.
     fn release<'a>(&self, mappers: impl Iterator<Item = &'a Rc<Mapper>>) {
         let mut connections = Vec::new();
@@ -1206,12 +1206,12 @@ impl HostImpl {
 }
 
 impl Host for HostImpl {
-    // Go: contentmapper/hostimpl.go:562 host.Timings
+    // Go: contentmapper/hostimpl.go:380 host.Timings
     fn timings(&self) -> Timings {
         self.timing.snapshot()
     }
 
-    // Go: contentmapper/hostimpl.go:566 host.SetLocale
+    // Go: contentmapper/hostimpl.go:384 host.SetLocale
     fn set_locale(&self, diagnostic_locale: Locale) {
         if self.diagnostic_locale.borrow().string() == diagnostic_locale.string() {
             return;
@@ -1220,7 +1220,7 @@ impl Host for HostImpl {
         let _ = close_all(self.take_connections());
     }
 
-    // Go: contentmapper/hostimpl.go:595 host.Project
+    // Go: contentmapper/hostimpl.go:413 host.Project
     fn project(&self, spec: ProjectSpec) -> Option<Rc<dyn Project>> {
         if self.closed.get() {
             return None;
@@ -1258,7 +1258,7 @@ impl Host for HostImpl {
         }))
     }
 
-    // Go: contentmapper/hostimpl.go:800 host.Close
+    // Go: contentmapper/hostimpl.go:618 host.Close
     // Close shuts down every mapper process. It is safe to call more than once and is invoked automatically
     // when the context passed to New is cancelled.
     // PORT: Go cancels before it takes the lifecycle lock, so that a request of another goroutine ends
@@ -1280,7 +1280,7 @@ impl Host for HostImpl {
     }
 }
 
-// Go: contentmapper/hostimpl.go:636 combinedIdentity
+// Go: contentmapper/hostimpl.go:454 combinedIdentity
 // PORT: Go `hex.EncodeToString` of the big-endian `Bytes()` of an
 // `xxh3.Uint128` is `{:032x}` of the `u128`.
 fn combined_identity(
@@ -1327,7 +1327,7 @@ fn json_value_kind(value: &JsonValue) -> u8 {
     }
 }
 
-// Go: contentmapper/hostimpl.go:855 projectLease
+// Go: contentmapper/hostimpl.go:673 projectLease
 // PORT: Go has the entries in `host.projects` and their keys here, by
 // mapper pointer. They are in the order of the mappers. The lease has none
 // after its last release, and after the close of the host.
@@ -1339,7 +1339,7 @@ struct ProjectLease {
 }
 
 impl ProjectLease {
-    // Go: contentmapper/hostimpl.go:627 projectSpecKey
+    // Go: contentmapper/hostimpl.go:445 projectSpecKey
     /// Whether the lease is for `spec`: Go keys the leases by the name of
     /// the config file and the pointers of the options and the mappers.
     fn is_for(&self, spec: &ProjectSpec) -> bool {
@@ -1350,7 +1350,7 @@ impl ProjectLease {
             && std::iter::zip(&self.spec.mappers, &spec.mappers).all(|(a, b)| Rc::ptr_eq(a, b))
     }
 
-    // Go: contentmapper/hostimpl.go:650 host.openProjectLocked
+    // Go: contentmapper/hostimpl.go:468 host.openProjectLocked
     /// Opens the project of `entry` at its mapper on first use.
     fn open(&self, entry: &mut ProjectEntry) -> std::result::Result<(), GoError> {
         if entry.open.is_none() {
@@ -1469,7 +1469,7 @@ impl ProjectLease {
             let Some(OpenProject { connection, .. }) = entry.open.take() else {
                 continue;
             };
-            // Go: contentmapper/hostimpl.go:730 host.closeProject
+            // Go: contentmapper/hostimpl.go:548 host.closeProject
             let closed = connection
                 .request(
                     |timings| &mut timings.close_project,
@@ -1484,7 +1484,7 @@ impl ProjectLease {
         result.map_or(Ok(()), Err)
     }
 
-    // Go: contentmapper/hostimpl.go:1031 projectLease.release
+    // Go: contentmapper/hostimpl.go:849 projectLease.release
     fn release(&self) -> std::result::Result<(), GoError> {
         self.refs.set(self.refs.get() - 1);
         if self.refs.get() < 0 {
@@ -1504,7 +1504,7 @@ impl ProjectLease {
     }
 }
 
-// Go: contentmapper/hostimpl.go:864 retainedProject
+// Go: contentmapper/hostimpl.go:682 retainedProject
 // PORT: Go gives the lease itself for its first reference; here every
 // reference is this type, with its own `once`.
 struct RetainedProject {
@@ -1513,12 +1513,12 @@ struct RetainedProject {
 }
 
 impl Project for RetainedProject {
-    // Go: contentmapper/hostimpl.go:879 projectLease.Refresh
+    // Go: contentmapper/hostimpl.go:697 projectLease.Refresh
     fn refresh(&self) -> std::result::Result<(), GoError> {
         self.lease.close_projects()
     }
 
-    // Go: contentmapper/hostimpl.go:901 projectLease.Identities
+    // Go: contentmapper/hostimpl.go:719 projectLease.Identities
     fn identities(&self) -> std::result::Result<Vec<String>, GoError> {
         let mut entries = self.lease.entries.borrow_mut();
         let mut identities: Vec<String> = Vec::with_capacity(entries.len());
@@ -1530,7 +1530,7 @@ impl Project for RetainedProject {
         Ok(identities)
     }
 
-    // Go: contentmapper/hostimpl.go:929 projectLease.Identity
+    // Go: contentmapper/hostimpl.go:747 projectLease.Identity
     fn identity(&self, mapper: &Rc<Mapper>) -> std::result::Result<String, GoError> {
         let mut entries = self.lease.entries.borrow_mut();
         match entries.get_mut(&Rc::as_ptr(mapper)) {
@@ -1539,7 +1539,7 @@ impl Project for RetainedProject {
         }
     }
 
-    // Go: contentmapper/hostimpl.go:955 projectLease.WatchedFiles
+    // Go: contentmapper/hostimpl.go:773 projectLease.WatchedFiles
     // PORT: only a mapper with `dynamicConfig` can have watched files.
     fn watched_files(&self) -> std::result::Result<Vec<String>, GoError> {
         let mut files: Vec<String> = Vec::new();
@@ -1554,7 +1554,7 @@ impl Project for RetainedProject {
         Ok(files)
     }
 
-    // Go: contentmapper/hostimpl.go:980 projectLease.Diagnostics
+    // Go: contentmapper/hostimpl.go:798 projectLease.Diagnostics
     fn diagnostics(&self) -> Vec<OptionDiagnostic> {
         let entries = self.lease.entries.borrow();
         let mut diagnostics: Vec<OptionDiagnostic> = Vec::new();
@@ -1568,7 +1568,7 @@ impl Project for RetainedProject {
         diagnostics
     }
 
-    // Go: contentmapper/hostimpl.go:1002 projectLease.Transform
+    // Go: contentmapper/hostimpl.go:820 projectLease.Transform
     fn transform(
         &self,
         mapper: &Rc<Mapper>,
@@ -1608,7 +1608,7 @@ impl Project for RetainedProject {
         }))
     }
 
-    // Go: contentmapper/hostimpl.go:1023 projectLease.Close, :874 retainedProject.Close
+    // Go: contentmapper/hostimpl.go:841 projectLease.Close, :692 retainedProject.Close
     fn close(&self) -> std::result::Result<(), GoError> {
         if self.closed.replace(true) {
             return Ok(());
@@ -1617,7 +1617,7 @@ impl Project for RetainedProject {
     }
 }
 
-// Go: contentmapper/hostimpl.go:1093 handshake
+// Go: contentmapper/hostimpl.go:911 handshake
 /// Makes the initialize request and sets what the mapper answers in
 /// `connection`.
 fn handshake(
@@ -1691,7 +1691,7 @@ fn handshake(
     Ok(())
 }
 
-// Go: contentmapper/hostimpl.go:1123 decodeTransformResult
+// Go: contentmapper/hostimpl.go:941 decodeTransformResult
 fn decode_transform_result(
     raw: &JsonValue,
     original_text: &str,
@@ -1811,7 +1811,7 @@ fn decode_mapped_output<'a>(
     Ok((result, original_positions))
 }
 
-// Go: contentmapper/hostimpl.go:1210 normalizeDiagnosticDirectives
+// Go: contentmapper/hostimpl.go:1028 normalizeDiagnosticDirectives
 fn normalize_diagnostic_directives(
     diagnostic_directives: Option<&DiagnosticDirectives>,
     virtual_positions: &PositionNormalizer<'_>,
@@ -1933,7 +1933,7 @@ fn normalize_diagnostic_directives(
     Ok(result)
 }
 
-// Go: contentmapper/hostimpl.go:1293 normalizeMappings
+// Go: contentmapper/hostimpl.go:1111 normalizeMappings
 fn normalize_mappings(
     mappings: &spanmap::SpanMap,
     virtual_positions: &PositionNormalizer<'_>,
@@ -1979,7 +1979,7 @@ fn normalize_mappings(
     Ok(spanmap::new(&segments))
 }
 
-// Go: contentmapper/hostimpl.go:1318 positionNormalizer
+// Go: contentmapper/hostimpl.go:1136 positionNormalizer
 struct PositionNormalizer<'a> {
     text: &'a str,
     encoding: PositionEncoding,
@@ -1987,7 +1987,7 @@ struct PositionNormalizer<'a> {
     length: i32,
 }
 
-// Go: contentmapper/hostimpl.go:1325 newPositionNormalizer
+// Go: contentmapper/hostimpl.go:1143 newPositionNormalizer
 fn new_position_normalizer<'a>(
     text: &'a str,
     encoding: &PositionEncoding,
@@ -2014,12 +2014,12 @@ fn new_position_normalizer<'a>(
 }
 
 impl PositionNormalizer<'_> {
-    // Go: contentmapper/hostimpl.go:1339 positionNormalizer.normalizeTextPos
+    // Go: contentmapper/hostimpl.go:1157 positionNormalizer.normalizeTextPos
     fn normalize_text_pos(&self, position: i32) -> std::result::Result<i32, GoError> {
         self.normalize(position)
     }
 
-    // Go: contentmapper/hostimpl.go:1344 positionNormalizer.normalize
+    // Go: contentmapper/hostimpl.go:1162 positionNormalizer.normalize
     fn normalize(&self, position: i32) -> std::result::Result<i32, GoError> {
         if position < 0 {
             return Err(errors::new(format!("position {position} is negative")));
@@ -2052,13 +2052,13 @@ impl PositionNormalizer<'_> {
     }
 }
 
-// Go: contentmapper/hostimpl.go:1366 rejectHandler
+// Go: contentmapper/hostimpl.go:1184 rejectHandler
 // rejectHandler rejects any request initiated by the mapper. The content mapper protocol is currently
 // parent-driven only; a request from the child is a protocol violation.
 struct RejectHandler;
 
 impl ipc::Handler for RejectHandler {
-    // Go: contentmapper/hostimpl.go:1368 rejectHandler.HandleRequest
+    // Go: contentmapper/hostimpl.go:1186 rejectHandler.HandleRequest
     fn handle_request(
         &self,
         ctx: &Context,
@@ -2070,7 +2070,7 @@ impl ipc::Handler for RejectHandler {
         )))
     }
 
-    // Go: contentmapper/hostimpl.go:1372 rejectHandler.HandleNotification
+    // Go: contentmapper/hostimpl.go:1190 rejectHandler.HandleNotification
     fn handle_notification(
         &self,
         ctx: &Context,
@@ -2150,7 +2150,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:211 noOpProjectMapper, applied by `fakeSpawner.Spawn`.
+    // Go: host_test.go:241 noOpProjectMapper, applied by `fakeSpawner.Spawn`.
     struct HandlerAdapter(Arc<dyn MapperHandler>);
 
     impl ipc::Handler for HandlerAdapter {
@@ -2206,7 +2206,7 @@ mod tests {
     struct FakeMapper;
 
     impl MapperHandler for FakeMapper {
-        // Go: host_test.go:66 fakeMapper.HandleRequest
+        // Go: host_test.go:102 fakeMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
@@ -2247,13 +2247,13 @@ mod tests {
 
     type ResponseFn = dyn Fn(TransformParams) -> AnyValue + Send + Sync;
 
-    // Go: host_test.go:43 responseMapper
+    // Go: host_test.go:79 responseMapper
     struct ResponseMapper {
         response: Box<ResponseFn>,
     }
 
     impl MapperHandler for ResponseMapper {
-        // Go: host_test.go:47 responseMapper.HandleRequest
+        // Go: host_test.go:83 responseMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
@@ -2278,13 +2278,13 @@ mod tests {
         })
     }
 
-    // Go: host_test.go:97 unicodeMapper
+    // Go: host_test.go:130 unicodeMapper
     struct UnicodeMapper {
         encoding: PositionEncoding,
         source: Option<String>,
     }
 
-    // Go: host_test.go:102 protocolDiagnosticDirectives
+    // Go: host_test.go:135 protocolDiagnosticDirectives
     fn protocol_diagnostic_directives(
         directives: Vec<MappedDiagnosticDirective>,
         unused: Vec<UnusedExpectDirectiveDiagnostic>,
@@ -2296,7 +2296,7 @@ mod tests {
     }
 
     impl MapperHandler for UnicodeMapper {
-        // Go: host_test.go:109 unicodeMapper.HandleRequest
+        // Go: host_test.go:142 unicodeMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
@@ -2379,13 +2379,13 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:173 invalidDiagnosticMapper
+    // Go: host_test.go:203 invalidDiagnosticMapper
     struct InvalidDiagnosticMapper {
         encoding: PositionEncoding,
     }
 
     impl MapperHandler for InvalidDiagnosticMapper {
-        // Go: host_test.go:177 invalidDiagnosticMapper.HandleRequest
+        // Go: host_test.go:207 invalidDiagnosticMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
@@ -2414,7 +2414,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:205 fakeSpawner
+    // Go: host_test.go:235 fakeSpawner
     // fakeSpawner serves each spawn request with an in-process mapper over a net.Pipe, counting spawns so
     // tests can assert process consolidation. When handler is nil it serves a fakeMapper.
     #[derive(Default)]
@@ -2432,7 +2432,7 @@ mod tests {
     }
 
     impl Spawner for FakeSpawner {
-        // Go: host_test.go:224 fakeSpawner.Spawn
+        // Go: host_test.go:254 fakeSpawner.Spawn
         fn spawn(
             &self,
             _command: &[String],
@@ -2456,7 +2456,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:238 countingReadWriteCloser
+    // Go: host_test.go:268 countingReadWriteCloser
     struct CountingReadWriteCloser {
         inner: Arc<PipeEnd>,
         closes: Arc<AtomicI32>,
@@ -2476,7 +2476,7 @@ mod tests {
             self.inner.flush()
         }
 
-        // Go: host_test.go:244 countingReadWriteCloser.Close
+        // Go: host_test.go:274 countingReadWriteCloser.Close
         fn close(&self) -> std::result::Result<(), GoError> {
             self.once.call_once(|| {
                 self.closes.fetch_add(1, Ordering::SeqCst);
@@ -2544,7 +2544,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:249 TestRunnerTransform
+    // Go: host_test.go:279 TestRunnerTransform
     #[test]
     fn test_runner_transform() {
         let r = new_host(
@@ -2578,7 +2578,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:265 TestHostLogging
+    // Go: host_test.go:295 TestHostLogging
     #[test]
     fn test_host_logging() {
         let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2617,7 +2617,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:295 TestHostDiscardsStderrWithoutLogging
+    // Go: host_test.go:325 TestHostDiscardsStderrWithoutLogging
     // PORT: Go compares `stderr` with `io.Discard`; the port passes `None`.
     #[test]
     fn test_host_discards_stderr_without_logging() {
@@ -2634,7 +2634,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:311 TestMapperDiagnosticName
+    // Go: host_test.go:341 TestMapperDiagnosticName
     #[test]
     fn test_mapper_diagnostic_name() {
         let tests: [(Mapper, &str); 3] = [
@@ -2677,7 +2677,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:326 TestRunnerTransformResponseValidation
+    // Go: host_test.go:356 TestRunnerTransformResponseValidation
     #[test]
     fn test_runner_transform_response_validation() {
         let mapper = vue_mapper_with_extension();
@@ -2695,7 +2695,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:414 exitedReadWriteCloser
+    // Go: host_test.go:441 exitedReadWriteCloser
     struct ExitedReadWriteCloser {
         inner: Arc<PipeEnd>,
         exit_code: i32,
@@ -2720,13 +2720,13 @@ mod tests {
     }
 
     impl ProcessExitState for ExitedReadWriteCloser {
-        // Go: host_test.go:419 exitedReadWriteCloser.ExitCode
+        // Go: host_test.go:446 exitedReadWriteCloser.ExitCode
         fn exit_code(&self) -> (i32, bool) {
             (self.exit_code, true)
         }
     }
 
-    // Go: host_test.go:423 exitOnCloseReadWriteCloser
+    // Go: host_test.go:450 exitOnCloseReadWriteCloser
     struct ExitOnCloseReadWriteCloser {
         inner: Arc<PipeEnd>,
         exited: AtomicBool,
@@ -2745,7 +2745,7 @@ mod tests {
             self.inner.flush()
         }
 
-        // Go: host_test.go:428 exitOnCloseReadWriteCloser.Close
+        // Go: host_test.go:455 exitOnCloseReadWriteCloser.Close
         fn close(&self) -> std::result::Result<(), GoError> {
             self.exited.store(true, Ordering::SeqCst);
             self.inner.close()
@@ -2753,13 +2753,13 @@ mod tests {
     }
 
     impl ProcessExitState for ExitOnCloseReadWriteCloser {
-        // Go: host_test.go:433 exitOnCloseReadWriteCloser.ExitCode
+        // Go: host_test.go:460 exitOnCloseReadWriteCloser.ExitCode
         fn exit_code(&self) -> (i32, bool) {
             (1, self.exited.load(Ordering::SeqCst))
         }
     }
 
-    // Go: host_test.go:437 closeSignalReadWriteCloser
+    // Go: host_test.go:464 closeSignalReadWriteCloser
     struct CloseSignalReadWriteCloser {
         inner: Arc<PipeEnd>,
         closed: mpsc::SyncSender<()>,
@@ -2779,7 +2779,7 @@ mod tests {
             self.inner.flush()
         }
 
-        // Go: host_test.go:430 closeSignalReadWriteCloser.Close
+        // Go: host_test.go:470 closeSignalReadWriteCloser.Close
         fn close(&self) -> std::result::Result<(), GoError> {
             let err = self.inner.close();
             self.once.call_once(|| {
@@ -2791,7 +2791,7 @@ mod tests {
 
     impl ProcessExitState for CloseSignalReadWriteCloser {}
 
-    // Go: host_test.go:342 TestHostClosesProcessWhenReadLoopFails
+    // Go: host_test.go:372 TestHostClosesProcessWhenReadLoopFails
     #[test]
     fn test_host_closes_process_when_read_loop_fails() {
         let (closed_tx, closed_rx) = mpsc::sync_channel::<()>(1);
@@ -2829,7 +2829,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:377 TestHostReportsInitializationTimeoutBeforeClosingProcess
+    // Go: host_test.go:402 TestHostReportsInitializationTimeoutBeforeClosingProcess
     // PORT: Go's mapper waits for the test context. This one reads until the
     // host closes its end, which it does at the initialize deadline.
     #[test]
@@ -2869,7 +2869,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:397 TestHostReportsProcessExitBeforeInitialization
+    // Go: host_test.go:424 TestHostReportsProcessExitBeforeInitialization
     #[test]
     fn test_host_reports_process_exit_before_initialization() {
         let spawner = SpawnerFunc(Box::new(
@@ -2896,7 +2896,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:449 TestRunnerTransformDiagnosticDirectives
+    // Go: host_test.go:476 TestRunnerTransformDiagnosticDirectives
     #[test]
     fn test_runner_transform_diagnostic_directives() {
         let mapper = vue_mapper_with_extension();
@@ -3103,7 +3103,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:592 TestMappedDiagnosticDirectiveJSON
+    // Go: host_test.go:619 TestMappedDiagnosticDirectiveJSON
     #[test]
     fn test_mapped_diagnostic_directive_json() {
         let tests: [(&str, MappedDiagnosticDirective, &str); 2] = [
@@ -3180,7 +3180,7 @@ mod tests {
         assert_eq!(decoded, diagnostic_directives);
     }
 
-    // Go: host_test.go:659 TestRunnerTransformSupplementalOutputs
+    // Go: host_test.go:686 TestRunnerTransformSupplementalOutputs
     #[test]
     fn test_runner_transform_supplemental_outputs() {
         let host = new_host(
@@ -3241,7 +3241,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:690 TestRunnerTransformInvalidSupplementalDiagnosticDirective
+    // Go: host_test.go:717 TestRunnerTransformInvalidSupplementalDiagnosticDirective
     #[test]
     fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
         let host = new_host(
@@ -3377,7 +3377,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:716 TestRunnerRejectsInvalidVirtualExtension
+    // Go: host_test.go:772 TestRunnerRejectsInvalidVirtualExtension
     #[test]
     fn test_runner_rejects_invalid_virtual_extension() {
         for supplemental in [false, true] {
@@ -3419,7 +3419,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:743 TestRunnerPositionEncodings
+    // Go: host_test.go:799 TestRunnerPositionEncodings
     #[test]
     fn test_runner_position_encodings() {
         for encoding in [PositionEncoding::UTF8, PositionEncoding::UTF16] {
@@ -3458,7 +3458,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:778 TestRunnerRejectsUnsupportedPositionEncoding
+    // Go: host_test.go:834 TestRunnerRejectsUnsupportedPositionEncoding
     #[test]
     fn test_runner_rejects_unsupported_position_encoding() {
         let r = new_host(
@@ -3477,7 +3477,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:787 TestRunnerRejectsInvalidDiagnosticSource
+    // Go: host_test.go:843 TestRunnerRejectsInvalidDiagnosticSource
     #[test]
     fn test_runner_rejects_invalid_diagnostic_source() {
         for source in [
@@ -3512,7 +3512,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:806 TestRunnerRejectsPositionsInsideUnicodeCharacters
+    // Go: host_test.go:862 TestRunnerRejectsPositionsInsideUnicodeCharacters
     #[test]
     fn test_runner_rejects_positions_inside_unicode_characters() {
         for (encoding, content) in [
@@ -3535,7 +3535,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:826 TestRunnerConsolidatesByIdentity
+    // Go: host_test.go:882 TestRunnerConsolidatesByIdentity
     #[test]
     fn test_runner_consolidates_by_identity() {
         let spawner = Rc::new(FakeSpawner::default());
@@ -3565,7 +3565,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:846 TestRunnerLeaseLifecycle
+    // Go: host_test.go:902 TestRunnerLeaseLifecycle
     #[test]
     fn test_runner_lease_lifecycle() {
         let spawner = Rc::new(FakeSpawner::default());
@@ -3615,7 +3615,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:882 recordingMapper
+    // Go: host_test.go:938 recordingMapper
     // recordingMapper captures project configuration and lifecycle requests for host protocol tests.
     #[derive(Default)]
     struct RecordingState {
@@ -3642,12 +3642,12 @@ mod tests {
     }
 
     impl MapperHandler for RecordingMapper {
-        // Go: host_test.go:903 recordingMapper.handlesProjects
+        // Go: host_test.go:960 recordingMapper.handlesProjects
         fn handles_projects(&self) -> bool {
             true
         }
 
-        // Go: host_test.go:913 recordingMapper.HandleRequest
+        // Go: host_test.go:970 recordingMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
@@ -3773,7 +3773,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:984 TestProjectLifecycle
+    // Go: host_test.go:1041 TestProjectLifecycle
     #[test]
     fn test_project_lifecycle() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -3912,7 +3912,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:1089 TestProjectMethodsAfterHostClose
+    // Go: host_test.go:1146 TestProjectMethodsAfterHostClose
     #[test]
     fn test_project_methods_after_host_close() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -3973,7 +3973,7 @@ mod tests {
             .kind
     }
 
-    // Go: host_test.go:1127 TestProjectRejectsRelativeWatchedFiles
+    // Go: host_test.go:1233 TestProjectRejectsRelativeWatchedFiles
     #[test]
     fn test_project_rejects_relative_watched_files() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -4059,7 +4059,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:1150 TestDynamicProjectRequiresConfigIdentity
+    // Go: host_test.go:1256 TestDynamicProjectRequiresConfigIdentity
     #[test]
     fn test_dynamic_project_requires_config_identity() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -4098,7 +4098,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:1174 TestStaticMapperRejectsDynamicProjectResponseFields
+    // Go: host_test.go:1280 TestStaticMapperRejectsDynamicProjectResponseFields
     #[test]
     fn test_static_mapper_rejects_dynamic_project_response_fields() {
         let tests: [(&str, RecordingMapper, ProjectErrorKind); 2] = [
@@ -4143,7 +4143,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:1206 TestProjectRejectsInvalidOptionDiagnosticPath
+    // Go: host_test.go:1312 TestProjectRejectsInvalidOptionDiagnosticPath
     #[test]
     fn test_project_rejects_invalid_option_diagnostic_path() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -4179,7 +4179,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:1230 TestRunnerForwardsProjectOptions
+    // Go: host_test.go:1336 TestRunnerForwardsProjectOptions
     #[test]
     fn test_runner_forwards_project_options() {
         let mapper_process = Arc::new(RecordingMapper::default());
@@ -4234,7 +4234,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:1262 TestHostSetLocaleRestartsMapper
+    // Go: host_test.go:1368 TestHostSetLocaleRestartsMapper
     #[test]
     fn test_host_set_locale_restarts_mapper() {
         let mapper_process = Arc::new(RecordingMapper::default());
@@ -4262,7 +4262,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:1290 TestHostSetLocaleWaitsForTransform
+    // Go: host_test.go:1396 TestHostSetLocaleWaitsForTransform
     // PORT: Go runs the transform and SetLocale on two goroutines and checks
     // that SetLocale waits for the transform. The port's host is
     // dispatch-thread state, so a transform and SetLocale cannot overlap;

@@ -116,7 +116,7 @@ fn test_is_recognized_triple_slash_comment() {
     t.finish();
 }
 
-// Go: printer/printer_test.go:2433 TestNameGeneration
+// Go: printer/printer_test.go:1901 TestNameGeneration
 #[test]
 fn test_name_generation() {
     let ec = new_emit_context();
@@ -197,7 +197,7 @@ fn strip_non_null(emit_context: &EmitContext, file: Node) -> Node {
     visit_source_file(&mut StripNonNull(emit_context), file)
 }
 
-// Go: printer/printer_test.go:2466 TestNoTrailingCommaAfterTransform
+// Go: printer/printer_test.go:1934 TestNoTrailingCommaAfterTransform
 #[test]
 fn test_no_trailing_comma_after_transform() {
     let file = parse_type_script("[a!]", false /*jsx*/);
@@ -207,7 +207,7 @@ fn test_no_trailing_comma_after_transform() {
     must(check_emit(Some(emit_context), file, "[a];"));
 }
 
-// Go: printer/printer_test.go:2487 TestTrailingCommaAfterTransform
+// Go: printer/printer_test.go:1955 TestTrailingCommaAfterTransform
 #[test]
 fn test_trailing_comma_after_transform() {
     let file = parse_type_script("[a!,]", false /*jsx*/);
@@ -217,7 +217,7 @@ fn test_trailing_comma_after_transform() {
     must(check_emit(Some(emit_context), file, "[a,];"));
 }
 
-// Go: printer/printer_test.go:2508 TestPartiallyEmittedExpression
+// Go: printer/printer_test.go:1976 TestPartiallyEmittedExpression
 #[test]
 fn test_partially_emitted_expression() {
     let compiler_options: &'static CompilerOptions = Box::leak(Box::default());
@@ -245,7 +245,7 @@ fn test_partially_emitted_expression() {
     ));
 }
 
-// Go: printer/printer_test.go:2595 TestOmitTrailingSemicolon
+// Go: printer/printer_test.go:2131 TestOmitTrailingSemicolon
 #[test]
 fn test_omit_trailing_semicolon() {
     let factory = NodeFactory::new();

@@ -75,7 +75,7 @@ fn run(args: &[String]) -> i32 {
     }
 
     let result = catch_unwind(AssertUnwindSafe(|| {
-        // PORT: no signal handling (Go cmd/tsc/main.go:26 `runWithSignals`),
+        // PORT: no signal handling (Go cmd/tsc/main.go:25 `runWithSignals`),
         // so the context never ends.
         tsc_build_compilation(&context::background(), sys.clone(), args, None)
     }));

@@ -66,7 +66,7 @@ fn make_profile_dir(profile_dir: &str) -> Result<(), GoError> {
     Ok(())
 }
 
-// Go: pprof/pprof.go:29 ProfileSession
+// Go: pprof/pprof.go:38 ProfileSession
 // PORT: `cpu_file` is `None` after Go `p.cpuFile.Close()`. `cpu_profile`
 // is the state of the Go `runtime/pprof` goroutine `profileWriter` (see
 // `start_cpu_profile`).
@@ -78,7 +78,7 @@ pub struct ProfileSession {
     cpu_profile: Option<ProfileBuilder>,
 }
 
-// Go: pprof/pprof.go:37 BeginProfiling (ts#64832)
+// Go: pprof/pprof.go:47 BeginProfiling (ts#64832)
 // BeginProfiling starts CPU and memory profiling, writing the profiles to the specified directory.
 // PORT: Go `panic(err)` is `go_panic` with the Go error text.
 #[must_use]
@@ -110,7 +110,7 @@ pub fn begin_profiling(profile_dir: &str, log_writer: Writer) -> ProfileSession 
 }
 
 impl ProfileSession {
-    // Go: pprof/pprof.go:63 Stop
+    // Go: pprof/pprof.go:75 Stop
     // PORT: only `Drop` calls it (Go `defer profileSession.Stop()`).
     fn stop(&mut self) {
         // Go: pprof.StopCPUProfile()
@@ -158,7 +158,7 @@ fn os_create(name: &str) -> File {
     }
 }
 
-// Go: pprof/pprof.go:83 CPUProfiler
+// Go: pprof/pprof.go:100 CPUProfiler
 // CPUProfiler manages on-demand CPU profiling.
 // PORT: the session is `ManuallyDrop` because a Go session that nobody
 // stops stays open: a `CPUProfiler` that drops while profiling must not
@@ -169,7 +169,7 @@ pub struct CpuProfiler {
 }
 
 impl CpuProfiler {
-    // Go: pprof/pprof.go:89 StartCPUProfile (ts#64832)
+    // Go: pprof/pprof.go:106 StartCPUProfile (ts#64832)
     // StartCPUProfile starts CPU profiling, writing to the specified directory when stopped.
     pub fn start_cpu_profile(&self, profile_dir: &str) -> Result<(), GoError> {
         let mut session = lock(&self.mu);
@@ -210,7 +210,7 @@ impl CpuProfiler {
         Ok(())
     }
 
-    // Go: pprof/pprof.go:122 StopCPUProfile
+    // Go: pprof/pprof.go:139 StopCPUProfile
     // StopCPUProfile stops CPU profiling and returns the path to the profile file.
     pub fn stop_cpu_profile(&self) -> Result<String, GoError> {
         let mut session = lock(&self.mu);
@@ -227,7 +227,7 @@ impl CpuProfiler {
     }
 }
 
-// Go: pprof/pprof.go:138 SaveHeapProfile (ts#64832)
+// Go: pprof/pprof.go:155 SaveHeapProfile (ts#64832)
 // SaveHeapProfile saves a heap profile to the specified directory.
 pub fn save_heap_profile(profile_dir: &str) -> Result<String, GoError> {
     make_profile_dir(profile_dir)?;
@@ -251,7 +251,7 @@ pub fn save_heap_profile(profile_dir: &str) -> Result<String, GoError> {
     Ok(heap_profile_path)
 }
 
-// Go: pprof/pprof.go:160 SaveAllocProfile (ts#64832)
+// Go: pprof/pprof.go:177 SaveAllocProfile (ts#64832)
 // SaveAllocProfile saves an allocation profile to the specified directory.
 pub fn save_alloc_profile(profile_dir: &str) -> Result<String, GoError> {
     make_profile_dir(profile_dir)?;
@@ -274,7 +274,7 @@ pub fn save_alloc_profile(profile_dir: &str) -> Result<String, GoError> {
     Ok(alloc_profile_path)
 }
 
-// Go: pprof/pprof.go:181 RunGC
+// Go: pprof/pprof.go:199 RunGC
 // RunGC triggers garbage collection.
 // PORT: Go `runtime.GC()`. Rust has no garbage collector, so there is
 // nothing to do.

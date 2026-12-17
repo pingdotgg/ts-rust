@@ -11,7 +11,7 @@ use goport_cell::small::SmallVec;
 use std::borrow::Cow;
 
 impl Checker {
-    // Go: checker/relater.go:1860 getNameableDeclarationAtPosition
+    // Go: checker/relater.go:1883 getNameableDeclarationAtPosition
     pub fn get_nameable_declaration_at_position(
         &mut self,
         signature: SignatureId,
@@ -52,13 +52,13 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/relater.go:1887 isValidDeclarationForTupleLabel
+    // Go: checker/relater.go:1910 isValidDeclarationForTupleLabel
     pub fn is_valid_declaration_for_tuple_label(&self, d: Node) -> bool {
         is_named_tuple_member(d)
             || is_parameter_declaration(d) && d.name().is_some() && is_identifier(d.name())
     }
 
-    // Go: checker/relater.go:1891 getNonArrayRestType
+    // Go: checker/relater.go:1914 getNonArrayRestType
     pub fn get_non_array_rest_type(&mut self, signature: SignatureId) -> TypeId {
         let rest_type = self.get_effective_rest_type(signature);
         if rest_type.is_some() && !self.is_array_type(rest_type) && !self.is_type_any(rest_type) {
@@ -67,7 +67,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:1899 getEffectiveRestType
+    // Go: checker/relater.go:1922 getEffectiveRestType
     pub fn get_effective_rest_type(&mut self, signature: SignatureId) -> TypeId {
         if self.signature_has_rest_parameter(signature) {
             let last = last_parameter(signature);
@@ -86,7 +86,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:1915 sliceTupleType
+    // Go: checker/relater.go:1938 sliceTupleType
     pub fn slice_tuple_type(&mut self, t: TypeId, index: i32, end_skip_count: i32) -> TypeId {
         let fixed_length = t.target_tuple_type().fixed_length();
         let end_index = self.get_type_reference_arity(t) - end_skip_count.max(0);
@@ -109,7 +109,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:1930 getKnownKeysOfTupleType
+    // Go: checker/relater.go:1953 getKnownKeysOfTupleType
     pub fn get_known_keys_of_tuple_type(&mut self, t: TypeId) -> TypeId {
         let fixed_length = t.target_tuple_type().fixed_length();
         let mut keys: Vec<TypeId> = Vec::with_capacity(fixed_length as usize + 1);
@@ -125,7 +125,7 @@ impl Checker {
         self.get_union_type(&keys)
     }
 
-    // Go: checker/relater.go:1940 getRestArrayTypeOfTupleType
+    // Go: checker/relater.go:1963 getRestArrayTypeOfTupleType
     pub fn get_rest_array_type_of_tuple_type(&mut self, t: TypeId) -> TypeId {
         let rest_type = self.get_rest_type_of_tuple_type(t);
         if rest_type.is_some() {
@@ -134,7 +134,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:1947 getThisTypeOfSignature
+    // Go: checker/relater.go:1970 getThisTypeOfSignature
     pub fn get_this_type_of_signature(&mut self, signature: SignatureId) -> TypeId {
         let this_parameter = signature.this_parameter();
         if this_parameter.is_some() {
@@ -143,7 +143,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:1954 isInstantiatedGenericParameter
+    // Go: checker/relater.go:1977 isInstantiatedGenericParameter
     pub fn is_instantiated_generic_parameter(&mut self, signature: SignatureId, pos: i32) -> bool {
         let target = signature.target();
         if target.is_nil() {
@@ -153,7 +153,7 @@ impl Checker {
         t.is_some() && self.is_generic_type(t)
     }
 
-    // Go: checker/relater.go:1962 getParameterNameAtPosition
+    // Go: checker/relater.go:1985 getParameterNameAtPosition
     pub fn get_parameter_name_at_position(&mut self, signature: SignatureId, pos: i32) -> String {
         let parameters = signature.parameters();
         let param_count = parameters.len() as i32
@@ -175,7 +175,7 @@ impl Checker {
         rest_parameter.name().to_string()
     }
 
-    // Go: checker/relater.go:1976 getTupleElementLabel
+    // Go: checker/relater.go:1999 getTupleElementLabel
     pub fn get_tuple_element_label(
         &self,
         element_info: TupleElementInfo,
@@ -203,7 +203,7 @@ impl Checker {
         root_name + "_" + &index.to_string()
     }
 
-    // Go: checker/relater.go:1992 getTupleElementLabelFromBindingElement
+    // Go: checker/relater.go:2015 getTupleElementLabelFromBindingElement
     pub fn get_tuple_element_label_from_binding_element(
         &self,
         node: Node,
@@ -288,7 +288,7 @@ impl Checker {
         "arg_".to_string() + &index.to_string()
     }
 
-    // Go: checker/relater.go:2049 getTypePredicateOfSignature
+    // Go: checker/relater.go:2072 getTypePredicateOfSignature
     pub fn get_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
         let slot = sig.resolved_type_predicate();
         let mut resolved = self.get(slot);
@@ -388,7 +388,7 @@ impl Checker {
         TypePredicateId::NIL
     }
 
-    // Go: checker/relater.go:2084 getUnionOrIntersectionTypePredicate
+    // Go: checker/relater.go:2107 getUnionOrIntersectionTypePredicate
     pub fn get_union_or_intersection_type_predicate(
         &mut self,
         signatures: &[SignatureId],
@@ -432,12 +432,12 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:2114 typePredicateKindsMatch
+    // Go: checker/relater.go:2137 typePredicateKindsMatch
     pub fn type_predicate_kinds_match(&self, a: TypePredicateId, b: TypePredicateId) -> bool {
         a.kind() == b.kind() && a.parameter_index() == b.parameter_index()
     }
 
-    // Go: checker/relater.go:2118 createTypePredicateFromTypePredicateNode
+    // Go: checker/relater.go:2141 createTypePredicateFromTypePredicateNode
     pub fn create_type_predicate_from_type_predicate_node(
         &mut self,
         node: Node,
@@ -476,7 +476,7 @@ impl Checker {
         self.new_type_predicate(kind, name, index, t)
     }
 
-    // Go: checker/relater.go:2134 instantiateTypePredicate
+    // Go: checker/relater.go:2157 instantiateTypePredicate
     pub fn instantiate_type_predicate(
         &mut self,
         predicate: TypePredicateId,
@@ -495,7 +495,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:2142 newTypePredicate
+    // Go: checker/relater.go:2165 newTypePredicate
     pub fn new_type_predicate(
         &self,
         kind: TypePredicateKind,
@@ -512,7 +512,7 @@ impl Checker {
     /// is the one of `asker`, for each checker. But only when no other one is in
     /// between: a function that the return expression calls can be the first one
     /// that another file asks for, and Go finds a circle there.
-    // Go: checker/relater.go:2146 isResolvingReturnTypeOfSignature
+    // Go: checker/relater.go:2169 isResolvingReturnTypeOfSignature
     pub fn is_resolving_return_type_of_signature(
         &mut self,
         signature: SignatureId,
@@ -547,7 +547,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/relater.go:2153 findMatchingSignatures
+    // Go: checker/relater.go:2176 findMatchingSignatures
     pub fn find_matching_signatures(
         &mut self,
         signature_lists: &[Vec<SignatureId>],
@@ -611,7 +611,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:2188 findMatchingSignature
+    // Go: checker/relater.go:2211 findMatchingSignature
     pub fn find_matching_signature(
         &mut self,
         signature_list: &[SignatureId],
@@ -646,7 +646,7 @@ impl Checker {
     /**
      * See signatureRelatedTo, compareSignaturesIdentical
      */
-    // Go: checker/relater.go:2201 compareSignaturesIdentical
+    // Go: checker/relater.go:2224 compareSignaturesIdentical
     pub fn compare_signatures_identical(
         &mut self,
         source: SignatureId,
@@ -737,7 +737,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:2261 isMatchingSignature
+    // Go: checker/relater.go:2284 isMatchingSignature
     pub fn is_matching_signature(
         &mut self,
         source: SignatureId,
@@ -766,7 +766,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:2281 compareTypeParametersIdentical
+    // Go: checker/relater.go:2304 compareTypeParametersIdentical
     pub fn compare_type_parameters_identical(
         &mut self,
         source_params: &[TypeId],
@@ -803,7 +803,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/relater.go:2304 compareTypePredicatesIdentical
+    // Go: checker/relater.go:2327 compareTypePredicatesIdentical
     pub fn compare_type_predicates_identical(
         &mut self,
         source: TypePredicateId,
@@ -823,7 +823,7 @@ impl Checker {
         Ternary::FALSE
     }
 
-    // Go: checker/relater.go:2316 getEffectiveConstraintOfIntersection
+    // Go: checker/relater.go:2339 getEffectiveConstraintOfIntersection
     pub fn get_effective_constraint_of_intersection(
         &mut self,
         types: &[TypeId],
@@ -881,7 +881,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/relater.go:2355 templateLiteralTypesDefinitelyUnrelated
+    // Go: checker/relater.go:2378 templateLiteralTypesDefinitelyUnrelated
     pub fn template_literal_types_definitely_unrelated(
         &self,
         source: TypeId,
@@ -1054,7 +1054,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:2366 isTypeMatchedByTemplateLiteralType
+    // Go: checker/relater.go:2437 isTypeMatchedByTemplateLiteralType
     pub fn is_type_matched_by_template_literal_type(
         &mut self,
         source: TypeId,
@@ -1080,7 +1080,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:2379 inferTypesFromTemplateLiteralType
+    // Go: checker/relater.go:2450 inferTypesFromTemplateLiteralType
     // PORT: returns an empty list where Go returns nil. Go never returns a
     // non-nil empty slice here (a match always records at least one type).
     pub fn infer_types_from_template_literal_type(
@@ -1152,7 +1152,7 @@ impl Checker {
     // the source. The first match for the '.' in target occurs at character 1 in the source text part at index 1, and thus
     // the first inference is the template literal type `<${string}>`. The remainder of the source makes up the second
     // inference, the template literal type `<${number}-${number}>`.
-    // Go: checker/relater.go:2419 inferFromLiteralPartsToTemplateLiteral
+    // Go: checker/relater.go:2490 inferFromLiteralPartsToTemplateLiteral
     // PORT: returns an empty list where Go returns nil (a match is never
     // empty). Go matches and slices the bytes of the texts. The texts are port
     // forms (see `scanner_util::GO_STRING_MARKER`), so this works on their Go
@@ -1262,7 +1262,7 @@ impl Checker {
         matches
     }
 
-    // Go: checker/relater.go:2503 getStringLikeTypeForType
+    // Go: checker/relater.go:2574 getStringLikeTypeForType
     pub fn get_string_like_type_for_type(&mut self, t: TypeId) -> TypeId {
         if t.flags()
             .intersects(TypeFlags::ANY | TypeFlags::STRING_LIKE)
@@ -1272,7 +1272,7 @@ impl Checker {
         self.get_template_literal_type(&["", ""], &[t])
     }
 
-    // Go: checker/relater.go:2510 isValidTypeForTemplateLiteralPlaceholder
+    // Go: checker/relater.go:2581 isValidTypeForTemplateLiteralPlaceholder
     pub fn is_valid_type_for_template_literal_placeholder(
         &mut self,
         source: TypeId,
@@ -1329,7 +1329,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:2532 isMemberOfStringMapping
+    // Go: checker/relater.go:2603 isMemberOfStringMapping
     pub fn is_member_of_string_mapping(&mut self, source: TypeId, target: TypeId) -> bool {
         let target_flags = target.flags();
         if target_flags.intersects(TypeFlags::ANY) {
@@ -1352,7 +1352,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:2552 applyTargetStringMappingToSource
+    // Go: checker/relater.go:2623 applyTargetStringMappingToSource
     pub fn apply_target_string_mapping_to_source(
         &mut self,
         source: TypeId,
@@ -1368,7 +1368,7 @@ impl Checker {
     }
 }
 
-// Go: checker/relater.go:2560 visibilityToString
+// Go: checker/relater.go:2631 visibilityToString
 pub fn visibility_to_string(flags: ModifierFlags) -> String {
     if flags == ModifierFlags::PRIVATE {
         return "private".to_string();
@@ -1379,7 +1379,7 @@ pub fn visibility_to_string(flags: ModifierFlags) -> String {
     "public".to_string()
 }
 
-// Go: checker/relater.go:2570 errorState
+// Go: checker/relater.go:2641 errorState
 #[derive(Clone, Debug, Default)]
 pub struct ErrorState {
     pub error_chain: Option<Rc<ErrorChain>>,
@@ -1411,7 +1411,7 @@ impl RelatedInfo {
     }
 }
 
-// Go: checker/relater.go:2575 ErrorChain
+// Go: checker/relater.go:2646 ErrorChain
 // PORT: Go `*ErrorChain` nodes are immutable once built and compared by
 // pointer, so they are `Rc<ErrorChain>` (nil is `None`; compare with
 // `Rc::ptr_eq`). Go `args []any` are diagnostic args, so `Vec<String>`.
@@ -1422,7 +1422,7 @@ pub struct ErrorChain {
     pub args: Vec<String>,
 }
 
-// Go: checker/relater.go:2581 Relater
+// Go: checker/relater.go:2652 Relater
 // PORT: The Go `c *Checker` field is not stored. Every `(r *Relater)` method
 // is an `impl Checker` method that takes the handle `r: &Rc<RefCell<Relater>>`
 // right after `self` (same convention as relater_p4/p5). Borrows of `r` are
@@ -1602,7 +1602,7 @@ impl Relater {
 }
 
 impl Checker {
-    // Go: checker/relater.go:2600 getRelater
+    // Go: checker/relater.go:2671 getRelater
     pub fn get_relater(&mut self) -> Rc<RefCell<Relater>> {
         let number = self.used_relaters;
         if number == self.relaters.len() {
@@ -1615,7 +1615,7 @@ impl Checker {
         self.relaters[number].clone()
     }
 
-    // Go: checker/relater.go:2609 putRelater
+    // Go: checker/relater.go:2680 putRelater
     // PORT: the caller must drop any borrow of `r` before calling. `r` is the
     // relater that `get_relater` gave last.
     pub fn put_relater(&mut self, r: Rc<RefCell<Relater>>) {
@@ -1694,7 +1694,7 @@ impl Checker {
 }
 
 impl Checker {
-    // Go: checker/relater.go:2622 isRelatedToSimple
+    // Go: checker/relater.go:2693 isRelatedToSimple
     pub fn is_related_to_simple(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1724,7 +1724,7 @@ impl Checker {
             TypeComparer::Assignable => {
                 self.compare_types_assignable_worker(source, target, report_errors)
             }
-            // Go: checker/relater.go:2626 isRelatedToWorker
+            // Go: checker/relater.go:2697 isRelatedToWorker
             TypeComparer::Related {
                 relater,
                 intersection_state,
@@ -1744,7 +1744,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:2630 isRelatedTo
+    // Go: checker/relater.go:2701 isRelatedTo
     pub fn is_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -2062,7 +2062,7 @@ impl Checker {
         Ternary::FALSE
     }
 
-    // Go: checker/relater.go:2748 hasExcessProperties
+    // Go: checker/relater.go:2827 hasExcessProperties
     pub fn has_excess_properties(
         &mut self,
         r: &Rc<RefCell<Relater>>,

@@ -65,7 +65,7 @@ pub fn path_comparer_for_path(_path: &str) -> Result<PathComparerExported, GoErr
     Ok(PathComparerExported::default())
 }
 
-// Go: fsevents_darwin_ffi.go:195 nativePathFolding (ts#64210)
+// Go: fsevents_darwin_ffi.go:199 nativePathFolding (ts#64210)
 // PORT: Go folds with CoreFoundation `CFStringFold`. The port calls no
 // CoreFoundation (D-W1), so it has no native fold and takes Go's non-native
 // branches (the simple Unicode fold of pathSuffixFoldUnicode).
@@ -75,7 +75,7 @@ pub fn path_comparer_for_path(_path: &str) -> Result<PathComparerExported, GoErr
 ))]
 pub const NATIVE_PATH_FOLDING: bool = false;
 
-// Go: fsevents_darwin_ffi.go:200 foldNativePath (ts#64210)
+// Go: fsevents_darwin_ffi.go:204 foldNativePath (ts#64210)
 // PORT: not reached, because `NATIVE_PATH_FOLDING` is false (see there).
 #[cfg(all(
     any(target_os = "macos", target_os = "ios"),
@@ -85,7 +85,7 @@ pub fn fold_native_path(_: &str) -> String {
     std::panic!("fswatch: native path folding is not ported (CoreFoundation)");
 }
 
-// Go: fsevents_darwin_ffi.go:262 isASCII
+// Go: fsevents_darwin_ffi.go:269 isASCII
 /// isASCII reports whether every byte in s is below 0x80. Pure-ASCII paths
 /// are identical in every Unicode normalization form, so we can skip the
 /// CoreFoundation round-trip entirely, which is the overwhelming common case.
@@ -93,7 +93,7 @@ pub fn is_ascii(s: &str) -> bool {
     s.bytes().all(|b| b < 0x80)
 }
 
-// Go: fsevents_darwin_ffi.go:319 normalizeNFC
+// Go: fsevents_darwin_ffi.go:327 normalizeNFC
 /// normalizeNFC returns s in Unicode NFC (canonical composed) form. ASCII
 /// inputs are returned unchanged. Non-ASCII inputs go through CoreFoundation;
 /// if any step fails (e.g. invalid UTF-8 from a corrupt path), the original

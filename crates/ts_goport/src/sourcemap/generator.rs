@@ -547,7 +547,7 @@ impl Generator {
         Ok(())
     }
 
-    // Go: sourcemap/generator.go:316 RawSourceMap
+    // Go: sourcemap/generator.go:56 RawSourceMap
     // Gets the source map as a `RawSourceMap` object
     pub fn raw_source_map(&mut self) -> RawSourceMap {
         self.commit_pending_mapping();

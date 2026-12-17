@@ -288,7 +288,7 @@ impl ExportExtractor<'_> {
         exports
     }
 
-    // Go: ls/autoimport/extract.go:173 extractFromModuleDeclaration
+    // Go: ls/autoimport/extract.go:178 extractFromModuleDeclaration
     pub fn extract_from_module_declaration(
         &mut self,
         decl: Node,
@@ -304,7 +304,7 @@ impl ExportExtractor<'_> {
 }
 
 impl SymbolExtractor<'_> {
-    // Go: ls/autoimport/extract.go:179 extractFromSymbol
+    // Go: ls/autoimport/extract.go:184 extractFromSymbol
     pub fn extract_from_symbol(
         &mut self,
         name: &str,
@@ -432,7 +432,7 @@ impl SymbolExtractor<'_> {
         }
     }
 
-    // Go: ls/autoimport/extract.go:261 createExport
+    // Go: ls/autoimport/extract.go:266 createExport
     // createExport creates an Export for the given symbol, returning the Export and the target symbol if the export is an alias.
     // PORT: Go returns `*Export`; the port returns the owned value (`None` is
     // nil) so the caller can finish it (`Target`, `through`) before sharing it
@@ -589,7 +589,7 @@ impl SymbolExtractor<'_> {
         (Some(export), target_symbol)
     }
 
-    // Go: ls/autoimport/extract.go:366 tryResolveSymbol
+    // Go: ls/autoimport/extract.go:371 tryResolveSymbol
     pub fn try_resolve_symbol(
         &mut self,
         symbol: SymbolId,
@@ -665,7 +665,7 @@ impl SymbolExtractor<'_> {
     }
 }
 
-// Go: ls/autoimport/extract.go:410 shouldIgnoreSymbol
+// Go: ls/autoimport/extract.go:415 shouldIgnoreSymbol
 pub fn should_ignore_symbol(symbol: SymbolId) -> bool {
     if symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
         return true;
@@ -673,7 +673,7 @@ pub fn should_ignore_symbol(symbol: SymbolId) -> bool {
     false
 }
 
-// Go: ls/autoimport/extract.go:417 getSyntax
+// Go: ls/autoimport/extract.go:422 getSyntax
 pub fn get_syntax(symbol: SymbolId) -> ExportSyntax {
     for decl in symbol.declarations() {
         match decl.kind() {
@@ -711,7 +711,7 @@ pub fn get_syntax(symbol: SymbolId) -> ExportSyntax {
     ExportSyntax::NONE
 }
 
-// Go: ls/autoimport/extract.go:448 isUnusableName
+// Go: ls/autoimport/extract.go:453 isUnusableName
 pub fn is_unusable_name(name: &str) -> bool {
     name.is_empty()
         || name == "_default"
@@ -720,7 +720,7 @@ pub fn is_unusable_name(name: &str) -> bool {
         || name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
 }
 
-// Go: ls/autoimport/extract.go:461 fileNameForDefaultExportName
+// Go: ls/autoimport/extract.go:466 fileNameForDefaultExportName
 // fileNameForDefaultExportName returns the best file name to use when deriving
 // a fallback identifier for a default-like export. It prefers the target symbol's
 // source file (closest to the export origin), falls back to the module's original

@@ -63,7 +63,7 @@ pub struct PrintHandlers {
     pub on_after_emit_token: Option<Rc<dyn Fn(Node)>>,
 }
 
-// Go: sourcemap/source.go:5 Source
+// Go: sourcemap/source.go:8 Source
 /// Go `sourcemap.Source` as the printer holds it: a source file, or (ts#63936)
 /// the source that `PrintHandlers.map_source_position` gives (Go
 /// `compiler.declarationMapSource` in `emitter.rs`).
@@ -297,7 +297,7 @@ pub fn new_printer(
         let source_file = Rc::clone(&printer.name_generator_source_file);
         let has_global_name = printer.print_handlers.has_global_name.clone();
         let emit_context = Rc::clone(&emit_context);
-        // Go: printer/printer.go:6143 isFileLevelUniqueNameInCurrentFile
+        // Go: printer/printer.go:6152 isFileLevelUniqueNameInCurrentFile
         printer
             .name_generator
             .is_file_level_unique_name_in_current_file =
@@ -1195,7 +1195,7 @@ impl Printer {
         !self.comments_disabled && !is_source_file(node)
     }
 
-    // Go: printer/printer.go:748 shouldWriteComment
+    // Go: printer/printer.go:747 shouldWriteComment
     pub(crate) fn should_write_comment(&self, comment: CommentRange) -> bool {
         !self.options.only_print_js_doc_style
             || self.current_source_file.as_ref().is_some_and(|file| {
@@ -1203,35 +1203,35 @@ impl Printer {
             })
     }
 
-    // Go: printer/printer.go:754 shouldEmitIndented
+    // Go: printer/printer.go:753 shouldEmitIndented
     pub(crate) fn should_emit_indented(&self, node: Node) -> bool {
         self.emit_context
             .emit_flags(node)
             .intersects(EmitFlags::INDENTED)
     }
 
-    // Go: printer/printer.go:758 shouldElideIndentation
+    // Go: printer/printer.go:757 shouldElideIndentation
     pub(crate) fn should_elide_indentation(&self, node: Node) -> bool {
         self.emit_context
             .emit_flags(node)
             .intersects(EmitFlags::NO_INDENTATION)
     }
 
-    // Go: printer/printer.go:762 shouldEmitOnSingleLine
+    // Go: printer/printer.go:761 shouldEmitOnSingleLine
     pub(crate) fn should_emit_on_single_line(&self, node: Node) -> bool {
         self.emit_context
             .emit_flags(node)
             .intersects(EmitFlags::SINGLE_LINE)
     }
 
-    // Go: printer/printer.go:766 shouldEmitOnMultipleLines
+    // Go: printer/printer.go:765 shouldEmitOnMultipleLines
     pub(crate) fn should_emit_on_multiple_lines(&self, node: Node) -> bool {
         self.emit_context
             .emit_flags(node)
             .intersects(EmitFlags::MULTI_LINE)
     }
 
-    // Go: printer/printer.go:770 shouldEmitBlockFunctionBodyOnSingleLine
+    // Go: printer/printer.go:769 shouldEmitBlockFunctionBodyOnSingleLine
     pub(crate) fn should_emit_block_function_body_on_single_line(&self, body: Node) -> bool {
         // We must emit a function body as a single-line body in the following case:
         // * The body has NodeEmitFlags.SingleLine specified.
@@ -1291,7 +1291,7 @@ impl Printer {
         true
     }
 
-    // Go: printer/printer.go:808 shouldEmitOnNewLine
+    // Go: printer/printer.go:807 shouldEmitOnNewLine
     pub(crate) fn should_emit_on_new_line(&self, node: Node, format: ListFormat) -> bool {
         if self
             .emit_context
@@ -1303,7 +1303,7 @@ impl Printer {
         format.intersects(ListFormat::PREFER_NEW_LINE)
     }
 
-    // Go: printer/printer.go:815 shouldEmitSourceMaps
+    // Go: printer/printer.go:814 shouldEmitSourceMaps
     pub(crate) fn should_emit_source_maps(&self, node: Node) -> bool {
         !self.source_maps_disabled
             && self.source_map_source.is_some()
@@ -1311,7 +1311,7 @@ impl Printer {
             && !is_in_json_file(node)
     }
 
-    // Go: printer/printer.go:822 shouldEmitTokenSourceMaps
+    // Go: printer/printer.go:821 shouldEmitTokenSourceMaps
     pub(crate) fn should_emit_token_source_maps(
         &self,
         token: SyntaxKind,
@@ -1329,7 +1329,7 @@ impl Printer {
             && (token == SyntaxKind::OpenBraceToken || token == SyntaxKind::CloseBraceToken)
     }
 
-    // Go: printer/printer.go:832 shouldEmitLeadingComments
+    // Go: printer/printer.go:831 shouldEmitLeadingComments
     pub(crate) fn should_emit_leading_comments(&self, node: Node) -> bool {
         !self
             .emit_context
@@ -1337,7 +1337,7 @@ impl Printer {
             .intersects(EmitFlags::NO_LEADING_COMMENTS)
     }
 
-    // Go: printer/printer.go:836 shouldEmitTrailingComments
+    // Go: printer/printer.go:835 shouldEmitTrailingComments
     pub(crate) fn should_emit_trailing_comments(&self, node: Node) -> bool {
         !self
             .emit_context
@@ -1345,7 +1345,7 @@ impl Printer {
             .intersects(EmitFlags::NO_TRAILING_COMMENTS)
     }
 
-    // Go: printer/printer.go:844 shouldEmitDetachedComments
+    // Go: printer/printer.go:843 shouldEmitDetachedComments
     pub(crate) fn should_emit_detached_comments(&self, node: Node) -> bool {
         if !is_source_file(node) {
             return true;
@@ -1361,7 +1361,7 @@ impl Printer {
             || node_is_synthesized(statements.get(0))
     }
 
-    // Go: printer/printer.go:858 hasCommentsAtPosition
+    // Go: printer/printer.go:857 hasCommentsAtPosition
     pub(crate) fn has_comments_at_position(&self, pos: i32) -> bool {
         let Some(file) = &self.current_source_file else {
             return false;
@@ -1371,14 +1371,14 @@ impl Printer {
             || !get_leading_comment_ranges(factory, &file.text, pos + 1).is_empty()
     }
 
-    // Go: printer/printer.go:872 shouldEmitIndirectCall
+    // Go: printer/printer.go:871 shouldEmitIndirectCall
     pub(crate) fn should_emit_indirect_call(&self, node: Node) -> bool {
         self.emit_context
             .emit_flags(node)
             .intersects(EmitFlags::INDIRECT_CALL)
     }
 
-    // Go: printer/printer.go:876 shouldAllowTrailingComma
+    // Go: printer/printer.go:875 shouldAllowTrailingComma
     pub(crate) fn should_allow_trailing_comma(&self, node: Node, list: NodeList) -> bool {
         if self
             .current_source_file
@@ -1423,7 +1423,7 @@ impl Printer {
     // Tokens/Keywords
     //
 
-    // Go: printer/printer.go:923 writeTokenText
+    // Go: printer/printer.go:922 writeTokenText
     #[inline]
     pub(crate) fn write_token_text(
         &mut self,
@@ -1458,7 +1458,7 @@ impl Printer {
         go_offset_after(&file.text, pos, end - pos)
     }
 
-    // Go: printer/printer.go:935 emitToken
+    // Go: printer/printer.go:934 emitToken
     pub(crate) fn emit_token(
         &mut self,
         token: SyntaxKind,
@@ -1469,7 +1469,7 @@ impl Printer {
         self.emit_token_ex(token, pos, write_kind, context_node, TokenEmitFlags::NONE)
     }
 
-    // Go: printer/printer.go:939 emitTokenEx
+    // Go: printer/printer.go:938 emitTokenEx
     pub(crate) fn emit_token_ex(
         &mut self,
         token: SyntaxKind,
@@ -1484,12 +1484,12 @@ impl Printer {
         pos
     }
 
-    // Go: printer/printer.go:946 emitKeywordNode
+    // Go: printer/printer.go:945 emitKeywordNode
     pub(crate) fn emit_keyword_node(&mut self, node: Node) {
         self.emit_keyword_node_ex(node, TokenEmitFlags::NONE);
     }
 
-    // Go: printer/printer.go:950 emitKeywordNodeEx
+    // Go: printer/printer.go:949 emitKeywordNodeEx
     pub(crate) fn emit_keyword_node_ex(&mut self, node: Node, flags: TokenEmitFlags) {
         if node.is_nil() {
             return;
@@ -1500,12 +1500,12 @@ impl Printer {
         self.exit_token_node(node, state);
     }
 
-    // Go: printer/printer.go:960 emitPunctuationNode
+    // Go: printer/printer.go:959 emitPunctuationNode
     pub(crate) fn emit_punctuation_node(&mut self, node: Node) {
         self.emit_punctuation_node_ex(node, TokenEmitFlags::NONE);
     }
 
-    // Go: printer/printer.go:964 emitPunctuationNodeEx
+    // Go: printer/printer.go:963 emitPunctuationNodeEx
     pub(crate) fn emit_punctuation_node_ex(&mut self, node: Node, flags: TokenEmitFlags) {
         if node.is_nil() {
             return;
@@ -1516,12 +1516,12 @@ impl Printer {
         self.exit_token_node(node, state);
     }
 
-    // Go: printer/printer.go:974 emitTokenNode
+    // Go: printer/printer.go:973 emitTokenNode
     pub(crate) fn emit_token_node(&mut self, node: Node) {
         self.emit_token_node_ex(node, TokenEmitFlags::NONE);
     }
 
-    // Go: printer/printer.go:978 emitTokenNodeEx
+    // Go: printer/printer.go:977 emitTokenNodeEx
     pub(crate) fn emit_token_node_ex(&mut self, node: Node, flags: TokenEmitFlags) {
         if node.is_nil() {
             return;
@@ -1540,7 +1540,7 @@ impl Printer {
     // Literals
     //
 
-    // Go: printer/printer.go:1007 emitLiteral
+    // Go: printer/printer.go:1006 emitLiteral
     // Emits literals of the following kinds
     //
     //	SyntaxKindNumericLiteral
@@ -1580,35 +1580,35 @@ impl Printer {
         // }
     }
 
-    // Go: printer/printer.go:1035 emitNumericLiteral
+    // Go: printer/printer.go:1034 emitNumericLiteral
     pub(crate) fn emit_numeric_literal(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1041 emitBigIntLiteral
+    // Go: printer/printer.go:1040 emitBigIntLiteral
     pub(crate) fn emit_big_int_literal(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE); // TODO: Preserve numeric literal separators after Strada migration
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1047 emitStringLiteral
+    // Go: printer/printer.go:1046 emitStringLiteral
     pub(crate) fn emit_string_literal(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1053 emitNoSubstitutionTemplateLiteral
+    // Go: printer/printer.go:1052 emitNoSubstitutionTemplateLiteral
     pub(crate) fn emit_no_substitution_template_literal(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1059 emitRegularExpressionLiteral
+    // Go: printer/printer.go:1058 emitRegularExpressionLiteral
     pub(crate) fn emit_regular_expression_literal(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE);
@@ -1619,28 +1619,28 @@ impl Printer {
     // Pseudo-literals
     //
 
-    // Go: printer/printer.go:1069 emitTemplateHead
+    // Go: printer/printer.go:1068 emitTemplateHead
     pub(crate) fn emit_template_head(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1075 emitTemplateMiddle
+    // Go: printer/printer.go:1074 emitTemplateMiddle
     pub(crate) fn emit_template_middle(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1081 emitTemplateTail
+    // Go: printer/printer.go:1080 emitTemplateTail
     pub(crate) fn emit_template_tail(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_literal(node, GetLiteralTextFlags::NONE);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1087 emitTemplateMiddleTail
+    // Go: printer/printer.go:1086 emitTemplateMiddleTail
     pub(crate) fn emit_template_middle_tail(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::TemplateMiddle => self.emit_template_middle(node),
@@ -1653,7 +1653,7 @@ impl Printer {
     // Snippet Elements
     //
 
-    // Go: printer/printer.go:1100 emitSnippetNode
+    // Go: printer/printer.go:1099 emitSnippetNode
     pub(crate) fn emit_snippet_node(&mut self, node: Node, snippet_element: &SnippetElement) {
         match snippet_element.kind {
             SnippetKind::TAB_STOP => self.emit_tab_stop(node, snippet_element),
@@ -1661,7 +1661,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1109 emitTabStop
+    // Go: printer/printer.go:1108 emitTabStop
     pub(crate) fn emit_tab_stop(&mut self, node: Node, snippet_element: &SnippetElement) {
         debug_assert!(
             node.kind() == SyntaxKind::EmptyStatement,
@@ -1675,7 +1675,7 @@ impl Printer {
     // Names
     //
 
-    // Go: printer/printer.go:1118 emitIdentifierText
+    // Go: printer/printer.go:1117 emitIdentifierText
     pub(crate) fn emit_identifier_text(&mut self, node: Node) {
         debug_assert!({
             let f = get_source_file_of_node(node);
@@ -1700,14 +1700,14 @@ impl Printer {
         self.emit_display_type_arguments(node, type_arguments);
     }
 
-    // Go: printer/printer.go:1132 emitIdentifierName
+    // Go: printer/printer.go:1130 emitIdentifierName
     pub(crate) fn emit_identifier_name(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_identifier_text(node);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1138 emitIdentifierNameNode
+    // Go: printer/printer.go:1136 emitIdentifierNameNode
     pub(crate) fn emit_identifier_name_node(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1715,7 +1715,7 @@ impl Printer {
         self.emit_identifier_name(node);
     }
 
-    // Go: printer/printer.go:1145 getUniqueHelperName
+    // Go: printer/printer.go:1143 getUniqueHelperName
     pub(crate) fn get_unique_helper_name(&mut self, name: &str) -> Node {
         let helper_name = self
             .unique_helper_names
@@ -1741,7 +1741,7 @@ impl Printer {
         self.emit_context.factory.clone_node(helper_name)
     }
 
-    // Go: printer/printer.go:1156 emitIdentifierReference
+    // Go: printer/printer.go:1154 emitIdentifierReference
     pub(crate) fn emit_identifier_reference(&mut self, node: Node) {
         let mut node = node;
         if (self.external_helpers_module_name.is_some() || self.unique_helper_names.is_some())
@@ -1778,7 +1778,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1184 emitBindingIdentifier
+    // Go: printer/printer.go:1182 emitBindingIdentifier
     pub(crate) fn emit_binding_identifier(&mut self, node: Node) {
         let mut node = node;
         if self.unique_helper_names.is_some()
@@ -1799,14 +1799,14 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1198 emitLabelIdentifier
+    // Go: printer/printer.go:1196 emitLabelIdentifier
     pub(crate) fn emit_label_identifier(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_identifier_text(node);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1204 emitPrivateIdentifier
+    // Go: printer/printer.go:1202 emitPrivateIdentifier
     pub(crate) fn emit_private_identifier(&mut self, node: Node) {
         let state = self.enter_node(node);
         let text = self.get_text_of_node(node, false /*includeTrivia*/);
@@ -1814,7 +1814,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1210 emitQualifiedName
+    // Go: printer/printer.go:1208 emitQualifiedName
     pub(crate) fn emit_qualified_name(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_entity_name(node.left());
@@ -1823,7 +1823,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1218 emitComputedPropertyName
+    // Go: printer/printer.go:1216 emitComputedPropertyName
     pub(crate) fn emit_computed_property_name(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("[");
@@ -1841,7 +1841,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1241 emitBindingName
+    // Go: printer/printer.go:1235 emitBindingName
     pub(crate) fn emit_binding_name(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1855,7 +1855,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1258 emitPropertyName
+    // Go: printer/printer.go:1252 emitPropertyName
     pub(crate) fn emit_property_name(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1880,7 +1880,7 @@ impl Printer {
         self.write_kind = saved_write_kind;
     }
 
-    // Go: printer/printer.go:1288 emitMemberName
+    // Go: printer/printer.go:1282 emitMemberName
     pub(crate) fn emit_member_name(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1893,7 +1893,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1303 emitModuleName
+    // Go: printer/printer.go:1297 emitModuleName
     pub(crate) fn emit_module_name(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1906,7 +1906,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1318 emitModuleExportName
+    // Go: printer/printer.go:1312 emitModuleExportName
     pub(crate) fn emit_module_export_name(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1919,7 +1919,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1333 emitImportAttributeName
+    // Go: printer/printer.go:1327 emitImportAttributeName
     pub(crate) fn emit_import_attribute_name(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
@@ -1928,7 +1928,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1344 emitNestedModuleName
+    // Go: printer/printer.go:1338 emitNestedModuleName
     pub(crate) fn emit_nested_module_name(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1942,7 +1942,7 @@ impl Printer {
     }
 }
 
-// Go: stringutil/util.go:87 SplitLines
+// Go: stringutil/util.go:89 SplitLines
 fn split_lines(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut lines = Vec::with_capacity(text.matches('\n').count() + 1); // preallocate
@@ -1979,7 +1979,7 @@ fn split_lines(text: &str) -> Vec<&str> {
     lines
 }
 
-// Go: stringutil/util.go:115 GuessIndentation
+// Go: stringutil/util.go:117 GuessIndentation
 fn guess_indentation(lines: &[&str]) -> usize {
     const MAX_SMI_X86: usize = 0x3fff_ffff;
     let mut indentation = MAX_SMI_X86;

@@ -257,7 +257,7 @@ impl Checker {
         // (Go keeps a commented-out deepCloneOrReuseNode sketch here.)
     }
 
-    // Go: checker/nodebuilderimpl.go:3371 typeToTypeNode
+    // Go: checker/nodebuilderimpl.go:3394 typeToTypeNode
     pub fn type_to_type_node(&mut self, b: &Rc<RefCell<NodeBuilderImpl>>, t: TypeId) -> Node {
         // PORT: Go uses two defers (typeStack pop after the push in the body,
         // and depth-- in the alias branch). The body reports whether it pushed
@@ -761,13 +761,13 @@ impl Checker {
         panic!("Should be unreachable.");
     }
 
-    // Go: checker/nodebuilderimpl.go:3694 newStringLiteral
+    // Go: checker/nodebuilderimpl.go:3717 newStringLiteral
     // PORT: named `nb_new_string_literal` so it does not read like a factory call.
     pub fn nb_new_string_literal(&mut self, b: &Rc<RefCell<NodeBuilderImpl>>, text: &str) -> Node {
         self.nb_new_string_literal_ex(b, text, false /*isSingleQuote*/)
     }
 
-    // Go: checker/nodebuilderimpl.go:3698 newStringLiteralEx
+    // Go: checker/nodebuilderimpl.go:3721 newStringLiteralEx
     pub fn nb_new_string_literal_ex(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -786,7 +786,7 @@ impl Checker {
 
     // Direct serialization core functions for types, type aliases, and symbols
 
-    // Go: checker/nodebuilderimpl.go:3709 TypeAlias.ToTypeReferenceNode
+    // Go: checker/nodebuilderimpl.go:3732 TypeAlias.ToTypeReferenceNode
     // PORT: a method on TypeAlias in Go; here a Checker method that takes the alias.
     pub fn type_alias_to_type_reference_node(
         &mut self,
@@ -800,7 +800,7 @@ impl Checker {
         e.factory().new_type_reference_node(name, type_arguments)
     }
 
-    // Go: checker/nodebuilderimpl.go:3713 newIdentifier
+    // Go: checker/nodebuilderimpl.go:3736 newIdentifier
     // PORT: named `nb_new_identifier` so it does not read like a factory call.
     pub fn nb_new_identifier(
         &mut self,
@@ -816,7 +816,7 @@ impl Checker {
         id
     }
 
-    // Go: checker/nodebuilderimpl.go:3739 lookupInstantiatedTypeArgumentNodes
+    // Go: checker/nodebuilderimpl.go:3764 lookupInstantiatedTypeArgumentNodes
     pub fn lookup_instantiated_type_argument_nodes(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -857,7 +857,7 @@ impl Checker {
         NodeList::NIL
     }
 
-    // Go: checker/nodebuilderimpl.go:3766 lookupExpressionChainTypeArgumentNodes
+    // Go: checker/nodebuilderimpl.go:3791 lookupExpressionChainTypeArgumentNodes
     pub fn lookup_expression_chain_type_argument_nodes(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -892,7 +892,7 @@ impl Checker {
         NodeList::NIL
     }
 
-    // Go: checker/nodebuilderimpl.go:3786 shouldWriteTypeParametersInQualifiedName
+    // Go: checker/nodebuilderimpl.go:3811 shouldWriteTypeParametersInQualifiedName
     pub fn should_write_type_parameters_in_qualified_name(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,

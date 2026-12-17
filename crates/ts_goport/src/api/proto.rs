@@ -47,7 +47,7 @@ pub static ERR_INVALID_REQUEST: LazyLock<GoError> =
     LazyLock::new(|| errors::new("api: invalid request"));
 pub static ERR_CLIENT_ERROR: LazyLock<GoError> = LazyLock::new(|| errors::new("api: client error"));
 
-// Go: proto.go:36 Method
+// Go: proto.go:37 Method
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Method(pub Cow<'static, str>);
 
@@ -163,7 +163,7 @@ impl Custom<Json> for project::SyntheticProjectID {
 }
 goport_cell::shape_custom!(Json, project::SyntheticProjectID);
 
-// Go: proto.go:55 SymbolHandle
+// Go: proto.go:58 SymbolHandle
 // PORT: Go dereferences a nil symbol and panics.
 pub fn symbol_handle(symbol: SymbolId) -> SymbolID {
     if symbol.is_nil() {
@@ -172,7 +172,7 @@ pub fn symbol_handle(symbol: SymbolId) -> SymbolID {
     SymbolID(symbol_handle_number(symbol))
 }
 
-// Go: proto.go:59 TypeHandle
+// Go: proto.go:62 TypeHandle
 // PORT: Go dereferences a nil type and panics.
 pub fn type_handle(t: TypeId) -> TypeID {
     if t.is_nil() {
@@ -181,7 +181,7 @@ pub fn type_handle(t: TypeId) -> TypeID {
     TypeID(t.id())
 }
 
-// Go: proto.go:63 SignatureHandle
+// Go: proto.go:66 SignatureHandle
 // PORT: Go dereferences a nil signature and panics.
 pub fn signature_handle(sig: SignatureId) -> SignatureID {
     if sig.is_nil() {
@@ -534,7 +534,7 @@ impl Method {
 }
 
 // InitializeResponse is returned by the initialize method.
-// Go: proto.go:273 InitializeResponse
+// Go: proto.go:310 InitializeResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitializeResponse {
     // CaseSensitivity determines how the host file system compares paths.
@@ -584,7 +584,7 @@ goport_cell::shape_newtype!(Json, CaseSensitivity, "tspath.CaseSensitivity");
 // Using a URI:
 //
 //	project.program.getSourceFile({ uri: "file:///path/to/file.ts" });
-// Go: proto.go:284 DocumentIdentifier
+// Go: proto.go:330 DocumentIdentifier
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DocumentIdentifier {
     pub file_name: String,
@@ -724,7 +724,7 @@ fn kind_string(k: u8) -> String {
 }
 
 impl DocumentIdentifier {
-    // Go: proto.go:353 ToFileName
+    // Go: proto.go:393 ToFileName
     // ts#64159: a file name is rooted against `cwd` (Go
     // `tspath.ToRootedFilePath`). The Go N function ToAbsoluteFileName
     // (proto.go:344 at 673a5f17d713) is removed by ts#64159: this is it.
@@ -737,7 +737,7 @@ impl DocumentIdentifier {
         super::to_rooted_path(&self.file_name, cwd)
     }
 
-    // Go: proto.go:363 ToURI
+    // Go: proto.go:403 ToURI
     // ToURI returns the document URI for this identifier. An explicitly provided URI
     // is returned as-is; a file name is first normalized to an absolute path against
     // cwd before being converted to a URI.
@@ -748,7 +748,7 @@ impl DocumentIdentifier {
         lsconv::file_name_to_document_uri(&self.to_file_name(cwd))
     }
 
-    // Go: proto.go:351 String
+    // Go: proto.go:410 String
     pub fn string(&self) -> String {
         if !self.uri.0.is_empty() {
             return self.uri.0.clone();
@@ -982,7 +982,7 @@ fn json_value_to_go_any(value: &LspAny) -> tsoptions::CompilerOptionsValue {
     }
 }
 
-// Go: proto.go:454 CreateSnapshotProgramParams (ts#64204, ts#64324, ts#64159)
+// Go: proto.go:496 CreateSnapshotProgramParams (ts#64204, ts#64324, ts#64159)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CreateSnapshotProgramParams {
     pub root_files: Vec<DocumentIdentifier>,
@@ -1000,7 +1000,7 @@ json_struct!("api" CreateSnapshotProgramParams {
     options: "options" omitempty,
 } skip { compiler_options });
 
-// Go: proto.go:461 ReconfigureSnapshotProgramParams (ts#64204, ts#64319, ts#64324, ts#64159)
+// Go: proto.go:503 ReconfigureSnapshotProgramParams (ts#64204, ts#64319, ts#64324, ts#64159)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReconfigureSnapshotProgramParams {
     pub id: project::SyntheticProjectID,
@@ -1260,7 +1260,7 @@ json_struct!("api" ResolveModuleNameResult {
 });
 
 // ProjectFileChanges describes what source files changed within a single project.
-// Go: proto.go:528 ProjectFileChanges
+// Go: proto.go:614 ProjectFileChanges
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectFileChanges {
     // ChangedFiles lists source file paths whose content differs.
@@ -1341,7 +1341,7 @@ json_struct!("api" OpenedFileOperationResult {
     project: "project" plain,
 });
 
-// Go: proto.go:594 unmarshalers
+// Go: proto.go:655 unmarshalers
 /// The type of the params of each method; `None` for a method without params.
 pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     // ts#63937
@@ -2184,7 +2184,7 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     ),
 ];
 
-// Go: proto.go:746 ParseConfigFileParams
+// Go: proto.go:874 ParseConfigFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParseConfigFileParams {
     pub file: DocumentIdentifier,
@@ -2194,7 +2194,7 @@ json_struct!("api" ParseConfigFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:750 ParseCommandLineParams
+// Go: proto.go:878 ParseCommandLineParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParseCommandLineParams {
     pub command_line: Vec<String>,
@@ -2204,7 +2204,7 @@ json_struct!("api" ParseCommandLineParams {
     command_line: "commandLine" plain,
 });
 
-// Go: proto.go:754 ReadConfigFileParams
+// Go: proto.go:882 ReadConfigFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadConfigFileParams {
     pub file: DocumentIdentifier,
@@ -2226,7 +2226,7 @@ json_struct!("api" ParseConfigFileTextToJsonParams {
     json_text: "jsonText" plain,
 });
 
-// Go: proto.go:758 ParseJsonConfigFileContentParams
+// Go: proto.go:891 ParseJsonConfigFileContentParams
 // PORT: Go `JSON packagejson.JSONValue` is `LspAny`. A decoded request value
 // must be `Send` (`AnyValue`), and `packagejson::JSONValue` holds `Rc`.
 // Both decode a JSON value to the same tree: null, bool, float64, string,
@@ -2244,7 +2244,7 @@ json_struct!("api" ParseJsonConfigFileContentParams {
     config_file_name: "configFileName" omitempty,
 });
 
-// Go: proto.go:764 jsonValueToAny
+// Go: proto.go:897 jsonValueToAny
 // PORT: Go `any` from the tsoptions JSON code is `CompilerOptionsValue`
 // (nil, string, float64, bool, `[]any`, `*collections.OrderedMap`). The
 // input is the `LspAny` that stands for `packagejson.JSONValue` (see
@@ -2273,7 +2273,7 @@ pub fn json_value_to_any(value: &LspAny) -> tsoptions::CompilerOptionsValue {
     }
 }
 
-// Go: proto.go:821 TranspileOptions (tsgo#4849, ts#64159)
+// Go: proto.go:922 TranspileOptions (tsgo#4849, ts#64159)
 // PORT: Go `*core.CompilerOptions` is `Option<CompilerOptions>` (nil is
 // `None`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2329,7 +2329,7 @@ json_struct!("api" CreateSourceFileFromFileParams {
     options: "options" plain,
 });
 
-// Go: proto.go:810 TranspileParams (tsgo#4849)
+// Go: proto.go:944 TranspileParams (tsgo#4849)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TranspileParams {
     pub input: String,
@@ -2341,7 +2341,7 @@ json_struct!("api" TranspileParams {
     options: "options" plain,
 });
 
-// Go: proto.go:815 TranspileFromFileParams (tsgo#4849)
+// Go: proto.go:949 TranspileFromFileParams (tsgo#4849)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TranspileFromFileParams {
     pub file_name: String,
@@ -2353,7 +2353,7 @@ json_struct!("api" TranspileFromFileParams {
     options: "options" plain,
 });
 
-// Go: proto.go:820 TranspileOutputResponse (tsgo#4849)
+// Go: proto.go:954 TranspileOutputResponse (tsgo#4849)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TranspileOutputResponse {
     pub output_text: String,
@@ -2443,7 +2443,7 @@ json_struct!("api" BatchResponse {
 });
 
 // ReleaseParams are the parameters for the release method.
-// Go: proto.go:889 ReleaseParams
+// Go: proto.go:1023 ReleaseParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReleaseParams {
     pub snapshot: SnapshotID,
@@ -2563,7 +2563,7 @@ json_struct!("api" ReleaseSourceFileParams {
     lease: "lease" plain,
 });
 
-// Go: proto.go:930 SourceFileDescriptor (ts#64518)
+// Go: proto.go:1031 SourceFileDescriptor (ts#64518)
 // The complete identity of an ordinary cached source file: its parse cache
 // key and the node ID of the exact AST that the client saw.
 // PORT: ts#64159 types FileName and Path (`tspath.RootedFilePath`,
@@ -2587,7 +2587,7 @@ json_struct!("api" SourceFileDescriptor {
     node_id: "nodeId" plain,
 });
 
-// Go: proto.go:939 RetainSourceFileParams (ts#64518)
+// Go: proto.go:1040 RetainSourceFileParams (ts#64518)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RetainSourceFileParams {
     pub file: SourceFileDescriptor,
@@ -2597,7 +2597,7 @@ json_struct!("api" RetainSourceFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:943 RetainSourceFileResponse (ts#64518)
+// Go: proto.go:1044 RetainSourceFileResponse (ts#64518)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RetainSourceFileResponse {
     pub lease: SourceFileLeaseID,
@@ -2607,7 +2607,7 @@ json_struct!("api" RetainSourceFileResponse {
     lease: "lease" plain,
 });
 
-// Go: proto.go:949 GetCachedSourceFileParams (ts#64518)
+// Go: proto.go:1050 GetCachedSourceFileParams (ts#64518)
 // GetCachedSourceFileParams address an ordinary cached source file by its complete identity,
 // independent of any snapshot or lease.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2619,7 +2619,7 @@ json_struct!("api" GetCachedSourceFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:953 GetSymbolOfDeclarationParams (ts#64571)
+// Go: proto.go:1054 GetSymbolOfDeclarationParams (ts#64571)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolOfDeclarationParams {
     pub file: SourceFileDescriptor,
@@ -2631,7 +2631,7 @@ json_struct!("api" GetSymbolOfDeclarationParams {
     index: "index" plain,
 });
 
-// Go: proto.go:897 ProfileParams
+// Go: proto.go:1059 ProfileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProfileParams {
     pub dir: String,
@@ -2641,7 +2641,7 @@ json_struct!("api" ProfileParams {
     dir: "dir" plain,
 });
 
-// Go: proto.go:901 ProfileResult
+// Go: proto.go:1063 ProfileResult
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProfileResult {
     pub file: String,
@@ -2651,7 +2651,7 @@ json_struct!("api" ProfileResult {
     file: "file" plain,
 });
 
-// Go: proto.go:950 ConfigFileResponse
+// Go: proto.go:1112 ConfigFileResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConfigFileResponse {
     pub file_names: Vec<String>,
@@ -2694,7 +2694,7 @@ json_struct!("api" ProgramStatisticsResponse {
     relation_cache_sizes: "relationCacheSizes" plain,
 });
 
-// Go: proto.go:961 ReadConfigFileResponse
+// Go: proto.go:1132 ReadConfigFileResponse
 // PORT: Go `Config any` is `CompilerOptionsValue` (see `json_value_to_any`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReadConfigFileResponse {
@@ -2707,7 +2707,7 @@ json_struct!("api" ReadConfigFileResponse {
     error: "error" omitempty,
 });
 
-// Go: proto.go:966 GetDefaultProjectForFileParams
+// Go: proto.go:1137 GetDefaultProjectForFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetDefaultProjectForFileParams {
     pub snapshot: SnapshotID,
@@ -2719,7 +2719,7 @@ json_struct!("api" GetDefaultProjectForFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:1032 ProjectResponse
+// Go: proto.go:1142 ProjectResponse
 // ts#64681: no deprecated `rootFiles` and `compilerOptions` (use
 // `parsedCommandLine.fileNames` and `parsedCommandLine.options`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2746,7 +2746,7 @@ json_struct!("api" ProjectResponse {
     parsed_command_line: "parsedCommandLine" plain,
 });
 
-// Go: proto.go:1040 NewConfigFileResponse
+// Go: proto.go:1152 NewConfigFileResponse
 // PORT: Go shares the `*core.CompilerOptions`, `*core.TypeAcquisition` and
 // project reference pointers; the response keeps copies (responses cross
 // into `AnyValue`, which is `Send`). Go
@@ -2783,7 +2783,7 @@ pub fn new_config_file_response(
 // Go: proto.go:1011 toProtocolJSONValue (at 673a5f17d713; removed by
 // ts#64457 with the watch options: Go N' passes `Raw` through).
 
-// Go: proto.go:1068 NewProjectResponse
+// Go: proto.go:1180 NewProjectResponse
 pub fn new_project_response(p: &project::Project) -> ProjectResponse {
     let Some(command_line) = p.command_line.as_ref() else {
         panic!("NewProjectResponse called with unloaded project");
@@ -2806,7 +2806,7 @@ pub fn new_project_response(p: &project::Project) -> ProjectResponse {
     }
 }
 
-// Go: proto.go:1055 GetSymbolAtPositionParams
+// Go: proto.go:1199 GetSymbolAtPositionParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolAtPositionParams {
     pub snapshot: SnapshotID,
@@ -2822,7 +2822,7 @@ json_struct!("api" GetSymbolAtPositionParams {
     position: "position" plain,
 });
 
-// Go: proto.go:1062 GetSymbolsAtPositionsParams
+// Go: proto.go:1206 GetSymbolsAtPositionsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsAtPositionsParams {
     pub snapshot: SnapshotID,
@@ -2838,7 +2838,7 @@ json_struct!("api" GetSymbolsAtPositionsParams {
     positions: "positions" plain,
 });
 
-// Go: proto.go:1069 GetSymbolOfSourceFileParams
+// Go: proto.go:1213 GetSymbolOfSourceFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolOfSourceFileParams {
     pub snapshot: SnapshotID,
@@ -2852,7 +2852,7 @@ json_struct!("api" GetSymbolOfSourceFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:1075 GetSymbolsOfSourceFilesParams
+// Go: proto.go:1219 GetSymbolsOfSourceFilesParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsOfSourceFilesParams {
     pub snapshot: SnapshotID,
@@ -2866,7 +2866,7 @@ json_struct!("api" GetSymbolsOfSourceFilesParams {
     files: "files" plain,
 });
 
-// Go: proto.go:1081 GetSymbolAtLocationParams
+// Go: proto.go:1225 GetSymbolAtLocationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolAtLocationParams {
     pub snapshot: SnapshotID,
@@ -2880,7 +2880,7 @@ json_struct!("api" GetSymbolAtLocationParams {
     location: "location" plain,
 });
 
-// Go: proto.go:1087 GetSymbolsAtLocationsParams
+// Go: proto.go:1231 GetSymbolsAtLocationsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsAtLocationsParams {
     pub snapshot: SnapshotID,
@@ -2894,7 +2894,7 @@ json_struct!("api" GetSymbolsAtLocationsParams {
     locations: "locations" plain,
 });
 
-// Go: proto.go:1124 SymbolResponse
+// Go: proto.go:1237 SymbolResponse
 // ts#64518: `reference` names the symbol and its owner; `parent` and
 // `exportSymbol` are compact references.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2920,7 +2920,7 @@ json_struct!("api" SymbolResponse {
     export_symbol: "exportSymbol" omitempty,
 });
 
-// Go: proto.go:1135 SymbolOwnerKind (ts#64518)
+// Go: proto.go:1248 SymbolOwnerKind (ts#64518)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SymbolOwnerKind(pub u32);
 
@@ -2932,7 +2932,7 @@ impl SymbolOwnerKind {
 
 handle_json!(SymbolOwnerKind "api.SymbolOwnerKind");
 
-// Go: proto.go:1142 SymbolOwner and proto.go:1150 SymbolReference (ts#64518)
+// Go: proto.go:1255 SymbolOwner and proto.go:1263 SymbolReference (ts#64518)
 // SymbolReference identifies a symbol and its server-resolvable owner.
 // PORT: Go `SymbolReference` embeds `SymbolOwner`, whose fields JSON v2
 // inlines (`kind`, `file`, `snapshot`, `project`, then `id`). Nothing else
@@ -2954,7 +2954,7 @@ json_struct!("api" SymbolReference {
     id: "id" plain,
 });
 
-// Go: proto.go:1159 CompactSymbolReference (ts#64518)
+// Go: proto.go:1272 CompactSymbolReference (ts#64518)
 // CompactSymbolReference is embedded in other responses. It identifies a cached
 // symbol without repeating its owning file's full descriptor: File is the owning source file's
 // node ID, or empty for a symbol owned by the response's snapshot. When the client has not cached
@@ -2972,7 +2972,7 @@ json_struct!("api" CompactSymbolReference {
 
 // Go: proto.go:1107 symbolHandles (at 673a5f17d713; removed by ts#64518)
 
-// Go: proto.go:1164 GetTypeOfSymbolParams
+// Go: proto.go:1277 GetTypeOfSymbolParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeOfSymbolParams {
     pub snapshot: SnapshotID,
@@ -2987,7 +2987,7 @@ json_struct!("api" GetTypeOfSymbolParams {
     symbol: "symbol" plain,
 });
 
-// Go: proto.go:1170 GetTypesOfSymbolsParams
+// Go: proto.go:1283 GetTypesOfSymbolsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypesOfSymbolsParams {
     pub snapshot: SnapshotID,
@@ -3035,7 +3035,7 @@ json_struct!("api" TypeAliasResponse {
     type_arguments: "typeArguments" omitempty,
 });
 
-// Go: proto.go:1176 TypeResponse
+// Go: proto.go:1303 TypeResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypeResponse {
     pub id: TypeID,
@@ -3151,7 +3151,7 @@ json_struct!("api" TypeResponse {
     symbol: "symbol" omitempty,
 });
 
-// Go: proto.go:1242 newTypeResponse
+// Go: proto.go:1376 newTypeResponse
 // PORT: Go `checker.IsTupleType` and `checker.IsTupleTypeTarget` are
 // methods of the checker here, so this takes `c`.
 pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
@@ -3245,7 +3245,7 @@ pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
     resp
 }
 
-// Go: proto.go:1283 typeHandles
+// Go: proto.go:1463 typeHandles
 pub fn type_handles(types: &[TypeId]) -> Vec<TypeID> {
     if types.is_empty() {
         return Vec::new();
@@ -3257,7 +3257,7 @@ pub fn type_handles(types: &[TypeId]) -> Vec<TypeID> {
     handles
 }
 
-// Go: proto.go:1294 literalValueToJSON
+// Go: proto.go:1474 literalValueToJSON
 // PORT: the Go `any` value is `Option<&LiteralValue>` (nil is `None`); the
 // result holds the same JSON primitive as `LspAny`.
 pub fn literal_value_to_json(value: Option<&LiteralValue>) -> LspAny {
@@ -3327,7 +3327,7 @@ json_struct!("api" ConstantValueResponse {
     value: "value" plain,
 });
 
-// Go: proto.go:1364 SignatureResponse
+// Go: proto.go:1528 SignatureResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignatureResponse {
     pub id: SignatureID,
@@ -3350,7 +3350,7 @@ json_struct!("api" SignatureResponse {
     target: "target" omitzero,
 });
 
-// Go: proto.go:1335 GetSourceFileParams
+// Go: proto.go:1538 GetSourceFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSourceFileParams {
     pub snapshot: SnapshotID,
@@ -3364,7 +3364,7 @@ json_struct!("api" GetSourceFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:1341 GetSourceFileNamesParams
+// Go: proto.go:1544 GetSourceFileNamesParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSourceFileNamesParams {
     pub snapshot: SnapshotID,
@@ -3554,7 +3554,7 @@ json_struct!("api" ResolvedTypeReferenceDirective {
 });
 
 // SourceFileMetadata carries program-stored metadata about a single source file.
-// Go: proto.go:1430 SourceFileMetadata
+// Go: proto.go:1633 SourceFileMetadata
 // PORT: Go `core.ResolutionMode` marshals as its int32 value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceFileMetadata {
@@ -3573,7 +3573,7 @@ json_struct!("api" SourceFileMetadata {
     implied_node_format: "impliedNodeFormat" plain,
 });
 
-// Go: proto.go:1438 ResolveNameParams
+// Go: proto.go:1641 ResolveNameParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolveNameParams {
     pub snapshot: SnapshotID,
@@ -3599,7 +3599,7 @@ json_struct!("api" ResolveNameParams {
 
 // GetSymbolsInScopeParams are parameters for getSymbolsInScope, which returns
 // all symbols visible at a given location.
-// Go: proto.go:1451 GetSymbolsInScopeParams
+// Go: proto.go:1654 GetSymbolsInScopeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsInScopeParams {
     pub snapshot: SnapshotID,
@@ -3620,7 +3620,7 @@ json_struct!("api" GetSymbolsInScopeParams {
 });
 
 // GetTypePropertyParams is used for all type sub-property endpoints.
-// Go: proto.go:1461 GetTypePropertyParams
+// Go: proto.go:1664 GetTypePropertyParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypePropertyParams {
     pub snapshot: SnapshotID,
@@ -3635,7 +3635,7 @@ json_struct!("api" GetTypePropertyParams {
 });
 
 // GetSymbolPropertyParams is used for all symbol sub-property endpoints.
-// Go: proto.go:1507 GetSymbolPropertyParams
+// Go: proto.go:1671 GetSymbolPropertyParams
 #[derive(Clone, Debug, Default, PartialEq)]
 // ts#64518: only the symbol reference, which names its snapshot and project.
 pub struct GetSymbolPropertyParams {
@@ -3647,7 +3647,7 @@ json_struct!("api" GetSymbolPropertyParams {
 });
 
 // GetSignaturePropertyParams is used for all signature sub-property endpoints.
-// Go: proto.go:1475 GetSignaturePropertyParams
+// Go: proto.go:1676 GetSignaturePropertyParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignaturePropertyParams {
     pub snapshot: SnapshotID,
@@ -3662,7 +3662,7 @@ json_struct!("api" GetSignaturePropertyParams {
 });
 
 // GetContextualTypeParams returns the contextual type for a node.
-// Go: proto.go:1482 GetContextualTypeParams
+// Go: proto.go:1683 GetContextualTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetContextualTypeParams {
     pub snapshot: SnapshotID,
@@ -3693,7 +3693,7 @@ json_struct!("api" GetContextualTypeForArgumentParams {
 });
 
 // GetTypeOfSymbolAtLocationParams returns the narrowed type of a symbol at a specific location.
-// Go: proto.go:1533 GetTypeOfSymbolAtLocationParams
+// Go: proto.go:1697 GetTypeOfSymbolAtLocationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeOfSymbolAtLocationParams {
     pub snapshot: SnapshotID,
@@ -3710,7 +3710,7 @@ json_struct!("api" GetTypeOfSymbolAtLocationParams {
 });
 
 // GetReferencesToSymbolInFileParams are the parameters for the getReferencesToSymbolInFile method.
-// Go: proto.go:1541 GetReferencesToSymbolInFileParams
+// Go: proto.go:1705 GetReferencesToSymbolInFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetReferencesToSymbolInFileParams {
     pub snapshot: SnapshotID,
@@ -3727,7 +3727,7 @@ json_struct!("api" GetReferencesToSymbolInFileParams {
 });
 
 // GetReferencedSymbolsForNodeParams are the parameters for the getReferencedSymbolsForNode method.
-// Go: proto.go:1512 GetReferencedSymbolsForNodeParams
+// Go: proto.go:1713 GetReferencedSymbolsForNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetReferencedSymbolsForNodeParams {
     pub snapshot: SnapshotID,
@@ -3744,7 +3744,7 @@ json_struct!("api" GetReferencedSymbolsForNodeParams {
 });
 
 // ReferencedSymbolEntry represents a symbol definition and its references.
-// Go: proto.go:1520 ReferencedSymbolEntry
+// Go: proto.go:1721 ReferencedSymbolEntry
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReferencedSymbolEntry {
     pub definition: NodeHandle,
@@ -3759,7 +3759,7 @@ json_struct!("api" ReferencedSymbolEntry {
 });
 
 // GetSignatureUsagesParams are the parameters for the getSignatureUsages method.
-// Go: proto.go:1527 GetSignatureUsagesParams
+// Go: proto.go:1728 GetSignatureUsagesParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignatureUsagesParams {
     pub snapshot: SnapshotID,
@@ -3774,7 +3774,7 @@ json_struct!("api" GetSignatureUsagesParams {
 });
 
 // SignatureUsageResponse represents a single usage of a signature as a name-call pair.
-// Go: proto.go:1534 SignatureUsageResponse
+// Go: proto.go:1735 SignatureUsageResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignatureUsageResponse {
     pub name: NodeHandle,
@@ -3787,7 +3787,7 @@ json_struct!("api" SignatureUsageResponse {
 });
 
 // GetCompletionsAtPositionParams are the parameters for the getCompletionsAtPosition method.
-// Go: proto.go:1577 GetCompletionsAtPositionParams
+// Go: proto.go:1741 GetCompletionsAtPositionParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetCompletionsAtPositionParams {
     pub snapshot: SnapshotID,
@@ -3808,7 +3808,7 @@ json_struct!("api" GetCompletionsAtPositionParams {
 });
 
 // FormatNodeForInsertionParams are the parameters for the formatNodeForInsertion method.
-// Go: proto.go:1587 FormatNodeForInsertionParams (ts#64681)
+// Go: proto.go:1751 FormatNodeForInsertionParams (ts#64681)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormatNodeForInsertionParams {
     pub snapshot: SnapshotID,
@@ -3827,7 +3827,7 @@ json_struct!("api" FormatNodeForInsertionParams {
 });
 
 // CompletionEntryLabelDetailsResponse holds additional label display text for a completion entry.
-// Go: proto.go:1550 CompletionEntryLabelDetailsResponse
+// Go: proto.go:1760 CompletionEntryLabelDetailsResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionEntryLabelDetailsResponse {
     pub detail: Option<String>,
@@ -3840,7 +3840,7 @@ json_struct!("api" CompletionEntryLabelDetailsResponse {
 });
 
 // CompletionEntryResponse represents a single completion item.
-// Go: proto.go:1556 CompletionEntryResponse
+// Go: proto.go:1766 CompletionEntryResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionEntryResponse {
     pub name: String,
@@ -3865,7 +3865,7 @@ json_struct!("api" CompletionEntryResponse {
 });
 
 // CompletionInfoResponse wraps a list of completion entries.
-// Go: proto.go:1568 CompletionInfoResponse
+// Go: proto.go:1778 CompletionInfoResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionInfoResponse {
     pub is_incomplete: bool,
@@ -3878,7 +3878,7 @@ json_struct!("api" CompletionInfoResponse {
 });
 
 // GetIntrinsicTypeParams is used for intrinsic type getters (anyType, stringType, etc.).
-// Go: proto.go:1574 GetIntrinsicTypeParams
+// Go: proto.go:1784 GetIntrinsicTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetIntrinsicTypeParams {
     pub snapshot: SnapshotID,
@@ -3893,7 +3893,7 @@ json_struct!("api" GetIntrinsicTypeParams {
 // WellKnownSymbolsResponse carries the handle ids of the per-checker singleton
 // symbols (unknown, undefined, arguments) so the client can identify them by id
 // without a round-trip on every check.
-// Go: proto.go:1582 WellKnownSymbolsResponse
+// Go: proto.go:1792 WellKnownSymbolsResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WellKnownSymbolsResponse {
     pub unknown: SymbolID,
@@ -3910,7 +3910,7 @@ json_struct!("api" WellKnownSymbolsResponse {
 // WellKnownSignaturesResponse carries the handle id of the per-checker singleton
 // unknown signature (the signature the checker yields when a call cannot be
 // resolved) so the client can identify it by id without a round-trip on every check.
-// Go: proto.go:1591 WellKnownSignaturesResponse
+// Go: proto.go:1801 WellKnownSignaturesResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WellKnownSignaturesResponse {
     pub unknown: SignatureID,
@@ -3921,7 +3921,7 @@ json_struct!("api" WellKnownSignaturesResponse {
 });
 
 // GetBaseTypeOfLiteralTypeParams returns the base type of a literal type.
-// Go: proto.go:1596 GetBaseTypeOfLiteralTypeParams
+// Go: proto.go:1806 GetBaseTypeOfLiteralTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetBaseTypeOfLiteralTypeParams {
     pub snapshot: SnapshotID,
@@ -3936,7 +3936,7 @@ json_struct!("api" GetBaseTypeOfLiteralTypeParams {
 });
 
 // GetNonNullableTypeParams are the parameters for the getNonNullableType method.
-// Go: proto.go:1603 GetNonNullableTypeParams
+// Go: proto.go:1813 GetNonNullableTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetNonNullableTypeParams {
     pub snapshot: SnapshotID,
@@ -4033,7 +4033,7 @@ json_struct!("api" GetPrivateIdentifierPropertyOfTypeParams {
 });
 
 // GetTypeFromTypeNodeParams are the parameters for the getTypeFromTypeNode method.
-// Go: proto.go:1610 GetTypeFromTypeNodeParams
+// Go: proto.go:1857 GetTypeFromTypeNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeFromTypeNodeParams {
     pub snapshot: SnapshotID,
@@ -4048,7 +4048,7 @@ json_struct!("api" GetTypeFromTypeNodeParams {
 });
 
 // GetWidenedTypeParams are the parameters for the getWidenedType method.
-// Go: proto.go:1617 GetWidenedTypeParams
+// Go: proto.go:1863 GetWidenedTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetWidenedTypeParams {
     pub snapshot: SnapshotID,
@@ -4063,7 +4063,7 @@ json_struct!("api" GetWidenedTypeParams {
 });
 
 // GetParameterTypeParams are the parameters for the getParameterType method.
-// Go: proto.go:1624 GetParameterTypeParams
+// Go: proto.go:1869 GetParameterTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetParameterTypeParams {
     pub snapshot: SnapshotID,
@@ -4080,7 +4080,7 @@ json_struct!("api" GetParameterTypeParams {
 });
 
 // IsArrayLikeTypeParams checks whether a type is array-like.
-// Go: proto.go:1632 IsArrayLikeTypeParams
+// Go: proto.go:1876 IsArrayLikeTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IsArrayLikeTypeParams {
     pub snapshot: SnapshotID,
@@ -4095,7 +4095,7 @@ json_struct!("api" IsArrayLikeTypeParams {
 });
 
 // IsTypeAssignableToParams checks assignability between two types.
-// Go: proto.go:1639 IsTypeAssignableToParams
+// Go: proto.go:1882 IsTypeAssignableToParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IsTypeAssignableToParams {
     pub snapshot: SnapshotID,
@@ -4111,7 +4111,7 @@ json_struct!("api" IsTypeAssignableToParams {
     target: "target" plain,
 });
 
-// Go: proto.go:1646 GetSignaturesOfTypeParams
+// Go: proto.go:1889 GetSignaturesOfTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignaturesOfTypeParams {
     pub snapshot: SnapshotID,
@@ -4127,7 +4127,7 @@ json_struct!("api" GetSignaturesOfTypeParams {
     kind: "kind" plain,
 });
 
-// Go: proto.go:1653 GetResolvedSignatureParams
+// Go: proto.go:1896 GetResolvedSignatureParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedSignatureParams {
     pub snapshot: SnapshotID,
@@ -4141,7 +4141,7 @@ json_struct!("api" GetResolvedSignatureParams {
     location: "location" plain,
 });
 
-// Go: proto.go:1659 GetTypeAtLocationParams
+// Go: proto.go:1902 GetTypeAtLocationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtLocationParams {
     pub snapshot: SnapshotID,
@@ -4155,7 +4155,7 @@ json_struct!("api" GetTypeAtLocationParams {
     location: "location" plain,
 });
 
-// Go: proto.go:1665 GetTypeAtLocationsParams
+// Go: proto.go:1908 GetTypeAtLocationsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtLocationsParams {
     pub snapshot: SnapshotID,
@@ -4169,7 +4169,7 @@ json_struct!("api" GetTypeAtLocationsParams {
     locations: "locations" plain,
 });
 
-// Go: proto.go:1671 GetTypeAtPositionParams
+// Go: proto.go:1914 GetTypeAtPositionParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtPositionParams {
     pub snapshot: SnapshotID,
@@ -4185,7 +4185,7 @@ json_struct!("api" GetTypeAtPositionParams {
     position: "position" plain,
 });
 
-// Go: proto.go:1678 GetTypesAtPositionsParams
+// Go: proto.go:1921 GetTypesAtPositionsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypesAtPositionsParams {
     pub snapshot: SnapshotID,
@@ -4201,17 +4201,17 @@ json_struct!("api" GetTypesAtPositionsParams {
     positions: "positions" plain,
 });
 
-// Go: proto.go:1685 ImportAdderActionKind (tsgo#3881)
+// Go: proto.go:1928 ImportAdderActionKind (tsgo#3881)
 // PORT: a Go string type, a newtype as the handles are (see `handle_json!`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ImportAdderActionKind(pub String);
 
 handle_json!(ImportAdderActionKind "api.ImportAdderActionKind");
 
-// Go: proto.go:1688 ImportAdderActionKindImportSymbol (tsgo#3881)
+// Go: proto.go:1931 ImportAdderActionKindImportSymbol (tsgo#3881)
 pub const IMPORT_ADDER_ACTION_KIND_IMPORT_SYMBOL: &str = "importSymbol";
 
-// Go: proto.go:1737 ImportAdderAction (tsgo#3881)
+// Go: proto.go:1934 ImportAdderAction (tsgo#3881)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImportAdderAction {
     pub kind: ImportAdderActionKind,
@@ -4226,7 +4226,7 @@ json_struct!("api" ImportAdderAction {
     is_valid_type_only_use_site: "isValidTypeOnlyUseSite" omitempty,
 });
 
-// Go: proto.go:1697 GetImportAdderEditsParams (tsgo#3881)
+// Go: proto.go:1940 GetImportAdderEditsParams (tsgo#3881)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetImportAdderEditsParams {
     pub snapshot: SnapshotID,
@@ -4242,7 +4242,7 @@ json_struct!("api" GetImportAdderEditsParams {
     actions: "actions" plain,
 });
 
-// Go: proto.go:1704 TextEdit (tsgo#3881)
+// Go: proto.go:1947 TextEdit (tsgo#3881)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEdit {
     pub pos: i32,
@@ -4257,7 +4257,7 @@ json_struct!("api" TextEdit {
 });
 
 // TypeToTypeNodeParams are the parameters for the typeToTypeNode method.
-// Go: proto.go:1711 TypeToTypeNodeParams
+// Go: proto.go:1954 TypeToTypeNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypeToTypeNodeParams {
     pub snapshot: SnapshotID,
@@ -4400,7 +4400,7 @@ json_struct!("api" TypePredicateToStringParams {
 });
 
 // SignatureToSignatureDeclarationParams are the parameters for the signatureToSignatureDeclaration method.
-// Go: proto.go:1720 SignatureToSignatureDeclarationParams
+// Go: proto.go:2019 SignatureToSignatureDeclarationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignatureToSignatureDeclarationParams {
     pub snapshot: SnapshotID,
@@ -4421,7 +4421,7 @@ json_struct!("api" SignatureToSignatureDeclarationParams {
 });
 
 // PrintNodeParams are the parameters for the printNode method.
-// Go: proto.go:1730 PrintNodeParams
+// Go: proto.go:2045 PrintNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PrintNodeParams {
     pub data: String, // base64-encoded binary AST data
@@ -4494,7 +4494,7 @@ json_struct!("api" PrintSynthesizedComment {
     has_leading_new_line: "hasLeadingNewLine" omitempty,
 });
 
-// Go: proto.go:1737 EmitParams (tsgo#4699)
+// Go: proto.go:2064 EmitParams (tsgo#4699)
 // PORT: Go `*uint32` is `Option<u32>`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitParams {
@@ -4509,7 +4509,7 @@ json_struct!("api" EmitParams {
     emit_only: "emitOnly" omitempty,
 });
 
-// Go: proto.go:1743 SelectedFilesEmitParams (tsgo#4699)
+// Go: proto.go:2070 SelectedFilesEmitParams (tsgo#4699)
 // PORT: Go tells a nil `Files` (absent or `null`) from an empty one, so it
 // is `Option<Vec>`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -4525,7 +4525,7 @@ json_struct!("api" SelectedFilesEmitParams {
     files: "files" plain,
 });
 
-// Go: proto.go:1749 EmitResponse (tsgo#4699)
+// Go: proto.go:2076 EmitResponse (tsgo#4699)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitResponse {
     pub emit_skipped: bool,
@@ -4544,7 +4544,7 @@ json_struct!("api" EmitResponse {
     emitted_files_contents: "emittedFilesContents" plain,
 });
 
-// Go: proto.go:1758 EmitOutputFile (tsgo#4699)
+// Go: proto.go:2085 EmitOutputFile (tsgo#4699)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitOutputFile {
     pub file_name: String,
@@ -4558,7 +4558,7 @@ json_struct!("api" EmitOutputFile {
     source_file_name: "sourceFileName" omitempty,
 });
 
-// Go: proto.go:1764 EmitOutputResponse (tsgo#4699)
+// Go: proto.go:2091 EmitOutputResponse (tsgo#4699)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitOutputResponse {
     pub emit_skipped: bool,
@@ -4573,7 +4573,7 @@ json_struct!("api" EmitOutputResponse {
 });
 
 // CheckerTypeParams are parameters for checker methods that operate on a type.
-// Go: proto.go:1780 CheckerTypeParams
+// Go: proto.go:2098 CheckerTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerTypeParams {
     pub snapshot: SnapshotID,
@@ -4588,7 +4588,7 @@ json_struct!("api" CheckerTypeParams {
 });
 
 // GetPropertyOfTypeParams are parameters for getPropertyOfType (a named property of a type).
-// Go: proto.go:1787 GetPropertyOfTypeParams
+// Go: proto.go:2105 GetPropertyOfTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetPropertyOfTypeParams {
     pub snapshot: SnapshotID,
@@ -4621,7 +4621,7 @@ json_struct!("api" GetIndexInfoOfTypeParams {
 });
 
 // CheckerNodeParams are parameters for checker methods that operate on a node location.
-// Go: proto.go:1810 CheckerNodeParams
+// Go: proto.go:2128 CheckerNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerNodeParams {
     pub snapshot: SnapshotID,
@@ -4664,7 +4664,7 @@ json_struct!("api" ParameterPropertySymbolsResponse {
 });
 
 // GetMemberInModuleExportsParams are parameters for getMemberInModuleExports.
-// Go: proto.go:1839 GetMemberInModuleExportsParams
+// Go: proto.go:2120 GetMemberInModuleExportsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetMemberInModuleExportsParams {
     pub snapshot: SnapshotID,
@@ -4681,7 +4681,7 @@ json_struct!("api" GetMemberInModuleExportsParams {
 });
 
 // CheckerSymbolParams are parameters for checker methods that operate on a symbol.
-// Go: proto.go:1854 CheckerSymbolParams
+// Go: proto.go:2147 CheckerSymbolParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerSymbolParams {
     pub snapshot: SnapshotID,
@@ -4697,7 +4697,7 @@ json_struct!("api" CheckerSymbolParams {
 
 // JSDocTagInfo is a single JSDoc tag, mirroring Strada's JSDocTagInfo but with the tag text
 // rendered as a plain string rather than SymbolDisplayPart[].
-// Go: proto.go:1825 JSDocTagInfo
+// Go: proto.go:2155 JSDocTagInfo
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JSDocTagInfo {
     pub name: String,
@@ -4710,7 +4710,7 @@ json_struct!("api" JSDocTagInfo {
 });
 
 // CheckerSignatureParams are parameters for checker methods that operate on a signature.
-// Go: proto.go:1831 CheckerSignatureParams
+// Go: proto.go:2161 CheckerSignatureParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerSignatureParams {
     pub snapshot: SnapshotID,
@@ -4725,7 +4725,7 @@ json_struct!("api" CheckerSignatureParams {
 });
 
 // TypePredicateResponse is the response for getTypePredicateOfSignature.
-// Go: proto.go:1838 TypePredicateResponse
+// Go: proto.go:2168 TypePredicateResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypePredicateResponse {
     pub kind: i32,
@@ -4742,7 +4742,7 @@ json_struct!("api" TypePredicateResponse {
 });
 
 // IndexInfoResponse represents a single index signature.
-// Go: proto.go:1846 IndexInfoResponse
+// Go: proto.go:2176 IndexInfoResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IndexInfoResponse {
     pub key_type: TypeResponse,
@@ -4760,7 +4760,7 @@ json_struct!("api" IndexInfoResponse {
 
 // SourceFileResponse contains the binary-encoded AST data for a source file.
 // The Data field is base64-encoded binary data in the encoder's format.
-// Go: proto.go:1855 SourceFileResponse
+// Go: proto.go:2185 SourceFileResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceFileResponse {
     // Data is the base64-encoded binary AST data in the encoder's format.
@@ -4772,7 +4772,7 @@ json_struct!("api" SourceFileResponse {
 });
 
 // GetDiagnosticsParams are parameters for per-file diagnostic methods.
-// Go: proto.go:1861 GetDiagnosticsParams
+// Go: proto.go:2191 GetDiagnosticsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 // PORT: Go `Files []DocumentIdentifier` is `Option`: `None` is a nil slice
 // (no `files`, or `null`) and `Some(vec![])` is `[]`. `getDiagnostics`
@@ -4790,7 +4790,7 @@ json_struct!("api" GetDiagnosticsParams {
 });
 
 // GetProjectDiagnosticsParams are parameters for project-wide diagnostic methods.
-// Go: proto.go:1868 GetProjectDiagnosticsParams
+// Go: proto.go:2198 GetProjectDiagnosticsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetProjectDiagnosticsParams {
     pub snapshot: SnapshotID,
@@ -4803,7 +4803,7 @@ json_struct!("api" GetProjectDiagnosticsParams {
 });
 
 // DiagnosticResponse is the API response for a single diagnostic.
-// Go: proto.go:1874 DiagnosticResponse
+// Go: proto.go:2204 DiagnosticResponse
 // PORT: `Default` is written below; `diagnostics.Category` has none in the
 // port.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -4941,7 +4941,7 @@ fn diagnostic_source_lines(
     result
 }
 
-// Go: proto.go:1944 NewDiagnosticResponse
+// Go: proto.go:2274 NewDiagnosticResponse
 // NewDiagnosticResponse converts an ast.Diagnostic to a DiagnosticResponse.
 pub fn new_diagnostic_response(d: &Diagnostic) -> DiagnosticResponse {
     new_diagnostic_response_wrapped(diagnosticwriter::wrap_ast_diagnostic(d))
@@ -5024,7 +5024,7 @@ fn new_diagnostic_response_wrapped(d: diagnosticwriter::AstDiagnostic<'_>) -> Di
     resp
 }
 
-// Go: proto.go:2015 NewDiagnosticResponses
+// Go: proto.go:2345 NewDiagnosticResponses
 // NewDiagnosticResponses converts a slice of ast.Diagnostics to DiagnosticResponses.
 pub fn new_diagnostic_responses(diags: &[Diagnostic]) -> Vec<DiagnosticResponse> {
     if diags.is_empty() {
@@ -5037,7 +5037,7 @@ pub fn new_diagnostic_responses(diags: &[Diagnostic]) -> Vec<DiagnosticResponse>
     result
 }
 
-// Go: proto.go:2026 unmarshalPayload
+// Go: proto.go:2356 unmarshalPayload
 pub fn unmarshal_payload(
     method: &str,
     payload: impl AsRef<[u8]>,
@@ -5054,7 +5054,7 @@ pub fn unmarshal_payload(
     }
 }
 
-// Go: proto.go:2034 unmarshallerFor
+// Go: proto.go:2364 unmarshallerFor
 // `unmarshal_root` is Go `json.Unmarshal` with the v2 error text.
 fn unmarshal_params(data: &[u8], mut params: AnyValue) -> Result<AnyValue, GoError> {
     if let Err(err) = unmarshal_root_dyn(data, params.as_mut()) {

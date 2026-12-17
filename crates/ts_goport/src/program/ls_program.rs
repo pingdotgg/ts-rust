@@ -67,7 +67,7 @@ impl Release {
         Release(Some(Box::new(f)))
     }
 
-    // Go: compiler/checkerpool.go:495 noop
+    // Go: compiler/checkerpool.go:536 noop
     pub fn noop() -> Release {
         Release(None)
     }
@@ -134,7 +134,7 @@ struct ProgramCheckers {
 }
 
 thread_local! {
-    // Go: checker/checker.go:586 nextCheckerID
+    // Go: checker/checker.go:594 nextCheckerID
     // PORT: every language-service checker is made on the dispatch thread,
     // so the Go atomic is a thread-local counter.
     static NEXT_CHECKER_ID: Cell<u32> = const { Cell::new(0) };
@@ -420,7 +420,7 @@ fn release_if_pending(version: &'static GoProgram) {
 // Program construction and release
 // ---------------------------------------------------------------------------
 
-// Go: compiler/program.go:314 NewProgram
+// Go: compiler/program.go:322 NewProgram
 // PORT: Go `opts.CreateCheckerPool` is the `create_checker_pool` argument.
 // The program does not keep it (ts#64519).
 // The frontend program parses with no current program, then becomes a
@@ -442,7 +442,7 @@ pub fn new_program(
     p
 }
 
-// Go: compiler/program.go:336 UpdateProgram
+// Go: compiler/program.go:354 UpdateProgram
 // PORT: `NewProgram::update_program` builds the new program. It
 // becomes a program version that shares the unchanged files of `p`, and
 // gets its checker pool here. Since ts#64519 the new program uses
@@ -528,7 +528,7 @@ fn release_now(key: usize) {
     crate::ast::free_synthetic_owner(version.id);
 }
 
-// Go: compiler/program.go:456 initCheckerPool
+// Go: compiler/program.go:472 initCheckerPool
 // PORT: `load_host` is not in Go (`ProgramCheckers::load_host`). Go ts#64519
 // passes the factory as an argument and does not keep it.
 fn init_checker_pool(
@@ -568,7 +568,7 @@ fn init_checker_pool(
     });
 }
 
-// Go: checker/checker.go:936 NewChecker (the checker id)
+// Go: checker/checker.go:950 NewChecker (the checker id)
 // PORT: Go `NewChecker(program, tracer)` also returns the checker mutex; a
 // pool here holds `Rc<RefCell<Checker>>` and the borrow is the lock. The
 // tracer is dropped. Go `program.BindSourceFiles()` runs inside
@@ -657,7 +657,7 @@ pub const CHECKER_ASSOCIATION_BALANCE_PENALTY_MULTIPLIER: i64 = 16;
 pub const CHECKER_ASSOCIATION_PRIORITIZED_SOURCE_PENALTY: i64 = 12;
 pub const CHECKER_ASSOCIATION_STRONG_BALANCE_MIN_CHECKER_COUNT: usize = 4;
 
-// Go: compiler/checkerpool.go:110 checkerAssociationPolicy
+// Go: compiler/checkerpool.go:111 checkerAssociationPolicy
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CheckerAssociationPolicy {
     pub prioritize_source_files: bool,
@@ -665,7 +665,7 @@ pub struct CheckerAssociationPolicy {
     pub balance_penalty_multiplier: i64,
 }
 
-// Go: compiler/checkerpool.go:133 getCheckerAssociationPolicy
+// Go: compiler/checkerpool.go:134 getCheckerAssociationPolicy
 // getCheckerAssociationPolicy selects one of three calibrated regimes:
 //
 //  1. Source-dominated, any checker count:
@@ -708,7 +708,7 @@ pub fn get_checker_association_policy(
     }
 }
 
-// Go: compiler/checkerpool.go:166 getCheckerAssociationsInOrder
+// Go: compiler/checkerpool.go:167 getCheckerAssociationsInOrder
 // getCheckerAssociationsInOrder partitions the import graph using a weighted adaptation
 // of FENNEL's streaming graph-partitioning objective with gamma = 3/2. Each file
 // is placed where it has the most already-placed neighbors, minus the incremental
@@ -807,7 +807,7 @@ pub fn get_checker_associations_in_order(
         .collect()
 }
 
-// Go: compiler/checkerpool.go:241 getCheckerAssociationOrder
+// Go: compiler/checkerpool.go:242 getCheckerAssociationOrder
 // getCheckerAssociationOrder places source files before declarations and
 // orders each group by descending estimated work. This exposes expensive semantic
 // roots early, when all checker loads are still available. Returning nil preserves
@@ -838,13 +838,13 @@ pub fn get_checker_association_order(
     Some(file_order)
 }
 
-// Go: compiler/checkerpool.go:263 getCheckerAssociationBaseWeight
+// Go: compiler/checkerpool.go:264 getCheckerAssociationBaseWeight
 #[must_use]
 pub fn get_checker_association_base_weight(node_count: i64, text_length: i64) -> i64 {
     (node_count + text_length / CHECKER_ASSOCIATION_TEXT_WEIGHT_DIVISOR).max(1)
 }
 
-// Go: compiler/checkerpool.go:276 shouldPrioritizeSourceFiles
+// Go: compiler/checkerpool.go:277 shouldPrioritizeSourceFiles
 // shouldPrioritizeSourceFiles reports whether all declaration-file base work is at
 // most half of one average checker load:
 //
@@ -863,7 +863,7 @@ pub fn should_prioritize_source_files(
     declaration_weight * checker_count as i64 * 2 <= total_weight
 }
 
-// Go: compiler/checkerpool.go:287 getCheckerAssociationWeights
+// Go: compiler/checkerpool.go:288 getCheckerAssociationWeights
 // getCheckerAssociationWeights combines local syntax work with syntactic import
 // fanout. One import unit is totalBaseWeight / totalImports, so imports collectively
 // contribute approximately the same vertex weight as syntax. Syntactic imports are
@@ -894,7 +894,7 @@ pub fn get_checker_association_weights(base_weights: &[i64], import_counts: &[i6
 /// association part of Go `checkerPool.createCheckers` (#4313). The compile
 /// path pool (`program::create_checkers`) uses it too, through
 /// `take_checker_split`.
-// Go: compiler/checkerpool.go:367 (*checkerPool).createCheckers (the associations)
+// Go: compiler/checkerpool.go:383 (*checkerPool).createCheckers (the associations)
 #[must_use]
 pub fn get_checker_associations(program: &NewProgram, checker_count: usize) -> Vec<usize> {
     SplitInputs::of(program).associations(checker_count, |resolved| {
@@ -986,7 +986,7 @@ impl SplitInputs {
         )
     }
 
-    // Go: compiler/checkerpool.go:425 (*checkerPool).getImportAdjacency
+    // Go: compiler/checkerpool.go:444 (*checkerPool).getImportAdjacency
     // getImportAdjacency returns an undirected import graph represented by file
     // index. A directed import from A to B makes both files adjacent because either
     // file can benefit from sharing checker caches with the other.
@@ -1195,12 +1195,12 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
     (get_checker_associations(program, checker_count), None)
 }
 
-// Go: compiler/checkerpool.go:305 newCheckerPool
+// Go: compiler/checkerpool.go:306 newCheckerPool
 fn new_checker_pool(program: &Rc<NewProgram>) -> CompilerCheckerPool {
     new_checker_pool_with_tracing(program)
 }
 
-// Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing
+// Go: compiler/checkerpool.go:310 newCheckerPoolWithTracing
 // PORT: tracing is dropped.
 fn new_checker_pool_with_tracing(program: &Rc<NewProgram>) -> CompilerCheckerPool {
     let mut checker_count: i64 = 4;
@@ -1224,7 +1224,7 @@ fn new_checker_pool_with_tracing(program: &Rc<NewProgram>) -> CompilerCheckerPoo
 }
 
 impl CheckerPool for CompilerCheckerPool {
-    // Go: compiler/checkerpool.go:331 (*checkerPool).GetChecker
+    // Go: compiler/checkerpool.go:347 (*checkerPool).GetChecker
     // GetChecker implements CheckerPool. When file is non-nil, returns the checker
     // associated with that file; otherwise returns the first checker.
     // PORT: Go locks checker 0 and returns the unlock. The lock is the
@@ -1259,7 +1259,7 @@ impl CompilerCheckerPool {
             .expect("file is not in the program")
     }
 
-    // Go: compiler/checkerpool.go:346 (*checkerPool).getCheckerForFileNonExclusive
+    // Go: compiler/checkerpool.go:362 (*checkerPool).getCheckerForFileNonExclusive
     // getCheckerForFileNonExclusive returns the checker for the given file without locking.
     // This is only safe when the caller guarantees no concurrent access to the same checker,
     // e.g. for read-only operations like obtaining an emit resolver.
@@ -1269,7 +1269,7 @@ impl CompilerCheckerPool {
         (c, Release::noop())
     }
 
-    // Go: compiler/checkerpool.go:351 (*checkerPool).getCheckerForFileExclusive
+    // Go: compiler/checkerpool.go:367 (*checkerPool).getCheckerForFileExclusive
     // PORT: Go locks the checker and returns the unlock. The lock is the
     // caller's borrow, so the release does nothing.
     fn get_checker_for_file_exclusive(
@@ -1283,14 +1283,14 @@ impl CompilerCheckerPool {
         (c, Release::noop())
     }
 
-    // Go: compiler/checkerpool.go:362 (*checkerPool).getCheckerNonExclusive
+    // Go: compiler/checkerpool.go:378 (*checkerPool).getCheckerNonExclusive
     // getCheckerNonExclusive returns the first checker without locking.
     fn get_checker_non_exclusive(&self) -> (Rc<RefCell<Checker>>, Release) {
         self.create_checkers();
         (Rc::clone(self.checker(0)), Release::noop())
     }
 
-    // Go: compiler/checkerpool.go:367 (*checkerPool).createCheckers
+    // Go: compiler/checkerpool.go:383 (*checkerPool).createCheckers
     // PORT: Go `createCheckersOnce` is a flag. Go makes the checkers on a
     // WorkGroup; here they are made in index order, so their ids follow the
     // index.
@@ -1313,7 +1313,7 @@ impl CompilerCheckerPool {
         let _ = self.file_associations.set(file_associations);
     }
 
-    // Go: compiler/checkerpool.go:451 (*checkerPool).forEachCheckerParallel
+    // Go: compiler/checkerpool.go:470 (*checkerPool).forEachCheckerParallel
     // Runs `cb` for each checker in the pool concurrently, locking and unlocking checker mutexes as it goes,
     // making it safe to call `forEachCheckerParallel` from many threads simultaneously.
     // PORT: on the dispatch thread the checkers run one after another, in
@@ -1326,7 +1326,7 @@ impl CompilerCheckerPool {
         }
     }
 
-    // Go: compiler/checkerpool.go:464 (*checkerPool).GetGlobalDiagnostics
+    // Go: compiler/checkerpool.go:483 (*checkerPool).GetGlobalDiagnostics
     pub fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
         self.create_checkers();
         let mut global_diagnostics: Vec<Vec<Diagnostic>> = vec![Vec::new(); self.checkers.len()];
@@ -1381,7 +1381,7 @@ impl CompilerCheckerPool {
 // Program checker access (Go compiler/program.go:445-492)
 // ---------------------------------------------------------------------------
 
-// Go: compiler/program.go:600 BindSourceFiles
+// Go: compiler/program.go:661 BindSourceFiles
 // PORT: Go builds the include processor diagnostics at the first read. They
 // are built here, for the checker threads
 // (`go_frontend::fill_include_diagnostics`).
@@ -1395,7 +1395,7 @@ pub fn bind_source_files(p: &NewProgram) {
 // until the returned release runs (see the module comment), so the caller
 // uses the checker with its program current.
 
-// Go: compiler/program.go:616 GetTypeChecker
+// Go: compiler/program.go:687 GetTypeChecker
 // Return the type checker associated with the program.
 pub fn get_type_checker(p: &NewProgram, ctx: &Context) -> (Rc<RefCell<Checker>>, Release) {
     let program = enter(p);
@@ -1407,7 +1407,7 @@ pub fn get_type_checker(p: &NewProgram, ctx: &Context) -> (Rc<RefCell<Checker>>,
     (checker, program.with_release(release))
 }
 
-// Go: compiler/program.go:623 ForEachCheckerParallel
+// Go: compiler/program.go:694 ForEachCheckerParallel
 pub fn for_each_checker_parallel(p: &NewProgram, cb: &mut dyn FnMut(usize, &mut Checker)) {
     let _program = enter(p);
     let checkers = program_checkers(p);
@@ -1416,7 +1416,7 @@ pub fn for_each_checker_parallel(p: &NewProgram, cb: &mut dyn FnMut(usize, &mut 
     }
 }
 
-// Go: compiler/program.go:633 GetTypeCheckerForFile
+// Go: compiler/program.go:704 GetTypeCheckerForFile
 // Return a checker for the given file. We may have multiple checkers in concurrent scenarios and this
 // method returns the checker that was tasked with checking the file. Note that it isn't possible to mix
 // types obtained from different checkers, so only non-type data (such as diagnostics or string
@@ -1435,7 +1435,7 @@ pub fn get_type_checker_for_file(
     (checker, program.with_release(release))
 }
 
-// Go: compiler/program.go:642 GetTypeCheckerForFileExclusive
+// Go: compiler/program.go:713 GetTypeCheckerForFileExclusive
 // Return a checker for the given file, locked to the current thread to prevent data races from multiple threads
 // accessing the same checker. The lock will be released when the `done` function is called.
 pub fn get_type_checker_for_file_exclusive(
@@ -1458,7 +1458,7 @@ pub fn get_type_checker_for_file_exclusive(
 //
 // PORT: the per-file bodies that already exist in program.rs for the
 // current program are called from here: `get_semantic_diagnostics_with_checker`
-// (Go program.go:1315 getSemanticDiagnosticsWithChecker),
+// (Go program.go:1676 getSemanticDiagnosticsWithChecker),
 // `get_bind_and_check_diagnostics_with_checker` (:1325),
 // `get_diagnostics_with_preceding_directives` (:1359),
 // `get_suggestion_diagnostics_with_checker` (:1410) and
@@ -1470,7 +1470,7 @@ fn source_file_nodes(p: &NewProgram) -> Vec<Node> {
     p.files.iter().map(|file| file.root).collect()
 }
 
-// Go: compiler/program.go:696 collectDiagnostics
+// Go: compiler/program.go:767 collectDiagnostics
 // collectDiagnostics collects diagnostics from a single file or all files.
 // If sourceFile is non-nil, returns diagnostics for just that file.
 // If sourceFile is nil, returns diagnostics for all files in the program.
@@ -1638,7 +1638,7 @@ pub fn get_bind_diagnostics(p: &NewProgram, ctx: &Context, source_file: Node) ->
     )
 }
 
-// Go: compiler/program.go:827 GetSemanticDiagnostics
+// Go: compiler/program.go:961 GetSemanticDiagnostics
 pub fn get_semantic_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1650,7 +1650,7 @@ pub fn get_semantic_diagnostics(
     })
 }
 
-// Go: compiler/program.go:833 GetSemanticDiagnosticsForIncremental
+// Go: compiler/program.go:967 GetSemanticDiagnosticsForIncremental
 // GetSemanticDiagnosticsForIncremental includes newly discovered globals in each
 // file's cached diagnostics and leaves noEmit filtering to the builder.
 pub fn get_semantic_diagnostics_for_incremental(
@@ -1673,7 +1673,7 @@ pub fn get_semantic_diagnostics_for_incremental(
     result
 }
 
-// Go: compiler/program.go:844 GetSuggestionDiagnostics
+// Go: compiler/program.go:978 GetSuggestionDiagnostics
 pub fn get_suggestion_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1685,7 +1685,7 @@ pub fn get_suggestion_diagnostics(
     })
 }
 
-// Go: compiler/program.go:848 GetProgramDiagnostics
+// Go: compiler/program.go:982 GetProgramDiagnostics
 pub fn get_program_diagnostics(p: &NewProgram) -> Vec<Diagnostic> {
     let _program = enter(p);
     let mut diagnostics = p.program_diagnostics.clone();
@@ -1701,7 +1701,7 @@ pub fn get_program_diagnostics(p: &NewProgram) -> Vec<Diagnostic> {
     sort_and_deduplicate_diagnostics(diagnostics)
 }
 
-// Go: compiler/program.go:869 GetIncludeProcessorDiagnostics
+// Go: compiler/program.go:1024 GetIncludeProcessorDiagnostics
 pub fn get_include_processor_diagnostics(p: &NewProgram, source_file: Node) -> Vec<Diagnostic> {
     let _program = enter(p);
     if skip_type_checking(p, source_file, false) {
@@ -1717,7 +1717,7 @@ pub fn get_include_processor_diagnostics(p: &NewProgram, source_file: Node) -> V
     filtered
 }
 
-// Go: compiler/program.go:877 SkipTypeChecking
+// Go: compiler/program.go:1032 SkipTypeChecking
 pub fn skip_type_checking(p: &NewProgram, source_file: Node, ignore_no_check: bool) -> bool {
     let _program = enter(p);
     let options = p.options();
@@ -1729,7 +1729,7 @@ pub fn skip_type_checking(p: &NewProgram, source_file: Node, ignore_no_check: bo
         || !can_include_bind_and_check_diagnostics(p, source_file)
 }
 
-// Go: compiler/program.go:885 canIncludeBindAndCheckDiagnostics
+// Go: compiler/program.go:1040 canIncludeBindAndCheckDiagnostics
 fn can_include_bind_and_check_diagnostics(p: &NewProgram, source_file: Node) -> bool {
     let info = source_file_info(source_file);
     if info.check_js_directive.is_some_and(|d| !d.enabled) {
@@ -1771,7 +1771,7 @@ pub fn get_global_diagnostics(p: &NewProgram, ctx: &Context) -> Vec<Diagnostic> 
     Vec::new()
 }
 
-// Go: compiler/program.go:1504 GetDeclarationDiagnostics
+// Go: compiler/program.go:1663 GetDeclarationDiagnostics
 pub fn get_declaration_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1787,7 +1787,7 @@ pub fn get_declaration_diagnostics(
     )
 }
 
-// Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile
+// Go: compiler/program.go:1814 getDeclarationDiagnosticsForFile
 fn get_declaration_diagnostics_for_file(
     p: &NewProgram,
     ctx: &Context,
@@ -1893,7 +1893,7 @@ pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
     combine_emit_results(results)
 }
 
-// Go: compiler/program.go:2012 HandleNoEmitOptions
+// Go: compiler/program.go:2240 HandleNoEmitOptions
 // PORT: the language service form of `program_emit::handle_no_emit_options`
 // (`Program.Emit` passes a nil `emitBuildInfo`). The bind, semantic, global
 // and declaration diagnostics come from `p` and its checker pool. The
@@ -1937,7 +1937,7 @@ fn handle_no_emit_options(
     Some(EmitResult::default())
 }
 
-// Go: compiler/program.go:1822 IsGlobalTypingsFile
+// Go: compiler/program.go:1981 IsGlobalTypingsFile
 pub fn is_global_typings_file(p: &NewProgram, file_name: &str) -> bool {
     if !tspath::is_declaration_file_name(file_name) {
         return false;

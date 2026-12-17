@@ -1,5 +1,5 @@
 //! Go keeps these functions in fields of the checker, so that it makes each
-//! closure once (Go: checker/checker.go:1282 initializeClosures). Here they are
+//! closure once (Go: checker/checker.go:1295 initializeClosures). Here they are
 //! methods.
 
 use crate::diagnostics::Message;

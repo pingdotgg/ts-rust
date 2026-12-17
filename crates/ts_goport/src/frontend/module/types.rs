@@ -80,7 +80,7 @@ pub trait Resolver {
     }
 }
 
-// Go: module/resolver.go:335 DefaultResolver as a module.Resolver
+// Go: module/resolver.go:346 DefaultResolver as a module.Resolver
 // PORT: each method is the `DefaultResolver` method of the same Go name.
 impl Resolver for DefaultResolver {
     // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per module name.
@@ -249,7 +249,7 @@ pub trait ModuleResolvedProjectReference {
     fn compiler_options(&self) -> Option<Arc<CompilerOptions>>;
 }
 
-// Go: module/types.go:29 NodeResolutionFeatures
+// Go: module/types.go:51 NodeResolutionFeatures
 crate::flags_macros::go_flags!(NodeResolutionFeatures, i32 {
     IMPORTS = 1 << 0; // NodeResolutionFeaturesImports
     SELF_NAME = 1 << 1; // NodeResolutionFeaturesSelfName
@@ -293,13 +293,13 @@ impl PackageId {
 // Go: module/types.go:87 ResolvedModule
 // PORT: the struct and `IsResolved` are `program::ResolvedModule`.
 
-// Go: module/types.go:105 ResolvedTypeReferenceDirective
+// Go: module/types.go:108 ResolvedTypeReferenceDirective
 #[derive(Clone, Default)]
 pub struct ResolvedTypeReferenceDirective {
     pub resolution_diagnostics: Vec<Diagnostic>,
     pub primary: bool,
     pub resolved_file_name: String,
-    /// ts#64159 (Go N' module/types.go:109 `ResolvedPath`): the path of
+    /// ts#64159 (Go N' module/types.go:112 `ResolvedPath`): the path of
     /// `resolved_file_name`, made by the resolver that gave the answer.
     pub resolved_path: Path,
     pub original_path: String,
@@ -308,14 +308,14 @@ pub struct ResolvedTypeReferenceDirective {
 }
 
 impl ResolvedTypeReferenceDirective {
-    // Go: module/types.go:115 ResolvedTypeReferenceDirective.IsResolved
+    // Go: module/types.go:118 ResolvedTypeReferenceDirective.IsResolved
     #[must_use]
     pub fn is_resolved(&self) -> bool {
         !self.resolved_file_name.is_empty()
     }
 }
 
-// Go: module/types.go:93 extensions
+// Go: module/types.go:122 extensions
 // PORT: Go unexported `extensions`. Other files of the package use it, so
 // it is `pub`.
 crate::flags_macros::go_flags!(Extensions, i32 {
@@ -328,7 +328,7 @@ crate::flags_macros::go_flags!(Extensions, i32 {
 });
 
 impl Extensions {
-    // Go: module/types.go:130 extensions.String
+    // Go: module/types.go:133 extensions.String
     #[must_use]
     pub fn string(self) -> String {
         let mut result: Vec<&str> = Vec::with_capacity(self.0.count_ones() as usize);
@@ -347,7 +347,7 @@ impl Extensions {
         result.join(", ")
     }
 
-    // Go: module/types.go:147 extensions.Array
+    // Go: module/types.go:150 extensions.Array
     #[must_use]
     pub fn array(self) -> Vec<String> {
         let mut result: Vec<String> = Vec::new();

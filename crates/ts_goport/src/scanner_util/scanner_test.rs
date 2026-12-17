@@ -31,7 +31,7 @@ fn with_fields(node: Node, flags: NodeFlags, parent: Node) -> Node {
     node
 }
 
-// Go: scanner/scanner_test.go:25 TestNormalizeJSDocTypeSourceText
+// Go: scanner/scanner_test.go:27 TestNormalizeJSDocTypeSourceText
 #[test]
 fn test_normalize_js_doc_type_source_text() {
     let tests: [(&str, &str, &[&str]); 5] = [
@@ -56,7 +56,7 @@ fn test_normalize_js_doc_type_source_text() {
     }
 }
 
-// Go: scanner/scanner_test.go:49 TestIsJSDocTypeExpressionOrChild
+// Go: scanner/scanner_test.go:51 TestIsJSDocTypeExpressionOrChild
 #[test]
 fn test_is_js_doc_type_expression_or_child() {
     with_factory(|f| {
@@ -108,7 +108,7 @@ fn test_is_js_doc_type_expression_or_child() {
     });
 }
 
-// Go: scanner/scanner_test.go:82 TestGetTextOfNodeFromJSDocTypePreservesAsteriskType
+// Go: scanner/scanner_test.go:90 TestGetTextOfNodeFromJSDocTypePreservesAsteriskType
 #[test]
 fn test_get_text_of_node_from_js_doc_type_preserves_asterisk_type() {
     with_factory(|f| {

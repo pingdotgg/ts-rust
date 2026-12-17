@@ -663,7 +663,7 @@ impl PseudoChecker {
         result
     }
 
-    // Go: pseudochecker/lookup.go:631 typeFromParameter
+    // Go: pseudochecker/lookup.go:629 typeFromParameter
     fn type_from_parameter(&self, node: Node) -> Rc<PseudoType> {
         let parent = node.parent();
         if parent.kind() == SyntaxKind::SetAccessor {
@@ -682,7 +682,7 @@ impl PseudoChecker {
         self.type_from_parameter_worker(node, self_idx, last_required)
     }
 
-    // Go: pseudochecker/lookup.go:649 typeFromParameterWorker
+    // Go: pseudochecker/lookup.go:647 typeFromParameterWorker
     fn type_from_parameter_worker(
         &self,
         node: Node,
@@ -732,7 +732,7 @@ impl PseudoChecker {
         new_pseudo_type_no_result(node)
     }
 
-    // Go: pseudochecker/lookup.go:687 cloneParameters
+    // Go: pseudochecker/lookup.go:685 cloneParameters
     // PORT: Go nil is an empty Vec.
     fn clone_parameters(&self, nodes: NodeList) -> Vec<Rc<PseudoParameter>> {
         if nodes.is_nil() {
@@ -839,7 +839,7 @@ fn type_node_could_refer_to_undefined(mut node: Node) -> bool {
     }
 }
 
-// Go: pseudochecker/lookup.go:578 CouldAlreadyReferToUndefinedType
+// Go: pseudochecker/lookup.go:576 CouldAlreadyReferToUndefinedType
 /// see this as the inverse of `canAddUndefined` in `expressionToTypeNode` in strada
 pub fn could_already_refer_to_undefined_type(t: &PseudoType) -> bool {
     if t.kind == PseudoTypeKind::NO_RESULT
@@ -867,7 +867,7 @@ pub fn could_already_refer_to_undefined_type(t: &PseudoType) -> bool {
     false
 }
 
-// Go: pseudochecker/lookup.go:597 isOptionalInitializedOrRestParameter
+// Go: pseudochecker/lookup.go:595 isOptionalInitializedOrRestParameter
 fn is_optional_initialized_or_rest_parameter(node: Node) -> bool {
     if node.dot_dot_dot_token().is_some()
         || node.initializer().is_some()
@@ -878,7 +878,7 @@ fn is_optional_initialized_or_rest_parameter(node: Node) -> bool {
     false
 }
 
-// Go: pseudochecker/lookup.go:610 lastRequiredParamIndex
+// Go: pseudochecker/lookup.go:608 lastRequiredParamIndex
 /// lastRequiredParamIndex returns the index just past the last required parameter
 /// in the list. A parameter is "required" if it has no question token, no initializer,
 /// and no rest token. This is computed in a single reverse pass so callers can
@@ -896,7 +896,7 @@ fn last_required_param_index(params: NodeSlice) -> i32 {
     0
 }
 
-// Go: pseudochecker/lookup.go:619 addUndefinedIfDefinitelyRequired
+// Go: pseudochecker/lookup.go:617 addUndefinedIfDefinitelyRequired
 fn add_undefined_if_definitely_required(expr: Rc<PseudoType>) -> Rc<PseudoType> {
     // If `expr` doesn't already contain `| undefined` or a direct/inferred type that may contain `undefined`, add `| undefined`
     // in Strada, this reached into the checker to see if `undefined` was necessary, using `isRequiredOptionalParameter` from the emit resolver,
@@ -909,7 +909,7 @@ fn add_undefined_if_definitely_required(expr: Rc<PseudoType>) -> Rc<PseudoType> 
     new_pseudo_type_union(vec![expr, pseudo_type_undefined()])
 }
 
-// Go: pseudochecker/lookup.go:715 isContextuallyTyped
+// Go: pseudochecker/lookup.go:713 isContextuallyTyped
 fn is_contextually_typed(node: Node) -> bool {
     find_ancestor(node.parent(), |n| {
         // Functions calls or parent type annotations (but not the return type of a function expression) may impact the inferred type and local inference is unreliable
@@ -938,7 +938,7 @@ mod debug_site_tests {
     use crate::frontend::tspath::Path;
     use crate::pseudochecker::new_pseudo_checker;
 
-    // Go: ls/findallreferences.go:2100 forEachDescendantOfKind (the ls copy is in
+    // Go: ls/findallreferences.go:2045 forEachDescendantOfKind (the ls copy is in
     // the upper crate).
     fn for_each_descendant_of_kind(node: Node, kind: SyntaxKind, action: &mut dyn FnMut(Node)) {
         node.for_each_child(|child| {

@@ -19,13 +19,13 @@ pub use transform::*;
 
 use crate::prelude::*;
 
-// Go: transformers/declarations/transform.go:28 OutputPaths
+// Go: transformers/declarations/transform.go:29 OutputPaths
 pub trait OutputPaths {
     fn declaration_file_path(&self) -> String;
     fn js_file_path(&self) -> String;
 }
 
-// Go: transformers/declarations/transform.go:34 DeclarationEmitHost
+// Go: transformers/declarations/transform.go:35 DeclarationEmitHost
 // Used to be passed in the TransformationContext, which is now just an EmitContext
 // PORT: Go embeds `modulespecifiers.ModuleSpecifierGenerationHost`. That
 // interface is not ported, so its methods are not part of this trait yet.

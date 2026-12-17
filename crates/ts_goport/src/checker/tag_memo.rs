@@ -284,7 +284,7 @@ impl Checker {
     }
 
     /// Go resolves the members of `extends_type` before it compares
-    /// (relater.go:679 isWeakType): it instantiates the base types and the types
+    /// (relater.go:701 isWeakType): it instantiates the base types and the types
     /// of the index signatures. That can count, nest, and report errors.
     fn resolves_with_tag(&mut self, extends_type: TypeId) -> bool {
         !self.get_index_infos_of_type(extends_type).is_empty()

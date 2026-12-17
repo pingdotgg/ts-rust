@@ -6,7 +6,7 @@
 
 use crate::project::prelude::*;
 
-// Go: project/client.go:11 Client
+// Go: project/client.go:13 Client
 // PORT: `watchers []*lsproto.FileSystemWatcher` is `&[..]` (PORTING
 // "Types"). `params *lsproto.PublishDiagnosticsParams` is passed by value,
 // because the server moves it into the outgoing notification. `args ...any`

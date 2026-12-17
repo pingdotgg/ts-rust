@@ -11,7 +11,7 @@ use super::harness::get_config_name_from_file_name;
 use super::runner::SRC_FOLDER;
 use crate::tsoptions::tsoptionstest::new_vfs_parse_config_host_with_symlinks;
 
-// Go: test_case_parser.go:25 rawCompilerSettings
+// Go: test_case_parser.go:26 rawCompilerSettings
 // This maps a compiler setting to its value as written in the test file. For example, if a test file contains:
 //
 //	// @target: esnext, es2015
@@ -20,7 +20,7 @@ use crate::tsoptions::tsoptionstest::new_vfs_parse_config_host_with_symlinks;
 // PORT: a Go map; only lookups and an unordered walk read it.
 pub type RawCompilerSettings = BTreeMap<String, String>;
 
-// Go: test_case_parser.go:28 testUnit
+// Go: test_case_parser.go:29 testUnit
 // All the necessary information to turn a multi file test into useful units for later compilation
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestUnit {
@@ -28,7 +28,7 @@ pub struct TestUnit {
     pub name: String,
 }
 
-// Go: test_case_parser.go:33 testCaseContent
+// Go: test_case_parser.go:34 testCaseContent
 pub struct TestCaseContent {
     pub test_unit_data: Vec<TestUnit>,
     pub ts_config: Option<Rc<ParsedCommandLine>>,
@@ -36,12 +36,12 @@ pub struct TestCaseContent {
     pub symlinks: BTreeMap<String, String>,
 }
 
-// Go: test_case_parser.go:47 fourslashDirectives
+// Go: test_case_parser.go:48 fourslashDirectives
 // File-specific directives used by fourslash tests
 // tsgo#4712 adds "noopen".
 const FOURSLASH_DIRECTIVES: &[&str] = &["emitthisfile", "noopen"];
 
-// Go: test_case_parser.go:51 makeUnitsFromTest
+// Go: test_case_parser.go:52 makeUnitsFromTest
 // Given a test file containing // @FileName directives,
 // return an array of named units of code to be added to an existing compiler instance.
 pub fn make_units_from_test(code: &str, file_name: &str) -> TestCaseContent {
@@ -140,7 +140,7 @@ pub fn make_units_from_test(code: &str, file_name: &str) -> TestCaseContent {
     }
 }
 
-// Go: test_case_parser.go:120 ParseTestFilesOptions
+// Go: test_case_parser.go:122 ParseTestFilesOptions
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ParseTestFilesOptions {
     /// If true, allows test content to appear before the first @Filename directive.
@@ -349,7 +349,7 @@ pub fn parse_test_files_and_symlinks_with_options<T>(
     )
 }
 
-// Go: test_case_parser.go:281 extractCompilerSettings
+// Go: test_case_parser.go:292 extractCompilerSettings
 pub fn extract_compiler_settings(content: &str) -> RawCompilerSettings {
     let mut opts = RawCompilerSettings::new();
 
@@ -364,7 +364,7 @@ pub fn extract_compiler_settings(content: &str) -> RawCompilerSettings {
     opts
 }
 
-// Go: test_case_parser.go:291 parseSymlinkFromTest
+// Go: test_case_parser.go:302 parseSymlinkFromTest
 fn parse_symlink_from_test(line: &str, symlinks: &mut BTreeMap<String, String>) -> bool {
     let Some((target, link)) = go_regex::match_link_line(line) else {
         return false;

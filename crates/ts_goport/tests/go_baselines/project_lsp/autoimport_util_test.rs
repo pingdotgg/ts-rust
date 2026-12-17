@@ -5,7 +5,7 @@ use ts_goport::ls::autoimport::util::{get_package_realpath_funcs, word_indices};
 
 use crate::support::vfstest::{self, MapFile};
 
-// Go: util_test.go:11 TestWordIndices (one Go subtest per input)
+// Go: util_test.go:12 TestWordIndices (one Go subtest per input)
 fn check_word_indices(input: &str, expected_words: &[&str]) {
     let indices = word_indices(input);
 
@@ -18,7 +18,7 @@ fn check_word_indices(input: &str, expected_words: &[&str]) {
     );
 }
 
-// Go: util_test.go:11 TestWordIndices
+// Go: util_test.go:12 TestWordIndices
 #[test]
 fn word_indices_test() {
     // Basic camelCase

@@ -756,7 +756,7 @@ static INTERRUPTS: goport_cell::once::OnceLock<Interrupts> = goport_cell::once::
 #[cfg(unix)]
 static NO_SIGNAL: std::sync::Once = std::sync::Once::new();
 
-// Go: cmd/tsc/main.go:26 runWithSignals (ts#64085), the loop
+// Go: cmd/tsc/main.go:25 runWithSignals (ts#64085), the loop
 /// Waits for the signals of `go_runtime_start` and ends the process by them.
 /// The first SIGINT or SIGTERM cancels the context of the run. The run then
 /// stops at its next step, writes its profiles and ends its content mappers,
@@ -812,7 +812,7 @@ fn wait_signals(mut signals: GoSignals, cancel: &context::CancelFunc) {
     NO_SIGNAL.call_once(|| ());
 }
 
-// Go: cmd/tsc/main.go:26 runWithSignals (ts#64085), the case of `done`
+// Go: cmd/tsc/main.go:25 runWithSignals (ts#64085), the case of `done`
 /// The run has ended. Returns when no SIGINT or SIGTERM came. Else the main
 /// thread ends the process by the signal, and the status is lost, as in Go.
 /// A client can end a server with a signal and close its stdin at the same
@@ -891,7 +891,7 @@ fn throw(name: &str) -> ! {
     signal_hook::low_level::exit(EXIT_GO_PANIC)
 }
 
-// Go: osutil/signal_unix.go:16 ExitWithSignal (ts#64085)
+// Go: osutil/signal_unix.go:15 ExitWithSignal (ts#64085)
 /// Ends the process after SIGINT and SIGTERM (`wait_signals`), and after
 /// SIGHUP as the Go runtime ends it after a signal with `_SigKill` in its
 /// table when no `signal.Notify` asks for it (`dieFromSignal`). First it
@@ -1026,7 +1026,7 @@ fn send_code(worker: Worker, code: i32) {
     }
 }
 
-// Go: cmd/tsc/main.go:69 run
+// Go: cmd/tsc/main.go:64 run
 // PORT: the arguments are the port form of the Go `osutil.Args()` bytes (see
 // `scanner_util::GO_STRING_MARKER`). The system writer writes the Go bytes
 // of the output (`GoOutput`).

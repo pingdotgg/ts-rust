@@ -26,7 +26,7 @@ fn only_configured_program(
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:26 TestProjectReferencesProgram/program for referenced project
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/program for referenced project
     fn program_for_referenced_project() {
         let files = files_for_referenced_project_program(false);
         let (session, _) = projecttestutil::setup(files.clone());
@@ -43,7 +43,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:48 TestProjectReferencesProgram/program with disableSourceOfProjectReferenceRedirect
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/program with disableSourceOfProjectReferenceRedirect
     fn program_with_disable_source_of_project_reference_redirect() {
         let mut files = files_for_referenced_project_program(true);
         files.insert(
@@ -84,7 +84,7 @@ fn references_through_symlink(files: FileMap, a_test: &str, b_foo: &str, b_bar: 
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:77 TestProjectReferencesProgram/references through symlink with index and typings
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink with index and typings
     fn references_through_symlink_with_index_and_typings() {
         let (files, a, foo, bar) = files_for_symlink_references(false, "");
         references_through_symlink(files, a, foo, bar);
@@ -92,7 +92,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:99 TestProjectReferencesProgram/references through symlink with index and typings with preserveSymlinks
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink with index and typings with preserveSymlinks
     fn references_through_symlink_with_index_and_typings_with_preserve_symlinks() {
         let (files, a, foo, bar) = files_for_symlink_references(true, "");
         references_through_symlink(files, a, foo, bar);
@@ -100,7 +100,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:121 TestProjectReferencesProgram/references through symlink with index and typings scoped package
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink with index and typings scoped package
     fn references_through_symlink_with_index_and_typings_scoped_package() {
         let (files, a, foo, bar) = files_for_symlink_references(false, "@issue/");
         references_through_symlink(files, a, foo, bar);
@@ -108,7 +108,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:143 TestProjectReferencesProgram/references through symlink with index and typings with scoped package preserveSymlinks
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink with index and typings with scoped package preserveSymlinks
     fn references_through_symlink_with_index_and_typings_with_scoped_package_preserve_symlinks() {
         let (files, a, foo, bar) = files_for_symlink_references(true, "@issue/");
         references_through_symlink(files, a, foo, bar);
@@ -116,7 +116,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:165 TestProjectReferencesProgram/references through symlink referencing from subFolder
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink referencing from subFolder
     fn references_through_symlink_referencing_from_sub_folder() {
         let (files, a, foo, bar) = files_for_symlink_references_in_subfolder(false, "");
         references_through_symlink(files, a, foo, bar);
@@ -124,7 +124,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:187 TestProjectReferencesProgram/references through symlink referencing from subFolder with preserveSymlinks
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink referencing from subFolder with preserveSymlinks
     fn references_through_symlink_referencing_from_sub_folder_with_preserve_symlinks() {
         let (files, a, foo, bar) = files_for_symlink_references_in_subfolder(true, "");
         references_through_symlink(files, a, foo, bar);
@@ -132,7 +132,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:209 TestProjectReferencesProgram/references through symlink referencing from subFolder scoped package
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink referencing from subFolder scoped package
     fn references_through_symlink_referencing_from_sub_folder_scoped_package() {
         let (files, a, foo, bar) = files_for_symlink_references_in_subfolder(false, "@issue/");
         references_through_symlink(files, a, foo, bar);
@@ -140,7 +140,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:231 TestProjectReferencesProgram/references through symlink referencing from subFolder with scoped package preserveSymlinks
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/references through symlink referencing from subFolder with scoped package preserveSymlinks
     fn references_through_symlink_referencing_from_sub_folder_with_scoped_package_preserve_symlinks() {
         let (files, a, foo, bar) = files_for_symlink_references_in_subfolder(true, "@issue/");
         references_through_symlink(files, a, foo, bar);
@@ -148,7 +148,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectreferencesprogram_test.go:253 TestProjectReferencesProgram/when new file is added to referenced project
+    // Go: projectreferencesprogram_test.go:19 TestProjectReferencesProgram/when new file is added to referenced project
     fn when_new_file_is_added_to_referenced_project() {
         let files = files_for_referenced_project_program(false);
         let (session, utils) = projecttestutil::setup(files.clone());
@@ -177,7 +177,7 @@ child_test! {
     }
 }
 
-// Go: projectreferencesprogram_test.go:280 filesForReferencedProjectProgram
+// Go: projectreferencesprogram_test.go:416 filesForReferencedProjectProgram
 fn files_for_referenced_project_program(
     disable_source_of_project_reference_redirect: bool,
 ) -> FileMap {
@@ -238,7 +238,7 @@ fn files_for_referenced_project_program(
     ])
 }
 
-// Go: projectreferencesprogram_test.go:318 filesForSymlinkReferences
+// Go: projectreferencesprogram_test.go:454 filesForSymlinkReferences
 fn files_for_symlink_references(
     preserve_symlinks: bool,
     scope: &str,
@@ -275,7 +275,7 @@ fn files_for_symlink_references(
     (files, a_test, b_foo, b_bar)
 }
 
-// Go: projectreferencesprogram_test.go:342 filesForSymlinkReferencesInSubfolder
+// Go: projectreferencesprogram_test.go:478 filesForSymlinkReferencesInSubfolder
 fn files_for_symlink_references_in_subfolder(
     preserve_symlinks: bool,
     scope: &str,
@@ -309,7 +309,7 @@ fn files_for_symlink_references_in_subfolder(
     (files, a_test, b_foo, b_bar)
 }
 
-// Go: projectreferencesprogram_test.go:363 addConfigForPackage
+// Go: projectreferencesprogram_test.go:519 addConfigForPackage
 // PORT: Go builds the JSON with `core.StringifyJson` of maps (sorted keys);
 // a nil `references` slice is `null`.
 fn add_config_for_package(

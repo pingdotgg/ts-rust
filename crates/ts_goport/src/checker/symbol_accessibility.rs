@@ -13,7 +13,7 @@ fn is_identifier_export_name(name: Name) -> bool {
 }
 
 impl Checker {
-    // Go: checker/symbolaccessibility.go:13 IsTypeSymbolAccessible
+    // Go: checker/symbolaccessibility.go:14 IsTypeSymbolAccessible
     pub fn is_type_symbol_accessible(
         &mut self,
         type_symbol: SymbolId,
@@ -29,7 +29,7 @@ impl Checker {
         access.accessibility == SymbolAccessibility::ACCESSIBLE
     }
 
-    // Go: checker/symbolaccessibility.go:18 IsValueSymbolAccessible
+    // Go: checker/symbolaccessibility.go:19 IsValueSymbolAccessible
     pub fn is_value_symbol_accessible(
         &mut self,
         symbol: SymbolId,
@@ -45,7 +45,7 @@ impl Checker {
         access.accessibility == SymbolAccessibility::ACCESSIBLE
     }
 
-    // Go: checker/symbolaccessibility.go:23 IsSymbolAccessibleByFlags
+    // Go: checker/symbolaccessibility.go:24 IsSymbolAccessibleByFlags
     pub fn is_symbol_accessible_by_flags(
         &mut self,
         symbol: SymbolId,
@@ -57,7 +57,7 @@ impl Checker {
         access.accessibility == SymbolAccessibility::ACCESSIBLE
     }
 
-    // Go: checker/symbolaccessibility.go:28 IsAnySymbolAccessible
+    // Go: checker/symbolaccessibility.go:29 IsAnySymbolAccessible
     // PORT: Go returns a `*printer.SymbolAccessibilityResult`; nil is `None`.
     pub fn is_any_symbol_accessible(
         &mut self,
@@ -164,7 +164,7 @@ impl Checker {
         None
     }
 
-    // Go: checker/symbolaccessibility.go:118 getWithAlternativeContainers
+    // Go: checker/symbolaccessibility.go:119 getWithAlternativeContainers
     // SIZE: out of line. PGO put a copy in a hot caller; it runs only for a symbol
     // that is not accessible as it is.
     #[inline(never)]
@@ -249,7 +249,7 @@ impl Checker {
         res
     }
 
-    // Go: checker/symbolaccessibility.go:169 getAlternativeContainingModules
+    // Go: checker/symbolaccessibility.go:170 getAlternativeContainingModules
     pub fn get_alternative_containing_modules(
         &mut self,
         symbol: SymbolId,
@@ -347,7 +347,7 @@ impl Checker {
         results
     }
 
-    // Go: checker/symbolaccessibility.go:229 getExternalModuleContainers (ts#64469)
+    // Go: checker/symbolaccessibility.go:230 getExternalModuleContainers (ts#64469)
     pub fn get_external_module_containers(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         // An index that another file has made can be of no use for this one.
         let index = self.external_module_containers.as_ref();
@@ -433,7 +433,7 @@ impl Checker {
             .expect("external module container index")
     }
 
-    // Go: checker/symbolaccessibility.go:275 scanExternalModuleContainers (ts#64469)
+    // Go: checker/symbolaccessibility.go:278 scanExternalModuleContainers (ts#64469)
     // The search that getAlternativeContainingModules made before ts#64469.
     pub fn scan_external_module_containers(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         let mut containers = Vec::new();
@@ -452,7 +452,7 @@ impl Checker {
         containers
     }
 
-    // Go: checker/symbolaccessibility.go:288 getVariableDeclarationOfObjectLiteral
+    // Go: checker/symbolaccessibility.go:291 getVariableDeclarationOfObjectLiteral
     pub fn get_variable_declaration_of_object_literal(
         &mut self,
         symbol: SymbolId,
@@ -482,7 +482,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/symbolaccessibility.go:315 getExternalModuleContainer
+    // Go: checker/symbolaccessibility.go:318 getExternalModuleContainer
     pub fn get_external_module_container(&mut self, declaration: Node) -> SymbolId {
         let node = find_ancestor(declaration, has_external_module_symbol);
         if node.is_nil() {
@@ -491,7 +491,7 @@ impl Checker {
         self.get_symbol_of_declaration(node)
     }
 
-    // Go: checker/symbolaccessibility.go:323 getFileSymbolIfFileSymbolExportEqualsContainer
+    // Go: checker/symbolaccessibility.go:326 getFileSymbolIfFileSymbolExportEqualsContainer
     pub fn get_file_symbol_if_file_symbol_export_equals_container(
         &mut self,
         d: Node,
@@ -518,7 +518,7 @@ impl Checker {
 
     /// Attempts to find the symbol corresponding to the container a symbol is in - usually this
     /// is just its' `.parent`, but for locals, this value is `undefined`
-    // Go: checker/symbolaccessibility.go:342 getContainersOfSymbol
+    // Go: checker/symbolaccessibility.go:345 getContainersOfSymbol
     pub fn get_containers_of_symbol(
         &mut self,
         symbol: SymbolId,
@@ -669,7 +669,7 @@ impl Checker {
         alias
     }
 
-    // Go: checker/symbolaccessibility.go:435 getAccessibleSymbolChain
+    // Go: checker/symbolaccessibility.go:445 getAccessibleSymbolChain
     pub fn get_accessible_symbol_chain(
         &mut self,
         symbol: SymbolId,
@@ -686,7 +686,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/symbolaccessibility.go:444 GetAccessibleSymbolChain
+    // Go: checker/symbolaccessibility.go:454 GetAccessibleSymbolChain
     pub fn get_accessible_symbol_chain_exported(
         &mut self,
         symbol: SymbolId,
@@ -702,7 +702,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/symbolaccessibility.go:503 getAccessibleSymbolChainEx
+    // Go: checker/symbolaccessibility.go:513 getAccessibleSymbolChainEx
     pub(crate) fn get_accessible_symbol_chain_ex(
         &mut self,
         ctx: &AccessibleSymbolChainContext,
@@ -762,7 +762,7 @@ impl Checker {
     }
 
     /// `ignore_qualification` is set when a symbol is being looked for through the exports of another symbol (meaning we have a route to qualify it already)
-    // Go: checker/symbolaccessibility.go:543 getAccessibleSymbolChainFromSymbolTable
+    // Go: checker/symbolaccessibility.go:553 getAccessibleSymbolChainFromSymbolTable
     pub(crate) fn get_accessible_symbol_chain_from_symbol_table(
         &mut self,
         ctx: &AccessibleSymbolChainContext,
@@ -799,7 +799,7 @@ impl Checker {
 
     /// Returns only the alias symbols from a symbol table, caching the result by
     /// table id to avoid repeated iteration over large tables.
-    // Go: checker/symbolaccessibility.go:567 getSymbolTableAliases
+    // Go: checker/symbolaccessibility.go:577 getSymbolTableAliases
     pub(crate) fn get_symbol_table_aliases(
         &mut self,
         symbols: SymbolTable,
@@ -924,7 +924,7 @@ impl Checker {
     // PORT: Go checker/symbolaccessibility.go:618 compareSymbolChainsWorker is
     // ported in checker/extras.rs.
 
-    // Go: checker/symbolaccessibility.go:682 getCandidateListForSymbol
+    // Go: checker/symbolaccessibility.go:695 getCandidateListForSymbol
     pub(crate) fn get_candidate_list_for_symbol(
         &mut self,
         ctx: &AccessibleSymbolChainContext,
@@ -970,7 +970,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/symbolaccessibility.go:709 isAccessible
+    // Go: checker/symbolaccessibility.go:722 isAccessible
     pub(crate) fn is_accessible(
         &mut self,
         ctx: &AccessibleSymbolChainContext,
@@ -1030,7 +1030,7 @@ impl Checker {
             })
     }
 
-    // Go: checker/symbolaccessibility.go:750 canQualifySymbol
+    // Go: checker/symbolaccessibility.go:763 canQualifySymbol
     pub(crate) fn can_qualify_symbol(
         &mut self,
         ctx: &AccessibleSymbolChainContext,
@@ -1051,7 +1051,7 @@ impl Checker {
                 .is_empty()
     }
 
-    // Go: checker/symbolaccessibility.go:761 needsQualification
+    // Go: checker/symbolaccessibility.go:774 needsQualification
     pub fn needs_qualification(
         &mut self,
         symbol: SymbolId,
@@ -1107,7 +1107,7 @@ impl Checker {
         qualify
     }
 
-    // Go: checker/symbolaccessibility.go:819 someSymbolTableInScope
+    // Go: checker/symbolaccessibility.go:832 someSymbolTableInScope
     // PORT: the Go callback is a closure over `c`; here it takes the checker
     // as its first argument.
     pub(crate) fn some_symbol_table_in_scope(
@@ -1229,7 +1229,7 @@ impl Checker {
     /// binding. Class expression names are bound via bindAnonymousDeclaration and
     /// aren't stored in any container's locals, so this synthesized table lets
     /// some_symbol_table_in_scope expose them during accessibility checks.
-    // Go: checker/symbolaccessibility.go:883 getClassExpressionNameTable
+    // Go: checker/symbolaccessibility.go:896 getClassExpressionNameTable
     pub(crate) fn get_class_expression_name_table(&mut self, location: Node) -> SymbolTable {
         // PORT: Go keys by `ast.GetNodeId(location)`; the `Node` handle has the same identity.
         if let Some(&table) = self.class_expression_name_tables.get(&location) {
@@ -1248,7 +1248,7 @@ impl Checker {
     }
 
     /// Check if the given symbol in given enclosing declaration is accessible and mark all associated alias to be visible if requested
-    // Go: checker/symbolaccessibility.go:912 IsSymbolAccessible
+    // Go: checker/symbolaccessibility.go:925 IsSymbolAccessible
     pub fn is_symbol_accessible(
         &mut self,
         symbol: SymbolId,
@@ -1265,7 +1265,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/symbolaccessibility.go:916 isSymbolAccessibleWorker
+    // Go: checker/symbolaccessibility.go:929 isSymbolAccessibleWorker
     pub fn is_symbol_accessible_worker(
         &mut self,
         symbol: SymbolId,
@@ -1343,14 +1343,14 @@ impl Checker {
     }
 }
 
-// Go: checker/symbolaccessibility.go:106 hasNonGlobalAugmentationExternalModuleSymbol
+// Go: checker/symbolaccessibility.go:107 hasNonGlobalAugmentationExternalModuleSymbol
 pub fn has_non_global_augmentation_external_module_symbol(declaration: Node) -> bool {
     is_module_with_string_literal_name(declaration)
         || (declaration.kind() == SyntaxKind::SourceFile
             && is_external_or_common_js_module(declaration))
 }
 
-// Go: checker/symbolaccessibility.go:110 getQualifiedLeftMeaning
+// Go: checker/symbolaccessibility.go:111 getQualifiedLeftMeaning
 pub fn get_qualified_left_meaning(right_meaning: SymbolFlags) -> SymbolFlags {
     // If we are looking in value space, the parent meaning is value, other wise it is namespace
     if right_meaning == SymbolFlags::VALUE {
@@ -1359,14 +1359,14 @@ pub fn get_qualified_left_meaning(right_meaning: SymbolFlags) -> SymbolFlags {
     SymbolFlags::NAMESPACE
 }
 
-// Go: checker/symbolaccessibility.go:311 hasExternalModuleSymbol
+// Go: checker/symbolaccessibility.go:314 hasExternalModuleSymbol
 pub fn has_external_module_symbol(declaration: Node) -> bool {
     is_ambient_module(declaration)
         || (declaration.kind() == SyntaxKind::SourceFile
             && is_external_or_common_js_module(declaration))
 }
 
-// Go: checker/symbolaccessibility.go:453 accessibleSymbolChainContext
+// Go: checker/symbolaccessibility.go:463 accessibleSymbolChainContext
 // PORT: Go shares `visitedSymbolTablesMap` by map reference between contexts.
 // Here the map is an `Rc<RefCell<..>>` so clones share it the same way.
 #[derive(Clone)]
@@ -1378,7 +1378,7 @@ pub(crate) struct AccessibleSymbolChainContext {
     pub visited_symbol_tables_map: Rc<RefCell<FxHashMap<SymbolId, FxHashSet<SymbolTableID>>>>,
 }
 
-// Go: checker/symbolaccessibility.go:464 symbolTableID constants
+// Go: checker/symbolaccessibility.go:474 symbolTableID constants
 // The high 3 bits encode the kind, and the remaining bits encode the
 // NodeId or SymbolId of the source.
 impl SymbolTableID {
@@ -1398,7 +1398,7 @@ impl SymbolTableID {
         Self(self.0 & Self::KIND_MASK.0)
     }
 
-    // Go: checker/symbolaccessibility.go:479 symbolTableIDFromLocals
+    // Go: checker/symbolaccessibility.go:489 symbolTableIDFromLocals
     #[must_use]
     pub fn from_locals(node: Node) -> Self {
         // The file id of a synthetic node (a fake scope) has its high bits
@@ -1406,32 +1406,32 @@ impl SymbolTableID {
         Self(Self::KIND_LOCALS.0 | get_node_id(node) & !Self::KIND_MASK.0)
     }
 
-    // Go: checker/symbolaccessibility.go:483 symbolTableIDFromExports
+    // Go: checker/symbolaccessibility.go:493 symbolTableIDFromExports
     #[must_use]
     pub fn from_exports(sym: SymbolId) -> Self {
         Self(Self::KIND_EXPORTS.0 | get_symbol_id(sym))
     }
 
-    // Go: checker/symbolaccessibility.go:491 symbolTableIDFromResolvedExports
+    // Go: checker/symbolaccessibility.go:501 symbolTableIDFromResolvedExports
     #[must_use]
     pub fn from_resolved_exports(sym: SymbolId) -> Self {
         Self(Self::KIND_RESOLVED_EXPORTS.0 | get_symbol_id(sym))
     }
 
-    // Go: checker/symbolaccessibility.go:495 symbolTableIDFromMembers
+    // Go: checker/symbolaccessibility.go:505 symbolTableIDFromMembers
     #[must_use]
     pub fn from_members(sym: SymbolId) -> Self {
         Self(Self::KIND_MEMBERS.0 | get_symbol_id(sym))
     }
 
-    // Go: checker/symbolaccessibility.go:499 symbolTableIDFromGlobals
+    // Go: checker/symbolaccessibility.go:509 symbolTableIDFromGlobals
     #[must_use]
     pub fn from_globals() -> Self {
         Self::KIND_GLOBALS
     }
 }
 
-// Go: checker/symbolaccessibility.go:674 isUMDExportSymbol
+// Go: checker/symbolaccessibility.go:687 isUMDExportSymbol
 pub fn is_umd_export_symbol(symbol: SymbolId) -> bool {
     symbol
         .declarations()
@@ -1439,12 +1439,12 @@ pub fn is_umd_export_symbol(symbol: SymbolId) -> bool {
         .is_some_and(|&d| d.is_some() && is_namespace_export_declaration(d))
 }
 
-// Go: checker/symbolaccessibility.go:678 isNamespaceReexportDeclaration
+// Go: checker/symbolaccessibility.go:691 isNamespaceReexportDeclaration
 pub fn is_namespace_reexport_declaration(node: Node) -> bool {
     is_namespace_export(node) && node.parent().module_specifier().is_some()
 }
 
-// Go: checker/symbolaccessibility.go:801 isPropertyOrMethodDeclarationSymbol
+// Go: checker/symbolaccessibility.go:814 isPropertyOrMethodDeclarationSymbol
 pub fn is_property_or_method_declaration_symbol(symbol: SymbolId) -> bool {
     let decls = symbol.declarations();
     !decls.is_empty()
@@ -1459,7 +1459,7 @@ pub fn is_property_or_method_declaration_symbol(symbol: SymbolId) -> bool {
         })
 }
 
-// Go: checker/symbolaccessibility.go:216 externalModuleContainerIndex (ts#64469)
+// Go: checker/symbolaccessibility.go:217 externalModuleContainerIndex (ts#64469)
 // The external modules that export each resolved symbol, in program order.
 pub struct ExternalModuleContainerIndex {
     pub complete: bool,
@@ -1469,7 +1469,7 @@ pub struct ExternalModuleContainerIndex {
 }
 
 impl ExternalModuleContainerIndex {
-    // Go: checker/symbolaccessibility.go:222 externalModuleContainerIndex.add (ts#64469)
+    // Go: checker/symbolaccessibility.go:223 externalModuleContainerIndex.add (ts#64469)
     fn add(&mut self, target: SymbolId, container: SymbolId) {
         // Modules are indexed one at a time, so a repeat of this container is always the last entry.
         let existing = self.containers_by_target.entry(target).or_default();

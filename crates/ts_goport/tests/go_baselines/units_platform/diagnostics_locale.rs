@@ -19,7 +19,7 @@ use ts_goport::locale::language;
 use super::Failures;
 use crate::support::baseline::{go_repo, is_merged_layout};
 
-// Go: diagnostics_test.go:151 TestLocaleFiles
+// Go: diagnostics_test.go:159 TestLocaleFiles
 #[test]
 fn test_locale_files() {
     if !is_merged_layout() {
@@ -85,7 +85,7 @@ fn test_locale_files() {
     failures.finish();
 }
 
-// Go: diagnostics_test.go:184 TestLocaleFilesIgnoreStaleDiagnostics
+// Go: diagnostics_test.go:205 TestLocaleFilesIgnoreStaleDiagnostics
 #[test]
 fn test_locale_files_ignore_stale_diagnostics() {
     let mut failures = Failures::new("TestLocaleFilesIgnoreStaleDiagnostics");
@@ -102,7 +102,7 @@ fn test_locale_files_ignore_stale_diagnostics() {
     failures.finish();
 }
 
-// Go: diagnostics_test.go:191 validateLocalizedMessages
+// Go: diagnostics_test.go:299 validateLocalizedMessages
 // PORT: Go ranges over the map in random order and stops the subtest at the
 // first failed assert. The port checks the keys in sorted order and records
 // every failure.
@@ -139,7 +139,7 @@ fn validate_localized_messages(
     }
 }
 
-// Go: diagnostics_test.go:207 placeholderSet
+// Go: diagnostics_test.go:315 placeholderSet
 // PORT: Go collects the matches of `placeholderRegexp` (`{(\d+)}`,
 // diagnostics.go:127). The loop finds the same leftmost, non-overlapping
 // matches (`\d` is ASCII in Go regexp).

@@ -89,14 +89,14 @@ impl FileChangeSummary {
             && self.disk_changed.is_empty()
     }
 
-    // Go: project/filechange.go:70 FileChangeSummary.HasExcessiveWatchEvents
+    // Go: project/filechange.go:74 FileChangeSummary.HasExcessiveWatchEvents
     pub fn has_excessive_watch_events(&self) -> bool {
         self.invalidate_all
             || (self.created.len() + self.deleted.len() + self.changed.len()) as i32
                 > EXCESSIVE_CHANGE_THRESHOLD
     }
 
-    // Go: project/filechange.go:74 FileChangeSummary.HasExcessiveNonCreateWatchEvents
+    // Go: project/filechange.go:78 FileChangeSummary.HasExcessiveNonCreateWatchEvents
     pub fn has_excessive_non_create_watch_events(&self) -> bool {
         self.invalidate_all
             || (self.deleted.len() + self.changed.len()) as i32 > EXCESSIVE_CHANGE_THRESHOLD

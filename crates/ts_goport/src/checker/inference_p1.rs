@@ -999,7 +999,7 @@ impl Checker {
     // compares the known ids and runs the Go code for the probe and the
     // entries with unknown ids, so `get_recursion_identity_target` runs for
     // the same types in Go order.
-    // Go: checker/relater.go:766 isDeeplyNestedType
+    // Go: checker/relater.go:788 isDeeplyNestedType
     #[inline]
     pub fn is_deeply_nested_inference_top(
         &mut self,
@@ -1034,7 +1034,7 @@ impl Checker {
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` on an
     // inference stack of at least `max_depth` entries, for a probe whose ids
     // are unknown: the Go code.
-    // Go: checker/relater.go:766 isDeeplyNestedType
+    // Go: checker/relater.go:788 isDeeplyNestedType
     fn is_deeply_nested_inference_type(
         &mut self,
         t: TypeId,
@@ -1068,7 +1068,7 @@ impl Checker {
     // PORT: perf. The scan of Go `isDeeplyNestedType` for `identity` (as
     // `key`, `NONE` when it has none): known ids are compared, and an entry
     // with unknown ids runs Go `hasMatchingRecursionIdentity`.
-    // Go: checker/relater.go:766 isDeeplyNestedType
+    // Go: checker/relater.go:788 isDeeplyNestedType
     fn inference_stack_scan_id(
         &mut self,
         stack: &InferenceStack,
@@ -1147,8 +1147,8 @@ impl Checker {
     // `steps` mapped types: the modifiers type of a circular mapped type can
     // be the type itself. Go reads the ids of an entry only on a deeper
     // stack, so it can come to an end where this walk does not.
-    // Go: checker/relater.go:797 hasMatchingRecursionIdentity
-    // Go: checker/relater.go:820 getRecursionIdentityTarget
+    // Go: checker/relater.go:819 hasMatchingRecursionIdentity
+    // Go: checker/relater.go:842 getRecursionIdentityTarget
     fn push_recursion_identities(
         &self,
         t: TypeId,
@@ -1518,7 +1518,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:577 inferToTemplateLiteralType
+    // Go: checker/inference.go:578 inferToTemplateLiteralType
     pub fn infer_to_template_literal_type(
         &mut self,
         n: &mut InferenceState,
@@ -1686,7 +1686,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:698 inferFromGenericMappedTypes
+    // Go: checker/inference.go:699 inferFromGenericMappedTypes
     pub fn infer_from_generic_mapped_types(
         &mut self,
         n: &mut InferenceState,
@@ -1708,7 +1708,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:710 inferFromObjectTypes
+    // Go: checker/inference.go:711 inferFromObjectTypes
     pub fn infer_from_object_types(
         &mut self,
         n: &mut InferenceState,
@@ -1994,7 +1994,7 @@ impl Checker {
         self.infer_from_index_types(n, source, target);
     }
 
-    // Go: checker/inference.go:839 inferFromProperties
+    // Go: checker/inference.go:840 inferFromProperties
     pub fn infer_from_properties(
         &mut self,
         n: &mut InferenceState,
@@ -2025,7 +2025,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:849 inferFromSignatures
+    // Go: checker/inference.go:850 inferFromSignatures
     pub fn infer_from_signatures(
         &mut self,
         n: &mut InferenceState,
@@ -2049,7 +2049,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:864 inferFromSignature
+    // Go: checker/inference.go:865 inferFromSignature
     pub fn infer_from_signature(
         &mut self,
         n: &mut InferenceState,
@@ -2089,7 +2089,7 @@ impl Checker {
 
     // PORT: Go `callback func(s, t *Type)` closes over the checker; the Rust
     // callback receives it as its first argument.
-    // Go: checker/inference.go:879 applyToParameterTypes
+    // Go: checker/inference.go:880 applyToParameterTypes
     pub fn apply_to_parameter_types(
         &mut self,
         source: SignatureId,
@@ -2130,7 +2130,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:907 applyToReturnTypes
+    // Go: checker/inference.go:908 applyToReturnTypes
     pub fn apply_to_return_types(
         &mut self,
         source: SignatureId,
@@ -2160,7 +2160,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:922 inferFromIndexTypes
+    // Go: checker/inference.go:923 inferFromIndexTypes
     pub fn infer_from_index_types(
         &mut self,
         n: &mut InferenceState,
@@ -2215,7 +2215,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:959 inferToMappedType
+    // Go: checker/inference.go:960 inferToMappedType
     pub fn infer_to_mapped_type(
         &mut self,
         n: &mut InferenceState,

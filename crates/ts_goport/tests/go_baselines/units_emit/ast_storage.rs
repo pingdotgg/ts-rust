@@ -199,7 +199,7 @@ fn a_node_keeps_the_list_that_it_was_made_with() {
     assert!(nil.declarations().is_nil());
 }
 
-/// Go `SetModifiers` (ast_generated.go:11904) has a case for 31 kinds. An
+/// Go `SetModifiers` (ast_generated.go:13204) has a case for 31 kinds. An
 /// enum member and a function type have a modifiers field, but Go has no
 /// case for them, so the call leaves them as they were.
 #[test]

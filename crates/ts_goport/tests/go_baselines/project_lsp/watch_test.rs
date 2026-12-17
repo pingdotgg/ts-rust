@@ -104,7 +104,7 @@ fn resolution_lookup_watcher_omits_mac_os_home_directories() {
     }
 }
 
-// Go: watch_test.go:26 TestNilWatchedFilesClone
+// Go: watch_test.go:66 TestNilWatchedFilesClone
 #[test]
 fn nil_watched_files_clone() {
     let result = WatchedFiles::<i32>::clone_(None, 42);
@@ -114,7 +114,7 @@ fn nil_watched_files_clone() {
     );
 }
 
-// Go: watch_test.go:34 TestWatchedFilesOmitsNetworkPaths (ts#64832)
+// Go: watch_test.go:74 TestWatchedFilesOmitsNetworkPaths (ts#64832)
 // PORT: `new_watched_files_for_paths` takes a current directory for its
 // path comparisons; the paths here are absolute, so it is "/".
 #[test]
@@ -184,7 +184,7 @@ fn lookup_globs(
 const UPPER_DIRS: [&str; 3] = ["/Workspace", "/Lib", "/Project"];
 const LOWER_DIRS: [&str; 3] = ["/workspace", "/lib", "/current"];
 
-// Go: watch_test.go:57 TestResolutionLookupWatcherPreservesDirectorySpelling (ts#64159)
+// Go: watch_test.go:97 TestResolutionLookupWatcherPreservesDirectorySpelling (ts#64159)
 #[test]
 fn resolution_lookup_watcher_preserves_directory_spelling() {
     let result = lookup_globs(LOWER_DIRS, &["/External/Dir/file.ts"], false);
@@ -203,7 +203,7 @@ fn resolution_lookup_watcher_preserves_directory_spelling() {
     assert_eq!(base_uri.0, "file:///External/Dir");
 }
 
-// Go: watch_test.go:97 TestResolutionLookupWatcherPreservesIncludedDirectorySpelling (ts#64544)
+// Go: watch_test.go:137 TestResolutionLookupWatcherPreservesIncludedDirectorySpelling (ts#64544)
 #[test]
 fn resolution_lookup_watcher_preserves_included_directory_spelling() {
     let result = lookup_globs(
@@ -221,7 +221,7 @@ fn resolution_lookup_watcher_preserves_included_directory_spelling() {
     );
 }
 
-// Go: watch_test.go:79 TestResolutionLookupWatcherPreservesNodeModulesSpelling (ts#64544, ts#64159)
+// Go: watch_test.go:119 TestResolutionLookupWatcherPreservesNodeModulesSpelling (ts#64544, ts#64159)
 #[test]
 fn resolution_lookup_watcher_preserves_node_modules_spelling() {
     let result = lookup_globs(
@@ -235,7 +235,7 @@ fn resolution_lookup_watcher_preserves_node_modules_spelling() {
     );
 }
 
-// Go: watch_test.go:124 TestResolutionLookupWatcherAggregatesUsingHostCaseSensitivity (ts#64544)
+// Go: watch_test.go:164 TestResolutionLookupWatcherAggregatesUsingHostCaseSensitivity (ts#64544)
 #[test]
 fn resolution_lookup_watcher_aggregates_using_host_case_sensitivity() {
     for (name, use_case_sensitive_file_names) in

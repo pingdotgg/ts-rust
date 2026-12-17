@@ -42,7 +42,7 @@ impl Category {
     pub const Suggestion: Self = Self(2);
     pub const Message: Self = Self(3);
 
-    // Go: diagnostics/diagnostics.go:26 (Category).Name
+    // Go: diagnostics/diagnostics.go:27 (Category).Name
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {

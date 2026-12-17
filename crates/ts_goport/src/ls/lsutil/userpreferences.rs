@@ -479,7 +479,7 @@ impl Preference for QuotePreference {
     }
 }
 
-// Go: ls/lsutil/userpreferences_generated.go:371 parsePreferenceWorkspaceSymbolsScope
+// Go: ls/lsutil/userpreferences_generated.go:365 parsePreferenceWorkspaceSymbolsScope
 // (ts#64554): any other value is "".
 impl Preference for WorkspaceSymbolsScope {
     fn parse(&mut self, val: &LspAny) {
@@ -569,7 +569,7 @@ impl Preference for OrganizeImportsCollation {
     }
 }
 
-// Go: ls/lsutil/userpreferences_generated.go:227 parsePreferenceOrganizeImportsCaseFirst
+// Go: ls/lsutil/userpreferences_generated.go:221 parsePreferenceOrganizeImportsCaseFirst
 impl Preference for OrganizeImportsCaseFirst {
     fn parse(&mut self, val: &LspAny) {
         *self = match lower(val).as_str() {
@@ -588,7 +588,7 @@ impl Preference for OrganizeImportsCaseFirst {
     }
 }
 
-// Go: ls/lsutil/userpreferences_generated.go:312 parsePreferenceOrganizeImportsTypeOrder
+// Go: ls/lsutil/userpreferences_generated.go:306 parsePreferenceOrganizeImportsTypeOrder
 impl Preference for OrganizeImportsTypeOrder {
     fn parse(&mut self, val: &LspAny) {
         *self = match lower(val).as_str() {
@@ -914,7 +914,7 @@ impl UserPreferences {
 impl Custom<Json> for UserPreferences {
     const NAME: &'static str = "lsutil.UserPreferences";
 
-    // Go: ls/lsutil/userpreferences_generated.go:1053 UserPreferences.MarshalJSONTo
+    // Go: ls/lsutil/userpreferences_generated.go:1047 UserPreferences.MarshalJSONTo
     fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut config: IndexMap<String, LspAny> = IndexMap::new();
 

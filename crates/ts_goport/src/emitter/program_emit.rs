@@ -23,7 +23,7 @@ use crate::program::EmitHost;
 use crate::sourcemap::generator::RawSourceMap;
 use crate::switch::Threads;
 
-// Go: compiler/program.go:1873 WriteFileData
+// Go: compiler/program.go:2032 WriteFileData
 #[derive(Clone, Debug, Default)]
 pub struct WriteFileData {
     pub source_map_url_pos: i32,
@@ -37,14 +37,14 @@ pub struct WriteFileData {
     pub source_file: Node,
 }
 
-// Go: compiler/program.go:1881 WriteFile
+// Go: compiler/program.go:2040 WriteFile
 // PORT: Go `error` is `Result<(), String>`. Emit runs on the checker
 // threads and the emit pool, so the callback is shared and thread safe. The
 // callback may set `skipped_dts_write`.
 pub type WriteFile =
     Arc<dyn Fn(&str, &str, &mut WriteFileData) -> Result<(), String> + Send + Sync>;
 
-// Go: compiler/program.go:1883 EmitOptions
+// Go: compiler/program.go:2042 EmitOptions
 // PORT: Go `TargetSourceFiles` nil is `None`. A Go non-nil empty slice is
 // `Some` of an empty list, which emits no file (#4699).
 #[derive(Clone, Default)]
@@ -132,7 +132,7 @@ impl SpareMemory {
     }
 }
 
-// Go: compiler/program.go:1890 EmitResult
+// Go: compiler/program.go:2049 EmitResult
 #[derive(Clone, Debug, Default)]
 pub struct EmitResult {
     pub emit_skipped: bool,
@@ -144,7 +144,7 @@ pub struct EmitResult {
     pub source_maps: Vec<SourceMapEmitResult>,
 }
 
-// Go: compiler/program.go:1897 SourceMapEmitResult
+// Go: compiler/program.go:2056 SourceMapEmitResult
 #[derive(Clone, Debug, Default)]
 pub struct SourceMapEmitResult {
     /// Input source file (which one can use on program to get the file), 1:1 mapping with the sourceMap.sources list
@@ -1078,7 +1078,7 @@ pub fn emit_source_file(
     Emitter::new(source_file, target).emit(host, |_| {})
 }
 
-// Go: compiler/program.go:1975 CombineEmitResults
+// Go: compiler/program.go:2203 CombineEmitResults
 pub fn combine_emit_results(results: Vec<EmitResult>) -> EmitResult {
     let mut result = EmitResult::default();
     for emit_result in results {
@@ -1092,7 +1092,7 @@ pub fn combine_emit_results(results: Vec<EmitResult>) -> EmitResult {
     result
 }
 
-// Go: compiler/program.go:2012 HandleNoEmitOptions
+// Go: compiler/program.go:2240 HandleNoEmitOptions
 // HandleNoEmitOptions mirrors tsc's handleNoEmitOptions.
 // PORT: #4407 replaced Go `HandleNoEmitOnError`. This is the plain program
 // form, for `Program.Emit`, which passes a nil `emitBuildInfo`, so it has no

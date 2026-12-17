@@ -50,7 +50,7 @@ fn proxy_for(e: &Entry) -> Option<Entry> {
     e.proxy_for.borrow().clone()
 }
 
-// Go: syncmap_test.go:22 TestSyncMapProxyFor/proxy for race condition
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/proxy for race condition
 #[test]
 fn proxy_for_race_condition() {
     // Create a sync map with a base value
@@ -126,7 +126,7 @@ fn proxy_pair(
     }
 }
 
-// Go: syncmap_test.go:105 TestSyncMapProxyFor/proxy operations delegation
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/proxy operations delegation
 #[test]
 fn proxy_operations_delegation() {
     let sync_map = new_sync_map(base("key1", "original"));
@@ -160,7 +160,7 @@ fn proxy_operations_delegation() {
     assert_eq!("locked_change", value_data(&proxy));
 }
 
-// Go: syncmap_test.go:167 TestSyncMapProxyFor/proxy delete operations
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/proxy delete operations
 #[test]
 fn proxy_delete_operations() {
     let sync_map = new_sync_map(base("key1", "original"));
@@ -189,7 +189,7 @@ fn proxy_delete_operations() {
     assert!(!exists2, "key2 should be deleted conditionally");
 }
 
-// Go: syncmap_test.go:224 TestSyncMapProxyFor/no proxy when no race
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/no proxy when no race
 #[test]
 fn no_proxy_when_no_race() {
     let sync_map = new_sync_map(base("key1", "original"));

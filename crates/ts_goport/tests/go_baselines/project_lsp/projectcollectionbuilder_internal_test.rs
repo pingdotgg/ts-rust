@@ -78,7 +78,7 @@ fn prune_after_cached_match_test() {
     assert_eq!(names, ["/earlier.json", "/cached.json"]);
 }
 
-// Go: projectcollectionbuilder_internal_test.go:56 TestRemoveRedundantFindRequests
+// Go: projectcollectionbuilder_internal_test.go:55 TestRemoveRedundantFindRequests
 #[test]
 fn remove_redundant_find_requests_test() {
     let find_only = node("/find-only.json", ProjectLoadKind::FIND);

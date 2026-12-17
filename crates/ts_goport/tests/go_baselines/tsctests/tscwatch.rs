@@ -24,7 +24,7 @@ fn args<const N: usize>(args: [&str; N]) -> Vec<String> {
     args.map(String::from).into()
 }
 
-// Go: tscwatch_test.go:12 bunDependencyTest (in TestWatch)
+// Go: tscwatch_test.go:13 bunDependencyTest (in TestWatch)
 fn bun_dependency_test() -> TscInput {
     let mut files = FileMap::new();
     let mut index = String::new();
@@ -59,7 +59,7 @@ fn bun_dependency_test() -> TscInput {
     }
 }
 
-// Go: tscwatch_test.go:10 TestWatch
+// Go: tscwatch_test.go:11 TestWatch
 #[test]
 fn watch_watch() {
     let test_cases = vec![
@@ -926,7 +926,7 @@ fn watch_watch() {
     run_tsc_inputs("commandLineWatch", test_cases, WatchFilter::WatchOnly);
 }
 
-// Go: tscwatch_test.go:563 listToTsconfig
+// Go: tscwatch_test.go:608 listToTsconfig
 fn list_to_tsconfig(base: &str, tsconfig_opts: &[&str]) -> (String, String) {
     let option_string = tsconfig_opts.join(",\n            ");
     let mut tsconfig_text = String::from("{\n\t\"compilerOptions\": {\n");
@@ -944,13 +944,13 @@ fn list_to_tsconfig(base: &str, tsconfig_opts: &[&str]) -> (String, String) {
     (tsconfig_text, option_string)
 }
 
-// Go: tscwatch_test.go:582 toTsconfig
+// Go: tscwatch_test.go:627 toTsconfig
 fn to_tsconfig(base: &str, compiler_opts: &str) -> String {
     let (tsconfig_text, _) = list_to_tsconfig(base, &[compiler_opts]);
     tsconfig_text
 }
 
-// Go: tscwatch_test.go:587 noEmitWatchTestInput
+// Go: tscwatch_test.go:632 noEmitWatchTestInput
 // PORT: Go `tsconfigOptions ...string` called with `nil` is an empty slice.
 fn no_emit_watch_test_input(
     sub_scenario: &str,
@@ -1005,7 +1005,7 @@ fn no_emit_watch_test_input(
     }
 }
 
-// Go: tscwatch_test.go:625 newTscEdit
+// Go: tscwatch_test.go:670 newTscEdit
 fn new_tsc_edit(name: &str, edit: impl Fn(&TestSys) + Send + Sync + 'static) -> TscEdit {
     TscEdit {
         caption: name.to_string(),
@@ -1014,7 +1014,7 @@ fn new_tsc_edit(name: &str, edit: impl Fn(&TestSys) + Send + Sync + 'static) -> 
     }
 }
 
-// Go: tscwatch_test.go:629 TestTscNoEmitWatch
+// Go: tscwatch_test.go:674 TestTscNoEmitWatch
 #[test]
 fn tsc_no_emit_watch_watch() {
     let test_cases = vec![

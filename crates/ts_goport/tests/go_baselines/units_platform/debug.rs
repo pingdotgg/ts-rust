@@ -14,7 +14,7 @@ use ts_goport::core::GoPanic;
 use ts_goport::go_assert;
 use ts_goport::gostd::debug;
 
-// Go: internal/testutil/testutil.go:14 AssertPanics
+// Go: internal/testutil/testutil.go:17 AssertPanics
 fn assert_panics(f: impl FnOnce(), expected: &str) {
     let payload = catch_unwind(AssertUnwindSafe(f)).expect_err("expected a panic");
     let got = payload

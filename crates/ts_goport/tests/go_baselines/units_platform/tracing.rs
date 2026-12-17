@@ -23,7 +23,7 @@ fn run_session(kind: &str, dir: &str) {
     let tr = start_tracing(dir, "", true /*deterministic*/).expect("StartTracing");
     let path = |p: &'static str| -> Vec<(&'static str, Arg)> { vec![("path", p.into())] };
     match kind {
-        // Go: tracing_test.go:13 TestConcurrentDurationEventsUseSeparateThreadIDs
+        // Go: tracing_test.go:14 TestConcurrentDurationEventsUseSeparateThreadIDs
         "concurrent" => {
             let end_a = tr.push(Phase::Parse, "createSourceFile", path("/a.ts"), true);
             let end_b = tr.push(Phase::Parse, "createSourceFile", path("/b.ts"), true);
@@ -45,7 +45,7 @@ fn run_session(kind: &str, dir: &str) {
             drop(end_variance);
             drop(end_check);
         }
-        // Go: tracing_test.go:67 traceThreadIDsForPaths
+        // Go: tracing_test.go:126 traceThreadIDsForPaths
         "a-b" | "b-a" => {
             let paths = if kind == "a-b" {
                 ["/a.ts", "/b.ts"]
@@ -166,7 +166,7 @@ impl TraceEvent {
     }
 }
 
-// Go: tracing_test.go:103 findEvent
+// Go: tracing_test.go:156 findEvent
 fn find_event(
     events: &[TraceEvent],
     phase: &str,
@@ -186,7 +186,7 @@ fn s(text: &str) -> LspAny {
     LspAny::String(text.to_string())
 }
 
-// Go: tracing_test.go:114 assertThreadName
+// Go: tracing_test.go:167 assertThreadName
 fn assert_thread_name(events: &[TraceEvent], tid: i64, name: &str) {
     for event in events {
         if event.ph == "M"
@@ -200,7 +200,7 @@ fn assert_thread_name(events: &[TraceEvent], tid: i64, name: &str) {
     panic!("failed to find thread_name metadata for thread {tid} named {name:?}");
 }
 
-// Go: tracing_test.go:124 assertDurationEventsAreWellNestedByThread
+// Go: tracing_test.go:177 assertDurationEventsAreWellNestedByThread
 fn assert_duration_events_are_well_nested_by_thread(events: &[TraceEvent]) {
     let mut stacks: HashMap<i64, Vec<TraceEvent>> = HashMap::new();
     for event in events {
@@ -229,7 +229,7 @@ fn assert_duration_events_are_well_nested_by_thread(events: &[TraceEvent]) {
     }
 }
 
-// Go: tracing_test.go:13 TestConcurrentDurationEventsUseSeparateThreadIDs
+// Go: tracing_test.go:14 TestConcurrentDurationEventsUseSeparateThreadIDs
 #[test]
 fn test_concurrent_duration_events_use_separate_thread_ids() {
     let events = trace_events("concurrent");
@@ -299,7 +299,7 @@ fn test_typed_emit_paths_use_file_threads() {
     }
 }
 
-// Go: tracing_test.go:67 traceThreadIDsForPaths
+// Go: tracing_test.go:126 traceThreadIDsForPaths
 fn trace_thread_ids_for_paths(kind: &str, paths: &[&str]) -> HashMap<String, i64> {
     let events = trace_events(kind);
     paths
@@ -313,7 +313,7 @@ fn trace_thread_ids_for_paths(kind: &str, paths: &[&str]) -> HashMap<String, i64
         .collect()
 }
 
-// Go: tracing_test.go:58 TestThreadIDsAreStableAcrossFirstSeenOrder
+// Go: tracing_test.go:60 TestThreadIDsAreStableAcrossFirstSeenOrder
 #[test]
 fn test_thread_ids_are_stable_across_first_seen_order() {
     let first = trace_thread_ids_for_paths("a-b", &["/a.ts", "/b.ts"]);

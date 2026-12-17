@@ -259,7 +259,7 @@ pub fn new_server(opts: ServerOptions) -> Rc<Server> {
     })
 }
 
-// Go: server.go:91 fileRenameFilters
+// Go: server.go:96 fileRenameFilters
 pub static FILE_RENAME_FILTERS: LazyLock<Vec<lsproto::FileOperationFilter>> = LazyLock::new(|| {
     vec![lsproto::FileOperationFilter {
         scheme: Some("file".to_string()),
@@ -270,10 +270,10 @@ pub static FILE_RENAME_FILTERS: LazyLock<Vec<lsproto::FileOperationFilter>> = La
     }]
 });
 
-// Go: server.go:99 `_ ata.NpmExecutor = (*Server)(nil)` and
+// Go: server.go:104 `_ ata.NpmExecutor = (*Server)(nil)` and
 // `_ project.Client = (*Server)(nil)`: the impls below.
 
-// Go: server.go:103 pendingClientRequest
+// Go: server.go:108 pendingClientRequest
 // PORT: Go keeps the `*lsproto.RequestMessage`, which no code reads. The
 // request stays on the dispatch thread (its params are not `Sync`), so the
 // entry keeps its method.
@@ -282,29 +282,29 @@ pub struct PendingClientRequest {
     pub cancel: CancelFunc,
 }
 
-// Go: server.go:108 Reader
+// Go: server.go:113 Reader
 // PORT: Go `Read() (*lsproto.Message, error)` can return a message and an
 // error together (invalid params), so the result is a pair.
 pub trait Reader {
     fn read(&mut self) -> (Option<lsproto::Message>, Option<GoError>);
 }
 
-// Go: server.go:112 Writer
+// Go: server.go:117 Writer
 pub trait Writer {
     fn write(&mut self, msg: &lsproto::Message) -> Result<(), GoError>;
 }
 
-// Go: server.go:116 lspReader
+// Go: server.go:121 lspReader
 pub struct LspReader {
     pub r: lsproto::BaseReader,
 }
 
-// Go: server.go:120 lspWriter
+// Go: server.go:125 lspWriter
 pub struct LspWriter {
     pub w: lsproto::BaseWriter,
 }
 
-// Go: server.go:124 messageMarshalError
+// Go: server.go:129 messageMarshalError
 // PORT: a value type made with `errors::from_value_with_unwrap`, so
 // `errors::as_type` finds it. Go `Unwrap() []error` returns
 // `{lsproto.ErrorCodeInternalError, e.err}`; the port's value types have
@@ -315,7 +315,7 @@ pub struct MessageMarshalError {
     pub err: GoError,
 }
 
-// Go: server.go:128 messageMarshalError.Error
+// Go: server.go:133 messageMarshalError.Error
 impl std::fmt::Display for MessageMarshalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "failed to marshal message: {}", self.err.error())
@@ -325,7 +325,7 @@ impl std::fmt::Display for MessageMarshalError {
 /// Go `&messageMarshalError{err: err}` as an `error`.
 fn new_message_marshal_error(err: GoError) -> GoError {
     let value = MessageMarshalError { err: err.clone() };
-    // Go: server.go:130 messageMarshalError.Unwrap
+    // Go: server.go:135 messageMarshalError.Unwrap
     let unwrap = errors::errorf(
         value.to_string(),
         vec![errors::from_value(ErrorCode::INTERNAL_ERROR), err],
@@ -343,7 +343,7 @@ fn wrap_error_code(code: ErrorCode, err: GoError) -> GoError {
 }
 
 impl Reader for LspReader {
-    // Go: server.go:134 lspReader.Read
+    // Go: server.go:139 lspReader.Read
     fn read(&mut self) -> (Option<lsproto::Message>, Option<GoError>) {
         let data = match self.r.read() {
             Ok(data) => data,
@@ -371,7 +371,7 @@ impl Reader for LspReader {
     }
 }
 
-// Go: server.go:151 ToReader
+// Go: server.go:156 ToReader
 // PORT: `lsproto.NewBaseReader` takes a `BufRead` (the caller supplies the
 // buffer that Go's bufio adds).
 pub fn to_reader(r: Box<dyn BufRead + Send>) -> Box<dyn Reader + Send> {
@@ -381,7 +381,7 @@ pub fn to_reader(r: Box<dyn BufRead + Send>) -> Box<dyn Reader + Send> {
 }
 
 impl Writer for LspWriter {
-    // Go: server.go:155 lspWriter.Write
+    // Go: server.go:160 lspWriter.Write
     fn write(&mut self, msg: &lsproto::Message) -> Result<(), GoError> {
         let data = match crate::frontend::json::json_marshal(msg, &[]) {
             Ok(data) => data,
@@ -395,14 +395,14 @@ impl Writer for LspWriter {
     }
 }
 
-// Go: server.go:163 ToWriter
+// Go: server.go:168 ToWriter
 pub fn to_writer(w: Box<dyn Write + Send>) -> Box<dyn Writer + Send> {
     Box::new(LspWriter {
         w: lsproto::new_base_writer(w),
     })
 }
 
-// Go: server.go:168 `_ Reader = (*lspReader)(nil)`, `_ Writer = (*lspWriter)(nil)`:
+// Go: server.go:173 `_ Reader = (*lspReader)(nil)`, `_ Writer = (*lspWriter)(nil)`:
 // the impls above.
 
 /// PORT: an item of the request queue. Go queues `*lsproto.RequestMessage`.
@@ -423,7 +423,7 @@ pub struct ApiAccepted {
     rwc: Option<Arc<dyn ipc::ReadWriteCloser>>,
 }
 
-// Go: server.go:256 apiSessionState (ts#64544)
+// Go: server.go:262 apiSessionState (ts#64544)
 // PORT: `mu` is dropped (dispatch thread). Go's goroutine runs `Accept` and
 // the `Close` after it on the accept thread; its rest runs on the dispatch
 // thread (`serve_api_connection`). So `done` is `accept` (the accept thread,
@@ -445,7 +445,7 @@ pub struct ApiSessionState {
 }
 
 impl ApiSessionState {
-    // Go: server.go:267 apiSessionState.attachConnection
+    // Go: server.go:273 apiSessionState.attachConnection
     fn attach_connection(&self, connection: Arc<dyn ipc::ReadWriteCloser>) -> bool {
         if self.stopped.get() {
             let _ = connection.close();
@@ -455,7 +455,7 @@ impl ApiSessionState {
         true
     }
 
-    // Go: server.go:278 apiSessionState.stop
+    // Go: server.go:284 apiSessionState.stop
     // PORT: the transport close ends a waiting `Accept` and, when no client
     // has connected, removes the socket and its private directory
     // (ts#64818). Go then waits for `done`. The port joins the accept
@@ -504,7 +504,7 @@ impl ApiSessionState {
     }
 }
 
-// Go: server.go:172 Server (the fields that other threads use)
+// Go: server.go:177 Server (the fields that other threads use)
 pub struct ServerShared {
     pub background_ctx: OnceLock<Context>,
 
@@ -561,7 +561,7 @@ pub struct ServerShared {
     pub warm_auto_import_preempt: OnceLock<project::WarmAutoImportPreempt>,
 }
 
-// Go: server.go:172 Server (the dispatch-thread fields)
+// Go: server.go:177 Server (the dispatch-thread fields)
 pub struct Server {
     pub shared: Arc<ServerShared>,
 
@@ -689,7 +689,7 @@ impl ServerShared {
 }
 
 impl Server {
-    // Go: server.go:292 Session
+    // Go: server.go:298 Session
     pub fn session(&self) -> Option<Rc<project::Session>> {
         self.session.borrow().clone()
     }
@@ -703,7 +703,7 @@ impl Server {
             .unwrap_or_else(|| crate::core::go_nil_dereference())
     }
 
-    // Go: server.go:297 InitComplete
+    // Go: server.go:303 InitComplete
     // InitComplete returns a channel that is closed when the server has finished
     // processing the initialized notification, including the initial configuration
     // exchange with the client.
@@ -745,7 +745,7 @@ fn to_strings(chars: &[&str]) -> Vec<String> {
     chars.iter().map(|c| c.to_string()).collect()
 }
 
-// Go: server.go:361 contentMapperDidOpenRegistrationID and the other content
+// Go: server.go:367 contentMapperDidOpenRegistrationID and the other content
 // mapper registration IDs, :399 supportsContentMapperRegistration and the
 // lists of :513 registerContentMapperExtensions (tsgo#4712)
 static CONTENT_MAPPER_REGISTRATIONS: &[ContentMapperRegistration] = &[
@@ -1068,7 +1068,7 @@ static CONTENT_MAPPER_REGISTRATIONS: &[ContentMapperRegistration] = &[
     },
 ];
 
-// Go: server.go:389 supportedCodeActionKinds (ts#63951)
+// Go: server.go:395 supportedCodeActionKinds (ts#63951)
 // with effect-tsgo 0.51.1 patch 017 (`017-ls-server-refactor-capability`):
 // `refactor.rewrite` after `quickfix`, always, also without an Effect plugin
 // (decision D1 option B). The editor "Refactor..." menu asks only servers
@@ -1128,7 +1128,7 @@ pub fn content_mapper_document_pattern(
 }
 
 impl project::Client for Server {
-    // Go: server.go:300 WatchFiles
+    // Go: server.go:306 WatchFiles
     // WatchFiles implements project.Client.
     fn watch_files(
         &self,
@@ -1171,7 +1171,7 @@ impl project::Client for Server {
         Ok(())
     }
 
-    // Go: server.go:329 UnwatchFiles
+    // Go: server.go:335 UnwatchFiles
     // UnwatchFiles implements project.Client.
     fn unwatch_files(&self, ctx: &Context, id: project::WatcherID) -> Result<(), GoError> {
         let builtin_watcher = self.builtin_watcher.borrow().clone();
@@ -1329,7 +1329,7 @@ impl project::Client for Server {
         Ok(())
     }
 
-    // Go: server.go:742 RefreshDiagnostics
+    // Go: server.go:765 RefreshDiagnostics
     // RefreshDiagnostics implements project.Client.
     fn refresh_diagnostics(&self, ctx: &Context) -> Result<(), GoError> {
         if !self
@@ -1363,7 +1363,7 @@ impl project::Client for Server {
         Ok(())
     }
 
-    // Go: server.go:762 PublishDiagnostics
+    // Go: server.go:785 PublishDiagnostics
     // PublishDiagnostics implements project.Client.
     fn publish_diagnostics(
         &self,
@@ -1377,7 +1377,7 @@ impl project::Client for Server {
         )
     }
 
-    // Go: server.go:767 SendTelemetry
+    // Go: server.go:790 SendTelemetry
     // SendTelemetry implements project.Client.
     fn send_telemetry(
         &self,
@@ -1390,14 +1390,14 @@ impl project::Client for Server {
         send_notification(&self.shared, &lsproto::TELEMETRY_EVENT_INFO, telemetry)
     }
 
-    // Go: server.go:775 IsActive
+    // Go: server.go:798 IsActive
     // IsActive implements project.Client.
     fn is_active(&self) -> bool {
         let last = self.shared.last_request_time_ms.load(Ordering::SeqCst);
         last == 0 || unix_milli_now() - last <= Duration::from_mins(1).as_millis() as i64
     }
 
-    // Go: server.go:780 RefreshInlayHints
+    // Go: server.go:803 RefreshInlayHints
     fn refresh_inlay_hints(&self, _ctx: &Context) -> Result<(), GoError> {
         if !self
             .shared
@@ -1422,7 +1422,7 @@ impl project::Client for Server {
         Ok(())
     }
 
-    // Go: server.go:791 RefreshCodeLens
+    // Go: server.go:814 RefreshCodeLens
     fn refresh_code_lens(&self, _ctx: &Context) -> Result<(), GoError> {
         if !self
             .shared
@@ -1447,7 +1447,7 @@ impl project::Client for Server {
         Ok(())
     }
 
-    // Go: server.go:803 ProgressStart
+    // Go: server.go:826 ProgressStart
     // ProgressStart implements project.Client.
     fn progress_start(&self, message: &'static crate::diagnostics::Message, args: Vec<String>) {
         if let Some(project_progress) = self.shared.project_progress.get() {
@@ -1455,7 +1455,7 @@ impl project::Client for Server {
         }
     }
 
-    // Go: server.go:810 ProgressFinish
+    // Go: server.go:833 ProgressFinish
     // ProgressFinish implements project.Client.
     fn progress_finish(&self, message: &'static crate::diagnostics::Message, args: Vec<String>) {
         if let Some(project_progress) = self.shared.project_progress.get() {
@@ -1463,13 +1463,13 @@ impl project::Client for Server {
         }
     }
 
-    // Go: server.go:817 GetLocale
+    // Go: server.go:840 GetLocale
     // GetLocale implements project.Client.
     fn get_locale(&self) -> locale::Locale {
         self.shared.locale()
     }
 
-    // Go: server.go:824 SetLocale
+    // Go: server.go:847 SetLocale
     // SetLocale implements project.Client.
     fn set_locale(&self, locale_string: &str) {
         let mut new_locale = self.shared.init_locale();
@@ -1484,7 +1484,7 @@ impl project::Client for Server {
     }
 }
 
-// Go: server.go:1937 generateDiagnosticDiffString
+// Go: server.go:2015 generateDiagnosticDiffString
 // PORT: Go `[]*lsproto.Diagnostic` are the borrowed results of
 // `lsproto::compare_diagnostics`.
 fn generate_diagnostic_diff_string(
@@ -1517,7 +1517,7 @@ fn unix_milli_now() -> i64 {
 }
 
 impl Server {
-    // Go: server.go:838 RequestConfiguration
+    // Go: server.go:861 RequestConfiguration
     pub fn request_configuration(&self, ctx: &Context) -> Result<lsutil::UserPreferences, GoError> {
         let caps = lsproto::get_client_capabilities(ctx);
         if !caps.workspace.configuration {
@@ -1636,7 +1636,7 @@ pub fn panic_value_string(r: &(dyn Any + Send)) -> String {
 }
 
 impl Server {
-    // Go: server.go:896 Run
+    // Go: server.go:919 Run
     // PORT: the dispatch loop runs on the calling thread, because it owns
     // the `!Send` state. Its result joins the group after it returns, so
     // the group keeps the first error in the same order as Go.
@@ -1772,7 +1772,7 @@ fn served_during_api_call(method: &lsproto::Method) -> bool {
 }
 
 impl ServerShared {
-    // Go: server.go:920 readLoop
+    // Go: server.go:943 readLoop
     // PORT: `r` is the reader, which this thread owns.
     pub fn read_loop(self: &Arc<Self>, ctx: &Context, r: &mut dyn Reader) -> Result<(), GoError> {
         loop {
@@ -1895,7 +1895,7 @@ impl ServerShared {
     /// (`ApiConnProtocol`). Returns when a message is in `inbox` or `ctx`
     /// is done, or with an LSP message to serve now, which it takes out of
     /// the request queue. Go serves LSP messages on its dispatch goroutine
-    /// while the API goroutine waits (server.go:1005 dispatchLoop), and its
+    /// while the API goroutine waits (server.go:1028 dispatchLoop), and its
     /// process exits when the dispatch loop ends. Here the API request is
     /// in the middle of its work on the session, so the wait serves, in
     /// arrival order, only the messages that do not need the session
@@ -1958,7 +1958,7 @@ impl ServerShared {
         exit_request
     }
 
-    // Go: server.go:991 cancelRequest
+    // Go: server.go:1014 cancelRequest
     pub fn cancel_request(&self, raw_id: &lsproto::IntegerOrString) {
         let id = lsproto::new_id(raw_id);
         let mut pending_client_requests = lock(&self.pending_client_requests);
@@ -1968,13 +1968,13 @@ impl ServerShared {
         }
     }
 
-    // Go: server.go:1001 read
+    // Go: server.go:1024 read
     // PORT: the reader is owned by the reader thread; `read_loop` calls
     // `r.read()` directly.
 }
 
 impl Server {
-    // Go: server.go:1005 dispatchLoop
+    // Go: server.go:1028 dispatchLoop
     pub fn dispatch_loop(self: &Rc<Self>, ctx: &Context) -> Result<(), GoError> {
         let (ctx, lsp_exit) = context::with_cancel_cause(ctx);
         // Go: defer lspExit(nil)
@@ -2210,7 +2210,7 @@ fn idle_quiet_period() -> Duration {
 }
 
 impl ServerShared {
-    // Go: server.go:1066 writeLoop
+    // Go: server.go:1089 writeLoop
     // PORT: `w` is the writer, which this thread owns.
     pub fn write_loop(&self, ctx: &Context, w: &mut dyn Writer) -> Result<(), GoError> {
         loop {
@@ -2242,7 +2242,7 @@ impl ServerShared {
     }
 }
 
-// Go: server.go:1090 sendClientRequest
+// Go: server.go:1113 sendClientRequest
 // WARNING: this should only be called in the async portion of a request handler,
 // otherwise a deadlock can occur.
 // PORT: the reader thread delivers the response, so the dispatch thread can
@@ -2301,7 +2301,7 @@ fn send_client_request_dyn(
     result
 }
 
-// Go: server.go:1127 sendClientRequestFireAndForget
+// Go: server.go:1150 sendClientRequestFireAndForget
 // sendClientRequestFireAndForget sends a request to the client without waiting for a response.
 // The response, if any, will be silently ignored by the read loop since no pending channel is registered.
 // This means any error returned by the client will not be observed. Use only for requests where the
@@ -2334,7 +2334,7 @@ impl ServerShared {
 }
 
 impl ServerShared {
-    // Go: server.go:1133 sendResult
+    // Go: server.go:1156 sendResult
     pub fn send_result(
         &self,
         id: Option<crate::jsonrpc::ID>,
@@ -2348,19 +2348,19 @@ impl ServerShared {
     }
 }
 
-// Go: server.go:1140 userFacingRequestFailedError
+// Go: server.go:1163 userFacingRequestFailedError
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserFacingRequestFailedError(pub String);
 
 impl std::fmt::Display for UserFacingRequestFailedError {
-    // Go: server.go:1142 Error
+    // Go: server.go:1165 Error
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
 /// Go `userFacingRequestFailedError(msg)` as an `error`.
-/// Go: server.go:1143 Unwrap returns `lsproto.ErrorCodeRequestFailed`.
+/// Go: server.go:1166 Unwrap returns `lsproto.ErrorCodeRequestFailed`.
 pub fn user_facing_request_failed_error(msg: String) -> GoError {
     errors::from_value_with_unwrap(
         UserFacingRequestFailedError(msg),
@@ -2369,7 +2369,7 @@ pub fn user_facing_request_failed_error(msg: String) -> GoError {
 }
 
 impl ServerShared {
-    // Go: server.go:1145 sendError
+    // Go: server.go:1168 sendError
     pub fn send_error(&self, id: Option<crate::jsonrpc::ID>, err: GoError) -> Result<(), GoError> {
         // Do not send error response for notifications,
         // except for parse errors which may occur before determining if the message is a request or notification.
@@ -2395,7 +2395,7 @@ impl ServerShared {
     }
 }
 
-// Go: server.go:1166 sendNotification
+// Go: server.go:1189 sendNotification
 pub fn send_notification<Params: Shaped<Json> + Send + 'static>(
     s: &ServerShared,
     info: &lsproto::NotificationInfo<Params>,
@@ -2405,12 +2405,12 @@ pub fn send_notification<Params: Shaped<Json> + Send + 'static>(
 }
 
 impl ServerShared {
-    // Go: server.go:1170 sendResponse
+    // Go: server.go:1193 sendResponse
     pub fn send_response(&self, resp: lsproto::ResponseMessage) -> Result<(), GoError> {
         self.send(resp.message())
     }
 
-    // Go: server.go:1175 send
+    // Go: server.go:1198 send
     // send writes a message to the outgoing queue, respecting context cancellation.
     pub fn send(&self, msg: lsproto::Message) -> Result<(), GoError> {
         self.outgoing_queue.put(&self.background_ctx(), msg)
@@ -2421,7 +2421,7 @@ impl ServerShared {
 pub type AsyncWork = Box<dyn FnOnce() -> Result<(), GoError>>;
 
 impl Server {
-    // Go: server.go:1181 handleRequestOrNotification
+    // Go: server.go:1204 handleRequestOrNotification
     // handleRequestOrNotification looks up the handler for the given request or notification, executes its synchronous work
     // and returns any asynchronous work as a function to be executed by the caller.
     pub fn handle_request_or_notification(
@@ -2526,7 +2526,7 @@ impl Server {
     }
 }
 
-// Go: server.go:1253 contentMapperFallbackResponse (tsgo#4712, ts#65557)
+// Go: server.go:1258 contentMapperFallbackResponse (tsgo#4712, ts#65557)
 // contentMapperFallbackResponse returns an empty response for requests made for
 // unknown file types not handled by any content mapper. This typically serves a
 // short window in time between when the server has unregistered content mapper
@@ -2588,7 +2588,7 @@ pub fn content_mapper_fallback_response(
         .then(|| AnyValue::new(lsproto::Null))
 }
 
-// Go: server.go:1264 handlerMap
+// Go: server.go:1305 handlerMap
 /// The handler of an LSP method. The handler executes any work that must be done synchronously
 /// before other requests/notifications can be processed, and returns any additional work as a function to be executed
 /// asynchronously after the synchronous work is complete.
@@ -2674,7 +2674,7 @@ fn handle_initialize(
     s.shared.handle_initialize(ctx, params, req)
 }
 
-// Go: server.go:1266 handlers
+// Go: server.go:1307 handlers
 static HANDLERS: &[Handler] = &[
     handler!(Request, INITIALIZE_INFO, handle_initialize),
     handler!(Notification, INITIALIZED_INFO, Server::handle_initialized),
@@ -2925,7 +2925,7 @@ static HANDLERS: &[Handler] = &[
 // a nil pointer in Go). `lsproto.UnmarshalParams` never gives a nil pointer
 // without an error, so it is always `Some`.
 impl Handler {
-    // Go: server.go:1337 registerNotificationHandler
+    // Go: server.go:1378 registerNotificationHandler
     const fn notification<P: Shaped<Json> + Send + 'static>(
         info: &lsproto::NotificationInfo<P>,
         _: fn(&Rc<Server>, &Context, Option<&P>) -> Result<(), GoError>,
@@ -2938,7 +2938,7 @@ impl Handler {
         }
     }
 
-    // Go: server.go:1354 registerRequestHandler
+    // Go: server.go:1395 registerRequestHandler
     const fn request<P: Shaped<Json> + Send + 'static, R>(
         info: &lsproto::RequestInfo<P, R>,
         _: fn(
@@ -2956,7 +2956,7 @@ impl Handler {
         }
     }
 
-    // Go: server.go:1378 registerLanguageServiceDocumentRequestHandler
+    // Go: server.go:1419 registerLanguageServiceDocumentRequestHandler
     const fn language_service<P: HasTextDocumentURI + Shaped<Json> + Send + 'static, R>(
         info: &lsproto::RequestInfo<P, R>,
         _: fn(&Rc<Server>, &Context, &ls::LanguageService, &P) -> Result<R, GoError>,
@@ -2969,7 +2969,7 @@ impl Handler {
         }
     }
 
-    // Go: server.go:1405 registerLanguageServiceWithAutoImportsRequestHandler
+    // Go: server.go:1446 registerLanguageServiceWithAutoImportsRequestHandler
     const fn auto_imports<P: HasTextDocumentURI + Shaped<Json> + Send + 'static, R>(
         info: &lsproto::RequestInfo<P, R>,
         _: fn(&Rc<Server>, &Context, &ls::LanguageService, &P) -> Result<R, GoError>,
@@ -2982,7 +2982,7 @@ impl Handler {
         }
     }
 
-    // Go: server.go:1440 registerMultiProjectReferenceRequestHandler
+    // Go: server.go:1481 registerMultiProjectReferenceRequestHandler
     const fn references<P: HasTextDocumentPosition + Shaped<Json> + Send + 'static, R>(
         info: &lsproto::RequestInfo<P, R>,
         _: fn(
@@ -3119,7 +3119,7 @@ impl Server {
     }
 }
 
-// Go: server.go:1468 crossProjectOrchestrator
+// Go: server.go:1509 crossProjectOrchestrator
 // PORT: Go `defaultProject *project.Project` is the session's
 // `Rc<RefCell<Project>>`. Go stores `req`, which no code reads.
 pub struct CrossProjectOrchestrator {
@@ -3129,20 +3129,20 @@ pub struct CrossProjectOrchestrator {
     pub all_projects: Vec<Rc<dyn ls::Project>>,
 }
 
-// Go: server.go:1475 `var _ ls.CrossProjectOrchestrator = (*crossProjectOrchestrator)(nil)`: the impl below.
+// Go: server.go:1516 `var _ ls.CrossProjectOrchestrator = (*crossProjectOrchestrator)(nil)`: the impl below.
 
 impl ls::CrossProjectOrchestrator for CrossProjectOrchestrator {
-    // Go: server.go:1477 GetDefaultProject
+    // Go: server.go:1518 GetDefaultProject
     fn get_default_project(&self) -> Rc<dyn ls::Project> {
         self.default_project.clone()
     }
 
-    // Go: server.go:1481 GetAllProjectsForInitialRequest
+    // Go: server.go:1522 GetAllProjectsForInitialRequest
     fn get_all_projects_for_initial_request(&self) -> Vec<Rc<dyn ls::Project>> {
         self.all_projects.clone()
     }
 
-    // Go: server.go:1485 GetLanguageServiceForProjectWithFile
+    // Go: server.go:1526 GetLanguageServiceForProjectWithFile
     // PORT: Go asserts `p.(*project.Project)`; the session method takes the
     // `ls.Project` itself (see project/session.rs).
     fn get_language_service_for_project_with_file(
@@ -3156,7 +3156,7 @@ impl ls::CrossProjectOrchestrator for CrossProjectOrchestrator {
             .get_language_service_for_project_with_file(ctx, &**p, uri)
     }
 
-    // Go: server.go:1489 GetProjectsForFile
+    // Go: server.go:1530 GetProjectsForFile
     fn get_projects_for_file(
         &self,
         ctx: &Context,
@@ -3165,7 +3165,7 @@ impl ls::CrossProjectOrchestrator for CrossProjectOrchestrator {
         self.server.session_ref().get_projects_for_file(ctx, uri)
     }
 
-    // Go: server.go:1493 GetProjectsLoadingProjectTree
+    // Go: server.go:1534 GetProjectsLoadingProjectTree
     fn get_projects_loading_project_tree(
         &self,
         ctx: &Context,
@@ -3190,7 +3190,7 @@ impl ls::CrossProjectOrchestrator for CrossProjectOrchestrator {
 }
 
 impl Server {
-    // Go: server.go:1505 getLanguageServiceAndCrossProjectOrchestrator
+    // Go: server.go:1546 getLanguageServiceAndCrossProjectOrchestrator
     // PORT: Go returns the orchestrator only when err is nil.
     pub fn get_language_service_and_cross_project_orchestrator(
         self: &Rc<Self>,
@@ -3210,7 +3210,7 @@ impl Server {
         Ok((default_ls, orchestrator))
     }
 
-    // Go: server.go:1514 recover
+    // Go: server.go:1555 recover
     // PORT: Go `defer s.recover(req)`; `recover_guard` runs the guarded code
     // in `core::go_recover` and calls this with the panic value.
     // PORT: Go `debug.Stack()` is the goroutine trace of the panic; the
@@ -3291,7 +3291,7 @@ impl Server {
 }
 
 impl ServerShared {
-    // Go: server.go:1538 handleInitialize
+    // Go: server.go:1579 handleInitialize
     pub fn handle_initialize(
         self: &Arc<Self>,
         _ctx: &Context,
@@ -3823,7 +3823,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1828 handleShutdown
+    // Go: server.go:1889 handleShutdown
     pub fn handle_shutdown(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -3846,7 +3846,7 @@ impl Server {
         Ok(lsproto::ShutdownResponse::default())
     }
 
-    // Go: server.go:1837 handleExit
+    // Go: server.go:1898 handleExit
     pub fn handle_exit(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -3855,7 +3855,7 @@ impl Server {
         Err(errors::EOF.clone())
     }
 
-    // Go: server.go:1841 handleDidChangeWorkspaceConfiguration
+    // Go: server.go:1919 handleDidChangeWorkspaceConfiguration
     pub fn handle_did_change_workspace_configuration(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -3871,7 +3871,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1850 handleDidOpen
+    // Go: server.go:1928 handleDidOpen
     pub fn handle_did_open(
         self: &Rc<Self>,
         ctx: &Context,
@@ -3892,7 +3892,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1855 handleDidChange
+    // Go: server.go:1933 handleDidChange
     pub fn handle_did_change(
         self: &Rc<Self>,
         ctx: &Context,
@@ -3908,7 +3908,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1860 handleDidSave
+    // Go: server.go:1938 handleDidSave
     pub fn handle_did_save(
         self: &Rc<Self>,
         ctx: &Context,
@@ -3920,7 +3920,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1865 handleDidClose
+    // Go: server.go:1943 handleDidClose
     pub fn handle_did_close(
         self: &Rc<Self>,
         ctx: &Context,
@@ -3932,7 +3932,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1870 handleDidChangeWatchedFiles
+    // Go: server.go:1948 handleDidChangeWatchedFiles
     pub fn handle_did_change_watched_files(
         self: &Rc<Self>,
         ctx: &Context,
@@ -3944,7 +3944,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1875 handleSetTrace
+    // Go: server.go:1953 handleSetTrace
     pub fn handle_set_trace(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -3956,7 +3956,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1882 handleSetLogVerbosity
+    // Go: server.go:1960 handleSetLogVerbosity
     pub fn handle_set_log_verbosity(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -3978,7 +3978,7 @@ impl Server {
         Ok(())
     }
 
-    // Go: server.go:1890 handleDocumentDiagnostic
+    // Go: server.go:1968 handleDocumentDiagnostic
     pub fn handle_document_diagnostic(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4071,7 +4071,7 @@ impl Server {
         Ok(direct)
     }
 
-    // Go: server.go:1948 handleHover
+    // Go: server.go:2026 handleHover
     pub fn handle_hover(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4081,7 +4081,7 @@ impl Server {
         ls.provide_hover(ctx, params)
     }
 
-    // Go: server.go:1952 handlePrepareRename
+    // Go: server.go:2030 handlePrepareRename
     pub fn handle_prepare_rename(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4108,7 +4108,7 @@ impl Server {
         })
     }
 
-    // Go: server.go:1965 handleRename
+    // Go: server.go:2043 handleRename
     pub fn handle_rename(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4166,7 +4166,7 @@ impl Server {
         default_ls.provide_rename(ctx, params, Some(&orchestrator))
     }
 
-    // Go: server.go:2002 handleWillRenameFiles
+    // Go: server.go:2080 handleWillRenameFiles
     pub fn handle_will_rename_files(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4181,7 +4181,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2009 handleWillRenameFilesWorker
+    // Go: server.go:2087 handleWillRenameFilesWorker
     // If `sendRenameFile` is true, the original `willRenameFiles` request is being handled as part of a rename operation
     // where the client doesn't support `willRenameFiles`,
     // so we should include the file rename in the edits we return
@@ -4330,7 +4330,7 @@ impl Server {
         })
     }
 
-    // Go: server.go:2111 handleSignatureHelp
+    // Go: server.go:2189 handleSignatureHelp
     pub fn handle_signature_help(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4345,7 +4345,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2120 handleFoldingRange
+    // Go: server.go:2198 handleFoldingRange
     pub fn handle_folding_range(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4355,7 +4355,7 @@ impl Server {
         ls.provide_folding_range(ctx, &params.text_document.uri)
     }
 
-    // Go: server.go:2124 handleVSOnAutoInsert
+    // Go: server.go:2202 handleVSOnAutoInsert
     pub fn handle_vs_on_auto_insert(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4365,7 +4365,7 @@ impl Server {
         ls.provide_on_auto_insert(ctx, params)
     }
 
-    // Go: server.go:2128 handleLinkedEditingRange
+    // Go: server.go:2206 handleLinkedEditingRange
     pub fn handle_linked_editing_range(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4375,7 +4375,7 @@ impl Server {
         ls.provide_linked_editing_range(ctx, params)
     }
 
-    // Go: server.go:2132 handleDefinition
+    // Go: server.go:2210 handleDefinition
     pub fn handle_definition(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4385,7 +4385,7 @@ impl Server {
         ls.provide_definition(ctx, &params.text_document.uri, params.position)
     }
 
-    // Go: server.go:2136 handleSourceDefinition
+    // Go: server.go:2214 handleSourceDefinition
     pub fn handle_source_definition(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4396,7 +4396,7 @@ impl Server {
         Ok(Some(resp))
     }
 
-    // Go: server.go:2144 handleTypeDefinition
+    // Go: server.go:2222 handleTypeDefinition
     pub fn handle_type_definition(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4406,7 +4406,7 @@ impl Server {
         ls.provide_type_definition(ctx, &params.text_document.uri, params.position)
     }
 
-    // Go: server.go:2148 handleCompletion
+    // Go: server.go:2226 handleCompletion
     pub fn handle_completion(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4421,7 +4421,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2157 handleCompletionItemResolve
+    // Go: server.go:2235 handleCompletionItemResolve
     pub fn handle_completion_item_resolve(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4466,7 +4466,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2183 handleDocumentFormat
+    // Go: server.go:2261 handleDocumentFormat
     pub fn handle_document_format(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4483,7 +4483,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2191 handleDocumentRangeFormat
+    // Go: server.go:2269 handleDocumentRangeFormat
     pub fn handle_document_range_format(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4501,7 +4501,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2200 handleDocumentOnTypeFormat
+    // Go: server.go:2278 handleDocumentOnTypeFormat
     pub fn handle_document_on_type_format(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4520,7 +4520,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2210 handleWorkspaceSymbol
+    // Go: server.go:2288 handleWorkspaceSymbol
     pub fn handle_workspace_symbol(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4601,7 +4601,7 @@ impl Server {
         }
     }
 
-    // Go: server.go:2238 handleDocumentSymbol
+    // Go: server.go:2316 handleDocumentSymbol
     pub fn handle_document_symbol(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4611,7 +4611,7 @@ impl Server {
         ls.provide_document_symbols(ctx, &params.text_document.uri)
     }
 
-    // Go: server.go:2242 handleDocumentHighlight
+    // Go: server.go:2320 handleDocumentHighlight
     pub fn handle_document_highlight(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4621,7 +4621,7 @@ impl Server {
         ls.provide_document_highlights(ctx, &params.text_document.uri, params.position)
     }
 
-    // Go: server.go:2246 handleMultiDocumentHighlight
+    // Go: server.go:2324 handleMultiDocumentHighlight
     pub fn handle_multi_document_highlight(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4636,7 +4636,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2250 handleSelectionRange
+    // Go: server.go:2328 handleSelectionRange
     pub fn handle_selection_range(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4646,7 +4646,7 @@ impl Server {
         ls.provide_selection_ranges(ctx, params)
     }
 
-    // Go: server.go:2254 handleCodeAction
+    // Go: server.go:2332 handleCodeAction
     pub fn handle_code_action(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4656,7 +4656,7 @@ impl Server {
         ls.provide_code_actions(ctx, params)
     }
 
-    // Go: server.go:2258 handleInlayHint
+    // Go: server.go:2336 handleInlayHint
     pub fn handle_inlay_hint(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4666,7 +4666,7 @@ impl Server {
         language_service.provide_inlay_hint(ctx, params)
     }
 
-    // Go: server.go:2266 handleCodeLens
+    // Go: server.go:2344 handleCodeLens
     pub fn handle_code_lens(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4676,7 +4676,7 @@ impl Server {
         ls.provide_code_lenses(ctx, &params.text_document.uri)
     }
 
-    // Go: server.go:2270 handleCodeLensResolve
+    // Go: server.go:2348 handleCodeLensResolve
     pub fn handle_code_lens_resolve(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4730,7 +4730,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2294 handlePrepareCallHierarchy
+    // Go: server.go:2372 handlePrepareCallHierarchy
     pub fn handle_prepare_call_hierarchy(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4744,7 +4744,7 @@ impl Server {
         )
     }
 
-    // Go: server.go:2302 handleCallHierarchyIncomingCalls
+    // Go: server.go:2380 handleCallHierarchyIncomingCalls
     pub fn handle_call_hierarchy_incoming_calls(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4761,7 +4761,7 @@ impl Server {
         default_ls.provide_call_hierarchy_incoming_calls(ctx, item, Some(&orchestrator))
     }
 
-    // Go: server.go:2314 handleCallHierarchyOutgoingCalls
+    // Go: server.go:2392 handleCallHierarchyOutgoingCalls
     pub fn handle_call_hierarchy_outgoing_calls(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4777,7 +4777,7 @@ impl Server {
         language_service.provide_call_hierarchy_outgoing_calls(ctx, item)
     }
 
-    // Go: server.go:2326 handleSemanticTokensFull
+    // Go: server.go:2404 handleSemanticTokensFull
     pub fn handle_semantic_tokens_full(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4787,7 +4787,7 @@ impl Server {
         ls.provide_semantic_tokens(ctx, &params.text_document.uri)
     }
 
-    // Go: server.go:2330 handleSemanticTokensRange
+    // Go: server.go:2408 handleSemanticTokensRange
     pub fn handle_semantic_tokens_range(
         self: &Rc<Self>,
         ctx: &Context,
@@ -4797,7 +4797,7 @@ impl Server {
         ls.provide_semantic_tokens_range(ctx, &params.text_document.uri, params.range)
     }
 
-    // Go: server.go:2334 handleInitializeAPISession
+    // Go: server.go:2412 handleInitializeAPISession
     // PORT: `apiSessionsMu` is dropped (dispatch thread).
     pub fn handle_initialize_api_session(
         self: &Rc<Self>,
@@ -5012,7 +5012,7 @@ impl Server {
         lsp_panic.take()
     }
 
-    // Go: server.go:2409 generateAPIPipeName (ts#64818; generateAPIPipePath
+    // Go: server.go:2487 generateAPIPipeName (ts#64818; generateAPIPipePath
     // before)
     // PORT: Go `rand.Uint64()`; the port has no rand crate and takes 64
     // random bits from std's randomly keyed hasher.
@@ -5028,14 +5028,14 @@ impl Server {
         format!("typescript-api-{now:x}-{rnd:x}")
     }
 
-    // Go: server.go:2415 removeAPISession
+    // Go: server.go:2493 removeAPISession
     pub fn remove_api_session(&self, id: &str) {
         if let Some(api_sessions) = self.api_sessions.borrow_mut().as_mut() {
             api_sessions.remove(id);
         }
     }
 
-    // Go: server.go:2421 closeAPISessions (ts#64544)
+    // Go: server.go:2499 closeAPISessions (ts#64544)
     // PORT: Go ranges over the map (random order); the port stops the
     // sessions in ID order.
     pub fn close_api_sessions(&self) {
@@ -5071,7 +5071,7 @@ impl Server {
         }
     }
 
-    // Go: server.go:2436 SetCompilerOptionsForInferredProjects
+    // Go: server.go:2514 SetCompilerOptionsForInferredProjects
     // !!! temporary; remove when we have `handleDidChangeConfiguration`/implicit project config support
     pub fn set_compiler_options_for_inferred_projects(
         &self,
@@ -5309,7 +5309,7 @@ impl ipc::Conn for ApiSessionConn {
 }
 
 impl ata::NpmExecutor for Server {
-    // Go: server.go:2444 NpmInstall
+    // Go: server.go:2522 NpmInstall
     // NpmInstall implements ata.NpmExecutor
     fn npm_install(&self, ctx: &Context, cwd: &str, args: &[String]) -> (Vec<u8>, Option<GoError>) {
         (self
@@ -5325,7 +5325,7 @@ impl ata::NpmExecutor for Server {
 }
 
 impl Server {
-    // Go: server.go:2450 contentMapperSpawner (tsgo#4712)
+    // Go: server.go:2528 contentMapperSpawner (tsgo#4712)
     // contentMapperSpawner adapts the server's spawn callback to a content mapper spawner, or returns nil when
     // the server cannot spawn processes.
     pub fn content_mapper_spawner(&self) -> Option<Rc<dyn contentmapper::Spawner>> {
@@ -5337,7 +5337,7 @@ impl Server {
         ))))
     }
 
-    // Go: server.go:2457 contentMapperLogger (tsgo#4712)
+    // Go: server.go:2535 contentMapperLogger (tsgo#4712)
     pub fn content_mapper_logger(&self) -> contentmapper::Logger {
         let logger = self.logger.clone();
         Arc::new(move |message: &str| {
@@ -5351,7 +5351,7 @@ impl Server {
 // Developer/debugging command handlers
 
 impl Server {
-    // Go: server.go:2467 handleRunGC
+    // Go: server.go:2545 handleRunGC
     pub fn handle_run_gc(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -5363,7 +5363,7 @@ impl Server {
         Ok(lsproto::Null)
     }
 
-    // Go: server.go:2473 handleSaveHeapProfile
+    // Go: server.go:2551 handleSaveHeapProfile
     pub fn handle_save_heap_profile(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -5380,7 +5380,7 @@ impl Server {
         Ok(Some(lsproto::ProfileResult { file: file_path }))
     }
 
-    // Go: server.go:2482 handleSaveAllocProfile
+    // Go: server.go:2560 handleSaveAllocProfile
     pub fn handle_save_alloc_profile(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -5397,7 +5397,7 @@ impl Server {
         Ok(Some(lsproto::ProfileResult { file: file_path }))
     }
 
-    // Go: server.go:2491 handleStartCPUProfile
+    // Go: server.go:2569 handleStartCPUProfile
     pub fn handle_start_cpu_profile(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -5413,7 +5413,7 @@ impl Server {
         Ok(lsproto::Null)
     }
 
-    // Go: server.go:2500 handleStopCPUProfile
+    // Go: server.go:2578 handleStopCPUProfile
     pub fn handle_stop_cpu_profile(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -5426,7 +5426,7 @@ impl Server {
         Ok(Some(lsproto::ProfileResult { file: file_path }))
     }
 
-    // Go: server.go:2509 handleProjectInfo
+    // Go: server.go:2587 handleProjectInfo
     pub fn handle_project_info(
         self: &Rc<Self>,
         ctx: &Context,
@@ -5448,7 +5448,7 @@ impl Server {
         Ok(Some(lsproto::ProjectInfoResult { config_file_path }))
     }
 
-    // Go: server.go:2524 handleSetContentMapperContributions (tsgo#4712)
+    // Go: server.go:2602 handleSetContentMapperContributions (tsgo#4712)
     pub fn handle_set_content_mapper_contributions(
         self: &Rc<Self>,
         ctx: &Context,
@@ -5608,7 +5608,7 @@ pub fn parse_content_mapper_contributions(
     Ok(result)
 }
 
-// Go: server.go:2604 isValidContributedContentMapperExtension (tsgo#4712, ts#64581)
+// Go: server.go:2687 isValidContributedContentMapperExtension (tsgo#4712, ts#64581)
 pub fn is_valid_contributed_content_mapper_extension(extension: &str) -> bool {
     // ts#64581: compound extensions (`.y.z`) are valid; one that ends with a
     // built-in extension is not.

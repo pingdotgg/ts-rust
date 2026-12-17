@@ -172,7 +172,7 @@ impl LanguageService {
         result
     }
 
-    // Go: ls/folding.go:117 addNodeOutliningSpans
+    // Go: ls/folding.go:166 addNodeOutliningSpans
     fn add_node_outlining_spans(
         &self,
         ctx: &Context,
@@ -245,7 +245,7 @@ impl LanguageService {
         folding_range
     }
 
-    // Go: ls/folding.go:160 addRegionOutliningSpans
+    // Go: ls/folding.go:209 addRegionOutliningSpans
     fn add_region_outlining_spans(
         &self,
         ctx: &Context,
@@ -326,7 +326,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/folding.go:203 visitNode
+// Go: ls/folding.go:252 visitNode
 fn visit_node(
     ctx: &Context,
     n: Node,
@@ -466,7 +466,7 @@ fn visit_node(
     folding_range
 }
 
-// Go: ls/folding.go:295 addOutliningForLeadingCommentsForNode
+// Go: ls/folding.go:344 addOutliningForLeadingCommentsForNode
 fn add_outlining_for_leading_comments_for_node(
     ctx: &Context,
     n: Node,
@@ -479,7 +479,7 @@ fn add_outlining_for_leading_comments_for_node(
     add_outlining_for_leading_comments_for_pos(ctx, n.pos(), source_file, l)
 }
 
-// Go: ls/folding.go:302 addOutliningForLeadingCommentsForPos
+// Go: ls/folding.go:351 addOutliningForLeadingCommentsForPos
 fn add_outlining_for_leading_comments_for_pos(
     ctx: &Context,
     pos: i32,
@@ -586,13 +586,13 @@ fn add_outlining_for_leading_comments_for_pos(
     folding_range
 }
 
-// Go: ls/folding.go:367 regionDelimiterResult
+// Go: ls/folding.go:416 regionDelimiterResult
 struct RegionDelimiterResult {
     is_start: bool,
     name: String,
 }
 
-// Go: ls/folding.go:372 parseRegionDelimiter
+// Go: ls/folding.go:421 parseRegionDelimiter
 fn parse_region_delimiter(line_text: &str) -> Option<RegionDelimiterResult> {
     // We trim the leading whitespace and // without the regex since the
     // multiple potential whitespace matches can make for some gnarly backtracking behavior
@@ -623,7 +623,7 @@ fn parse_region_delimiter(line_text: &str) -> Option<RegionDelimiterResult> {
     })
 }
 
-// Go: ls/folding.go:400 getOutliningSpanForNode
+// Go: ls/folding.go:449 getOutliningSpanForNode
 fn get_outlining_span_for_node(
     ctx: &Context,
     n: Node,
@@ -813,7 +813,7 @@ fn get_outlining_span_for_node(
     None
 }
 
-// Go: ls/folding.go:464 spanForImportExportElements
+// Go: ls/folding.go:513 spanForImportExportElements
 fn span_for_import_export_elements(
     ctx: &Context,
     node: Node,
@@ -852,7 +852,7 @@ fn span_for_import_export_elements(
     )
 }
 
-// Go: ls/folding.go:485 spanForParenthesizedExpression
+// Go: ls/folding.go:534 spanForParenthesizedExpression
 fn span_for_parenthesized_expression(
     ctx: &Context,
     node: Node,
@@ -879,7 +879,7 @@ fn span_for_parenthesized_expression(
     ))
 }
 
-// Go: ls/folding.go:497 spanForCallExpression
+// Go: ls/folding.go:546 spanForCallExpression
 fn span_for_call_expression(
     ctx: &Context,
     node: Node,
@@ -912,7 +912,7 @@ fn span_for_call_expression(
     )
 }
 
-// Go: ls/folding.go:510 spanForArrowFunction
+// Go: ls/folding.go:559 spanForArrowFunction
 fn span_for_arrow_function(
     ctx: &Context,
     node: Node,
@@ -942,7 +942,7 @@ fn span_for_arrow_function(
     ))
 }
 
-// Go: ls/folding.go:522 spanForTemplateLiteral
+// Go: ls/folding.go:571 spanForTemplateLiteral
 fn span_for_template_literal(
     ctx: &Context,
     node: Node,
@@ -962,7 +962,7 @@ fn span_for_template_literal(
     )
 }
 
-// Go: ls/folding.go:529 spanForJSXElement
+// Go: ls/folding.go:578 spanForJSXElement
 // PORT: Go returns `*FoldingRange`; nil is `None`.
 fn span_for_jsx_element(
     ctx: &Context,
@@ -1013,7 +1013,7 @@ fn span_for_jsx_element(
     ))
 }
 
-// Go: ls/folding.go:549 spanForJSXAttributes
+// Go: ls/folding.go:598 spanForJSXAttributes
 fn span_for_jsx_attributes(
     ctx: &Context,
     node: Node,
@@ -1039,7 +1039,7 @@ fn span_for_jsx_attributes(
     )
 }
 
-// Go: ls/folding.go:562 spanForNodeArray
+// Go: ls/folding.go:611 spanForNodeArray
 fn span_for_node_array(
     ctx: &Context,
     statements: NodeList,
@@ -1062,7 +1062,7 @@ fn span_for_node_array(
     None
 }
 
-// Go: ls/folding.go:573 spanForNode
+// Go: ls/folding.go:622 spanForNode
 fn span_for_node(
     ctx: &Context,
     node: Node,
@@ -1083,7 +1083,7 @@ fn span_for_node(
     None
 }
 
-// Go: ls/folding.go:586 rangeBetweenTokens
+// Go: ls/folding.go:635 rangeBetweenTokens
 // PORT: Go returns `*FoldingRange`; nil is `None`.
 fn range_between_tokens(
     ctx: &Context,
@@ -1113,7 +1113,7 @@ fn range_between_tokens(
     ))
 }
 
-// Go: ls/folding.go:600 supportsCollapsedText
+// Go: ls/folding.go:649 supportsCollapsedText
 fn supports_collapsed_text(ctx: &Context) -> bool {
     lsproto::get_client_capabilities(ctx)
         .text_document
@@ -1122,7 +1122,7 @@ fn supports_collapsed_text(ctx: &Context) -> bool {
         .collapsed_text
 }
 
-// Go: ls/folding.go:604 createFoldingRange
+// Go: ls/folding.go:653 createFoldingRange
 // PORT: Go returns a `*FoldingRange` that is never nil, so this returns the
 // value. The Go empty kind `""` is `FoldingRangeKind::default()`.
 fn create_folding_range(
@@ -1149,7 +1149,7 @@ fn create_folding_range(
     result
 }
 
-// Go: ls/folding.go:622 createFoldingRangeFromBounds
+// Go: ls/folding.go:671 createFoldingRangeFromBounds
 // PORT: Go returns `*FoldingRange`; nil is `None`.
 fn create_folding_range_from_bounds(
     ctx: &Context,
@@ -1172,7 +1172,7 @@ fn create_folding_range_from_bounds(
 }
 
 impl LanguageService {
-    // Go: ls/folding.go:632 (*LanguageService).createFoldingRangeFromBounds
+    // Go: ls/folding.go:679 (*LanguageService).createFoldingRangeFromBounds
     pub fn create_folding_range_from_bounds(
         &self,
         start: i32,
@@ -1187,7 +1187,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/folding.go:634 functionSpan
+// Go: ls/folding.go:683 functionSpan
 fn function_span(
     ctx: &Context,
     node: Node,
@@ -1210,7 +1210,7 @@ fn function_span(
     None
 }
 
-// Go: ls/folding.go:643 tryGetFunctionOpenToken
+// Go: ls/folding.go:692 tryGetFunctionOpenToken
 fn try_get_function_open_token(node: Node, body: Node, source_file: Node) -> Node {
     if is_node_array_multi_line(&node.parameters(), source_file) {
         let open_paren_token =
@@ -1222,7 +1222,7 @@ fn try_get_function_open_token(node: Node, body: Node, source_file: Node) -> Nod
     astnav::find_child_of_kind(body, SyntaxKind::OpenBraceToken, source_file)
 }
 
-// Go: ls/folding.go:653 isNodeArrayMultiLine
+// Go: ls/folding.go:702 isNodeArrayMultiLine
 fn is_node_array_multi_line(list: &[Node], source_file: Node) -> bool {
     if list.is_empty() {
         return false;
@@ -1234,7 +1234,7 @@ fn is_node_array_multi_line(list: &[Node], source_file: Node) -> bool {
     )
 }
 
-// Go: ls/folding.go:53 foldingRangeKey
+// Go: ls/folding.go:55 foldingRangeKey
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct FoldingRangeKey {
     start_line: u32,
@@ -1249,7 +1249,7 @@ struct FoldingRangeKey {
     has_collapsed_text: bool,
 }
 
-// Go: ls/folding.go:61 keyForFoldingRange
+// Go: ls/folding.go:63 keyForFoldingRange
 fn key_for_folding_range(folding_range: &lsproto::FoldingRange) -> FoldingRangeKey {
     let mut key = FoldingRangeKey {
         start_line: folding_range.start_line,

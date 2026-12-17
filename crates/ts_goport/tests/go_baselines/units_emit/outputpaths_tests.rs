@@ -72,7 +72,7 @@ fn test_get_source_file_name_in_new_dir_canonicalization_shrinks_common_director
     assert_eq!(actual, "/out/a.ts");
 }
 
-// Go: outputpaths/outputpaths_test.go:59 TestGetBuildInfoFileNameAcrossRoots (ts#64159)
+// Go: outputpaths/outputpaths_test.go:78 TestGetBuildInfoFileNameAcrossRoots (ts#64159)
 #[test]
 fn test_get_build_info_file_name_across_roots() {
     let mut failures = Vec::new();

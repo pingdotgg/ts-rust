@@ -30,7 +30,7 @@ use ts_goport::project::{
 use super::projecttestutil::{FileMap, files};
 use super::util::*;
 
-// Go: refcountcache_test.go:21 TestContentMappedParseCacheBundleLifetime (tsgo#4712)
+// Go: refcountcache_test.go:22 TestContentMappedParseCacheBundleLifetime (tsgo#4712)
 // PORT: Go uses empty `&ast.SourceFile{}` values and does not parse. Here two
 // parsed empty files. They need absolute, normalized names, because the parser
 // keeps the Go NewSourceFile check on the file name. The test only checks the
@@ -91,7 +91,7 @@ fn test_content_mapped_parse_cache_bundle_lifetime() {
     assert!(!cache.has(&key));
 }
 
-// Go: refcountcache_test.go:48 TestContentMappedParseCacheKeyReconstruction (tsgo#4712)
+// Go: refcountcache_test.go:49 TestContentMappedParseCacheKeyReconstruction (tsgo#4712)
 // PORT: Go `file.Hash = hash` is `set_source_file_hash`. A Rust
 // `DuplicateSourceFile` has the file text, not Go's `Hash`; its hash is the
 // hash of that text, so the duplicate shares the file's text.
@@ -292,7 +292,7 @@ fn test_ref_count_cache_acquire_existing_races_final_release() {
     }
 }
 
-// Go: refcountcache_test.go:23 setup
+// Go: refcountcache_test.go:230 setup
 fn setup(files: FileMap) -> Rc<Session> {
     bare_session(files)
 }
@@ -339,7 +339,7 @@ fn inferred_program(session: &Session) -> Rc<ts_goport::frontend::compiler::NewP
 }
 
 child_test! {
-    // Go: refcountcache_test.go:48 TestRefCountingCaches/parseCache/reuse unchanged file
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/parseCache/reuse unchanged file
     fn parse_cache_reuse_unchanged_file() {
         let session = setup(parse_cache_files());
         open(&session, MAIN_URI, "const x = 1;");
@@ -369,7 +369,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:89 TestRefCountingCaches/parseCache/release file on close
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/parseCache/release file on close
     fn parse_cache_release_file_on_close() {
         let session = setup(parse_cache_files());
         open(&session, MAIN_URI, "const x = 1;");
@@ -392,7 +392,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:114 TestRefCountingCaches/parseCache/unchanged program does not over-ref
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/parseCache/unchanged program does not over-ref
     fn parse_cache_unchanged_program_does_not_over_ref() {
         let session = setup(parse_cache_files());
         open(&session, MAIN_URI, "const x = 1;");
@@ -436,7 +436,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:172 TestRefCountingCaches/parseCache/fallback rebuild does not double-ref changed file
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/parseCache/fallback rebuild does not double-ref changed file
     fn parse_cache_fallback_rebuild_does_not_double_ref_changed_file() {
         let session = setup(files(&[(MAIN, "const x = 1;"), (UTILS, "export const util = 1;")]));
         open(&session, MAIN_URI, "const x = 1;");
@@ -493,7 +493,7 @@ fn project_entries(session: &Session) -> usize {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:216 TestRefCountingCaches/parseCache/case-only duplicate loads are released on dispose
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/parseCache/case-only duplicate loads are released on dispose
     fn parse_cache_case_only_duplicate_loads_are_released_on_dispose() {
         let main_text = "import { util as a } from \"./utils\";\nimport { util as b } from \"./UTILS\";\nconst x = a + b;";
         let session = setup(files(&[(MAIN, main_text), (UTILS, "export const util = 1;")]));
@@ -532,7 +532,7 @@ fn change_entry(session: &Rc<Session>, version: i32, text: &str) {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:256 TestRefCountingCaches/parseCache/case-only duplicate imported from multiple files is refcounted once
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/parseCache/case-only duplicate imported from multiple files is refcounted once
     fn parse_cache_case_only_duplicate_imported_from_multiple_files_is_refcounted_once() {
         // A file reached through a case-only-different file name from more than one
         // import site is parsed and acquired in the parse cache exactly once (same-casing
@@ -692,7 +692,7 @@ fn extended_owners(session: &Session, p: &str) -> Option<usize> {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:365 TestRefCountingCaches/extendedConfigCache/release extended configs with project close
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/extendedConfigCache/release extended configs with project close
     fn extended_config_cache_release_extended_configs_with_project_close() {
         let session = setup(extended_config_files());
         open(&session, MAIN_URI, "const x = 1;");
@@ -721,7 +721,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:383 TestRefCountingCaches/extendedConfigCache/release cache entries for unretained clone
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/extendedConfigCache/release cache entries for unretained clone
     fn extended_config_cache_release_cache_entries_for_unretained_clone() {
         let session = setup(extended_config_files());
         let u = uri(MAIN_URI);
@@ -763,7 +763,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:494 TestRefCountingCaches/extendedConfigCache/createProgram retains and reloads extended configs from referenced projects (ts#63950, ts#64319)
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/extendedConfigCache/createProgram retains and reloads extended configs from referenced projects (ts#63950, ts#64319)
     fn extended_config_cache_create_program_retains_and_reloads_extended_configs_from_referenced_projects() {
         const APP_CONFIG_PATH: &str = "/user/username/projects/app/tsconfig.json";
         const APP_FILE_PATH: &str = "/user/username/projects/app/index.ts";
@@ -897,7 +897,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:705 TestRefCountingCaches/failed API update preserves API references (ts#64544)
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/failed API update preserves API references (ts#64544)
     fn failed_api_update_preserves_api_references() {
         const CONFIG_FILE_NAME: &str = "/project/tsconfig.json";
         let session = setup(files(&[
@@ -952,7 +952,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: refcountcache_test.go:737 TestRefCountingCaches/session close releases the current snapshot (ts#64544)
+    // Go: refcountcache_test.go:223 TestRefCountingCaches/session close releases the current snapshot (ts#64544)
     fn session_close_releases_the_current_snapshot() {
         const FILE_NAME: &str = "/project/index.ts";
         let session = setup(files(&[(FILE_NAME, "export const value = 1;")]));

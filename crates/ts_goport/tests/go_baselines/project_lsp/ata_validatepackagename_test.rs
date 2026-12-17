@@ -17,7 +17,7 @@ fn check_status(package_name: &str, status: NameValidationResult) {
     assert_eq!(got_status, status, "status of {package_name:?}");
 }
 
-// Go: validatepackagename_test.go:13 TestValidatePackageName/name cannot be too long
+// Go: validatepackagename_test.go:11 TestValidatePackageName/name cannot be too long
 #[test]
 fn name_cannot_be_too_long() {
     let mut package_name = String::from("a");
@@ -27,19 +27,19 @@ fn name_cannot_be_too_long() {
     check_status(&package_name, ata::NAME_TOO_LONG);
 }
 
-// Go: validatepackagename_test.go:23 TestValidatePackageName/package name cannot start with dot
+// Go: validatepackagename_test.go:11 TestValidatePackageName/package name cannot start with dot
 #[test]
 fn package_name_cannot_start_with_dot() {
     check_status(".foo", ata::NAME_STARTS_WITH_DOT);
 }
 
-// Go: validatepackagename_test.go:28 TestValidatePackageName/package name cannot start with underscore
+// Go: validatepackagename_test.go:11 TestValidatePackageName/package name cannot start with underscore
 #[test]
 fn package_name_cannot_start_with_underscore() {
     check_status("_foo", ata::NAME_STARTS_WITH_UNDERSCORE);
 }
 
-// Go: validatepackagename_test.go:33 TestValidatePackageName/package non URI safe characters are not supported
+// Go: validatepackagename_test.go:11 TestValidatePackageName/package non URI safe characters are not supported
 #[test]
 fn package_non_uri_safe_characters_are_not_supported() {
     check_status("  scope  ", ata::NAME_CONTAINS_NON_URI_SAFE_CHARACTERS);
@@ -50,20 +50,20 @@ fn package_non_uri_safe_characters_are_not_supported() {
     check_status("a/b/c", ata::NAME_CONTAINS_NON_URI_SAFE_CHARACTERS);
 }
 
-// Go: validatepackagename_test.go:42 TestValidatePackageName/scoped package name is supported
+// Go: validatepackagename_test.go:11 TestValidatePackageName/scoped package name is supported
 #[test]
 fn scoped_package_name_is_supported() {
     check_status("@scope/bar", ata::NAME_OK);
 }
 
-// Go: validatepackagename_test.go:47 TestValidatePackageName/scoped name in scoped package name cannot start with dot
+// Go: validatepackagename_test.go:11 TestValidatePackageName/scoped name in scoped package name cannot start with dot
 #[test]
 fn scoped_name_in_scoped_package_name_cannot_start_with_dot() {
     check("@.scope/bar", ata::NAME_STARTS_WITH_DOT, ".scope", true);
     check("@.scope/.bar", ata::NAME_STARTS_WITH_DOT, ".scope", true);
 }
 
-// Go: validatepackagename_test.go:58 TestValidatePackageName/scoped name in scoped package name cannot start with dot#01
+// Go: validatepackagename_test.go:11 TestValidatePackageName/scoped name in scoped package name cannot start with dot#01
 #[test]
 fn scoped_name_in_scoped_package_name_cannot_start_with_dot_01() {
     check(
@@ -80,7 +80,7 @@ fn scoped_name_in_scoped_package_name_cannot_start_with_dot_01() {
     );
 }
 
-// Go: validatepackagename_test.go:69 TestValidatePackageName/scope name in scoped package name with non URI safe characters are not supported
+// Go: validatepackagename_test.go:11 TestValidatePackageName/scope name in scoped package name with non URI safe characters are not supported
 #[test]
 fn scope_name_in_scoped_package_name_with_non_uri_safe_characters_are_not_supported() {
     check(
@@ -103,13 +103,13 @@ fn scope_name_in_scoped_package_name_with_non_uri_safe_characters_are_not_suppor
     );
 }
 
-// Go: validatepackagename_test.go:84 TestValidatePackageName/package name in scoped package name cannot start with dot
+// Go: validatepackagename_test.go:11 TestValidatePackageName/package name in scoped package name cannot start with dot
 #[test]
 fn package_name_in_scoped_package_name_cannot_start_with_dot() {
     check("@scope/.bar", ata::NAME_STARTS_WITH_DOT, ".bar", false);
 }
 
-// Go: validatepackagename_test.go:91 TestValidatePackageName/package name in scoped package name cannot start with underscore
+// Go: validatepackagename_test.go:11 TestValidatePackageName/package name in scoped package name cannot start with underscore
 #[test]
 fn package_name_in_scoped_package_name_cannot_start_with_underscore() {
     check(
@@ -120,7 +120,7 @@ fn package_name_in_scoped_package_name_cannot_start_with_underscore() {
     );
 }
 
-// Go: validatepackagename_test.go:98 TestValidatePackageName/package name in scoped package name with non URI safe characters are not supported
+// Go: validatepackagename_test.go:11 TestValidatePackageName/package name in scoped package name with non URI safe characters are not supported
 #[test]
 fn package_name_in_scoped_package_name_with_non_uri_safe_characters_are_not_supported() {
     check(

@@ -57,7 +57,7 @@ fn a_printed_panic_with_no_stderr_reader_does_not_abort() {
     );
 }
 
-/// The getwd error of `new_os_system` (Go cmd/tsc/sys.go:127 `newSystem`)
+/// The getwd error of `new_os_system` (Go cmd/tsc/sys.go:124 `newSystem`)
 /// with stderr a pipe that has no reader. Go N writes the error to
 /// `os.Stderr`, gets EPIPE and ends by SIGPIPE (`os/file_unix.go`
 /// `epipecheck`), also when SIGPIPE was ignored at start. The port wrote it

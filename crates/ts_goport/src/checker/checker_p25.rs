@@ -255,7 +255,7 @@ impl Checker {
         (slot, outer_type_parameters)
     }
 
-    // Go: checker/checker.go:22929 isTypeParameterPossiblyReferenced
+    // Go: checker/checker.go:23234 isTypeParameterPossiblyReferenced
     pub fn is_type_parameter_possibly_referenced(&mut self, tp: TypeId, node: Node) -> bool {
         // If the type parameter doesn't have exactly one declaration, if there are intervening statement blocks
         // between the node and the type parameter declaration, if the node contains actual references to the
@@ -340,7 +340,7 @@ impl Checker {
         node.for_each_child(&mut |child: Node| self.contains_reference_p25(tp, child))
     }
 
-    // Go: checker/checker.go:22984 instantiateAnonymousType
+    // Go: checker/checker.go:23289 instantiateAnonymousType
     pub fn instantiate_anonymous_type(
         &mut self,
         t: TypeId,
@@ -390,7 +390,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:23011 getConditionalTypeInstantiation
+    // Go: checker/checker.go:23316 getConditionalTypeInstantiation
     pub fn get_conditional_type_instantiation(
         &mut self,
         t: TypeId,
@@ -489,7 +489,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:23044 cloneTypeParameter
+    // Go: checker/checker.go:23349 cloneTypeParameter
     pub fn clone_type_parameter(&mut self, tp: TypeId) -> TypeId {
         let result = self.new_type_parameter(tp.symbol());
         result.as_type_parameter().set_target(tp);
@@ -680,7 +680,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:23106 hasArrayOrTypeTypeConstraint
+    // Go: checker/checker.go:23433 hasArrayOrTypeTypeConstraint
     pub fn has_array_or_type_type_constraint(&mut self, type_variable: TypeId) -> bool {
         let constraint = self.get_constraint_of_type_parameter(type_variable);
         constraint.is_some()
@@ -689,7 +689,7 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:23111 instantiateMappedArrayType
+    // Go: checker/checker.go:23438 instantiateMappedArrayType
     pub fn instantiate_mapped_array_type(
         &mut self,
         array_type: TypeId,
@@ -714,7 +714,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:23119 instantiateMappedTupleType
+    // Go: checker/checker.go:23446 instantiateMappedTupleType
     pub fn instantiate_mapped_tuple_type(
         &mut self,
         tuple_type: TypeId,
@@ -794,7 +794,7 @@ impl Checker {
         self.create_tuple_type_ex(&new_element_types, &new_element_infos, new_readonly)
     }
 
-    // Go: checker/checker.go:23172 instantiateMappedTypeTemplate
+    // Go: checker/checker.go:23499 instantiateMappedTypeTemplate
     pub fn instantiate_mapped_type_template(
         &mut self,
         t: TypeId,
@@ -829,7 +829,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:23186 getModifiedReadonlyState
+// Go: checker/checker.go:23513 getModifiedReadonlyState
 pub fn get_modified_readonly_state(state: bool, modifiers: MappedTypeModifiers) -> bool {
     if modifiers.intersects(MappedTypeModifiers::INCLUDE_READONLY) {
         return true;
@@ -840,7 +840,7 @@ pub fn get_modified_readonly_state(state: bool, modifiers: MappedTypeModifiers) 
 }
 
 impl Checker {
-    // Go: checker/checker.go:23196 getTypeParameterFromMappedType
+    // Go: checker/checker.go:23523 getTypeParameterFromMappedType
     pub fn get_type_parameter_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let mut type_parameter = self.get(t.as_mapped_type().mapped_type_parameter());
         if type_parameter.is_nil() {
@@ -853,7 +853,7 @@ impl Checker {
         type_parameter
     }
 
-    // Go: checker/checker.go:23204 getConstraintTypeFromMappedType
+    // Go: checker/checker.go:23531 getConstraintTypeFromMappedType
     pub fn get_constraint_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let slot = t.as_mapped_type().mapped_constraint_type();
         let constraint_type = self.get(slot);
@@ -871,7 +871,7 @@ impl Checker {
         self.finish(frame, slot, constraint_type)
     }
 
-    // Go: checker/checker.go:23212 getNameTypeFromMappedType
+    // Go: checker/checker.go:23539 getNameTypeFromMappedType
     pub fn get_name_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let m = t.as_mapped_type();
         let name_type_node = m.declaration().name_type();
@@ -888,7 +888,7 @@ impl Checker {
         name_type
     }
 
-    // Go: checker/checker.go:23223 getTemplateTypeFromMappedType
+    // Go: checker/checker.go:23550 getTemplateTypeFromMappedType
     pub fn get_template_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let mut template_type = self.get(t.as_mapped_type().template_type());
         if template_type.is_nil() {
@@ -910,14 +910,14 @@ impl Checker {
         template_type
     }
 
-    // Go: checker/checker.go:23235 isMappedTypeWithKeyofConstraintDeclaration
+    // Go: checker/checker.go:23562 isMappedTypeWithKeyofConstraintDeclaration
     pub fn is_mapped_type_with_keyof_constraint_declaration(&self, t: TypeId) -> bool {
         let constraint_declaration = self.get_constraint_declaration_for_mapped_type(t);
         is_type_operator_node(constraint_declaration)
             && constraint_declaration.operator() == SyntaxKind::KeyOfKeyword
     }
 
-    // Go: checker/checker.go:23240 getConstraintDeclarationForMappedType
+    // Go: checker/checker.go:23567 getConstraintDeclarationForMappedType
     pub fn get_constraint_declaration_for_mapped_type(&self, t: TypeId) -> Node {
         t.as_mapped_type()
             .declaration()
@@ -925,7 +925,7 @@ impl Checker {
             .constraint()
     }
 
-    // Go: checker/checker.go:23244 getApparentMappedTypeKeys
+    // Go: checker/checker.go:23571 getApparentMappedTypeKeys
     pub fn get_apparent_mapped_type_keys(
         &mut self,
         name_type: TypeId,
@@ -947,7 +947,7 @@ impl Checker {
         self.get_union_type(&mapped_keys)
     }
 
-    // Go: checker/checker.go:23253 forEachMappedTypePropertyKeyTypeAndIndexSignatureKeyType
+    // Go: checker/checker.go:23580 forEachMappedTypePropertyKeyTypeAndIndexSignatureKeyType
     pub fn for_each_mapped_type_property_key_type_and_index_signature_key_type(
         &mut self,
         t: TypeId,
@@ -976,7 +976,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:23268 instantiateReverseMappedType
+    // Go: checker/checker.go:23595 instantiateReverseMappedType
     pub fn instantiate_reverse_mapped_type(&mut self, t: TypeId, m: MapperId) -> TypeId {
         let r_mapped_type = t.as_reverse_mapped_type().mapped_type();
         let r_constraint_type = t.as_reverse_mapped_type().constraint_type();
@@ -1005,7 +1005,7 @@ impl Checker {
         // Nested invocation of `inferTypeForHomomorphicMappedType` or the `source` instantiated into something unmappable
     }
 
-    // Go: checker/checker.go:23286 instantiateTypeAlias
+    // Go: checker/checker.go:23613 instantiateTypeAlias
     pub fn instantiate_type_alias(&mut self, alias: TypeAliasId, m: MapperId) -> TypeAliasId {
         if alias.is_nil() {
             return TypeAliasId::NIL;
@@ -1014,7 +1014,7 @@ impl Checker {
         TypeAliasId::new(&self.heap, alias.symbol(), self.list(&type_arguments))
     }
 
-    // Go: checker/checker.go:23293 instantiateTypes
+    // Go: checker/checker.go:23620 instantiateTypes
     pub fn instantiate_types(&mut self, types: &[TypeId], m: MapperId) -> Vec<TypeId> {
         self.instantiate_list(types, m, Checker::instantiate_type)
     }
@@ -1036,7 +1036,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:23301 instantiateSignatures
+    // Go: checker/checker.go:23628 instantiateSignatures
     pub fn instantiate_signatures(
         &mut self,
         signatures: &[SignatureId],
@@ -1045,7 +1045,7 @@ impl Checker {
         self.instantiate_list(signatures, m, Checker::instantiate_signature)
     }
 
-    // Go: checker/checker.go:23305 instantiateIndexInfos
+    // Go: checker/checker.go:23632 instantiateIndexInfos
     pub fn instantiate_index_infos(
         &mut self,
         index_infos: &[IndexInfoId],
@@ -1054,7 +1054,7 @@ impl Checker {
         self.instantiate_list(index_infos, m, Checker::instantiate_index_info)
     }
 
-    // Go: checker/checker.go:23309 instantiateList
+    // Go: checker/checker.go:23636 instantiateList
     // PORT: Go returns the input slice itself when nothing changes. Rust
     // returns an owned copy in that case.
     pub fn instantiate_list<T: Copy + PartialEq>(
@@ -1101,7 +1101,7 @@ impl Checker {
         None
     }
 
-    // Go: checker/checker.go:23325 tryGetTypeFromTypeNode
+    // Go: checker/checker.go:23652 tryGetTypeFromTypeNode
     pub fn try_get_type_from_type_node(&mut self, node: Node) -> TypeId {
         let type_node = node.type_();
         if type_node.is_some() {
@@ -1110,7 +1110,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:23333 getTypeFromTypeNode
+    // Go: checker/checker.go:23660 getTypeFromTypeNode
     pub fn get_type_from_type_node(&mut self, node: Node) -> TypeId {
         let t = if self.has_frames() && is_in_js_file(node) && self.is_type_for_reader(node) {
             self.report_to_reader(|c| c.get_type_from_type_node_worker(node))
@@ -1201,7 +1201,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:23426 getTypeFromThisTypeNode
+    // Go: checker/checker.go:23761 getTypeFromThisTypeNode
     pub fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -1213,7 +1213,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:23434 getThisType
+    // Go: checker/checker.go:23769 getThisType
     pub fn get_this_type(&mut self, node: Node) -> TypeId {
         let container = get_this_container(
             node,  /*includeArrowFunctions*/
@@ -1246,7 +1246,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:23448 getTypeFromLiteralTypeNode
+    // Go: checker/checker.go:23783 getTypeFromLiteralTypeNode
     pub fn get_type_from_literal_type_node(&mut self, node: Node) -> TypeId {
         if node.literal().kind() == SyntaxKind::NullKeyword {
             return self.null_type;
@@ -1262,7 +1262,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:23459 getTypeFromTypeLiteralOrFunctionOrConstructorTypeNode
+    // Go: checker/checker.go:23794 getTypeFromTypeLiteralOrFunctionOrConstructorTypeNode
     pub fn get_type_from_type_literal_or_function_or_constructor_type_node(
         &mut self,
         node: Node,
@@ -1287,7 +1287,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:23475 getTypeFromIndexedAccessTypeNode
+    // Go: checker/checker.go:23810 getTypeFromIndexedAccessTypeNode
     pub fn get_type_from_indexed_access_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -1308,7 +1308,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:23486 getTypeFromTypeOperatorNode
+    // Go: checker/checker.go:23821 getTypeFromTypeOperatorNode
     pub fn get_type_from_type_operator_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -1337,7 +1337,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:23508 getESSymbolLikeTypeForNode
+    // Go: checker/checker.go:23843 getESSymbolLikeTypeForNode
     pub fn get_es_symbol_like_type_for_node(&mut self, node: Node) -> TypeId {
         if is_valid_es_symbol_declaration(node) {
             let symbol = self.get_symbol_of_node(node);
@@ -1361,7 +1361,7 @@ impl Checker {
         self.es_symbol_type
     }
 
-    // Go: checker/checker.go:23529 getTypeFromTypeReference
+    // Go: checker/checker.go:23864 getTypeFromTypeReference
     pub fn get_type_from_type_reference(&mut self, node: Node) -> TypeId {
         // PORT: a cache hit reads the links once. The miss path stores the
         // result and returns it, which is what Go reads back from the links.
@@ -1427,7 +1427,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:23561 getDistributedTypeFromTypeParameter
+    // Go: checker/checker.go:23907 getDistributedTypeFromTypeParameter
     pub fn get_distributed_type_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         let mut distributed_type = self.get(t.as_type_parameter().distributed_type());
         if distributed_type.is_nil() {
@@ -1469,7 +1469,7 @@ impl Checker {
         self.finish(frame, slot, result)
     }
 
-    // Go: checker/checker.go:23571 getNonDistributedTypeParameter
+    // Go: checker/checker.go:23936 getNonDistributedTypeParameter
     pub fn get_non_distributed_type_parameter(&self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_distributed()
         {
@@ -1559,7 +1559,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:23639 getSymbolFromTypeReference
+    // Go: checker/checker.go:24010 getSymbolFromTypeReference
     pub fn get_symbol_from_type_reference(&mut self, node: Node) -> SymbolId {
         let mut linked = self.linked_symbol(node);
         if linked.is_nil() {
@@ -1577,7 +1577,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:23649 resolveTypeReferenceName
+    // Go: checker/checker.go:24020 resolveTypeReferenceName
     pub fn resolve_type_reference_name(
         &mut self,
         type_reference: Node,
@@ -1604,7 +1604,7 @@ impl Checker {
         self.get_unresolved_symbol_for_entity_name(name)
     }
 
-    // Go: checker/checker.go:23664 getUnresolvedSymbolForEntityName
+    // Go: checker/checker.go:24035 getUnresolvedSymbolForEntityName
     pub fn get_unresolved_symbol_for_entity_name(&mut self, name: Node) -> SymbolId {
         let identifier = match name.kind() {
             SyntaxKind::QualifiedName => name.right(),
@@ -1643,7 +1643,7 @@ impl Checker {
         self.unknown_symbol
     }
 
-    // Go: checker/checker.go:23701 getSymbolPath
+    // Go: checker/checker.go:24072 getSymbolPath
     pub fn get_symbol_path(&self, symbol: SymbolId) -> String {
         let parent = symbol.parent();
         if parent.is_some() {
@@ -1652,7 +1652,7 @@ impl Checker {
         symbol.name().to_string()
     }
 
-    // Go: checker/checker.go:23708 getTypeReferenceType
+    // Go: checker/checker.go:24079 getTypeReferenceType
     pub fn get_type_reference_type(&mut self, node: Node, symbol: SymbolId) -> TypeId {
         if symbol == self.unknown_symbol {
             return self.error_type;
@@ -1767,7 +1767,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:23578 isSimpleIdentifierTypeReference
+// Go: checker/checker.go:23943 isSimpleIdentifierTypeReference
 pub fn is_simple_identifier_type_reference(node: Node) -> bool {
     is_type_reference_node(node)
         && is_identifier(node.type_name())

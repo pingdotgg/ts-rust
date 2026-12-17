@@ -13,7 +13,7 @@ use std::time::SystemTime;
 /// Shared handle to a parse task. Go shares `*projectReferenceParseTask`.
 pub type ProjectReferenceParseTaskRef = Rc<RefCell<ProjectReferenceParseTask>>;
 
-// Go: projectreferenceparser.go:13 projectReferenceParseTask
+// Go: projectreferenceparser.go:14 projectReferenceParseTask
 #[derive(Default)]
 pub struct ProjectReferenceParseTask {
     pub config_name: String,
@@ -48,7 +48,7 @@ impl ProjectReferenceParseTask {
     }
 }
 
-// Go: projectreferenceparser.go:34 createProjectReferenceParseTasks
+// Go: projectreferenceparser.go:35 createProjectReferenceParseTasks
 #[must_use]
 pub fn create_project_reference_parse_tasks(
     project_references: &[String],
@@ -64,7 +64,7 @@ pub fn create_project_reference_parse_tasks(
         .collect()
 }
 
-// Go: projectreferenceparser.go:42 projectReferenceParser
+// Go: projectreferenceparser.go:43 projectReferenceParser
 // PORT: single-threaded. Go `core.WorkGroup` in single-threaded mode is a
 // LIFO stack of closures; `queue` holds the queued tasks in the same order.
 // Go `collections.SyncMap` is a plain map.
@@ -107,7 +107,7 @@ impl<'a> ProjectReferenceParser<'a> {
         self.init_mapper(&tasks);
     }
 
-    // Go: core/workgroup.go:67 (*singleThreadedWorkGroup).RunAndWait
+    // Go: core/workgroup.go:81 (*singleThreadedWorkGroup).RunAndWait
     // PORT: each popped entry is the Go queued closure
     // `task.parse(p); p.start(task.subTasks)`. Unless single threaded, Go
     // runs it on its own goroutine (core/workgroup.go:38
@@ -134,7 +134,7 @@ impl<'a> ProjectReferenceParser<'a> {
         }
     }
 
-    // Go: projectreferenceparser.go:54 (*projectReferenceParser).start
+    // Go: projectreferenceparser.go:58 (*projectReferenceParser).start
     pub fn start(&mut self, tasks: &mut [ProjectReferenceParseTaskRef]) {
         for task in tasks.iter_mut() {
             let path = self.loader.to_path(&task.borrow().config_name);
@@ -148,7 +148,7 @@ impl<'a> ProjectReferenceParser<'a> {
         }
     }
 
-    // Go: projectreferenceparser.go:69 (*projectReferenceParser).initMapper
+    // Go: projectreferenceparser.go:79 (*projectReferenceParser).initMapper
     pub fn init_mapper(&mut self, tasks: &[ProjectReferenceParseTaskRef]) {
         let total_references = self.tasks_by_file_name.len() + 1;
         {
@@ -191,7 +191,7 @@ impl<'a> ProjectReferenceParser<'a> {
         }
     }
 
-    // Go: projectreferenceparser.go:79 (*projectReferenceParser).initMapperWorker
+    // Go: projectreferenceparser.go:89 (*projectReferenceParser).initMapperWorker
     // PORT: Go `collections.Set[*projectReferenceParseTask]` keys by pointer;
     // `seen` keys by the `Rc` pointer.
     pub fn init_mapper_worker(
@@ -301,7 +301,7 @@ impl MapperLoader {
         }
     }
 
-    // Go: fileloader.go:239 (*fileLoader).toPath
+    // Go: fileloader.go:249 (*fileLoader).toPath
     #[must_use]
     pub fn to_path(&self, file: &str) -> Path {
         to_path(
@@ -356,7 +356,7 @@ impl ProjectReferenceFileMapper {
     // PORT: Go `&projectReferenceFileMapperBuilder{projectReferenceFileMapper:
     // &projectReferenceFileMapper{config: p.opts.Config,
     // useSourceOfProjectReference: p.opts.canUseProjectReferenceSource()},
-    // host: p.host}` (fileloader.go:340 addProjectReferenceTasks, ts#64519).
+    // host: p.host}` (fileloader.go:355 addProjectReferenceTasks, ts#64519).
     #[must_use]
     pub fn new(opts: &ProgramConfig, host: Rc<dyn CompilerHost>) -> Self {
         let host: Rc<dyn ResolutionHost> = Rc::new(CompilerResolutionHost::new(host));

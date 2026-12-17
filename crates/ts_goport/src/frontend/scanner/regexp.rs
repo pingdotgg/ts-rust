@@ -1577,7 +1577,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
         let start = self.pos();
         while self.pos() < self.end {
             let ch = self.char();
-            // Go: scanner/scanner.go:2236 isWordCharacter
+            // Go: scanner/scanner.go:2287 isWordCharacter
             // PORT: inlined; the scanner_util.rs copy is private and takes `char`.
             if !rune(ch).is_some_and(|c| is_ascii_letter(c) || is_digit(c) || c == '_') {
                 break;
@@ -1642,7 +1642,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
         rune_to_bytes(ch)
     }
 
-    // Go: scanner/regexp.go:1059 scanExpectedChar
+    // Go: scanner/regexp.go:1064 scanExpectedChar
     fn scan_expected_char(&mut self, ch: i32) {
         if self.char() == ch {
             self.inc_pos(1);
@@ -1652,7 +1652,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
         }
     }
 
-    // Go: scanner/regexp.go:1067 scanDigits
+    // Go: scanner/regexp.go:1072 scanDigits
     fn scan_digits(&mut self) {
         let start = self.pos();
         while self.pos() < self.end && rune(self.char()).is_some_and(is_digit) {
@@ -1662,7 +1662,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
         self.scanner.set_token_value(&value);
     }
 
-    // Go: scanner/regexp.go:1075 run
+    // Go: scanner/regexp.go:1080 run
     pub fn run(&mut self) {
         // Regular expressions are checked more strictly when either in 'u' or 'v' mode, or
         // when not using the looser interpretation of the syntax from ECMA-262 Annex B.
@@ -1773,7 +1773,7 @@ fn code_point_to_surrogate_pair_i32(ch: i32) -> (i32, i32) {
     (0xD800 + ((r >> 10) & 0x3FF), 0xDC00 + (r & 0x3FF))
 }
 
-// Go: stringutil/util.go:323 EncodeJSStringRune
+// Go: stringutil/util.go:325 EncodeJSStringRune
 // PORT: byte form of `scanner_util::encode_js_string_rune`. A lone surrogate
 // becomes the same port form unit (see `scanner_util::GO_STRING_MARKER`), so
 // these bytes match what `scan_escape_sequence` returns. Other runes are their
@@ -1787,7 +1787,7 @@ fn encode_js_string_rune_bytes(ch: i32) -> Vec<u8> {
     }
 }
 
-// Go: stringutil/util.go:334 DecodeJSStringRune
+// Go: stringutil/util.go:336 DecodeJSStringRune
 // PORT: byte form of `scanner_util::decode_js_string_rune`. It reads one
 // port form unit (see `scanner_util::GO_STRING_MARKER`) from the valid
 // UTF-8 prefix, and keeps the Go `utf8.DecodeRuneInString` results for

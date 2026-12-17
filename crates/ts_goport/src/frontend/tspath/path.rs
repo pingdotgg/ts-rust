@@ -294,7 +294,7 @@ pub fn combine_paths(first_path: &str, paths: &[&str]) -> String {
 
 // Go: tspath/rooted_path.go:737 (`RootedDirectoryPath.ResolveFile`) and :794
 // (`ResolveDirectory`): the `canAppendPathWithoutNormalization` fast path
-// (rooted_path.go:841) with `appendPathToDirectory` (rooted_path.go:853).
+// (rooted_path.go:841) with `appendPathToDirectory` (rooted_path.go:895).
 /// `normalize_path(&combine_paths(directory, &[path]))` when that is just
 /// `directory`, a separator and `path`: `directory` is not empty and is
 /// normal (`is_normalized_path`), and `path` is a relative path with no
@@ -1552,7 +1552,7 @@ pub fn to_rooted_path(path: &str, current_directory: &str) -> String {
     normalized
 }
 
-// Go: tspath/rooted_path.go:784 RootedDirectoryPath.ResolveDirectory (ts#64159)
+// Go: tspath/rooted_path.go:787 RootedDirectoryPath.ResolveDirectory (ts#64159)
 /// `path` in the rooted normal directory `directory`. Not always below it: a
 /// backslash is a separator, and "\\" and "c:" are roots.
 /// A relative `path` with a query or fragment in a URL directory, and a
@@ -1570,21 +1570,21 @@ pub fn resolve_directory(directory: &str, path: &str) -> String {
     if is_relative && has_url_root(directory) && path.contains(['?', '#']) {
         crate::core::go_panic("relative URL path must not contain a query or fragment".to_string());
     }
-    // Go: tspath/rooted_path.go:847 isNormalizedSlashesRelativePath
+    // Go: tspath/rooted_path.go:862 isNormalizedSlashesRelativePath
     if !is_relative || path.contains('\\') {
         return to_rooted_path(path, directory);
     }
-    // Go: tspath/rooted_path.go:853 appendPathToDirectory
+    // Go: tspath/rooted_path.go:895 appendPathToDirectory
     let has_separator = has_trailing_directory_separator(directory);
     let separator = if has_separator { "" } else { "/" };
     let mut resolved = [directory, separator, path].concat();
-    // Go: tspath/rooted_path.go:841 canAppendPathWithoutNormalization
+    // Go: tspath/rooted_path.go:856 canAppendPathWithoutNormalization
     if has_relative_path_segment(path) || has_trailing_directory_separator(path) {
         // Go `getNormalizedAbsolutePathFromNormalizedSlashes` (path.go:424):
         // the rooted text has no backslash, so this is the same text.
         resolved = get_normalized_absolute_path(&resolved, "");
     }
-    // Go: tspath/rooted_path.go:803 rootedFilePathFromResolved
+    // Go: tspath/rooted_path.go:818 rootedFilePathFromResolved
     if has_rooted_url_suffix(&resolved) {
         crate::core::go_panic("path must not contain a URL query or fragment".to_string());
     }
@@ -2057,7 +2057,7 @@ pub fn contains_rooted_path(
         || relative.starts_with('/')
 }
 
-// Go: tspath/pathkey.go:155 PathKey.ContainsPath (ts#64159)
+// Go: tspath/pathkey.go:168 PathKey.ContainsPath (ts#64159)
 // ContainsPath checks whether child is contained within or equal to p.
 // Both keys must have been created with the same CaseSensitivity.
 // PORT: `parent` and `child` are path keys (`to_path` of a rooted, normal
@@ -2092,7 +2092,7 @@ pub fn contains_path_key(parent: &str, child: &str) -> bool {
 }
 
 impl Path {
-    // Go: tspath/pathkey.go:155 PathKey.ContainsPath (ts#64159)
+    // Go: tspath/pathkey.go:168 PathKey.ContainsPath (ts#64159)
     // ContainsPath checks whether child is contained within or equal to p.
     // PORT: `Path` is Go's `PathKey` (the pin has no `Path` type), so this is
     // `contains_path_key`: the roots compare without case ("C:/x" holds
@@ -2428,7 +2428,7 @@ mod unicode_case_tests {
     use super::{compare_strings_case_insensitive, to_path};
 
     // Go `ToPath` on a case-insensitive host (macOS, Windows) lowers with
-    // `unicode.ToLower` (tspath/path.go:674 ToFileNameLowerCase). The pin N
+    // `unicode.ToLower` (tspath/path.go:665 ToFileNameLowerCase). The pin N
     // oracle is go1.27.1 (Unicode 17.0.0), where U+A7CB lowers to U+0264 and
     // U+10D50 to U+10D70. go1.26.8 (Unicode 15.0.0) kept them.
     #[test]

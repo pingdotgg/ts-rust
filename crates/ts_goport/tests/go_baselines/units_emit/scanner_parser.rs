@@ -39,7 +39,7 @@ fn parse(name: &str, text: &str, kind: ScriptKind) -> Arc<SourceFile> {
     )
 }
 
-// Go: scanner/scanner_test.go:13 TestScanStringPreservesLoneSurrogates
+// Go: scanner/scanner_test.go:15 TestScanStringPreservesLoneSurrogates
 // PORT: Go strings hold lone surrogates as WTF-8 bytes. The port keeps them
 // in its Go string form (`scanner_util::GO_STRING_MARKER`), which
 // `encode_js_string_rune` also writes.
@@ -56,7 +56,7 @@ fn test_scan_string_preserves_lone_surrogates() {
     assert_eq!(s.token_value(), expected);
 }
 
-// Go: scanner/scanner_test.go:95 TestScanSourceKeyword
+// Go: scanner/scanner_test.go:101 TestScanSourceKeyword
 #[test]
 fn test_scan_source_keyword() {
     let mut s = new_scanner();
@@ -528,7 +528,7 @@ fn test_missing_typedef_name_error_starts_one_go_byte_back() {
     assert_eq!(found, [(15, 22)]);
 }
 
-// Go: parser/parser_test.go:284 TestJSDocTypeSourcePropagatesToConstructedReparse
+// Go: parser/parser_test.go:173 TestJSDocTypeSourcePropagatesToConstructedReparse
 #[test]
 fn test_js_doc_type_source_propagates_to_constructed_reparse() {
     let source_text = r#"/**
@@ -554,7 +554,7 @@ function foo(options) {}"#;
     );
 }
 
-// Go: parser/parser_test.go:490 TestJSDocAugmentsHeritage (ts#64072)
+// Go: parser/parser_test.go:200 TestJSDocAugmentsHeritage (ts#64072)
 // PORT: Go runs the cases in parallel; here they run in turn, each with a
 // file of its own.
 #[test]
@@ -708,7 +708,7 @@ const LAZY_JS_DOC: &str = "/** Lazy. */\nfunction f() {}\n/** See {@link f}. */\
 
 // PORT: no Go counterpart. Go `JSDoc` of a TS file parses a comment
 // without `@see` or `@link` at the first call and keeps the nodes in
-// `jsdocCache` (ast.go:2745 resolveJSDoc). So a second call gives the same
+// `jsdocCache` (ast.go:2681 resolveJSDoc). So a second call gives the same
 // nodes, and `EagerJSDoc` (ast.go:1581), which never parses, gives them from
 // then on.
 #[test]

@@ -23,7 +23,7 @@ use goport_cell::heap_struct;
 use goport_cell::list::{List, Scalar};
 
 heap_struct! {
-    // Go: ast/flow.go:43 FlowNode
+    // Go: ast/flow.go:30 FlowNode
     /// Go `*ast.FlowNode`. A binder makes it in the memory of its file, or a
     /// checker in its own.
     pub struct FlowNodeId: (20) {
@@ -345,7 +345,7 @@ pub struct FlowSwitchClauseData {
 }
 
 impl FlowSwitchClauseData {
-    // Go: ast/flow.go:67 IsEmpty
+    // Go: ast/flow.go:68 IsEmpty
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.clause_start == self.clause_end

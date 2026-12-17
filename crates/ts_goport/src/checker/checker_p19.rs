@@ -7,7 +7,7 @@ use crate::prelude::*;
 use std::hash::Hasher as _;
 
 impl Checker {
-    // Go: checker/checker.go:17205 checkDeclarationInitializer
+    // Go: checker/checker.go:17300 checkDeclarationInitializer
     pub fn check_declaration_initializer(
         &mut self,
         declaration: Node,
@@ -93,7 +93,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:17259 getPropertyNameFromBindingElement
+    // Go: checker/checker.go:17353 getPropertyNameFromBindingElement
     pub fn get_property_name_from_binding_element(&mut self, e: Node) -> String {
         let expr_type = self.get_literal_type_from_property_name(e.property_name_or_name());
         if self.is_type_usable_as_property_name(expr_type) {
@@ -102,7 +102,7 @@ impl Checker {
         INTERNAL_SYMBOL_NAME_MISSING.to_string()
     }
 
-    // Go: checker/checker.go:17267 padTupleType
+    // Go: checker/checker.go:17361 padTupleType
     pub fn pad_tuple_type(&mut self, t: TypeId, pattern: Node) -> TypeId {
         let pattern_elements = pattern.elements();
         if t.target_tuple_type()
@@ -145,7 +145,7 @@ impl Checker {
         self.create_tuple_type_ex(&element_types, &element_infos, readonly)
     }
 
-    // Go: checker/checker.go:17291 widenTypeInferredFromInitializer
+    // Go: checker/checker.go:17385 widenTypeInferredFromInitializer
     pub fn widen_type_inferred_from_initializer(&mut self, declaration: Node, t: TypeId) -> TypeId {
         let widened = self.get_widened_literal_type_for_initializer(declaration, t);
         if is_in_js_file(declaration) {
@@ -163,7 +163,7 @@ impl Checker {
         widened
     }
 
-    // Go: checker/checker.go:17306 getWidenedLiteralTypeForInitializer
+    // Go: checker/checker.go:17400 getWidenedLiteralTypeForInitializer
     pub fn get_widened_literal_type_for_initializer(
         &mut self,
         declaration: Node,
@@ -179,7 +179,7 @@ impl Checker {
         self.get_widened_literal_type(t)
     }
 
-    // Go: checker/checker.go:17313 getTypeOfFuncClassEnumModule
+    // Go: checker/checker.go:17407 getTypeOfFuncClassEnumModule
     pub fn get_type_of_func_class_enum_module(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let mut t = self.get(links.resolved_type());
@@ -191,7 +191,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:17321 getTypeOfFuncClassEnumModuleWorker
+    // Go: checker/checker.go:17415 getTypeOfFuncClassEnumModuleWorker
     pub fn get_type_of_func_class_enum_module_worker(&mut self, symbol: SymbolId) -> TypeId {
         let flags = symbol.flags();
         let value_declaration = symbol.value_declaration();
@@ -225,7 +225,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:17345 getBaseTypeVariableOfClass
+    // Go: checker/checker.go:17439 getBaseTypeVariableOfClass
     pub fn get_base_type_variable_of_class(&mut self, symbol: SymbolId) -> TypeId {
         let declared = self.get_declared_type_of_class_or_interface(symbol);
         let base_constructor_type = self.get_base_constructor_type_of_class(declared);
@@ -251,7 +251,7 @@ impl Checker {
      * * anyType if the extends expression has type any, or
      * * an object type with at least one construct signature.
      */
-    // Go: checker/checker.go:17366 getBaseConstructorTypeOfClass
+    // Go: checker/checker.go:17460 getBaseConstructorTypeOfClass
     pub fn get_base_constructor_type_of_class(&mut self, t: TypeId) -> TypeId {
         let slot = t.as_interface_type().resolved_base_constructor_type();
         let known = self.get(slot);
@@ -345,7 +345,7 @@ impl Checker {
         base_constructor_type
     }
 
-    // Go: checker/checker.go:17418 isFunctionType
+    // Go: checker/checker.go:17512 isFunctionType
     pub fn is_function_type(&mut self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::OBJECT)
             && !self
@@ -353,7 +353,7 @@ impl Checker {
                 .is_empty()
     }
 
-    // Go: checker/checker.go:17422 isConstructorType
+    // Go: checker/checker.go:17516 isConstructorType
     pub fn is_constructor_type(&mut self, t: TypeId) -> bool {
         if !self
             .get_signatures_of_type(t, SignatureKind::CONSTRUCT)
@@ -370,7 +370,7 @@ impl Checker {
 
     // A type is a mixin constructor if it has a single construct signature taking no type parameters and a single
     // rest parameter of type any[].
-    // Go: checker/checker.go:17435 isMixinConstructorType
+    // Go: checker/checker.go:17529 isMixinConstructorType
     pub fn is_mixin_constructor_type(&mut self, t: TypeId) -> bool {
         let signatures = self.get_signatures_of_type(t, SignatureKind::CONSTRUCT);
         if signatures.len() == 1 {
@@ -388,12 +388,12 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:17447 signatureHasRestParameter
+    // Go: checker/checker.go:17541 signatureHasRestParameter
     pub fn signature_has_rest_parameter(&self, sig: SignatureId) -> bool {
         sig.has_rest_parameter()
     }
 
-    // Go: checker/checker.go:17451 getTypeOfParameter
+    // Go: checker/checker.go:17545 getTypeOfParameter
     pub fn get_type_of_parameter(&mut self, symbol: SymbolId) -> TypeId {
         let declaration = symbol.value_declaration();
         let t = self.get_type_of_symbol(symbol);
@@ -423,7 +423,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:17456 getConstraintOfType
+    // Go: checker/checker.go:17550 getConstraintOfType
     pub fn get_constraint_of_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
@@ -436,7 +436,7 @@ impl Checker {
         self.get_base_constraint_of_type(t)
     }
 
-    // Go: checker/checker.go:17468 getConstraintOfTypeParameter
+    // Go: checker/checker.go:17562 getConstraintOfTypeParameter
     pub fn get_constraint_of_type_parameter(&mut self, type_parameter: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(type_parameter) {
             return self.get_constraint_from_type_parameter(type_parameter);
@@ -445,7 +445,7 @@ impl Checker {
     }
 
     // This is a worker function. Use getConstraintOfTypeParameter which guards against circular constraints
-    // Go: checker/checker.go:17480 getConstraintFromTypeParameter
+    // Go: checker/checker.go:17574 getConstraintFromTypeParameter
     pub fn get_constraint_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         if !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return TypeId::NIL;
@@ -490,7 +490,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17518 getConstraintOrUnknownFromTypeParameter
+    // Go: checker/checker.go:17612 getConstraintOrUnknownFromTypeParameter
     pub fn get_constraint_or_unknown_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         let result = self.get_constraint_from_type_parameter(t);
         if result.is_some() {
@@ -500,7 +500,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:17523 getInferredTypeParameterConstraint
+    // Go: checker/checker.go:17617 getInferredTypeParameterConstraint
     pub fn get_inferred_type_parameter_constraint(
         &mut self,
         t: TypeId,
@@ -592,7 +592,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17596 getTypeParametersForTypeReferenceOrImport
+    // Go: checker/checker.go:17690 getTypeParametersForTypeReferenceOrImport
     pub fn get_type_parameters_for_type_reference_or_import(&mut self, node: Node) -> Span<TypeId> {
         let t = self.get_type_from_type_node(node);
         if !self.is_error_type(t) {
@@ -604,7 +604,7 @@ impl Checker {
         List::NIL.all()
     }
 
-    // Go: checker/checker.go:17607 getTypeParametersForTypeAndSymbol
+    // Go: checker/checker.go:17701 getTypeParametersForTypeAndSymbol
     pub fn get_type_parameters_for_type_and_symbol(
         &mut self,
         t: TypeId,
@@ -625,7 +625,7 @@ impl Checker {
         List::NIL.all()
     }
 
-    // Go: checker/checker.go:17621 getEffectiveTypeArgumentAtIndex
+    // Go: checker/checker.go:17715 getEffectiveTypeArgumentAtIndex
     pub fn get_effective_type_argument_at_index(
         &mut self,
         node: Node,
@@ -701,7 +701,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17657 getConstraintOfConditionalType
+    // Go: checker/checker.go:17764 getConstraintOfConditionalType
     pub fn get_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
             if self.has_forms_to_ask(t) {
@@ -720,7 +720,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17664 getConstraintFromConditionalType
+    // Go: checker/checker.go:17771 getConstraintFromConditionalType
     // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let constraint = self.get_constraint_of_distributive_conditional_type(t);
@@ -730,7 +730,7 @@ impl Checker {
         self.get_default_constraint_of_conditional_type(t)
     }
 
-    // Go: checker/checker.go:17672 getDefaultConstraintOfConditionalType
+    // Go: checker/checker.go:17779 getDefaultConstraintOfConditionalType
     pub fn get_default_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_default_constraint());
@@ -772,7 +772,7 @@ impl Checker {
         form == t
     }
 
-    // Go: checker/checker.go:17693 getConstraintOfDistributiveConditionalType
+    // Go: checker/checker.go:17800 getConstraintOfDistributiveConditionalType
     // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.is_restrictive_in_job(t) {
@@ -850,7 +850,7 @@ impl Checker {
         self.no_constraint_type
     }
 
-    // Go: checker/checker.go:17728 getDeclaredTypeOfClassOrInterface
+    // Go: checker/checker.go:17835 getDeclaredTypeOfClassOrInterface
     pub fn get_declared_type_of_class_or_interface(&mut self, symbol: SymbolId) -> TypeId {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
@@ -919,7 +919,7 @@ impl Checker {
      * to "this" in its body, if all base types are interfaces,
      * and if none of the base interfaces have a "this" type.
      */
-    // Go: checker/checker.go:17765 isThislessInterface
+    // Go: checker/checker.go:17872 isThislessInterface
     fn is_thisless_interface(&mut self, symbol: SymbolId) -> bool {
         for declaration in symbol.declarations() {
             if is_interface_declaration(declaration) {
@@ -970,7 +970,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:17786 CacheHashKey
+// Go: checker/checker.go:17893 CacheHashKey
 // PORT: Go `CacheHashKey` is an `xxh3.Uint128` (`{Hi, Lo uint64}`). It is
 // 4-byte aligned so cache entries with a 4-byte value take 20 bytes, not 24.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -991,7 +991,7 @@ impl std::hash::Hash for CacheHashKey {
 }
 
 impl CacheHashKey {
-    // Go: checker/checker.go:17788 CacheHashKey.IsZero
+    // Go: checker/checker.go:17895 CacheHashKey.IsZero
     pub fn is_zero(&self) -> bool {
         self.hi == 0 && self.lo == 0
     }
@@ -1014,7 +1014,7 @@ pub fn text_key(text: &str) -> CacheHashKey {
     b.hash()
 }
 
-// Go: checker/checker.go:17792 keyBuilder
+// Go: checker/checker.go:17899 keyBuilder
 // PORT: Go puts the bytes of a key in a buffer and hashes them with xxh3.
 // Nothing prints or sorts a key, so another good hash gives the same program.
 // PERF: this one has no buffer. A write is one 64-bit word, mixed into both
@@ -1046,7 +1046,7 @@ impl KeyBuilder {
     const ALIAS: u64 = 5 << 61;
     const ONLY_TYPES: u64 = 6 << 61;
 
-    // Go: checker/checker.go:17798 keyBuilder.hash
+    // Go: checker/checker.go:17905 keyBuilder.hash
     #[inline(always)]
     pub fn hash(&self) -> CacheHashKey {
         CacheHashKey {
@@ -1065,13 +1065,13 @@ impl KeyBuilder {
         self.lo = mix(self.lo, 0x9e37_79b9_7f4a_7c15);
     }
 
-    // Go: checker/checker.go:17818 keyBuilder.writeByte
+    // Go: checker/checker.go:17925 keyBuilder.writeByte
     #[inline]
     pub fn write_byte(&mut self, c: u8) {
         self.write_word(Self::BYTE | u64::from(c));
     }
 
-    // Go: checker/checker.go:17826 keyBuilder.writeString
+    // Go: checker/checker.go:17933 keyBuilder.writeString
     // PORT: with the length, so a key with two strings needs no more.
     pub fn write_string(&mut self, s: &str) {
         let (words, rest) = s.as_bytes().as_chunks::<8>();
@@ -1084,36 +1084,36 @@ impl KeyBuilder {
         }
     }
 
-    // Go: checker/checker.go:17837 keyBuilder.writeUint32
+    // Go: checker/checker.go:17944 keyBuilder.writeUint32
     #[inline]
     pub fn write_uint32(&mut self, v: u32) {
         self.write_word(Self::TYPE | u64::from(v));
     }
 
-    // Go: checker/checker.go:17845 keyBuilder.writeUint64
+    // Go: checker/checker.go:17952 keyBuilder.writeUint64
     #[inline]
     pub fn write_uint64(&mut self, v: u64) {
         self.write_word(v);
     }
 
-    // Go: checker/checker.go:17853 keyBuilder.writeInt
+    // Go: checker/checker.go:17960 keyBuilder.writeInt
     pub fn write_int(&mut self, value: i32) {
         self.write_uint64(value as i64 as u64);
     }
 
-    // Go: checker/checker.go:17857 keyBuilder.writeSymbol
+    // Go: checker/checker.go:17964 keyBuilder.writeSymbol
     pub fn write_symbol(&mut self, s: SymbolId) {
         self.write_uint64(get_symbol_id(s));
     }
 
-    // Go: checker/checker.go:17861 keyBuilder.writeType
+    // Go: checker/checker.go:17968 keyBuilder.writeType
     // PORT: Go writes `t.id`. The handle is as unique and needs no read of `t`.
     #[inline]
     pub fn write_type(&mut self, t: TypeId) {
         self.write_uint32(t.bits());
     }
 
-    // Go: checker/checker.go:17865 keyBuilder.writeTypes
+    // Go: checker/checker.go:17972 keyBuilder.writeTypes
     #[inline(always)]
     pub fn write_types(&mut self, types: &[TypeId]) {
         self.write_type_list(Self::TYPES, types);
@@ -1215,13 +1215,13 @@ impl KeyBuilder {
         true
     }
 
-    // Go: checker/checker.go:17918 keyBuilder.writeNodeId
+    // Go: checker/checker.go:18019 keyBuilder.writeNodeId
     // PORT: Go `ast.NodeId` is a `uint64` (`get_node_id` returns `u64`).
     pub fn write_node_id(&mut self, id: u64) {
         self.write_uint64(id);
     }
 
-    // Go: checker/checker.go:17922 keyBuilder.writeNode
+    // Go: checker/checker.go:18023 keyBuilder.writeNode
     pub fn write_node(&mut self, node: Node) {
         if node.is_some() {
             self.write_node_id(get_node_id(node));
@@ -1241,7 +1241,7 @@ pub fn instantiation_key(target: u32, key: CacheHashKey) -> CacheHashKey {
     }
 }
 
-// Go: checker/checker.go:17928 getTypeListKey
+// Go: checker/checker.go:18029 getTypeListKey
 // PORT: never equal to `get_type_instantiation_key` with no alias. The
 // declared type of a type alias has this key, so Go makes the instantiation
 // with its own type parameters again.
@@ -1251,14 +1251,14 @@ pub fn get_type_list_key(types: &[TypeId]) -> CacheHashKey {
     b.hash()
 }
 
-// Go: checker/checker.go:17934 getAliasKey
+// Go: checker/checker.go:18035 getAliasKey
 pub fn get_alias_key(alias: TypeAliasId) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_alias(alias);
     b.hash()
 }
 
-// Go: checker/checker.go:17940 getUnionKey
+// Go: checker/checker.go:18041 getUnionKey
 pub fn get_union_key(types: &[TypeId], origin: TypeId, alias: TypeAliasId) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     if origin.is_nil() {
@@ -1282,7 +1282,7 @@ pub fn get_union_key(types: &[TypeId], origin: TypeId, alias: TypeAliasId) -> Ca
     b.hash()
 }
 
-// Go: checker/checker.go:17964 getIntersectionKey
+// Go: checker/checker.go:18065 getIntersectionKey
 pub fn get_intersection_key(
     types: &[TypeId],
     flags: IntersectionFlags,
@@ -1298,7 +1298,7 @@ pub fn get_intersection_key(
     b.hash()
 }
 
-// Go: checker/checker.go:17975 getTupleKey
+// Go: checker/checker.go:18076 getTupleKey
 pub fn get_tuple_key(element_infos: &[TupleElementInfo], readonly: bool) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     for e in element_infos {
@@ -1321,7 +1321,7 @@ pub fn get_tuple_key(element_infos: &[TupleElementInfo], readonly: bool) -> Cach
     b.hash()
 }
 
-// Go: checker/checker.go:17998 getTypeAliasInstantiationKey
+// Go: checker/checker.go:18099 getTypeAliasInstantiationKey
 pub fn get_type_alias_instantiation_key(
     type_arguments: &[TypeId],
     alias: TypeAliasId,
@@ -1329,7 +1329,7 @@ pub fn get_type_alias_instantiation_key(
     get_type_instantiation_key(type_arguments, alias, false)
 }
 
-// Go: checker/checker.go:18002 getTypeInstantiationKey
+// Go: checker/checker.go:18103 getTypeInstantiationKey
 pub fn get_type_instantiation_key(
     type_arguments: &[TypeId],
     alias: TypeAliasId,
@@ -1366,7 +1366,7 @@ pub fn type_instantiation_key_parts(
     b.hash()
 }
 
-// Go: checker/checker.go:18012 getIndexedAccessKey
+// Go: checker/checker.go:18113 getIndexedAccessKey
 pub fn get_indexed_access_key(
     object_type: TypeId,
     index_type: TypeId,
@@ -1381,7 +1381,7 @@ pub fn get_indexed_access_key(
     b.hash()
 }
 
-// Go: checker/checker.go:18021 getTemplateTypeKey
+// Go: checker/checker.go:18122 getTemplateTypeKey
 pub fn get_template_type_key(texts: &[&str], types: &[TypeId]) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_types(types);
@@ -1391,7 +1391,7 @@ pub fn get_template_type_key(texts: &[&str], types: &[TypeId]) -> CacheHashKey {
     b.hash()
 }
 
-// Go: checker/checker.go:18035 getConditionalTypeKey
+// Go: checker/checker.go:18136 getConditionalTypeKey
 pub fn get_conditional_type_key(
     type_arguments: &[TypeId],
     alias: TypeAliasId,
@@ -1593,12 +1593,12 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:18078 isNonDeferredTypeReference
+    // Go: checker/checker.go:18187 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::REFERENCE) && t.node().is_nil()
     }
 
-    // Go: checker/checker.go:18099 isNullOrUndefined
+    // Go: checker/checker.go:18191 isNullOrUndefined
     pub fn is_null_or_undefined(&mut self, node: Node) -> bool {
         let expr = skip_parentheses(node);
         match expr.kind() {
@@ -1608,7 +1608,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:18110 checkRightHandSideOfForOf
+    // Go: checker/checker.go:18202 checkRightHandSideOfForOf
     pub fn check_right_hand_side_of_for_of(&mut self, statement: Node) -> TypeId {
         let use_ = if statement.await_modifier().is_some() {
             IterationUse::FOR_AWAIT_OF
@@ -1626,7 +1626,7 @@ impl Checker {
     }
 
     // Return the inferred type for a binding element
-    // Go: checker/checker.go:18116 getTypeForBindingElement
+    // Go: checker/checker.go:18208 getTypeForBindingElement
     pub fn get_type_for_binding_element(&mut self, declaration: Node) -> TypeId {
         let check_mode = if has_dot_dot_dot_token(declaration) {
             CheckMode::REST_BINDING_ELEMENT
@@ -1766,7 +1766,7 @@ impl Checker {
     // Return the type of a binding element parent. We check SymbolLinks first to see if a type has been
     // assigned by contextual typing.
     // PORT: `element` is the one that asks, or nil for the whole pattern.
-    // Go: checker/checker.go:18127 getTypeForBindingElementParent
+    // Go: checker/checker.go:18219 getTypeForBindingElementParent
     pub fn get_type_for_binding_element_parent(
         &mut self,
         node: Node,
@@ -1825,7 +1825,7 @@ fn has_default(pattern: Node) -> bool {
         })
 }
 
-/// Does assignParameterType (checker.go:10632) give this parameter its type?
+/// Does assignParameterType (checker.go:10673) give this parameter its type?
 fn is_parameter_typed_by_context(node: Node) -> bool {
     is_parameter_declaration(node)
         && node.type_().is_nil()

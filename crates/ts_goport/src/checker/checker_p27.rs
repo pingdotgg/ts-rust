@@ -12,13 +12,13 @@ use goport_cell::list::Scalar;
 use goport_cell::small::SmallVec;
 
 impl Checker {
-    // Go: checker/checker.go:24716 isVariadicTupleElement
+    // Go: checker/checker.go:25094 isVariadicTupleElement
     pub fn is_variadic_tuple_element(&mut self, node: Node) -> bool {
         self.get_tuple_element_flags(node)
             .intersects(ElementFlags::VARIADIC)
     }
 
-    // Go: checker/checker.go:24720 getArrayOrTupleTargetType
+    // Go: checker/checker.go:25098 getArrayOrTupleTargetType
     pub fn get_array_or_tuple_target_type(&mut self, node: Node) -> TypeId {
         let readonly = self.is_readonly_type_operator(node.parent());
         let element_type = self.get_array_element_type_node(node);
@@ -36,12 +36,12 @@ impl Checker {
         self.get_tuple_target_type(&element_infos, readonly)
     }
 
-    // Go: checker/checker.go:24732 isReadonlyTypeOperator
+    // Go: checker/checker.go:25110 isReadonlyTypeOperator
     pub fn is_readonly_type_operator(&self, node: Node) -> bool {
         is_type_operator_node(node) && node.operator() == SyntaxKind::ReadonlyKeyword
     }
 
-    // Go: checker/checker.go:24736 getTypeFromNamedTupleTypeNode
+    // Go: checker/checker.go:25114 getTypeFromNamedTupleTypeNode
     pub fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -62,7 +62,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:24748 getTypeFromRestTypeNode
+    // Go: checker/checker.go:25126 getTypeFromRestTypeNode
     pub fn get_type_from_rest_type_node(&mut self, node: Node) -> TypeId {
         let mut type_node = node.type_();
         let element_type_node = self.get_array_element_type_node(type_node);
@@ -72,7 +72,7 @@ impl Checker {
         self.get_type_from_type_node(type_node)
     }
 
-    // Go: checker/checker.go:24757 getArrayElementTypeNode
+    // Go: checker/checker.go:25135 getArrayElementTypeNode
     pub fn get_array_element_type_node(&self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::ParenthesizedType => {
@@ -99,13 +99,13 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:24777 getTypeFromOptionalTypeNode
+    // Go: checker/checker.go:25155 getTypeFromOptionalTypeNode
     pub fn get_type_from_optional_type_node(&mut self, node: Node) -> TypeId {
         let t = self.get_type_from_type_node(node.type_());
         self.add_optionality_ex(t, true /*isProperty*/, true /*isOptional*/)
     }
 
-    // Go: checker/checker.go:24781 getTypeFromUnionTypeNode
+    // Go: checker/checker.go:25159 getTypeFromUnionTypeNode
     pub fn get_type_from_union_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -128,7 +128,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:24790 getTypeFromIntersectionTypeNode
+    // Go: checker/checker.go:25168 getTypeFromIntersectionTypeNode
     pub fn get_type_from_intersection_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -167,7 +167,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:24811 getTypeFromTemplateTypeNode
+    // Go: checker/checker.go:25189 getTypeFromTemplateTypeNode
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -187,7 +187,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:24827 getTypeFromMappedTypeNode
+    // Go: checker/checker.go:25205 getTypeFromMappedTypeNode
     pub fn get_type_from_mapped_type_node(&mut self, node: Node) -> TypeId {
         let mut t = self.linked_type(node);
         if t.is_nil() {
@@ -267,7 +267,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:24872 getConditionalType
+    // Go: checker/checker.go:25255 getConditionalType
     pub fn get_conditional_type(
         &mut self,
         mut root: ConditionalRootId,
@@ -487,7 +487,7 @@ impl Checker {
     // (b) are non distributive, have a check type that is unaffected by instantiation, or have a non-union check
     // type. Note that recursion is possible only through aliased conditional types, so we only increment the tail
     // recursion counter for those.
-    // Go: checker/checker.go:25022 getTailRecursionRoot
+    // Go: checker/checker.go:25405 getTailRecursionRoot
     pub fn get_tail_recursion_root(
         &mut self,
         new_type: TypeId,
@@ -525,7 +525,7 @@ impl Checker {
         (ConditionalRootId::NIL, MapperId::NIL)
     }
 
-    // Go: checker/checker.go:25041 isSimpleTupleType
+    // Go: checker/checker.go:25424 isSimpleTupleType
     pub fn is_simple_tuple_type(&self, node: Node) -> bool {
         is_tuple_type_node(node)
             && !node.elements().is_empty()
@@ -537,7 +537,7 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:25047 isDeferredType
+    // Go: checker/checker.go:25430 isDeferredType
     pub fn is_deferred_type(&mut self, t: TypeId, check_tuples: bool) -> bool {
         if self.is_generic_type(t) {
             return true;
@@ -552,7 +552,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:25051 getPermissiveInstantiation
+    // Go: checker/checker.go:25434 getPermissiveInstantiation
     pub fn get_permissive_instantiation(&mut self, t: TypeId) -> TypeId {
         if t.flags()
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER)
@@ -573,7 +573,7 @@ impl Checker {
         self.finish(frame, slot, result)
     }
 
-    // Go: checker/checker.go:25064 getRestrictiveInstantiation
+    // Go: checker/checker.go:25447 getRestrictiveInstantiation
     pub fn get_restrictive_instantiation(&mut self, t: TypeId) -> TypeId {
         if t.flags()
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER)
@@ -606,7 +606,7 @@ impl Checker {
         self.finish(frame, slot, result)
     }
 
-    // Go: checker/checker.go:25083 getRestrictiveTypeParameter
+    // Go: checker/checker.go:25466 getRestrictiveTypeParameter
     pub fn get_restrictive_type_parameter(&mut self, t: TypeId) -> TypeId {
         let constraint = self.get(t.as_type_parameter().type_parameter_constraint());
         if constraint.is_nil() && self.get_constraint_declaration(t).is_nil()
@@ -633,7 +633,7 @@ impl Checker {
         self.set_final(slot, result)
     }
 
-    // Go: checker/checker.go:25097 restrictiveMapperWorker
+    // Go: checker/checker.go:25480 restrictiveMapperWorker
     pub fn restrictive_mapper_worker(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return self.get_restrictive_type_parameter(t);
@@ -641,7 +641,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:25104 permissiveMapperWorker
+    // Go: checker/checker.go:25487 permissiveMapperWorker
     pub fn permissive_mapper_worker(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return self.wildcard_type;
@@ -691,7 +691,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:25111 getTrueTypeFromConditionalType
+    // Go: checker/checker.go:25494 getTrueTypeFromConditionalType
     pub fn get_true_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_true_type());
@@ -706,7 +706,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:25119 getFalseTypeFromConditionalType
+    // Go: checker/checker.go:25502 getFalseTypeFromConditionalType
     pub fn get_false_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_false_type());
@@ -719,7 +719,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:25127 getInferredTrueTypeFromConditionalType
+    // Go: checker/checker.go:25510 getInferredTrueTypeFromConditionalType
     pub fn get_inferred_true_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_inferred_true_type());
@@ -744,7 +744,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:25139 getTypeFromInferTypeNode
+    // Go: checker/checker.go:25522 getTypeFromInferTypeNode
     pub fn get_type_from_infer_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -757,7 +757,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:25147 getTypeFromImportTypeNode
+    // Go: checker/checker.go:25530 getTypeFromImportTypeNode
     pub fn get_type_from_import_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
@@ -887,7 +887,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:25222 getIdentifierChain
+    // Go: checker/checker.go:25605 getIdentifierChain
     pub fn get_identifier_chain(&self, node: Node) -> Vec<Node> {
         if is_identifier(node) {
             return vec![node];
@@ -897,7 +897,7 @@ impl Checker {
         chain
     }
 
-    // Go: checker/checker.go:25229 resolveImportSymbolType
+    // Go: checker/checker.go:25612 resolveImportSymbolType
     pub fn resolve_import_symbol_type(
         &mut self,
         node: Node,
@@ -915,7 +915,7 @@ impl Checker {
         self.get_type_reference_type(node, resolved_symbol)
     }
 
-    // Go: checker/checker.go:25240 createTypeFromGenericGlobalType
+    // Go: checker/checker.go:25623 createTypeFromGenericGlobalType
     pub fn create_type_from_generic_global_type(
         &mut self,
         generic_global_type: TypeId,
@@ -927,7 +927,7 @@ impl Checker {
         self.empty_object_type
     }
 
-    // Go: checker/checker.go:25247 getGlobalStrictFunctionType
+    // Go: checker/checker.go:25630 getGlobalStrictFunctionType
     pub fn get_global_strict_function_type(&mut self, name: &str) -> TypeId {
         if self.strict_bind_call_apply {
             return self.get_global_type(name, 0 /*arity*/, true /*reportErrors*/);
@@ -935,7 +935,7 @@ impl Checker {
         self.global_function_type
     }
 
-    // Go: checker/checker.go:25254 getGlobalImportMetaExpressionType
+    // Go: checker/checker.go:25637 getGlobalImportMetaExpressionType
     // PORT: the function that keeps the type is in `lazy_globals`.
     pub(super) fn create_import_meta_expression_type(&mut self) -> TypeId {
         // Create a synthetic type `ImportMetaExpression { meta: MetaProperty }`
@@ -952,7 +952,7 @@ impl Checker {
         self.new_anonymous_type(symbol, members, &[], &[], &[])
     }
 
-    // Go: checker/checker.go:25269 createIterableType
+    // Go: checker/checker.go:25652 createIterableType
     pub fn create_iterable_type(&mut self, iterated_type: TypeId) -> TypeId {
         let iterable = self.get_global_iterable_type_checked();
         let void_type = self.void_type;
@@ -963,12 +963,12 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:25273 createArrayType
+    // Go: checker/checker.go:25656 createArrayType
     pub fn create_array_type(&mut self, element_type: TypeId) -> TypeId {
         self.create_array_type_ex(element_type, false /*readonly*/)
     }
 
-    // Go: checker/checker.go:25277 createArrayTypeEx
+    // Go: checker/checker.go:25660 createArrayTypeEx
     pub fn create_array_type_ex(&mut self, element_type: TypeId, readonly: bool) -> TypeId {
         let target = if readonly {
             self.global_readonly_array_type
@@ -978,7 +978,7 @@ impl Checker {
         self.create_type_from_generic_global_type(target, &[element_type])
     }
 
-    // Go: checker/checker.go:25281 getTupleElementFlags
+    // Go: checker/checker.go:25664 getTupleElementFlags
     pub fn get_tuple_element_flags(&self, node: Node) -> ElementFlags {
         match node.kind() {
             SyntaxKind::OptionalType => {
@@ -1008,7 +1008,7 @@ impl Checker {
         ElementFlags::REQUIRED
     }
 
-    // Go: checker/checker.go:25300 getTupleElementInfo
+    // Go: checker/checker.go:25683 getTupleElementInfo
     pub fn get_tuple_element_info(&self, node: Node) -> TupleElementInfo {
         let labeled_declaration = if is_named_tuple_member(node) || is_parameter_declaration(node) {
             node
@@ -1022,7 +1022,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:25307 createTupleType
+    // Go: checker/checker.go:25690 createTupleType
     pub fn create_tuple_type(&mut self, element_types: &[TypeId]) -> TypeId {
         let element_infos: Vec<TupleElementInfo> = element_types
             .iter()
@@ -1031,7 +1031,7 @@ impl Checker {
         self.create_tuple_type_ex(element_types, &element_infos, false /*readonly*/)
     }
 
-    // Go: checker/checker.go:25312 createTupleTypeEx
+    // Go: checker/checker.go:25695 createTupleTypeEx
     pub fn create_tuple_type_ex(
         &mut self,
         element_types: &[TypeId],
@@ -1047,7 +1047,7 @@ impl Checker {
         tuple_target
     }
 
-    // Go: checker/checker.go:25323 getTupleTargetType
+    // Go: checker/checker.go:25706 getTupleTargetType
     pub fn get_tuple_target_type(
         &mut self,
         element_infos: &[TupleElementInfo],
@@ -1075,7 +1075,7 @@ impl Checker {
     //
     // Note that the generic type created by this function has no symbol associated with it. The same
     // is true for each of the synthesized type parameters.
-    // Go: checker/checker.go:25347 createTupleTargetType
+    // Go: checker/checker.go:25730 createTupleTargetType
     pub fn create_tuple_target_type(
         &mut self,
         element_infos: &[TupleElementInfo],
@@ -1168,7 +1168,7 @@ impl Checker {
     }
 
     // PORT: Go returns nil when `index >= length`; here `TypeId::NIL`.
-    // Go: checker/checker.go:25402 getElementTypeOfSliceOfTupleType
+    // Go: checker/checker.go:25785 getElementTypeOfSliceOfTupleType
     pub fn get_element_type_of_slice_of_tuple_type(
         &mut self,
         t: TypeId,
@@ -1211,13 +1211,13 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:25423 getRestTypeOfTupleType
+    // Go: checker/checker.go:25806 getRestTypeOfTupleType
     pub fn get_rest_type_of_tuple_type(&mut self, t: TypeId) -> TypeId {
         let fixed_length = t.target_tuple_type().fixed_length();
         self.get_element_type_of_slice_of_tuple_type(t, fixed_length, 0, false, false)
     }
 
-    // Go: checker/checker.go:25427 getTupleElementTypeOutOfStartCount
+    // Go: checker/checker.go:25810 getTupleElementTypeOutOfStartCount
     pub fn get_tuple_element_type_out_of_start_count(
         &mut self,
         t: TypeId,
@@ -1238,24 +1238,24 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:25440 isGenericType
+    // Go: checker/checker.go:25823 isGenericType
     pub fn is_generic_type(&mut self, t: TypeId) -> bool {
         !self.get_generic_object_flags(t).is_empty()
     }
 
-    // Go: checker/checker.go:25444 isGenericObjectType
+    // Go: checker/checker.go:25827 isGenericObjectType
     pub fn is_generic_object_type(&mut self, t: TypeId) -> bool {
         self.get_generic_object_flags(t)
             .intersects(ObjectFlags::IS_GENERIC_OBJECT_TYPE)
     }
 
-    // Go: checker/checker.go:25448 isGenericIndexType
+    // Go: checker/checker.go:25831 isGenericIndexType
     pub fn is_generic_index_type(&mut self, t: TypeId) -> bool {
         self.get_generic_object_flags(t)
             .intersects(ObjectFlags::IS_GENERIC_INDEX_TYPE)
     }
 
-    // Go: checker/checker.go:25452 getGenericObjectFlags
+    // Go: checker/checker.go:25835 getGenericObjectFlags
     pub fn get_generic_object_flags(&mut self, t: TypeId) -> ObjectFlags {
         let mut combined_flags = ObjectFlags::NONE;
         let flags = t.flags();
@@ -1293,7 +1293,7 @@ impl Checker {
         combined_flags
     }
 
-    // Go: checker/checker.go:25476 isGenericTupleType
+    // Go: checker/checker.go:25859 isGenericTupleType
     pub fn is_generic_tuple_type(&self, t: TypeId) -> bool {
         self.is_tuple_type(t)
             && t.target()
@@ -1302,7 +1302,7 @@ impl Checker {
                 .intersects(ElementFlags::VARIADIC)
     }
 
-    // Go: checker/checker.go:25480 isGenericMappedType
+    // Go: checker/checker.go:25863 isGenericMappedType
     // PERF: the `MAPPED` test is inline and the rest out of line, so a type
     // that is not mapped (most calls) makes no call.
     #[inline]
@@ -1362,7 +1362,7 @@ impl Checker {
     // type parameters in the union with a special never type that is treated as a literal in `getReducedType`, we can cause
     // the `getReducedType` logic to reduce the resulting type if possible (since only intersections with conflicting
     // literal-typed properties are reducible).
-    // Go: checker/checker.go:25504 isGenericReducibleType
+    // Go: checker/checker.go:25887 isGenericReducibleType
     pub fn is_generic_reducible_type(&mut self, t: TypeId) -> bool {
         let flags = t.flags();
         if flags.intersects(TypeFlags::UNION)
@@ -1378,7 +1378,7 @@ impl Checker {
         flags.intersects(TypeFlags::INTERSECTION) && self.is_reducible_intersection(t)
     }
 
-    // Go: checker/checker.go:25509 isReducibleIntersection
+    // Go: checker/checker.go:25892 isReducibleIntersection
     pub fn is_reducible_intersection(&mut self, t: TypeId) -> bool {
         let d = t.as_intersection_type();
         let mut filled = self.get(d.unique_literal_filled_instantiation());
@@ -1390,7 +1390,7 @@ impl Checker {
         self.get_reduced_type(filled) != filled
     }
 
-    // Go: checker/checker.go:25517 getUniqueLiteralTypeForTypeParameter
+    // Go: checker/checker.go:25900 getUniqueLiteralTypeForTypeParameter
     pub fn get_unique_literal_type_for_type_parameter(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return self.unique_literal_type;
@@ -1398,7 +1398,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:25524 getConditionalFlowTypeOfType
+    // Go: checker/checker.go:25907 getConditionalFlowTypeOfType
     pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, mut node: Node) -> TypeId {
         // PERF: the loop finds something only in these two places. From the
         // file and its last token it comes to the nil parent of the file.
@@ -1466,7 +1466,7 @@ impl Checker {
     }
 
     // PORT: Go returns nil for no implied constraint; here `TypeId::NIL`.
-    // Go: checker/checker.go:25561 getImpliedConstraint
+    // Go: checker/checker.go:25944 getImpliedConstraint
     pub fn get_implied_constraint(
         &mut self,
         t: TypeId,
@@ -1488,13 +1488,13 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:25571 isUnaryTupleTypeNode
+// Go: checker/checker.go:25954 isUnaryTupleTypeNode
 pub fn is_unary_tuple_type_node(node: Node) -> bool {
     is_tuple_type_node(node) && node.elements().len() == 1
 }
 
 impl Checker {
-    // Go: checker/checker.go:25575 newType
+    // Go: checker/checker.go:25958 newType
     // PORT: Go gives each type a struct of its kind. Here the kind is the
     // argument, the fields of the kind are zero, and the caller sets them.
     pub fn new_type(
@@ -1563,12 +1563,12 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:25588 newIntrinsicType
+    // Go: checker/checker.go:25971 newIntrinsicType
     pub fn new_intrinsic_type(&mut self, flags: TypeFlags, intrinsic_name: &str) -> TypeId {
         self.new_intrinsic_type_ex(flags, intrinsic_name, ObjectFlags::NONE)
     }
 
-    // Go: checker/checker.go:25592 newIntrinsicTypeEx
+    // Go: checker/checker.go:25975 newIntrinsicTypeEx
     pub fn new_intrinsic_type_ex(
         &mut self,
         flags: TypeFlags,
@@ -1580,7 +1580,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:25598 createWideningType
+    // Go: checker/checker.go:25981 createWideningType
     pub fn create_widening_type(&mut self, non_widening_type: TypeId) -> TypeId {
         if self.strict_null_checks {
             return non_widening_type;
@@ -1591,7 +1591,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:25607 createUnknownUnionType
+    // Go: checker/checker.go:25990 createUnknownUnionType
     pub fn create_unknown_union_type(&mut self) -> TypeId {
         if self.strict_null_checks {
             let undefined_type = self.undefined_type;
@@ -1602,7 +1602,7 @@ impl Checker {
         self.unknown_type
     }
 
-    // Go: checker/checker.go:25614 newLiteralType
+    // Go: checker/checker.go:25997 newLiteralType
     pub fn new_literal_type(
         &mut self,
         flags: TypeFlags,

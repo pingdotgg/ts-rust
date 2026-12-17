@@ -36,7 +36,7 @@ impl SourceFile {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    // Go: ast.go:2672 (*SourceFile).resolveJSDoc
+    // Go: ast.go:2681 (*SourceFile).resolveJSDoc
     pub(super) fn resolve_js_doc(&self, node: Node) -> NodeSlice {
         let caches = &mut *self.caches();
         if let Some(&jsdocs) = caches.js_docs.get(&node) {
@@ -65,7 +65,7 @@ impl SourceFile {
     }
 }
 
-// Go: ast/ast.go:2311 SourceFileDataKey
+// Go: ast/ast.go:2320 SourceFileDataKey
 /// SourceFileDataKey identifies lazily-computed data attached to a SourceFile by
 /// another package. Prefer regular SourceFile fields for ast-owned data.
 // PORT: Go `key sourceFileDataKey` is `u64` (Go `type sourceFileDataKey
@@ -94,10 +94,10 @@ impl<T> std::fmt::Debug for SourceFileDataKey<T> {
     }
 }
 
-// Go: ast/ast.go:2318 sourceFileDataKeyCounter
+// Go: ast/ast.go:2327 sourceFileDataKeyCounter
 static SOURCE_FILE_DATA_KEY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-// Go: ast/ast.go:2325 NewSourceFileDataKey
+// Go: ast/ast.go:2334 NewSourceFileDataKey
 pub fn new_source_file_data_key<T>() -> SourceFileDataKey<T> {
     SourceFileDataKey {
         // Go `atomic.Uint64.Add(1)` returns the new value.
@@ -106,7 +106,7 @@ pub fn new_source_file_data_key<T>() -> SourceFileDataKey<T> {
     }
 }
 
-// Go: ast/ast.go:2329 (*SourceFile).GetOrComputeData (ts#63902)
+// Go: ast/ast.go:2338 (*SourceFile).GetOrComputeData (ts#63902)
 // PORT: Go `compute func(*SourceFile) T` is `FnOnce(Node) -> T`; the value
 // is returned by clone (Go copies `T`; callers use `Arc` or `Copy` values).
 // `compute` runs without the lock, so it can read other data keys of the
@@ -121,7 +121,7 @@ pub fn source_file_get_or_compute_data<T: Clone + Send + Sync + 'static>(
 }
 
 impl SourceFile {
-    // Go: ast/ast.go:2337 (*SourceFile).getDataCell (ts#63902)
+    // Go: ast/ast.go:2346 (*SourceFile).getDataCell (ts#63902)
     // PORT: a Rust reference cannot be nil, so only `key.key == 0` is
     // checked. Go `sourceFileDataCell[T]` (`once` and `value`) is `OnceLock<T>`.
     fn data_cell<T: Send + Sync + 'static>(&self, key: &SourceFileDataKey<T>) -> Arc<OnceLock<T>> {
@@ -141,14 +141,14 @@ impl SourceFile {
     }
 }
 
-// Go: ast/ast.go:2366 TokenCacheKey
+// Go: ast/ast.go:2375 TokenCacheKey
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TokenCacheKey {
     parent: Node,
     loc: TextRange,
 }
 
-// Go: ast/ast.go:2831 (*SourceFile).GetOrCreateToken
+// Go: ast/ast.go:2840 (*SourceFile).GetOrCreateToken
 /// Gets a token from the file's token cache, or creates it if it does not already exist.
 /// This function should NOT be used for creating synthetic tokens that are not in the file in the first place.
 pub fn source_file_get_or_create_token(
@@ -189,7 +189,7 @@ pub fn source_file_get_or_create_token(
     })
 }
 
-// Go: ast/ast.go:2862 createToken
+// Go: ast/ast.go:2871 createToken
 /// `kind` should be a token kind.
 fn create_token(
     kind: SyntaxKind,

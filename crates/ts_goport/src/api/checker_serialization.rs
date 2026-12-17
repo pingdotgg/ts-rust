@@ -68,7 +68,7 @@ impl Session {
         Ok(c.type_predicate_to_string_ex(predicate, location, flags))
     }
 
-    // Go: api/checker_serialization.go:68 handleIndexInfoToIndexSignatureDeclaration
+    // Go: api/checker_serialization.go:67 handleIndexInfoToIndexSignatureDeclaration
     pub fn handle_index_info_to_index_signature_declaration(
         &self,
         ctx: &Context,
@@ -98,7 +98,7 @@ impl Session {
         self.encode_checker_node(node)
     }
 
-    // Go: api/checker_serialization.go:102 handleTypeParameterToDeclaration
+    // Go: api/checker_serialization.go:98 handleTypeParameterToDeclaration
     pub fn handle_type_parameter_to_declaration(
         &self,
         ctx: &Context,
@@ -138,7 +138,7 @@ impl Session {
         self.encode_checker_node(node)
     }
 
-    // Go: api/checker_serialization.go:125 handleSymbolToEntityName
+    // Go: api/checker_serialization.go:120 handleSymbolToEntityName
     pub fn handle_symbol_to_entity_name(
         &self,
         ctx: &Context,
@@ -160,7 +160,7 @@ impl Session {
         )
     }
 
-    // Go: api/checker_serialization.go:146 handleSymbolToExpression
+    // Go: api/checker_serialization.go:140 handleSymbolToExpression
     pub fn handle_symbol_to_expression(
         &self,
         ctx: &Context,
@@ -182,7 +182,7 @@ impl Session {
         )
     }
 
-    // Go: api/checker_serialization.go:166 handleSymbolToParameterDeclaration
+    // Go: api/checker_serialization.go:159 handleSymbolToParameterDeclaration
     pub fn handle_symbol_to_parameter_declaration(
         &self,
         ctx: &Context,
@@ -203,7 +203,7 @@ impl Session {
         )
     }
 
-    // Go: api/checker_serialization.go:185 handleSymbolToTypeParameterDeclarations
+    // Go: api/checker_serialization.go:177 handleSymbolToTypeParameterDeclarations
     pub fn handle_symbol_to_type_parameter_declarations(
         &self,
         ctx: &Context,

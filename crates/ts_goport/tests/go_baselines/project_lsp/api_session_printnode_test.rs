@@ -86,21 +86,21 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_printnode_test.go:51 TestDecodePrintNodeRejectsNullEmitNode
+    // Go: session_printnode_test.go:50 TestDecodePrintNodeRejectsNullEmitNode
     fn decode_print_node_rejects_null_emit_node() {
         client_error(vec![(1, None)], "null");
     }
 }
 
 child_test! {
-    // Go: session_printnode_test.go:58 TestDecodePrintNodeRejectsUnknownEmitNodeIndex
+    // Go: session_printnode_test.go:57 TestDecodePrintNodeRejectsUnknownEmitNodeIndex
     fn decode_print_node_rejects_unknown_emit_node_index() {
         client_error(vec![(1 << 20, Some(Default::default()))], "unknown index");
     }
 }
 
 child_test! {
-    // Go: session_printnode_test.go:65 TestDecodePrintNodeRejectsInvalidCommentKind
+    // Go: session_printnode_test.go:64 TestDecodePrintNodeRejectsInvalidCommentKind
     fn decode_print_node_rejects_invalid_comment_kind() {
         for (name, kind) in [
             ("unknown", 0),
@@ -126,7 +126,7 @@ child_test! {
     }
 }
 
-// Go: session_printnode_test.go:98 printStatementWithComments
+// Go: session_printnode_test.go:95 printStatementWithComments
 // printStatementWithComments decodes a statement the way handlePrintNode does, lets the caller
 // attach synthetic comments to one of its nodes, and prints it without a source file.
 fn print_statement_with_comments(
@@ -142,7 +142,7 @@ fn print_statement_with_comments(
     api::new_node_printer(&PrintNodeParams::default(), emit_context).emit(node, Node::NIL)
 }
 
-// Go: session_printnode_test.go:106 singleLineComment
+// Go: session_printnode_test.go:103 singleLineComment
 fn single_line_comment(text: &str) -> Vec<SynthesizedComment> {
     vec![SynthesizedComment {
         kind: SyntaxKind::SingleLineCommentTrivia,
@@ -159,7 +159,7 @@ fn first_of_body(function: Node) -> Node {
 }
 
 child_test! {
-    // Go: session_printnode_test.go:110 TestPrintNodeTrailingSingleLineCommentInSingleLineObject
+    // Go: session_printnode_test.go:107 TestPrintNodeTrailingSingleLineCommentInSingleLineObject
     fn print_node_trailing_single_line_comment_in_single_line_object() {
         let output = print_statement_with_comments(
             "const o = { a: 1, b: 2 };",
@@ -177,7 +177,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_printnode_test.go:120 TestPrintNodeLeadingSingleLineCommentOnReturnOperand
+    // Go: session_printnode_test.go:117 TestPrintNodeLeadingSingleLineCommentOnReturnOperand
     fn print_node_leading_single_line_comment_on_return_operand() {
         let output =
             print_statement_with_comments("function f() { return 1; }", |function, emit_context| {
@@ -191,7 +191,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_printnode_test.go:130 TestPrintNodeLeadingSingleLineCommentOnThrowOperand
+    // Go: session_printnode_test.go:127 TestPrintNodeLeadingSingleLineCommentOnThrowOperand
     fn print_node_leading_single_line_comment_on_throw_operand() {
         let output =
             print_statement_with_comments("function f() { throw e; }", |function, emit_context| {
@@ -205,7 +205,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_printnode_test.go:140 TestPrintNodeLeadingSingleLineCommentOnReturnLeftmostOperand
+    // Go: session_printnode_test.go:137 TestPrintNodeLeadingSingleLineCommentOnReturnLeftmostOperand
     fn print_node_leading_single_line_comment_on_return_leftmost_operand() {
         let output = print_statement_with_comments(
             "function f() { return a.b; }",

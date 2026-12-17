@@ -18,19 +18,19 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
-// Go: fileloader.go:36 maxContentMapperFailures (tsgo#4712)
+// Go: fileloader.go:37 maxContentMapperFailures (tsgo#4712)
 // maxContentMapperFailures is the number of transform failures a single content mapper may accumulate
 // before it is disabled for the rest of the program.
 const MAX_CONTENT_MAPPER_FAILURES: i32 = 5;
 
-// Go: fileloader.go:28 libResolution
+// Go: fileloader.go:29 libResolution
 pub struct LibResolution {
     pub library_name: String,
     pub resolution: Arc<ResolvedModule>,
     pub trace: Vec<DiagAndArgs>,
 }
 
-// Go: fileloader.go:38 LibFile
+// Go: fileloader.go:39 LibFile
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LibFile {
     pub name: String,
@@ -40,18 +40,18 @@ pub struct LibFile {
     pub replaced: bool,
 }
 
-// Go: fileloader.go:45 sourceFileFromReferenceDiagnostic
+// Go: fileloader.go:46 sourceFileFromReferenceDiagnostic
 pub struct SourceFileFromReferenceDiagnostic {
     pub message: &'static Message,
     pub args: Vec<String>,
 }
 
-// Go: fileloader.go:50 fileLoader
+// Go: fileloader.go:51 fileLoader
 // PORT: the Go loader is shared by the parse work group. The port is single
 // threaded (contract 10), so the atomics and sync maps are `Cell` and
 // `RefCell`, and `factoryMu` is not needed. `resolver` is `None` only until
 // `process_all_program_files` sets it, as in Go.
-// Go: fileloader.go:50 fileLoader (ts#64519: `opts ProgramConfig`, `host`,
+// Go: fileloader.go:51 fileLoader (ts#64519: `opts ProgramConfig`, `host`,
 // `tracing`). PORT: `tracing` is the process session.
 pub struct FileLoader {
     /// The context of the load (Go passes it as a parameter, ts#64085).
@@ -620,7 +620,7 @@ pub fn with_loader_state_forgotten<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-// Go: fileloader.go:466 contentMapperTransformDiagnostic (tsgo#4712)
+// Go: fileloader.go:483 contentMapperTransformDiagnostic (tsgo#4712)
 // PORT: Go `*ast.SourceFile` is the file's SourceFile node. Go
 // `errors.AsType` on a found `*TransformError` searches that error and the
 // errors it wraps (`TransformError::to_go_error`).
@@ -772,7 +772,7 @@ fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -
     )
 }
 
-// Go: fileloader.go:522 ContentMapperProjectErrorDiagnostic (tsgo#4712)
+// Go: fileloader.go:539 ContentMapperProjectErrorDiagnostic (tsgo#4712)
 // ContentMapperProjectErrorDiagnostic returns the localized diagnostic message for a project setup error.
 pub fn content_mapper_project_error_diagnostic(err: &GoError) -> &'static Message {
     if THREADS && let Some(project_error) = errors::as_type::<ProjectError>(err) {
@@ -798,7 +798,7 @@ pub fn content_mapper_project_error_diagnostic(err: &GoError) -> &'static Messag
     diag::The_content_mapper_process_failed_while_handling_the_project_request
 }
 
-// Go: fileloader.go:540 contentMapperTransformDiagnosticChain (tsgo#4712)
+// Go: fileloader.go:557 contentMapperTransformDiagnosticChain (tsgo#4712)
 fn content_mapper_transform_diagnostic_chain(
     file: Node,
     label: &str,
@@ -812,7 +812,7 @@ fn content_mapper_transform_diagnostic_chain(
     )
 }
 
-// Go: fileloader.go:544 contentMapperTransformDiagnosticWithDetail (tsgo#4712)
+// Go: fileloader.go:561 contentMapperTransformDiagnosticWithDetail (tsgo#4712)
 fn content_mapper_transform_diagnostic_with_detail(
     file: Node,
     label: &str,
@@ -828,7 +828,7 @@ fn content_mapper_transform_diagnostic_with_detail(
     diagnostic
 }
 
-// Go: fileloader.go:555 contentMapperMappingDiagnostic (tsgo#4712)
+// Go: fileloader.go:572 contentMapperMappingDiagnostic (tsgo#4712)
 // contentMapperMappingDiagnostic builds the diagnostic reported against a mapper that produced an
 // invalid span map, including the offsets involved so the mapper's author can locate the problem.
 fn content_mapper_mapping_diagnostic(
@@ -877,7 +877,7 @@ fn content_mapper_mapping_diagnostic(
     }
 }
 
-// Go: fileloader.go:600 ContentMapperInitializationDiagnostic (tsgo#4712)
+// Go: fileloader.go:617 ContentMapperInitializationDiagnostic (tsgo#4712)
 // ContentMapperInitializationDiagnostic returns a fileless diagnostic for a mapper initialization failure.
 pub fn content_mapper_initialization_diagnostic(label: &str, err: &GoError) -> Diagnostic {
     let initialize_error = errors::as_type::<InitializeError>(err);
@@ -935,7 +935,7 @@ pub fn content_mapper_initialization_diagnostic(label: &str, err: &GoError) -> D
     diagnostic
 }
 
-// Go: fileloader.go:629 ContentMapperProjectDiagnostic (tsgo#4712)
+// Go: fileloader.go:646 ContentMapperProjectDiagnostic (tsgo#4712)
 // ContentMapperProjectDiagnostic returns a fileless diagnostic for project setup or mapper initialization.
 pub fn content_mapper_project_diagnostic(err: &GoError) -> Diagnostic {
     if errors::as_type::<InitializeError>(err).is_some() {
@@ -945,7 +945,7 @@ pub fn content_mapper_project_diagnostic(err: &GoError) -> Diagnostic {
 }
 
 impl FileLoader {
-    // Go: fileloader.go:239 (*fileLoader).toPath
+    // Go: fileloader.go:249 (*fileLoader).toPath
     pub fn to_path(&self, file: &str) -> Path {
         to_path(
             file,
@@ -966,7 +966,7 @@ impl FileLoader {
         &resolved.resolved_path
     }
 
-    // Go: fileloader.go:243 (*fileLoader).addRootTask
+    // Go: fileloader.go:253 (*fileLoader).addRootTask
     pub fn add_root_task(
         &mut self,
         file_name: &str,
@@ -989,7 +989,7 @@ impl FileLoader {
         }
     }
 
-    // Go: fileloader.go:254 (*fileLoader).addRootFileTask
+    // Go: fileloader.go:264 (*fileLoader).addRootFileTask
     // ts#64159: `reference_text` is the diagnostic text of the root file.
     pub fn add_root_file_task(
         &mut self,
@@ -1064,7 +1064,7 @@ impl FileLoader {
         })
     }
 
-    // Go: fileloader.go:278 (*fileLoader).addAutomaticTypeDirectiveTasks
+    // Go: fileloader.go:289 (*fileLoader).addAutomaticTypeDirectiveTasks
     pub fn add_automatic_type_directive_tasks(&mut self) {
         let containing_directory;
         let compiler_options = self.opts.config.compiler_options();
@@ -1082,7 +1082,7 @@ impl FileLoader {
         });
     }
 
-    // Go: fileloader.go:287 (*fileLoader).resolveAutomaticTypeDirectives
+    // Go: fileloader.go:298 (*fileLoader).resolveAutomaticTypeDirectives
     #[allow(clippy::type_complexity)]
     pub fn resolve_automatic_type_directives(
         &self,
@@ -1180,7 +1180,7 @@ impl FileLoader {
         )
     }
 
-    // Go: fileloader.go:341 (*fileLoader).addProjectReferenceTasks
+    // Go: fileloader.go:355 (*fileLoader).addProjectReferenceTasks
     // PORT: Go makes the project reference file mapper here. The port makes
     // it in `process_all_program_files`, because the loader struct needs a
     // value for the field. It is made from the same `opts` and host, so the
@@ -1201,7 +1201,7 @@ impl FileLoader {
         self.ctx.err().is_some()
     }
 
-    // Go: fileloader.go:362 (*fileLoader).sortLibs
+    // Go: fileloader.go:376 (*fileLoader).sortLibs
     // ts#64693: a stable sort, so libs with the same priority (a lib
     // replacement and the libs it replaces) keep their order.
     pub fn sort_libs(&self, lib_files: &mut [Arc<SourceFile>]) {
@@ -1212,7 +1212,7 @@ impl FileLoader {
         });
     }
 
-    // Go: fileloader.go:368 (*fileLoader).getDefaultLibFilePriority
+    // Go: fileloader.go:382 (*fileLoader).getDefaultLibFilePriority
     pub fn get_default_lib_file_priority(&self, a: &SourceFile) -> usize {
         // defaultLibraryPath and a.FileName() are absolute and normalized; a prefix check should suffice.
         let default_library_path = remove_trailing_directory_separator(&self.default_library_path);
@@ -1240,7 +1240,7 @@ impl FileLoader {
         libs().len() + 2
     }
 
-    // Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData
+    // Go: fileloader.go:397 (*fileLoader).loadSourceFileMetaData
     pub fn load_source_file_meta_data(&self, file_name: &str) -> SourceFileMetaData {
         if self.opts.skip_module_resolution {
             return SourceFileMetaData {
@@ -1256,7 +1256,7 @@ impl FileLoader {
         )
     }
 
-    // Go: fileloader.go:413 (*fileLoader).parseSourceFile
+    // Go: fileloader.go:427 (*fileLoader).parseSourceFile
     pub fn parse_source_file(&self, t: &ParseTask) -> Option<Arc<SourceFile>> {
         if self.is_cancelled() {
             return None;
@@ -1295,7 +1295,7 @@ impl FileLoader {
             .is_some_and(|matcher| matcher.find(file_name).is_some())
     }
 
-    // Go: fileloader.go:437 (*fileLoader).parseContentMappedFile (tsgo#4712)
+    // Go: fileloader.go:454 (*fileLoader).parseContentMappedFile (tsgo#4712)
     // parseContentMappedFile produces a content-mapped virtual source file via the host's content
     // mapper, preserving the original file name and retaining the untransformed text on the
     // source file. Content mapper extensions only reach the parser when content mappers are configured.
@@ -1368,7 +1368,7 @@ impl FileLoader {
         ))
     }
 
-    // Go: fileloader.go:577 (*fileLoader).getContentMapperTransformIdentity (tsgo#4712)
+    // Go: fileloader.go:594 (*fileLoader).getContentMapperTransformIdentity (tsgo#4712)
     // PORT: Go `fmt.Sprintf("%x", u.Bytes())` of the `xxh3.Uint128` is the
     // 32 hex digits of the `u128`.
     fn get_content_mapper_transform_identity(&self, mapper: &Rc<Mapper>) -> String {
@@ -1383,7 +1383,7 @@ impl FileLoader {
         )
     }
 
-    // Go: fileloader.go:586 (*fileLoader).emptyContentMappedFile (tsgo#4712)
+    // Go: fileloader.go:603 (*fileLoader).emptyContentMappedFile (tsgo#4712)
     // emptyContentMappedFile produces an empty TypeScript source file for a content-mapped file whose
     // transform could not be used, retaining the original content for diagnostics. Importers see it as an
     // empty module rather than triggering a "cannot find module" error. It is still marked as content-mapped
@@ -1481,7 +1481,7 @@ impl FileLoader {
         }
     }
 
-    // Go: fileloader.go:637 (*fileLoader).contentMapperUnavailable (tsgo#4712)
+    // Go: fileloader.go:654 (*fileLoader).contentMapperUnavailable (tsgo#4712)
     // contentMapperUnavailable reports whether mapper failed initialization or exceeded its failure budget.
     fn content_mapper_unavailable(&self, mapper: Option<&Rc<Mapper>>) -> bool {
         let Some(mapper) = mapper else {
@@ -1498,7 +1498,7 @@ impl FileLoader {
                 >= MAX_CONTENT_MAPPER_FAILURES
     }
 
-    // Go: fileloader.go:646 (*fileLoader).recordContentMapperInitializationFailure (tsgo#4712)
+    // Go: fileloader.go:663 (*fileLoader).recordContentMapperInitializationFailure (tsgo#4712)
     fn record_content_mapper_initialization_failure(
         &self,
         mapper: &Rc<Mapper>,
@@ -1518,7 +1518,7 @@ impl FileLoader {
         self.disable_concurrent_transform(mapper);
     }
 
-    // Go: fileloader.go:659 (*fileLoader).recordContentMapperFailure (tsgo#4712)
+    // Go: fileloader.go:676 (*fileLoader).recordContentMapperFailure (tsgo#4712)
     // recordContentMapperFailure counts a transform failure for mapper. It returns whether the failure
     // should be reported for this file (false once the mapper is already disabled). On the failure that
     // reaches maxContentMapperFailures it appends a single program diagnostic disabling the mapper.
@@ -1542,7 +1542,7 @@ impl FileLoader {
         true
     }
 
-    // Go: fileloader.go:679 (*fileLoader).isSupportedExtension
+    // Go: fileloader.go:696 (*fileLoader).isSupportedExtension
     pub fn is_supported_extension(&self, canonical_file_name: &str) -> bool {
         // PERF (buildprog1): Go `ExtensionIsOneOf` on each group, with no
         // list of borrowed names made for each group.
@@ -1555,7 +1555,7 @@ impl FileLoader {
             })
     }
 
-    // Go: fileloader.go:683 (*fileLoader).getSourceFileFromReference
+    // Go: fileloader.go:700 (*fileLoader).getSourceFileFromReference
     // ts#64159: the "A file cannot have a reference to itself" check moved
     // to `resolve_tripleslash_path_reference`, after the extension lookup.
     // PERF (buildprog1): the file is `file_name` itself (borrowed) or a
@@ -1647,7 +1647,7 @@ impl FileLoader {
         })
     }
 
-    // Go: fileloader.go:728 (*fileLoader).resolveTripleslashPathReference
+    // Go: fileloader.go:745 (*fileLoader).resolveTripleslashPathReference
     pub fn resolve_tripleslash_path_reference(
         &self,
         module_name: &str,
@@ -1710,7 +1710,7 @@ impl FileLoader {
         )
     }
 
-    // Go: fileloader.go:770 (*fileLoader).resolveTypeReferenceDirectives
+    // Go: fileloader.go:781 (*fileLoader).resolveTypeReferenceDirectives
     pub fn resolve_type_reference_directives(&self, t: &mut ParseTask) {
         let file = t
             .file
@@ -1804,11 +1804,11 @@ impl FileLoader {
         t.type_resolutions_trace = type_resolutions_trace;
     }
 
-    // Go: fileloader.go:824 externalHelpersModuleNameText
+    // Go: fileloader.go:832 externalHelpersModuleNameText
     // PORT: the Go constant is `EXTERNAL_HELPERS_MODULE_NAME_TEXT` in
     // checker/types.rs. It is reused here.
 
-    // Go: fileloader.go:826 (*fileLoader).resolveImportsAndModuleAugmentations
+    // Go: fileloader.go:834 (*fileLoader).resolveImportsAndModuleAugmentations
     pub(crate) fn resolve_imports_and_module_augmentations(&self, t: &mut ParseTask) {
         let file = t
             .file
@@ -1998,7 +1998,7 @@ impl FileLoader {
     }
 
     /// Makes the synthetic imports of `file` for `t`.
-    // Go: fileloader.go:826 (*fileLoader).resolveImportsAndModuleAugmentations
+    // Go: fileloader.go:834 (*fileLoader).resolveImportsAndModuleAugmentations
     // (the first part)
     pub(crate) fn make_synthetic_imports(
         &self,
@@ -2060,12 +2060,12 @@ impl FileLoader {
             .set(self.lib_file_count.get() + i32::from(is_lib));
     }
 
-    // Go: fileloader.go:1013 (*fileLoader).createSyntheticImport (ts#65104)
+    // Go: fileloader.go:968 (*fileLoader).createSyntheticImport (ts#65104)
     pub fn create_synthetic_import(&self, text: &str, file: &SourceFile) -> Node {
         new_synthetic_import(&self.factory, text, file)
     }
 
-    // Go: fileloader.go:970 (*fileLoader).pathForLibFile
+    // Go: fileloader.go:982 (*fileLoader).pathForLibFile
     pub fn path_for_lib_file(&self, name: &str) -> Arc<LibFile> {
         if let Some(cached) = self.path_for_lib_file_cache.borrow().get(name) {
             return cached.clone();
@@ -2121,7 +2121,7 @@ impl FileLoader {
             .clone()
     }
 
-    // Go: fileloader.go:998 (*fileLoader).resolveLibrary
+    // Go: fileloader.go:1010 (*fileLoader).resolveLibrary
     pub fn resolve_library(
         &self,
         library_name: &str,
@@ -2190,7 +2190,7 @@ pub fn package_json_type_applies(
 /// The body of Go `(*fileLoader).loadSourceFileMetaData` with the loader's
 /// resolver and options as parameters, so a parse worker can run it with
 /// its own resolver (`files_parser.rs`).
-// Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData
+// Go: fileloader.go:397 (*fileLoader).loadSourceFileMetaData
 // PORT: the scope is the parts of it that this function reads
 // (`PackageScope`). In a resolve-ahead load, the loader takes the scope that
 // the workers found, or the scope that it found for the directory before
@@ -2212,7 +2212,7 @@ pub(crate) fn source_file_meta_data(
 /// The metadata of `file_name` in the package scope `package_json_scope`
 /// (`source_file_meta_data` after its scope lookup). A parse worker finds
 /// the scope of a directory once for all its files (`WorkerResolver::meta`).
-// Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData
+// Go: fileloader.go:397 (*fileLoader).loadSourceFileMetaData
 pub(crate) fn meta_of_package_scope(
     package_json_scope: Option<PackageScope>,
     options: &CompilerOptions,
@@ -2251,7 +2251,7 @@ pub(crate) fn workers_resolve_imports(options: &CompilerOptions) -> bool {
             || kind == ModuleResolutionKind::BUNDLER)
 }
 
-// Go: fileloader.go:1011 getLibraryNameFromLibFileName
+// Go: fileloader.go:1023 getLibraryNameFromLibFileName
 pub fn get_library_name_from_lib_file_name(lib_file_name: &str) -> String {
     // Support resolving to lib.dom.d.ts -> @typescript/lib-dom, and
     //                      lib.dom.iterable.d.ts -> @typescript/lib-dom/iterable
@@ -2274,7 +2274,7 @@ pub fn get_library_name_from_lib_file_name(lib_file_name: &str) -> String {
     path
 }
 
-// Go: fileloader.go:1034 getInferredLibraryNameResolveFrom
+// Go: fileloader.go:1046 getInferredLibraryNameResolveFrom
 pub fn get_inferred_library_name_resolve_from(
     options: &CompilerOptions,
     current_directory: &str,
@@ -2305,7 +2305,7 @@ pub fn get_mode_for_type_reference_directive_in_file(
     }
 }
 
-// Go: fileloader.go:1046 getDefaultResolutionModeForFile
+// Go: fileloader.go:1067 getDefaultResolutionModeForFile
 // PORT: private, because program.rs has a public
 // `get_default_resolution_mode_for_file` (Go program.go) with another shape.
 pub(crate) fn get_default_resolution_mode_for_file(
@@ -2320,7 +2320,7 @@ pub(crate) fn get_default_resolution_mode_for_file(
     }
 }
 
-// Go: fileloader.go:1054 getModeForUsageLocation
+// Go: fileloader.go:1075 getModeForUsageLocation
 // PORT: private, because program.rs has a public `get_mode_for_usage_location`
 // (Go program.go) with another shape. Go `options` can be nil (`None`). The
 // node reads are `import_usage`, and the rest is `mode_for_import_usage`:
@@ -2356,7 +2356,7 @@ pub(crate) enum ImportUsage {
 /// The node reads of Go `getModeForUsageLocation` for the module name
 /// `usage`, in their order, and those of
 /// `getEmitSyntaxForUsageLocationWorker` (`emit_usage`).
-// Go: fileloader.go:1054 getModeForUsageLocation
+// Go: fileloader.go:1075 getModeForUsageLocation
 pub(super) fn import_usage(usage: Node) -> ImportUsage {
     let parent = usage.parent();
     if is_import_declaration(parent)
@@ -2397,7 +2397,7 @@ pub(super) fn import_usage(usage: Node) -> ImportUsage {
 
 /// The node reads of Go `getEmitSyntaxForUsageLocationWorker` for a module
 /// name whose parent is `parent`.
-// Go: fileloader.go:1092 getEmitSyntaxForUsageLocationWorker
+// Go: fileloader.go:1113 getEmitSyntaxForUsageLocationWorker
 fn emit_usage(parent: Node) -> ImportUsage {
     if is_require_call(parent, false /*requireStringLiteralLikeArgument*/)
         || is_external_module_reference(parent) && is_import_equals_declaration(parent.parent())
@@ -2418,7 +2418,7 @@ fn emit_usage(parent: Node) -> ImportUsage {
 /// Go `getModeForUsageLocation` for a module name of `usage` in
 /// `file_name`. `file_emit_mode` keeps the file's emit format for the other
 /// names of the file (`emit_syntax_for_usage`).
-// Go: fileloader.go:1054 getModeForUsageLocation
+// Go: fileloader.go:1075 getModeForUsageLocation
 pub(crate) fn mode_for_import_usage(
     usage: ImportUsage,
     file_name: &str,
@@ -2447,7 +2447,7 @@ pub(super) fn import_adds_file(import: Node) -> bool {
     is_in_js_file(import) || !import.flags().intersects(NodeFlags::JS_DOC)
 }
 
-// Go: fileloader.go:1086 importSyntaxAffectsModuleResolution
+// Go: fileloader.go:1107 importSyntaxAffectsModuleResolution
 fn import_syntax_affects_module_resolution(options: &CompilerOptions) -> bool {
     let module_resolution = options.get_module_resolution_kind();
     ModuleResolutionKind::NODE16 <= module_resolution
@@ -2456,7 +2456,7 @@ fn import_syntax_affects_module_resolution(options: &CompilerOptions) -> bool {
         || options.get_resolve_package_json_imports()
 }
 
-// Go: fileloader.go:1092 getEmitSyntaxForUsageLocationWorker
+// Go: fileloader.go:1113 getEmitSyntaxForUsageLocationWorker
 pub(crate) fn get_emit_syntax_for_usage_location_worker(
     file_name: &str,
     meta: &SourceFileMetaData,
@@ -2476,7 +2476,7 @@ pub(crate) fn get_emit_syntax_for_usage_location_worker(
 /// (`emit_usage`). `file_emit_mode` keeps Go `GetEmitModuleFormatOfFileWorker`
 /// of the file, which reads only the file name, the options and the
 /// metadata, for the other names of the file.
-// Go: fileloader.go:1092 getEmitSyntaxForUsageLocationWorker
+// Go: fileloader.go:1113 getEmitSyntaxForUsageLocationWorker
 fn emit_syntax_for_usage(
     usage: ImportUsage,
     file_name: &str,
@@ -2537,7 +2537,7 @@ fn sub_task_of_type_reference(
     }
 }
 
-// Go: fileloader.go:1019 newSyntheticImport (ts#65104)
+// Go: fileloader.go:974 newSyntheticImport (ts#65104)
 pub(crate) fn new_synthetic_import(factory: &NodeFactory, text: &str, file: &SourceFile) -> Node {
     let module_reference = factory.new_string_literal(text, TokenFlags::NONE);
     let import_decl =
@@ -3728,7 +3728,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     // metadata, and the program resolver's cache finds the package.json
     // files that this walk read (`InfoCache::share`), as the Go loader finds
     // the metadata with the program's resolver (fileloader.go:389,
-    // module/resolver.go:1755 getPackageJsonInfo, packagejson/cache.go:190
+    // module/resolver.go:2051 getPackageJsonInfo, packagejson/cache.go:190
     // Set keeps the first). A lookup on the loading thread after the load
     // (Go `Program.GetPackageJsonInfo`, compiler/program.go:157) finds what
     // the load read, also when the files changed on disk since: the
@@ -3803,8 +3803,8 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     // scope walk read for the metadata of a file (`InfoCache::share`), so the
     // loader's own lookups later in the load do not read the files again, as
     // the Go loader finds the metadata with the program's resolver
-    // (fileloader.go:389, module/resolver.go:1755 getPackageJsonInfo,
-    // packagejson/cache.go:190 Set). The loader takes the
+    // (fileloader.go:389, module/resolver.go:2051 getPackageJsonInfo,
+    // packagejson/cache.go:268 Set). The loader takes the
     // package scope of `src` with the load of `src/a.ts`. Its own lookup of
     // the scope after the load reads no file.
     #[test]
@@ -3957,7 +3957,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     // module answers that the loader takes. The program resolver's cache
     // finds those too, also after the load (`InfoCache::end_load`), as Go's
     // parse tasks put every read into the resolver's one cache
-    // (module/resolver.go:1755 getPackageJsonInfo,
+    // (module/resolver.go:2051 getPackageJsonInfo,
     // packagejson/cache.go:190 Set keeps the first). The package.json of
     // `lib` is in no file's package scope (its types are under `sub`, which
     // has its own package.json), so only the answer for "lib" reads it. A
@@ -4674,7 +4674,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         }
     }
 
-    // Go: compiler/program_test.go:80 TestIncludeReasonDiagnosticsAreProgramLocal
+    // Go: compiler/program_test.go:122 TestIncludeReasonDiagnosticsAreProgramLocal
     // (ts#64519). PORT: Go compares the cached pointers of two programs; a
     // reused program here shares the reason, and each program caches its own
     // diagnostics.
@@ -4812,7 +4812,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Go: compiler/program_test.go:95 TestProgramHostsAndFactories (ts#64519):
+    // Go: compiler/program_test.go:137 TestProgramHostsAndFactories (ts#64519):
     // a program does not keep its factories. A reuse calls none of them, and
     // an update that builds again uses only the factory that it is given.
     // PORT: the checker pool factory is `ls_program`'s; this checks the
@@ -4871,7 +4871,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Go: compiler/program_test.go:483 TestImportSourceProgram (ts#63915)
+    // Go: compiler/program_test.go:537 TestImportSourceProgram (ts#63915)
     #[test]
     fn import_source_program() {
         for (name, source, evaluation) in [

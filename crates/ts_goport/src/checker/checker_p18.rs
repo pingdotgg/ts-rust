@@ -35,7 +35,7 @@ struct FoundExport {
     before: u32,
 }
 
-// Go: checker/utilities.go:218 entityNameToString
+// Go: checker/utilities.go:217 entityNameToString
 // PORT: the checker wrapper `entityNameToString(name)` has the same snake
 // name as the ast function `EntityNameToString(name, getTextOfNode)` that is
 // already ported as `entity_name_to_string(name, Option<..>)`. To avoid the
@@ -74,7 +74,7 @@ impl ExportWalk {
     }
 }
 
-// Go: checker/checker.go:16497 isNotReplacableByMethod
+// Go: checker/checker.go:16591 isNotReplacableByMethod
 fn is_not_replacable_by_method(decl: Node) -> bool {
     !decl
         .symbol()
@@ -105,7 +105,7 @@ fn has_late_names(symbol: SymbolId, is_static: bool) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:16236 resolveQualifiedName
+    // Go: checker/checker.go:16330 resolveQualifiedName
     pub fn resolve_qualified_name(
         &mut self,
         name: Node,
@@ -226,7 +226,7 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/checker.go:16299 tryGetQualifiedNameAsValue
+    // Go: checker/checker.go:16393 tryGetQualifiedNameAsValue
     pub fn try_get_qualified_name_as_value(&mut self, node: Node) -> SymbolId {
         let id = get_first_identifier(node);
         let mut symbol = self.resolve_name(
@@ -252,7 +252,7 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/checker.go:16317 getSuggestedSymbolForNonexistentModule
+    // Go: checker/checker.go:16411 getSuggestedSymbolForNonexistentModule
     pub fn get_suggested_symbol_for_nonexistent_module(
         &mut self,
         name: Node,
@@ -263,7 +263,7 @@ impl Checker {
         self.get_spelling_suggestion_for_name(name.text(), &symbols, SymbolFlags::MODULE_MEMBER)
     }
 
-    // Go: checker/checker.go:16321 getFullyQualifiedName
+    // Go: checker/checker.go:16415 getFullyQualifiedName
     pub fn get_fully_qualified_name(
         &mut self,
         symbol: SymbolId,
@@ -282,7 +282,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:16328 getExportsOfSymbol
+    // Go: checker/checker.go:16422 getExportsOfSymbol
     pub fn get_exports_of_symbol(&mut self, symbol: SymbolId) -> SymbolTable {
         let flags = symbol.flags();
         if flags.intersects(SymbolFlags::LATE_BINDING_CONTAINER) {
@@ -349,7 +349,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:16338 getResolvedMembersOrExportsOfSymbol
+    // Go: checker/checker.go:16432 getResolvedMembersOrExportsOfSymbol
     pub fn get_resolved_members_or_exports_of_symbol(
         &mut self,
         symbol: SymbolId,
@@ -444,7 +444,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:16413 lateBindMember
+    // Go: checker/checker.go:16507 lateBindMember
     // Performs late-binding of a dynamic member. This performs the same function for
     // late-bound members that `declareSymbol` in binder.ts performs for early-bound
     // members.
@@ -561,7 +561,7 @@ impl Checker {
         linked
     }
 
-    // Go: checker/checker.go:16476 lateBindIndexSignature
+    // Go: checker/checker.go:16570 lateBindIndexSignature
     pub fn late_bind_index_signature(
         &mut self,
         parent: SymbolId,
@@ -601,7 +601,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:16504 addDeclarationToLateBoundSymbol
+    // Go: checker/checker.go:16598 addDeclarationToLateBoundSymbol
     // Adds a declaration to a late-bound dynamic member. This performs the same function for
     // late-bound members that `addDeclarationToSymbol` in binder.ts performs for early-bound
     // members.
@@ -652,7 +652,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:16532 getMembersOfSymbol
+    // Go: checker/checker.go:16626 getMembersOfSymbol
     // Gets a SymbolTable containing both the early- and late-bound members of a symbol.
     //
     // For a description of late-binding, see `lateBindMember`.
@@ -681,7 +681,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:16539 getExportsOfModule
+    // Go: checker/checker.go:16633 getExportsOfModule
     pub fn get_exports_of_module(&mut self, module_symbol: SymbolId) -> SymbolTable {
         let links = self.module_symbol_links(module_symbol);
         // A circle of aliases in the search counts in `resolve_alias`.
@@ -709,7 +709,7 @@ impl Checker {
                 .all(|export| self.get_merged_symbol_without_id(export) == export)
     }
 
-    // Go: checker/checker.go:16556 getExportsOfModuleWorker
+    // Go: checker/checker.go:16650 getExportsOfModuleWorker
     pub fn get_exports_of_module_worker(
         &mut self,
         mut module_symbol: SymbolId,
@@ -775,8 +775,8 @@ impl Checker {
         (exports, stars)
     }
 
-    // Go: checker/checker.go:16562 getExportsOfModuleWorker.visit
-    // Go: checker/checker.go:16643 extendExportSymbols
+    // Go: checker/checker.go:16657 getExportsOfModuleWorker.visit
+    // Go: checker/checker.go:16738 extendExportSymbols
     // The ES6 spec permits export * declarations in a module to circularly reference the module itself. For example,
     // module 'a' can 'export * from "b"' and 'b' can 'export * from "a"' without error.
     fn get_exports_of_module_worker_visit(
@@ -914,7 +914,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:16663 ResolveAlias
+    // Go: checker/checker.go:16758 ResolveAlias
     pub fn resolve_alias_exported(&mut self, symbol: SymbolId) -> (SymbolId, bool) {
         if symbol.is_nil() {
             return (SymbolId::NIL, false);
@@ -923,7 +923,7 @@ impl Checker {
         (resolved, resolved != self.unknown_symbol)
     }
 
-    // Go: checker/checker.go:16674 resolveAlias
+    // Go: checker/checker.go:16769 resolveAlias
     // Resolve an alias symbol to the first target symbol in the resolution chain that includes some other
     // meaning. Pure aliases are eagerly resolved and any type-only markers are back-propagated to the original
     // symbol. The function panics if the argument is not a symbol with an alias meaning.
@@ -1020,7 +1020,7 @@ impl Checker {
         self.find_alias_symbol_links(symbol).kept_target().plain()
     }
 
-    // Go: checker/checker.go:16701 resolveIndirectionAlias
+    // Go: checker/checker.go:16796 resolveIndirectionAlias
     pub fn resolve_indirection_alias(&mut self, source: SymbolId, target: SymbolId) -> SymbolId {
         let resolved = self.resolve_alias(target);
         let result = self.get_merged_symbol(resolved);
@@ -1035,7 +1035,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:16711 tryResolveAlias
+    // Go: checker/checker.go:16806 tryResolveAlias
     pub fn try_resolve_alias(&mut self, symbol: SymbolId) -> SymbolId {
         let alias_target = self.find_alias_symbol_links(symbol).alias_target();
         if self.get(alias_target).is_some()
@@ -1049,7 +1049,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:16719 resolveAliasWithDeprecationCheck
+    // Go: checker/checker.go:16814 resolveAliasWithDeprecationCheck
     #[inline]
     pub fn resolve_alias_with_deprecation_check(
         &mut self,
@@ -1100,7 +1100,7 @@ impl Checker {
         target_symbol
     }
 
-    // Go: checker/checker.go:16771 getSymbolFlags
+    // Go: checker/checker.go:16866 getSymbolFlags
     // Gets combined flags of a `symbol` and all alias targets it resolves to. `resolveAlias`
     // is typically recursive over chains of aliases, but stops mid-chain if an alias is merged
     // with another exported symbol, e.g.
@@ -1126,7 +1126,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:16775 getSymbolFlagsEx
+    // Go: checker/checker.go:16870 getSymbolFlagsEx
     pub fn get_symbol_flags_ex(
         &mut self,
         mut symbol: SymbolId,
@@ -1164,7 +1164,7 @@ impl Checker {
         flags
     }
 
-    // Go: checker/checker.go:16805 getDeclarationOfAliasSymbol
+    // Go: checker/checker.go:16900 getDeclarationOfAliasSymbol
     pub fn get_declaration_of_alias_symbol(&self, symbol: SymbolId) -> Node {
         symbol
             .declarations()
@@ -1175,7 +1175,7 @@ impl Checker {
             .unwrap_or(Node::NIL)
     }
 
-    // Go: checker/checker.go:16809 getTypeOfSymbolWithDeferredType
+    // Go: checker/checker.go:16904 getTypeOfSymbolWithDeferredType
     pub fn get_type_of_symbol_with_deferred_type(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let cached = self.get(links.resolved_type());
@@ -1200,7 +1200,7 @@ impl Checker {
         self.finish(frame, links.resolved_type(), resolved_type)
     }
 
-    // Go: checker/checker.go:16822 getWriteTypeOfSymbolWithDeferredType
+    // Go: checker/checker.go:16917 getWriteTypeOfSymbolWithDeferredType
     pub fn get_write_type_of_symbol_with_deferred_type(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let mut write_type = self.get(links.write_type());
@@ -1224,7 +1224,7 @@ impl Checker {
         write_type
     }
 
-    // Go: checker/checker.go:16842 getWriteTypeOfSymbol
+    // Go: checker/checker.go:16937 getWriteTypeOfSymbol
     // Distinct write types come only from set accessors, but synthetic union and intersection
     // properties deriving from set accessors will either pre-compute or defer the union or
     // intersection of the writeTypes of their constituents.
@@ -1263,7 +1263,7 @@ impl Checker {
         self.get_type_of_symbol(symbol)
     }
 
-    // Go: checker/checker.go:16862 GetTypeOfSymbolAtLocation
+    // Go: checker/checker.go:16957 GetTypeOfSymbolAtLocation
     pub fn get_type_of_symbol_at_location(
         &mut self,
         symbol: SymbolId,
@@ -1324,7 +1324,7 @@ impl Checker {
         self.get_non_missing_type_of_symbol(symbol)
     }
 
-    // Go: checker/checker.go:16901 getTypeOfSymbol
+    // Go: checker/checker.go:16996 getTypeOfSymbol
     // PERF: most calls end in this part, which needs no stack frame.
     pub fn get_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
         // Each branch of the slow part starts with this read. A symbol of
@@ -1386,14 +1386,14 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:16932 getNonMissingTypeOfSymbol
+    // Go: checker/checker.go:17027 getNonMissingTypeOfSymbol
     pub fn get_non_missing_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let t = self.get_type_of_symbol(symbol);
         let is_optional = symbol.flags().intersects(SymbolFlags::OPTIONAL);
         self.remove_missing_type(t, is_optional)
     }
 
-    // Go: checker/checker.go:16936 getTypeOfInstantiatedSymbol
+    // Go: checker/checker.go:17031 getTypeOfInstantiatedSymbol
     pub fn get_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let cached = self.get(links.resolved_type());
@@ -1430,7 +1430,7 @@ impl Checker {
         arguments.any(|t| self.could_contain_type_variables(t))
     }
 
-    // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
+    // Go: checker/checker.go:17039 getWriteTypeOfInstantiatedSymbol
     pub fn get_write_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let cached = self.get(links.write_type());
@@ -1445,7 +1445,7 @@ impl Checker {
         self.finish(frame, slot, write_type)
     }
 
-    // Go: checker/checker.go:16952 getTypeOfVariableOrParameterOrProperty
+    // Go: checker/checker.go:17047 getTypeOfVariableOrParameterOrProperty
     pub fn get_type_of_variable_or_parameter_or_property(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let cached = self.get(links.resolved_type());
@@ -1484,7 +1484,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:16972 isParameterOfContextSensitiveSignature
+    // Go: checker/checker.go:17067 isParameterOfContextSensitiveSignature
     pub fn is_parameter_of_context_sensitive_signature(&mut self, symbol: SymbolId) -> bool {
         let mut decl = symbol.value_declaration();
         if decl.is_nil() {
@@ -1499,7 +1499,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:16986 getTypeOfVariableOrParameterOrPropertyWorker
+    // Go: checker/checker.go:17081 getTypeOfVariableOrParameterOrPropertyWorker
     pub fn get_type_of_variable_or_parameter_or_property_worker(
         &mut self,
         symbol: SymbolId,
@@ -1595,7 +1595,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:17055 getWidenedTypeForVariableLikeDeclaration
+    // Go: checker/checker.go:17150 getWidenedTypeForVariableLikeDeclaration
     // Return the type associated with a variable, parameter, or property declaration. In the simple case this is the type
     // specified in a type annotation or inferred from an initializer. However, in the case of a destructuring declaration it
     // is a bit more involved. For example:
@@ -1618,7 +1618,7 @@ impl Checker {
         self.widen_type_for_variable_like_declaration(t, declaration, report_errors)
     }
 
-    // Go: checker/checker.go:17060 getTypeForVariableLikeDeclaration
+    // Go: checker/checker.go:17155 getTypeForVariableLikeDeclaration
     // Return the inferred type for a variable, parameter, or property declaration
     pub fn get_type_for_variable_like_declaration(
         &mut self,

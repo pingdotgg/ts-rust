@@ -23,7 +23,7 @@ use ts_goport::project::{
 use super::projecttestutil::{FileMap, files, with_request_id};
 use super::util::*;
 
-// Go: snapshot_test.go:21 setup
+// Go: snapshot_test.go:23 setup
 fn setup(files: FileMap) -> Rc<Session> {
     bare_session(files)
 }
@@ -32,7 +32,7 @@ fn setup(files: FileMap) -> Rc<Session> {
 // the synthetic program tests that replace it are ported in their ts#64319 form.
 
 child_test! {
-    // Go: snapshot_test.go:40 TestSnapshot/creates and removes synthetic programs (ts#64204, ts#64319, ts#64391)
+    // Go: snapshot_test.go:17 TestSnapshot/creates and removes synthetic programs (ts#64204, ts#64319, ts#64391)
     fn creates_and_removes_synthetic_programs() {
         let session = setup(files(&[
             ("/a.ts", "export const a = 1;"),
@@ -173,7 +173,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:123 TestSnapshot/failed API update is not adopted (ts#64204, ts#64319)
+    // Go: snapshot_test.go:17 TestSnapshot/failed API update is not adopted (ts#64204, ts#64319)
     fn failed_api_update_is_not_adopted() {
         let session = setup(files(&[("/a.ts", "export const a = 1;")]));
 
@@ -209,7 +209,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:152 TestSnapshot/failed API update preserves flushed host changes (ts#64204, ts#64319)
+    // Go: snapshot_test.go:17 TestSnapshot/failed API update preserves flushed host changes (ts#64204, ts#64319)
     fn failed_api_update_preserves_flushed_host_changes() {
         let session = setup(files(&[("/a.ts", "export const a = 1;")]));
 
@@ -238,7 +238,7 @@ child_test! {
     }
 }
 
-// Go: snapshot_test.go:429 TestProjectIDNarrowing (ts#64319)
+// Go: snapshot_test.go:578 TestProjectIDNarrowing (ts#64319)
 #[test]
 fn test_project_id_narrowing() {
     let configured = ID("/project/tsconfig.json".to_string());
@@ -281,7 +281,7 @@ fn test_project_id_narrowing() {
 }
 
 child_test! {
-    // Go: snapshot_test.go:52 TestSnapshot/compilerHost gets frozen with snapshot's FS only once
+    // Go: snapshot_test.go:17 TestSnapshot/compilerHost gets frozen with snapshot's FS only once
     fn compiler_host_gets_frozen_with_snapshots_fs_only_once() {
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", "{}"),
@@ -317,7 +317,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:73 TestSnapshot/cached disk files are cleaned up
+    // Go: snapshot_test.go:17 TestSnapshot/cached disk files are cleaned up
     fn cached_disk_files_are_cleaned_up() {
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", "{}"),
@@ -361,7 +361,7 @@ fn clean_idle_without_changes(session: &Rc<Session>) {
     );
 }
 
-// Go: snapshot_test.go:288 cleanIdle
+// Go: snapshot_test.go:286 cleanIdle
 fn clean_idle(session: &Rc<Session>) {
     session.cancel_scheduled_snapshot_update();
     let (file_changes, overlays, ata_changes, new_config) = session.flush_changes(&bg());
@@ -391,7 +391,7 @@ fn program_of(project: &Rc<RefCell<Project>>) -> Rc<NewProgram> {
 }
 
 child_test! {
-    // Go: snapshot_test.go:244 TestSnapshot/idle cleanup releases unused configured projects
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup releases unused configured projects
     fn idle_cleanup_releases_unused_configured_projects() {
         const URI1: &str = "file:///p1/index.ts";
         const URI2: &str = "file:///p2/index.ts";
@@ -462,7 +462,7 @@ child_test! {
     }
 }
 
-/// Go: snapshot_test.go:325 TestSnapshot/idle cleanup retains API projects and files (the body of the loop)
+/// Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains API projects and files (the body of the loop)
 fn idle_cleanup_retains_api_project(open_project: bool) {
     const CONFIG: &str = "/p1/tsconfig.json";
     let session = setup(files(&[
@@ -498,21 +498,21 @@ fn idle_cleanup_retains_api_project(open_project: bool) {
 }
 
 child_test! {
-    // Go: snapshot_test.go:328 TestSnapshot/idle cleanup retains API projects and files/openProject=false
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains API projects and files/openProject=false
     fn idle_cleanup_retains_api_files() {
         idle_cleanup_retains_api_project(false);
     }
 }
 
 child_test! {
-    // Go: snapshot_test.go:328 TestSnapshot/idle cleanup retains API projects and files/openProject=true
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains API projects and files/openProject=true
     fn idle_cleanup_retains_api_projects() {
         idle_cleanup_retains_api_project(true);
     }
 }
 
 child_test! {
-    // Go: snapshot_test.go:360 TestSnapshot/idle cleanup retains referenced projects
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains referenced projects
     fn idle_cleanup_retains_referenced_projects() {
         const APP_CONFIG: &str = "/app/tsconfig.json";
         const LIB_CONFIG: &str = "/lib/tsconfig.json";
@@ -546,7 +546,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:103 TestSnapshot/GetFile returns nil for non-existent files
+    // Go: snapshot_test.go:17 TestSnapshot/GetFile returns nil for non-existent files
     fn get_file_returns_nil_for_non_existent_files() {
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", "{}"),
@@ -565,7 +565,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:121 TestSnapshot/program change loads node_modules dependency and auto-imports includes it
+    // Go: snapshot_test.go:17 TestSnapshot/program change loads node_modules dependency and auto-imports includes it
     fn program_change_loads_node_modules_dependency_and_auto_imports_includes_it() {
         let session = setup(files(&[
             (
@@ -633,7 +633,7 @@ fn whole(text: &str) -> lsproto::TextDocumentContentChangePartialOrWholeDocument
 }
 
 child_test! {
-    // Go: snapshot_test.go:175 TestSnapshot/fallback rebuild with recomputed parse options is safe for later clone
+    // Go: snapshot_test.go:17 TestSnapshot/fallback rebuild with recomputed parse options is safe for later clone
     fn fallback_rebuild_with_recomputed_parse_options_is_safe_for_later_clone() {
         let session = setup(files(&[
             ("/project/node_modules/pkg/index.ts", "export const pkg = 0;"),
@@ -667,7 +667,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:214 TestSnapshot/auto-import snapshot is adopted when session snapshot is unchanged
+    // Go: snapshot_test.go:17 TestSnapshot/auto-import snapshot is adopted when session snapshot is unchanged
     fn auto_import_snapshot_is_adopted_when_session_snapshot_is_unchanged() {
         let index_text = "const value = foo;";
         let session = setup(files(&[
@@ -701,7 +701,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:238 TestSnapshot/no-op watch change does not rebuild program
+    // Go: snapshot_test.go:17 TestSnapshot/no-op watch change does not rebuild program
     fn no_op_watch_change_does_not_rebuild_program() {
         let index_text = "import { a } from './a'; console.log(a);";
         let session = setup(files(&[

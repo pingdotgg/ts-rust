@@ -5,7 +5,7 @@
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/checker.go:18139 getBindingElementTypeFromParentType
+    // Go: checker/checker.go:18231 getBindingElementTypeFromParentType
     pub fn get_binding_element_type_from_parent_type(
         &mut self,
         declaration: Node,
@@ -234,7 +234,7 @@ impl Checker {
         flags.intersects(ObjectFlags::OBJECT_LITERAL) && t.symbol() == literal.symbol()
     }
 
-    // Go: checker/checker.go:18224 getRestType
+    // Go: checker/checker.go:18316 getRestType
     pub fn get_rest_type(
         &mut self,
         source: TypeId,
@@ -336,7 +336,7 @@ impl Checker {
     //
     // We construct a synthetic element access expression corresponding to 'obj.x' such that the control
     // flow analyzer doesn't have to handle all the different syntactic forms.
-    // Go: checker/checker.go:18281 getFlowTypeOfDestructuring
+    // Go: checker/checker.go:18373 getFlowTypeOfDestructuring
     pub fn get_flow_type_of_destructuring(&mut self, node: Node, declared_type: TypeId) -> TypeId {
         let reference = self.get_synthetic_element_access(node);
         if reference.is_some() {
@@ -345,7 +345,7 @@ impl Checker {
         declared_type
     }
 
-    // Go: checker/checker.go:18289 getSyntheticElementAccess
+    // Go: checker/checker.go:18381 getSyntheticElementAccess
     pub fn get_synthetic_element_access(&mut self, node: Node) -> Node {
         let parent_access = self.get_parent_element_access(node);
         if parent_access.is_some() && get_flow_node_of_node(parent_access).is_some() {
@@ -377,7 +377,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:18314 getParentElementAccess
+    // Go: checker/checker.go:18406 getParentElementAccess
     pub fn get_parent_element_access(&mut self, node: Node) -> Node {
         let ancestor = node.parent().parent();
         match ancestor.kind() {
@@ -398,7 +398,7 @@ impl Checker {
     // used as the contextual type of an initializer associated with the binding pattern. Also, for a destructuring
     // parameter with no type annotation or initializer, the type implied by the binding pattern becomes the type of
     // the parameter.
-    // Go: checker/checker.go:18336 getTypeFromBindingPattern
+    // Go: checker/checker.go:18428 getTypeFromBindingPattern
     pub fn get_type_from_binding_pattern(
         &mut self,
         pattern: Node,
@@ -428,7 +428,7 @@ impl Checker {
     }
 
     // Return the type implied by an object binding pattern
-    // Go: checker/checker.go:18353 getTypeFromObjectBindingPattern
+    // Go: checker/checker.go:18445 getTypeFromObjectBindingPattern
     pub fn get_type_from_object_binding_pattern(
         &mut self,
         pattern: Node,
@@ -494,7 +494,7 @@ impl Checker {
     }
 
     // Return the type implied by an array binding pattern
-    // Go: checker/checker.go:18389 getTypeFromArrayBindingPattern
+    // Go: checker/checker.go:18481 getTypeFromArrayBindingPattern
     pub fn get_type_from_array_binding_pattern(
         &mut self,
         pattern: Node,
@@ -605,7 +605,7 @@ impl Checker {
         self.any_type
     }
 
-    // Go: checker/checker.go:18465 declarationBelongsToPrivateAmbientMember
+    // Go: checker/checker.go:18557 declarationBelongsToPrivateAmbientMember
     pub fn declaration_belongs_to_private_ambient_member(&self, declaration: Node) -> bool {
         let mut member_declaration = get_root_declaration(declaration);
         if is_parameter_declaration(member_declaration) {
@@ -614,7 +614,7 @@ impl Checker {
         is_private_within_ambient(member_declaration)
     }
 
-    // Go: checker/checker.go:18473 getTypeOfPrototypeProperty
+    // Go: checker/checker.go:18565 getTypeOfPrototypeProperty
     pub fn get_type_of_prototype_property(&mut self, prototype: SymbolId) -> TypeId {
         // TypeScript 1.0 spec (April 2014): 8.4
         // Every class automatically contains a static property member named 'prototype',
@@ -634,7 +634,7 @@ impl Checker {
     // PORT: Go `thisAssignmentDeclarationKind` consts (checker.go:17961) are
     // generated in `crate::flags` as `ThisAssignmentDeclarationKind`.
 
-    // Go: checker/checker.go:18495 getWidenedTypeForAssignmentDeclaration
+    // Go: checker/checker.go:18587 getWidenedTypeForAssignmentDeclaration
     pub fn get_widened_type_for_assignment_declaration(&mut self, symbol: SymbolId) -> TypeId {
         let mut t = TypeId::NIL;
         let (kind, location) = self.is_constructor_declared_this_property(symbol);
@@ -723,7 +723,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:18548 getAssignmentDeclarationInitializerType
+    // Go: checker/checker.go:18640 getAssignmentDeclarationInitializerType
     pub fn get_assignment_declaration_initializer_type(&mut self, node: Node) -> TypeId {
         if is_binary_expression(node) {
             let t: TypeId;
@@ -763,7 +763,7 @@ impl Checker {
     //
     //	const f: { (): void, a: string[] } = () => {};
     //	f.a = [];
-    // Go: checker/checker.go:18579 hasParentWithTypeAnnotation
+    // Go: checker/checker.go:18671 hasParentWithTypeAnnotation
     pub fn has_parent_with_type_annotation(&mut self, symbol: SymbolId) -> bool {
         let parent = symbol.parent();
         if parent.is_some() {
@@ -784,7 +784,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:18588 containsSameNamedThisProperty
+    // Go: checker/checker.go:18680 containsSameNamedThisProperty
     pub fn contains_same_named_this_property(
         &mut self,
         this_property: Node,
@@ -802,7 +802,7 @@ impl Checker {
         visit(self, this_property, expression)
     }
 
-    // Go: checker/checker.go:18602 getTypeFromPropertyDescriptor
+    // Go: checker/checker.go:18694 getTypeFromPropertyDescriptor
     pub fn get_type_from_property_descriptor(&mut self, node: Node) -> TypeId {
         let object_literal_type = self.check_expression_cached(node);
         let value_type = self.get_type_of_property_of_type(object_literal_type, "value");
@@ -829,7 +829,7 @@ impl Checker {
     // A property is considered a constructor declared property when all declaration sites are this.xxx assignments,
     // when no declaration sites have JSDoc type annotations, and when at least one declaration site is in the body of
     // a class constructor.
-    // Go: checker/checker.go:18623 isConstructorDeclaredThisProperty
+    // Go: checker/checker.go:18715 isConstructorDeclaredThisProperty
     pub fn is_constructor_declared_this_property(
         &mut self,
         symbol: SymbolId,
@@ -888,14 +888,14 @@ impl Checker {
         (kind, location)
     }
 
-    // Go: checker/checker.go:18668 isGlobalSymbolConstructor
+    // Go: checker/checker.go:18760 isGlobalSymbolConstructor
     pub fn is_global_symbol_constructor(&mut self, node: Node) -> bool {
         let symbol = self.get_symbol_of_node(node);
         let global_symbol = self.get_global_es_symbol_constructor_type_symbol_or_nil();
         global_symbol.is_some() && symbol == global_symbol
     }
 
-    // Go: checker/checker.go:18674 widenTypeForVariableLikeDeclaration
+    // Go: checker/checker.go:18766 widenTypeForVariableLikeDeclaration
     pub fn widen_type_for_variable_like_declaration(
         &mut self,
         mut t: TypeId,
@@ -946,7 +946,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:18707 reportImplicitAny
+    // Go: checker/checker.go:18799 reportImplicitAny
     pub fn report_implicit_any(
         &mut self,
         declaration: Node,
@@ -1114,12 +1114,12 @@ impl Checker {
         );
     }
 
-    // Go: checker/checker.go:18791 getWidenedType
+    // Go: checker/checker.go:18883 getWidenedType
     pub fn get_widened_type(&mut self, t: TypeId) -> TypeId {
         self.get_widened_type_with_context(t, None /*context*/)
     }
 
-    // Go: checker/checker.go:18795 getWidenedTypeWithContext
+    // Go: checker/checker.go:18887 getWidenedTypeWithContext
     // PORT: Go `*WideningContext` is `Option<Rc<RefCell<WideningContext>>>`
     // (nil is `None`).
     pub fn get_widened_type_with_context(
@@ -1208,7 +1208,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:18836 getWidenedTypeOfObjectLiteral
+    // Go: checker/checker.go:18928 getWidenedTypeOfObjectLiteral
     pub fn get_widened_type_of_object_literal(
         &mut self,
         t: TypeId,
@@ -1264,7 +1264,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:18868 getWidenedProperty
+    // Go: checker/checker.go:18960 getWidenedProperty
     pub fn get_widened_property(
         &mut self,
         prop: SymbolId,
@@ -1289,7 +1289,7 @@ impl Checker {
 }
 
 impl WideningContext {
-    // Go: checker/checker.go:18886 WideningContext.getChildContext
+    // Go: checker/checker.go:18978 WideningContext.getChildContext
     // PORT: the child keeps a `Weak` to its parent, so this takes the
     // parent's `Rc` instead of `&self`. Call as
     // `WideningContext::get_child_context(&ctx, name)`.
@@ -1313,7 +1313,7 @@ impl WideningContext {
 }
 
 impl Checker {
-    // Go: checker/checker.go:18898 getPropertiesOfContext
+    // Go: checker/checker.go:18990 getPropertiesOfContext
     // PORT: Go keeps an empty result as nil and computes it again on the next
     // call. The inputs are cached, so the result is the same.
     pub fn get_properties_of_context(
@@ -1338,7 +1338,7 @@ impl Checker {
         properties
     }
 
-    // Go: checker/checker.go:18913 getSiblingsOfContext
+    // Go: checker/checker.go:19005 getSiblingsOfContext
     pub fn get_siblings_of_context(
         &mut self,
         context: &Rc<RefCell<WideningContext>>,
@@ -1367,7 +1367,7 @@ impl Checker {
         siblings
     }
 
-    // Go: checker/checker.go:18929 getUndefinedProperty
+    // Go: checker/checker.go:19021 getUndefinedProperty
     pub fn get_undefined_property(&mut self, prop: SymbolId) -> SymbolId {
         if let Some(cached) = self.tables.undefined_properties.get(prop) {
             return cached;
@@ -1385,7 +1385,7 @@ impl Checker {
         let _ = (self.tables.pattern_for_type).insert(&self.heap, t, lasting(pattern));
     }
 
-    // Go: checker/checker.go:18939 getTypeOfEnumMember
+    // Go: checker/checker.go:19031 getTypeOfEnumMember
     pub fn get_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let mut t = self.get(links.resolved_type());
@@ -1397,7 +1397,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:18947 getTypeOfAccessors
+    // Go: checker/checker.go:19039 getTypeOfAccessors
     pub fn get_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         if self.get(links.resolved_type()).is_nil() {
@@ -1504,7 +1504,7 @@ impl Checker {
         self.get(links.resolved_type())
     }
 
-    // Go: checker/checker.go:19002 getWriteTypeOfAccessors
+    // Go: checker/checker.go:19094 getWriteTypeOfAccessors
     pub fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         if self.get(links.write_type()).is_nil() {

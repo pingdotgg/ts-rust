@@ -1657,7 +1657,7 @@ impl Checker {
         ));
     }
 
-    // Go: checker/checker.go:14243 addDeferredDiagnostic
+    // Go: checker/checker.go:14284 addDeferredDiagnostic
     // PORT: `place` is not in Go, the node that gets the error.
     pub fn add_deferred_diagnostic(&mut self, place: Node, callback: Rc<dyn Fn(&mut Checker)>) {
         self.job.finds += 1;
@@ -1692,7 +1692,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14247 produceDeferredDiagnostics
+    // Go: checker/checker.go:14288 produceDeferredDiagnostics
     pub fn produce_deferred_diagnostics(&mut self) {
         self.job.keep_changes();
         let callbacks = std::mem::take(&mut self.job.deferred_diagnostic_callbacks);
@@ -1747,7 +1747,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
+    // Go: checker/checker.go:7265 registerForUnusedIdentifiersCheck
     pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
         let file = get_source_file_of_node(node);
         if !self.is_for_other_job(file) {

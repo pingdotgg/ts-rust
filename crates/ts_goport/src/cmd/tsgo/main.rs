@@ -15,7 +15,7 @@ use std::cell::Cell;
 // PORT: `bin/goport.rs` `main` calls `run_main` before its own compile
 // path and exits with the status it returns.
 
-// Go: cmd/tsc/main.go:69 run
+// Go: cmd/tsc/main.go:64 run
 // PORT: `args` is Go `osutil.Args()[1:]`. `None` means Go continues with
 // `execute.CommandLine`; goport continues with its own compile path, which
 // replaces it. Go `core.ApplyDebugStackLimit()` (the TS_GO_DEBUG_STACK_LIMIT

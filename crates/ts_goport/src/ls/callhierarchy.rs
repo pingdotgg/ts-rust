@@ -746,7 +746,7 @@ pub struct CallSite {
     pub source_file: Node,
 }
 
-// Go: ls/callhierarchy.go:541 convertEntryToCallSite
+// Go: ls/callhierarchy.go:578 convertEntryToCallSite
 pub fn convert_entry_to_call_site(entry: &Rc<RefCell<ReferenceEntry>>) -> Option<CallSite> {
     let (kind, node) = {
         let e = entry.borrow();
@@ -784,14 +784,14 @@ pub fn convert_entry_to_call_site(entry: &Rc<RefCell<ReferenceEntry>>) -> Option
     })
 }
 
-// Go: ls/callhierarchy.go:570 getCallSiteGroupKey
+// Go: ls/callhierarchy.go:607 getCallSiteGroupKey
 // PORT: Go `ast.NodeId` is the `u64` from `get_node_id`.
 pub fn get_call_site_group_key(site: &CallSite) -> u64 {
     get_node_id(site.declaration)
 }
 
 impl LanguageService {
-    // Go: ls/callhierarchy.go:574 convertCallSiteGroupToIncomingCall
+    // Go: ls/callhierarchy.go:611 convertCallSiteGroupToIncomingCall
     // PORT: Go returns `*lsproto.CallHierarchyIncomingCall`; nil is `None`.
     pub fn convert_call_site_group_to_incoming_call(
         &self,
@@ -821,7 +821,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/callhierarchy.go:595 incomingEntry
+// Go: ls/callhierarchy.go:632 incomingEntry
 // PORT: the three `sync.Once` + value pairs are `OnceCell` fields filled on
 // first use.
 pub struct IncomingEntry<'a> {
@@ -836,7 +836,7 @@ pub struct IncomingEntry<'a> {
 }
 
 impl IncomingEntry<'_> {
-    // Go: ls/callhierarchy.go:611 getSourceFile
+    // Go: ls/callhierarchy.go:648 getSourceFile
     pub fn get_source_file(&self) -> Node {
         *self
             .source_file
@@ -846,7 +846,7 @@ impl IncomingEntry<'_> {
 
 // Go: ls/callhierarchy.go:609 var _ lsproto.HasTextDocumentPosition = (*incomingEntry)(nil)
 impl lsproto::HasTextDocumentURI for IncomingEntry<'_> {
-    // Go: ls/callhierarchy.go:618 TextDocumentURI
+    // Go: ls/callhierarchy.go:655 TextDocumentURI
     fn text_document_uri(&self) -> lsproto::DocumentUri {
         self.document_uri
             .get_or_init(|| {
@@ -859,7 +859,7 @@ impl lsproto::HasTextDocumentURI for IncomingEntry<'_> {
 }
 
 impl lsproto::HasTextDocumentPosition for IncomingEntry<'_> {
-    // Go: ls/callhierarchy.go:625 TextDocumentPosition
+    // Go: ls/callhierarchy.go:662 TextDocumentPosition
     fn text_document_position(&self) -> lsproto::Position {
         *self.position.get_or_init(|| {
             let start = get_token_pos_of_node(
@@ -873,7 +873,7 @@ impl lsproto::HasTextDocumentPosition for IncomingEntry<'_> {
 }
 
 impl LanguageService {
-    // Go: ls/callhierarchy.go:634 getIncomingCalls
+    // Go: ls/callhierarchy.go:671 getIncomingCalls
     // Gets the call sites that call into the provided call hierarchy declaration.
     pub fn get_incoming_calls(
         &self,
@@ -953,7 +953,7 @@ impl LanguageService {
         Ok(result)
     }
 
-    // Go: ls/callhierarchy.go:680 symbolAndEntriesToIncomingCalls
+    // Go: ls/callhierarchy.go:717 symbolAndEntriesToIncomingCalls
     pub fn symbol_and_entries_to_incoming_calls(
         &self,
         ctx: &Context,
@@ -1002,14 +1002,14 @@ impl LanguageService {
     }
 }
 
-// Go: ls/callhierarchy.go:713 callSiteCollector
+// Go: ls/callhierarchy.go:750 callSiteCollector
 pub struct CallSiteCollector<'a> {
     pub program: &'a compiler::NewProgram,
     pub call_sites: Vec<CallSite>,
 }
 
 impl CallSiteCollector<'_> {
-    // Go: ls/callhierarchy.go:718 recordCallSite
+    // Go: ls/callhierarchy.go:755 recordCallSite
     pub fn record_call_site(&mut self, node: Node) {
         let mut target = Node::NIL;
 
@@ -1065,7 +1065,7 @@ impl CallSiteCollector<'_> {
         }
     }
 
-    // Go: ls/callhierarchy.go:771 collect
+    // Go: ls/callhierarchy.go:808 collect
     pub fn collect(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1178,7 +1178,7 @@ impl CallSiteCollector<'_> {
     }
 }
 
-// Go: ls/callhierarchy.go:871 collectCallSites
+// Go: ls/callhierarchy.go:908 collectCallSites
 // PORT: Go passes `c *checker.Checker`, leased by `getOutgoingCalls`. The
 // collector calls `resolveCallHierarchyDeclaration`, which leases the program
 // checker again (Go shares one checker between both leases). A Rust
@@ -1277,7 +1277,7 @@ pub fn collect_call_sites(
 }
 
 impl LanguageService {
-    // Go: ls/callhierarchy.go:944 convertCallSiteGroupToOutgoingCall
+    // Go: ls/callhierarchy.go:981 convertCallSiteGroupToOutgoingCall
     // PORT: Go returns `*lsproto.CallHierarchyOutgoingCall`; nil is `None`.
     pub fn convert_call_site_group_to_outgoing_call(
         &self,
@@ -1306,7 +1306,7 @@ impl LanguageService {
         Some(lsproto::CallHierarchyOutgoingCall { to, from_ranges })
     }
 
-    // Go: ls/callhierarchy.go:966 getOutgoingCalls
+    // Go: ls/callhierarchy.go:1003 getOutgoingCalls
     // Gets the call sites that call out of the provided call hierarchy declaration.
     // PORT: Go returns nil or a non-empty slice; nil is an empty `Vec`.
     pub fn get_outgoing_calls(
@@ -1365,7 +1365,7 @@ impl LanguageService {
         result
     }
 
-    // Go: ls/callhierarchy.go:1006 ProvidePrepareCallHierarchy
+    // Go: ls/callhierarchy.go:1043 ProvidePrepareCallHierarchy
     pub fn provide_prepare_call_hierarchy(
         &self,
         ctx: &Context,
@@ -1397,7 +1397,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/callhierarchy.go:1030 ProvideCallHierarchyIncomingCalls
+    // Go: ls/callhierarchy.go:1067 ProvideCallHierarchyIncomingCalls
     pub fn provide_call_hierarchy_incoming_calls(
         &self,
         ctx: &Context,
@@ -1452,7 +1452,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/callhierarchy.go:1072 ProvideCallHierarchyOutgoingCalls
+    // Go: ls/callhierarchy.go:1109 ProvideCallHierarchyOutgoingCalls
     pub fn provide_call_hierarchy_outgoing_calls(
         &self,
         ctx: &Context,
@@ -1501,7 +1501,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/callhierarchy.go:1107 callHierarchyDeclarations
+    // Go: ls/callhierarchy.go:1144 callHierarchyDeclarations
     pub fn call_hierarchy_declarations(
         &self,
         file: Node,

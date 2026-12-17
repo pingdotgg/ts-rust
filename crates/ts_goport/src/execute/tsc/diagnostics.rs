@@ -556,14 +556,14 @@ pub struct RenamedFile {
     file_name: &'static str,
 }
 
-// Go: scanner/scanner.go:2677 GetECMALineOfPosition
+// Go: scanner/scanner.go:2756 GetECMALineOfPosition
 // PORT: Go takes an `ast.SourceFileLike`. The Rust scanner function takes a
 // file node, so this is its code on a `FileLike`.
 fn get_ecma_line_of_file_position(file: &FileLike, pos: i32) -> i32 {
     compute_line_of_position(&file.ecma_line_map(), pos)
 }
 
-// Go: scanner/scanner.go:2685 GetECMALineAndUTF16CharacterOfPosition
+// Go: scanner/scanner.go:2764 GetECMALineAndUTF16CharacterOfPosition
 // PORT: Go takes an `ast.SourceFileLike`. The code is
 // `scanner_util::ecma_line_and_utf16_character_of_text_position` (a `pos`
 // inside a char, and the Go panics for a `pos` out of the text) on a
@@ -1175,7 +1175,7 @@ pub fn format_diagnostics_status_and_time(
 
 // Go: diagnosticwriter/diagnosticwriter.go:606 TryClearScreen
 pub fn try_clear_screen(output: &Writer, diag: &Diagnostic, options: &CompilerOptions) -> bool {
-    // Go: diagnosticwriter/diagnosticwriter.go:596 ScreenStartingCodes
+    // Go: diagnosticwriter/diagnosticwriter.go:601 ScreenStartingCodes
     let screen_starting_codes = [
         diag::Starting_compilation_in_watch_mode.code() as i32,
         diag::File_change_detected_Starting_incremental_compilation.code() as i32,

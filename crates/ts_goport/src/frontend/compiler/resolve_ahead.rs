@@ -1342,7 +1342,7 @@ impl Fs for AheadFs {
         self.os.stat(path)
     }
 
-    // Go: project/overlayfs.go:362 overlayFS.Realpath
+    // Go: project/overlayfs.go:365 overlayFS.Realpath
     fn realpath(&self, path: &str) -> String {
         let (real, call) = self.job.stats.realpath(&self.job.closed, path, || {
             let real = self.os.realpath(path);

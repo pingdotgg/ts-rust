@@ -67,7 +67,7 @@ pub fn new_runtime_syntax_transformer<'a>(
 impl_transformer!(RuntimeSyntaxTransformer);
 
 impl<'a> FlattenHost<'a> for RuntimeSyntaxTransformer<'a> {
-    // Go: transformers/tstransforms/runtimesyntax.go:626 RuntimeSyntaxTransformer.createNamespaceExportExpression
+    // Go: transformers/tstransforms/runtimesyntax.go:631 RuntimeSyntaxTransformer.createNamespaceExportExpression
     /// createNamespaceExportExpression creates an assignment to a namespace member for use as a
     /// callback during destructuring flattening.
     fn create_assignment(
@@ -719,7 +719,7 @@ impl RuntimeSyntaxTransformer<'_> {
                 let visited = self.visit_slice(&[node.body()]);
                 statements = visited;
                 let module_block = get_innermost_module_declaration_from_dotted_module(node).body();
-                // Go: ast/ast_generated.go:12468 (*Node).AsModuleBlock. The
+                // Go: ast/ast_generated.go:13847 (*Node).AsModuleBlock. The
                 // type eraser can elide an inner part of a dotted name to a
                 // NotEmittedStatement (typeeraser.go:124 calls
                 // IsInstantiatedModule for each part), and Go panics here.
@@ -811,7 +811,7 @@ impl RuntimeSyntaxTransformer<'_> {
         }
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:580 RuntimeSyntaxTransformer.visitVariableStatement
+    // Go: transformers/tstransforms/runtimesyntax.go:585 RuntimeSyntaxTransformer.visitVariableStatement
     fn visit_variable_statement(&mut self, node: Node) -> Node {
         if self.is_export_of_namespace(node) {
             let ec = self.emit_context;
@@ -858,7 +858,7 @@ impl RuntimeSyntaxTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:635 RuntimeSyntaxTransformer.visitFunctionDeclaration
+    // Go: transformers/tstransforms/runtimesyntax.go:640 RuntimeSyntaxTransformer.visitFunctionDeclaration
     fn visit_function_declaration(&mut self, node: Node) -> Node {
         if self.is_export_of_namespace(node) {
             let ec = self.emit_context;
@@ -891,7 +891,7 @@ impl RuntimeSyntaxTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:657 RuntimeSyntaxTransformer.getParameterProperties
+    // Go: transformers/tstransforms/runtimesyntax.go:662 RuntimeSyntaxTransformer.getParameterProperties
     fn get_parameter_properties(&self, constructor: Node) -> Nodes {
         let mut parameter_properties = Nodes::new();
         if constructor.is_some() {
@@ -940,7 +940,7 @@ impl RuntimeSyntaxTransformer<'_> {
         members
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:669 RuntimeSyntaxTransformer.visitClassDeclaration
+    // Go: transformers/tstransforms/runtimesyntax.go:674 RuntimeSyntaxTransformer.visitClassDeclaration
     fn visit_class_declaration(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -996,7 +996,7 @@ impl RuntimeSyntaxTransformer<'_> {
         updated
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:721 RuntimeSyntaxTransformer.visitClassExpression
+    // Go: transformers/tstransforms/runtimesyntax.go:726 RuntimeSyntaxTransformer.visitClassExpression
     fn visit_class_expression(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -1020,7 +1020,7 @@ impl RuntimeSyntaxTransformer<'_> {
         )
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:753 RuntimeSyntaxTransformer.visitConstructorDeclaration
+    // Go: transformers/tstransforms/runtimesyntax.go:758 RuntimeSyntaxTransformer.visitConstructorDeclaration
     fn visit_constructor_declaration(&mut self, node: Node) -> Node {
         let modifiers = self.visit_modifiers(node.modifiers());
         let parameters = self.visit_parameters(node.parameter_list());
@@ -1036,7 +1036,7 @@ impl RuntimeSyntaxTransformer<'_> {
         )
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:760 RuntimeSyntaxTransformer.visitConstructorBody
+    // Go: transformers/tstransforms/runtimesyntax.go:765 RuntimeSyntaxTransformer.visitConstructorBody
     fn visit_constructor_body(&mut self, body: Node, constructor: Node) -> Node {
         let parameter_properties = self.get_parameter_properties(constructor);
         if parameter_properties.is_empty() {
@@ -1128,7 +1128,7 @@ impl RuntimeSyntaxTransformer<'_> {
         updated
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:835 RuntimeSyntaxTransformer.transformConstructorBodyWorker
+    // Go: transformers/tstransforms/runtimesyntax.go:840 RuntimeSyntaxTransformer.transformConstructorBodyWorker
     fn transform_constructor_body_worker(
         &mut self,
         statements_in: &[Node],
@@ -1204,7 +1204,7 @@ impl RuntimeSyntaxTransformer<'_> {
         statements_out
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:888 RuntimeSyntaxTransformer.visitShorthandPropertyAssignment
+    // Go: transformers/tstransforms/runtimesyntax.go:893 RuntimeSyntaxTransformer.visitShorthandPropertyAssignment
     fn visit_shorthand_property_assignment(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -1251,7 +1251,7 @@ impl RuntimeSyntaxTransformer<'_> {
         )
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:924 RuntimeSyntaxTransformer.visitIdentifier
+    // Go: transformers/tstransforms/runtimesyntax.go:929 RuntimeSyntaxTransformer.visitIdentifier
     fn visit_identifier(&mut self, node: Node) -> Node {
         if is_identifier_reference(node, self.parent_node) {
             return self.visit_expression_identifier(node);
@@ -1259,7 +1259,7 @@ impl RuntimeSyntaxTransformer<'_> {
         node
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:931 RuntimeSyntaxTransformer.visitExpressionIdentifier
+    // Go: transformers/tstransforms/runtimesyntax.go:936 RuntimeSyntaxTransformer.visitExpressionIdentifier
     fn visit_expression_identifier(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         if (self.current_enum.is_some() || self.current_namespace.is_some())
@@ -1297,7 +1297,7 @@ impl RuntimeSyntaxTransformer<'_> {
         node
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:949 RuntimeSyntaxTransformer.createExportStatementForDeclaration
+    // Go: transformers/tstransforms/runtimesyntax.go:954 RuntimeSyntaxTransformer.createExportStatementForDeclaration
     fn create_export_statement_for_declaration(&self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
@@ -1322,7 +1322,7 @@ impl RuntimeSyntaxTransformer<'_> {
         statement
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:965 RuntimeSyntaxTransformer.createExportAssignment
+    // Go: transformers/tstransforms/runtimesyntax.go:970 RuntimeSyntaxTransformer.createExportAssignment
     fn create_export_assignment(
         &self,
         name: Node,
@@ -1343,7 +1343,7 @@ impl RuntimeSyntaxTransformer<'_> {
         export_assignment
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:973 RuntimeSyntaxTransformer.createExportStatement
+    // Go: transformers/tstransforms/runtimesyntax.go:978 RuntimeSyntaxTransformer.createExportStatement
     fn create_export_statement(
         &self,
         name: Node,
@@ -1366,12 +1366,12 @@ impl RuntimeSyntaxTransformer<'_> {
         export_statement
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:980 RuntimeSyntaxTransformer.shouldEmitEnumDeclaration
+    // Go: transformers/tstransforms/runtimesyntax.go:985 RuntimeSyntaxTransformer.shouldEmitEnumDeclaration
     fn should_emit_enum_declaration(&self, node: Node) -> bool {
         !is_enum_const(node) || self.compiler_options.should_preserve_const_enums()
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:984 RuntimeSyntaxTransformer.shouldEmitModuleDeclaration
+    // Go: transformers/tstransforms/runtimesyntax.go:989 RuntimeSyntaxTransformer.shouldEmitModuleDeclaration
     fn should_emit_module_declaration(&self, node: Node) -> bool {
         let pn = self.emit_context.parse_node(node);
         if pn.is_nil() {
@@ -1387,7 +1387,7 @@ fn coalesce(a: Node, b: Node) -> Node {
     if a.is_some() { a } else { b }
 }
 
-// Go: transformers/tstransforms/runtimesyntax.go:993 getInnermostModuleDeclarationFromDottedModule
+// Go: transformers/tstransforms/runtimesyntax.go:998 getInnermostModuleDeclarationFromDottedModule
 pub(crate) fn get_innermost_module_declaration_from_dotted_module(
     module_declaration: Node,
 ) -> Node {

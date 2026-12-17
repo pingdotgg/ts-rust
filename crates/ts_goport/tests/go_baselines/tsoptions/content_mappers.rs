@@ -49,7 +49,7 @@ fn is_mapper(command_line: &ParsedCommandLine, file_name: &str, want: &Rc<Mapper
         .is_some_and(|got| Rc::ptr_eq(&got, want))
 }
 
-// Go: contentmappers_test.go:20 TestGetContentMapperForFileNameUsesLongestExtension
+// Go: contentmappers_test.go:18 TestGetContentMapperForFileNameUsesLongestExtension
 #[test]
 fn get_content_mapper_for_file_name_uses_longest_extension() {
     let z_mapper = mapper("z", &[".z"]);
@@ -63,7 +63,7 @@ fn get_content_mapper_for_file_name_uses_longest_extension() {
     assert!(is_mapper(&command_line, "/src/Component.z", &z_mapper));
 }
 
-// Go: contentmappers_test.go:30 TestGetContentMapperForFileNameUsesHostCaseSensitivity
+// Go: contentmappers_test.go:28 TestGetContentMapperForFileNameUsesHostCaseSensitivity
 #[test]
 fn get_content_mapper_for_file_name_uses_host_case_sensitivity() {
     let mapper = mapper("", &[".vue"]);
@@ -90,7 +90,7 @@ fn get_content_mapper_for_file_name_uses_host_case_sensitivity() {
     );
 }
 
-// Go: contentmappers_test.go:46 TestGetOutputFileNamesExcludesMapperOwnedOutputs
+// Go: contentmappers_test.go:401 TestGetOutputFileNamesExcludesMapperOwnedOutputs
 #[test]
 fn get_output_file_names_excludes_mapper_owned_outputs() {
     let mapper = mapper("", &[".vue"]);
@@ -139,7 +139,7 @@ fn mapper_with_output_extensions(extensions: &[&str], outputs: &[(&str, &str)]) 
     })
 }
 
-// Go: contentmappers_test.go:62 TestContentMapperExtensionRewritesPreserveLongestExtension (ts#64581)
+// Go: contentmappers_test.go:440 TestContentMapperExtensionRewritesPreserveLongestExtension (ts#64581)
 #[test]
 fn content_mapper_extension_rewrites_preserve_longest_extension() {
     let mapper = mapper_with_output_extensions(
@@ -192,7 +192,7 @@ fn content_mapper_extension_rewrites_preserve_longest_extension() {
     );
 }
 
-// Go: contentmappers_test.go:94 TestContentMapperExtensionRewritesAreCached (ts#64581)
+// Go: contentmappers_test.go:507 TestContentMapperExtensionRewritesAreCached (ts#64581)
 // PORT: Go also counts allocations (`testing.AllocsPerRun`) and runs the
 // copy's reads in parallel subtests. The port has no allocation counter, and
 // its command line is single-threaded (`OnceCell`); the same slice pointer
@@ -233,7 +233,7 @@ fn content_mapper_extension_rewrites_are_cached() {
     }
 }
 
-// Go: contentmappers_test.go:121 TestResolveContentMapperManifestRejectsMalformedOutputExtensions (ts#64581)
+// Go: contentmappers_test.go:594 TestResolveContentMapperManifestRejectsMalformedOutputExtensions (ts#64581)
 #[test]
 fn resolve_content_mapper_manifest_rejects_malformed_output_extensions() {
     for value in [
@@ -366,7 +366,7 @@ fn content_mapper_manifest_extension_validation() {
     }
 }
 
-// Go: contentmappers_test.go:94 TestContentMapperFilteredDuplicateExtensions (ts#65047)
+// Go: contentmappers_test.go:93 TestContentMapperFilteredDuplicateExtensions (ts#65047)
 #[test]
 fn content_mapper_filtered_duplicate_extensions() {
     for definition in [
@@ -390,7 +390,7 @@ fn content_mapper_filtered_duplicate_extensions() {
     }
 }
 
-// Go: contentmappers_test.go:120 TestContentMapperOutputExtensionConsistency (ts#65047)
+// Go: contentmappers_test.go:118 TestContentMapperOutputExtensionConsistency (ts#65047)
 #[test]
 fn content_mapper_output_extension_consistency() {
     // The name, the registrations, and the extension of the conflict.
@@ -492,7 +492,7 @@ fn content_mapper_output_extension_consistency() {
     }
 }
 
-// Go: contentmappers_test.go:211 TestContentMapperOutputConflictLocations (ts#65047)
+// Go: contentmappers_test.go:205 TestContentMapperOutputConflictLocations (ts#65047)
 #[test]
 fn content_mapper_output_conflict_locations() {
     #[derive(Default)]
@@ -671,7 +671,7 @@ fn content_mapper_output_conflict_locations() {
     }
 }
 
-// Go: contentmappers_test.go:320 TestContentMapperIncludeAndManifestExtensions (ts#65047)
+// Go: contentmappers_test.go:316 TestContentMapperIncludeAndManifestExtensions (ts#65047)
 #[test]
 fn content_mapper_include_and_manifest_extensions() {
     let host = parse_config_host(&[
@@ -764,7 +764,7 @@ fn new_command_line_with_mappers(
     command_line
 }
 
-// Go: contentmappers_test.go:368 TestContentMapperIncludePrecedence (ts#65047)
+// Go: contentmappers_test.go:361 TestContentMapperIncludePrecedence (ts#65047)
 #[test]
 fn content_mapper_include_precedence() {
     let fallback = mapper("", &[".toml"]);
@@ -785,7 +785,7 @@ fn content_mapper_include_precedence() {
     }
 }
 
-// Go: contentmappers_test.go:381 TestContentMapperIncludeReloadAndEmptyFilter (ts#65047)
+// Go: contentmappers_test.go:373 TestContentMapperIncludeReloadAndEmptyFilter (ts#65047)
 #[test]
 fn content_mapper_include_reload_and_empty_filter() {
     for include in [r#"["src"]"#, "[]"] {
@@ -1044,7 +1044,7 @@ fn resolve_content_mapper_manifest_missing_paths() {
     }
 }
 
-// Go: contentmappers_test.go:138 TestResolveContentMapperManifest (ts#64581)
+// Go: contentmappers_test.go:611 TestResolveContentMapperManifest (ts#64581)
 #[test]
 fn resolve_content_mapper_manifest() {
     let host = parse_config_host(&[

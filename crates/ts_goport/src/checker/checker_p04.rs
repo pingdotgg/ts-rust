@@ -21,7 +21,7 @@ fn element_or_nil_p04(nodes: &[Node], i: usize) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:3054 checkTypeReferenceNode
+    // Go: checker/checker.go:3070 checkTypeReferenceNode
     pub fn check_type_reference_node(&mut self, node: Node) {
         self.check_grammar_type_arguments(node, node.type_argument_list());
         if is_type_reference_node(node) && !node.flags().intersects(NodeFlags::JS_DOC) {
@@ -47,7 +47,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3072 checkTypeReferenceOrImport
+    // Go: checker/checker.go:3088 checkTypeReferenceOrImport
     pub fn check_type_reference_or_import(&mut self, node: Node) {
         let t = self.get_type_from_type_node(node);
         if !self.is_error_type(t) {
@@ -79,7 +79,7 @@ impl Checker {
                 .any(|&d| is_type_declaration(d) && self.is_deprecated_declaration(d))
     }
 
-    // Go: checker/checker.go:3090 checkTypeArgumentConstraints
+    // Go: checker/checker.go:3106 checkTypeArgumentConstraints
     pub fn check_type_argument_constraints(
         &mut self,
         node: Node,
@@ -114,7 +114,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:3107 getDeprecatedSuggestionNode
+    // Go: checker/checker.go:3123 getDeprecatedSuggestionNode
     pub fn get_deprecated_suggestion_node(&mut self, node: Node) -> Node {
         let node = skip_parentheses(node);
         match node.kind() {
@@ -144,7 +144,7 @@ impl Checker {
         node
     }
 
-    // Go: checker/checker.go:3129 checkTypePredicate
+    // Go: checker/checker.go:3145 checkTypePredicate
     pub fn check_type_predicate(&mut self, node: Node) {
         // Always check the predicate's type so nested type errors are reported even when the
         // predicate is in an invalid position, keeping diagnostics stable.
@@ -221,7 +221,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3173 getTypePredicateParent
+    // Go: checker/checker.go:3189 getTypePredicateParent
     pub fn get_type_predicate_parent(&self, node: Node) -> Node {
         let parent = node.parent();
         match parent.kind() {
@@ -241,7 +241,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:3185 checkIfTypePredicateVariableIsDeclaredInBindingPattern
+    // Go: checker/checker.go:3201 checkIfTypePredicateVariableIsDeclaredInBindingPattern
     pub fn check_if_type_predicate_variable_is_declared_in_binding_pattern(
         &mut self,
         pattern: Node,
@@ -274,12 +274,12 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:3204 checkTypeQuery
+    // Go: checker/checker.go:3220 checkTypeQuery
     pub fn check_type_query(&mut self, node: Node) {
         self.get_type_from_type_query_node(node);
     }
 
-    // Go: checker/checker.go:3208 checkTypeLiteral
+    // Go: checker/checker.go:3224 checkTypeLiteral
     pub fn check_type_literal(&mut self, node: Node) {
         self.check_source_elements(node.members());
         let t = self.get_type_from_type_literal_or_function_or_constructor_type_node(node);
@@ -289,7 +289,7 @@ impl Checker {
         self.check_object_type_for_duplicate_declarations(node, false /*checkPrivateNames*/);
     }
 
-    // Go: checker/checker.go:3216 checkObjectTypeForDuplicateDeclarations
+    // Go: checker/checker.go:3232 checkObjectTypeForDuplicateDeclarations
     pub fn check_object_type_for_duplicate_declarations(
         &mut self,
         node: Node,
@@ -430,7 +430,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3287 reportDuplicateMemberErrors
+    // Go: checker/checker.go:3303 reportDuplicateMemberErrors
     pub fn report_duplicate_member_errors(
         &mut self,
         node: Node,
@@ -465,12 +465,12 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3303 checkArrayType
+    // Go: checker/checker.go:3319 checkArrayType
     pub fn check_array_type(&mut self, node: Node) {
         self.check_source_element(node.element_type());
     }
 
-    // Go: checker/checker.go:3307 checkTupleType
+    // Go: checker/checker.go:3323 checkTupleType
     pub fn check_tuple_type(&mut self, node: Node) {
         let mut seen_optional_element = false;
         let mut seen_rest_element = false;
@@ -525,29 +525,29 @@ impl Checker {
         self.get_type_from_type_node(node);
     }
 
-    // Go: checker/checker.go:3344 checkUnionOrIntersectionType
+    // Go: checker/checker.go:3360 checkUnionOrIntersectionType
     pub fn check_union_or_intersection_type(&mut self, node: Node) {
         node.for_each_child(&mut |child: Node| self.check_source_element(child));
         self.get_type_from_type_node(node);
     }
 
-    // Go: checker/checker.go:3349 checkThisType
+    // Go: checker/checker.go:3365 checkThisType
     pub fn check_this_type(&mut self, node: Node) {
         self.get_type_from_this_type_node(node);
     }
 
-    // Go: checker/checker.go:3353 checkTypeOperator
+    // Go: checker/checker.go:3369 checkTypeOperator
     pub fn check_type_operator(&mut self, node: Node) {
         self.check_grammar_type_operator_node(node);
         self.check_source_element(node.type_());
     }
 
-    // Go: checker/checker.go:3358 checkConditionalType
+    // Go: checker/checker.go:3374 checkConditionalType
     pub fn check_conditional_type(&mut self, node: Node) {
         node.for_each_child(&mut |child: Node| self.check_source_element(child));
     }
 
-    // Go: checker/checker.go:3362 checkInferType
+    // Go: checker/checker.go:3378 checkInferType
     pub fn check_infer_type(&mut self, node: Node) {
         if find_ancestor(node, |n: Node| {
             n.parent().is_some()
@@ -589,7 +589,7 @@ impl Checker {
         self.register_for_unused_identifiers_check(node);
     }
 
-    // Go: checker/checker.go:3389 checkTemplateLiteralType
+    // Go: checker/checker.go:3405 checkTemplateLiteralType
     pub fn check_template_literal_type(&mut self, node: Node) {
         for span in node.template_spans().nodes() {
             self.check_source_element(span.type_());
@@ -600,7 +600,7 @@ impl Checker {
         self.get_type_from_type_node(node);
     }
 
-    // Go: checker/checker.go:3398 checkImportType
+    // Go: checker/checker.go:3414 checkImportType
     pub fn check_import_type(&mut self, node: Node) {
         self.check_source_element(node.argument());
         let attributes = node.attributes();
@@ -612,7 +612,7 @@ impl Checker {
         self.check_import_attributes(node);
     }
 
-    // Go: checker/checker.go:3409 getResolutionModeOverride
+    // Go: checker/checker.go:3425 getResolutionModeOverride
     // PORT: Go passes `c.grammarErrorOnNode` as the callback, or nil.
     pub fn get_resolution_mode_override(
         &mut self,
@@ -632,7 +632,7 @@ impl Checker {
         mode
     }
 
-    // Go: checker/checker.go:3418 checkNamedTupleMember
+    // Go: checker/checker.go:3434 checkNamedTupleMember
     pub fn check_named_tuple_member(&mut self, node: Node) {
         let member_type = node.type_();
         if node.dot_dot_dot_token().is_some() && node.question_token().is_some() {
@@ -660,14 +660,14 @@ impl Checker {
         self.get_type_from_type_node(node);
     }
 
-    // Go: checker/checker.go:3433 checkIndexedAccessType
+    // Go: checker/checker.go:3449 checkIndexedAccessType
     pub fn check_indexed_access_type(&mut self, node: Node) {
         node.for_each_child(&mut |child: Node| self.check_source_element(child));
         let t = self.get_type_from_indexed_access_type_node(node);
         self.check_indexed_access_index_type(t, node);
     }
 
-    // Go: checker/checker.go:3438 checkMappedType
+    // Go: checker/checker.go:3454 checkMappedType
     pub fn check_mapped_type(&mut self, node: Node) {
         self.check_grammar_mapped_type(node);
         self.check_source_element(node.type_parameter());
@@ -698,14 +698,14 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3457 checkFunctionDeclaration
+    // Go: checker/checker.go:3473 checkFunctionDeclaration
     pub fn check_function_declaration(&mut self, node: Node) {
         self.check_function_or_method_declaration(node);
         self.check_grammar_for_generator(node);
         self.check_collisions_for_declaration_name(node, node.name());
     }
 
-    // Go: checker/checker.go:3463 checkFunctionOrMethodDeclaration
+    // Go: checker/checker.go:3479 checkFunctionOrMethodDeclaration
     pub fn check_function_or_method_declaration(&mut self, node: Node) {
         self.check_decorators(node);
         self.check_signature_declaration(node);
@@ -772,7 +772,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3515 checkFunctionOrConstructorSymbol
+    // Go: checker/checker.go:3531 checkFunctionOrConstructorSymbol
     // (ts#64739: a set, so the check reads no links and gives no id)
     pub fn check_function_or_constructor_symbol(&mut self, symbol: SymbolId) {
         // PERF: one declaration with a body has nothing to agree with.
@@ -786,7 +786,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3522 checkFunctionOrConstructorSymbolWorker
+    // Go: checker/checker.go:3538 checkFunctionOrConstructorSymbolWorker
     pub fn check_function_or_constructor_symbol_worker(&mut self, symbol: SymbolId) {
         let flags_to_check = ModifierFlags::EXPORT
             | ModifierFlags::AMBIENT
@@ -1177,7 +1177,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3754 getEffectiveDeclarationFlags
+    // Go: checker/checker.go:3771 getEffectiveDeclarationFlags
     pub fn get_effective_declaration_flags(
         &mut self,
         n: Node,
@@ -1209,7 +1209,7 @@ impl Checker {
         flags & flags_to_check
     }
 
-    // Go: checker/checker.go:3769 isImplementationCompatibleWithOverload
+    // Go: checker/checker.go:3786 isImplementationCompatibleWithOverload
     pub fn is_implementation_compatible_with_overload(
         &mut self,
         implementation: SignatureId,
@@ -1239,7 +1239,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:3781 checkAllCodePathsInNonVoidFunctionReturnOrThrow
+    // Go: checker/checker.go:3798 checkAllCodePathsInNonVoidFunctionReturnOrThrow
     pub fn check_all_code_paths_in_non_void_function_return_or_throw(
         &mut self,
         fn_: Node,
@@ -1314,7 +1314,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3833 isUnwrappedReturnTypeUndefinedVoidOrAny
+    // Go: checker/checker.go:3850 isUnwrappedReturnTypeUndefinedVoidOrAny
     pub fn is_unwrapped_return_type_undefined_void_or_any(
         &mut self,
         fn_: Node,
@@ -1326,7 +1326,7 @@ impl Checker {
                 || t.flags().intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
     }
 
-    // Go: checker/checker.go:3838 checkBlock
+    // Go: checker/checker.go:3855 checkBlock
     pub fn check_block(&mut self, node: Node) {
         // Grammar checking for SyntaxKind.Block
         if node.kind() == SyntaxKind::Block {
@@ -1344,7 +1344,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3855 checkIfStatement
+    // Go: checker/checker.go:3872 checkIfStatement
     pub fn check_if_statement(&mut self, node: Node) {
         self.check_grammar_statement_in_ambient_context(node);
         let t = self.check_truthiness_expression(node.expression(), CheckMode::NORMAL);
@@ -1365,7 +1365,7 @@ impl Checker {
         self.check_source_element(node.else_statement());
     }
 
-    // Go: checker/checker.go:3867 checkTestingKnownTruthyCallableOrAwaitableOrEnumMemberType
+    // Go: checker/checker.go:3884 checkTestingKnownTruthyCallableOrAwaitableOrEnumMemberType
     pub fn check_testing_known_truthy_callable_or_awaitable_or_enum_member_type(
         &mut self,
         cond_expr: Node,
@@ -1378,7 +1378,7 @@ impl Checker {
         self.check_testing_known_truthy_types(cond_expr, cond_type, body);
     }
 
-    // Go: checker/checker.go:3874 checkTestingKnownTruthyTypes
+    // Go: checker/checker.go:3891 checkTestingKnownTruthyTypes
     pub fn check_testing_known_truthy_types(
         &mut self,
         cond_expr: Node,
@@ -1396,7 +1396,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:3883 checkTestingKnownTruthyType
+    // Go: checker/checker.go:3900 checkTestingKnownTruthyType
     pub fn check_testing_known_truthy_type(
         &mut self,
         cond_expr: Node,

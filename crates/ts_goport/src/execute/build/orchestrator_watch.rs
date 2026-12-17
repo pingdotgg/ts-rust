@@ -1,7 +1,7 @@
 //! Go: execute/build/orchestrator.go:473-863, the watch part of the build
 //! orchestrator (`Watch`, `updateWatch`, `resetCaches`,
 //! `checkTasksForEventChanges`, `computeDesiredWatches`, `DoCycle`), with
-//! `rangeTask` (orchestrator.go:917) for these callers, and
+//! `rangeTask` (orchestrator.go:1023) for these callers, and
 //! execute/build/buildtask.go:825-844 (`updateWatch`, `resetConfig`).
 //!
 //! PORT: Go runs `DoCycle` from `WatchManager.RunLoop` on the goroutine
@@ -31,7 +31,7 @@ use std::sync::PoisonError;
 use std::time::SystemTime;
 
 impl Orchestrator {
-    // Go: build/orchestrator.go:473 (*Orchestrator).Watch
+    // Go: build/orchestrator.go:555 (*Orchestrator).Watch
     pub fn watch(&mut self, ctx: &Context) {
         self.wm().borrow().lock();
 
@@ -64,7 +64,7 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:498 (*Orchestrator).updateWatch
+    // Go: build/orchestrator.go:580 (*Orchestrator).updateWatch
     pub fn update_watch(&self) {
         let old_cache = std::mem::take(
             &mut *self
@@ -78,7 +78,7 @@ impl Orchestrator {
         });
     }
 
-    // Go: build/orchestrator.go:506 (*Orchestrator).resetCaches
+    // Go: build/orchestrator.go:588 (*Orchestrator).resetCaches
     pub fn reset_caches(&self) {
         // Clean out all the caches
         // PORT: Go reaches the cached file system as
@@ -95,7 +95,7 @@ impl Orchestrator {
         *self.host.config_times.borrow_mut() = FxHashMap::default();
     }
 
-    // Go: build/orchestrator.go:515 (*Orchestrator).checkTasksForEventChanges
+    // Go: build/orchestrator.go:597 (*Orchestrator).checkTasksForEventChanges
     // PORT: Go map iteration order is random; `changed_paths` is an
     // `FxHashMap`. The result does not depend on the order.
     pub fn check_tasks_for_event_changes(
@@ -277,7 +277,7 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:670 (*Orchestrator).packageJsonLookupChanged
+    // Go: build/orchestrator.go:752 (*Orchestrator).packageJsonLookupChanged
     // PORT: Go ranges over a map (random order); the result does not depend
     // on the order. Public for the go_baselines test (`execute_tests.rs`).
     pub fn package_json_lookup_changed(
@@ -301,7 +301,7 @@ impl Orchestrator {
         false
     }
 
-    // Go: build/orchestrator.go:683 (*Orchestrator).computeDesiredWatches
+    // Go: build/orchestrator.go:765 (*Orchestrator).computeDesiredWatches
     // PORT: Go ranges over `WildcardDirectories()` (a map, random order);
     // the result does not depend on the order.
     pub fn compute_desired_watches(&self) -> FxHashMap<String, bool> {
@@ -417,14 +417,14 @@ impl Orchestrator {
             .resolve_desired_dirs(&desired_dirs.dirs())
     }
 
-    // Go: build/orchestrator.go:769 (*Orchestrator).addWatchDir
+    // Go: build/orchestrator.go:851 (*Orchestrator).addWatchDir
     fn add_watch_dir(&self, desired_dirs: &mut DirWatchSet, dir: &str) {
         if !desired_dirs.covered(dir) && can_watch_directory(dir) {
             desired_dirs.set(dir, false);
         }
     }
 
-    // Go: build/orchestrator.go:777 (*Orchestrator).addProgramFileWatchDir (ts#64366)
+    // Go: build/orchestrator.go:859 (*Orchestrator).addProgramFileWatchDir (ts#64366)
     /// addProgramFileWatchDir watches the directory of a program file at any depth, unlike addWatchDir, which guards lookup
     /// locations against watching something as generic as / or /home.
     fn add_program_file_watch_dir(&self, desired_dirs: &mut DirWatchSet, dir: &str) {
@@ -433,7 +433,7 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:783 (*Orchestrator).addPackageJsonWatchDirs
+    // Go: build/orchestrator.go:865 (*Orchestrator).addPackageJsonWatchDirs
     fn add_package_json_watch_dirs(&self, desired_dirs: &mut DirWatchSet, package_json: &str) {
         let dir = get_directory_path(package_json);
         let mut dirs = vec![dir.clone()];
@@ -623,12 +623,12 @@ impl Orchestrator {
         changed
     }
 
-    // Go: build/orchestrator.go:917 (*Orchestrator).rangeTask
+    // Go: build/orchestrator.go:1023 (*Orchestrator).rangeTask
     pub(crate) fn range_task(&self, f: &mut dyn FnMut(&Path, &Rc<RefCell<BuildTask>>)) {
         self.range_tasks(&self.order, f);
     }
 
-    // Go: build/orchestrator.go:921 (*Orchestrator).rangeTasks (ts#64158)
+    // Go: build/orchestrator.go:1027 (*Orchestrator).rangeTasks (ts#64158)
     // PORT: the build itself uses `build_all_tasks` (orchestrator.rs). The
     // other callers pass an `f` that touches only its own task and the host
     // caches, so the tasks run one at a time in `order`, the order in which
@@ -650,7 +650,7 @@ impl Orchestrator {
     }
 }
 
-// Go: build/orchestrator.go:85 `var _ tsc.Watcher = (*Orchestrator)(nil)`
+// Go: build/orchestrator.go:92 `var _ tsc.Watcher = (*Orchestrator)(nil)`
 impl Watcher for Orchestrator {
     fn do_cycle(&mut self, ctx: &Context) {
         Orchestrator::do_cycle(self, ctx);
@@ -662,7 +662,7 @@ impl Watcher for Orchestrator {
 }
 
 impl BuildTask {
-    // Go: build/buildtask.go:825 (*BuildTask).updateWatch
+    // Go: build/buildtask.go:956 (*BuildTask).updateWatch
     // PORT: Go takes the old `*SyncMap`; the old map is passed by reference.
     pub fn update_watch(
         &self,
@@ -680,7 +680,7 @@ impl BuildTask {
         }
     }
 
-    // Go: build/buildtask.go:841 (*BuildTask).resetConfig
+    // Go: build/buildtask.go:972 (*BuildTask).resetConfig
     pub fn reset_config(&mut self, orchestrator: &Orchestrator, path: &Path) {
         self.dirty = true;
         orchestrator.host.resolved_references.delete(path);

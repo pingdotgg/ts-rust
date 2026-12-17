@@ -13,13 +13,13 @@ use std::sync::Arc;
 // PORT: Go `iter.Seq` results are eager `Vec`s. Every Go caller reads the
 // whole sequence.
 
-// Go: tsoptions/parsedcommandline.go:24 fileGlobPattern
+// Go: tsoptions/parsedcommandline.go:23 fileGlobPattern
 const FILE_GLOB_PATTERN: &str = "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json}";
-// Go: tsoptions/parsedcommandline.go:25 recursiveFileGlobPattern
+// Go: tsoptions/parsedcommandline.go:24 recursiveFileGlobPattern
 const RECURSIVE_FILE_GLOB_PATTERN: &str = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json}";
 
 impl ParsedCommandLine {
-    // Go: tsoptions/parsedcommandline.go:31 (*ParsedCommandLine).fileGlobPatterns (tsgo#4712)
+    // Go: tsoptions/parsedcommandline.go:30 (*ParsedCommandLine).fileGlobPatterns (tsgo#4712)
     // fileGlobPatterns returns the include file glob patterns for this command line, augmenting the
     // built-in patterns with the extensions registered by its content mappers so that created
     // content-mapped files are recognized as possible root files.
@@ -221,7 +221,7 @@ impl Glob {
         &pattern[end..]
     }
 
-    // Go: glob/glob.go:215 (*Glob).Match
+    // Go: glob/glob.go:219 (*Glob).Match
     /// Match reports whether the input string matches the glob pattern.
     // PORT: Go matches byte by byte (`?` skips one byte), so the input is
     // matched as bytes.
@@ -399,7 +399,7 @@ fn glob_decode_rune(input: &[u8]) -> (char, usize) {
     }
 }
 
-// Go: glob/glob.go:337 split
+// Go: glob/glob.go:341 split
 /// split returns the portion before and after the first slash
 /// (or sequence of consecutive slashes). If there is no slash
 /// it returns (input, nil).
@@ -423,7 +423,7 @@ pub struct SourceAndOutputMaps {
     pub output_dts_to_project_reference: FxHashMap<Path, Rc<SourceOutputAndProjectReference>>,
 }
 
-// Go: tsoptions/parsedcommandline.go:45 ParsedCommandLine
+// Go: tsoptions/parsedcommandline.go:44 ParsedCommandLine
 // PORT: all fields are `pub`, because Go code in the same package (the
 // tsconfig parser) writes the unexported fields.
 // PORT: Go `ConfigFile *TsConfigSourceFile` is `Option<Rc<...>>`, because
@@ -465,7 +465,7 @@ pub struct ParsedCommandLine {
     pub locale: OnceCell<crate::locale::Locale>,
 }
 
-// Go: tsoptions/parsedcommandline.go:83 NewParsedCommandLine
+// Go: tsoptions/parsedcommandline.go:84 NewParsedCommandLine
 // PORT: Go returns a new pointer; this returns the value. A nil
 // `projectReferences` slice is `None`.
 pub fn new_parsed_command_line(
@@ -487,7 +487,7 @@ pub fn new_parsed_command_line(
 }
 
 impl ParsedCommandLine {
-    // Go: tsoptions/parsedcommandline.go:101 (*ParsedCommandLine).WithFileNames (tsgo#4712)
+    // Go: tsoptions/parsedcommandline.go:102 (*ParsedCommandLine).WithFileNames (tsgo#4712)
     // PORT: Go returns a new pointer; this returns the value. Go copies the
     // cached `wildcardDirectories` map and `includeGlobs` slice but not their
     // `sync.Once`; this clones both cache cells, as
@@ -512,7 +512,7 @@ impl ParsedCommandLine {
     }
 }
 
-// Go: tsoptions/parsedcommandline.go:130 SourceOutputAndProjectReference
+// Go: tsoptions/parsedcommandline.go:131 SourceOutputAndProjectReference
 // PORT: Go `Resolved *ParsedCommandLine` points back at the command line
 // that owns the map. An `Rc` would make a reference cycle, so this is a
 // `Weak`. `ParsedCommandLine::parse_input_output_names` takes `&Rc<Self>`.
@@ -528,7 +528,7 @@ pub struct SourceOutputAndProjectReference {
 // are satisfied by the methods below; there is no Rust trait to assert.
 
 impl ParsedCommandLine {
-    // Go: tsoptions/parsedcommandline.go:143 (*ParsedCommandLine).ConfigName
+    // Go: tsoptions/parsedcommandline.go:144 (*ParsedCommandLine).ConfigName
     pub fn config_name(&self) -> &'static str {
         let Some(config_file) = &self.config_file else {
             return "";
@@ -536,7 +536,7 @@ impl ParsedCommandLine {
         source_file_file_name(config_file.source_file)
     }
 
-    // Go: tsoptions/parsedcommandline.go:157 (*ParsedCommandLine).SourceToProjectReference
+    // Go: tsoptions/parsedcommandline.go:158 (*ParsedCommandLine).SourceToProjectReference
     // PORT: Go returns a nil map before `ParseInputOutputNames`; that is `None`.
     pub fn source_to_project_reference(
         &self,
@@ -546,7 +546,7 @@ impl ParsedCommandLine {
             .map(|m| &m.source_to_project_reference)
     }
 
-    // Go: tsoptions/parsedcommandline.go:161 (*ParsedCommandLine).OutputDtsToProjectReference
+    // Go: tsoptions/parsedcommandline.go:162 (*ParsedCommandLine).OutputDtsToProjectReference
     // PORT: Go returns a nil map before `ParseInputOutputNames`; that is `None`.
     pub fn output_dts_to_project_reference(
         &self,
@@ -556,7 +556,7 @@ impl ParsedCommandLine {
             .map(|m| &m.output_dts_to_project_reference)
     }
 
-    // Go: tsoptions/parsedcommandline.go:165 (*ParsedCommandLine).ParseInputOutputNames
+    // Go: tsoptions/parsedcommandline.go:166 (*ParsedCommandLine).ParseInputOutputNames
     pub fn parse_input_output_names(self: &Rc<Self>) {
         self.source_and_output_maps.get_or_init(|| {
             let mut source_to_output: FxHashMap<Path, Rc<SourceOutputAndProjectReference>> =
@@ -627,18 +627,18 @@ impl ParsedCommandLine {
     }
 
     // Go: tsoptions/parsedcommandline.go:189 (*ParsedCommandLine).GetCurrentDirectory (at 673a5f17d713;
-    // ts#64159 makes it BaseDirectory, tsoptions/parsedcommandline.go:219)
+    // ts#64159 makes it BaseDirectory, tsoptions/parsedcommandline.go:208)
     pub fn get_current_directory(&self) -> &str {
         &self.compare_paths_options.current_directory
     }
 
     // Go: tsoptions/parsedcommandline.go:193 (*ParsedCommandLine).UseCaseSensitiveFileNames (at 673a5f17d713;
-    // ts#64159 makes it CaseSensitivity, tsoptions/parsedcommandline.go:223)
+    // ts#64159 makes it CaseSensitivity, tsoptions/parsedcommandline.go:212)
     pub fn use_case_sensitive_file_names(&self) -> bool {
         self.compare_paths_options.use_case_sensitive_file_names
     }
 
-    // Go: tsoptions/parsedcommandline.go:227 (*ParsedCommandLine).getOutputDeclarationAndSourceFileNames
+    // Go: tsoptions/parsedcommandline.go:216 (*ParsedCommandLine).getOutputDeclarationAndSourceFileNames
     // PORT: Go `iter.Seq2[dtsName, inputName]` is an eager `Vec` of pairs.
     pub fn get_output_declaration_and_source_file_names(&self) -> Vec<(String, String)> {
         let mut result = Vec::new();
@@ -657,7 +657,7 @@ impl ParsedCommandLine {
         result
     }
 
-    // Go: tsoptions/parsedcommandline.go:241 (*ParsedCommandLine).GetOutputFileNames
+    // Go: tsoptions/parsedcommandline.go:230 (*ParsedCommandLine).GetOutputFileNames
     // PORT: Go `iter.Seq[string]` is a lazy iterator, and so is this: each
     // name is made when the caller asks for it. A caller that stops early
     // (the `-b` up-to-date check, `FirstOrNilSeq`) makes no later name, so
@@ -702,7 +702,7 @@ impl ParsedCommandLine {
             })
     }
 
-    // Go: tsoptions/parsedcommandline.go:281 (*ParsedCommandLine).GetBuildInfoFileName
+    // Go: tsoptions/parsedcommandline.go:270 (*ParsedCommandLine).GetBuildInfoFileName
     pub fn get_build_info_file_name(&self) -> String {
         get_build_info_file_name(
             &self.parsed_config.compiler_options,
@@ -710,7 +710,7 @@ impl ParsedCommandLine {
         )
     }
 
-    // Go: tsoptions/parsedcommandline.go:286 (*ParsedCommandLine).WildcardDirectories
+    // Go: tsoptions/parsedcommandline.go:275 (*ParsedCommandLine).WildcardDirectories
     /// Returns the cached wildcard directories, initializing them if needed.
     /// PORT: Go dereferences `ConfigFile.configFileSpecs` and panics when
     /// either is nil; `expect` does the same.
@@ -754,7 +754,7 @@ impl ParsedCommandLine {
         })
     }
 
-    // Go: tsoptions/parsedcommandline.go:330 (*ParsedCommandLine).LiteralFileNames
+    // Go: tsoptions/parsedcommandline.go:319 (*ParsedCommandLine).LiteralFileNames
     /// Normalized file names explicitly specified in `files`
     /// PORT: Go returns nil without a config file; that is an empty slice.
     pub fn literal_file_names(&self) -> &[String] {
@@ -774,38 +774,38 @@ impl ParsedCommandLine {
         &[]
     }
 
-    // Go: tsoptions/parsedcommandline.go:337 (*ParsedCommandLine).SetParsedOptions
+    // Go: tsoptions/parsedcommandline.go:326 (*ParsedCommandLine).SetParsedOptions
     pub fn set_parsed_options(&mut self, o: ParsedOptions) {
         self.parsed_config = o;
     }
 
-    // Go: tsoptions/parsedcommandline.go:341 (*ParsedCommandLine).SetCompilerOptions
+    // Go: tsoptions/parsedcommandline.go:330 (*ParsedCommandLine).SetCompilerOptions
     pub fn set_compiler_options(&mut self, o: Arc<CompilerOptions>) {
         self.parsed_config.compiler_options = o;
     }
 
-    // Go: tsoptions/parsedcommandline.go:345 (*ParsedCommandLine).CompilerOptions
+    // Go: tsoptions/parsedcommandline.go:334 (*ParsedCommandLine).CompilerOptions
     pub fn compiler_options(&self) -> &Arc<CompilerOptions> {
         &self.parsed_config.compiler_options
     }
 
-    // Go: tsoptions/parsedcommandline.go:352 (*ParsedCommandLine).SetTypeAcquisition
+    // Go: tsoptions/parsedcommandline.go:341 (*ParsedCommandLine).SetTypeAcquisition
     pub fn set_type_acquisition(&mut self, o: Option<TypeAcquisition>) {
         self.parsed_config.type_acquisition = o;
     }
 
-    // Go: tsoptions/parsedcommandline.go:356 (*ParsedCommandLine).TypeAcquisition
+    // Go: tsoptions/parsedcommandline.go:345 (*ParsedCommandLine).TypeAcquisition
     pub fn type_acquisition(&self) -> Option<&TypeAcquisition> {
         self.parsed_config.type_acquisition.as_ref()
     }
 
-    // Go: tsoptions/parsedcommandline.go:361 (*ParsedCommandLine).FileNames
+    // Go: tsoptions/parsedcommandline.go:350 (*ParsedCommandLine).FileNames
     /// All file names matched by files, include, and exclude patterns
     pub fn file_names(&self) -> &[String] {
         &self.parsed_config.file_names
     }
 
-    // Go: tsoptions/parsedcommandline.go:365 (*ParsedCommandLine).RootFileNameForDiagnostic (ts#64159)
+    // Go: tsoptions/parsedcommandline.go:354 (*ParsedCommandLine).RootFileNameForDiagnostic (ts#64159)
     /// The text of root file `index` in the root file diagnostics: the name
     /// as the command line gave it, else the rooted file name.
     pub fn root_file_name_for_diagnostic(&self, index: usize) -> &str {
@@ -816,7 +816,7 @@ impl ParsedCommandLine {
     }
 
     // Go: tsoptions/parsedcommandline.go:334 (*ParsedCommandLine).FileNamesByPath (at 673a5f17d713;
-    // ts#64159 makes it FilePaths, tsoptions/parsedcommandline.go:372)
+    // ts#64159 makes it FilePaths, tsoptions/parsedcommandline.go:361)
     pub fn file_names_by_path(&self) -> &FxHashMap<Path, String> {
         self.file_names_by_path.get_or_init(|| {
             let mut file_names_by_path = FxHashMap::with_capacity_and_hasher(
@@ -835,7 +835,7 @@ impl ParsedCommandLine {
         })
     }
 
-    // Go: tsoptions/parsedcommandline.go:383 (*ParsedCommandLine).ProjectReferences
+    // Go: tsoptions/parsedcommandline.go:372 (*ParsedCommandLine).ProjectReferences
     /// PORT: a nil Go slice is an empty slice here. Use
     /// `has_project_references` for Go `ProjectReferences() != nil`.
     pub fn project_references(&self) -> &[ProjectReference] {
@@ -851,7 +851,7 @@ impl ParsedCommandLine {
         self.parsed_config.project_references.is_some()
     }
 
-    // Go: tsoptions/parsedcommandline.go:387 (*ParsedCommandLine).ContentMappers (tsgo#4712)
+    // Go: tsoptions/parsedcommandline.go:376 (*ParsedCommandLine).ContentMappers (tsgo#4712)
     pub fn content_mappers(&self) -> &[Rc<Mapper>] {
         &self.parsed_config.content_mappers
     }
@@ -863,7 +863,7 @@ impl ParsedCommandLine {
         self.content_mapper_file_matcher().extensions()
     }
 
-    // Go: tsoptions/parsedcommandline.go:402 (*ParsedCommandLine).ContentMapperExtensionRewrites (ts#64581)
+    // Go: tsoptions/parsedcommandline.go:392 (*ParsedCommandLine).ContentMapperExtensionRewrites (ts#64581)
     /// The output extension rewrites of the content mappers, longest source
     /// first. Empty (Go nil) when every mapping is an identity.
     // PORT: a single-threaded `OnceCell` (see the file header); each copy of
@@ -940,7 +940,7 @@ impl ParsedCommandLine {
             .extension_for_file_name(file_name)
     }
 
-    // Go: tsoptions/parsedcommandline.go:465 (*ParsedCommandLine).ResolvedProjectReferencePaths
+    // Go: tsoptions/parsedcommandline.go:457 (*ParsedCommandLine).ResolvedProjectReferencePaths
     pub fn resolved_project_reference_paths(&self) -> &[String] {
         self.resolved_project_reference_paths.get_or_init(|| {
             self.project_references()
@@ -950,7 +950,7 @@ impl ParsedCommandLine {
         })
     }
 
-    // Go: tsoptions/parsedcommandline.go:472 (*ParsedCommandLine).ExtendedSourceFiles
+    // Go: tsoptions/parsedcommandline.go:464 (*ParsedCommandLine).ExtendedSourceFiles
     /// PORT: Go returns nil without a config file; that is an empty slice.
     pub fn extended_source_files(&self) -> &[&'static str] {
         match &self.config_file {
@@ -959,7 +959,7 @@ impl ParsedCommandLine {
         }
     }
 
-    // Go: tsoptions/parsedcommandline.go:479 (*ParsedCommandLine).GetConfigFileParsingDiagnostics
+    // Go: tsoptions/parsedcommandline.go:471 (*ParsedCommandLine).GetConfigFileParsingDiagnostics
     pub fn get_config_file_parsing_diagnostics(&self) -> Vec<Diagnostic> {
         if let Some(config_file) = &self.config_file {
             // todo: !!! should be ConfigFile.ParseDiagnostics, check if they are the same
@@ -970,7 +970,7 @@ impl ParsedCommandLine {
         self.errors.clone()
     }
 
-    // Go: tsoptions/parsedcommandline.go:489 (*ParsedCommandLine).PossiblyMatchesFileName
+    // Go: tsoptions/parsedcommandline.go:481 (*ParsedCommandLine).PossiblyMatchesFileName
     /// A fast check to see if a file is currently included by a config
     /// or would be included if the file were to be created. It may return false positives.
     pub fn possibly_matches_file_name(&self, file_name: &str) -> bool {
@@ -1018,7 +1018,7 @@ impl ParsedCommandLine {
         false
     }
 
-    // Go: tsoptions/parsedcommandline.go:521 (*ParsedCommandLine).PossiblyMatchesDirectoryName
+    // Go: tsoptions/parsedcommandline.go:513 (*ParsedCommandLine).PossiblyMatchesDirectoryName
     pub fn possibly_matches_directory_name(&self, directory_path: &Path) -> bool {
         for (wildcard_dir, recursive) in self.wildcard_directories() {
             let wildcard_dir_path = to_path(
@@ -1066,13 +1066,13 @@ impl ParsedCommandLine {
         .is_some_and(|matcher| matcher.match_string(directory_path))
     }
 
-    // Go: tsoptions/parsedcommandline.go:537 (*ParsedCommandLine).GetMatchedFileSpec
+    // Go: tsoptions/parsedcommandline.go:548 (*ParsedCommandLine).GetMatchedFileSpec
     pub fn get_matched_file_spec(&self, file_name: &str) -> String {
         self.config_file_specs()
             .get_matched_file_spec(file_name, &self.compare_paths_options)
     }
 
-    // Go: tsoptions/parsedcommandline.go:541 (*ParsedCommandLine).GetMatchedIncludeSpec
+    // Go: tsoptions/parsedcommandline.go:552 (*ParsedCommandLine).GetMatchedIncludeSpec
     pub fn get_matched_include_spec(&self, file_name: &str) -> (String, bool) {
         let specs = self.config_file_specs();
         if specs.validated_include_specs.is_empty() {
@@ -1098,7 +1098,7 @@ impl ParsedCommandLine {
             .expect("nil pointer dereference: ConfigFile.configFileSpecs")
     }
 
-    // Go: tsoptions/parsedcommandline.go:554 (*ParsedCommandLine).ReloadFileNamesOfParsedCommandLine
+    // Go: tsoptions/parsedcommandline.go:565 (*ParsedCommandLine).ReloadFileNamesOfParsedCommandLine
     // PORT: Go copies the cached `wildcardDirectories` map pointer and the
     // `includeGlobs` slice; this clones both cache cells.
     pub fn reload_file_names_of_parsed_command_line(&self, fs: &dyn Fs) -> ParsedCommandLine {
@@ -1127,7 +1127,7 @@ impl ParsedCommandLine {
         }
     }
 
-    // Go: tsoptions/parsedcommandline.go:581 (*ParsedCommandLine).Locale
+    // Go: tsoptions/parsedcommandline.go:593 (*ParsedCommandLine).Locale
     // PORT: Go returns the `Locale` value; this returns a clone of the
     // cached value.
     pub fn locale(&self) -> crate::locale::Locale {
@@ -1150,7 +1150,7 @@ impl ModuleResolvedProjectReference for ParsedCommandLine {
     }
 }
 
-// Go: tsoptions/parsedcommandline.go:436 getContentMapperOutputExtension (ts#64581)
+// Go: tsoptions/parsedcommandline.go:426 getContentMapperOutputExtension (ts#64581)
 /// The output extension that `output_extensions` maps `source_extension` to:
 /// an exact key first, then, when the case is ignored, a key that is equal
 /// without case.

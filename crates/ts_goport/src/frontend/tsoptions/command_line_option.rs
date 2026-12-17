@@ -329,7 +329,7 @@ impl CommandLineOption {
 }
 
 // CommandLineOption.Elements()
-// Go: tsoptions/declarations_generated.go:984 commandLineOptionElements
+// Go: tsoptions/declarations_generated.go:991 commandLineOptionElements
 // PORT: the Go maps of these declarations are static tables. An option finds
 // its entry by its name.
 static COMMAND_LINE_OPTION_ELEMENTS: &[(&str, CommandLineOption)] = &[
@@ -454,7 +454,7 @@ static COMMAND_LINE_OPTION_ELEMENTS: &[(&str, CommandLineOption)] = &[
 ];
 
 // CommandLineOption.EnumMap()
-// Go: tsoptions/declarations_generated.go:1354 commandLineOptionEnumMap
+// Go: tsoptions/declarations_generated.go:1361 commandLineOptionEnumMap
 static COMMAND_LINE_OPTION_ENUM_MAP: &[(&str, CommandLineOptionEnumMap)] = &[
     ("lib", LIB_MAP),
     ("moduleResolution", MODULE_RESOLUTION_OPTION_MAP),
@@ -466,7 +466,7 @@ static COMMAND_LINE_OPTION_ENUM_MAP: &[(&str, CommandLineOptionEnumMap)] = &[
 ];
 
 // CommandLineOption.DeprecatedKeys()
-// Go: tsoptions/declarations_generated.go:1364 commandLineOptionDeprecated
+// Go: tsoptions/declarations_generated.go:1371 commandLineOptionDeprecated
 static COMMAND_LINE_OPTION_DEPRECATED: &[(&str, &[&str])] = &[
     ("module", &["none", "amd", "system", "umd"]),
     ("moduleResolution", &["node", "classic", "node10"]),

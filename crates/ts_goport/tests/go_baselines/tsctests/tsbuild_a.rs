@@ -40,7 +40,7 @@ fn file_text(files: &FileMap, path: &str) -> String {
     String::from_utf8(files[path].data.clone()).expect("file map entry is UTF-8 text")
 }
 
-// Go: tsctests/sys.go:37 tscDefaultLibContent
+// Go: tsctests/sys.go:38 tscDefaultLibContent
 // PORT: the support contract does not export this value, so it is copied
 // here from the pinned Go source.
 fn tsc_default_lib_content() -> String {
@@ -87,7 +87,7 @@ fn lib_with_symbol_species() -> String {
 // TestBuildCommandLine
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:21 getBuildCommandLineDifferentOptionsMap
+// Go: tscbuild_test.go:207 getBuildCommandLineDifferentOptionsMap
 fn get_build_command_line_different_options_map(option_name: &str) -> FileMap {
     files! {
         "/home/src/workspaces/project/tsconfig.json" => dedent(&go_sprintf(r#"
@@ -103,7 +103,7 @@ fn get_build_command_line_different_options_map(option_name: &str) -> FileMap {
     }
 }
 
-// Go: tscbuild_test.go:35 getBuildCommandLineEmitDeclarationOnlyMap
+// Go: tscbuild_test.go:221 getBuildCommandLineEmitDeclarationOnlyMap
 fn get_build_command_line_emit_declaration_only_map(options: &[&str]) -> FileMap {
     let compiler_options_str = options
         .iter()
@@ -130,7 +130,7 @@ fn get_build_command_line_emit_declaration_only_map(options: &[&str]) -> FileMap
     }
 }
 
-// Go: tscbuild_test.go:58 getBuildCommandLineEmitDeclarationOnlyTestCases
+// Go: tscbuild_test.go:244 getBuildCommandLineEmitDeclarationOnlyTestCases
 fn get_build_command_line_emit_declaration_only_test_cases(
     options: &[&str],
     suffix: &str,
@@ -279,7 +279,7 @@ fn get_build_command_line_emit_declaration_only_test_cases(
     ]
 }
 
-// Go: tscbuild_test.go:19 TestBuildCommandLine
+// Go: tscbuild_test.go:205 TestBuildCommandLine
 #[test]
 fn build_command_line() {
     let mut test_cases = vec![
@@ -510,7 +510,7 @@ console.log(tsconfig);"#,
 // TestBuildClean
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:300 TestBuildClean
+// Go: tscbuild_test.go:558 TestBuildClean
 #[test]
 fn build_clean() {
     let test_cases = vec![
@@ -559,7 +559,7 @@ fn build_clean() {
 // TestBuildConfigFileErrors
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:343 TestBuildConfigFileErrors
+// Go: tscbuild_test.go:601 TestBuildConfigFileErrors
 fn build_config_file_errors_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -796,7 +796,7 @@ fn build_config_file_errors_watch() {
 // TestBuildDemoProject
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:492 getBuildDemoFileMap
+// Go: tscbuild_test.go:787 getBuildDemoFileMap
 // PORT: Go passes a nil `modify` for no change; callers here pass `|_| {}`.
 fn get_build_demo_file_map(modify: impl FnOnce(&mut FileMap)) -> FileMap {
     let mut files = files! {
@@ -923,7 +923,7 @@ fn get_build_demo_file_map(modify: impl FnOnce(&mut FileMap)) -> FileMap {
     files
 }
 
-// Go: tscbuild_test.go:489 TestBuildDemoProject
+// Go: tscbuild_test.go:784 TestBuildDemoProject
 fn build_demo_project_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -1132,7 +1132,7 @@ fn build_demo_project_watch() {
 // TestBuildEmitDeclarationOnly
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:778 getBuildEmitDeclarationOnlyImportFileMap
+// Go: tscbuild_test.go:1073 getBuildEmitDeclarationOnlyImportFileMap
 fn get_build_emit_declaration_only_import_file_map(
     declaration_map: bool,
     circular_ref: bool,
@@ -1201,7 +1201,7 @@ fn get_build_emit_declaration_only_import_file_map(
     files
 }
 
-// Go: tscbuild_test.go:837 getBuildEmitDeclarationOnlyTestCase
+// Go: tscbuild_test.go:1132 getBuildEmitDeclarationOnlyTestCase
 fn get_build_emit_declaration_only_test_case(declaration_map: bool) -> TscInput {
     TscInput {
         sub_scenario: "only dts output in circular import project with emitDeclarationOnly"
@@ -1228,7 +1228,7 @@ fn get_build_emit_declaration_only_test_case(declaration_map: bool) -> TscInput 
     }
 }
 
-// Go: tscbuild_test.go:776 TestBuildEmitDeclarationOnly
+// Go: tscbuild_test.go:1071 TestBuildEmitDeclarationOnly
 #[test]
 fn build_emit_declaration_only() {
     let test_cases = vec![
@@ -1278,7 +1278,7 @@ fn build_emit_declaration_only() {
 // TestBuildFileDelete
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:887 TestBuildFileDelete
+// Go: tscbuild_test.go:1797 TestBuildFileDelete
 #[test]
 fn build_file_delete() {
     let test_cases = vec![
@@ -1378,7 +1378,7 @@ fn build_file_delete() {
 // TestBuildDependencyUpdate
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:1082 TestBuildDependencyUpdate (added by tsgo#4301)
+// Go: tscbuild_test.go:1882 TestBuildDependencyUpdate (added by tsgo#4301)
 fn build_dependency_update_inputs() -> Vec<TscInput> {
     // Project shape shared by the batched dependency update scenarios:
     // src/consumer.ts depends on dep-a only through src/middle.ts, whose .d.ts
@@ -1783,7 +1783,7 @@ fn build_dependency_update_watch() {
 // TestBuildInferredTypeFromTransitiveModule
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:974 getBuildInferredTypeFromTransitiveModuleMap
+// Go: tscbuild_test.go:2230 getBuildInferredTypeFromTransitiveModuleMap
 fn get_build_inferred_type_from_transitive_module_map(
     isolated_modules: bool,
     lazy_extra_contents: &str,
@@ -1844,7 +1844,7 @@ fn get_build_inferred_type_from_transitive_module_map(
     }
 }
 
-// Go: tscbuild_test.go:972 TestBuildInferredTypeFromTransitiveModule
+// Go: tscbuild_test.go:2228 TestBuildInferredTypeFromTransitiveModule
 #[test]
 fn build_inferred_type_from_transitive_module() {
     let test_cases = vec![
@@ -1983,7 +1983,7 @@ fn build_inferred_type_from_transitive_module() {
 // TestBuildInferredTypeFromMonorepoReference
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:1110 TestBuildInferredTypeFromMonorepoReference
+// Go: tscbuild_test.go:2366 TestBuildInferredTypeFromMonorepoReference
 #[test]
 fn build_inferred_type_from_monorepo_reference() {
     let test_cases = vec![TscInput {
@@ -2138,7 +2138,7 @@ fn build_inferred_type_from_monorepo_reference() {
 // TestBuildDeclarationEmitForReferencedProjectTypesSubpath
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:1257 TestBuildDeclarationEmitForReferencedProjectTypesSubpath
+// Go: tscbuild_test.go:2513 TestBuildDeclarationEmitForReferencedProjectTypesSubpath
 #[test]
 fn build_declaration_emit_for_referenced_project_types_subpath() {
     let test_cases = vec![TscInput {
@@ -2237,7 +2237,7 @@ fn build_declaration_emit_for_referenced_project_types_subpath() {
 // TestBuildJavascriptProjectEmit
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:1350 TestBuildJavascriptProjectEmit
+// Go: tscbuild_test.go:2606 TestBuildJavascriptProjectEmit
 #[test]
 fn build_javascript_project_emit() {
     let test_cases = vec![
@@ -2429,7 +2429,7 @@ fn build_javascript_project_emit() {
 // TestBuildLateBoundSymbol
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:1536 TestBuildLateBoundSymbol
+// Go: tscbuild_test.go:2792 TestBuildLateBoundSymbol
 #[test]
 fn build_late_bound_symbol() {
     let test_cases = vec![TscInput {
@@ -2494,7 +2494,7 @@ fn build_late_bound_symbol() {
 // TestBuildModuleSpecifiers
 // ---------------------------------------------------------------------------
 
-// Go: tscbuild_test.go:1593 TestBuildModuleSpecifiers
+// Go: tscbuild_test.go:2849 TestBuildModuleSpecifiers
 #[test]
 fn build_module_specifiers() {
     let test_cases = vec![
@@ -2759,7 +2759,7 @@ fn check_output_file_names(input: &TscInput, expected_dts_names: &[&str]) -> Res
     Ok(())
 }
 
-// Go: tscbuild_test.go:1789 TestBuildOutputPaths
+// Go: tscbuild_test.go:3045 TestBuildOutputPaths
 #[test]
 fn build_output_paths() {
     let test_cases = vec![
@@ -2850,7 +2850,7 @@ fn build_output_paths() {
         },
     ];
 
-    // Go: tscbuild_test.go:1796 runOutputPaths
+    // Go: tscbuild_test.go:3052 runOutputPaths
     let mut inputs = Vec::new();
     let mut output_name_failures = Vec::new();
     for test in test_cases {

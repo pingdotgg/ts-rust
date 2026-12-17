@@ -95,21 +95,21 @@ fn document_highlights_with_equivalent_file_uris(
 }
 
 child_test! {
-    // Go: server_documenthighlight_test.go:26 TestDocumentHighlightsWithEquivalentFileURIs/Windows drive
+    // Go: server_documenthighlight_test.go:17 TestDocumentHighlightsWithEquivalentFileURIs/Windows drive
     fn document_highlights_windows_drive() {
         document_highlights_with_equivalent_file_uris("c:/Project", "file:///C:/Project/main.ts", false);
     }
 }
 
 child_test! {
-    // Go: server_documenthighlight_test.go:27 TestDocumentHighlightsWithEquivalentFileURIs/escaped filename
+    // Go: server_documenthighlight_test.go:17 TestDocumentHighlightsWithEquivalentFileURIs/escaped filename
     fn document_highlights_escaped_filename() {
         document_highlights_with_equivalent_file_uris("/Project", "file:///Project/%6Dain.ts", true);
     }
 }
 
 child_test! {
-    // Go: server_documenthighlight_test.go:28 TestDocumentHighlightsWithEquivalentFileURIs/unescaped @ in directory
+    // Go: server_documenthighlight_test.go:17 TestDocumentHighlightsWithEquivalentFileURIs/unescaped @ in directory
     fn document_highlights_unescaped_at_in_directory() {
         document_highlights_with_equivalent_file_uris("/tmp/a@b/proj", "file:///tmp/a@b/proj/main.ts", true);
     }

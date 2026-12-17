@@ -16,7 +16,7 @@ use goport_cell::once::LazyLock;
 // PORT: a Go `[]*T` result is a `Vec<T>`.
 
 impl Checker {
-    // Go: checker/services.go:16 GetSymbolsInScope
+    // Go: checker/services.go:13 GetSymbolsInScope
     pub fn get_symbols_in_scope_exported(
         &mut self,
         location: Node,
@@ -25,7 +25,7 @@ impl Checker {
         self.get_symbols_in_scope(location, meaning)
     }
 
-    // Go: checker/services.go:20 getSymbolsInScope
+    // Go: checker/services.go:17 getSymbolsInScope
     pub fn get_symbols_in_scope(
         &mut self,
         mut location: Node,
@@ -173,18 +173,18 @@ impl Checker {
         result
     }
 
-    // Go: checker/services.go:131 GetExportsOfModule
+    // Go: checker/services.go:128 GetExportsOfModule
     pub fn get_exports_of_module_exported(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         let exports = self.get_exports_of_module(symbol);
         self.symbols_to_array(exports)
     }
 
-    // Go: checker/services.go:164 IsValidPropertyAccess
+    // Go: checker/services.go:173 IsValidPropertyAccess
     pub fn is_valid_property_access_exported(&mut self, node: Node, property_name: &str) -> bool {
         self.is_valid_property_access(node, property_name)
     }
 
-    // Go: checker/services.go:168 isValidPropertyAccess
+    // Go: checker/services.go:177 isValidPropertyAccess
     pub fn is_valid_property_access(&mut self, node: Node, property_name: &str) -> bool {
         match node.kind() {
             SyntaxKind::PropertyAccessExpression => {
@@ -226,7 +226,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/services.go:180 isValidPropertyAccessWithType
+    // Go: checker/services.go:189 isValidPropertyAccessWithType
     pub fn is_valid_property_access_with_type(
         &mut self,
         node: Node,
@@ -244,7 +244,7 @@ impl Checker {
             && self.is_property_accessible(node, is_super, false /*isWrite*/, t, prop)
     }
 
-    // Go: checker/services.go:198 IsValidPropertyAccessForCompletions
+    // Go: checker/services.go:207 IsValidPropertyAccessForCompletions
     // Checks if an existing property access is valid for completions purposes.
     // node: a property access-like node where we want to check if we can access a property.
     // This node does not need to be an access of the property we are checking.
@@ -270,7 +270,7 @@ impl Checker {
         // Previously we validated the 'this' type of methods but this adversely affected performance. See #31377 for more context.
     }
 
-    // Go: checker/services.go:209 GetAllPossiblePropertiesOfTypes
+    // Go: checker/services.go:218 GetAllPossiblePropertiesOfTypes
     pub fn get_all_possible_properties_of_types(&mut self, types: &[TypeId]) -> Vec<SymbolId> {
         let union_type = self.get_union_type(types);
         if !union_type.flags().intersects(TypeFlags::UNION) {
@@ -300,61 +300,61 @@ impl Checker {
         result
     }
 
-    // Go: checker/services.go:231 IsUnknownSymbol
+    // Go: checker/services.go:240 IsUnknownSymbol
     pub fn is_unknown_symbol(&self, symbol: SymbolId) -> bool {
         symbol == self.unknown_symbol
     }
 
-    // Go: checker/services.go:235 IsUndefinedSymbol
+    // Go: checker/services.go:244 IsUndefinedSymbol
     pub fn is_undefined_symbol(&self, symbol: SymbolId) -> bool {
         symbol == self.undefined_symbol
     }
 
-    // Go: checker/services.go:239 IsArgumentsSymbol
+    // Go: checker/services.go:248 IsArgumentsSymbol
     pub fn is_arguments_symbol(&self, symbol: SymbolId) -> bool {
         symbol == self.arguments_symbol
     }
 
-    // Go: checker/services.go:244 GetNonOptionalType
+    // Go: checker/services.go:253 GetNonOptionalType
     // Originally from services.ts
     pub fn get_non_optional_type(&mut self, t: TypeId) -> TypeId {
         self.remove_optional_type_marker(t)
     }
 
-    // Go: checker/services.go:248 GetStringIndexType
+    // Go: checker/services.go:257 GetStringIndexType
     pub fn get_string_index_type(&mut self, t: TypeId) -> TypeId {
         let string_type = self.string_type;
         self.get_index_type_of_type(t, string_type)
     }
 
-    // Go: checker/services.go:252 GetNumberIndexType
+    // Go: checker/services.go:261 GetNumberIndexType
     pub fn get_number_index_type(&mut self, t: TypeId) -> TypeId {
         let number_type = self.number_type;
         self.get_index_type_of_type(t, number_type)
     }
 
-    // Go: checker/services.go:256 GetElementTypeOfArrayType
+    // Go: checker/services.go:265 GetElementTypeOfArrayType
     pub fn get_element_type_of_array_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_element_type_of_array_type(t)
     }
 
-    // Go: checker/services.go:260 GetCallSignatures
+    // Go: checker/services.go:269 GetCallSignatures
     pub fn get_call_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
         self.get_signatures_of_type(t, SignatureKind::CALL).to_vec()
     }
 
-    // Go: checker/services.go:264 GetConstructSignatures
+    // Go: checker/services.go:273 GetConstructSignatures
     pub fn get_construct_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
         self.get_signatures_of_type(t, SignatureKind::CONSTRUCT)
             .to_vec()
     }
 
-    // Go: checker/services.go:268 GetApparentProperties
+    // Go: checker/services.go:277 GetApparentProperties
     pub fn get_apparent_properties(&mut self, t: TypeId) -> Vec<SymbolId> {
         self.get_augmented_properties_of_type(t)
     }
 
-    // Go: checker/services.go:272 getAugmentedPropertiesOfType
+    // Go: checker/services.go:281 getAugmentedPropertiesOfType
     pub fn get_augmented_properties_of_type(&mut self, t: TypeId) -> Vec<SymbolId> {
         let t = self.get_apparent_type(t);
         let properties = self.get_properties_of_type(t);
@@ -389,7 +389,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/services.go:295 TryGetMemberInModuleExportsAndProperties
+    // Go: checker/services.go:304 TryGetMemberInModuleExportsAndProperties
     pub fn try_get_member_in_module_exports_and_properties(
         &mut self,
         member_name: &str,
@@ -413,7 +413,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/services.go:313 TryGetMemberInModuleExports
+    // Go: checker/services.go:322 TryGetMemberInModuleExports
     pub fn try_get_member_in_module_exports(
         &mut self,
         member_name: &str,
@@ -423,7 +423,7 @@ impl Checker {
         symbol_table.get(member_name)
     }
 
-    // Go: checker/services.go:318 shouldTreatPropertiesOfExternalModuleAsExports
+    // Go: checker/services.go:327 shouldTreatPropertiesOfExternalModuleAsExports
     pub fn should_treat_properties_of_external_module_as_exports(
         &self,
         resolved_external_module_type: TypeId,
@@ -439,7 +439,7 @@ impl Checker {
             || self.is_tuple_type(resolved_external_module_type)
     }
 
-    // Go: checker/services.go:326 GetContextualType
+    // Go: checker/services.go:335 GetContextualType
     pub fn get_contextual_type_exported(
         &mut self,
         node: Node,
@@ -453,7 +453,7 @@ impl Checker {
         self.get_contextual_type(node, context_flags)
     }
 
-    // Go: checker/services.go:333 runWithInferenceBlockedFromSourceNode
+    // Go: checker/services.go:342 runWithInferenceBlockedFromSourceNode
     // PORT: no guard restores the flags if `f` panics; Go has no defer here either.
     pub fn run_with_inference_blocked_from_source_node<T>(
         &mut self,
@@ -484,7 +484,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/services.go:354 GetResolvedSignatureForSignatureHelp
+    // Go: checker/services.go:363 GetResolvedSignatureForSignatureHelp
     pub fn get_resolved_signature_for_signature_help(
         &mut self,
         node: Node,
@@ -495,7 +495,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/services.go:366 runWithoutResolvedSignatureCaching
+    // Go: checker/services.go:375 runWithoutResolvedSignatureCaching
     // PORT: Go saves the links by pointer (`map[*SignatureLinks]*Signature`,
     // `map[*ValueSymbolLinks]*Type`). Here the saved values are keyed by
     // node and symbol and written back through the link stores after `f`.
@@ -539,7 +539,7 @@ impl Checker {
         f(self)
     }
 
-    // Go: checker/services.go:395 SkipAlias
+    // Go: checker/services.go:404 SkipAlias
     // PORT: the Go package function `SkipAlias(symbol, checker)`
     // (utilities.go:1779) is already `Checker::skip_alias`, so this method
     // ends in `_exported`.
@@ -550,7 +550,7 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/services.go:402 GetRootSymbols
+    // Go: checker/services.go:411 GetRootSymbols
     pub fn get_root_symbols(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         let roots = self.get_immediate_root_symbols(symbol);
         if roots.is_empty() {
@@ -563,12 +563,12 @@ impl Checker {
         result
     }
 
-    // Go: checker/services.go:414 GetMappedTypeSymbolOfProperty
+    // Go: checker/services.go:423 GetMappedTypeSymbolOfProperty
     pub fn get_mapped_type_symbol_of_property(&self, symbol: SymbolId) -> SymbolId {
         self.value_symbol_links(symbol).containing_type().symbol()
     }
 
-    // Go: checker/services.go:421 getImmediateRootSymbols
+    // Go: checker/services.go:430 getImmediateRootSymbols
     pub fn get_immediate_root_symbols(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         if symbol.check_flags().intersects(CheckFlags::SYNTHETIC) {
             let containing_type = self.value_symbol_links(symbol).containing_type();
@@ -599,7 +599,7 @@ impl Checker {
         Vec::new()
     }
 
-    // Go: checker/services.go:452 tryGetTarget
+    // Go: checker/services.go:461 tryGetTarget
     // PORT: Go reads `exportTypeLinks` for a symbol with no value links. That
     // gives no target: only cloneTypeAsModuleType sets one, for a symbol that
     // has value links too.
@@ -616,7 +616,7 @@ impl Checker {
         target
     }
 
-    // Go: checker/services.go:471 GetExportSymbolOfSymbol
+    // Go: checker/services.go:480 GetExportSymbolOfSymbol
     pub fn get_export_symbol_of_symbol(&self, symbol: SymbolId) -> SymbolId {
         let export_symbol = symbol.export_symbol();
         self.get_merged_symbol(if export_symbol.is_some() {
@@ -626,7 +626,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/services.go:475 GetExportSpecifierLocalTargetSymbol
+    // Go: checker/services.go:484 GetExportSpecifierLocalTargetSymbol
     pub fn get_export_specifier_local_target_symbol(&mut self, node: Node) -> SymbolId {
         // node should be ExportSpecifier | Identifier
         match node.kind() {
@@ -673,7 +673,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/services.go:494 GetShorthandAssignmentValueSymbol
+    // Go: checker/services.go:503 GetShorthandAssignmentValueSymbol
     pub fn get_shorthand_assignment_value_symbol(&mut self, location: Node) -> SymbolId {
         if location.is_some() && location.kind() == SyntaxKind::ShorthandPropertyAssignment {
             return self.resolve_entity_name(
@@ -687,7 +687,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/services.go:507 GetSymbolsOfParameterPropertyDeclaration
+    // Go: checker/services.go:516 GetSymbolsOfParameterPropertyDeclaration
     /**
      * Get symbols that represent parameter-property-declaration as parameter and as property declaration
      * @param parameter a parameterDeclaration node
@@ -719,7 +719,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/services.go:523 IsDeclarationUsed
+    // Go: checker/services.go:532 IsDeclarationUsed
     // IsDeclarationUsed checks if an import declaration identifier is used in the source file.
     // This is primarily used for organizing imports to determine which imports can be removed.
     pub fn is_declaration_used(
@@ -749,7 +749,7 @@ impl Checker {
         self.is_symbol_referenced_in_file(source_file, identifier, symbol)
     }
 
-    // Go: checker/services.go:551 IsSymbolReferencedInFile
+    // Go: checker/services.go:560 IsSymbolReferencedInFile
     // IsSymbolReferencedInFile checks if a symbol is referenced in the source file (besides its definition).
     // This is used as a quick check for whether a symbol is used at all in a file.
     pub fn is_symbol_referenced_in_file(
@@ -793,7 +793,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/services.go:586 GetReferencesToSymbolInFile
+    // Go: checker/services.go:595 GetReferencesToSymbolInFile
     // GetReferencesToSymbolInFile returns all identifier nodes in the file that reference the given symbol.
     pub fn get_references_to_symbol_in_file(
         &mut self,
@@ -839,7 +839,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/services.go:623 getLocalSymbolForExportSpecifier
+    // Go: checker/services.go:632 getLocalSymbolForExportSpecifier
     pub fn get_local_symbol_for_export_specifier(
         &mut self,
         reference_location: Node,
@@ -856,7 +856,7 @@ impl Checker {
     }
 }
 
-// Go: checker/services.go:632 isExportSpecifierAlias
+// Go: checker/services.go:641 isExportSpecifierAlias
 pub fn is_export_specifier_alias(reference_location: Node, export_specifier: Node) -> bool {
     go_assert!(
         export_specifier.property_name() == reference_location
@@ -879,7 +879,7 @@ pub fn is_export_specifier_alias(reference_location: Node, export_specifier: Nod
 }
 
 impl Checker {
-    // Go: checker/services.go:699 GetTypeArgumentConstraint
+    // Go: checker/services.go:654 GetTypeArgumentConstraint
     pub fn get_type_argument_constraint_exported(&mut self, node: Node) -> TypeId {
         if !is_type_node(node) {
             return TypeId::NIL;
@@ -887,7 +887,7 @@ impl Checker {
         self.get_type_argument_constraint(node)
     }
 
-    // Go: checker/services.go:707 getUninstantiatedSignatures
+    // Go: checker/services.go:662 getUninstantiatedSignatures
     // getUninstantiatedSignatures gets generic signatures from the function's/constructor's type.
     pub fn get_uninstantiated_signatures(&mut self, node: Node) -> Vec<SignatureId> {
         match node.kind() {
@@ -920,7 +920,7 @@ impl Checker {
         Vec::new()
     }
 
-    // Go: checker/services.go:726 getTypeParameterConstraintForPositionAcrossSignatures
+    // Go: checker/services.go:681 getTypeParameterConstraintForPositionAcrossSignatures
     pub fn get_type_parameter_constraint_for_position_across_signatures(
         &mut self,
         signatures: &[SignatureId],
@@ -941,7 +941,7 @@ impl Checker {
         self.get_union_type(&relevant_constraints)
     }
 
-    // Go: checker/services.go:741 getTypeArgumentConstraint
+    // Go: checker/services.go:696 getTypeArgumentConstraint
     pub fn get_type_argument_constraint(&mut self, node: Node) -> TypeId {
         let mut type_argument_position: i32 = -1;
         if has_type_arguments(node.parent()) {
@@ -1027,7 +1027,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/services.go:815 IsTypeInvalidDueToUnionDiscriminant
+    // Go: checker/services.go:770 IsTypeInvalidDueToUnionDiscriminant
     pub fn is_type_invalid_due_to_union_discriminant(
         &mut self,
         contextual_type: TypeId,
@@ -1064,7 +1064,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/services.go:840 GetExportsAndPropertiesOfModule
+    // Go: checker/services.go:795 GetExportsAndPropertiesOfModule
     // Unlike `getExportsOfModule`, this includes properties of an `export =` value.
     pub fn get_exports_and_properties_of_module(
         &mut self,
@@ -1083,13 +1083,13 @@ impl Checker {
         exports
     }
 
-    // Go: checker/services.go:852 getExportsOfModuleAsArray
+    // Go: checker/services.go:807 getExportsOfModuleAsArray
     pub fn get_exports_of_module_as_array(&mut self, module_symbol: SymbolId) -> Vec<SymbolId> {
         let exports = self.get_exports_of_module(module_symbol);
         self.symbols_to_array(exports)
     }
 
-    // Go: checker/services.go:857 GetJsxIntrinsicTagNamesAt
+    // Go: checker/services.go:812 GetJsxIntrinsicTagNamesAt
     // Returns all the properties of the Jsx.IntrinsicElements interface.
     pub fn get_jsx_intrinsic_tag_names_at(&mut self, location: Node) -> Vec<SymbolId> {
         let intrinsics = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, location);
@@ -1099,12 +1099,12 @@ impl Checker {
         self.get_properties_of_type_exported(intrinsics)
     }
 
-    // Go: checker/services.go:865 GetContextualTypeForJsxAttribute
+    // Go: checker/services.go:820 GetContextualTypeForJsxAttribute
     pub fn get_contextual_type_for_jsx_attribute_exported(&mut self, attribute: Node) -> TypeId {
         self.get_contextual_type_for_jsx_attribute(attribute, ContextFlags::NONE)
     }
 
-    // Go: checker/services.go:898 getResolvedSignatureWorker
+    // Go: checker/services.go:853 getResolvedSignatureWorker
     pub fn get_resolved_signature_worker(
         &mut self,
         node: Node,
@@ -1122,7 +1122,7 @@ impl Checker {
         (res, candidates_out_array)
     }
 
-    // Go: checker/services.go:909 GetCandidateSignaturesForStringLiteralCompletions
+    // Go: checker/services.go:864 GetCandidateSignaturesForStringLiteralCompletions
     pub fn get_candidate_signatures_for_string_literal_completions(
         &mut self,
         call: Node,
@@ -1154,13 +1154,13 @@ impl Checker {
         candidates
     }
 
-    // Go: checker/services.go:934 GetTypeAtPosition
+    // Go: checker/services.go:889 GetTypeAtPosition
     // GetTypeAtPosition returns the type of a parameter at a given index in a signature.
     pub fn get_type_at_position_exported(&mut self, s: SignatureId, pos: i32) -> TypeId {
         self.get_type_at_position(s, pos)
     }
 
-    // Go: checker/services.go:938 GetTypeParameterAtPosition
+    // Go: checker/services.go:893 GetTypeParameterAtPosition
     pub fn get_type_parameter_at_position(&mut self, s: SignatureId, pos: i32) -> TypeId {
         let t = self.get_type_at_position(s, pos);
         if t.is_index() {
@@ -1175,7 +1175,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/services.go:951 GetContextualTypeForArrayLiteralAtPosition
+    // Go: checker/services.go:906 GetContextualTypeForArrayLiteralAtPosition
     // GetContextualTypeForArrayLiteralAtPosition returns the contextual type for an element at the given position
     // in an array with the given contextual type.
     pub fn get_contextual_type_for_array_literal_at_position(
@@ -1212,7 +1212,7 @@ impl Checker {
     }
 }
 
-// Go: checker/services.go:979 knownGenericTypeNames
+// Go: checker/services.go:934 knownGenericTypeNames
 static KNOWN_GENERIC_TYPE_NAMES: LazyLock<FxHashSet<&'static str>> = LazyLock::new(|| {
     [
         "Array",
@@ -1240,13 +1240,13 @@ static KNOWN_GENERIC_TYPE_NAMES: LazyLock<FxHashSet<&'static str>> = LazyLock::n
     .collect()
 });
 
-// Go: checker/services.go:1002 isKnownGenericTypeName
+// Go: checker/services.go:957 isKnownGenericTypeName
 pub fn is_known_generic_type_name(name: &str) -> bool {
     KNOWN_GENERIC_TYPE_NAMES.contains(name)
 }
 
 impl Checker {
-    // Go: checker/services.go:1007 GetFirstTypeArgumentFromKnownType
+    // Go: checker/services.go:962 GetFirstTypeArgumentFromKnownType
     pub fn get_first_type_argument_from_known_type(&mut self, t: TypeId) -> TypeId {
         let object_flags = t.object_flags();
         let symbol = t.symbol();
@@ -1282,7 +1282,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/services.go:1024 GetPropertySymbolsFromContextualType
+    // Go: checker/services.go:979 GetPropertySymbolsFromContextualType
     // Gets all symbols for one property. Does not get symbols for every property.
     pub fn get_property_symbols_from_contextual_type(
         &mut self,
@@ -1353,7 +1353,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/services.go:1069 GetPropertySymbolOfDestructuringAssignment
+    // Go: checker/services.go:1024 GetPropertySymbolOfDestructuringAssignment
     // Gets the property symbol corresponding to the property in destructuring assignment
     // 'property1' from
     //
@@ -1375,7 +1375,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/services.go:1088 getTypeOfAssignmentPattern
+    // Go: checker/services.go:1047 getTypeOfAssignmentPattern
     // Gets the type of object literal or array literal of destructuring assignment.
     // { a } from
     //
@@ -1479,12 +1479,12 @@ impl Checker {
         )
     }
 
-    // Go: checker/services.go:1118 GetSignatureFromDeclaration
+    // Go: checker/services.go:1077 GetSignatureFromDeclaration
     pub fn get_signature_from_declaration_exported(&mut self, node: Node) -> SignatureId {
         self.get_signature_from_declaration(node)
     }
 
-    // Go: checker/services.go:1123 IsLibSymbolForHoverVerbosity
+    // Go: checker/services.go:1082 IsLibSymbolForHoverVerbosity
     // IsLibSymbolForHoverVerbosity returns true if a symbol is declared in a lib file.
     // PORT: Go `c.program.IsSourceFileDefaultLibrary(sf.Path())` is the
     // program.rs free function over the installed program; `Path()` is the
@@ -1502,7 +1502,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/services.go:1138 IsLibTypeForHoverVerbosity
+    // Go: checker/services.go:1097 IsLibTypeForHoverVerbosity
     // IsLibTypeForHoverVerbosity returns true if a type is declared in a lib file.
     // Don't expand types like Array or Promise, instead treating them as opaque.
     pub fn is_lib_type_for_hover_verbosity(&self, t: TypeId) -> bool {

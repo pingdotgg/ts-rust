@@ -6,7 +6,7 @@ use crate::prelude::*;
 use goport_cell::known;
 use goport_cell::small::SmallVec;
 
-// Go: ast/utilities.go:1913 GetSuperContainer
+// Go: ast/utilities.go:1901 GetSuperContainer
 pub fn get_super_container(node: Node, stop_on_functions: bool) -> Node {
     let mut node = node.parent();
     while node.is_some() {
@@ -53,7 +53,7 @@ pub fn get_super_container(node: Node, stop_on_functions: bool) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:1941 GetImmediatelyInvokedFunctionExpression
+// Go: ast/utilities.go:1929 GetImmediatelyInvokedFunctionExpression
 pub fn get_immediately_invoked_function_expression(fn_: Node) -> Node {
     if is_function_expression_or_arrow_function(fn_) {
         let mut prev = fn_;
@@ -74,27 +74,27 @@ pub fn get_immediately_invoked_function_expression(fn_: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:1956 IsEnumConst
+// Go: ast/utilities.go:1944 IsEnumConst
 pub fn is_enum_const(node: Node) -> bool {
     get_combined_modifier_flags(node).intersects(ModifierFlags::CONST)
 }
 
-// Go: ast/utilities.go:1960 ExpressionIsAlias
+// Go: ast/utilities.go:1948 ExpressionIsAlias
 pub fn expression_is_alias(node: Node) -> bool {
     is_entity_name_expression(node) || is_class_expression(node)
 }
 
-// Go: ast/utilities.go:1964 IsInstanceOfExpression
+// Go: ast/utilities.go:1952 IsInstanceOfExpression
 pub fn is_instance_of_expression(node: Node) -> bool {
     is_binary_expression(node) && node.operator_token().kind() == SyntaxKind::InstanceOfKeyword
 }
 
-// Go: ast/utilities.go:1968 IsAnyImportOrReExport
+// Go: ast/utilities.go:1956 IsAnyImportOrReExport
 pub fn is_any_import_or_re_export(node: Node) -> bool {
     is_import_node(node) || is_export_declaration(node)
 }
 
-// Go: ast/utilities.go:1972 IsImportNode
+// Go: ast/utilities.go:1960 IsImportNode
 pub fn is_import_node(node: Node) -> bool {
     is_any_import_syntax(node) || node_kind_is(node, &[SyntaxKind::JsImportDeclaration])
 }
@@ -102,7 +102,7 @@ pub fn is_import_node(node: Node) -> bool {
 // Checks if the node is a genuine import declation. In particular the re-parsed KindJSImportDeclaration
 // is explicitly excluded because the callers of this function are typically not prepared to handle it properly.
 // For more permissive check, use IsImportNode.
-// Go: ast/utilities.go:1979 IsAnyImportSyntax
+// Go: ast/utilities.go:1967 IsAnyImportSyntax
 pub fn is_any_import_syntax(node: Node) -> bool {
     node_kind_is(
         node,
@@ -113,17 +113,17 @@ pub fn is_any_import_syntax(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:1983 IsJsonSourceFile
+// Go: ast/utilities.go:1971 IsJsonSourceFile
 pub fn is_json_source_file(file: Node) -> bool {
     with_source_file_info(file, |info| info.script_kind == ScriptKind::JSON)
 }
 
-// Go: ast/utilities.go:1987 IsInJsonFile
+// Go: ast/utilities.go:1975 IsInJsonFile
 pub fn is_in_json_file(node: Node) -> bool {
     node.flags().intersects(NodeFlags::JSON_FILE)
 }
 
-// Go: ast/utilities.go:1991 GetExternalModuleName
+// Go: ast/utilities.go:1979 GetExternalModuleName
 pub fn get_external_module_name(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::ImportDeclaration
@@ -159,7 +159,7 @@ pub fn get_external_module_name(node: Node) -> Node {
     panic!("Unhandled case in getExternalModuleName")
 }
 
-// Go: ast/utilities.go:2013 HasImportAttributes (ts#63931)
+// Go: ast/utilities.go:2001 HasImportAttributes (ts#63931)
 pub fn has_import_attributes(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -170,7 +170,7 @@ pub fn has_import_attributes(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:2021 GetImportAttributes
+// Go: ast/utilities.go:2009 GetImportAttributes
 pub fn get_import_attributes(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::ImportDeclaration | SyntaxKind::JsImportDeclaration => {
@@ -190,7 +190,7 @@ pub fn get_import_attributes(node: Node) -> Node {
     )
 }
 
-// Go: ast/utilities.go:2033 getImportTypeNodeLiteral
+// Go: ast/utilities.go:2021 getImportTypeNodeLiteral
 pub fn get_import_type_node_literal(node: Node) -> Node {
     if is_import_type_node(node) {
         let argument = node.argument();
@@ -204,7 +204,7 @@ pub fn get_import_type_node_literal(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:2046 IsExpressionNode
+// Go: ast/utilities.go:2034 IsExpressionNode
 /// The kind test of Go `IsJSDocLinkLike` (`is_js_doc_link_like`).
 #[inline]
 fn is_js_doc_link_like_kind(kind: SyntaxKind) -> bool {
@@ -300,7 +300,7 @@ pub fn is_expression_node(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:2081 IsInExpressionContext
+// Go: ast/utilities.go:2069 IsInExpressionContext
 pub fn is_in_expression_context(node: Node) -> bool {
     let parent = node.parent();
     match parent.kind() {
@@ -353,7 +353,7 @@ pub fn is_in_expression_context(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:2110 IsPartOfTypeNode
+// Go: ast/utilities.go:2098 IsPartOfTypeNode
 pub fn is_part_of_type_node(node: Node) -> bool {
     let kind = node.kind();
     if kind >= SyntaxKind::FIRST_TYPE_NODE && kind <= SyntaxKind::LAST_TYPE_NODE {
@@ -408,7 +408,7 @@ pub fn is_part_of_type_node(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:2141 isPartOfTypeNodeInParent
+// Go: ast/utilities.go:2129 isPartOfTypeNodeInParent
 pub fn is_part_of_type_node_in_parent(node: Node) -> bool {
     let parent = node.parent();
     let parent_kind = parent.kind();
@@ -470,7 +470,7 @@ pub fn is_part_of_type_expression_with_type_arguments(node: Node) -> bool {
         && (!is_class_like(parent.parent()) || parent.token() == SyntaxKind::ImplementsKeyword)
 }
 
-// Go: ast/utilities.go:2182 IsJSDocLinkLike
+// Go: ast/utilities.go:2168 IsJSDocLinkLike
 pub fn is_js_doc_link_like(node: Node) -> bool {
     node_kind_is(
         node,
@@ -482,18 +482,18 @@ pub fn is_js_doc_link_like(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:2186 IsJSDocTag
+// Go: ast/utilities.go:2172 IsJSDocTag
 pub fn is_js_doc_tag(node: Node) -> bool {
     node.kind() >= SyntaxKind::FIRST_JS_DOC_TAG_NODE
         && node.kind() <= SyntaxKind::LAST_JS_DOC_TAG_NODE
 }
 
-// Go: ast/utilities.go:2190 IsSuperCall
+// Go: ast/utilities.go:2176 IsSuperCall
 pub fn is_super_call(node: Node) -> bool {
     is_call_expression(node) && node.expression().kind() == SyntaxKind::SuperKeyword
 }
 
-// Go: ast/utilities.go:2194 IsImportCall
+// Go: ast/utilities.go:2180 IsImportCall
 pub fn is_import_call(node: Node) -> bool {
     if node.kind() != SyntaxKind::CallExpression {
         return false;
@@ -506,29 +506,29 @@ pub fn is_import_call(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:2202 IsImportPhaseMetaProperty (ts#63915)
+// Go: ast/utilities.go:2188 IsImportPhaseMetaProperty (ts#63915)
 pub fn is_import_phase_meta_property(node: Node) -> bool {
     is_import_defer_meta_property(node) || is_import_source_meta_property(node)
 }
 
-// Go: ast/utilities.go:2206 IsImportDeferMetaProperty (ts#63915)
+// Go: ast/utilities.go:2192 IsImportDeferMetaProperty (ts#63915)
 pub fn is_import_defer_meta_property(node: Node) -> bool {
     is_import_meta_property(node, "defer")
 }
 
-// Go: ast/utilities.go:2210 IsImportSourceMetaProperty (ts#63915)
+// Go: ast/utilities.go:2196 IsImportSourceMetaProperty (ts#63915)
 pub fn is_import_source_meta_property(node: Node) -> bool {
     is_import_meta_property(node, "source")
 }
 
-// Go: ast/utilities.go:2214 isImportMetaProperty (ts#63915)
+// Go: ast/utilities.go:2200 isImportMetaProperty (ts#63915)
 fn is_import_meta_property(node: Node, name: &str) -> bool {
     is_meta_property(node)
         && node.keyword_token() == SyntaxKind::ImportKeyword
         && node.name().text() == name
 }
 
-// Go: ast/utilities.go:2218 IsSourcePhaseImport (ts#63915)
+// Go: ast/utilities.go:2204 IsSourcePhaseImport (ts#63915)
 pub fn is_source_phase_import(node: Node) -> bool {
     if is_import_declaration(node) {
         let clause = node.import_clause();
@@ -537,23 +537,23 @@ pub fn is_source_phase_import(node: Node) -> bool {
     is_source_phase_import_call(node)
 }
 
-// Go: ast/utilities.go:2226 IsSourcePhaseImportCall (ts#63915)
+// Go: ast/utilities.go:2212 IsSourcePhaseImportCall (ts#63915)
 pub fn is_source_phase_import_call(node: Node) -> bool {
     is_call_expression(node) && is_import_source_meta_property(node.expression())
 }
 
-// Go: ast/utilities.go:2230 IsComputedNonLiteralName
+// Go: ast/utilities.go:2216 IsComputedNonLiteralName
 pub fn is_computed_non_literal_name(name: Node) -> bool {
     is_computed_property_name(name) && !is_string_or_numeric_literal_like(name.expression())
 }
 
-// Go: ast/utilities.go:2234 IsQuestionToken
+// Go: ast/utilities.go:2220 IsQuestionToken
 pub fn is_question_token(node: Node) -> bool {
     node.is_some() && node.kind() == SyntaxKind::QuestionToken
 }
 
 // PORT: Go `getTextOfNode func(*Node) string` may be nil, so it is an Option.
-// Go: ast/utilities.go:2238 EntityNameToString
+// Go: ast/utilities.go:2224 EntityNameToString
 pub fn entity_name_to_string(
     name: Node,
     get_text_of_node: Option<&dyn Fn(Node) -> String>,
@@ -586,12 +586,12 @@ pub fn entity_name_to_string(
     panic!("Unhandled case in EntityNameToString")
 }
 
-// Go: ast/utilities.go:2257 GetTextOfPropertyName
+// Go: ast/utilities.go:2243 GetTextOfPropertyName
 pub fn get_text_of_property_name(name: Node) -> &'static str {
     try_get_text_of_property_name(name).0
 }
 
-// Go: ast/utilities.go:2262 TryGetTextOfPropertyName
+// Go: ast/utilities.go:2248 TryGetTextOfPropertyName
 pub fn try_get_text_of_property_name(name: Node) -> (&'static str, bool) {
     match name.kind() {
         SyntaxKind::Identifier
@@ -610,22 +610,22 @@ pub fn try_get_text_of_property_name(name: Node) -> (&'static str, bool) {
     }
 }
 
-// Go: ast/utilities.go:2277 IsJSDocNode
+// Go: ast/utilities.go:2263 IsJSDocNode
 pub fn is_js_doc_node(node: Node) -> bool {
     node.kind() >= SyntaxKind::FIRST_JS_DOC_NODE && node.kind() <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
-// Go: ast/utilities.go:2281 IsNonWhitespaceToken
+// Go: ast/utilities.go:2267 IsNonWhitespaceToken
 pub fn is_non_whitespace_token(node: Node) -> bool {
     is_token_kind(node.kind()) && !is_whitespace_only_jsx_text(node)
 }
 
-// Go: ast/utilities.go:2285 IsWhitespaceOnlyJsxText
+// Go: ast/utilities.go:2271 IsWhitespaceOnlyJsxText
 pub fn is_whitespace_only_jsx_text(node: Node) -> bool {
     node.kind() == SyntaxKind::JsxText && node.contains_only_trivia_white_spaces()
 }
 
-// Go: ast/utilities.go:2289 GetNewTargetContainer
+// Go: ast/utilities.go:2275 GetNewTargetContainer
 pub fn get_new_target_container(node: Node) -> Node {
     let container = get_this_container(
         node, false, /*includeArrowFunctions*/
@@ -644,16 +644,16 @@ pub fn get_new_target_container(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:2300 GetEnclosingBlockScopeContainer
+// Go: ast/utilities.go:2286 GetEnclosingBlockScopeContainer
 pub fn get_enclosing_block_scope_container(node: Node) -> Node {
     find_ancestor(node.parent(), |current| {
         is_block_scope(current, current.parent())
     })
 }
 
-// Go: ast/utilities.go:2306 IsBlockScope
+// Go: ast/utilities.go:2292 IsBlockScope
 // Kept as the port of the Go function. Its one Go caller,
-// GetEnclosingBlockScopeContainer (utilities.go:2300), is ported above and
+// GetEnclosingBlockScopeContainer (utilities.go:2286), is ported above and
 // runs the same tests by kind (`is_block_scope_kind`), so no crate code
 // calls this form since checkid1.
 pub fn is_block_scope(node: Node, parent_node: Node) -> bool {
@@ -706,7 +706,7 @@ fn is_block_scope_kind(kind: SyntaxKind, parent_kind: impl FnOnce() -> SyntaxKin
 
 // Go type SemanticMeaning (ast/utilities.go:2172) lives in crate::flags.
 
-// Go: ast/utilities.go:2330 GetMeaningFromDeclaration
+// Go: ast/utilities.go:2316 GetMeaningFromDeclaration
 pub fn get_meaning_from_declaration(node: Node) -> SemanticMeaning {
     match node.kind() {
         SyntaxKind::VariableDeclaration => {
@@ -773,17 +773,17 @@ pub fn get_meaning_from_declaration(node: Node) -> SemanticMeaning {
     SemanticMeaning::ALL
 }
 
-// Go: ast/utilities.go:2388 IsPropertyAccessOrQualifiedName
+// Go: ast/utilities.go:2374 IsPropertyAccessOrQualifiedName
 pub fn is_property_access_or_qualified_name(node: Node) -> bool {
     node.kind() == SyntaxKind::PropertyAccessExpression || node.kind() == SyntaxKind::QualifiedName
 }
 
-// Go: ast/utilities.go:2392 IsLabelName
+// Go: ast/utilities.go:2378 IsLabelName
 pub fn is_label_name(node: Node) -> bool {
     is_label_of_labeled_statement(node) || is_jump_statement_target(node)
 }
 
-// Go: ast/utilities.go:2396 IsLabelOfLabeledStatement
+// Go: ast/utilities.go:2382 IsLabelOfLabeledStatement
 pub fn is_label_of_labeled_statement(node: Node) -> bool {
     if !is_identifier(node) {
         return false;
@@ -794,7 +794,7 @@ pub fn is_label_of_labeled_statement(node: Node) -> bool {
     node == node.parent().label()
 }
 
-// Go: ast/utilities.go:2406 IsJumpStatementTarget
+// Go: ast/utilities.go:2392 IsJumpStatementTarget
 pub fn is_jump_statement_target(node: Node) -> bool {
     if !is_identifier(node) {
         return false;
@@ -805,7 +805,7 @@ pub fn is_jump_statement_target(node: Node) -> bool {
     node == node.parent().label()
 }
 
-// Go: ast/utilities.go:2416 IsBreakOrContinueStatement
+// Go: ast/utilities.go:2402 IsBreakOrContinueStatement
 pub fn is_break_or_continue_statement(node: Node) -> bool {
     node_kind_is(
         node,
@@ -913,7 +913,7 @@ impl ModuleInstanceWalk<'_> {
     // for this append is unused: for an append that does not escape, Go 1.27 gives the first append to an
     // empty slice in a frame that store (cap 4) instead of calling growslice (cmd/compile ssagen
     // `(*state).append`).
-    // Go: ast/utilities.go:2428 pushAncestor
+    // Go: ast/utilities.go:2414 pushAncestor
     #[inline]
     fn push_ancestor(
         &mut self,
@@ -961,7 +961,7 @@ impl ModuleInstanceWalk<'_> {
 
     // If a virtual `Parent` exists on the stack, returns the previous stack entry and the virtual `Parent`.
     // Otherwise, we return `nil` and the value of `node.Parent`.
-    // Go: ast/utilities.go:2434 popAncestor
+    // Go: ast/utilities.go:2420 popAncestor
     #[inline]
     fn pop_ancestor(&self, ancestors: Ancestors, node: Node) -> (Ancestors, Node) {
         if ancestors.len == 0 {
@@ -985,7 +985,7 @@ thread_local! {
 // The largest `slots` capacity that WALK_SLOTS keeps (512 KiB). A larger buffer is freed after its call.
 const MAX_KEPT_WALK_SLOTS: usize = 1 << 16;
 
-// Go: ast/utilities.go:2451 GetModuleInstanceState
+// Go: ast/utilities.go:2437 GetModuleInstanceState
 pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
     get_module_instance_state_in(node, &mut SearchedBlocks::default())
 }
@@ -1017,7 +1017,7 @@ pub fn get_module_instance_state_in(
 // PORT: Go `getModuleInstanceState` has the same snake name as the exported
 // `GetModuleInstanceState`. The exported one keeps the plain name because
 // other packages call it; this private one gets the `_unexported` suffix.
-// Go: ast/utilities.go:2455 getModuleInstanceState
+// Go: ast/utilities.go:2441 getModuleInstanceState
 fn get_module_instance_state_unexported(
     node: Node,
     ancestors: Ancestors,
@@ -1032,7 +1032,7 @@ fn get_module_instance_state_unexported(
     }
 }
 
-// Go: ast/utilities.go:2464 getModuleInstanceStateCached
+// Go: ast/utilities.go:2450 getModuleInstanceStateCached
 fn get_module_instance_state_cached(
     node: Node,
     ancestors: Ancestors,
@@ -1055,7 +1055,7 @@ fn get_module_instance_state_cached(
     result
 }
 
-// Go: ast/utilities.go:2481 getModuleInstanceStateWorker
+// Go: ast/utilities.go:2467 getModuleInstanceStateWorker
 fn get_module_instance_state_worker(
     node: Node,
     ancestors: Ancestors,
@@ -1133,7 +1133,7 @@ fn get_module_instance_state_worker(
     ModuleInstanceState::INSTANTIATED
 }
 
-// Go: ast/utilities.go:2535 getModuleInstanceStateForAliasTarget
+// Go: ast/utilities.go:2521 getModuleInstanceStateForAliasTarget
 fn get_module_instance_state_for_alias_target(
     node: Node,
     ancestors: Ancestors,
@@ -1180,14 +1180,14 @@ fn get_module_instance_state_for_alias_target(
     ModuleInstanceState::INSTANTIATED
 }
 
-// Go: ast/utilities.go:2572 IsInstantiatedModule
+// Go: ast/utilities.go:2558 IsInstantiatedModule
 pub fn is_instantiated_module(node: Node, preserve_const_enums: bool) -> bool {
     let module_state = get_module_instance_state(node);
     module_state == ModuleInstanceState::INSTANTIATED
         || (preserve_const_enums && module_state == ModuleInstanceState::CONST_ENUM_ONLY)
 }
 
-// Go: ast/utilities.go:2578 NodeHasName
+// Go: ast/utilities.go:2564 NodeHasName
 pub fn node_has_name(statement: Node, id: Node) -> bool {
     let name = statement.name();
     if name.is_some() {
@@ -1218,13 +1218,13 @@ fn each_name_of(statement: Node, add: &mut dyn FnMut(Name)) {
     }
 }
 
-// Go: ast/utilities.go:2590 IsInternalModuleImportEqualsDeclaration
+// Go: ast/utilities.go:2576 IsInternalModuleImportEqualsDeclaration
 pub fn is_internal_module_import_equals_declaration(node: Node) -> bool {
     is_import_equals_declaration(node)
         && node.module_reference().kind() != SyntaxKind::ExternalModuleReference
 }
 
-// Go: ast/utilities.go:2594 IsConstAssertion
+// Go: ast/utilities.go:2580 IsConstAssertion
 pub fn is_const_assertion(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::AsExpression | SyntaxKind::TypeAssertionExpression => {
@@ -1235,7 +1235,7 @@ pub fn is_const_assertion(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:2602 IsConstTypeReference
+// Go: ast/utilities.go:2588 IsConstTypeReference
 pub fn is_const_type_reference(node: Node) -> bool {
     is_type_reference_node(node)
         && node.type_arguments().len() == 0
@@ -1243,7 +1243,7 @@ pub fn is_const_type_reference(node: Node) -> bool {
         && node.type_name().name_text().0 == known!("const")
 }
 
-// Go: ast/utilities.go:2606 IsGlobalSourceFile
+// Go: ast/utilities.go:2592 IsGlobalSourceFile
 pub fn is_global_source_file(node: Node) -> bool {
     if node.is_nil() {
         // Go loads `node.Kind`.
@@ -1252,7 +1252,7 @@ pub fn is_global_source_file(node: Node) -> bool {
     node.kind() == SyntaxKind::SourceFile && !is_external_or_common_js_module(node)
 }
 
-// Go: ast/utilities.go:2618 GetDeclarationOfKind
+// Go: ast/utilities.go:2604 GetDeclarationOfKind
 pub fn get_declaration_of_kind(symbol: SymbolId, kind: SyntaxKind) -> Node {
     if symbol.is_nil() {
         // Go reads `symbol.data`: an accessor of a type that the declaration
@@ -1267,7 +1267,7 @@ pub fn get_declaration_of_kind(symbol: SymbolId, kind: SyntaxKind) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:2627 FindConstructorDeclaration
+// Go: ast/utilities.go:2613 FindConstructorDeclaration
 pub fn find_constructor_declaration(node: Node) -> Node {
     for member in node.members() {
         if is_constructor_declaration(member) && node_is_present(member.body()) {
@@ -1277,7 +1277,7 @@ pub fn find_constructor_declaration(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:2636 GetFirstIdentifier
+// Go: ast/utilities.go:2622 GetFirstIdentifier
 pub fn get_first_identifier(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::Identifier => {
@@ -1294,7 +1294,7 @@ pub fn get_first_identifier(node: Node) -> Node {
     crate::core::go_panic_fmt(format_args!("Unhandled case in GetFirstIdentifier"))
 }
 
-// Go: ast/utilities.go:2648 GetNamespaceDeclarationNode
+// Go: ast/utilities.go:2634 GetNamespaceDeclarationNode
 pub fn get_namespace_declaration_node(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::ImportDeclaration | SyntaxKind::JsImportDeclaration => {
@@ -1322,13 +1322,13 @@ pub fn get_namespace_declaration_node(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:2668 ModuleExportNameIsDefault
+// Go: ast/utilities.go:2654 ModuleExportNameIsDefault
 pub fn module_export_name_is_default(node: Node) -> bool {
     // PORT: Go `InternalSymbolNameDefault` is the string "default".
     node.text() == "default"
 }
 
-// Go: ast/utilities.go:2672 IsDefaultImport
+// Go: ast/utilities.go:2658 IsDefaultImport
 pub fn is_default_import(
     node: Node, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
 ) -> bool {
@@ -1343,7 +1343,7 @@ pub fn is_default_import(
     false
 }
 
-// Go: ast/utilities.go:2681 GetImpliedNodeFormatForFile
+// Go: ast/utilities.go:2667 GetImpliedNodeFormatForFile
 pub fn get_implied_node_format_for_file(path: &str, package_json_type: &str) -> ModuleKind {
     // Go core.ResolutionModeNone / ESM / CommonJS are ModuleKind None / ESNext / CommonJS.
     let mut implied_node_format = ModuleKind::NONE;
@@ -1362,7 +1362,7 @@ pub fn get_implied_node_format_for_file(path: &str, package_json_type: &str) -> 
     implied_node_format
 }
 
-// Go: ast/utilities.go:2694 GetEmitModuleFormatOfFileWorker
+// Go: ast/utilities.go:2680 GetEmitModuleFormatOfFileWorker
 pub fn get_emit_module_format_of_file_worker(
     file_name: &str,
     options: &CompilerOptions,
@@ -1379,7 +1379,7 @@ pub fn get_emit_module_format_of_file_worker(
     options.get_emit_module_kind()
 }
 
-// Go: ast/utilities.go:2702 GetImpliedNodeFormatForEmitWorker
+// Go: ast/utilities.go:2688 GetImpliedNodeFormatForEmitWorker
 pub fn get_implied_node_format_for_emit_worker(
     file_name: &str,
     emit_module_kind: ModuleKind,
@@ -1403,7 +1403,7 @@ pub fn get_implied_node_format_for_emit_worker(
     ModuleKind::NONE
 }
 
-// Go: ast/utilities.go:2719 GetDeclarationContainer
+// Go: ast/utilities.go:2705 GetDeclarationContainer
 pub fn get_declaration_container(node: Node) -> Node {
     find_ancestor(
         get_root_declaration(node),
@@ -1422,7 +1422,7 @@ pub fn get_declaration_container(node: Node) -> Node {
 
 // Indicates that a symbol is an alias that does not merge with a local declaration.
 // OR Is a JSContainer which may merge an alias with a local declaration
-// Go: ast/utilities.go:2737 IsNonLocalAlias
+// Go: ast/utilities.go:2723 IsNonLocalAlias
 pub fn is_non_local_alias(symbol: SymbolId, excludes: SymbolFlags) -> bool {
     if symbol.is_nil() {
         return false;
@@ -1447,7 +1447,7 @@ pub fn is_non_local_alias(symbol: SymbolId, excludes: SymbolFlags) -> bool {
 //	module.exports = <EntityNameExpression> (JS only)
 //	module.exports.<symbol> = <EntityNameExpression> (JS only)
 //	exports.<symbol> = <EntityNameExpression> (JS only)
-// Go: ast/utilities.go:2760 IsAliasSymbolDeclaration
+// Go: ast/utilities.go:2746 IsAliasSymbolDeclaration
 pub fn is_alias_symbol_declaration(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::ImportEqualsDeclaration
@@ -1478,13 +1478,13 @@ pub fn is_alias_symbol_declaration(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:2780 IsParseTreeNode
+// Go: ast/utilities.go:2766 IsParseTreeNode
 pub fn is_parse_tree_node(node: Node) -> bool {
     !node.flags().intersects(NodeFlags::SYNTHESIZED)
 }
 
 // Returns a token if position is in [start-of-leading-trivia, end), includes JSDoc only if requested
-// Go: ast/utilities.go:2785 GetNodeAtPosition
+// Go: ast/utilities.go:2771 GetNodeAtPosition
 pub fn get_node_at_position(file: Node, position: i32, include_js_doc: bool) -> Node {
     let mut current = file;
     loop {
@@ -1513,7 +1513,7 @@ pub fn get_node_at_position(file: Node, position: i32, include_js_doc: bool) -> 
     }
 }
 
-// Go: ast/utilities.go:2813 nodeContainsPosition
+// Go: ast/utilities.go:2799 nodeContainsPosition
 pub fn node_contains_position(node: Node, position: i32) -> bool {
     node.kind() >= SyntaxKind::FIRST_NODE
         && node.pos() <= position
@@ -1574,7 +1574,7 @@ impl CursorLevel {
 }
 
 impl NodeAtPositionCursor {
-    // Go: ast/utilities.go:2785 GetNodeAtPosition
+    // Go: ast/utilities.go:2771 GetNodeAtPosition
     /// `js_docs` is the JSDoc of the file, or `None` to leave it out.
     fn node_at(&mut self, file: Node, position: i32, js_docs: Option<&JsDocCache>) -> Node {
         if position < self.last_position {
@@ -1614,7 +1614,7 @@ impl NodeAtPositionCursor {
     }
 }
 
-// Go: ast/utilities.go:2817 findImportOrRequire
+// Go: ast/utilities.go:2803 findImportOrRequire
 pub fn find_import_or_require(text: &str, start: i32) -> (i32, i32) {
     let bytes = text.as_bytes();
     let mut index = start.max(0) as usize;
@@ -1644,7 +1644,7 @@ pub fn find_import_or_require(text: &str, start: i32) -> (i32, i32) {
     (-1, 0)
 }
 
-// Go: ast/utilities.go:2844 ForEachDynamicImportOrRequireCall
+// Go: ast/utilities.go:2830 ForEachDynamicImportOrRequireCall
 // PORT: the parser calls this before it registers the file, so the text and
 // the JSDoc of the file are parameters. Only the walk of a JS file reads the
 // JSDoc, and the parser has all of it.

@@ -392,7 +392,7 @@ impl ToBuildInfo<'_> {
         }
     }
 
-    // Go: incremental/snapshottobuildinfo.go:336 setReferencedMap
+    // Go: incremental/snapshottobuildinfo.go:340 setReferencedMap
     fn set_referenced_map(&mut self) {
         let snapshot = self.snapshot;
         let entries: Vec<BuildInfoReferenceMapEntry> =
@@ -412,14 +412,14 @@ impl ToBuildInfo<'_> {
         self.build_info.referenced_map = non_empty(entries);
     }
 
-    // Go: incremental/snapshottobuildinfo.go:348 setChangeFileSet
+    // Go: incremental/snapshottobuildinfo.go:352 setChangeFileSet
     fn set_change_file_set(&mut self) {
         let files = sorted(&mut self.snapshot.changed_files_set.iter());
         let ids: Vec<BuildInfoFileId> = files.iter().map(|file| self.to_file_id(file)).collect();
         self.build_info.change_file_set = non_empty(ids);
     }
 
-    // Go: incremental/snapshottobuildinfo.go:354 setSemanticDiagnostics
+    // Go: incremental/snapshottobuildinfo.go:358 setSemanticDiagnostics
     fn set_semantic_diagnostics(&mut self) {
         let snapshot = self.snapshot;
         for file in source_files() {
@@ -444,7 +444,7 @@ impl ToBuildInfo<'_> {
         }
     }
 
-    // Go: incremental/snapshottobuildinfo.go:374 setEmitDiagnostics
+    // Go: incremental/snapshottobuildinfo.go:378 setEmitDiagnostics
     // PORT: Go `core.Map` keeps a nil entry for a file whose cached lists are
     // both empty. It marshals as `null` (`BuildInfoDiagnosticsOfFilePtr`).
     fn set_emit_diagnostics(&mut self) {
@@ -460,7 +460,7 @@ impl ToBuildInfo<'_> {
         self.build_info.emit_diagnostics_per_file = non_empty(entries);
     }
 
-    // Go: incremental/snapshottobuildinfo.go:383 setAffectedFilesPendingEmit
+    // Go: incremental/snapshottobuildinfo.go:387 setAffectedFilesPendingEmit
     fn set_affected_files_pending_emit(&mut self) {
         let snapshot = self.snapshot;
         let files = sorted(&mut snapshot.affected_files_pending_emit.keys());
@@ -486,7 +486,7 @@ impl ToBuildInfo<'_> {
         }
     }
 
-    // Go: incremental/snapshottobuildinfo.go:400 setRootOfNonIncrementalProgram
+    // Go: incremental/snapshottobuildinfo.go:404 setRootOfNonIncrementalProgram
     fn set_root_of_non_incremental_program(&mut self) {
         let roots = command_line()
             .file_names()
@@ -503,7 +503,7 @@ impl ToBuildInfo<'_> {
         self.build_info.root = Some(roots);
     }
 
-    // Go: incremental/snapshottobuildinfo.go:408 setPackageJsons
+    // Go: incremental/snapshottobuildinfo.go:412 setPackageJsons
     fn set_package_jsons(&mut self) {
         let relative = |package_jsons: &Option<Vec<String>>| {
             let paths = items(package_jsons).iter();

@@ -7,7 +7,7 @@ use goport_cell::index::IndexTable;
 use goport_cell::list::Word;
 use std::marker::PhantomData;
 
-// Go: core/linkstore.go:3 LinkStore
+// Go: core/linkstore.go:9 LinkStore
 /// Go `core.LinkStore[*ast.Node, V]` for a `V` of 4 bytes. Nil has no value.
 #[derive(Default)]
 pub struct LinkStore<V> {
@@ -20,7 +20,7 @@ pub struct LinkStore<V> {
 }
 
 impl<V: Word + Default> LinkStore<V> {
-    // Go: core/linkstore.go:8 (*LinkStore).Get
+    // Go: core/linkstore.go:14 (*LinkStore).Get
     /// The value of `node`, made when it has none.
     pub fn get(&mut self, node: Node) -> V {
         self.try_get(node).unwrap_or_else(|| {
@@ -35,14 +35,14 @@ impl<V: Word + Default> LinkStore<V> {
         entry.init(value.to_bits() + 1);
     }
 
-    // Go: core/linkstore.go:18 (*LinkStore).Has
+    // Go: core/linkstore.go:27 (*LinkStore).Has
     #[inline]
     #[must_use]
     pub fn has(&self, node: Node) -> bool {
         self.values.find(node.known_id()).plain() != 0
     }
 
-    // Go: core/linkstore.go:23 (*LinkStore).TryGet
+    // Go: core/linkstore.go:32 (*LinkStore).TryGet
     #[inline]
     #[must_use]
     pub fn try_get(&self, node: Node) -> Option<V> {

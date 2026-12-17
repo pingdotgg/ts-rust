@@ -5,7 +5,7 @@ use crate::frontend::prelude::*;
 // the rest of enummaps.go stays. The watch option maps and core/watchoptions.go
 // are gone.
 
-// Go: tsoptions/declarations_generated.go:1172 LibMap
+// Go: tsoptions/declarations_generated.go:1179 LibMap
 pub const LIB_MAP: CommandLineOptionEnumMap = {
     use OptionValue::String as V;
     CommandLineOptionEnumMap(&[
@@ -177,7 +177,7 @@ pub fn get_lib_file_name(lib_name: &str) -> (String, bool) {
     }
 }
 
-// Go: tsoptions/declarations_generated.go:1291 moduleResolutionOptionMap
+// Go: tsoptions/declarations_generated.go:1298 moduleResolutionOptionMap
 pub const MODULE_RESOLUTION_OPTION_MAP: CommandLineOptionEnumMap = {
     use OptionValue::ModuleResolutionKind as V;
     CommandLineOptionEnumMap(&[
@@ -190,7 +190,7 @@ pub const MODULE_RESOLUTION_OPTION_MAP: CommandLineOptionEnumMap = {
     ])
 };
 
-// Go: tsoptions/declarations_generated.go:1317 targetOptionMap
+// Go: tsoptions/declarations_generated.go:1324 targetOptionMap
 pub const TARGET_OPTION_MAP: CommandLineOptionEnumMap = {
     use OptionValue::ScriptTarget as V;
     CommandLineOptionEnumMap(&[
@@ -212,7 +212,7 @@ pub const TARGET_OPTION_MAP: CommandLineOptionEnumMap = {
     ])
 };
 
-// Go: tsoptions/declarations_generated.go:1300 moduleOptionMap
+// Go: tsoptions/declarations_generated.go:1307 moduleOptionMap
 pub const MODULE_OPTION_MAP: CommandLineOptionEnumMap = {
     use OptionValue::ModuleKind as V;
     CommandLineOptionEnumMap(&[
@@ -233,7 +233,7 @@ pub const MODULE_OPTION_MAP: CommandLineOptionEnumMap = {
     ])
 };
 
-// Go: tsoptions/declarations_generated.go:1335 moduleDetectionOptionMap
+// Go: tsoptions/declarations_generated.go:1342 moduleDetectionOptionMap
 pub const MODULE_DETECTION_OPTION_MAP: CommandLineOptionEnumMap = {
     use OptionValue::ModuleDetectionKind as V;
     CommandLineOptionEnumMap(&[
@@ -243,7 +243,7 @@ pub const MODULE_DETECTION_OPTION_MAP: CommandLineOptionEnumMap = {
     ])
 };
 
-// Go: tsoptions/declarations_generated.go:1341 jsxOptionMap
+// Go: tsoptions/declarations_generated.go:1348 jsxOptionMap
 pub const JSX_OPTION_MAP: CommandLineOptionEnumMap = {
     use OptionValue::JsxEmit as V;
     CommandLineOptionEnumMap(&[
@@ -255,13 +255,13 @@ pub const JSX_OPTION_MAP: CommandLineOptionEnumMap = {
     ])
 };
 
-// Go: tsoptions/declarations_generated.go:1349 newLineOptionMap
+// Go: tsoptions/declarations_generated.go:1356 newLineOptionMap
 pub const NEW_LINE_OPTION_MAP: CommandLineOptionEnumMap = {
     use OptionValue::NewLineKind as V;
     CommandLineOptionEnumMap(&[("crlf", V(NewLineKind::CRLF)), ("lf", V(NewLineKind::LF))])
 };
 
-// Go: tsoptions/declarations_generated.go:1370 targetToLibMap
+// Go: tsoptions/declarations_generated.go:1377 targetToLibMap
 static TARGET_TO_LIB_MAP: &[(ScriptTarget, &str)] = &[
     (ScriptTarget::ES_NEXT, "lib.esnext.full.d.ts"),
     (ScriptTarget::ES2026, "lib.es2026.full.d.ts"),

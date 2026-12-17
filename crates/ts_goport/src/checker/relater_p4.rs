@@ -110,7 +110,7 @@ fn relate_variances(
 }
 
 impl Checker {
-    // Go: checker/relater.go:2830 getTypeOfPropertyInTypes
+    // Go: checker/relater.go:2909 getTypeOfPropertyInTypes
     // PERF (jsxname1): `name` is the property symbol's `Name`, so the
     // lookups compare name ids.
     pub fn get_type_of_property_in_types(&mut self, types: &[TypeId], name: Name) -> TypeId {
@@ -121,7 +121,7 @@ impl Checker {
         self.get_union_type(&prop_types)
     }
 
-    // Go: checker/relater.go:2838 getTypeOfPropertyInType
+    // Go: checker/relater.go:2917 getTypeOfPropertyInType
     pub fn get_type_of_property_in_type(&mut self, t: TypeId, name: Name) -> TypeId {
         let t = self.get_apparent_type(t);
         let prop = if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
@@ -139,14 +139,14 @@ impl Checker {
         self.undefined_type
     }
 
-    // Go: checker/relater.go:2856 shouldCheckAsExcessProperty
+    // Go: checker/relater.go:2935 shouldCheckAsExcessProperty
     pub fn should_check_as_excess_property(&self, prop: SymbolId, container: SymbolId) -> bool {
         let prop_decl = prop.value_declaration();
         let container_decl = container.value_declaration();
         prop_decl.is_some() && container_decl.is_some() && prop_decl.parent() == container_decl
     }
 
-    // Go: checker/relater.go:2860 isIgnoredJsxProperty
+    // Go: checker/relater.go:2939 isIgnoredJsxProperty
     pub fn is_ignored_jsx_property(&self, source: TypeId, source_prop: SymbolId) -> bool {
         source
             .object_flags()
@@ -154,7 +154,7 @@ impl Checker {
             && is_hyphenated_jsx_name(&source_prop.name())
     }
 
-    // Go: checker/relater.go:2864 isTypeSubsetOf
+    // Go: checker/relater.go:2943 isTypeSubsetOf
     pub fn is_type_subset_of(&mut self, source: TypeId, target: TypeId) -> bool {
         source == target
             || source.flags().intersects(TypeFlags::NEVER)
@@ -162,7 +162,7 @@ impl Checker {
                 && self.is_type_subset_of_union(source, target)
     }
 
-    // Go: checker/relater.go:2868 isTypeSubsetOfUnion
+    // Go: checker/relater.go:2947 isTypeSubsetOfUnion
     // PERF (unionsub1): not in Go. When the searches of a union source are
     // long, the answer is kept in `union_subset_answers` and a repeat call
     // returns it. eslint-plugin-svelte makes 10,724 calls on 1,039 distinct
@@ -173,7 +173,7 @@ impl Checker {
     // repeat makes the same comparisons with the same results, and the one
     // effect of a comparison (a lazy symbol id) came with the first call.
     // Go's only caller is `isTypeSubsetOf` (from flow.go and relater.go:2754);
-    // `removeSubtypes` (checker.go:26534) does not call it.
+    // `removeSubtypes` (checker.go:26937) does not call it.
     pub fn is_type_subset_of_union(&mut self, source: TypeId, target: TypeId) -> bool {
         if source.flags().intersects(TypeFlags::UNION) {
             let (sources, targets) = (source.types(), target.types());
@@ -198,7 +198,7 @@ impl Checker {
         self.contains_type(&target.types(), source)
     }
 
-    // Go: checker/relater.go:2883 unionOrIntersectionRelatedTo
+    // Go: checker/relater.go:2981 unionOrIntersectionRelatedTo
     pub fn union_or_intersection_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -340,7 +340,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:2952 someTypeRelatedToType
+    // Go: checker/relater.go:3050 someTypeRelatedToType
     pub fn some_type_related_to_type(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -371,7 +371,7 @@ impl Checker {
         Ternary::FALSE
     }
 
-    // Go: checker/relater.go:2966 eachTypeRelatedToType
+    // Go: checker/relater.go:3064 eachTypeRelatedToType
     pub fn each_type_related_to_type(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -430,7 +430,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:2998 getUndefinedStrippedTargetIfNeeded
+    // Go: checker/relater.go:3096 getUndefinedStrippedTargetIfNeeded
     pub fn get_undefined_stripped_target_if_needed(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -476,7 +476,7 @@ impl Checker {
         is_related
     }
 
-    // Go: checker/relater.go:3005 typeRelatedToSomeType
+    // Go: checker/relater.go:3103 typeRelatedToSomeType
     pub fn type_related_to_some_type(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -602,7 +602,7 @@ impl Checker {
         Ternary::FALSE
     }
 
-    // Go: checker/relater.go:3064 typeRelatedToEachType
+    // Go: checker/relater.go:3162 typeRelatedToEachType
     pub fn type_related_to_each_type(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -630,7 +630,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:3077 eachTypeRelatedToSomeType
+    // Go: checker/relater.go:3175 eachTypeRelatedToSomeType
     pub fn each_type_related_to_some_type(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -659,7 +659,7 @@ impl Checker {
     // Third, check if both types are part of deeply nested chains of generic type instantiations and if so assume the types are
     // equal and infinitely expanding. Fourth, if we have reached a depth of 100 nested comparisons, assume we have runaway recursion
     // and issue an error. Otherwise, actually compare the structure of the two types.
-    // Go: checker/relater.go:3095 recursiveTypeRelatedTo
+    // Go: checker/relater.go:3193 recursiveTypeRelatedTo
     pub fn recursive_type_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1073,7 +1073,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:3202 resetMaybeStack
+    // Go: checker/relater.go:3300 resetMaybeStack
     #[inline(always)]
     pub fn reset_maybe_stack(
         &mut self,
@@ -1103,7 +1103,7 @@ impl Checker {
         rb.truncate_maybe_keys(maybe_start);
     }
 
-    // Go: checker/relater.go:3213 getErrorState
+    // Go: checker/relater.go:3311 getErrorState
     // PERF: both fields are shared (`RelatedInfo`), so the state and each
     // copy of it copy two pointers, as Go copies a chain pointer and a slice
     // header. Before, each state copied and dropped a `Vec<Diagnostic>`.
@@ -1116,7 +1116,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:3220 restoreErrorState
+    // Go: checker/relater.go:3318 restoreErrorState
     // PORT: Go passes `errorState` by value. Callers that reuse a saved state
     // pass a clone.
     pub fn restore_error_state(&mut self, r: &Rc<RefCell<Relater>>, e: ErrorState) {
@@ -1125,7 +1125,7 @@ impl Checker {
         rb.related_info = e.related_info;
     }
 
-    // Go: checker/relater.go:3225 structuredTypeRelatedTo
+    // Go: checker/relater.go:3323 structuredTypeRelatedTo
     pub fn structured_type_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1253,7 +1253,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:3287 isSourceIntersectionNeedingExtraCheck
+    // Go: checker/relater.go:3385 isSourceIntersectionNeedingExtraCheck
     pub fn is_source_intersection_needing_extra_check(
         &mut self,
         r: &Rc<RefCell<Relater>>,

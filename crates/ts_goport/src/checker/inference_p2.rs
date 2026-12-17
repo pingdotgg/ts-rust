@@ -28,7 +28,7 @@ impl Checker {
     // an object type with the same set of properties as the source type, where the type of each
     // property is computed by inferring from the source property type to X for the type
     // variable T[P] (i.e. we treat the type T[P] as the type variable we're inferring for).
-    // Go: checker/inference.go:1015 inferTypeForHomomorphicMappedType
+    // Go: checker/inference.go:1016 inferTypeForHomomorphicMappedType
     pub fn infer_type_for_homomorphic_mapped_type(
         &mut self,
         source: TypeId,
@@ -49,7 +49,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/inference.go:1025 createReverseMappedType
+    // Go: checker/inference.go:1026 createReverseMappedType
     pub fn create_reverse_mapped_type(
         &mut self,
         source: TypeId,
@@ -124,7 +124,7 @@ impl Checker {
     // an object literal type with at least one property of an inferable type. For example, an object
     // literal { a: 123, b: x => true } is marked non-inferable because it contains a context sensitive
     // arrow function, but is considered partially inferable because property 'a' has an inferable type.
-    // Go: checker/inference.go:1071 isPartiallyInferableType
+    // Go: checker/inference.go:1072 isPartiallyInferableType
     pub fn is_partially_inferable_type(&mut self, t: TypeId) -> bool {
         if !t
             .object_flags()
@@ -150,7 +150,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/inference.go:1077 inferReverseMappedType
+    // Go: checker/inference.go:1078 inferReverseMappedType
     pub fn infer_reverse_mapped_type(
         &mut self,
         source: TypeId,
@@ -210,7 +210,7 @@ impl Checker {
         if t.is_nil() { t } else { kept }
     }
 
-    // Go: checker/inference.go:1102 inferReverseMappedTypeWorker
+    // Go: checker/inference.go:1103 inferReverseMappedTypeWorker
     pub fn infer_reverse_mapped_type_worker(
         &mut self,
         source: TypeId,
@@ -343,7 +343,7 @@ impl Checker {
         self.write_type_members(resolved, members, &[], &[], &index_infos);
     }
 
-    // Go: checker/inference.go:1156 getTypeOfReverseMappedSymbol
+    // Go: checker/inference.go:1162 getTypeOfReverseMappedSymbol
     pub fn get_type_of_reverse_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         let mut resolved_type = self.get(links.resolved_type());
@@ -369,7 +369,7 @@ impl Checker {
     // and we make an attempt to do so even if the intersection has been reduced to a union.
     // This entire process allows us to possibly retrieve the filtering type literals.
     // e.g. { [K in keyof U & ("a" | "b") ] } -> "a" | "b"
-    // Go: checker/inference.go:1169 getLimitedConstraint
+    // Go: checker/inference.go:1175 getLimitedConstraint
     pub fn get_limited_constraint(&mut self, t: TypeId) -> TypeId {
         let r = t.as_reverse_mapped_type();
         let constraint = self.get_constraint_type_from_mapped_type(r.mapped_type());
@@ -398,7 +398,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/inference.go:1189 replaceIndexedAccess
+    // Go: checker/inference.go:1195 replaceIndexedAccess
     pub fn replace_indexed_access(
         &mut self,
         instantiable: TypeId,
@@ -414,7 +414,7 @@ impl Checker {
         self.instantiate_type(instantiable, mapper)
     }
 
-    // Go: checker/inference.go:1196 typesDefinitelyUnrelated
+    // Go: checker/inference.go:1202 typesDefinitelyUnrelated
     pub fn types_definitely_unrelated(&mut self, source: TypeId, target: TypeId) -> bool {
         // Two tuple types with incompatible arities are definitely unrelated.
         // Two object types that each have a property that is unmatched in the other are definitely unrelated.
@@ -435,7 +435,7 @@ impl Checker {
     }
 
     // PORT: Go package function; reads type data, so it is a `Checker` method.
-    // Go: checker/inference.go:1206 tupleTypesDefinitelyUnrelated
+    // Go: checker/inference.go:1212 tupleTypesDefinitelyUnrelated
     pub fn tuple_types_definitely_unrelated(&self, source: TypeId, target: TypeId) -> bool {
         let s = source.target_tuple_type();
         let t = target.target_tuple_type();
@@ -445,7 +445,7 @@ impl Checker {
                     || t.fixed_length() < s.fixed_length())
     }
 
-    // Go: checker/inference.go:1213 isTupleTypeStructureMatching
+    // Go: checker/inference.go:1219 isTupleTypeStructureMatching
     pub fn is_tuple_type_structure_matching(&self, t1: TypeId, t2: TypeId) -> bool {
         if self.get_type_reference_arity(t1) != self.get_type_reference_arity(t2) {
             return false;
@@ -461,7 +461,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/inference.go:1225 isTypeOrBaseIdenticalTo
+    // Go: checker/inference.go:1231 isTypeOrBaseIdenticalTo
     // PORT: perf (identmatch1). Called only by `infer_from_identical_types`, with the slots of the pair (see
     // `is_type_identical_in_matching`).
     pub(crate) fn is_type_or_base_identical_to(
@@ -480,13 +480,13 @@ impl Checker {
                 && s.flags().intersects(TypeFlags::NUMBER_LITERAL)
     }
 
-    // Go: checker/relater.go:117 isTypeIdenticalTo for one pair of `inferFromMatchingTypes` (inference.go:381).
+    // Go: checker/relater.go:118 isTypeIdenticalTo for one pair of `inferFromMatchingTypes` (inference.go:381).
     // `slots` are the pair's source and target slots of `infer_from_identical_types`.
-    // PORT: perf (identmatch1). This is Go's `isTypeRelatedTo` (relater.go:169) with identityRelation. A pair that
+    // PORT: perf (identmatch1). This is Go's `isTypeRelatedTo` (relater.go:170) with identityRelation. A pair that
     // Go sends to the normalization of isRelatedToEx (relater.go:2654 getNormalizedType) runs that part in
     // `is_normalized_type_identical_in_matching`, without the relater, and with the slots in place of a repeat
     // normalization.
-    // Second copy: this repeats Go's `isTypeRelatedTo` (relater.go:169), whose port is `is_type_related_to_kind`
+    // Second copy: this repeats Go's `isTypeRelatedTo` (relater.go:170), whose port is `is_type_related_to_kind`
     // (relater_p1.rs). A pin bump that changes isTypeRelatedTo changes both (UPSTREAM.md, "Pin bump checks").
     pub(crate) fn is_type_identical_in_matching(
         &mut self,
@@ -556,7 +556,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:358 checkTypeRelatedToEx and :2634 isRelatedToEx with identityRelation and no error
+    // Go: checker/relater.go:380 checkTypeRelatedToEx and :2634 isRelatedToEx with identityRelation and no error
     // node, for a pair of `is_type_identical_in_matching` that Go normalizes. `source` and `target` are the pair
     // after the fresh literal step.
     // PORT: perf (identmatch1). Not inlined, so the entry above stays small for the pairs that end before it.
@@ -570,7 +570,7 @@ impl Checker {
         target: TypeId,
         (source_slot, target_slot): (&mut NormalizedSlot, &mut NormalizedSlot),
     ) -> bool {
-        // Go: relater.go:369 checkTypeRelatedToEx: it reads the relation size before isRelatedToEx normalizes.
+        // Go: relater.go:380 checkTypeRelatedToEx: it reads the relation size before isRelatedToEx normalizes.
         let relation_size = self.identity_relation.borrow().size();
         // Go: relater.go:2654-2655 getNormalizedType, the source before the target.
         let normalized_source =
@@ -598,7 +598,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:2654 getNormalizedType (checker.go:28470 getNormalizedType) of one member of an
+    // Go: checker/relater.go:2654 getNormalizedType (checker.go:28938 getNormalizedType) of one member of an
     // identity pair of inferFromMatchingTypes, at Go's place in Go's order. `slot` is the member's slot in the
     // current call.
     // PORT: perf (identmatch1). Not in Go. Go normalizes a member again at each pair. A repeat gives the type of
@@ -607,7 +607,7 @@ impl Checker {
     // IsNeverIntersection flags, cachedTypes, the relation caches, the interned types) does: the first
     // normalization computed that value or read it, and a value is computed again only by a computation that
     // was in progress before this call started, which ends after the call. One read does not:
-    // `IsEmptyAnonymousObjectType` (checker.go:27077; for example in getIntersectionType and
+    // `IsEmptyAnonymousObjectType` (checker.go:27493; for example in getIntersectionType and
     // shouldNormalizeIntersection) reads MembersResolved and does not resolve. So its answer for an anonymous type
     // goes from false to true when the type's members are first resolved and are empty, in a normalization or
     // between two pairs (identity relation, inferFromTypes). `empty_anonymous_resolves` counts these resolves.
@@ -623,14 +623,14 @@ impl Checker {
     // Audit: target/continuation-r97-goport/int97/r230repair/identmatch1r3/audit.md. So:
     // - a result is kept only when its normalization changed no instantiation, type, symbol, signature,
     //   diagnostic or `empty_anonymous_resolves` count, and started under the instantiation limits
-    //   (checker.go:22608 instantiateTypeWithAlias: 100 levels, 5,000,000 instantiations). A repeat can still
+    //   (checker.go:22893 instantiateTypeWithAlias: 100 levels, 5,000,000 instantiations). A repeat can still
     //   instantiate (the Index branch: isGenericMappedType and getIndexTypeForMappedType on a mapped type with an
     //   `as` clause). An empty resolve in the first normalization changes the next ones (`X & T` before the resolve
     //   of an empty `X`, `T` after it).
     // - a kept type is used only while `empty_anonymous_resolves` has the count it was kept with, and under the
     //   count limit. The stack depth is the same at each pair of one call.
     // With `--generateTrace` on, nothing is kept: a repeat can emit a tracer event and change no count
-    // (checker.go:27256 checkCrossProductUnion: the checkCrossProductUnion_DepthLimit event, after the intern miss
+    // (checker.go:27699 checkCrossProductUnion: the checkCrossProductUnion_DepthLimit event, after the intern miss
     // in getIntersectionTypeEx, which does not store the error type), and Go emits it at each repeat.
     fn normalize_for_matching(
         &mut self,
@@ -668,14 +668,14 @@ impl Checker {
         normalized
     }
 
-    // Go: checker/relater.go:358 checkTypeRelatedToEx with identityRelation and no error node, from the end of
-    // isRelatedToEx's identity branch (relater.go:2666 traceUnionsOrIntersectionsTooLarge) on: `source` and
+    // Go: checker/relater.go:380 checkTypeRelatedToEx with identityRelation and no error node, from the end of
+    // isRelatedToEx's identity branch (relater.go:5139 traceUnionsOrIntersectionsTooLarge) on: `source` and
     // `target` are the pair after the fresh literal step, `normalized_*` its normalized types, `relation_size` the
     // size read before they were made.
     // PORT: perf (identmatch1). Not in Go as a function. It saves the second normalization of the pair.
-    // Second copy: this repeats Go's `checkTypeRelatedToEx` (relater.go:358, whose port is
+    // Second copy: this repeats Go's `checkTypeRelatedToEx` (relater.go:380, whose port is
     // `check_type_related_to_ex` in relater_p1.rs) and the identity branch end of isRelatedToEx
-    // (from relater.go:2666 traceUnionsOrIntersectionsTooLarge; its port is `is_related_to_ex`). A pin bump that
+    // (from relater.go:5139 traceUnionsOrIntersectionsTooLarge; its port is `is_related_to_ex`). A pin bump that
     // changes either changes both (UPSTREAM.md, "Pin bump checks").
     fn check_normalized_type_identical_to(
         &mut self,
@@ -770,7 +770,7 @@ impl Checker {
         result != Ternary::FALSE
     }
 
-    // Go: checker/inference.go:1234 isTypeCloselyMatchedBy
+    // Go: checker/inference.go:1240 isTypeCloselyMatchedBy
     pub fn is_type_closely_matched_by(&self, s: TypeId, t: TypeId) -> bool {
         s.flags().intersects(TypeFlags::OBJECT)
             && t.flags().intersects(TypeFlags::OBJECT)
@@ -783,7 +783,7 @@ impl Checker {
     }
 
     // Create an object with properties named in the string literal type. Every property has type `any`.
-    // Go: checker/inference.go:1240 createEmptyObjectTypeFromStringLiteral
+    // Go: checker/inference.go:1246 createEmptyObjectTypeFromStringLiteral
     pub fn create_empty_object_type_from_string_literal(&mut self, t: TypeId) -> TypeId {
         let members = SymbolTable::new(&self.heap);
         for t in t.distributed() {
@@ -816,7 +816,7 @@ impl Checker {
         self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &index_infos)
     }
 
-    // Go: checker/inference.go:1262 newInferenceContext
+    // Go: checker/inference.go:1268 newInferenceContext
     pub fn new_inference_context(
         &mut self,
         type_parameters: &[TypeId],
@@ -904,7 +904,7 @@ impl Checker {
         inferences
     }
 
-    // Go: checker/inference.go:1269 cloneInferenceContext
+    // Go: checker/inference.go:1275 cloneInferenceContext
     pub fn clone_inference_context(
         &mut self,
         n: InferenceContextId,
@@ -916,7 +916,7 @@ impl Checker {
         self.clone_inferences(n, n.inferences().iter(), n.flags() | extra_flags)
     }
 
-    // Go: checker/inference.go:1276 cloneInferredPartOfContext
+    // Go: checker/inference.go:1282 cloneInferredPartOfContext
     pub fn clone_inferred_part_of_context(&mut self, n: InferenceContextId) -> InferenceContextId {
         let inferences = n.inferences().iter();
         let inferences = inferences.filter(|&info| has_inference_candidates(info));
@@ -943,7 +943,7 @@ impl Checker {
         clone
     }
 
-    // Go: checker/inference.go:1284 newInferenceContextWorker
+    // Go: checker/inference.go:1290 newInferenceContextWorker
     /// PORT: the caller fills the `count` inferences.
     fn new_inference_context_worker(
         &mut self,
@@ -986,7 +986,7 @@ impl Checker {
         self.has_frames() && n.time() == FINAL
     }
 
-    // Go: checker/inference.go:1296 addIntraExpressionInferenceSite
+    // Go: checker/inference.go:1302 addIntraExpressionInferenceSite
     pub fn add_intra_expression_inference_site(
         &mut self,
         n: InferenceContextId,
@@ -1014,7 +1014,7 @@ impl Checker {
     // arrow function. This happens automatically when the arrow functions are discrete arguments (because we
     // infer from each argument before processing the next), but when the arrow functions are elements of an
     // object or array literal, we need to perform intra-expression inferences early.
-    // Go: checker/inference.go:1313 inferFromIntraExpressionSites
+    // Go: checker/inference.go:1319 inferFromIntraExpressionSites
     pub fn infer_from_intra_expression_sites(&mut self, n: InferenceContextId) {
         if n.intra_expression_inference_sites().is_empty() {
             return;
@@ -1043,7 +1043,7 @@ impl Checker {
         n.set_intra_expression_inference_sites(List::NIL);
     }
 
-    // Go: checker/inference.go:1328 getInferredType
+    // Go: checker/inference.go:1334 getInferredType
     #[inline]
     pub fn get_inferred_type(&mut self, n: InferenceContextId, index: usize) -> TypeId {
         let inferred_type = self.get(n.inferences().get(index).inferred_type());
@@ -1238,7 +1238,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:1418 getInferredTypes
+    // Go: checker/inference.go:1424 getInferredTypes
     pub fn get_inferred_types(&mut self, n: InferenceContextId) -> Vec<TypeId> {
         (0..n.inferences().len())
             .map(|i| self.get_inferred_type(n, i))
@@ -1253,7 +1253,7 @@ impl Checker {
             .collect()
     }
 
-    // Go: checker/inference.go:1426 getMapperFromContext
+    // Go: checker/inference.go:1432 getMapperFromContext
     pub fn get_mapper_from_context(&self, n: InferenceContextId) -> MapperId {
         if n.is_nil() {
             return MapperId::NIL;
@@ -1263,7 +1263,7 @@ impl Checker {
 
     // Return a type mapper that combines the context's return mapper with a mapper that erases any additional type parameters
     // to their inferences at the time of creation.
-    // Go: checker/inference.go:1435 createOuterReturnMapper
+    // Go: checker/inference.go:1441 createOuterReturnMapper
     pub fn create_outer_return_mapper(&mut self, context: InferenceContextId) -> MapperId {
         if context.outer_return_mapper().is_nil() {
             let cloned = self.clone_inference_context(context, InferenceFlags::NONE);
@@ -1277,7 +1277,7 @@ impl Checker {
         context.outer_return_mapper()
     }
 
-    // Go: checker/inference.go:1446 getCovariantInference
+    // Go: checker/inference.go:1452 getCovariantInference
     pub fn get_covariant_inference(
         &mut self,
         inference: InferenceInfo,
@@ -1329,7 +1329,7 @@ impl Checker {
         self.get_widened_type(unwidened_type)
     }
 
-    // Go: checker/inference.go:1475 getContravariantInference
+    // Go: checker/inference.go:1481 getContravariantInference
     pub fn get_contravariant_inference(&mut self, inference: InferenceInfo) -> TypeId {
         if inference
             .priority()
@@ -1340,7 +1340,7 @@ impl Checker {
         self.get_common_subtype(&inference.contra_candidates())
     }
 
-    // Go: checker/inference.go:1482 unionObjectAndArrayLiteralCandidates
+    // Go: checker/inference.go:1488 unionObjectAndArrayLiteralCandidates
     pub fn union_object_and_array_literal_candidates(
         &mut self,
         candidates: &[TypeId],
@@ -1370,7 +1370,7 @@ impl Checker {
         SmallVec::from_slice(candidates)
     }
 
-    // Go: checker/inference.go:1494 hasPrimitiveConstraint
+    // Go: checker/inference.go:1500 hasPrimitiveConstraint
     pub fn has_primitive_constraint(&mut self, t: TypeId) -> bool {
         let mut constraint = self.get_constraint_of_type_parameter(t);
         if constraint.is_some() {
@@ -1388,7 +1388,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/inference.go:1505 isTypeParameterAtTopLevel
+    // Go: checker/inference.go:1511 isTypeParameterAtTopLevel
     pub fn is_type_parameter_at_top_level(&mut self, t: TypeId, tp: TypeId, depth: i32) -> bool {
         if t == tp {
             return true;
@@ -1413,7 +1413,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/inference.go:1513 isTypeParameterAtTopLevelInReturnType
+    // Go: checker/inference.go:1519 isTypeParameterAtTopLevelInReturnType
     pub fn is_type_parameter_at_top_level_in_return_type(
         &mut self,
         signature: SignatureId,
@@ -1428,7 +1428,7 @@ impl Checker {
         self.is_type_parameter_at_top_level(return_type, type_parameter, 0)
     }
 
-    // Go: checker/inference.go:1521 getTypeFromInference
+    // Go: checker/inference.go:1527 getTypeFromInference
     pub fn get_type_from_inference(&mut self, inference: InferenceInfo) -> TypeId {
         if !inference.candidates().is_empty() {
             return self.get_union_type_ex(
@@ -1444,7 +1444,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/inference.go:1531 getInferenceInfoForType
+    // Go: checker/inference.go:1537 getInferenceInfoForType
     pub fn get_inference_info_for_type(&self, n: &InferenceState, t: TypeId) -> InferenceInfo {
         if t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
             self.infer_memo.ask();
@@ -1459,7 +1459,7 @@ impl Checker {
         InferenceInfo::NIL
     }
 
-    // Go: checker/inference.go:1543 getCommonSupertype
+    // Go: checker/inference.go:1549 getCommonSupertype
     pub fn get_common_supertype(&mut self, types: &[TypeId]) -> TypeId {
         if types.len() == 1 {
             return types[0];
@@ -1494,7 +1494,7 @@ impl Checker {
         self.get_nullable_type(supertype, flags)
     }
 
-    // Go: checker/inference.go:1570 getSingleCommonSupertype
+    // Go: checker/inference.go:1576 getSingleCommonSupertype
     pub fn get_single_common_supertype(&mut self, types: &[TypeId]) -> TypeId {
         // First, find the leftmost type for which no type to the right is a strict supertype, and if that
         // type is a strict supertype of all other candidates, return it. Otherwise, return the leftmost type
@@ -1513,7 +1513,7 @@ impl Checker {
         self.find_leftmost_type(types, Checker::is_type_subtype_of)
     }
 
-    // Go: checker/inference.go:1581 findLeftmostType
+    // Go: checker/inference.go:1587 findLeftmostType
     pub fn find_leftmost_type(
         &mut self,
         types: &[TypeId],
@@ -1529,7 +1529,7 @@ impl Checker {
     }
 
     // Return the leftmost type for which no type to the right is a subtype.
-    // Go: checker/inference.go:1592 getCommonSubtype
+    // Go: checker/inference.go:1598 getCommonSubtype
     pub fn get_common_subtype(&mut self, types: &[TypeId]) -> TypeId {
         let mut subtype = TypeId::NIL;
         for &t in types {
@@ -1540,7 +1540,7 @@ impl Checker {
         subtype
     }
 
-    // Go: checker/inference.go:1602 getCombinedTypeFlags
+    // Go: checker/inference.go:1608 getCombinedTypeFlags
     pub fn get_combined_type_flags(&self, types: &[TypeId]) -> TypeFlags {
         let mut flags = TypeFlags::NONE;
         for &t in types {
@@ -1553,7 +1553,7 @@ impl Checker {
         flags
     }
 
-    // Go: checker/inference.go:1614 literalTypesWithSameBaseType
+    // Go: checker/inference.go:1620 literalTypesWithSameBaseType
     pub fn literal_types_with_same_base_type(&mut self, types: &[TypeId]) -> bool {
         let mut common_base_type = TypeId::NIL;
         for &t in types {
@@ -1570,7 +1570,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/inference.go:1630 isFromInferenceBlockedSource
+    // Go: checker/inference.go:1636 isFromInferenceBlockedSource
     pub fn is_from_inference_blocked_source(&self, t: TypeId) -> bool {
         // PERF: the skip set is empty outside the language service, and then
         // no declaration is in it. The reads below have no side effects.
@@ -1585,7 +1585,7 @@ impl Checker {
                 .any(|&d| self.is_skip_direct_inference_node(d))
     }
 
-    // Go: checker/inference.go:1634 isSkipDirectInferenceNode
+    // Go: checker/inference.go:1640 isSkipDirectInferenceNode
     // PERF: each checked expression asks, and the set is empty outside the
     // language service.
     #[inline(always)]
@@ -1595,7 +1595,7 @@ impl Checker {
     }
 }
 
-// Go: checker/inference.go:1638 newInferenceInfo
+// Go: checker/inference.go:1644 newInferenceInfo
 /// PORT: fills `info`, which is a part of a list.
 fn init_inference_info(info: InferenceInfo, type_parameter: TypeId) {
     info.set_type_parameter(type_parameter);
@@ -1604,7 +1604,7 @@ fn init_inference_info(info: InferenceInfo, type_parameter: TypeId) {
     info.set_implied_arity(-1);
 }
 
-// Go: checker/inference.go:1642 cloneInferenceInfo
+// Go: checker/inference.go:1648 cloneInferenceInfo
 /// PORT: makes `to`, which is a part of a list, a clone of `from`.
 pub(super) fn clone_inference_info(heap: &Bump, to: InferenceInfo, from: InferenceInfo) {
     to.set_type_parameter(from.type_parameter());
@@ -1621,12 +1621,12 @@ pub(super) fn clone_inference_info(heap: &Bump, to: InferenceInfo, from: Inferen
     to.set_implied_arity(from.implied_arity());
 }
 
-// Go: checker/inference.go:1663 hasInferenceCandidates
+// Go: checker/inference.go:1669 hasInferenceCandidates
 pub fn has_inference_candidates(info: InferenceInfo) -> bool {
     !info.candidates().is_empty() || !info.contra_candidates().is_empty()
 }
 
-// Go: checker/inference.go:1667 hasInferenceCandidatesOrDefault
+// Go: checker/inference.go:1673 hasInferenceCandidatesOrDefault
 pub fn has_inference_candidates_or_default(info: InferenceInfo) -> bool {
     has_inference_candidates(info) || has_type_parameter_default(info.type_parameter())
 }
@@ -1635,7 +1635,7 @@ pub fn has_inference_candidates_or_default(info: InferenceInfo) -> bool {
 // same name as the method `(*Checker).hasTypeParameterDefault`
 // (checker.go:21847, `Checker::has_type_parameter_default`). It is a free
 // function, so the two names do not collide.
-// Go: checker/inference.go:1671 hasTypeParameterDefault
+// Go: checker/inference.go:1677 hasTypeParameterDefault
 pub fn has_type_parameter_default(tp: TypeId) -> bool {
     tp.symbol()
         .declarations()
@@ -1643,7 +1643,7 @@ pub fn has_type_parameter_default(tp: TypeId) -> bool {
         .any(|&d| is_type_parameter_declaration(d) && d.default_type().is_some())
 }
 
-// Go: checker/inference.go:1682 hasOverlappingInferences
+// Go: checker/inference.go:1688 hasOverlappingInferences
 pub fn has_overlapping_inferences(a: Inferences, b: Inferences) -> bool {
     a.iter()
         .zip(b.iter())
@@ -1651,7 +1651,7 @@ pub fn has_overlapping_inferences(a: Inferences, b: Inferences) -> bool {
 }
 
 impl Checker {
-    // Go: checker/inference.go:1655 clearCachedInferences
+    // Go: checker/inference.go:1661 clearCachedInferences
     /// Each change of a candidate, a priority or a fixed inference is here.
     #[inline]
     pub fn clear_cached_inferences(&mut self, inferences: Inferences) {
@@ -1678,7 +1678,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/inference.go:1691 mergeInferences
+    // Go: checker/inference.go:1697 mergeInferences
     // PORT: Go stores the same `*InferenceInfo` in both lists. The infos are
     // parts of their list, so this one gets a clone. The one caller of Go
     // drops the source list after the merge.

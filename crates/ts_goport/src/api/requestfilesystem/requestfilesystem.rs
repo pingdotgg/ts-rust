@@ -416,14 +416,14 @@ impl RequestFileSystemImpl {
         fallback == RequestFallback::Missing
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:252 requestFileSystem.toAbsolutePath
+    // Go: api/requestfilesystem/requestfilesystem.go:302 requestFileSystem.toAbsolutePath
     // ts#64159: only `newRequestFileSystemWorker` calls it, for the names
     // of the request.
     fn to_absolute_path(&self, path: &str) -> String {
         self.to_absolute_path_from(path, &self.current_directory)
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:256 requestFileSystem.toAbsolutePathFrom
+    // Go: api/requestfilesystem/requestfilesystem.go:306 requestFileSystem.toAbsolutePathFrom
     // ts#64159: `tspath.ToRootedPath`, so an empty name or a URL name with
     // a query or fragment is a Go panic.
     fn to_absolute_path_from(&self, path: &str, current_directory: &str) -> String {
@@ -639,7 +639,7 @@ impl RequestFileSystemImpl {
         Some((self.base.clone(), resolved.path))
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:497 requestFileSystem.filterLocalEntries
+    // Go: api/requestfilesystem/requestfilesystem.go:547 requestFileSystem.filterLocalEntries
     // ts#64159: the names resolve with `ResolveDirectory` (:501).
     fn filter_local_entries(&self, directory_name: &str, entries: &vfs::Entries) -> vfs::Entries {
         let mut result = clone_entries(entries);
@@ -671,7 +671,7 @@ impl RequestFileSystemImpl {
         (entries, explicit, ok)
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:569 requestFileSystem.removeEntries
+    // Go: api/requestfilesystem/requestfilesystem.go:619 requestFileSystem.removeEntries
     // ts#64159: the names resolve with `ResolveDirectory` (:573, :579).
     fn remove_entries(&self, directory_name: &str, entries: &vfs::Entries) -> vfs::Entries {
         let mut result = clone_entries(entries);

@@ -332,14 +332,14 @@ impl Program {
         self.snapshot.borrow().has_changed_dts_file
     }
 
-    // Go: incremental/program.go:125 Options
+    // Go: incremental/program.go:142 Options
     // Options implements compiler.AnyProgram interface.
     #[must_use]
     pub fn options(&self) -> &'static CompilerOptions {
         self.snapshot.borrow().options
     }
 
-    // Go: incremental/program.go:130 CommonSourceDirectory
+    // Go: incremental/program.go:147 CommonSourceDirectory
     // CommonSourceDirectory implements compiler.AnyProgram interface.
     #[must_use]
     pub fn common_source_directory(&self) -> &'static str {
@@ -355,7 +355,7 @@ impl Program {
         self.program.expect("program")
     }
 
-    // Go: incremental/program.go:142 IsSourceFileDefaultLibrary
+    // Go: incremental/program.go:159 IsSourceFileDefaultLibrary
     // IsSourceFileDefaultLibrary implements compiler.AnyProgram interface.
     #[must_use]
     pub fn is_source_file_default_library(&self, path: &Path) -> bool {
@@ -363,7 +363,7 @@ impl Program {
         is_source_file_default_library(path)
     }
 
-    // Go: incremental/program.go:148 GetSourceFiles
+    // Go: incremental/program.go:165 GetSourceFiles
     // GetSourceFiles implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_source_files(&self) -> Vec<Node> {
@@ -371,7 +371,7 @@ impl Program {
         source_files()
     }
 
-    // Go: incremental/program.go:154 GetSourceFile
+    // Go: incremental/program.go:171 GetSourceFile
     // GetSourceFile implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_source_file(&self, path: &str) -> Node {
@@ -379,7 +379,7 @@ impl Program {
         get_source_file(path)
     }
 
-    // Go: incremental/program.go:160 GetConfigFileParsingDiagnostics
+    // Go: incremental/program.go:177 GetConfigFileParsingDiagnostics
     // GetConfigFileParsingDiagnostics implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_config_file_parsing_diagnostics(&self) -> Vec<Diagnostic> {
@@ -387,7 +387,7 @@ impl Program {
         get_config_file_parsing_diagnostics()
     }
 
-    // Go: incremental/program.go:166 GetSyntacticDiagnostics
+    // Go: incremental/program.go:183 GetSyntacticDiagnostics
     // GetSyntacticDiagnostics implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_syntactic_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
@@ -395,7 +395,7 @@ impl Program {
         get_syntactic_diagnostics(file)
     }
 
-    // Go: incremental/program.go:172 GetBindDiagnostics
+    // Go: incremental/program.go:189 GetBindDiagnostics
     // GetBindDiagnostics implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_bind_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
@@ -403,14 +403,14 @@ impl Program {
         get_bind_diagnostics(file)
     }
 
-    // Go: incremental/program.go:177 GetProgramDiagnostics
+    // Go: incremental/program.go:194 GetProgramDiagnostics
     #[must_use]
     pub fn get_program_diagnostics(&self) -> Vec<Diagnostic> {
         self.panic_if_no_program("GetProgramDiagnostics");
         get_program_diagnostics()
     }
 
-    // Go: incremental/program.go:182 GetGlobalDiagnostics
+    // Go: incremental/program.go:199 GetGlobalDiagnostics
     // PORT: the first call returns what `start_check` read, if it ran.
     // Since ts#64452 Go `GetDiagnosticsOfAnyProgram` does not ask an
     // incremental program for them again after the check: each file's
@@ -602,7 +602,7 @@ impl Program {
         started.global_diagnostics.is_none() && started.check.is_none() && started.emit.is_none()
     }
 
-    // Go: incremental/program.go:188 GetSemanticDiagnostics
+    // Go: incremental/program.go:205 GetSemanticDiagnostics
     // GetSemanticDiagnostics implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_semantic_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
@@ -629,7 +629,7 @@ impl Program {
         diagnostics
     }
 
-    // Go: incremental/program.go:212 getSemanticDiagnosticsOfFile
+    // Go: incremental/program.go:229 getSemanticDiagnosticsOfFile
     fn get_semantic_diagnostics_of_file(&self, file: Node) -> Vec<Diagnostic> {
         let mut snapshot = self.snapshot.borrow_mut();
         let options = snapshot.options;
@@ -644,7 +644,7 @@ impl Program {
         result
     }
 
-    // Go: incremental/program.go:224 GetDeclarationDiagnostics
+    // Go: incremental/program.go:241 GetDeclarationDiagnostics
     // GetDeclarationDiagnostics implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_declaration_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
@@ -661,7 +661,7 @@ impl Program {
         result.diagnostics
     }
 
-    // Go: incremental/program.go:236 GetSuggestionDiagnostics
+    // Go: incremental/program.go:253 GetSuggestionDiagnostics
     // GetSuggestionDiagnostics implements compiler.AnyProgram interface.
     #[must_use]
     pub fn get_suggestion_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
@@ -669,7 +669,7 @@ impl Program {
         get_suggestion_diagnostics(file) // TODO: incremental suggestion diagnostics (only relevant in editor incremental builder?)
     }
 
-    // Go: incremental/program.go:242 Emit
+    // Go: incremental/program.go:259 Emit
     // GetModeForUsageLocation implements compiler.AnyProgram interface.
     // PORT: with an emit that `start_emit` sent, this waits for it
     // and finishes it. That emit started only without `noEmit` and
@@ -711,7 +711,7 @@ impl Program {
         emit_files(self, options, false)
     }
 
-    // Go: incremental/program.go:275 collectSemanticDiagnosticsOfAffectedFiles (ts#64452)
+    // Go: incremental/program.go:292 collectSemanticDiagnosticsOfAffectedFiles (ts#64452)
     // Handle affected files and cache the semantic diagnostics for all of them or the file asked for
     // PORT: split in two (`semantic_diagnostics_files_to_check` and
     // `commit_semantic_diagnostics`), so `start_check` can send the check
@@ -815,7 +815,7 @@ impl Program {
         snapshot.build_info_emit_pending = true;
     }
 
-    // Go: incremental/program.go:321 emitBuildInfo
+    // Go: incremental/program.go:338 emitBuildInfo
     pub(crate) fn emit_build_info(&self, options: &EmitOptions) -> Option<EmitResult> {
         let _trace = crate::tracing::push(crate::tracing::Phase::Emit, "emitBuildInfo", &[], true);
         let build_info_file_name = get_build_info_file_name(
@@ -902,7 +902,7 @@ impl Program {
         })
     }
 
-    // Go: incremental/program.go:386 ensureHasErrorsForState
+    // Go: incremental/program.go:403 ensureHasErrorsForState
     // PORT: Go `program` is the current program.
     fn ensure_has_errors_for_state(&self) {
         let files = source_files();
@@ -970,7 +970,7 @@ impl Program {
         }
     }
 
-    // Go: incremental/program.go:453 ensurePackageJsonsForState
+    // Go: incremental/program.go:470 ensurePackageJsonsForState
     // PORT: Go appends to the snapshot slices, which are nil here.
     fn ensure_package_jsons_for_state(&self) {
         let mut package_jsons = Vec::new();
@@ -987,7 +987,7 @@ impl Program {
         snapshot.missing_package_jsons = Some(normalize_package_jsons(missing_package_jsons));
     }
 
-    // Go: incremental/program.go:484 PackageJsonLookupPaths
+    // Go: incremental/program.go:501 PackageJsonLookupPaths
     #[must_use]
     pub fn package_json_lookup_paths(&self) -> Vec<String> {
         let lookups = package_json_lookups();
@@ -1014,7 +1014,7 @@ fn package_json_lookups() -> Vec<(String, bool)> {
     lookups
 }
 
-// Go: incremental/program.go:476 normalizePackageJsons
+// Go: incremental/program.go:493 normalizePackageJsons
 // PORT: Go returns a new empty slice for nil. The list is sorted, so
 // `dedup` gives the same result as Go `core.Deduplicate`.
 fn normalize_package_jsons(mut package_jsons: Vec<String>) -> Vec<String> {
@@ -1023,7 +1023,7 @@ fn normalize_package_jsons(mut package_jsons: Vec<String>) -> Vec<String> {
     package_jsons
 }
 
-// Go: compiler/program.go:2012 HandleNoEmitOptions
+// Go: compiler/program.go:2240 HandleNoEmitOptions
 // HandleNoEmitOptions mirrors tsc's handleNoEmitOptions.
 // PORT: #4407 replaced Go `HandleNoEmitOnError`.
 // `emitter::program_emit::handle_no_emit_options` is the plain program form
@@ -1075,7 +1075,7 @@ pub fn handle_no_emit_options(
     Some(EmitResult::default())
 }
 
-// Go: compiler/program.go:1993 ProgramLike (var _ compiler.ProgramLike = (*Program)(nil))
+// Go: compiler/program.go:2221 ProgramLike (var _ compiler.ProgramLike = (*Program)(nil))
 impl ProgramLike for Program {
     fn options(&self) -> &'static CompilerOptions {
         Program::options(self)

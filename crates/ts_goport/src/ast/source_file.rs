@@ -126,7 +126,7 @@ pub struct SourceFileInfo {
 }
 
 impl SourceFileInfo {
-    // Go: ast.go:2628 (*SourceFile).FileName
+    // Go: ast.go:2637 (*SourceFile).FileName
     #[must_use]
     pub fn file_name(&self) -> &str {
         &self.parse_options.file_name
@@ -149,19 +149,19 @@ impl SourceFileInfo {
                 || own.external_module_indicator_options == opts.external_module_indicator_options)
     }
 
-    // Go: ast.go:2461 (*SourceFile).ParseOptions
+    // Go: ast.go:2470 (*SourceFile).ParseOptions
     #[must_use]
     pub fn parse_options(&self) -> &SourceFileParseOptions {
         &self.parse_options
     }
 
-    // Go: ast.go:2465 (*SourceFile).Text
+    // Go: ast.go:2474 (*SourceFile).Text
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    // Go: ast.go:2715 (*SourceFile).IsJS
+    // Go: ast.go:2724 (*SourceFile).IsJS
     #[must_use]
     pub fn is_js(&self) -> bool {
         matches!(self.script_kind, ScriptKind::JS | ScriptKind::JSX)
@@ -256,7 +256,7 @@ impl SourceFile {
             .get_or_init(|| contains_go_string_marker(&self.text))
     }
 
-    // Go: ast.go:2761 (*SourceFile).ECMALineMap
+    // Go: ast.go:2770 (*SourceFile).ECMALineMap
     #[must_use]
     pub fn ecma_line_map(&self) -> &[i32] {
         self.line_map
@@ -402,7 +402,7 @@ pub fn source_file_language_variant(file: Node) -> LanguageVariant {
     with_source_file_info(file, |info| info.language_variant)
 }
 
-// Go: ast.go:2465 (*SourceFile).Text
+// Go: ast.go:2474 (*SourceFile).Text
 /// The text of a SourceFile node. Hold the result only as long as it is
 /// read: the text of a freeable file goes with the last holder.
 #[must_use]
@@ -410,7 +410,7 @@ pub fn source_file_text(file: Node) -> FileText {
     with_source_file_info(file, |info| info.text.clone())
 }
 
-// Go: ast.go:2628 (*SourceFile).FileName
+// Go: ast.go:2637 (*SourceFile).FileName
 #[must_use]
 pub fn source_file_file_name(file: Node) -> &'static str {
     match source_file(file) {
@@ -420,31 +420,31 @@ pub fn source_file_file_name(file: Node) -> &'static str {
     }
 }
 
-// Go: ast.go:2636 (*SourceFile).Imports
+// Go: ast.go:2645 (*SourceFile).Imports
 #[must_use]
 pub fn source_file_imports(file: Node) -> NodeSlice {
     with_source_file_info(file, |info| info.imports)
 }
 
-// Go: ast.go:2640 (*SourceFile).Diagnostics
+// Go: ast.go:2649 (*SourceFile).Diagnostics
 #[must_use]
 pub fn source_file_diagnostics(file: Node) -> FileRef<[Diagnostic]> {
     source_file(file).part(0, |file, _| &file.diagnostics)
 }
 
-// Go: ast.go:2810 (*SourceFile).IsBound
+// Go: ast.go:2819 (*SourceFile).IsBound
 #[must_use]
 pub fn source_file_is_bound(file: Node) -> bool {
     source_file(file).file_bind.get().is_some()
 }
 
-// Go: ast.go:2761 (*SourceFile).ECMALineMap
+// Go: ast.go:2770 (*SourceFile).ECMALineMap
 #[must_use]
 pub fn source_file_ecma_line_map(file: Node) -> FileRef<[i32]> {
     source_file(file).part(0, |file, _| file.ecma_line_map())
 }
 
-// Go: ast.go:2779 (*SourceFile).GetNameTable
+// Go: ast.go:2788 (*SourceFile).GetNameTable
 /// All names in the file mapped to their position. A name that appears
 /// more than once maps to -1.
 #[must_use]
@@ -480,7 +480,7 @@ fn compute_name_table(file: Node) -> FxHashMap<&'static str, i32> {
     name_table
 }
 
-// Go: ast.go:2815 (*SourceFile).GetPositionMap
+// Go: ast.go:2824 (*SourceFile).GetPositionMap
 #[must_use]
 pub fn source_file_get_position_map(file: Node) -> FileRef<PositionMap> {
     source_file(file).part(0, |file, _| {
@@ -489,7 +489,7 @@ pub fn source_file_get_position_map(file: Node) -> FileRef<PositionMap> {
     })
 }
 
-// Go: ast.go:2601 (*SourceFile).HasIdentifier
+// Go: ast.go:2610 (*SourceFile).HasIdentifier
 #[must_use]
 pub fn source_file_has_identifier(file: Node, name: &str) -> bool {
     let file = source_file(file);
@@ -499,7 +499,7 @@ pub fn source_file_has_identifier(file: Node, name: &str) -> bool {
     identifiers.contains(name)
 }
 
-// Go: ast.go:2608 collectIdentifiersForSourceFile
+// Go: ast.go:2617 collectIdentifiersForSourceFile
 fn collect_identifiers_for_source_file(source_file: Node) -> FxHashSet<&'static str> {
     fn collect(node: Node, identifiers: &mut FxHashSet<&'static str>) -> bool {
         match node.kind() {
@@ -521,7 +521,7 @@ fn collect_identifiers_for_source_file(source_file: Node) -> FxHashSet<&'static 
     identifiers
 }
 
-// Go: ast.go:2895 (*SourceFile).GetDeclarationMap
+// Go: ast.go:2904 (*SourceFile).GetDeclarationMap
 #[must_use]
 pub fn source_file_get_declaration_map(file: Node) -> FileRef<FxHashMap<&'static str, Vec<Node>>> {
     source_file(file).part(0, |file, _| {
@@ -530,7 +530,7 @@ pub fn source_file_get_declaration_map(file: Node) -> FileRef<FxHashMap<&'static
     })
 }
 
-// Go: ast.go:2904 (*SourceFile).computeDeclarationMap
+// Go: ast.go:2913 (*SourceFile).computeDeclarationMap
 fn compute_declaration_map(file: Node) -> FxHashMap<&'static str, Vec<Node>> {
     fn add_declaration(result: &mut FxHashMap<&'static str, Vec<Node>>, declaration: Node) {
         let name = get_declaration_name(declaration);
@@ -668,7 +668,7 @@ fn compute_declaration_map(file: Node) -> FxHashMap<&'static str, Vec<Node>> {
     result
 }
 
-// Go: ast.go:3014 GetDeclarationName
+// Go: ast.go:3023 GetDeclarationName
 /// The plain text name of a declaration, or "" when it has none.
 #[must_use]
 pub fn get_declaration_name(declaration: Node) -> &'static str {
@@ -692,13 +692,13 @@ pub fn get_declaration_name(declaration: Node) -> &'static str {
 // Content mapper info of a SourceFile (tsgo#4712)
 // ---------------------------------------------------------------------------
 
-// Go: ast/ast.go:2529 MappedDiagnosticDirectivePolicy
+// Go: ast/ast.go:2538 MappedDiagnosticDirectivePolicy
 crate::flags_macros::go_enum!(MappedDiagnosticDirectivePolicy, u8 {
     IGNORE = 0; // MappedDiagnosticDirectivePolicyIgnore
     EXPECT = 1; // MappedDiagnosticDirectivePolicyExpect
 });
 
-// Go: ast/ast.go:2536 MappedDiagnosticDirective
+// Go: ast/ast.go:2545 MappedDiagnosticDirective
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MappedDiagnosticDirective {
     pub original_range: TextRange,
@@ -709,7 +709,7 @@ pub struct MappedDiagnosticDirective {
     pub source: String,
 }
 
-// Go: ast/ast.go:2545 ContentMapperSourceFileInfo
+// Go: ast/ast.go:2554 ContentMapperSourceFileInfo
 // PORT: `SourceFile::set_content_mapper_info` keeps it as a
 // `ContentMapperFileInfo`.
 #[derive(Clone, Debug, Default)]
@@ -765,7 +765,7 @@ static EMPTY_PARSE_OPTIONS: SourceFileParseOptions = SourceFileParseOptions {
 };
 
 impl SourceFile {
-    // Go: ast/ast.go:2566 (*SourceFile).SetContentMapperInfo
+    // Go: ast/ast.go:2575 (*SourceFile).SetContentMapperInfo
     /// # Panics
     ///
     /// When the info is already set, as Go.
@@ -795,7 +795,7 @@ impl SourceFile {
         HAS_CONTENT_MAPPER_INFO.store(true, Ordering::Release);
     }
 
-    // Go: ast/ast.go:2581 (*SourceFile).SupplementalSourceFiles
+    // Go: ast/ast.go:2590 (*SourceFile).SupplementalSourceFiles
     #[must_use]
     pub fn supplemental_source_files(&self) -> &[Arc<SourceFile>] {
         self.content_mapper_links
@@ -803,7 +803,7 @@ impl SourceFile {
             .map_or(&[], |links| &links.supplemental)
     }
 
-    // Go: ast/ast.go:2589 (*SourceFile).CanonicalSourceFile
+    // Go: ast/ast.go:2598 (*SourceFile).CanonicalSourceFile
     /// `None` also after the canonical file is dropped. A reader has the
     /// canonical file or a program that holds both files.
     #[must_use]
@@ -811,7 +811,7 @@ impl SourceFile {
         self.content_mapper_links.get()?.canonical.upgrade()
     }
 
-    // Go: ast/ast.go:2470 (*SourceFile).OriginalText
+    // Go: ast/ast.go:2479 (*SourceFile).OriginalText
     #[must_use]
     pub fn original_text(&self) -> &str {
         match self.content_mapper.get() {
@@ -869,7 +869,7 @@ pub fn source_file_content_mapper_info(file: Node) -> Option<&'static ContentMap
     source_file(file).content_mapper.get().copied()
 }
 
-// Go: ast/ast.go:2470 (*SourceFile).OriginalText
+// Go: ast/ast.go:2479 (*SourceFile).OriginalText
 // OriginalText returns the untransformed source text for content-mapped files, or Text() otherwise.
 #[must_use]
 pub fn source_file_original_text(file: Node) -> FileText {
@@ -879,7 +879,7 @@ pub fn source_file_original_text(file: Node) -> FileText {
     }
 }
 
-// Go: ast/ast.go:2478 (*SourceFile).OriginalFileName
+// Go: ast/ast.go:2487 (*SourceFile).OriginalFileName
 // OriginalFileName returns the canonical filename associated with a supplemental source file, or FileName() otherwise.
 #[must_use]
 pub fn source_file_original_file_name(file: Node) -> &'static str {
@@ -890,7 +890,7 @@ pub fn source_file_original_file_name(file: Node) -> &'static str {
     source_file_file_name(file)
 }
 
-// Go: ast/ast.go:2488 (*SourceFile).SpanMap
+// Go: ast/ast.go:2497 (*SourceFile).SpanMap
 // SpanMap returns the span map that maps positions in this file's transformed Text() back to its
 // original, untransformed content, or nil if the file is not content-mapped (or is a failure stub).
 // The returned map is nil-safe: a nil map maps positions identically.
@@ -911,14 +911,14 @@ fn mapped_file_info(file: Node) -> Option<&'static ContentMapperFileInfo> {
     }
 }
 
-// Go: ast/ast.go:2496 (*SourceFile).IsContentMapped (ts#64518)
+// Go: ast/ast.go:2505 (*SourceFile).IsContentMapped (ts#64518)
 // IsContentMapped reports whether this file was produced by a content mapper.
 #[must_use]
 pub fn source_file_is_content_mapped(file: Node) -> bool {
     source_file_content_mapper_info(file).is_some()
 }
 
-// Go: ast/ast.go:2502 (*SourceFile).ContentMapper
+// Go: ast/ast.go:2511 (*SourceFile).ContentMapper
 // ContentMapper returns the identity of the content mapper that produced this file, or "" if the file
 // was not produced by a content mapper (or the mapper did not identify itself).
 #[must_use]
@@ -926,7 +926,7 @@ pub fn source_file_content_mapper(file: Node) -> &'static str {
     source_file_content_mapper_info(file).map_or("", |info| &info.content_mapper)
 }
 
-// Go: ast/ast.go:2511 (*SourceFile).IsContentMapperFailureStub
+// Go: ast/ast.go:2520 (*SourceFile).IsContentMapperFailureStub
 // IsContentMapperFailureStub reports whether this file is the empty placeholder produced when a content
 // mapper's transform failed.
 #[must_use]
@@ -934,19 +934,19 @@ pub fn source_file_is_content_mapper_failure_stub(file: Node) -> bool {
     !source_file_content_mapper(file).is_empty() && source_file_span_map(file).is_none()
 }
 
-// Go: ast/ast.go:2515 (*SourceFile).ContentMapperTransformIdentity
+// Go: ast/ast.go:2524 (*SourceFile).ContentMapperTransformIdentity
 #[must_use]
 pub fn source_file_content_mapper_transform_identity(file: Node) -> &'static str {
     source_file_content_mapper_info(file).map_or("", |info| &info.transform_identity)
 }
 
-// Go: ast/ast.go:2522 (*SourceFile).VirtualFileName
+// Go: ast/ast.go:2531 (*SourceFile).VirtualFileName
 #[must_use]
 pub fn source_file_virtual_file_name(file: Node) -> &'static str {
     source_file_content_mapper_info(file).map_or("", |info| &info.virtual_file_name)
 }
 
-// Go: ast/ast.go:2558 (*SourceFile).ContentMapperParseOptions
+// Go: ast/ast.go:2567 (*SourceFile).ContentMapperParseOptions
 // ContentMapperParseOptions returns the parse options used to acquire this file from the mapped parse cache.
 // PORT: returns a reference; the zero value is `EMPTY_PARSE_OPTIONS`.
 #[must_use]
@@ -954,7 +954,7 @@ pub fn source_file_content_mapper_parse_options(file: Node) -> &'static SourceFi
     source_file_content_mapper_info(file).map_or(&EMPTY_PARSE_OPTIONS, |info| &info.parse_options)
 }
 
-// Go: ast/ast.go:2573 (*SourceFile).DiagnosticDirectives
+// Go: ast/ast.go:2582 (*SourceFile).DiagnosticDirectives
 #[must_use]
 pub fn source_file_diagnostic_directives(file: Node) -> &'static [MappedDiagnosticDirective] {
     match mapped_file_info(file) {
@@ -963,7 +963,7 @@ pub fn source_file_diagnostic_directives(file: Node) -> &'static [MappedDiagnost
     }
 }
 
-// Go: ast/ast.go:2581 (*SourceFile).SupplementalSourceFiles
+// Go: ast/ast.go:2590 (*SourceFile).SupplementalSourceFiles
 // SupplementalSourceFiles returns the additional outputs produced from this canonical source file.
 #[must_use]
 pub fn source_file_supplemental_source_files(file: Node) -> &'static [Node] {
@@ -973,14 +973,14 @@ pub fn source_file_supplemental_source_files(file: Node) -> &'static [Node] {
     }
 }
 
-// Go: ast/ast.go:2589 (*SourceFile).CanonicalSourceFile
+// Go: ast/ast.go:2598 (*SourceFile).CanonicalSourceFile
 // CanonicalSourceFile returns the canonical output associated with this supplemental source file.
 #[must_use]
 pub fn source_file_canonical_source_file(file: Node) -> Node {
     mapped_file_info(file).map_or(Node::NIL, |info| info.canonical_source_file)
 }
 
-// Go: ast/ast.go:2597 (*SourceFile).IsContentMapperSupplemental
+// Go: ast/ast.go:2606 (*SourceFile).IsContentMapperSupplemental
 // IsContentMapperSupplemental reports whether this is an unnamed supplemental mapper output.
 #[must_use]
 pub fn source_file_is_content_mapper_supplemental(file: Node) -> bool {

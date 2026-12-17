@@ -23,7 +23,7 @@ pub trait ProgramView {
     /// because a freed program's address can be used again.
     fn identity(&self) -> usize;
 
-    // Go: compiler/program.go:127 (*Program).GetCurrentDirectory
+    // Go: compiler/program.go:161 (*Program).GetCurrentDirectory
     fn get_current_directory(&self) -> String;
 
     // Go: compiler/program.go (*Program).GetSourceFile
@@ -32,7 +32,7 @@ pub trait ProgramView {
     // Go: compiler/program.go (*Program).GetSourceFiles
     fn get_source_files(&self) -> &[Arc<SourceFile>];
 
-    // Go: compiler/program.go:178 (*Program).IsSourceFromProjectReference
+    // Go: compiler/program.go:226 (*Program).IsSourceFromProjectReference
     fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool;
 
     // Go: compiler/program.go (*Program).IsSourceFileDefaultLibrary
@@ -41,7 +41,7 @@ pub trait ProgramView {
     /// Go `program.GetJSXRuntimeImportSpecifier(path)`, the specifier node.
     fn jsx_runtime_import_specifier(&self, path: &tspath::Path) -> Node;
 
-    // Go: compiler/program.go:1922 (*Program).GetImportHelpersImportSpecifier
+    // Go: compiler/program.go:2521 (*Program).GetImportHelpersImportSpecifier
     fn import_helpers_import_specifier(&self, path: &tspath::Path) -> Node;
 
     /// The `<reference path>` directives, then the `<reference types>`
@@ -89,7 +89,7 @@ impl ProgramView for compiler::NewProgram {
         self.get_import_helpers_import_specifier(path)
     }
 
-    // Go: ls/importTracker.go:716 findModuleReferences (the `<reference>` part)
+    // Go: ls/importTracker.go:717 findModuleReferences (the `<reference>` part)
     fn references_to_file(&self, referencing_file: Node, target: Node) -> Vec<FileReference> {
         let mut refs: Vec<FileReference> = Vec::new();
         let referencing_parsed_file = source_file(referencing_file);

@@ -21,7 +21,7 @@ pub trait Host {
     fn read_file(&self, file_name: &str) -> (String, bool);
 }
 
-// Go: sourcemap/source_mapper.go:23 MappedPosition
+// Go: sourcemap/source_mapper.go:24 MappedPosition
 // Similar to `Mapping`, but position-based.
 // PORT: Go `int` positions are `i32`. Go keeps `[]*MappedPosition`; the
 // values are never shared after they are made, so they are stored by value.
@@ -33,11 +33,11 @@ pub struct MappedPosition {
     name_index: NameIndex,
 }
 
-// Go: sourcemap/source_mapper.go:30 missingPosition
+// Go: sourcemap/source_mapper.go:32 missingPosition
 const MISSING_POSITION: i32 = -1;
 
 impl MappedPosition {
-    // Go: sourcemap/source_mapper.go:34 isSourceMappedPosition
+    // Go: sourcemap/source_mapper.go:35 isSourceMappedPosition
     fn is_source_mapped_position(&self) -> bool {
         self.source_index != MISSING_SOURCE && self.source_position != MISSING_POSITION
     }
@@ -544,7 +544,7 @@ fn try_parse_base64_url(url: &str) -> (&str, bool) {
     (url, true)
 }
 
-// Go: scanner/scanner.go:2741 ComputePositionOfLineAndUTF16Character
+// Go: scanner/scanner.go:2821 ComputePositionOfLineAndUTF16Character
 // ComputePositionOfLineAndUTF16Character converts a line and UTF-16 character offset
 // back to a byte position. The character parameter is measured in UTF-16 code units.
 // It scans from the line start to correctly handle multi-byte characters.
@@ -634,7 +634,7 @@ fn utf16_rune_len(r: i32) -> i32 {
     }
 }
 
-// Go: core/core.go:847 DeduplicateSorted
+// Go: core/core.go:861 DeduplicateSorted
 // PORT: Go package `core`; not ported elsewhere in the crate.
 fn deduplicate_sorted<T: Copy>(slice: Vec<T>, is_equal: impl Fn(&T, &T) -> bool) -> Vec<T> {
     if slice.is_empty() {

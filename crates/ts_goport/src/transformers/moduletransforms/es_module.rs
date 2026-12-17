@@ -22,13 +22,13 @@ pub struct ESModuleTransformer<'a> {
     import_require_statements: Option<ImportRequireStatements>,
 }
 
-// Go: transformers/moduletransforms/esmodule.go:26 importRequireStatements
+// Go: transformers/moduletransforms/esmodule.go:27 importRequireStatements
 struct ImportRequireStatements {
     statements: Nodes,
     require_helper_name: Node,
 }
 
-// Go: transformers/moduletransforms/esmodule.go:31 NewESModuleTransformer
+// Go: transformers/moduletransforms/esmodule.go:32 NewESModuleTransformer
 pub fn new_es_module_transformer<'a>(opts: &TransformOptions<'a>) -> TransformerBox<'a> {
     let compiler_options = opts.compiler_options;
     Box::new(ESModuleTransformer {
@@ -59,7 +59,7 @@ impl ESModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:38 ESModuleTransformer.visit
+    // Go: transformers/moduletransforms/esmodule.go:40 ESModuleTransformer.visit
     /// Visits source elements that are not top-level or top-level nested statements.
     fn visit(&mut self, node: Node) -> Node {
         match node.kind() {
@@ -73,7 +73,7 @@ impl ESModuleTransformer<'_> {
         }
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:251 ESModuleTransformer.visitCallExpression
+    // Go: transformers/moduletransforms/esmodule.go:253 ESModuleTransformer.visitCallExpression
     fn visit_call_expression(&mut self, node: Node) -> Node {
         if self
             .compiler_options
@@ -93,7 +93,7 @@ impl ESModuleTransformer<'_> {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:58 ESModuleTransformer.visitSourceFile
+    // Go: transformers/moduletransforms/esmodule.go:60 ESModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
         if source_file_info(node).is_declaration_file
             || !(is_external_module(node) || self.compiler_options.get_isolated_modules())
@@ -158,7 +158,7 @@ impl ESModuleTransformer<'_> {
         result
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:106 ESModuleTransformer.visitImportDeclaration
+    // Go: transformers/moduletransforms/esmodule.go:108 ESModuleTransformer.visitImportDeclaration
     fn visit_import_declaration(&mut self, node: Node) -> Node {
         if !self
             .compiler_options
@@ -180,7 +180,7 @@ impl ESModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:120 ESModuleTransformer.visitImportEqualsDeclaration
+    // Go: transformers/moduletransforms/esmodule.go:122 ESModuleTransformer.visitImportEqualsDeclaration
     fn visit_import_equals_declaration(&mut self, node: Node) -> Node {
         // Though an error in es2020 modules, in node-flavor es2020 modules, we can helpfully transform this to a synthetic `require` call
         // To give easy access to a synchronous `require` in node-flavor esm. We do the transform even in scenarios where we error, but `import.meta.url`
@@ -210,7 +210,7 @@ impl ESModuleTransformer<'_> {
         single_or_many(Some(&statements), f)
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:155 ESModuleTransformer.appendExportsOfImportEqualsDeclaration
+    // Go: transformers/moduletransforms/esmodule.go:157 ESModuleTransformer.appendExportsOfImportEqualsDeclaration
     fn append_exports_of_import_equals_declaration(
         &mut self,
         mut statements: Nodes,
@@ -236,7 +236,7 @@ impl ESModuleTransformer<'_> {
         statements
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:176 ESModuleTransformer.visitExportAssignment
+    // Go: transformers/moduletransforms/esmodule.go:178 ESModuleTransformer.visitExportAssignment
     fn visit_export_assignment(&mut self, node: Node) -> Node {
         if !node.is_export_equals() {
             return self.visit_each_child(node);
@@ -256,7 +256,7 @@ impl ESModuleTransformer<'_> {
         statement
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:199 ESModuleTransformer.visitExportDeclaration
+    // Go: transformers/moduletransforms/esmodule.go:201 ESModuleTransformer.visitExportDeclaration
     fn visit_export_declaration(&mut self, node: Node) -> Node {
         if node.module_specifier().is_nil() {
             return node;
@@ -320,7 +320,7 @@ impl ESModuleTransformer<'_> {
         single_or_many(Some(&[import_decl, export_decl]), f)
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:261 ESModuleTransformer.visitImportOrRequireCall
+    // Go: transformers/moduletransforms/esmodule.go:265 ESModuleTransformer.visitImportOrRequireCall
     fn visit_import_or_require_call(&mut self, node: Node) -> Node {
         let args = node.arguments();
         if args.is_empty() {
@@ -358,7 +358,7 @@ impl ESModuleTransformer<'_> {
         )
     }
 
-    // Go: transformers/moduletransforms/esmodule.go:293 ESModuleTransformer.createRequireCall
+    // Go: transformers/moduletransforms/esmodule.go:297 ESModuleTransformer.createRequireCall
     fn create_require_call(
         &mut self,
         node: Node, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/

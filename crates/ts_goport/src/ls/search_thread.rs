@@ -603,7 +603,7 @@ impl SearchView {
         file
     }
 
-    // Go: project/snapshot.go:97 (*Snapshot).LSPLineMap
+    // Go: project/snapshot.go:221 (*Snapshot).LSPLineMap
     fn lsp_line_map(&self, file_name: &str) -> Option<Rc<lsconv::LSPLineMap>> {
         if let Some(file) = self.program_file(file_name) {
             let line_map = self

@@ -63,7 +63,7 @@ fn parse(name: &str, code: &str, kind: ScriptKind) -> Arc<SourceFile> {
     )
 }
 
-// Go: api/encoder/decoder_test.go:17 parseSourceFile
+// Go: api/encoder/decoder_test.go:19 parseSourceFile
 // PORT: the encoder tests call `parser.ParseSourceFile` with the same
 // options inline; they use this helper too.
 fn parse_source_file(code: &'static str) -> Node {
@@ -95,7 +95,7 @@ fn test_encode_source_file() {
     t.finish();
 }
 
-// Go: api/encoder/encoder_test.go:38 TestEncodeContentMapperSourceFileMetadata (tsgo#4712)
+// Go: api/encoder/encoder_test.go:40 TestEncodeContentMapperSourceFileMetadata (tsgo#4712)
 #[test]
 fn test_encode_content_mapper_source_file_metadata() {
     assert_eq!(
@@ -156,7 +156,7 @@ fn test_encode_content_mapper_source_file_metadata() {
     );
 }
 
-// Go: api/encoder/encoder_test.go:86 encodedString
+// Go: api/encoder/encoder_test.go:88 encodedString
 fn encoded_string(buf: &[u8], index: u32) -> String {
     let string_offsets = read_uint32(buf, HEADER_OFFSET_STRING_OFFSETS);
     let string_data = read_uint32(buf, HEADER_OFFSET_STRING_DATA);
@@ -165,7 +165,7 @@ fn encoded_string(buf: &[u8], index: u32) -> String {
     go_string_from_bytes(buf[(string_data + start) as usize..(string_data + end) as usize].to_vec())
 }
 
-// Go: api/encoder/encoder_test.go:94 TestEncodeSourceFileWithUnicodeEscapes
+// Go: api/encoder/encoder_test.go:96 TestEncodeSourceFileWithUnicodeEscapes
 #[test]
 fn test_encode_source_file_with_unicode_escapes() {
     let source_file = parse_source_file(
@@ -383,7 +383,7 @@ fn test_encode_source_file_position_inside_a_wtf8_surrogate() {
     }
 }
 
-// Go: api/encoder/encoder_test.go:112 TestBuildNodeIndexTableMatchesEncode
+// Go: api/encoder/encoder_test.go:114 TestBuildNodeIndexTableMatchesEncode
 #[test]
 fn test_build_node_index_table_matches_encode() {
     let source_file = parse_source_file(
@@ -431,16 +431,16 @@ fn test_build_node_index_table_matches_encode() {
     }
 }
 
-// Go: api/encoder/encoder_test.go:144 BenchmarkEncodeSourceFile
-// Go: api/encoder/encoder_test.go:159 BenchmarkBuildNodeIndexTable
+// Go: api/encoder/encoder_test.go:146 BenchmarkEncodeSourceFile
+// Go: api/encoder/encoder_test.go:161 BenchmarkBuildNodeIndexTable
 // PORT: not ported (benchmarks).
 
-// Go: api/encoder/encoder_test.go:173 readUint32
+// Go: api/encoder/encoder_test.go:175 readUint32
 fn read_uint32(buf: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(buf[offset..offset + 4].try_into().expect("four bytes"))
 }
 
-// Go: api/encoder/encoder_test.go:177 formatEncodedSourceFile
+// Go: api/encoder/encoder_test.go:179 formatEncodedSourceFile
 fn format_encoded_source_file(encoded: &[u8]) -> String {
     let mut result = String::new();
     let offset_nodes = read_uint32(encoded, HEADER_OFFSET_NODES);
@@ -518,7 +518,7 @@ fn first_variable_declaration(decoded: Node, i: usize) -> Node {
     )
 }
 
-// Go: api/encoder/decoder_test.go:24 TestDecodeSourceFile_Basic
+// Go: api/encoder/decoder_test.go:26 TestDecodeSourceFile_Basic
 #[test]
 fn test_decode_source_file_basic() {
     let sf = parse_source_file("let x = 1;");
@@ -532,7 +532,7 @@ fn test_decode_source_file_basic() {
     assert!(decoded.end_of_file_token().is_some());
 }
 
-// Go: api/encoder/decoder_test.go:42 TestDecodeSourceFile_SynthesizedRanges (ts#65447)
+// Go: api/encoder/decoder_test.go:41 TestDecodeSourceFile_SynthesizedRanges (ts#65447)
 #[test]
 fn test_decode_source_file_synthesized_ranges() {
     let sf = parse_source_file("foo();");
@@ -569,7 +569,7 @@ fn test_decode_source_file_keeps_lone_surrogates() {
     assert_eq!(literal(decoded), literal(sf));
 }
 
-// Go: api/encoder/decoder_test.go:39 TestDecodeSourceFile_Metadata (ts#64320)
+// Go: api/encoder/decoder_test.go:61 TestDecodeSourceFile_Metadata (ts#64320)
 #[test]
 fn test_decode_source_file_metadata() {
     struct Test {
@@ -616,7 +616,7 @@ fn test_decode_source_file_metadata() {
     t.finish();
 }
 
-// Go: api/encoder/decoder_test.go:73 TestDecodeSourceFileRejectsInvalidFileName (ts#64159; N' line)
+// Go: api/encoder/decoder_test.go:94 TestDecodeSourceFileRejectsInvalidFileName (ts#64159; N' line)
 #[test]
 fn test_decode_source_file_rejects_invalid_file_name() {
     let file = parser::parse_source_file(
@@ -731,7 +731,7 @@ fn decode_error(buf: &[u8], want: &str, name: &str) {
     }
 }
 
-// Go: api/encoder/decoder_test.go:72 TestDecodeSourceFile_Statements
+// Go: api/encoder/decoder_test.go:181 TestDecodeSourceFile_Statements
 #[test]
 fn test_decode_source_file_statements() {
     let sf = parse_source_file("let a = 1;\nlet b = 2;\nlet c = 3;");
@@ -744,7 +744,7 @@ fn test_decode_source_file_statements() {
     }
 }
 
-// Go: api/encoder/decoder_test.go:86 TestDecodeSourceFile_VariableDeclaration
+// Go: api/encoder/decoder_test.go:195 TestDecodeSourceFile_VariableDeclaration
 #[test]
 fn test_decode_source_file_variable_declaration() {
     let sf = parse_source_file("let x = 1;");
@@ -775,7 +775,7 @@ fn test_decode_source_file_variable_declaration() {
     );
 }
 
-// Go: api/encoder/decoder_test.go:109 TestDecodeSourceFile_VariableDeclarationListFlags
+// Go: api/encoder/decoder_test.go:218 TestDecodeSourceFile_VariableDeclarationListFlags
 #[test]
 fn test_decode_source_file_variable_declaration_list_flags() {
     struct Test {
@@ -826,7 +826,7 @@ fn test_decode_source_file_variable_declaration_list_flags() {
     t.finish();
 }
 
-// Go: api/encoder/decoder_test.go:139 TestDecodeSourceFile_FunctionDeclaration
+// Go: api/encoder/decoder_test.go:248 TestDecodeSourceFile_FunctionDeclaration
 #[test]
 fn test_decode_source_file_function_declaration() {
     let sf = parse_source_file("function add(a: number, b: number): number { return a + b; }");
@@ -850,7 +850,7 @@ fn test_decode_source_file_function_declaration() {
     assert!(param0.type_().is_some());
 }
 
-// Go: api/encoder/decoder_test.go:161 TestDecodeSourceFile_ImportDeclaration
+// Go: api/encoder/decoder_test.go:270 TestDecodeSourceFile_ImportDeclaration
 #[test]
 fn test_decode_source_file_import_declaration() {
     let sf = parse_source_file(r#"import { bar } from "bar";"#);
@@ -875,7 +875,7 @@ fn test_decode_source_file_import_declaration() {
     assert_eq!(as_kind(spec.name(), SyntaxKind::Identifier).text(), "bar");
 }
 
-// Go: api/encoder/decoder_test.go:202 TestDecodeSourceFile_SourcePhaseImport (ts#63915; N' line)
+// Go: api/encoder/decoder_test.go:293 TestDecodeSourceFile_SourcePhaseImport (ts#63915; N' line)
 #[test]
 fn test_decode_source_file_source_phase_import() {
     let sf = parse_source_file(r#"import source a from "./a.wasm";"#);
@@ -889,7 +889,7 @@ fn test_decode_source_file_source_phase_import() {
     assert_eq!(clause.name().text(), "a");
 }
 
-// Go: api/encoder/decoder_test.go:184 TestDecodeSourceFile_IfStatement
+// Go: api/encoder/decoder_test.go:307 TestDecodeSourceFile_IfStatement
 #[test]
 fn test_decode_source_file_if_statement() {
     let sf = parse_source_file("if (true) { } else { }");
@@ -905,7 +905,7 @@ fn test_decode_source_file_if_statement() {
     assert_eq!(if_stmt.else_statement().kind(), SyntaxKind::Block);
 }
 
-// Go: api/encoder/decoder_test.go:201 TestDecodeSourceFile_TemplateExpression
+// Go: api/encoder/decoder_test.go:324 TestDecodeSourceFile_TemplateExpression
 #[test]
 fn test_decode_source_file_template_expression() {
     let sf = parse_source_file("let x = `hello ${name} world`;");
@@ -936,7 +936,7 @@ fn test_decode_source_file_template_expression() {
     );
 }
 
-// Go: api/encoder/decoder_test.go:224 TestDecodeSourceFile_ExportModifier
+// Go: api/encoder/decoder_test.go:347 TestDecodeSourceFile_ExportModifier
 #[test]
 fn test_decode_source_file_export_modifier() {
     let sf = parse_source_file("export function foo() {}");
@@ -953,7 +953,7 @@ fn test_decode_source_file_export_modifier() {
     );
 }
 
-// Go: api/encoder/decoder_test.go:239 TestDecodeSourceFile_Positions
+// Go: api/encoder/decoder_test.go:362 TestDecodeSourceFile_Positions
 #[test]
 fn test_decode_source_file_positions() {
     let code = "let x = 1;";
@@ -1009,7 +1009,7 @@ fn test_decode_nodes_raw_node_lists() {
     }
 }
 
-// Go: api/encoder/decoder_test.go:253 TestDecodeSourceFile_ClassDeclaration
+// Go: api/encoder/decoder_test.go:423 TestDecodeSourceFile_ClassDeclaration
 #[test]
 fn test_decode_source_file_class_declaration() {
     let sf = parse_source_file("class Foo { bar(): void {} }");
@@ -1031,7 +1031,7 @@ fn test_decode_source_file_class_declaration() {
     );
 }
 
-// Go: api/encoder/decoder_test.go:270 TestDecodeNodes_SubtreeRoundTrip
+// Go: api/encoder/decoder_test.go:440 TestDecodeNodes_SubtreeRoundTrip
 #[test]
 fn test_decode_nodes_subtree_round_trip() {
     let sf = parse_source_file("function greet(name: string) { return `Hello, ${name}!`; }");
@@ -1066,7 +1066,7 @@ fn test_decode_nodes_subtree_round_trip() {
     assert!(func_decl.body().is_some());
 }
 
-// Go: api/encoder/decoder_test.go:300 TestDecodeSourceFile_BinaryExpression
+// Go: api/encoder/decoder_test.go:470 TestDecodeSourceFile_BinaryExpression
 #[test]
 fn test_decode_source_file_binary_expression() {
     let sf = parse_source_file("let x = 1 + 2;");
@@ -1083,7 +1083,7 @@ fn test_decode_source_file_binary_expression() {
     assert_eq!(bin_expr.right().kind(), SyntaxKind::NumericLiteral);
 }
 
-// Go: api/encoder/decoder_test.go:318 TestDecodeSourceFile_KeywordExpressions
+// Go: api/encoder/decoder_test.go:488 TestDecodeSourceFile_KeywordExpressions
 #[test]
 fn test_decode_source_file_keyword_expressions() {
     // "this" must decode as KeywordExpression, not Token, or the printer panics
@@ -1101,7 +1101,7 @@ fn test_decode_source_file_keyword_expressions() {
     assert!(this_expr.kind().is_keyword_expression());
 }
 
-// Go: api/encoder/decoder_test.go:336 TestDecodeSourceFile_EmptyModuleBlock
+// Go: api/encoder/decoder_test.go:506 TestDecodeSourceFile_EmptyModuleBlock
 #[test]
 fn test_decode_source_file_empty_module_block() {
     let sf = parse_source_file("namespace N { }");
@@ -1118,7 +1118,7 @@ fn test_decode_source_file_empty_module_block() {
     assert_eq!(block.statements().len(), 0);
 }
 
-// Go: api/encoder/decoder_test.go:354 TestDecodeSourceFile_EmptyBlockAndParams
+// Go: api/encoder/decoder_test.go:524 TestDecodeSourceFile_EmptyBlockAndParams
 #[test]
 fn test_decode_source_file_empty_block_and_params() {
     // Empty blocks and parameter lists must decode with non-nil NodeLists (not nil),
@@ -1143,7 +1143,7 @@ fn test_decode_source_file_empty_block_and_params() {
     assert_eq!(block.statements().len(), 0);
 }
 
-// Go: api/encoder/decoder_test.go:374 TestDecodeSourceFile_ArrowFunctionEmptyParams
+// Go: api/encoder/decoder_test.go:544 TestDecodeSourceFile_ArrowFunctionEmptyParams
 #[test]
 fn test_decode_source_file_arrow_function_empty_params() {
     // `() => {}` must decode with non-nil Parameters (empty NodeList),
@@ -1169,7 +1169,7 @@ fn test_decode_source_file_arrow_function_empty_params() {
     assert_eq!(block.statements().len(), 0);
 }
 
-// Go: api/encoder/decoder_test.go:395 TestDecodeSourceFile_FunctionExpressionEmptyParams
+// Go: api/encoder/decoder_test.go:565 TestDecodeSourceFile_FunctionExpressionEmptyParams
 #[test]
 fn test_decode_source_file_function_expression_empty_params() {
     // `function() {}` must decode with non-nil Parameters (empty NodeList).
@@ -1187,7 +1187,7 @@ fn test_decode_source_file_function_expression_empty_params() {
     assert_eq!(func_expr.parameters().len(), 0);
 }
 
-// Go: api/encoder/decoder_test.go:411 TestDecodeSourceFile_PostfixUnaryOperator
+// Go: api/encoder/decoder_test.go:581 TestDecodeSourceFile_PostfixUnaryOperator
 #[test]
 fn test_decode_source_file_postfix_unary_operator() {
     let sf = parse_source_file("let i = 0; i++;");
@@ -1201,7 +1201,7 @@ fn test_decode_source_file_postfix_unary_operator() {
     assert_eq!(postfix.operand().kind(), SyntaxKind::Identifier);
 }
 
-// Go: api/encoder/decoder_test.go:426 TestDecodeSourceFile_PrefixUnaryOperator
+// Go: api/encoder/decoder_test.go:596 TestDecodeSourceFile_PrefixUnaryOperator
 #[test]
 fn test_decode_source_file_prefix_unary_operator() {
     let sf = parse_source_file("let x = true; !x;");
@@ -1215,7 +1215,7 @@ fn test_decode_source_file_prefix_unary_operator() {
     assert_eq!(prefix.operand().kind(), SyntaxKind::Identifier);
 }
 
-// Go: api/encoder/decoder_test.go:441 TestDecodeSourceFile_PostfixDecrement
+// Go: api/encoder/decoder_test.go:611 TestDecodeSourceFile_PostfixDecrement
 #[test]
 fn test_decode_source_file_postfix_decrement() {
     let sf = parse_source_file("let n = 5; n--;");
@@ -1254,5 +1254,5 @@ fn test_decode_nodes_jsdoc_parameter_tag() {
     }
 }
 
-// Go: api/encoder/decoder_test.go:455 BenchmarkDecodeSourceFile
+// Go: api/encoder/decoder_test.go:647 BenchmarkDecodeSourceFile
 // PORT: not ported (benchmark).

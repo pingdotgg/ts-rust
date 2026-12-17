@@ -57,7 +57,7 @@ fn is_symlink_entry(node: &RequestPathNodeRef) -> bool {
     matches!(node.borrow().entry, Some(RequestEntry::Symlink(_)))
 }
 
-// Go: pathtree_test.go:14 TestRequestPathTreeChildOverridesInheritedMissing
+// Go: pathtree_test.go:15 TestRequestPathTreeChildOverridesInheritedMissing
 #[test]
 fn request_path_tree_child_overrides_inherited_missing() {
     let base = new_node();
@@ -84,7 +84,7 @@ fn request_path_tree_child_overrides_inherited_missing() {
     assert_eq!(fallback, RequestFallback::Missing);
 }
 
-// Go: pathtree_test.go:29 TestRequestPathTreeSameLayerMissingBlocksSymlink
+// Go: pathtree_test.go:30 TestRequestPathTreeSameLayerMissingBlocksSymlink
 #[test]
 fn request_path_tree_same_layer_missing_blocks_symlink() {
     let layer = new_node();
@@ -106,7 +106,7 @@ fn request_path_tree_same_layer_missing_blocks_symlink() {
     assert_eq!(fallback, RequestFallback::Missing);
 }
 
-// Go: pathtree_test.go:39 TestRequestPathTreeDirectoryPreservesInheritedMissing
+// Go: pathtree_test.go:40 TestRequestPathTreeDirectoryPreservesInheritedMissing
 #[test]
 fn request_path_tree_directory_preserves_inherited_missing() {
     let base = new_node();
@@ -128,7 +128,7 @@ fn request_path_tree_directory_preserves_inherited_missing() {
     assert_eq!(fallback, RequestFallback::Missing);
 }
 
-// Go: pathtree_test.go:55 TestRequestPathTreeFileReplacesSubtree
+// Go: pathtree_test.go:56 TestRequestPathTreeFileReplacesSubtree
 #[test]
 fn request_path_tree_file_replaces_subtree() {
     let base = new_node();
@@ -174,7 +174,7 @@ fn request_path_tree_file_replaces_subtree() {
     assert_eq!(previous_file.unwrap().content, "old");
 }
 
-// Go: pathtree_test.go:75 TestRequestPathTreeListingReplacementDoesNotRemoveFiles
+// Go: pathtree_test.go:76 TestRequestPathTreeListingReplacementDoesNotRemoveFiles
 #[test]
 fn request_path_tree_listing_replacement_does_not_remove_files() {
     let host = tracking(from_map(&[], true));
@@ -212,7 +212,7 @@ fn request_path_tree_listing_replacement_does_not_remove_files() {
     verify_compaction_without_host_reads(&compacted, &host, &["/dir", "/dir/retained.ts"]);
 }
 
-// Go: pathtree_test.go:101 TestRequestPathTreeCompositionPreservesListingSnapshots
+// Go: pathtree_test.go:102 TestRequestPathTreeCompositionPreservesListingSnapshots
 #[test]
 fn request_path_tree_composition_preserves_listing_snapshots() {
     let base = new_node();
@@ -269,7 +269,7 @@ fn request_path_tree_composition_preserves_listing_snapshots() {
     assert!(Rc::ptr_eq(&next_node.unwrap(), &node));
 }
 
-// Go: pathtree_test.go:123 TestRequestPathTreeFileTakesPrecedenceOverSameLayerSymlink
+// Go: pathtree_test.go:124 TestRequestPathTreeFileTakesPrecedenceOverSameLayerSymlink
 #[test]
 fn request_path_tree_file_takes_precedence_over_same_layer_symlink() {
     let file_system = nil_error(new_request_file_system(
@@ -293,7 +293,7 @@ fn request_path_tree_file_takes_precedence_over_same_layer_symlink() {
     assert_eq!(file_system.get_accessible_entries("/").files, vec!["item"]);
 }
 
-// Go: pathtree_test.go:146 TestRequestPathTreeDirectoryTakesPrecedenceOverSameLayerSymlink
+// Go: pathtree_test.go:147 TestRequestPathTreeDirectoryTakesPrecedenceOverSameLayerSymlink
 #[test]
 fn request_path_tree_directory_takes_precedence_over_same_layer_symlink() {
     let file_system = nil_error(new_request_file_system(
@@ -322,7 +322,7 @@ fn request_path_tree_directory_takes_precedence_over_same_layer_symlink() {
     );
 }
 
-// Go: pathtree_test.go:171 TestRequestPathTreeSymlinkTakesPrecedenceOverListingHint
+// Go: pathtree_test.go:172 TestRequestPathTreeSymlinkTakesPrecedenceOverListingHint
 #[test]
 fn request_path_tree_symlink_takes_precedence_over_listing_hint() {
     let file_system = nil_error(new_request_file_system(
@@ -351,7 +351,7 @@ fn request_path_tree_symlink_takes_precedence_over_listing_hint() {
     );
 }
 
-// Go: pathtree_test.go:194 TestRequestPathTreeFileTakesPrecedenceOverSameLayerDirectory
+// Go: pathtree_test.go:195 TestRequestPathTreeFileTakesPrecedenceOverSameLayerDirectory
 #[test]
 fn request_path_tree_file_takes_precedence_over_same_layer_directory() {
     let file_system = nil_error(new_request_file_system(
@@ -373,7 +373,7 @@ fn request_path_tree_file_takes_precedence_over_same_layer_directory() {
     assert_eq!(file_system.get_accessible_entries("/item").files.len(), 0);
 }
 
-// Go: pathtree_test.go:212 TestRequestPathTreeFileProvidesStatAndDirEntry
+// Go: pathtree_test.go:213 TestRequestPathTreeFileProvidesStatAndDirEntry
 #[test]
 fn request_path_tree_file_provides_stat_and_dir_entry() {
     let file_system = nil_error(new_request_file_system(
@@ -402,7 +402,7 @@ fn request_path_tree_file_provides_stat_and_dir_entry() {
     assert_eq!(entry.file_info(), info);
 }
 
-// Go: pathtree_test.go:236 TestRequestPathTreeDirectoryProvidesStatAndDirEntry
+// Go: pathtree_test.go:237 TestRequestPathTreeDirectoryProvidesStatAndDirEntry
 #[test]
 fn request_path_tree_directory_provides_stat_and_dir_entry() {
     let file_system = nil_error(new_request_file_system(
@@ -431,7 +431,7 @@ fn request_path_tree_directory_provides_stat_and_dir_entry() {
     assert_eq!(entry.file_info(), info);
 }
 
-// Go: pathtree_test.go:260 TestRequestPathTreeSymlinkReportsTargetMetadata
+// Go: pathtree_test.go:261 TestRequestPathTreeSymlinkReportsTargetMetadata
 #[test]
 fn request_path_tree_symlink_reports_target_metadata() {
     let file_system = nil_error(new_request_file_system(
@@ -448,7 +448,7 @@ fn request_path_tree_symlink_reports_target_metadata() {
     assert_eq!(file_system.stat("/link.ts"), info);
 }
 
-// Go: pathtree_test.go:272 requestTestHostMetadata
+// Go: pathtree_test.go:273 requestTestHostMetadata
 // PORT: a `wrapvfs` wrapper whose `Stat` returns `info`.
 fn request_test_host_metadata(fs: Rc<dyn Fs>, info: Option<vfs::FileInfo>) -> Rc<dyn Fs> {
     wrapvfs_wrap(
@@ -460,7 +460,7 @@ fn request_test_host_metadata(fs: Rc<dyn Fs>, info: Option<vfs::FileInfo>) -> Rc
     )
 }
 
-// Go: pathtree_test.go:279 TestRequestPathTreeStatPreservesHostMetadata
+// Go: pathtree_test.go:280 TestRequestPathTreeStatPreservesHostMetadata
 #[test]
 fn request_path_tree_stat_preserves_host_metadata() {
     let host_fs = from_map(&[("/host.ts", "host content")], true);
@@ -478,7 +478,7 @@ fn request_path_tree_stat_preserves_host_metadata() {
     assert_eq!(entry_info.size(), "host content".len() as i64);
 }
 
-// Go: pathtree_test.go:296 TestRequestPathTreeStatSupportsExistenceOnlyHost
+// Go: pathtree_test.go:297 TestRequestPathTreeStatSupportsExistenceOnlyHost
 #[test]
 fn request_path_tree_stat_supports_existence_only_host() {
     let host =

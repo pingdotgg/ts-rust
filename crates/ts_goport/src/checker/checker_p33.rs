@@ -8,7 +8,7 @@ use crate::prelude::*;
 use goport_cell::small::{SmallVec, smallvec};
 
 impl Checker {
-    // Go: checker/checker.go:30564 getContextualTypeForObjectLiteralElement
+    // Go: checker/checker.go:31032 getContextualTypeForObjectLiteralElement
     pub fn get_contextual_type_for_object_literal_element(
         &mut self,
         element: Node,
@@ -77,7 +77,7 @@ impl Checker {
     // In an object literal contextually typed by a type T, the contextual type of a property assignment is the type of
     // the matching property in T, if one exists. Otherwise, it is the type of the numeric index signature in T, if one
     // exists. Otherwise, it is the type of the string index signature in T, if one exists.
-    // Go: checker/checker.go:30608 getContextualTypeForObjectLiteralMethod
+    // Go: checker/checker.go:31076 getContextualTypeForObjectLiteralMethod
     pub fn get_contextual_type_for_object_literal_method(
         &mut self,
         node: Node,
@@ -90,7 +90,7 @@ impl Checker {
         self.get_contextual_type_for_object_literal_element(node, context_flags)
     }
 
-    // Go: checker/checker.go:30616 getContextualTypeForElementExpression
+    // Go: checker/checker.go:31084 getContextualTypeForElementExpression
     pub fn get_contextual_type_for_element_expression(
         &mut self,
         t: TypeId,
@@ -178,7 +178,7 @@ impl Checker {
     }
 
     // In a contextually typed conditional expression, the true/false expressions are contextually typed by the same type.
-    // Go: checker/checker.go:30666 getContextualTypeForConditionalOperand
+    // Go: checker/checker.go:31134 getContextualTypeForConditionalOperand
     pub fn get_contextual_type_for_conditional_operand(
         &mut self,
         node: Node,
@@ -191,7 +191,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:30674 getContextualTypeForSubstitutionExpression
+    // Go: checker/checker.go:31142 getContextualTypeForSubstitutionExpression
     pub fn get_contextual_type_for_substitution_expression(
         &mut self,
         template: Node,
@@ -204,14 +204,14 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:30681 getContextualImportAttributeType
+    // Go: checker/checker.go:31149 getContextualImportAttributeType
     pub fn get_contextual_import_attribute_type(&mut self, node: Node) -> TypeId {
         let import_attributes_type = self.get_global_import_attributes_type();
         self.get_type_of_property_of_contextual_type(import_attributes_type, node.name().text())
     }
 
     // Returns the effective arguments for an expression that works like a function invocation.
-    // Go: checker/checker.go:30686 getEffectiveCallArguments
+    // Go: checker/checker.go:31154 getEffectiveCallArguments
     pub fn get_effective_call_arguments(&mut self, node: Node) -> NodeSlice {
         if is_jsx_opening_fragment(node) {
             // This attributes Type does not include a children property yet, the same way a fragment created with <React.Fragment> does not at this stage
@@ -282,7 +282,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:30752 getSpreadArgumentIndex
+    // Go: checker/checker.go:31220 getSpreadArgumentIndex
     pub fn get_spread_argument_index(&self, args: &[Node]) -> i32 {
         match args.iter().position(|&arg| is_spread_argument(arg)) {
             Some(i) => i as i32,
@@ -291,13 +291,13 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:30756 isSpreadArgument
+// Go: checker/checker.go:31224 isSpreadArgument
 pub fn is_spread_argument(arg: Node) -> bool {
     is_spread_element(arg) || is_synthetic_expression(arg) && arg.is_spread()
 }
 
 impl Checker {
-    // Go: checker/checker.go:30760 createSyntheticExpression
+    // Go: checker/checker.go:31228 createSyntheticExpression
     pub fn create_synthetic_expression(
         &mut self,
         parent: Node,
@@ -313,7 +313,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:30767 getSpreadIndices
+    // Go: checker/checker.go:31235 getSpreadIndices
     pub fn get_spread_indices(&mut self, node: Node) -> (i32, i32) {
         let links = self.array_literal_links(node);
         let (first, last) = (links.first_spread(), links.last_spread());
@@ -335,7 +335,7 @@ impl Checker {
     }
 
     // Returns the synthetic argument list for a decorator invocation.
-    // Go: checker/checker.go:30786 getEffectiveDecoratorArguments
+    // Go: checker/checker.go:31254 getEffectiveDecoratorArguments
     pub fn get_effective_decorator_arguments(&mut self, node: Node) -> NodeSlice {
         let expr = node.expression();
         let signature = self.get_decorator_call_signature(node);
@@ -350,7 +350,7 @@ impl Checker {
         panic!("Decorator signature not found")
     }
 
-    // Go: checker/checker.go:30799 getDecoratorCallSignature
+    // Go: checker/checker.go:31267 getDecoratorCallSignature
     pub fn get_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         if self.legacy_decorators {
             return self.get_legacy_decorator_call_signature(decorator);
@@ -358,7 +358,7 @@ impl Checker {
         self.get_es_decorator_call_signature(decorator)
     }
 
-    // Go: checker/checker.go:30806 getLegacyDecoratorCallSignature
+    // Go: checker/checker.go:31274 getLegacyDecoratorCallSignature
     pub fn get_legacy_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         let node = decorator.parent();
         let slot = self.signature_links(node).decorator_signature();
@@ -486,7 +486,7 @@ impl Checker {
         decorator_signature
     }
 
-    // Go: checker/checker.go:30873 getESDecoratorCallSignature
+    // Go: checker/checker.go:31341 getESDecoratorCallSignature
     pub fn get_es_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         // We are considering a future change that would allow the type of a decorator to affect the type of the
         // class and its members, such as a `@Stringify` decorator changing the type of a `number` field to `string`, or
@@ -698,13 +698,13 @@ impl Checker {
         decorator_signature
     }
 
-    // Go: checker/checker.go:31051 newClassDecoratorContextType
+    // Go: checker/checker.go:31519 newClassDecoratorContextType
     pub fn new_class_decorator_context_type(&mut self, class_type: TypeId) -> TypeId {
         let target = self.get_global_class_decorator_context_type();
         self.try_create_type_reference(target, &[class_type])
     }
 
-    // Go: checker/checker.go:31055 newClassMethodDecoratorContextType
+    // Go: checker/checker.go:31523 newClassMethodDecoratorContextType
     pub fn new_class_method_decorator_context_type(
         &mut self,
         class_type: TypeId,
@@ -714,7 +714,7 @@ impl Checker {
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
-    // Go: checker/checker.go:31059 newClassGetterDecoratorContextType
+    // Go: checker/checker.go:31527 newClassGetterDecoratorContextType
     pub fn new_class_getter_decorator_context_type(
         &mut self,
         class_type: TypeId,
@@ -724,7 +724,7 @@ impl Checker {
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
-    // Go: checker/checker.go:31063 newClassSetterDecoratorContextType
+    // Go: checker/checker.go:31531 newClassSetterDecoratorContextType
     pub fn new_class_setter_decorator_context_type(
         &mut self,
         class_type: TypeId,
@@ -734,7 +734,7 @@ impl Checker {
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
-    // Go: checker/checker.go:31067 newClassAccessorDecoratorContextType
+    // Go: checker/checker.go:31535 newClassAccessorDecoratorContextType
     pub fn new_class_accessor_decorator_context_type(
         &mut self,
         this_type: TypeId,
@@ -744,7 +744,7 @@ impl Checker {
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
-    // Go: checker/checker.go:31071 newClassFieldDecoratorContextType
+    // Go: checker/checker.go:31539 newClassFieldDecoratorContextType
     pub fn new_class_field_decorator_context_type(
         &mut self,
         this_type: TypeId,
@@ -756,7 +756,7 @@ impl Checker {
 
     // Gets a type like `{ name: "foo", private: false, static: true }` that is used to provided member-specific
     // details that will be intersected with a decorator context type.
-    // Go: checker/checker.go:31077 getClassMemberDecoratorContextOverrideType
+    // Go: checker/checker.go:31545 getClassMemberDecoratorContextOverrideType
     pub fn get_class_member_decorator_context_override_type(
         &mut self,
         name_type: TypeId,
@@ -803,7 +803,7 @@ impl Checker {
         self.set_final(slot, override_type)
     }
 
-    // Go: checker/checker.go:31096 newClassMemberDecoratorContextTypeForNode
+    // Go: checker/checker.go:31564 newClassMemberDecoratorContextTypeForNode
     pub fn new_class_member_decorator_context_type_for_node(
         &mut self,
         node: Node,
@@ -835,7 +835,7 @@ impl Checker {
         self.get_intersection_type(&[context_type, override_type])
     }
 
-    // Go: checker/checker.go:31124 newClassAccessorDecoratorTargetType
+    // Go: checker/checker.go:31592 newClassAccessorDecoratorTargetType
     pub fn new_class_accessor_decorator_target_type(
         &mut self,
         this_type: TypeId,
@@ -845,7 +845,7 @@ impl Checker {
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
-    // Go: checker/checker.go:31128 newClassAccessorDecoratorResultType
+    // Go: checker/checker.go:31596 newClassAccessorDecoratorResultType
     pub fn new_class_accessor_decorator_result_type(
         &mut self,
         this_type: TypeId,
@@ -855,7 +855,7 @@ impl Checker {
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
-    // Go: checker/checker.go:31132 newClassFieldDecoratorInitializerMutatorType
+    // Go: checker/checker.go:31600 newClassFieldDecoratorInitializerMutatorType
     pub fn new_class_field_decorator_initializer_mutator_type(
         &mut self,
         this_type: TypeId,
@@ -868,7 +868,7 @@ impl Checker {
 
     // Creates a call signature for an ES Decorator. This method is used by the semantics of
     // `getESDecoratorCallSignature`, which you should probably be using instead.
-    // Go: checker/checker.go:31140 newESDecoratorCallSignature
+    // Go: checker/checker.go:31608 newESDecoratorCallSignature
     pub fn new_es_decorator_call_signature(
         &mut self,
         target_type: TypeId,
@@ -888,7 +888,7 @@ impl Checker {
     }
 
     // Creates a synthetic `FunctionType`
-    // Go: checker/checker.go:31148 newFunctionType
+    // Go: checker/checker.go:31616 newFunctionType
     pub fn new_function_type(
         &mut self,
         type_parameters: &[TypeId],
@@ -901,12 +901,12 @@ impl Checker {
         self.get_or_create_type_from_signature(signature)
     }
 
-    // Go: checker/checker.go:31153 newGetterFunctionType
+    // Go: checker/checker.go:31621 newGetterFunctionType
     pub fn new_getter_function_type(&mut self, t: TypeId) -> TypeId {
         self.new_function_type(&[], SymbolId::NIL /*thisParameter*/, &[], t)
     }
 
-    // Go: checker/checker.go:31157 newSetterFunctionType
+    // Go: checker/checker.go:31625 newSetterFunctionType
     pub fn new_setter_function_type(&mut self, t: TypeId) -> TypeId {
         let value_param = self.new_parameter("value", t);
         let void_type = self.void_type;
@@ -919,7 +919,7 @@ impl Checker {
     }
 
     // Creates a synthetic `Signature` corresponding to a call signature.
-    // Go: checker/checker.go:31163 newCallSignature
+    // Go: checker/checker.go:31631 newCallSignature
     pub fn new_call_signature(
         &mut self,
         type_parameters: &[TypeId],
@@ -943,13 +943,13 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:31168 newTypedPropertyDescriptorType
+    // Go: checker/checker.go:31636 newTypedPropertyDescriptorType
     pub fn new_typed_property_descriptor_type(&mut self, property_type: TypeId) -> TypeId {
         let generic_global_type = self.get_global_typed_property_descriptor_type();
         self.create_type_from_generic_global_type(generic_global_type, &[property_type])
     }
 
-    // Go: checker/checker.go:31172 getParentTypeOfClassElement
+    // Go: checker/checker.go:31640 getParentTypeOfClassElement
     pub fn get_parent_type_of_class_element(&mut self, node: Node) -> TypeId {
         let class_symbol = self.get_symbol_of_node(node.parent());
         if is_static(node) {
@@ -958,7 +958,7 @@ impl Checker {
         self.get_declared_type_of_symbol(class_symbol)
     }
 
-    // Go: checker/checker.go:31180 getClassElementPropertyKeyType
+    // Go: checker/checker.go:31648 getClassElementPropertyKeyType
     pub fn get_class_element_property_key_type(&mut self, element: Node) -> TypeId {
         let name = element.name();
         match name.kind() {
@@ -977,7 +977,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:31195 getTypeOfPropertyOfContextualType
+    // Go: checker/checker.go:31663 getTypeOfPropertyOfContextualType
     pub fn get_type_of_property_of_contextual_type<'a>(
         &mut self,
         t: TypeId,
@@ -986,7 +986,7 @@ impl Checker {
         self.get_type_of_property_of_contextual_type_ex(t, name, TypeId::NIL)
     }
 
-    // Go: checker/checker.go:31199 getTypeOfPropertyOfContextualTypeEx
+    // Go: checker/checker.go:31667 getTypeOfPropertyOfContextualTypeEx
     // PERF: A `Name` key looks the properties up by id
     // (`get_type_of_concrete_property_of_contextual_type`); the text is read
     // only for a mapped type or an index info.
@@ -1073,7 +1073,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:31251 getIndexedMappedTypeSubstitutedTypeOfContextualType
+    // Go: checker/checker.go:31730 getIndexedMappedTypeSubstitutedTypeOfContextualType
     pub fn get_indexed_mapped_type_substituted_type_of_contextual_type(
         &mut self,
         t: TypeId,
@@ -1100,7 +1100,7 @@ impl Checker {
         self.substitute_indexed_mapped_type(t, property_name_type)
     }
 
-    // Go: checker/checker.go:31268 isExcludedMappedPropertyName
+    // Go: checker/checker.go:31747 isExcludedMappedPropertyName
     pub fn is_excluded_mapped_property_name(
         &mut self,
         t: TypeId,
@@ -1129,7 +1129,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:31282 getTypeOfConcretePropertyOfContextualType
+    // Go: checker/checker.go:31761 getTypeOfConcretePropertyOfContextualType
     pub fn get_type_of_concrete_property_of_contextual_type(
         &mut self,
         t: TypeId,
@@ -1183,7 +1183,7 @@ impl Checker {
         index_info.value_type()
     }
 
-    // Go: checker/checker.go:31307 isCircularMappedProperty
+    // Go: checker/checker.go:31790 isCircularMappedProperty
     pub fn is_circular_mapped_property(&mut self, symbol: SymbolId) -> bool {
         if symbol.check_flags().intersects(CheckFlags::MAPPED) {
             let resolved_type = self.peek(self.value_symbol_links(symbol).resolved_type());
@@ -1196,7 +1196,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:31315 appendContextualPropertyTypeConstituent
+    // Go: checker/checker.go:31798 appendContextualPropertyTypeConstituent
     pub fn append_contextual_property_type_constituent(
         &self,
         mut types: Vec<TypeId>,
@@ -1218,7 +1218,7 @@ impl Checker {
 
     // Return the contextual type for a given expression node. During overload resolution, a contextual type may temporarily
     // be "pushed" onto a node using the contextualType property.
-    // Go: checker/checker.go:31330 getApparentTypeOfContextualType
+    // Go: checker/checker.go:31813 getApparentTypeOfContextualType
     // PERF: Go computes it again for each child of an object or array literal.
     // Here the entry of the literal keeps it.
     pub fn get_apparent_type_of_contextual_type(
@@ -1293,7 +1293,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:31357 ObjectLiteralDiscriminator
+// Go: checker/checker.go:31840 ObjectLiteralDiscriminator
 // PORT: Go keeps a `c *Checker` field. The Rust `Discriminator` trait
 // methods receive the checker instead, so the struct only holds the items.
 #[derive(Clone, Debug, Default)]
@@ -1303,12 +1303,12 @@ pub struct ObjectLiteralDiscriminator {
 }
 
 impl Discriminator for ObjectLiteralDiscriminator {
-    // Go: checker/checker.go:31363 ObjectLiteralDiscriminator.len
+    // Go: checker/checker.go:31846 ObjectLiteralDiscriminator.len
     fn len(&self) -> i32 {
         (self.props.len() + self.members.len()) as i32
     }
 
-    // Go: checker/checker.go:31367 ObjectLiteralDiscriminator.name
+    // Go: checker/checker.go:31850 ObjectLiteralDiscriminator.name
     fn name(&self, _c: &Checker, index: i32) -> Name {
         let index = index as usize;
         if index < self.props.len() {
@@ -1317,7 +1317,7 @@ impl Discriminator for ObjectLiteralDiscriminator {
         self.members[index - self.props.len()].name()
     }
 
-    // Go: checker/checker.go:31374 ObjectLiteralDiscriminator.matches
+    // Go: checker/checker.go:31857 ObjectLiteralDiscriminator.matches
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool {
         let index = index as usize;
         let prop_type;
@@ -1415,7 +1415,7 @@ impl Checker {
         self.finish(frame, slot, discriminated)
     }
 
-    // Go: checker/checker.go:31429 getMatchingUnionConstituentForObjectLiteral
+    // Go: checker/checker.go:31912 getMatchingUnionConstituentForObjectLiteral
     pub fn get_matching_union_constituent_for_object_literal(
         &mut self,
         union_type: TypeId,
@@ -1445,7 +1445,7 @@ impl Checker {
     // Return true if the given expression is possibly a discriminant value. We limit the kinds of
     // expressions we check to those that don't depend on their contextual type in order not to cause
     // recursive (and possibly infinite) invocations of getContextualType.
-    // Go: checker/checker.go:31446 isPossiblyDiscriminantValue
+    // Go: checker/checker.go:31929 isPossiblyDiscriminantValue
     pub fn is_possibly_discriminant_value(&self, node: Node) -> bool {
         match node.kind() {
             SyntaxKind::StringLiteral

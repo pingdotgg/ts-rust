@@ -8,7 +8,7 @@
 
 use crate::prelude::*;
 
-// Go: binder/referenceresolver.go:10 ReferenceResolver
+// Go: binder/referenceresolver.go:9 ReferenceResolver
 pub trait ReferenceResolver: NameResolver + Sized {
     // Go: binder/referenceresolver.go:44 getResolvedSymbol
     fn known_symbol(&mut self, _node: Node) -> SymbolId {
@@ -235,7 +235,7 @@ pub trait ReferenceResolver: NameResolver + Sized {
 
 impl ReferenceResolver for BinderSymbols {}
 
-// Go: checker/emitresolver.go:532 getReferenceResolver
+// Go: checker/emitresolver.go:531 getReferenceResolver
 impl ReferenceResolver for Checker {
     fn known_symbol(&mut self, node: Node) -> SymbolId {
         self.get_resolved_symbol_or_nil(node)

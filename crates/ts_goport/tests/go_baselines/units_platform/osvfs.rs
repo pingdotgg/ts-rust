@@ -16,7 +16,7 @@ fn normalize(p: &Path) -> String {
     tspath::normalize_path(p.to_str().unwrap())
 }
 
-// Go: helpers_test.go:12 mklink (the non-Windows branch)
+// Go: helpers_test.go:13 mklink (the non-Windows branch)
 #[cfg(unix)]
 #[must_use]
 fn mklink(target: &Path, link: &Path) -> bool {
@@ -24,7 +24,7 @@ fn mklink(target: &Path, link: &Path) -> bool {
     true
 }
 
-// Go: helpers_test.go:12 mklink (the Windows branch): a junction for a
+// Go: helpers_test.go:13 mklink (the Windows branch): a junction for a
 // directory, a symlink for a file.
 // PORT: Go skips the test when the file symlink needs elevation or developer
 // mode (ERROR_PRIVILEGE_NOT_HELD). libtest has no skip: this returns false
@@ -244,7 +244,7 @@ fn setup_symlinks(tmp: &Path) -> (PathBuf, PathBuf) {
     (target_file, link_file)
 }
 
-// Go: realpath_test.go:15 TestSymlinkRealpath
+// Go: realpath_test.go:14 TestSymlinkRealpath
 #[test]
 fn test_symlink_realpath() {
     let tmp = TempDir::new();
@@ -262,7 +262,7 @@ fn test_symlink_realpath() {
     );
 }
 
-// Go: realpath_test.go:106 TestGetAccessibleEntries
+// Go: realpath_test.go:110 TestGetAccessibleEntries
 #[test]
 fn test_get_accessible_entries() {
     let tmp = TempDir::new();

@@ -55,7 +55,7 @@ use crate::project::{dirty, logging};
 use goport_cell::once::LazyLock;
 use std::time::Instant;
 
-// Go: ls/autoimport/registry.go:32 ProjectID
+// Go: ls/autoimport/registry.go:31 ProjectID
 // PORT: Go `ProjectID` is an interface (`fmt.Stringer`) that the project
 // package fills with its string type `project.ID`; interface map keys compare
 // by that value. Every value is a `project.ID`, so the Rust type holds its
@@ -79,7 +79,7 @@ impl std::fmt::Display for ProjectID {
     }
 }
 
-// Go: ls/autoimport/registry.go:36 knownRecursiveSearchPackages
+// Go: ls/autoimport/registry.go:35 knownRecursiveSearchPackages
 pub static KNOWN_RECURSIVE_SEARCH_PACKAGES: LazyLock<FxHashSet<&'static str>> =
     LazyLock::new(|| {
         [
@@ -135,7 +135,7 @@ pub static KNOWN_RECURSIVE_SEARCH_PACKAGES: LazyLock<FxHashSet<&'static str>> =
         .collect()
     });
 
-// Go: ls/autoimport/registry.go:86 newProgramStructure
+// Go: ls/autoimport/registry.go:85 newProgramStructure
 go_enum!(NewProgramStructure, i32 {
     FALSE = 0; // newProgramStructureFalse
     SAME_FILE_NAMES = 1; // newProgramStructureSameFileNames
@@ -197,7 +197,7 @@ fn copy_resolver_options(opts: &module::ResolverOptions) -> module::ResolverOpti
     }
 }
 
-// Go: ls/autoimport/registry.go:98 bucketBuildPreferences
+// Go: ls/autoimport/registry.go:97 bucketBuildPreferences
 // bucketBuildPreferences holds user preferences that affect how a bucket is
 // built. When any of these change between builds, the bucket must be rebuilt.
 // Adding a new preference here automatically integrates it into the rebuild
@@ -208,7 +208,7 @@ pub struct BucketBuildPreferences {
     pub auto_import_entrypoint_directory_search: Tristate,
 }
 
-// Go: ls/autoimport/registry.go:103 bucketBuildPreferencesFromUserPreferences
+// Go: ls/autoimport/registry.go:102 bucketBuildPreferencesFromUserPreferences
 pub fn bucket_build_preferences_from_user_preferences(
     prefs: &lsutil::UserPreferences,
 ) -> BucketBuildPreferences {
@@ -219,14 +219,14 @@ pub fn bucket_build_preferences_from_user_preferences(
 }
 
 impl BucketBuildPreferences {
-    // Go: ls/autoimport/registry.go:110 Equal
+    // Go: ls/autoimport/registry.go:109 Equal
     pub fn equal(&self, other: &BucketBuildPreferences) -> bool {
         unordered_equal(&self.file_exclude_patterns, &other.file_exclude_patterns)
             && self.auto_import_entrypoint_directory_search
                 == other.auto_import_entrypoint_directory_search
     }
 
-    // Go: ls/autoimport/registry.go:110 Clone
+    // Go: ls/autoimport/registry.go:114 Clone
     pub fn clone_(&self) -> BucketBuildPreferences {
         let mut p = self.clone();
         p.file_exclude_patterns = self.file_exclude_patterns.clone();
@@ -234,7 +234,7 @@ impl BucketBuildPreferences {
     }
 }
 
-// Go: ls/autoimport/registry.go:129 BucketState
+// Go: ls/autoimport/registry.go:128 BucketState
 // BucketState represents the dirty state of a bucket.
 // In general, a bucket can be used for an auto-imports request if it is clean
 // or if the only edited file is the one that was requested for auto-imports.
@@ -276,7 +276,7 @@ pub struct BucketState {
 }
 
 impl BucketState {
-    // Go: ls/autoimport/registry.go:151 Clone
+    // Go: ls/autoimport/registry.go:155 Clone
     pub fn clone_(&self) -> BucketState {
         let mut b = self.clone();
         b.build_preferences = self.build_preferences.clone_();
@@ -285,7 +285,7 @@ impl BucketState {
         b
     }
 
-    // Go: ls/autoimport/registry.go:163 Dirty
+    // Go: ls/autoimport/registry.go:162 Dirty
     pub fn dirty(&self) -> bool {
         self.multiple_files_dirty
             || !self.dirty_file.is_empty()
@@ -293,7 +293,7 @@ impl BucketState {
             || set_len(self.dirty_packages.as_ref()) > 0
     }
 
-    // Go: ls/autoimport/registry.go:167 DirtyFile
+    // Go: ls/autoimport/registry.go:166 DirtyFile
     pub fn dirty_file_exported(&self) -> tspath::Path {
         if self.multiple_files_dirty {
             return tspath::Path::default();
@@ -301,7 +301,7 @@ impl BucketState {
         self.dirty_file.clone()
     }
 
-    // Go: ls/autoimport/registry.go:174 DirtyPackages
+    // Go: ls/autoimport/registry.go:173 DirtyPackages
     pub fn dirty_packages_exported(&self) -> Option<&FxHashSet<String>> {
         if self.multiple_files_dirty {
             return None;
@@ -309,12 +309,12 @@ impl BucketState {
         self.dirty_packages.as_ref()
     }
 
-    // Go: ls/autoimport/registry.go:181 RecursiveSearchPackages
+    // Go: ls/autoimport/registry.go:180 RecursiveSearchPackages
     pub fn recursive_search_packages_exported(&self) -> Option<&FxHashSet<String>> {
         self.recursive_search_packages.as_ref()
     }
 
-    // Go: ls/autoimport/registry.go:185 possiblyNeedsRebuildForFile
+    // Go: ls/autoimport/registry.go:184 possiblyNeedsRebuildForFile
     pub fn possibly_needs_rebuild_for_file(
         &self,
         file: &tspath::Path,
@@ -328,13 +328,13 @@ impl BucketState {
             || set_len(self.dirty_packages.as_ref()) > 0
     }
 
-    // Go: ls/autoimport/registry.go:192 hasDirtyFileBesides
+    // Go: ls/autoimport/registry.go:191 hasDirtyFileBesides
     pub fn has_dirty_file_besides(&self, file: &tspath::Path) -> bool {
         self.multiple_files_dirty || !self.dirty_file.is_empty() && self.dirty_file != *file
     }
 }
 
-// Go: ls/autoimport/registry.go:200 recursiveSearchSubset
+// Go: ls/autoimport/registry.go:199 recursiveSearchSubset
 // recursiveSearchSubset reports whether target is a subset of current.
 // nil represents "all packages" — a superset of every concrete set.
 // Returns true if the current set already covers everything the target needs,
@@ -354,7 +354,7 @@ pub fn recursive_search_subset(
     set_is_subset_of(target, current)
 }
 
-// Go: ls/autoimport/registry.go:212 RegistryBucket
+// Go: ls/autoimport/registry.go:211 RegistryBucket
 // PORT: see the file header. Go nil maps that are only read are empty maps
 // (`paths`, `ambient_module_names`); `package_files` keeps nil (`None`)
 // because Go tests it.
@@ -410,7 +410,7 @@ pub struct RegistryBucket {
     pub index: Option<Rc<RefCell<Index<Rc<Export>>>>>,
 }
 
-// Go: ls/autoimport/registry.go:263 newRegistryBucket
+// Go: ls/autoimport/registry.go:262 newRegistryBucket
 pub fn new_registry_bucket() -> Rc<RegistryBucket> {
     Rc::new(RegistryBucket {
         state: RefCell::new(BucketState {
@@ -423,7 +423,7 @@ pub fn new_registry_bucket() -> Rc<RegistryBucket> {
 }
 
 impl RegistryBucket {
-    // Go: ls/autoimport/registry.go:267 Clone
+    // Go: ls/autoimport/registry.go:271 Clone
     pub fn clone_(&self) -> Rc<RegistryBucket> {
         Rc::new(RegistryBucket {
             state: RefCell::new(self.state.borrow().clone_()),
@@ -436,7 +436,7 @@ impl RegistryBucket {
         })
     }
 
-    // Go: ls/autoimport/registry.go:287 markProjectFileDirty
+    // Go: ls/autoimport/registry.go:286 markProjectFileDirty
     // markProjectFileDirty should only be called within a Change call on the dirty map.
     // Buckets are considered immutable once in a finalized registry. Should only
     // be used for project buckets.
@@ -449,7 +449,7 @@ impl RegistryBucket {
         }
     }
 
-    // Go: ls/autoimport/registry.go:299 markNodeModulesDirty
+    // Go: ls/autoimport/registry.go:298 markNodeModulesDirty
     // markNodeModulesDirty should only be called within a Change call on the dirty map.
     // Buckets are considered immutable once in a finalized registry. If packageName is
     // non-empty, that package is marked for granular update. Otherwise, the entire bucket
@@ -481,7 +481,7 @@ impl dirty::Cloneable for Rc<RegistryBucket> {
     }
 }
 
-// Go: ls/autoimport/registry.go:314 directory
+// Go: ls/autoimport/registry.go:313 directory
 #[derive(Clone, Debug, Default)]
 pub struct Directory {
     pub name: String,
@@ -490,7 +490,7 @@ pub struct Directory {
 }
 
 impl Directory {
-    // Go: ls/autoimport/registry.go:315 Clone
+    // Go: ls/autoimport/registry.go:319 Clone
     pub fn clone_(&self) -> Rc<RefCell<Directory>> {
         Rc::new(RefCell::new(Directory {
             name: self.name.clone(),
@@ -531,7 +531,7 @@ pub struct Registry {
     pub specifier_cache: FxHashMap<tspath::Path, Rc<RefCell<FxHashMap<tspath::Path, String>>>>,
 }
 
-// Go: ls/autoimport/registry.go:346 NewRegistry
+// Go: ls/autoimport/registry.go:345 NewRegistry
 // PORT: map-ls-completions 2.5 returns the value; callers share it as
 // `Rc<Registry>`.
 pub fn new_registry(
@@ -551,7 +551,7 @@ pub fn new_registry(
 }
 
 impl Registry {
-    // Go: ls/autoimport/registry.go:354 IsPreparedForImportingFile
+    // Go: ls/autoimport/registry.go:353 IsPreparedForImportingFile
     // PORT: Go allows a nil receiver; `r` is `None` for it.
     pub fn is_prepared_for_importing_file(
         r: Option<&Registry>,
@@ -594,7 +594,7 @@ impl Registry {
         true
     }
 
-    // Go: ls/autoimport/registry.go:383 NodeModulesDirectories
+    // Go: ls/autoimport/registry.go:382 NodeModulesDirectories
     pub fn node_modules_directories(&self) -> FxHashMap<tspath::Path, String> {
         let mut dirs: FxHashMap<tspath::Path, String> = FxHashMap::default();
         for (dir_path, dir) in &self.directories {
@@ -609,7 +609,7 @@ impl Registry {
         dirs
     }
 
-    // Go: ls/autoimport/registry.go:388 Clone
+    // Go: ls/autoimport/registry.go:392 Clone
     // PORT: `clone_` because `Clone::clone` is taken (map-ls-completions 2.5).
     pub fn clone_(
         self: &Rc<Self>,
@@ -651,7 +651,7 @@ impl Registry {
     }
 }
 
-// Go: ls/autoimport/registry.go:417 BucketStats
+// Go: ls/autoimport/registry.go:416 BucketStats
 #[derive(Clone, Debug, Default)]
 pub struct BucketStats {
     pub name: String,
@@ -662,7 +662,7 @@ pub struct BucketStats {
     pub package_names: Option<FxHashSet<String>>,
 }
 
-// Go: ls/autoimport/registry.go:426 CacheStats
+// Go: ls/autoimport/registry.go:425 CacheStats
 #[derive(Clone, Debug, Default)]
 pub struct CacheStats {
     pub project_buckets: Vec<BucketStats>,
@@ -671,7 +671,7 @@ pub struct CacheStats {
 }
 
 impl Registry {
-    // Go: ls/autoimport/registry.go:432 GetCacheStats
+    // Go: ls/autoimport/registry.go:431 GetCacheStats
     // PORT: Go returns `*CacheStats`; the port returns the value.
     pub fn get_cache_stats(&self) -> CacheStats {
         let mut stats = CacheStats {
@@ -797,7 +797,7 @@ pub trait RegistryCloneHost: module::ResolutionHost {
     fn dispose(&self);
 }
 
-// Go: ls/autoimport/registry.go:510 registryBuilder
+// Go: ls/autoimport/registry.go:509 registryBuilder
 // PORT: Go `*dirty.Map` / `*dirty.MapBuilder` are the `Rc` handles that
 // `dirty::new_map` / `dirty::new_map_builder` return.
 pub struct RegistryBuilder {
@@ -857,7 +857,7 @@ pub fn new_registry_builder(
 }
 
 impl RegistryBuilder {
-    // Go: ls/autoimport/registry.go:540 Build
+    // Go: ls/autoimport/registry.go:541 Build
     pub fn build(&self) -> Rc<Registry> {
         Rc::new(Registry {
             to_path: self.base.to_path.clone(),
@@ -871,7 +871,7 @@ impl RegistryBuilder {
         })
     }
 
-    // Go: ls/autoimport/registry.go:553 updateBucketAndDirectoryExistence
+    // Go: ls/autoimport/registry.go:554 updateBucketAndDirectoryExistence
     pub fn update_bucket_and_directory_existence(
         &self,
         change: &RegistryChange,
@@ -1099,7 +1099,7 @@ impl RegistryBuilder {
         }
     }
 
-    // Go: ls/autoimport/registry.go:707 markBucketsDirty
+    // Go: ls/autoimport/registry.go:713 markBucketsDirty
     // PORT: Go ranges over the clean-bucket maps while deleting the current
     // key; the port ranges over a copy of the keys, which visits the same keys.
     // PORT: Go takes a project bucket out of the clean ones after its first
@@ -1273,7 +1273,7 @@ impl RegistryBuilder {
         mark_files_dirty(&change.changed);
     }
 
-    // Go: ls/autoimport/registry.go:791 updateIndexes
+    // Go: ls/autoimport/registry.go:796 updateIndexes
     pub fn update_indexes(
         &mut self,
         ctx: &Context,
@@ -1833,7 +1833,7 @@ impl RegistryBuilder {
     }
 }
 
-// Go: tspath/pathkey.go:122 PathKey.SplitAtCanonicalComponent (ts#64159)
+// Go: tspath/pathkey.go:135 PathKey.SplitAtCanonicalComponent (ts#64159)
 /// The key before the first `component` below the root that is followed by a
 /// separator or the end, or `None`. Go also returns the key through it; the
 /// registry reads only this part.
@@ -1862,7 +1862,7 @@ fn split_before_canonical_component<'a>(path: &'a str, component: &str) -> Optio
     }
 }
 
-// Go: ls/autoimport/registry.go:1137 hasNewNonNodeModulesFiles
+// Go: ls/autoimport/registry.go:1143 hasNewNonNodeModulesFiles
 // PORT: Go `program` can be nil; it is read only for a
 // `newProgramStructureDifferentFileNames` bucket, where nil panics as in Go.
 pub fn has_new_non_node_modules_files(
@@ -1887,7 +1887,7 @@ pub fn has_new_non_node_modules_files(
     false
 }
 
-// Go: ls/autoimport/registry.go:1152 isIgnoredFile
+// Go: ls/autoimport/registry.go:1158 isIgnoredFile
 // PORT: only `FileName()` and `Path()` are read, so the program's
 // `SourceFile` is passed (see the file header).
 pub fn is_ignored_file(program: &compiler::NewProgram, file: &SourceFile) -> bool {
@@ -1895,7 +1895,7 @@ pub fn is_ignored_file(program: &compiler::NewProgram, file: &SourceFile) -> boo
         || ls_program::is_global_typings_file(program, file.file_name())
 }
 
-// Go: ls/autoimport/registry.go:1159 hasSymlinkToNodeModules
+// Go: ls/autoimport/registry.go:1165 hasSymlinkToNodeModules
 // hasSymlinkToNodeModules checks if a file's realpath has a symlink that points
 // to a node_modules directory. This is used to skip files in the project bucket
 // that would be duplicated by the node_modules bucket via their symlink.
@@ -1954,7 +1954,7 @@ pub fn has_symlink_to_node_modules(
     found
 }
 
-// Go: ls/autoimport/registry.go:1210 failedAmbientModuleLookupSource
+// Go: ls/autoimport/registry.go:1216 failedAmbientModuleLookupSource
 // PORT: Go `mu sync.Mutex` is dropped (one thread).
 #[derive(Clone, Debug, Default)]
 pub struct FailedAmbientModuleLookupSource {
@@ -1962,7 +1962,7 @@ pub struct FailedAmbientModuleLookupSource {
     pub package_name: String,
 }
 
-// Go: ls/autoimport/registry.go:1216 bucketBuildResult
+// Go: ls/autoimport/registry.go:1222 bucketBuildResult
 // PORT: Go `error` is `Option<GoError>`; Go nil sync maps and sets are
 // `None`.
 pub struct BucketBuildResult {
@@ -2003,7 +2003,7 @@ fn new_bucket_build_result(
 }
 
 impl RegistryBuilder {
-    // Go: ls/autoimport/registry.go:1234 buildProjectBucket
+    // Go: ls/autoimport/registry.go:1240 buildProjectBucket
     // PORT: Go `result.bucket = &RegistryBucket{}` comes first and its fields
     // are set at the end; the port makes the bucket at the end (nothing reads
     // it in between). `getChecker` is `create_checker_pool` (serial).
@@ -2142,7 +2142,7 @@ impl RegistryBuilder {
         close_pool();
     }
 
-    // Go: ls/autoimport/registry.go:1321 computeDependenciesForNodeModulesDirectory
+    // Go: ls/autoimport/registry.go:1327 computeDependenciesForNodeModulesDirectory
     // PORT: Go returns a `*collections.Set[string]`; nil is `None`.
     pub fn compute_dependencies_for_node_modules_directory(
         &self,
@@ -2200,7 +2200,7 @@ impl RegistryBuilder {
     }
 }
 
-// Go: ls/autoimport/registry.go:1356 discoveredPackage
+// Go: ls/autoimport/registry.go:1362 discoveredPackage
 // discoveredPackage represents a package found during the discovery phase.
 // It holds the resolved package.json and realpath for deduplication.
 // When both a real package and a corresponding @types package exist (e.g., react + @types/react),
@@ -2217,7 +2217,7 @@ pub struct DiscoveredPackage {
     pub is_local: bool,         // true if realpath is within the workspace root
 }
 
-// Go: ls/autoimport/registry.go:1369 perPackageExtractionResult
+// Go: ls/autoimport/registry.go:1375 perPackageExtractionResult
 // perPackageExtractionResult holds the extraction output for one physical package.
 // Produced once per unique realpath during the extraction phase, then installed
 // into every bucket that needs it during the bucket-building phase.
@@ -2237,7 +2237,7 @@ pub struct PerPackageExtractionResult {
     pub failed_ambient_module_lookup_targets: Rc<RefCell<IndexSet<String>>>,
 }
 
-// Go: ls/autoimport/registry.go:1383 packageExtractionResult
+// Go: ls/autoimport/registry.go:1389 packageExtractionResult
 // packageExtractionResult holds the results of extracting exports from a set of packages.
 pub struct PackageExtractionResult {
     pub exports: IndexMap<tspath::Path, Vec<Rc<Export>>>,
@@ -2253,7 +2253,7 @@ pub struct PackageExtractionResult {
 }
 
 impl RegistryBuilder {
-    // Go: ls/autoimport/registry.go:1397 discoverBucketPackages
+    // Go: ls/autoimport/registry.go:1403 discoverBucketPackages
     // discoverBucketPackages resolves the package.json and realpath for each package name
     // in a node_modules directory. This is the discovery phase of the three-phase extraction pipeline.
     // PORT: `ctx` is the port's, for `should_stop_build` (Go has no context
@@ -2335,7 +2335,7 @@ impl RegistryBuilder {
         result
     }
 
-    // Go: ls/autoimport/registry.go:1444 extractPackage
+    // Go: ls/autoimport/registry.go:1449 extractPackage
     // extractPackage extracts exports from a single package.json.
     // This runs once per unique realpath during the extraction phase.
     // Returns nil if the package has no extractable entrypoints.
@@ -2547,7 +2547,7 @@ impl RegistryBuilder {
     }
 }
 
-// Go: ls/autoimport/registry.go:1575 installExtractions
+// Go: ls/autoimport/registry.go:1580 installExtractions
 // installExtractions aggregates pre-extracted per-package results into a single
 // packageExtractionResult for one bucket. This is the install phase of the three-phase pipeline.
 pub fn install_extractions(
@@ -2638,7 +2638,7 @@ pub fn install_extractions(
 }
 
 impl RegistryBuilder {
-    // Go: ls/autoimport/registry.go:1624 buildNodeModulesBucket
+    // Go: ls/autoimport/registry.go:1629 buildNodeModulesBucket
     pub fn build_node_modules_bucket(
         &self,
         ctx: &Context,
@@ -2774,7 +2774,7 @@ impl RegistryBuilder {
         result.err = ctx.err();
     }
 
-    // Go: ls/autoimport/registry.go:1713 updateNodeModulesBucket
+    // Go: ls/autoimport/registry.go:1717 updateNodeModulesBucket
     // updateNodeModulesBucket performs a granular update of the node_modules bucket,
     // re-extracting only the dirty packages and merging with the existing bucket.
     pub fn update_node_modules_bucket(
@@ -2955,7 +2955,7 @@ impl RegistryBuilder {
         result.err = ctx.err();
     }
 
-    // Go: ls/autoimport/registry.go:1832 getNearestAncestorDirectoryWithPackageJson
+    // Go: ls/autoimport/registry.go:1835 getNearestAncestorDirectoryWithPackageJson
     pub fn get_nearest_ancestor_directory_with_package_json(
         &self,
         file_path: &tspath::Path,
@@ -2983,7 +2983,7 @@ impl RegistryBuilder {
             .0
     }
 
-    // Go: ls/autoimport/registry.go:1841 resolveAmbientModuleName
+    // Go: ls/autoimport/registry.go:1844 resolveAmbientModuleName
     pub fn resolve_ambient_module_name(
         &self,
         module_name: &str,

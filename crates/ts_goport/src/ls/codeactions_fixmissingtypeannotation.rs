@@ -1132,7 +1132,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         }
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:801 emitBindingElementVariable
+    // Go: ls/codeactions_fixmissingtypeannotation.go:805 emitBindingElementVariable
     // emitBindingElementVariable creates a variable declaration for a single binding element,
     // handling default initializers by creating a ternary `temp === undefined ? default : temp`.
     // PORT: Go also takes `factory`; this reads the tracker's factory (see
@@ -1211,7 +1211,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         new_nodes.push(var_stmt);
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:848 getExportModifier
+    // Go: ls/codeactions_fixmissingtypeannotation.go:852 getExportModifier
     fn get_export_modifier(&self, enclosing_var_stmt: Node) -> ModifierList {
         if has_syntactic_modifier(enclosing_var_stmt, ModifierFlags::EXPORT) {
             let factory = self.change_tracker.node_factory();
@@ -1221,7 +1221,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         ModifierList::NIL
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:856 inferType
+    // Go: ls/codeactions_fixmissingtypeannotation.go:860 inferType
     fn infer_type(&mut self, node: Node, variable_type: TypeId) -> Node {
         self.mutated_target = false;
 
@@ -1311,7 +1311,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         self.type_to_minimized_reference_type(t, enclosing_decl, flags)
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:926 getExtraFlags
+    // Go: ls/codeactions_fixmissingtypeannotation.go:930 getExtraFlags
     fn get_extra_flags(&self, node: Node, t: TypeId) -> NodeBuilderFlags {
         if (is_variable_declaration(node)
             || (is_property_declaration(node)
@@ -1323,7 +1323,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         NodeBuilderFlags::NONE
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:936 createTypeOfFromEntityNameExpression
+    // Go: ls/codeactions_fixmissingtypeannotation.go:940 createTypeOfFromEntityNameExpression
     // createTypeOfFromEntityNameExpression creates a `typeof X` type query node.
     fn create_type_of_from_entity_name_expression(&self, node: Node) -> Node {
         let factory = self.change_tracker.node_factory();
@@ -1333,7 +1333,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         )
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:944 typeFromArraySpreadElements
+    // Go: ls/codeactions_fixmissingtypeannotation.go:948 typeFromArraySpreadElements
     // typeFromArraySpreadElements decomposes an array literal with spread elements into
     // separate variables, returning a tuple type of typeof references.
     // PORT: the Go closures capture the tracker's factory. They capture a
@@ -1370,7 +1370,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         )
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:979 typeFromObjectSpreadAssignment
+    // Go: ls/codeactions_fixmissingtypeannotation.go:983 typeFromObjectSpreadAssignment
     // typeFromObjectSpreadAssignment decomposes an object literal with spread assignments into
     // separate variables, returning an intersection type of typeof references.
     // PORT: see typeFromArraySpreadElements about the factory.
@@ -1398,7 +1398,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         )
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1010 typeFromSpreads
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1014 typeFromSpreads
     // typeFromSpreads is the generic spread decomposition function, ported from TS's typeFromSpreads.
     // It splits a literal with spread elements into separate const variables and returns a composed type.
     // PORT: Go reads `factory` here only to pass it on; the helpers read the
@@ -1475,7 +1475,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         final_type(intersection_types.as_slice())
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1055 makeSpreadVariable
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1059 makeSpreadVariable
     // makeSpreadVariable creates a const variable for a spread expression and adds it to the decomposition.
     // PORT: Go also takes `factory`; this reads the tracker's factory.
     fn make_spread_variable(
@@ -1530,7 +1530,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         new_spreads.push(create_spread(temp_name));
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1091 finalizesVariablePart
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1095 finalizesVariablePart
     // finalizesVariablePart finalizes accumulated non-spread properties into a variable.
     // PORT: Go also takes `factory`; `makeSpreadVariable` reads the tracker's factory.
     fn finalizes_variable_part(
@@ -1560,7 +1560,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1109 isConstAssertion
+// Go: ls/codeactions_fixmissingtypeannotation.go:1113 isConstAssertion
 // isConstAssertion checks if a node is an `as const` or `<const>` assertion.
 fn is_const_assertion(node: Node) -> bool {
     if is_assertion_expression(node) {
@@ -1571,7 +1571,7 @@ fn is_const_assertion(node: Node) -> bool {
 }
 
 impl<'a> IsolatedDeclarationsFixer<'a> {
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1120 relativeType
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1124 relativeType
     // relativeType creates a typeof expression for a node, used in TypePrintMode.Relative.
     // Instead of spelling out the full type, returns `typeof X` for identifiers.
     // For object/array literals with spreads, decomposes into separate variables.
@@ -1624,7 +1624,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         Node::NIL
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1173 typeToMinimizedReferenceType
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1177 typeToMinimizedReferenceType
     // typeToMinimizedReferenceType converts a type to a type node, then trims trailing
     // type arguments that match their defaults. Ported from TS's
     // services/codefixes/helpers.ts typeToMinimizedReferenceType.
@@ -1683,7 +1683,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1210 endOfRequiredTypeParameters
+// Go: ls/codeactions_fixmissingtypeannotation.go:1214 endOfRequiredTypeParameters
 // endOfRequiredTypeParameters finds the number of type arguments that are
 // actually required (i.e., differ from their defaults). Ported from TS's
 // services/codefixes/helpers.ts endOfRequiredTypeParameters.
@@ -1732,7 +1732,7 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
     type_args.len() as i32
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1247 typeParamHasDefault
+// Go: ls/codeactions_fixmissingtypeannotation.go:1251 typeParamHasDefault
 // typeParamHasDefault checks if a type parameter has a default type declaration.
 fn type_param_has_default(tp: TypeId) -> bool {
     let sym = tp.symbol();
@@ -1748,7 +1748,7 @@ fn type_param_has_default(tp: TypeId) -> bool {
 }
 
 impl<'a> IsolatedDeclarationsFixer<'a> {
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1260 addTypeToVariableLike
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1264 addTypeToVariableLike
     fn add_type_to_variable_like(&mut self, decl: Node) -> String {
         let type_node = self.infer_type(decl, TypeId::NIL);
         if type_node.is_nil() {
@@ -1780,7 +1780,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1283 typeToStringForDiag
+// Go: ls/codeactions_fixmissingtypeannotation.go:1287 typeToStringForDiag
 // typeToStringForDiag converts a type node to a string for use in diagnostic descriptions.
 // It reuses the change tracker's EmitContext so that generated identifier names are resolved
 // consistently with the actual code edits, and passes the source file so that the printer's
@@ -1812,7 +1812,7 @@ fn type_to_string_for_diag(type_node: Node, source_file: Node, ct: &change::Trac
     result
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1306 findAncestorWithMissingType
+// Go: ls/codeactions_fixmissingtypeannotation.go:1310 findAncestorWithMissingType
 // findAncestorWithMissingType walks up the ancestor chain to find a node that
 // can have a type annotation and is missing one.
 fn find_ancestor_with_missing_type(node: Node) -> Node {
@@ -1831,7 +1831,7 @@ fn find_ancestor_with_missing_type(node: Node) -> Node {
     })
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1319 findBestFittingNode
+// Go: ls/codeactions_fixmissingtypeannotation.go:1323 findBestFittingNode
 // findBestFittingNode walks up from the token to find the node that best fits the diagnostic span.
 fn find_best_fitting_node(node: Node, span: TextRange) -> Node {
     if node.is_nil() {
@@ -1859,7 +1859,7 @@ fn find_best_fitting_node(node: Node, span: TextRange) -> Node {
     node
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1341 isNamedDeclarationKind
+// Go: ls/codeactions_fixmissingtypeannotation.go:1345 isNamedDeclarationKind
 // isNamedDeclarationKind matches TS's isDeclarationKind, which is narrower than Go's IsDeclaration.
 // Go's IsDeclaration returns true for any node with DeclarationData (including CallExpression),
 // while TS's isDeclaration only returns true for specific named declaration kinds.
@@ -1905,7 +1905,7 @@ fn is_named_declaration_kind(node: Node) -> bool {
     )
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1361 isValueSignatureDeclaration
+// Go: ls/codeactions_fixmissingtypeannotation.go:1365 isValueSignatureDeclaration
 // isValueSignatureDeclaration checks if a node is a function-like declaration that produces a value.
 fn is_value_signature_declaration(node: Node) -> bool {
     is_function_expression(node)
@@ -1916,7 +1916,7 @@ fn is_value_signature_declaration(node: Node) -> bool {
         || is_constructor_declaration(node)
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1369 getIdentifierNameForNode
+// Go: ls/codeactions_fixmissingtypeannotation.go:1373 getIdentifierNameForNode
 // getIdentifierNameForNode derives a meaningful variable name from a node expression.
 // For property access expressions like `obj.foo`, returns "foo". Otherwise returns "newLocal".
 // Ported from TS's getIdentifierForNode in services/refactors/helpers.ts.
@@ -1934,7 +1934,7 @@ fn get_identifier_name_for_node(node: Node) -> String {
 }
 
 impl<'a> IsolatedDeclarationsFixer<'a> {
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1381 addSymbolToExistingImport
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1385 addSymbolToExistingImport
     // addSymbolToExistingImport finds the existing import declaration for the symbol's module
     // and adds the symbol name to the named imports.
     fn add_symbol_to_existing_import(&mut self, sym: SymbolId) {

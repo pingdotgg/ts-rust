@@ -17,17 +17,17 @@ use crate::prelude::*;
 //
 
 impl Printer {
-    // Go: printer/printer.go:2475 emitKeywordExpression
+    // Go: printer/printer.go:2474 emitKeywordExpression
     pub(crate) fn emit_keyword_expression(&mut self, node: Node) {
         self.emit_keyword_node(node);
     }
 
-    // Go: printer/printer.go:2479 emitArrayLiteralExpressionElement
+    // Go: printer/printer.go:2478 emitArrayLiteralExpressionElement
     pub(crate) fn emit_array_literal_expression_element(&mut self, node: Node) {
         self.emit_expression(node, OperatorPrecedence::SPREAD);
     }
 
-    // Go: printer/printer.go:2483 emitArrayLiteralExpression
+    // Go: printer/printer.go:2482 emitArrayLiteralExpression
     pub(crate) fn emit_array_literal_expression(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_list(
@@ -44,7 +44,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2489 emitObjectLiteralExpression
+    // Go: printer/printer.go:2488 emitObjectLiteralExpression
     pub(crate) fn emit_object_literal_expression(&mut self, node: Node) {
         let state = self.enter_node(node);
         let indented = self.should_emit_indented(node);
@@ -75,7 +75,7 @@ impl Printer {
 
     // 1..toString is a valid property access, emit a dot after the literal
     // Also emit a dot if expression is a integer const enum value - it will appear in generated code as numeric literal
-    // Go: printer/printer.go:2505 mayNeedDotDotForPropertyAccess
+    // Go: printer/printer.go:2504 mayNeedDotDotForPropertyAccess
     pub(crate) fn may_need_dot_dot_for_property_access(&mut self, expression: Node) -> bool {
         let expression = skip_partially_emitted_expressions(expression);
         if is_numeric_literal(expression) {
@@ -94,7 +94,7 @@ impl Printer {
         false
     }
 
-    // Go: printer/printer.go:2520 emitPropertyAccessExpression
+    // Go: printer/printer.go:2519 emitPropertyAccessExpression
     pub(crate) fn emit_property_access_expression(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_expression(
@@ -144,7 +144,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2553 emitElementAccessExpression
+    // Go: printer/printer.go:2552 emitElementAccessExpression
     pub(crate) fn emit_element_access_expression(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_expression(
@@ -172,12 +172,12 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2563 emitArgument
+    // Go: printer/printer.go:2562 emitArgument
     pub(crate) fn emit_argument(&mut self, node: Node) {
         self.emit_expression(node, OperatorPrecedence::SPREAD);
     }
 
-    // Go: printer/printer.go:2567 emitCallee
+    // Go: printer/printer.go:2566 emitCallee
     pub(crate) fn emit_callee(&mut self, callee: Node, parent_node: Node) {
         if self.should_emit_indirect_call(parent_node) {
             self.write_punctuation("(");
@@ -203,7 +203,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:2583 emitCallExpression
+    // Go: printer/printer.go:2582 emitCallExpression
     pub(crate) fn emit_call_expression(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_callee(node.expression(), node);
@@ -1040,7 +1040,7 @@ impl Printer {
         node
     }
 
-    // Go: printer/printer.go:3217 emitExpressionNoASI
+    // Go: printer/printer.go:3225 emitExpressionNoASI
     pub(crate) fn emit_expression_no_asi(&mut self, node: Node, precedence: OperatorPrecedence) {
         let node = self.parenthesize_expression_for_no_asi(node);
         self.emit_expression(node, precedence);
@@ -1141,7 +1141,7 @@ impl Printer {
 //
 
 impl Printer {
-    // Go: printer/printer.go:3350 emitTemplateSpan
+    // Go: printer/printer.go:3356 emitTemplateSpan
     pub(crate) fn emit_template_span(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_expression(node.expression(), OperatorPrecedence::COMMA);
@@ -1149,12 +1149,12 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3357 emitTemplateSpanNode
+    // Go: printer/printer.go:3363 emitTemplateSpanNode
     pub(crate) fn emit_template_span_node(&mut self, node: Node) {
         self.emit_template_span(node);
     }
 
-    // Go: printer/printer.go:3361 emitSemicolonClassElement
+    // Go: printer/printer.go:3367 emitSemicolonClassElement
     pub(crate) fn emit_semicolon_class_element(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_trailing_semicolon();
@@ -1167,7 +1167,7 @@ impl Printer {
 //
 
 impl Printer {
-    // Go: printer/printer.go:3371 isEmptyBlock
+    // Go: printer/printer.go:3377 isEmptyBlock
     pub(crate) fn is_empty_block(&self, block: Node, statements: NodeList) -> bool {
         statements.nodes().is_empty()
             && self.current_source_file.as_ref().is_none_or(|file| {
@@ -1175,7 +1175,7 @@ impl Printer {
             })
     }
 
-    // Go: printer/printer.go:3376 emitBlock
+    // Go: printer/printer.go:3382 emitBlock
     pub(crate) fn emit_block(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.generate_names(node);
@@ -1209,7 +1209,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3390 emitVariableStatement
+    // Go: printer/printer.go:3396 emitVariableStatement
     pub(crate) fn emit_variable_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1218,7 +1218,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3398 emitEmptyStatement
+    // Go: printer/printer.go:3404 emitEmptyStatement
     pub(crate) fn emit_empty_statement(&mut self, node: Node, is_embedded_statement: bool) {
         let state = self.enter_node(node);
 
@@ -1232,7 +1232,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3411 emitExpressionStatement
+    // Go: printer/printer.go:3417 emitExpressionStatement
     pub(crate) fn emit_expression_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         let is_json = self
@@ -1276,7 +1276,7 @@ impl Printer {
     // instead of:
     //
     //	(function() { }())   -- parens around entire call
-    // Go: printer/printer.go:3451 emitIIFEWithParenthesizedCallee
+    // Go: printer/printer.go:3457 emitIIFEWithParenthesizedCallee
     pub(crate) fn emit_iife_with_parenthesized_callee(&mut self, node: Node) {
         // Walk through PartiallyEmittedExpression wrappers to find the call
         let call = skip_partially_emitted_expressions(node);
@@ -1298,7 +1298,7 @@ impl Printer {
         self.exit_node(call, state);
     }
 
-    // Go: printer/printer.go:3465 emitIfStatement
+    // Go: printer/printer.go:3471 emitIfStatement
     pub(crate) fn emit_if_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         let pos = self.emit_token(SyntaxKind::IfKeyword, node.pos(), WriteKind::KEYWORD, node);
@@ -1335,7 +1335,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3486 emitWhileClause
+    // Go: printer/printer.go:3492 emitWhileClause
     pub(crate) fn emit_while_clause(&mut self, node: Node, expression: Node, start_pos: i32) {
         let pos = self.emit_token(
             SyntaxKind::WhileKeyword,
@@ -1359,7 +1359,7 @@ impl Printer {
         );
     }
 
-    // Go: printer/printer.go:3494 emitDoStatement
+    // Go: printer/printer.go:3500 emitDoStatement
     pub(crate) fn emit_do_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(SyntaxKind::DoKeyword, node.pos(), WriteKind::KEYWORD, node);
@@ -1375,7 +1375,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3509 emitWhileStatement
+    // Go: printer/printer.go:3515 emitWhileStatement
     pub(crate) fn emit_while_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_while_clause(node, node.expression(), node.pos());
@@ -1383,7 +1383,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3516 emitForInitializer
+    // Go: printer/printer.go:3522 emitForInitializer
     pub(crate) fn emit_for_initializer(&mut self, node: Node) {
         if node.kind() == SyntaxKind::VariableDeclarationList {
             self.emit_variable_declaration_list(node);
@@ -1392,7 +1392,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:3524 emitForStatement
+    // Go: printer/printer.go:3530 emitForStatement
     pub(crate) fn emit_for_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         let mut pos = self.emit_token(SyntaxKind::ForKeyword, node.pos(), WriteKind::KEYWORD, node);
@@ -1439,7 +1439,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3550 emitForInStatement
+    // Go: printer/printer.go:3556 emitForInStatement
     pub(crate) fn emit_for_in_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         let pos = self.emit_token(SyntaxKind::ForKeyword, node.pos(), WriteKind::KEYWORD, node);
@@ -1470,7 +1470,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3565 emitForOfStatement
+    // Go: printer/printer.go:3571 emitForOfStatement
     pub(crate) fn emit_for_of_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         let open_paren_pos =
@@ -1506,7 +1506,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3584 emitContinueStatement
+    // Go: printer/printer.go:3590 emitContinueStatement
     pub(crate) fn emit_continue_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(
@@ -1523,7 +1523,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3595 emitBreakStatement
+    // Go: printer/printer.go:3601 emitBreakStatement
     pub(crate) fn emit_break_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(
@@ -1540,7 +1540,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3606 emitReturnStatement
+    // Go: printer/printer.go:3612 emitReturnStatement
     pub(crate) fn emit_return_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(
@@ -1557,7 +1557,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3617 emitWithStatement
+    // Go: printer/printer.go:3623 emitWithStatement
     pub(crate) fn emit_with_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         let pos = self.emit_token(
@@ -1584,7 +1584,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3628 emitSwitchStatement
+    // Go: printer/printer.go:3634 emitSwitchStatement
     pub(crate) fn emit_switch_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         let pos = self.emit_token(
@@ -1612,7 +1612,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3640 emitLabeledStatement
+    // Go: printer/printer.go:3646 emitLabeledStatement
     pub(crate) fn emit_labeled_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_label_identifier(node.label());
@@ -1633,7 +1633,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3656 emitThrowStatement
+    // Go: printer/printer.go:3662 emitThrowStatement
     pub(crate) fn emit_throw_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(
@@ -1648,7 +1648,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3665 emitTryStatement
+    // Go: printer/printer.go:3671 emitTryStatement
     pub(crate) fn emit_try_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(SyntaxKind::TryKeyword, node.pos(), WriteKind::KEYWORD, node);
@@ -1678,7 +1678,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3683 emitDebuggerStatement
+    // Go: printer/printer.go:3689 emitDebuggerStatement
     pub(crate) fn emit_debugger_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(
@@ -1691,13 +1691,13 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3690 emitNotEmittedStatement
+    // Go: printer/printer.go:3696 emitNotEmittedStatement
     pub(crate) fn emit_not_emitted_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:3694 emitNotEmittedTypeElement
+    // Go: printer/printer.go:3700 emitNotEmittedTypeElement
     pub(crate) fn emit_not_emitted_type_element(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.exit_node(node, state);

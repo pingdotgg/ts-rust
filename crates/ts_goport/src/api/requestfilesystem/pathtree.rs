@@ -249,7 +249,7 @@ pub fn entries(node: Option<&RequestPathNodeRef>) -> (vfs::Entries, bool) {
     (entries, true)
 }
 
-// Go: api/requestfilesystem/pathtree.go:170 composeRequestPaths
+// Go: api/requestfilesystem/pathtree.go:171 composeRequestPaths
 pub fn compose_request_paths(
     base: Option<RequestPathNodeRef>,
     overlay: Option<&RequestPathNodeRef>,
@@ -418,7 +418,7 @@ pub fn contains_file_ancestor(node: Option<&RequestPathNodeRef>, path: &tspath::
     false
 }
 
-// Go: api/requestfilesystem/pathtree.go:265 requestPathContains
+// Go: api/requestfilesystem/pathtree.go:267 requestPathContains
 pub fn request_path_contains(parent: &tspath::Path, path: &tspath::Path) -> bool {
     parent.contains_path(path)
 }

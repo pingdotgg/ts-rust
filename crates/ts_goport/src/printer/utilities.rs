@@ -909,7 +909,7 @@ pub(crate) fn is_synthesized_for_emit(node: Node) -> bool {
     node_is_synthesized(node) || node.flags().intersects(NodeFlags::SYNTHESIZED)
 }
 
-// Go: printer/utilities.go:631 mixingBinaryOperatorsRequiresParentheses
+// Go: printer/utilities.go:661 mixingBinaryOperatorsRequiresParentheses
 pub(crate) fn mixing_binary_operators_requires_parentheses(a: SyntaxKind, b: SyntaxKind) -> bool {
     if a == SyntaxKind::QuestionQuestionToken {
         return b == SyntaxKind::AmpersandAmpersandToken || b == SyntaxKind::BarBarToken;
@@ -920,7 +920,7 @@ pub(crate) fn mixing_binary_operators_requires_parentheses(a: SyntaxKind, b: Syn
     false
 }
 
-// Go: printer/utilities.go:641 isImmediatelyInvokedFunctionExpressionOrArrowFunction
+// Go: printer/utilities.go:671 isImmediatelyInvokedFunctionExpressionOrArrowFunction
 pub(crate) fn is_immediately_invoked_function_expression_or_arrow_function(node: Node) -> bool {
     let node = skip_partially_emitted_expressions(node);
     if !is_call_expression(node) {
@@ -930,12 +930,12 @@ pub(crate) fn is_immediately_invoked_function_expression_or_arrow_function(node:
     is_function_expression(node) || is_arrow_function(node)
 }
 
-// Go: printer/utilities.go:650 hasLeadingHash
+// Go: printer/utilities.go:680 hasLeadingHash
 fn has_leading_hash(text: &str) -> bool {
     !text.is_empty() && text.as_bytes()[0] == b'#'
 }
 
-// Go: printer/utilities.go:654 removeLeadingHash
+// Go: printer/utilities.go:684 removeLeadingHash
 pub(crate) fn remove_leading_hash(text: &str) -> &str {
     if has_leading_hash(text) {
         &text[1..]
@@ -944,7 +944,7 @@ pub(crate) fn remove_leading_hash(text: &str) -> &str {
     }
 }
 
-// Go: printer/utilities.go:662 ensureLeadingHash
+// Go: printer/utilities.go:692 ensureLeadingHash
 pub(crate) fn ensure_leading_hash(text: &str) -> String {
     if has_leading_hash(text) {
         text.to_string()
@@ -953,7 +953,7 @@ pub(crate) fn ensure_leading_hash(text: &str) -> String {
     }
 }
 
-// Go: printer/utilities.go:670 FormatGeneratedName
+// Go: printer/utilities.go:700 FormatGeneratedName
 pub fn format_generated_name(private_name: bool, prefix: &str, base: &str, suffix: &str) -> String {
     let name = format!(
         "{}{}{}",
@@ -967,12 +967,12 @@ pub fn format_generated_name(private_name: bool, prefix: &str, base: &str, suffi
     name
 }
 
-// Go: printer/utilities.go:678 isASCIIWordCharacter
+// Go: printer/utilities.go:708 isASCIIWordCharacter
 fn is_ascii_word_character(ch: char) -> bool {
     is_ascii_letter(ch) || is_digit(ch) || ch == '_'
 }
 
-// Go: printer/utilities.go:682 makeIdentifierFromModuleName
+// Go: printer/utilities.go:712 makeIdentifierFromModuleName
 // PORT: Go reads the bytes of the Go string. `module_name` is a port form
 // (see `scanner_util::GO_STRING_MARKER`), so this reads its Go bytes. Each
 // byte that is not ASCII becomes '_', so the kept bytes are ASCII.
@@ -1014,7 +1014,7 @@ fn decode_rune_in_string(text: &str, pos: usize) -> (char, usize) {
     }
 }
 
-// Go: printer/utilities.go:722 skipWhiteSpaceSingleLine
+// Go: printer/utilities.go:752 skipWhiteSpaceSingleLine
 // PORT: byte positions are `usize` in these private scanning helpers.
 fn skip_white_space_single_line(text: &str, pos: &mut usize) {
     while *pos < text.len() {
@@ -1026,14 +1026,14 @@ fn skip_white_space_single_line(text: &str, pos: &mut usize) {
     }
 }
 
-// Go: printer/utilities.go:732 matchWhiteSpaceSingleLine
+// Go: printer/utilities.go:762 matchWhiteSpaceSingleLine
 fn match_white_space_single_line(text: &str, pos: &mut usize) -> bool {
     let start_pos = *pos;
     skip_white_space_single_line(text, pos);
     *pos != start_pos
 }
 
-// Go: printer/utilities.go:738 matchRune
+// Go: printer/utilities.go:768 matchRune
 fn match_rune(text: &str, pos: &mut usize, expected: char) -> bool {
     let (ch, size) = decode_rune_in_string(text, *pos);
     if ch == expected {
@@ -1043,7 +1043,7 @@ fn match_rune(text: &str, pos: &mut usize, expected: char) -> bool {
     false
 }
 
-// Go: printer/utilities.go:747 matchString
+// Go: printer/utilities.go:777 matchString
 fn match_string(text: &str, pos: &mut usize, expected: &str) -> bool {
     let mut text_pos = *pos;
     let mut expected_pos = 0usize;
@@ -1064,7 +1064,7 @@ fn match_string(text: &str, pos: &mut usize, expected: &str) -> bool {
     true
 }
 
-// Go: printer/utilities.go:767 matchQuotedString
+// Go: printer/utilities.go:797 matchQuotedString
 fn match_quoted_string(text: &str, pos: &mut usize) -> bool {
     let mut text_pos = *pos;
     let quote_char;
@@ -1086,7 +1086,7 @@ fn match_quoted_string(text: &str, pos: &mut usize) -> bool {
     false
 }
 
-// Go: printer/utilities.go:795 IsRecognizedTripleSlashComment
+// Go: printer/utilities.go:825 IsRecognizedTripleSlashComment
 // /// <reference path="..." />
 // /// <reference types="..." />
 // /// <reference lib="..." />
@@ -1152,7 +1152,7 @@ pub fn is_recognized_triple_slash_comment(text: &str, comment_range: CommentRang
     false
 }
 
-// Go: printer/utilities.go:852 isJSDocLikeText
+// Go: printer/utilities.go:882 isJSDocLikeText
 // PORT: Go `comment.Len()` counts Go bytes (`comment_go_len_at_least`).
 // The bytes at `pos+2` and `pos+3` follow the ASCII `/*`: a byte there is
 // ASCII in the port form exactly when it is in Go, so the compares agree.
@@ -1164,7 +1164,7 @@ pub(crate) fn is_js_doc_like_text(text: &str, comment: CommentRange) -> bool {
         && bytes[(comment.pos() + 3) as usize] != b'/'
 }
 
-// Go: printer/utilities.go:859 IsPinnedComment
+// Go: printer/utilities.go:889 IsPinnedComment
 // PORT: Go `comment.Len() > 5` counts Go bytes (`comment_go_len_at_least`).
 pub fn is_pinned_comment(text: &str, comment: CommentRange) -> bool {
     comment.kind == SyntaxKind::MultiLineCommentTrivia
@@ -1185,7 +1185,7 @@ fn comment_go_len_at_least(text: &str, comment: CommentRange, n: i32) -> bool {
                 >= n as usize)
 }
 
-// Go: printer/utilities.go:865 calculateIndent
+// Go: printer/utilities.go:895 calculateIndent
 pub(crate) fn calculate_indent(text: &str, mut pos: i32, end: i32) -> i32 {
     let mut current_line_indent = 0;
     let indent_size = get_default_indent_size();
@@ -1207,7 +1207,7 @@ pub(crate) fn calculate_indent(text: &str, mut pos: i32, end: i32) -> i32 {
     current_line_indent
 }
 
-// Go: printer/utilities.go:894 lineCharacterCache
+// Go: printer/utilities.go:924 lineCharacterCache
 // lineCharacterCache provides cached line/character lookups for a source file,
 // optimized for monotonically increasing positions (e.g., during source map emit).
 //
@@ -1224,7 +1224,7 @@ pub(crate) struct LineCharacterCache {
     has_cached: bool,
 }
 
-// Go: printer/utilities.go:903 newLineCharacterCache
+// Go: printer/utilities.go:933 newLineCharacterCache
 pub(crate) fn new_line_character_cache(source: SourceMapSource) -> LineCharacterCache {
     LineCharacterCache {
         source,
@@ -1236,7 +1236,7 @@ pub(crate) fn new_line_character_cache(source: SourceMapSource) -> LineCharacter
 }
 
 impl LineCharacterCache {
-    // Go: printer/utilities.go:912 getLineAndCharacter
+    // Go: printer/utilities.go:942 getLineAndCharacter
     // getLineAndCharacter returns the 0-based line number and UTF-16 code unit
     // offset from the start of that line for the given byte position.
     // PORT: `pos` can be inside a char (a skipped token of a parse error can

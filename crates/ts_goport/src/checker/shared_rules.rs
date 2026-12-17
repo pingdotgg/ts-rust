@@ -1361,7 +1361,7 @@ impl Checker {
         }
     }
 
-    /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
+    /// Go's `isDeeplyNestedType` (relater.go:788) for type references. Another
     /// type has the same recursion identity for each creator. `None` when `t` is
     /// not nested with other creators.
     #[inline(never)]

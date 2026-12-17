@@ -21,7 +21,7 @@ use crate::printer::{AutoGenerateOptions, EmitFlags, GeneratedIdentifierFlags};
 use crate::transformers::utilities::is_simple_inlineable_expression;
 
 impl DeclarationTransformer<'_> {
-    // Go: transformers/declarations/transform.go:1538 DeclarationTransformer.wrapInCJSExportNamespace
+    // Go: transformers/declarations/transform.go:1598 DeclarationTransformer.wrapInCJSExportNamespace
     pub(crate) fn wrap_in_cjs_export_namespace(&mut self, content: Node) -> Node {
         if self.cjs_export_assignment_name.is_nil() {
             return content;
@@ -37,7 +37,7 @@ impl DeclarationTransformer<'_> {
                 ec.factory().new_modifier(SyntaxKind::DeclareKeyword),
             );
         }
-        // PORT: `strip_declare_modifiers` is Go `stripDeclareModifiers` (transform.go:2689).
+        // PORT: `strip_declare_modifiers` is Go `stripDeclareModifiers` (transform.go:2771).
         members = self
             .with(Self::strip_declare_modifiers)
             .visit_slice(&members);
@@ -51,7 +51,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1576 DeclarationTransformer.transformClassExpressionToDeclaration
+    // Go: transformers/declarations/transform.go:1636 DeclarationTransformer.transformClassExpressionToDeclaration
     // transformClassExpressionToDeclaration converts a class expression into a class declaration
     // for use in CJS export declarations (e.g., exports.K = class K {} or module.exports = class Thing {}).
     // This delegates to the shared buildClassMembers helper to stay in sync with transformClassDeclaration.
@@ -88,7 +88,7 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:1603 DeclarationTransformer.rewriteModuleSpecifier (ts#64581)
+    // Go: transformers/declarations/transform.go:1663 DeclarationTransformer.rewriteModuleSpecifier (ts#64581)
     /// ts#64581: with `rewriteRelativeImportExtensions`, a relative specifier
     /// that a content mapper rewrite matches gets its output extension.
     pub(crate) fn rewrite_module_specifier(&mut self, parent: Node, input: Node) -> Node {
@@ -140,13 +140,13 @@ impl DeclarationTransformer<'_> {
         input
     }
 
-    // Go: transformers/declarations/transform.go:1625 DeclarationTransformer.preserveJsDoc
+    // Go: transformers/declarations/transform.go:1686 DeclarationTransformer.preserveJsDoc
     pub(crate) fn preserve_js_doc(&mut self, updated: Node, original: Node) {
         // Copy comment range from original to updated node so JSDoc comments are preserved
         self.emit_context.assign_comment_range(updated, original);
     }
 
-    // Go: transformers/declarations/transform.go:1630 DeclarationTransformer.preservePartialJsDoc
+    // Go: transformers/declarations/transform.go:1691 DeclarationTransformer.preservePartialJsDoc
     pub(crate) fn preserve_partial_js_doc(&mut self, updated: Node, original: Node) {
         if !original.flags().intersects(NodeFlags::REPARSED) {
             return;
@@ -171,7 +171,7 @@ impl DeclarationTransformer<'_> {
         );
     }
 
-    // Go: transformers/declarations/transform.go:1646 DeclarationTransformer.removeAllComments
+    // Go: transformers/declarations/transform.go:1707 DeclarationTransformer.removeAllComments
     pub(crate) fn remove_all_comments(&mut self, node: Node) {
         self.emit_context
             .add_emit_flags(node, EmitFlags::NO_COMMENTS);
@@ -180,7 +180,7 @@ impl DeclarationTransformer<'_> {
         // emitNode.trailingComments = undefined;
     }
 
-    // Go: transformers/declarations/transform.go:1653 DeclarationTransformer.ensureType
+    // Go: transformers/declarations/transform.go:1714 DeclarationTransformer.ensureType
     pub(crate) fn ensure_type(&mut self, node: Node, ignore_private: bool) -> Node {
         let ec = self.emit_context;
         if !ignore_private
@@ -279,7 +279,7 @@ impl DeclarationTransformer<'_> {
         type_node
     }
 
-    // Go: transformers/declarations/transform.go:1717 DeclarationTransformer.shouldPrintWithInitializer
+    // Go: transformers/declarations/transform.go:1778 DeclarationTransformer.shouldPrintWithInitializer
     pub(crate) fn should_print_with_initializer(&mut self, node: Node) -> bool {
         can_have_literal_initializer(&*self.resolver, node)
             && node.initializer().is_some()
@@ -288,7 +288,7 @@ impl DeclarationTransformer<'_> {
                 .is_literal_const_declaration(self.emit_context.most_original(node))
     }
 
-    // Go: transformers/declarations/transform.go:1721 DeclarationTransformer.checkEntityNameVisibility
+    // Go: transformers/declarations/transform.go:1782 DeclarationTransformer.checkEntityNameVisibility
     pub(crate) fn check_entity_name_visibility(
         &mut self,
         entity_name: Node,
@@ -301,7 +301,7 @@ impl DeclarationTransformer<'_> {
             .handle_symbol_accessibility_error(visibility_result);
     }
 
-    // Go: transformers/declarations/transform.go:1727 DeclarationTransformer.transformTopLevelDeclaration
+    // Go: transformers/declarations/transform.go:1788 DeclarationTransformer.transformTopLevelDeclaration
     // Transforms the direct child of a source file into zero or more replacement statements
     pub(crate) fn transform_top_level_declaration(&mut self, input: Node) -> Node {
         {
@@ -398,7 +398,7 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:1807 DeclarationTransformer.transformTypeAliasDeclaration
+    // Go: transformers/declarations/transform.go:1871 DeclarationTransformer.transformTypeAliasDeclaration
     pub(crate) fn transform_type_alias_declaration(&mut self, input: Node) -> Node {
         self.needs_declare = false;
         let ec = self.emit_context;
@@ -420,7 +420,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1823 DeclarationTransformer.transformInterfaceDeclaration
+    // Go: transformers/declarations/transform.go:1887 DeclarationTransformer.transformInterfaceDeclaration
     pub(crate) fn transform_interface_declaration(&mut self, input: Node) -> Node {
         let modifiers = self.ensure_modifiers(input);
         let name = input.name();
@@ -438,7 +438,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1834 DeclarationTransformer.transformFunctionDeclaration
+    // Go: transformers/declarations/transform.go:1898 DeclarationTransformer.transformFunctionDeclaration
     pub(crate) fn transform_function_declaration(&mut self, input: Node) -> Node {
         if self.resolver.is_expando_function_declaration(input) {
             SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
@@ -464,7 +464,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1851 DeclarationTransformer.transformModuleDeclaration
+    // Go: transformers/declarations/transform.go:1915 DeclarationTransformer.transformModuleDeclaration
     pub(crate) fn transform_module_declaration(&mut self, input: Node) -> Node {
         let f = self.emit_context.factory();
         // !!! TODO: module declarations are now parsed into nested module objects with export modifiers
@@ -556,7 +556,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1928 DeclarationTransformer.stripExportModifiers
+    // Go: transformers/declarations/transform.go:1992 DeclarationTransformer.stripExportModifiers
     pub(crate) fn strip_export_modifiers(&mut self, statement: Node) -> Node {
         if statement.is_nil() {
             return Node::NIL;
@@ -589,7 +589,7 @@ impl DeclarationTransformer<'_> {
         )
     }
 
-    // Go: transformers/declarations/transform.go:1951 DeclarationTransformer.buildClassMembers
+    // Go: transformers/declarations/transform.go:2015 DeclarationTransformer.buildClassMembers
     // buildClassMembers builds the member list for a class-like node (ClassDeclaration or ClassExpression).
     // It handles parameter properties, private identifiers, late-bound index signatures, and visited members.
     // Extra members (e.g., this-property assignments from JS files) can be passed via extraMembers.
@@ -674,7 +674,7 @@ impl DeclarationTransformer<'_> {
         ec.factory().new_node_list(&member_nodes)
     }
 
-    // Go: transformers/declarations/transform.go:2010 DeclarationTransformer.transformClassDeclaration
+    // Go: transformers/declarations/transform.go:2074 DeclarationTransformer.transformClassDeclaration
     pub(crate) fn transform_class_declaration(&mut self, input: Node) -> Node {
         let previous_enclosing_declaration = self.enclosing_declaration;
         self.enclosing_declaration = input;
@@ -878,7 +878,7 @@ impl DeclarationTransformer<'_> {
             .visit_each_child(node)
     }
 
-    // Go: transformers/declarations/transform.go:2195 DeclarationTransformer.collectThisPropertyAssignments
+    // Go: transformers/declarations/transform.go:2259 DeclarationTransformer.collectThisPropertyAssignments
     // collectThisPropertyAssignments finds `this.x = expr` assignments in constructors, methods, and static blocks
     // of JS classes and synthesizes PropertyDeclaration nodes for each unique property name.
     pub(crate) fn collect_this_property_assignments(&mut self, class_node: Node) -> Nodes {
@@ -910,7 +910,7 @@ impl DeclarationTransformer<'_> {
     }
 }
 
-// Go: transformers/declarations/transform.go:1564 isCommonJSAliasExport
+// Go: transformers/declarations/transform.go:1624 isCommonJSAliasExport
 pub(crate) fn is_common_js_alias_export(node: Node) -> bool {
     if is_binary_expression(node) && is_identifier(node.right()) {
         let symbol = node.symbol();
@@ -921,7 +921,7 @@ pub(crate) fn is_common_js_alias_export(node: Node) -> bool {
     false
 }
 
-// Go: transformers/declarations/transform.go:2177 isClassExtendingNull
+// Go: transformers/declarations/transform.go:2241 isClassExtendingNull
 pub(crate) fn is_class_extending_null(node: Node) -> bool {
     if node.is_nil() {
         return false;

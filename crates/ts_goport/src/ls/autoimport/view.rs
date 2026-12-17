@@ -23,7 +23,7 @@ use crate::lsp::lsproto;
 use crate::modulespecifiers;
 use std::cell::Cell;
 
-// Go: ls/autoimport/view.go:21 View
+// Go: ls/autoimport/view.go:19 View
 // PORT: Go `checker *checker.Checker` (ts#64178) is not a field; see
 // `new_view`.
 // PORT: Go `*collections.Set[string]` `conditions` is never nil after
@@ -50,7 +50,7 @@ pub struct View {
     pub should_use_require_for_fixes: Cell<Option<bool>>,
 }
 
-// Go: ls/autoimport/view.go:37 NewView
+// Go: ls/autoimport/view.go:35 NewView
 // PORT: Go takes `typeChecker` and stores it in the view (ts#64178). The
 // Rust checker is a `RefCell` that the caller already borrows, so the view
 // does not keep it: the methods that read Go `v.checker` take `ch` (see
@@ -103,7 +103,7 @@ pub fn new_view(
 }
 
 impl View {
-    // Go: ls/autoimport/view.go:58 getAllowedEndings
+    // Go: ls/autoimport/view.go:56 getAllowedEndings
     pub fn get_allowed_endings(&self) -> Vec<modulespecifiers::ModuleSpecifierEnding> {
         if self.allowed_endings.borrow().is_none() {
             let resolution_mode = self
@@ -127,7 +127,7 @@ impl View {
     }
 }
 
-// Go: ls/autoimport/view.go:73 QueryKind
+// Go: ls/autoimport/view.go:71 QueryKind
 go_enum!(QueryKind, i32 {
     WORD_PREFIX = 0; // QueryKindWordPrefix
     EXACT_MATCH = 1; // QueryKindExactMatch
@@ -135,7 +135,7 @@ go_enum!(QueryKind, i32 {
 });
 
 impl View {
-    // Go: ls/autoimport/view.go:81 Search
+    // Go: ls/autoimport/view.go:79 Search
     // PORT: `search_exported`, because Go also has the unexported `search`.
     // Go `bucket.Index` is a pointer; a nil index panics as in Go.
     pub fn search_exported(&self, query: &str, kind: QueryKind) -> Vec<Rc<Export>> {
@@ -156,7 +156,7 @@ impl View {
         self.search(&search_fn)
     }
 
-    // Go: ls/autoimport/view.go:98 SearchByExportID
+    // Go: ls/autoimport/view.go:96 SearchByExportID
     pub fn search_by_export_id(&self, id: &ExportID) -> Vec<Rc<Export>> {
         let search = |bucket: &RegistryBucket| -> Vec<Rc<Export>> {
             let index = bucket
@@ -175,7 +175,7 @@ impl View {
         self.search(&search)
     }
 
-    // Go: ls/autoimport/view.go:108 search
+    // Go: ls/autoimport/view.go:106 search
     // PORT: Go `*collections.Set[string]` `allowedPackages` is
     // `Option<FxHashSet<String>>` (`None` is nil).
     pub fn search(
@@ -276,7 +276,7 @@ impl View {
     }
 }
 
-// Go: ls/autoimport/view.go:175 FixAndExport
+// Go: ls/autoimport/view.go:173 FixAndExport
 #[derive(Clone, Debug)]
 pub struct FixAndExport {
     pub fix: Rc<Fix>,
@@ -284,7 +284,7 @@ pub struct FixAndExport {
 }
 
 impl View {
-    // Go: ls/autoimport/view.go:180 GetCompletions
+    // Go: ls/autoimport/view.go:178 GetCompletions
     // PORT: `ch` is the request checker, Go `v.checker` (ts#64178); the
     // caller passes it (as the pinned ImportAdder decision does).
     // Go `grouped` is a map: `IndexMap` in insertion order.

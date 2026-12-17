@@ -36,7 +36,7 @@ use ts_goport::lsp::lspwatcher::{
 
 use super::fswatch_watcher::{TmpDir, new_tmp_dir};
 
-// Go: lspwatcher_test.go:21 waitFor
+// Go: lspwatcher_test.go:23 waitFor
 fn wait_for(mut cond: impl FnMut() -> bool, msg: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -99,7 +99,7 @@ fn ev(kind: EventKind, path: &str) -> Event {
     }
 }
 
-// Go: lspwatcher_test.go:167 fakeBackend
+// Go: lspwatcher_test.go:201 fakeBackend
 #[derive(Default)]
 struct FakeShared {
     by_dir: RefCell<IndexMap<String, LocalWatchCallback>>,
@@ -121,19 +121,19 @@ impl FakeShared {
         }
     }
 
-    // Go: lspwatcher_test.go:203 watchedDirs
+    // Go: lspwatcher_test.go:237 watchedDirs
     fn watched_dirs(&self) -> Vec<String> {
         self.apply_closes();
         self.by_dir.borrow().keys().cloned().collect()
     }
 
-    // Go: lspwatcher_test.go:213 isWatching
+    // Go: lspwatcher_test.go:247 isWatching
     fn is_watching(&self, dir: &str) -> bool {
         self.apply_closes();
         self.by_dir.borrow().contains_key(dir)
     }
 
-    // Go: lspwatcher_test.go:220 emit
+    // Go: lspwatcher_test.go:254 emit
     fn emit(&self, dir: &str, events: Vec<Event>, err: Option<GoError>) {
         self.apply_closes();
         let cb = self.by_dir.borrow().get(dir).cloned();
@@ -142,7 +142,7 @@ impl FakeShared {
         }
     }
 
-    // Go: lspwatcher_test.go:229 emitAll
+    // Go: lspwatcher_test.go:265 emitAll
     fn emit_all(&self, events: Vec<Event>, err: Option<GoError>) {
         self.apply_closes();
         let cbs: Vec<LocalWatchCallback> = self.by_dir.borrow().values().cloned().collect();
@@ -154,14 +154,14 @@ impl FakeShared {
 
 struct FakeBackend(Rc<FakeShared>);
 
-// Go: lspwatcher_test.go:175 newFakeBackend
+// Go: lspwatcher_test.go:209 newFakeBackend
 fn new_fake_backend() -> (Rc<FakeShared>, Box<dyn WatcherBackend>) {
     let shared = Rc::new(FakeShared::default());
     (shared.clone(), Box::new(FakeBackend(shared)))
 }
 
 impl WatcherBackend for FakeBackend {
-    // Go: lspwatcher_test.go:184 WatchDirectory
+    // Go: lspwatcher_test.go:218 WatchDirectory
     fn watch_directory(
         &self,
         dir: &str,
@@ -182,7 +182,7 @@ impl WatcherBackend for FakeBackend {
     }
 }
 
-// Go: lspwatcher_test.go:241 fakeWatch
+// Go: lspwatcher_test.go:279 fakeWatch
 struct FakeWatch {
     dir: String,
     closes: Arc<Mutex<Vec<String>>>,
@@ -246,7 +246,7 @@ fn run_child(which: &str) {
     );
 }
 
-// Go: lspwatcher_test.go:33 TestWatcher_CreateChangeDelete (body)
+// Go: lspwatcher_test.go:35 TestWatcher_CreateChangeDelete (body)
 fn create_change_delete_body() {
     let (_guard, dir) = temp_dir();
     let (got, on_changes) = collector();
@@ -270,13 +270,13 @@ fn create_change_delete_body() {
         .unwrap_or_else(|e| panic!("{}", e.error()));
 }
 
-// Go: lspwatcher_test.go:33 TestWatcher_CreateChangeDelete
+// Go: lspwatcher_test.go:35 TestWatcher_CreateChangeDelete
 #[test]
 fn test_watcher_create_change_delete() {
     run_child("CreateChangeDelete");
 }
 
-// Go: lspwatcher_test.go:100 TestWatcher_KindFilter
+// Go: lspwatcher_test.go:105 TestWatcher_KindFilter
 #[test]
 fn test_watcher_kind_filter() {
     let (_guard, dir) = temp_dir();
@@ -305,7 +305,7 @@ fn test_watcher_kind_filter() {
     }
 }
 
-// Go: lspwatcher_test.go:151 TestRootFromGlob
+// Go: lspwatcher_test.go:155 TestRootFromGlob
 #[test]
 fn test_root_from_glob() {
     let cases = [
@@ -321,7 +321,7 @@ fn test_root_from_glob() {
     }
 }
 
-// Go: lspwatcher_test.go:170 TestWatchRootFromRelativePattern (ts#64159)
+// Go: lspwatcher_test.go:174 TestWatchRootFromRelativePattern (ts#64159)
 #[test]
 fn test_watch_root_from_relative_pattern() {
     use ts_goport::lsp::lsproto::{RelativePattern, URI, WorkspaceFolderOrURI};
@@ -353,7 +353,7 @@ fn test_watch_root_from_relative_pattern() {
     }
 }
 
-// Go: lspwatcher_test.go:245 TestWatcher_BookkeepingAndOverflow
+// Go: lspwatcher_test.go:283 TestWatcher_BookkeepingAndOverflow
 #[test]
 fn test_watcher_bookkeeping_and_overflow() {
     let (_guard, dir) = temp_dir();
@@ -388,7 +388,7 @@ fn test_watcher_bookkeeping_and_overflow() {
     assert!(w.watch_files("id3", &[]).is_err(), "expected closed error");
 }
 
-// Go: lspwatcher_test.go:298 TestWatcher_NonRecursiveGlobIsNotRecursive
+// Go: lspwatcher_test.go:337 TestWatcher_NonRecursiveGlobIsNotRecursive
 #[test]
 fn test_watcher_non_recursive_glob_is_not_recursive() {
     let (_guard, dir) = temp_dir();
@@ -419,7 +419,7 @@ fn test_watcher_non_recursive_glob_is_not_recursive() {
     );
 }
 
-// Go: lspwatcher_test.go:336 TestWatcher_RealBackend_MissingThenCreate (body)
+// Go: lspwatcher_test.go:371 TestWatcher_RealBackend_MissingThenCreate (body)
 fn missing_then_create_body() {
     let (_guard, base) = temp_dir();
     let (got, on_changes) = collector();
@@ -446,13 +446,13 @@ fn missing_then_create_body() {
     );
 }
 
-// Go: lspwatcher_test.go:336 TestWatcher_RealBackend_MissingThenCreate
+// Go: lspwatcher_test.go:371 TestWatcher_RealBackend_MissingThenCreate
 #[test]
 fn test_watcher_real_backend_missing_then_create() {
     run_child("MissingThenCreate");
 }
 
-// Go: lspwatcher_test.go:393 TestWatcher_MissingDirectoryTracksAncestor
+// Go: lspwatcher_test.go:434 TestWatcher_MissingDirectoryTracksAncestor
 #[test]
 fn test_watcher_missing_directory_tracks_ancestor() {
     let fs = wrapped_os_fs();
@@ -489,7 +489,7 @@ fn test_watcher_missing_directory_tracks_ancestor() {
     );
 }
 
-// Go: lspwatcher_test.go:428 TestWatcher_MissingDirectoryPromotesOnCreate
+// Go: lspwatcher_test.go:470 TestWatcher_MissingDirectoryPromotesOnCreate
 #[test]
 fn test_watcher_missing_directory_promotes_on_create() {
     let fs = wrapped_os_fs();
@@ -532,7 +532,7 @@ fn test_watcher_missing_directory_promotes_on_create() {
     );
 }
 
-// Go: lspwatcher_test.go:487 TestWatcher_MultiLevelDescend
+// Go: lspwatcher_test.go:534 TestWatcher_MultiLevelDescend
 #[test]
 fn test_watcher_multi_level_descend() {
     let fs = wrapped_os_fs();
@@ -586,7 +586,7 @@ fn test_watcher_multi_level_descend() {
     wait_for(|| backend.is_watching(&abc_dir), "promote to target a/b/c");
 }
 
-// Go: lspwatcher_test.go:535 TestWatcher_AtomicTreeCreateRace
+// Go: lspwatcher_test.go:578 TestWatcher_AtomicTreeCreateRace
 #[test]
 fn test_watcher_atomic_tree_create_race() {
     let fs = wrapped_os_fs();
@@ -615,7 +615,7 @@ fn test_watcher_atomic_tree_create_race() {
     );
 }
 
-// Go: lspwatcher_test.go:566 TestWatcher_SyntheticCreateDepth
+// Go: lspwatcher_test.go:608 TestWatcher_SyntheticCreateDepth
 #[test]
 fn test_watcher_synthetic_create_depth() {
     for recursive in [false, true] {
@@ -691,7 +691,7 @@ fn test_watcher_synthetic_create_depth() {
     }
 }
 
-// Go: lspwatcher_test.go:667 TestWatcher_TerminatedFallsBackAndRecovers
+// Go: lspwatcher_test.go:708 TestWatcher_TerminatedFallsBackAndRecovers
 #[test]
 fn test_watcher_terminated_falls_back_and_recovers() {
     let fs = wrapped_os_fs();
@@ -746,7 +746,7 @@ fn test_watcher_terminated_falls_back_and_recovers() {
     );
 }
 
-// Go: lspwatcher_test.go:735 TestWatcher_GenuineFailureRollsBackForRetry
+// Go: lspwatcher_test.go:774 TestWatcher_GenuineFailureRollsBackForRetry
 #[test]
 fn test_watcher_genuine_failure_rolls_back_for_retry() {
     let fs = wrapped_os_fs();
@@ -780,7 +780,7 @@ fn test_watcher_genuine_failure_rolls_back_for_retry() {
     );
 }
 
-// Go: lspwatcher_test.go:776 TestWatcher_WatchTerminatedDoesNotDropEvents
+// Go: lspwatcher_test.go:815 TestWatcher_WatchTerminatedDoesNotDropEvents
 #[test]
 fn test_watcher_watch_terminated_does_not_drop_events() {
     let (_guard, dir) = temp_dir();
@@ -804,7 +804,7 @@ fn test_watcher_watch_terminated_does_not_drop_events() {
     );
 }
 
-// Go: lspwatcher_test.go:807 blockingBackend
+// Go: lspwatcher_test.go:848 blockingBackend
 /// PORT: the Rust watcher lives on one thread, so Go's two goroutines
 /// (`WatchFiles` waits in `WatchDirectory` while the test calls `Close`)
 /// are one call chain here: `watch_directory` closes the watcher at the
@@ -814,7 +814,7 @@ struct BlockingBackend {
 }
 
 impl WatcherBackend for BlockingBackend {
-    // Go: lspwatcher_test.go:812 blockingBackend.WatchDirectory
+    // Go: lspwatcher_test.go:853 blockingBackend.WatchDirectory
     fn watch_directory(
         &self,
         _dir: &str,
@@ -834,7 +834,7 @@ impl WatcherBackend for BlockingBackend {
     }
 }
 
-// Go: lspwatcher_test.go:822 TestWatcher_CloseWhileWatchFilesReconciles
+// Go: lspwatcher_test.go:863 TestWatcher_CloseWhileWatchFilesReconciles
 #[test]
 fn test_watcher_close_while_watch_files_reconciles() {
     let (_guard, dir) = temp_dir();

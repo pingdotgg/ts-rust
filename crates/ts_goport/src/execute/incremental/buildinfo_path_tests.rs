@@ -26,7 +26,7 @@ use crate::program::{go_frontend_program, new_program_version, release_program};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-// Go: execute/incremental/buildinfo_path_test.go:48 deletionTestLib
+// Go: execute/incremental/buildinfo_path_test.go:122 deletionTestLib
 const DELETION_TEST_LIB: &str = "interface Array<T> {}
 interface Boolean {}
 interface CallableFunction {}
@@ -108,7 +108,7 @@ impl TestProgram {
     }
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:60 newDeletionTestProgram
+// Go: execute/incremental/buildinfo_path_test.go:134 newDeletionTestProgram
 fn new_deletion_test_program(
     dir: &TestDir,
     files: &BTreeMap<String, String>,
@@ -269,7 +269,7 @@ fn test_build_info_compiler_options_cached_round_trip() {
     }
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:72 TestDeletedGlobalInvalidatesAllSourceFiles
+// Go: execute/incremental/buildinfo_path_test.go:148 TestDeletedGlobalInvalidatesAllSourceFiles
 #[test]
 fn test_deleted_global_invalidates_all_source_files() {
     let dir = TestDir::new("deleted-global");
@@ -339,7 +339,7 @@ fn test_deleted_global_invalidates_all_source_files() {
     release([current]);
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:110 TestGlobalDeletionInvalidatesRetainedLibraryDiagnostics
+// Go: execute/incremental/buildinfo_path_test.go:186 TestGlobalDeletionInvalidatesRetainedLibraryDiagnostics
 #[test]
 fn test_global_deletion_invalidates_retained_library_diagnostics() {
     for single in [Tristate::False, Tristate::True] {
@@ -425,7 +425,7 @@ fn test_global_deletion_invalidates_retained_library_diagnostics() {
     }
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:165 TestEmptyProgramDeletionEmitsBuildInfo
+// Go: execute/incremental/buildinfo_path_test.go:241 TestEmptyProgramDeletionEmitsBuildInfo
 #[test]
 fn test_empty_program_deletion_emits_build_info() {
     let tristate = |on: bool| if on { Tristate::True } else { Tristate::False };
@@ -512,7 +512,7 @@ fn test_empty_program_deletion_emits_build_info() {
     }
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:223 TestUncheckedDeletedFilesDiscardPendingState
+// Go: execute/incremental/buildinfo_path_test.go:299 TestUncheckedDeletedFilesDiscardPendingState
 #[test]
 fn test_unchecked_deleted_files_discard_pending_state() {
     let dir = TestDir::new("unchecked-deleted");
@@ -582,7 +582,7 @@ fn test_unchecked_deleted_files_discard_pending_state() {
     release([current, added, old]);
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:265 TestModuleDeletionPreservesUnrelatedCachedDiagnostics
+// Go: execute/incremental/buildinfo_path_test.go:341 TestModuleDeletionPreservesUnrelatedCachedDiagnostics
 #[test]
 fn test_module_deletion_preserves_unrelated_cached_diagnostics() {
     for skip in [Tristate::False, Tristate::True] {
@@ -650,7 +650,7 @@ fn test_module_deletion_preserves_unrelated_cached_diagnostics() {
     }
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:301 TestDeletedFilesCleanupAfterGlobalDeletion
+// Go: execute/incremental/buildinfo_path_test.go:377 TestDeletedFilesCleanupAfterGlobalDeletion
 #[test]
 fn test_deleted_files_cleanup_after_global_deletion() {
     let dir = TestDir::new("cleanup-global");
@@ -710,7 +710,7 @@ fn test_deleted_files_cleanup_after_global_deletion() {
     release([current]);
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:327 TestRemovedPendingPathsWithoutFileInfo
+// Go: execute/incremental/buildinfo_path_test.go:403 TestRemovedPendingPathsWithoutFileInfo
 #[test]
 fn test_removed_pending_paths_without_file_info() {
     let dir = TestDir::new("removed-pending");
@@ -762,7 +762,7 @@ fn test_removed_pending_paths_without_file_info() {
     release([current, old]);
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:360 TestForEachDeletedFileVisitsEveryRemovedPath
+// Go: execute/incremental/buildinfo_path_test.go:436 TestForEachDeletedFileVisitsEveryRemovedPath
 #[test]
 fn test_for_each_deleted_file_visits_every_removed_path() {
     fn visit_orders(order: &mut [Path; 4], index: usize) {
@@ -824,7 +824,7 @@ fn test_for_each_deleted_file_visits_every_removed_path() {
     visit_orders(&mut order, 0);
 }
 
-// Go: execute/incremental/buildinfo_path_test.go:409 TestGlobalDeletionPreservesSkippedLibraryDiagnostics
+// Go: execute/incremental/buildinfo_path_test.go:485 TestGlobalDeletionPreservesSkippedLibraryDiagnostics
 #[test]
 fn test_global_deletion_preserves_skipped_library_diagnostics() {
     for skip_default in [false, true] {
@@ -961,7 +961,7 @@ fn test_global_file_deletion_after_non_global_file() {
     }
 }
 
-// Go: execute/incremental/programtosnapshot_test.go:51 TestGlobalFileOrderChanged (ts#64712)
+// Go: execute/incremental/programtosnapshot_test.go:48 TestGlobalFileOrderChanged (ts#64712)
 #[test]
 fn test_global_file_order_changed() {
     let options = crate::program::intern_compiler_options(&CompilerOptions::default());

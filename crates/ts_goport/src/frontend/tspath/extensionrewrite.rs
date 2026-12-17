@@ -67,13 +67,13 @@ fn equal(a: &str, b: &str, use_case_sensitive_file_names: bool) -> bool {
 }
 
 impl ExtensionRewrite {
-    // Go: tspath/extensionrewrite.go:22 ExtensionRewrite.isIdentity
+    // Go: tspath/extensionrewrite.go:33 ExtensionRewrite.isIdentity
     fn is_identity(&self, use_case_sensitive_file_names: bool) -> bool {
         equal(&self.source, &self.target, use_case_sensitive_file_names)
     }
 }
 
-// Go: tspath/extensionrewrite.go:26 RootedFilePath.GetExtensionRewrite
+// Go: tspath/extensionrewrite.go:37 RootedFilePath.GetExtensionRewrite
 /// The rewrite with the longest source that ends `file`, if one does.
 #[must_use]
 pub fn get_file_extension_rewrite<'a>(
@@ -84,7 +84,7 @@ pub fn get_file_extension_rewrite<'a>(
     get_extension_rewrite(file, rewrites, use_case_sensitive_file_names)
 }
 
-// Go: tspath/extensionrewrite.go:30 RootedFilePath.RewriteExtension
+// Go: tspath/extensionrewrite.go:41 RootedFilePath.RewriteExtension
 /// `file` with its rewritten extension. `None` when no rewrite matches or the
 /// match is an identity rewrite.
 #[must_use]
@@ -103,7 +103,7 @@ pub fn rewrite_file_extension(
     Some(format!("{stem}{}", rewrite.target))
 }
 
-// Go: tspath/extensionrewrite.go:39 ModuleSpecifier.RewriteExtension
+// Go: tspath/extensionrewrite.go:50 ModuleSpecifier.RewriteExtension
 /// `specifier` with its rewritten extension. `None` when no rewrite matches
 /// or the match is an identity rewrite.
 #[must_use]
@@ -120,7 +120,7 @@ pub fn rewrite_module_specifier_extension(
     Some(format!("{stem}{}", rewrite.target))
 }
 
-// Go: tspath/extensionrewrite.go:47 ModuleSpecifier.ShouldRewriteExtension
+// Go: tspath/extensionrewrite.go:58 ModuleSpecifier.ShouldRewriteExtension
 /// Whether a relative, non-declaration `specifier` gets a new extension: by a
 /// non-identity rewrite, or else because it has a TS extension.
 #[must_use]

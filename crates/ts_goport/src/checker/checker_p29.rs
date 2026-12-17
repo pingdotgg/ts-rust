@@ -18,7 +18,7 @@ fn has_keyword_key(declaration: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:26625 intersectTypes
+    // Go: checker/checker.go:27028 intersectTypes
     pub fn intersect_types(&mut self, type1: TypeId, type2: TypeId) -> TypeId {
         if type1.is_nil() {
             return type2;
@@ -39,7 +39,7 @@ impl Checker {
     // a type alias of the form "type List<T> = T & { next: List<T> }" cannot be reduced during its declaration.
     // Also, unlike union types, the order of the constituent types is preserved in order that overload resolution
     // for intersections of types with signatures can be deterministic.
-    // Go: checker/checker.go:26653 getIntersectionType
+    // Go: checker/checker.go:27056 getIntersectionType
     pub fn get_intersection_type(&mut self, types: &[TypeId]) -> TypeId {
         self.get_intersection_type_ex(
             types,
@@ -48,7 +48,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:26657 getIntersectionTypeEx
+    // Go: checker/checker.go:27060 getIntersectionTypeEx
     // PORT: Go `orderedSet[*Type]` is a stack `TypeSet` here. It keeps
     // insertion order, and `contains` and `push` are Go `contains` and `add`
     // (checker/utilities.go:963, :971). Go `add` appends with no duplicate
@@ -320,7 +320,7 @@ impl Checker {
     // intersection make it empty (an object or non-primitive type with null or undefined under
     // strictNullChecks, or two disjoint domains). get_intersection_type_ex and the dead-row skip
     // of get_cross_product_intersections both use it, so they cannot drift apart.
-    // Go: checker/checker.go:26678 getIntersectionTypeEx: the inline disjoint-domain test
+    // Go: checker/checker.go:27060 getIntersectionTypeEx: the inline disjoint-domain test
     #[inline]
     fn includes_disjoint_domains(&self, includes: TypeFlags) -> bool {
         let dd = TypeFlags::DISJOINT_DOMAINS;
@@ -343,42 +343,42 @@ impl Checker {
                 && includes.intersects(dd.without(TypeFlags::VOID_LIKE))
     }
 
-    // Go: checker/checker.go:26826 isUnionWithUndefined
+    // Go: checker/checker.go:27229 isUnionWithUndefined
     pub fn is_union_with_undefined(&self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::UNION)
             && t.types()[0].flags().intersects(TypeFlags::UNDEFINED)
     }
 
-    // Go: checker/checker.go:26830 isUnionWithNull
+    // Go: checker/checker.go:27233 isUnionWithNull
     pub fn is_union_with_null(&self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::UNION)
             && (t.types()[0].flags().intersects(TypeFlags::NULL)
                 || t.types()[1].flags().intersects(TypeFlags::NULL))
     }
 
-    // Go: checker/checker.go:26834 isIntersectionType
+    // Go: checker/checker.go:27237 isIntersectionType
     pub fn is_intersection_type(&self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::INTERSECTION)
     }
 
-    // Go: checker/checker.go:26838 isPrimitiveUnion
+    // Go: checker/checker.go:27241 isPrimitiveUnion
     pub fn is_primitive_union(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::PRIMITIVE_UNION)
     }
 
-    // Go: checker/checker.go:26842 isNotUndefinedType
+    // Go: checker/checker.go:27245 isNotUndefinedType
     pub fn is_not_undefined_type(&self, t: TypeId) -> bool {
         !t.flags().intersects(TypeFlags::UNDEFINED)
     }
 
-    // Go: checker/checker.go:26846 isNotNullType
+    // Go: checker/checker.go:27249 isNotNullType
     pub fn is_not_null_type(&self, t: TypeId) -> bool {
         !t.flags().intersects(TypeFlags::NULL)
     }
 
     // Add the given types to the given type set. Order is preserved, freshness is removed from literal
     // types, duplicates are removed, and nested types of the given kind are flattened into the set.
-    // Go: checker/checker.go:26852 addTypesToIntersection
+    // Go: checker/checker.go:27255 addTypesToIntersection
     /// PORT: a duplicate can only be in the first `others` types of the set.
     /// With `MAP`, `map` has the types of the set, as Go's
     /// `typeSet.valuesByKey`. A list that needs many comparisons makes it.
@@ -493,7 +493,7 @@ impl Checker {
         includes
     }
 
-    // Go: checker/checker.go:26896 removeRedundantSupertypes
+    // Go: checker/checker.go:27311 removeRedundantSupertypes
     // PORT: Go returns the filtered slice; Rust filters `types` in place.
     pub fn remove_redundant_supertypes(&mut self, types: &mut TypeSet, includes: TypeFlags) {
         let mut i = types.len();
@@ -526,7 +526,7 @@ impl Checker {
      * Returns true if the intersection of the template literals and string literals is the empty set,
      * for example `get${string}` & "setX", and should reduce to never.
      */
-    // Go: checker/checker.go:26918 extractRedundantTemplateLiterals
+    // Go: checker/checker.go:27333 extractRedundantTemplateLiterals
     // PORT: Go returns the filtered slice and the flag; Rust filters `types`
     // in place and returns the flag.
     pub fn extract_redundant_template_literals(&mut self, types: &mut TypeSet) -> bool {
@@ -562,7 +562,7 @@ impl Checker {
     // If the given list of types contains more than one union of primitive types, replace the
     // first with a union containing an intersection of those primitive types, then remove the
     // other unions and return true. Otherwise, do nothing and return false.
-    // Go: checker/checker.go:26944 intersectUnionsOfPrimitiveTypes
+    // Go: checker/checker.go:27359 intersectUnionsOfPrimitiveTypes
     // PORT: Go returns the new slice and the flag; Rust changes `types` in
     // place and returns the flag.
     pub fn intersect_unions_of_primitive_types(&mut self, types: &mut TypeSet) -> bool {
@@ -641,7 +641,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:27006 unionContainsType
+    // Go: checker/checker.go:27422 unionContainsType
     pub fn union_contains_type(&self, union: TypeId, t: TypeId, match_symbol: bool) -> bool {
         let types = union.types();
         if self.contains_type(&types, t) {
@@ -667,7 +667,7 @@ impl Checker {
         primitive.is_some() && self.contains_type(&types, primitive)
     }
 
-    // Go: checker/checker.go:27031 getCrossProductIntersections
+    // Go: checker/checker.go:27447 getCrossProductIntersections
     // PORT: Go clones `types` for each row. Here one row buffer, a local of this call, holds
     // the row: each row writes every union column and the other columns keep `types[j]`, so
     // the buffer holds the same row as Go's clone. It must stay a local: a live row can enter
@@ -768,7 +768,7 @@ impl Checker {
         self.includes_disjoint_domains(includes)
     }
 
-    // Go: checker/checker.go:27053 getConstituentCount
+    // Go: checker/checker.go:27469 getConstituentCount
     pub fn get_constituent_count(&self, t: TypeId) -> i32 {
         if !t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) || t.alias().is_some() {
             return 1;
@@ -779,7 +779,7 @@ impl Checker {
         self.get_constituent_count_of_types(&t.types())
     }
 
-    // Go: checker/checker.go:27063 getConstituentCountOfTypes
+    // Go: checker/checker.go:27479 getConstituentCountOfTypes
     pub fn get_constituent_count_of_types(&self, types: &[TypeId]) -> i32 {
         let mut n = 0;
         for &t in types {
@@ -788,7 +788,7 @@ impl Checker {
         n
     }
 
-    // Go: checker/checker.go:27071 filterTypes
+    // Go: checker/checker.go:27487 filterTypes
     // PORT: Go writes into the caller's slice, so the parameter is `&mut [TypeId]`.
     pub fn filter_types(
         &mut self,
@@ -800,7 +800,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:27077 IsEmptyAnonymousObjectType
+    // Go: checker/checker.go:27493 IsEmptyAnonymousObjectType
     pub fn is_empty_anonymous_object_type(&mut self, t: TypeId) -> bool {
         let object_flags = t.object_flags();
         let symbol = t.symbol();
@@ -903,7 +903,7 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:27082 isEmptyResolvedType
+    // Go: checker/checker.go:27498 isEmptyResolvedType
     // PORT: Go takes the `*StructuredType` of a type and compares it with
     // `anyFunctionType.AsStructuredType()`. Here `resolved` are the members of
     // `t`.
@@ -914,7 +914,7 @@ impl Checker {
             && resolved.index_infos().is_empty()
     }
 
-    // Go: checker/checker.go:27086 isEmptyObjectType
+    // Go: checker/checker.go:27502 isEmptyObjectType
     pub fn is_empty_object_type(&mut self, t: TypeId) -> bool {
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
@@ -946,7 +946,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:27100 isPatternLiteralPlaceholderType
+    // Go: checker/checker.go:27516 isPatternLiteralPlaceholderType
     pub fn is_pattern_literal_placeholder_type(&self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INTERSECTION) {
             // Return true if the intersection consists of one or more placeholders and zero or
@@ -969,7 +969,7 @@ impl Checker {
             || self.is_pattern_literal_type(t)
     }
 
-    // Go: checker/checker.go:27117 isPatternLiteralType
+    // Go: checker/checker.go:27533 isPatternLiteralType
     pub fn is_pattern_literal_type(&self, t: TypeId) -> bool {
         // A pattern literal type is a template literal or a string mapping type that contains only
         // non-generic pattern literal placeholders.
@@ -983,14 +983,14 @@ impl Checker {
                 && self.is_pattern_literal_placeholder_type(t.target())
     }
 
-    // Go: checker/checker.go:27124 isGenericStringLikeType
+    // Go: checker/checker.go:27540 isGenericStringLikeType
     pub fn is_generic_string_like_type(&self, t: TypeId) -> bool {
         t.flags()
             .intersects(TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING)
             && !self.is_pattern_literal_type(t)
     }
 
-    // Go: checker/checker.go:27128 forEachType
+    // Go: checker/checker.go:27544 forEachType
     pub fn for_each_type(&mut self, t: TypeId, f: &mut dyn FnMut(&mut Checker, TypeId)) {
         if t.flags().intersects(TypeFlags::UNION) {
             for u in t.types() {
@@ -1001,7 +1001,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:27138 someType
+    // Go: checker/checker.go:27554 someType
     pub fn some_type(
         &mut self,
         t: TypeId,
@@ -1018,7 +1018,7 @@ impl Checker {
         f(self, t)
     }
 
-    // Go: checker/checker.go:27145 everyType
+    // Go: checker/checker.go:27561 everyType
     pub fn every_type(
         &mut self,
         t: TypeId,
@@ -1047,7 +1047,7 @@ impl Checker {
         f(self, t)
     }
 
-    // Go: checker/checker.go:27152 everyContainedType
+    // Go: checker/checker.go:27575 everyContainedType
     pub fn every_contained_type(
         &mut self,
         t: TypeId,
@@ -1064,7 +1064,7 @@ impl Checker {
         f(self, t)
     }
 
-    // Go: checker/checker.go:27159 filterType
+    // Go: checker/checker.go:27582 filterType
     pub fn filter_type(
         &mut self,
         t: TypeId,
@@ -1131,7 +1131,7 @@ impl Checker {
         self.never_type
     }
 
-    // Go: checker/checker.go:27195 removeType
+    // Go: checker/checker.go:27635 removeType
     pub fn remove_type(&mut self, t: TypeId, target_type: TypeId) -> TypeId {
         if !t.flags().intersects(TypeFlags::UNION) {
             if t == target_type {
@@ -1169,7 +1169,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:27221 containsType
+    // Go: checker/checker.go:27667 containsType
     pub fn contains_type(&self, types: &[TypeId], t: TypeId) -> bool {
         self.find_type(types, t).is_some()
     }
@@ -1210,7 +1210,7 @@ impl Checker {
         sources.all(|&t| in_order && rest.any(|&x| x == t) || self.contains_type(targets, t))
     }
 
-    // Go: checker/checker.go:27226 insertType
+    // Go: checker/checker.go:27672 insertType
     // PORT: Go returns the (possibly grown) slice.
     pub fn insert_type(&self, types: &mut Vec<TypeId>, t: TypeId) -> bool {
         let (i, found) = self.search_union_types(types, t);
@@ -1220,7 +1220,7 @@ impl Checker {
         !found
     }
 
-    // Go: checker/checker.go:27233 countTypes
+    // Go: checker/checker.go:27679 countTypes
     pub fn count_types(&self, t: TypeId) -> i32 {
         if t.flags().intersects(TypeFlags::UNION) {
             return t.types().len() as i32;
@@ -1231,7 +1231,7 @@ impl Checker {
         1
     }
 
-    // Go: checker/checker.go:27243 isErrorType
+    // Go: checker/checker.go:27689 isErrorType
     pub fn is_error_type(&self, t: TypeId) -> bool {
         // The only 'any' types that have alias symbols are those manufactured by getTypeFromTypeAliasReference for
         // a reference to an unresolved symbol. We want those to behave like the errorType.
@@ -1250,7 +1250,7 @@ fn place_of_type(types: &[TypeId], t: TypeId) -> Option<usize> {
 }
 
 impl Checker {
-    // Go: checker/checker.go:27253 checkCrossProductUnion
+    // Go: checker/checker.go:27699 checkCrossProductUnion
     pub fn check_cross_product_union(&mut self, types: &[TypeId]) -> bool {
         let size = self.get_cross_product_union_size(types);
         if size >= 100_000 {
@@ -1270,7 +1270,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:27265 getCrossProductUnionSize
+    // Go: checker/checker.go:27711 getCrossProductUnionSize
     // PORT: Go `int` is `i64` here, as a trace shows the size.
     pub fn get_cross_product_union_size(&self, types: &[TypeId]) -> i64 {
         let mut size: i64 = 1;
@@ -1291,12 +1291,12 @@ impl Checker {
         size
     }
 
-    // Go: checker/checker.go:27285 getIndexType
+    // Go: checker/checker.go:27731 getIndexType
     pub fn get_index_type(&mut self, t: TypeId) -> TypeId {
         self.get_index_type_ex(t, IndexFlags::NONE)
     }
 
-    // Go: checker/checker.go:27289 getIndexTypeEx
+    // Go: checker/checker.go:27735 getIndexTypeEx
     pub fn get_index_type_ex(&mut self, t: TypeId, index_flags: IndexFlags) -> TypeId {
         let t = self.get_reduced_type(t);
         if self.is_no_infer_type(t) {
@@ -1347,7 +1347,7 @@ impl Checker {
         self.get_literal_type_from_properties(t, include, index_flags == IndexFlags::NONE)
     }
 
-    // Go: checker/checker.go:27314 getExtractStringType
+    // Go: checker/checker.go:27760 getExtractStringType
     pub fn get_extract_string_type(&mut self, t: TypeId) -> TypeId {
         let extract_type_alias = self.get_global_extract_symbol();
         if extract_type_alias.is_some() {
@@ -1361,7 +1361,7 @@ impl Checker {
         self.string_type
     }
 
-    // Go: checker/checker.go:27322 getLiteralTypeFromProperties
+    // Go: checker/checker.go:27768 getLiteralTypeFromProperties
     pub fn get_literal_type_from_properties(
         &mut self,
         t: TypeId,
@@ -1408,7 +1408,7 @@ impl Checker {
         self.finish(frame, PropertiesType(key), result)
     }
 
-    // Go: checker/checker.go:27351 getLiteralTypeFromProperty
+    // Go: checker/checker.go:27797 getLiteralTypeFromProperty
     pub fn get_literal_type_from_property(
         &mut self,
         prop: SymbolId,
@@ -1512,7 +1512,7 @@ impl Checker {
             .get_or_init(|| PrivateNumbers::new(files))
     }
 
-    // Go: checker/checker.go:27374 getLiteralTypeFromPropertyName
+    // Go: checker/checker.go:27820 getLiteralTypeFromPropertyName
     pub fn get_literal_type_from_property_name(&mut self, name: Node) -> TypeId {
         if is_private_identifier(name) {
             return self.never_type;
@@ -1541,7 +1541,7 @@ impl Checker {
         self.never_type
     }
 
-    // Go: checker/checker.go:27394 isKeyTypeIncluded
+    // Go: checker/checker.go:27840 isKeyTypeIncluded
     pub fn is_key_type_included(&self, key_type: TypeId, include: TypeFlags) -> bool {
         key_type.flags().intersects(include)
             || key_type.flags().intersects(TypeFlags::INTERSECTION)
@@ -1566,7 +1566,7 @@ fn has_intersection_with(t: TypeId, part: TypeId, depth: u32) -> bool {
         || depth != 0 && (types.iter()).any(|&u| has_intersection_with(u, part, depth - 1))
 }
 
-// Go: checker/checker.go:27401 isInvalidComputedPropertyName
+// Go: checker/checker.go:27847 isInvalidComputedPropertyName
 pub fn is_invalid_computed_property_name(node: Node) -> bool {
     if node.parent().is_nil() {
         // Go stops: the copy of a name has no parent.
@@ -1620,7 +1620,7 @@ impl Checker {
         resolved_type
     }
 
-    // Go: checker/checker.go:27427 isNoInferType
+    // Go: checker/checker.go:27873 isNoInferType
     pub fn is_no_infer_type(&self, t: TypeId) -> bool {
         // A NoInfer<T> type is represented as a substitution type with a TypeFlags.Unknown constraint.
         t.flags().intersects(TypeFlags::SUBSTITUTION)
@@ -1630,7 +1630,7 @@ impl Checker {
                 .intersects(TypeFlags::UNKNOWN)
     }
 
-    // Go: checker/checker.go:27432 getSubstitutionIntersection
+    // Go: checker/checker.go:27878 getSubstitutionIntersection
     pub fn get_substitution_intersection(&mut self, t: TypeId) -> TypeId {
         if self.is_no_infer_type(t) {
             return t.as_substitution_type().base_type();
@@ -1640,7 +1640,7 @@ impl Checker {
         self.get_intersection_type(&[constraint, base_type])
     }
 
-    // Go: checker/checker.go:27439 shouldDeferIndexType
+    // Go: checker/checker.go:27885 shouldDeferIndexType
     pub fn should_defer_index_type(&mut self, t: TypeId, index_flags: IndexFlags) -> bool {
         let flags = t.flags();
         flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
@@ -1656,7 +1656,7 @@ impl Checker {
                     .any(|u| self.is_empty_anonymous_object_type(u))
     }
 
-    // Go: checker/checker.go:27447 getMappedTypeNameTypeKind
+    // Go: checker/checker.go:27893 getMappedTypeNameTypeKind
     pub fn get_mapped_type_name_type_kind(&mut self, t: TypeId) -> MappedTypeNameTypeKind {
         let name_type = self.get_name_type_from_mapped_type(t);
         if name_type.is_nil() {
@@ -1669,7 +1669,7 @@ impl Checker {
         MappedTypeNameTypeKind::REMAPPING
     }
 
-    // Go: checker/checker.go:27458 getIndexTypeForGenericType
+    // Go: checker/checker.go:27904 getIndexTypeForGenericType
     pub fn get_index_type_for_generic_type(
         &mut self,
         t: TypeId,
@@ -1696,7 +1696,7 @@ impl Checker {
     // and mapping the `constraintType` directly ignores how mapped types map _properties_ and not keys (thus ignoring subtype
     // reduction in the constraintType) when possible.
     // @param noIndexSignatures Indicates if _string_ index signatures should be elided. (other index signatures are always reported)
-    // Go: checker/checker.go:27476 getIndexTypeForMappedType
+    // Go: checker/checker.go:27922 getIndexTypeForMappedType
     pub fn get_index_type_for_mapped_type(&mut self, t: TypeId, index_flags: IndexFlags) -> TypeId {
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
         let constraint_type = self.get_constraint_type_from_mapped_type(t);
@@ -1771,7 +1771,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:27528 getIndexedAccessType
+    // Go: checker/checker.go:27974 getIndexedAccessType
     pub fn get_indexed_access_type(&mut self, object_type: TypeId, index_type: TypeId) -> TypeId {
         self.get_indexed_access_type_ex(
             object_type,
@@ -1782,7 +1782,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:27532 getIndexedAccessTypeEx
+    // Go: checker/checker.go:27978 getIndexedAccessTypeEx
     pub fn get_indexed_access_type_ex(
         &mut self,
         object_type: TypeId,

@@ -311,7 +311,7 @@ impl AliasResolver {
         String::new()
     }
 
-    // Go: ls/autoimport/aliasresolver.go:169 ContentMapperExtensionRewrites (ts#64581)
+    // Go: ls/autoimport/aliasresolver.go:168 ContentMapperExtensionRewrites (ts#64581)
     // PORT: the Go nil slice is an empty `Vec`. As for
     // `content_mapper_extension_for_file_name`, no port code calls it on an
     // alias resolver.
@@ -319,37 +319,37 @@ impl AliasResolver {
         Vec::new()
     }
 
-    // Go: ls/autoimport/aliasresolver.go:174 FileExists
+    // Go: ls/autoimport/aliasresolver.go:173 FileExists
     // FileExists implements checker.Program.
     pub fn file_exists(&self, file_name: &str) -> bool {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:179 GetGlobalTypingsCacheLocation
+    // Go: ls/autoimport/aliasresolver.go:178 GetGlobalTypingsCacheLocation
     // GetGlobalTypingsCacheLocation implements checker.Program.
     pub fn get_global_typings_cache_location(&self) -> String {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:184 GetImportHelpersImportSpecifier
+    // Go: ls/autoimport/aliasresolver.go:183 GetImportHelpersImportSpecifier
     // GetImportHelpersImportSpecifier implements checker.Program.
     pub fn get_import_helpers_import_specifier(&self, path: &tspath::Path) -> Node {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:189 GetJSXRuntimeImportSpecifier
+    // Go: ls/autoimport/aliasresolver.go:188 GetJSXRuntimeImportSpecifier
     // GetJSXRuntimeImportSpecifier implements checker.Program.
     pub fn get_jsx_runtime_import_specifier(&self, path: &tspath::Path) -> (String, Node) {
         (String::new(), Node::NIL)
     }
 
-    // Go: ls/autoimport/aliasresolver.go:194 GetNearestAncestorDirectoryWithPackageJson
+    // Go: ls/autoimport/aliasresolver.go:193 GetNearestAncestorDirectoryWithPackageJson
     // GetNearestAncestorDirectoryWithPackageJson implements checker.Program.
     pub fn get_nearest_ancestor_directory_with_package_json(&self, dirname: &str) -> String {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:199 GetPackageJsonInfo
+    // Go: ls/autoimport/aliasresolver.go:198 GetPackageJsonInfo
     // GetPackageJsonInfo implements checker.Program.
     pub fn get_package_json_info(
         &self,
@@ -358,7 +358,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:204 GetProjectReferenceFromOutputDts
+    // Go: ls/autoimport/aliasresolver.go:203 GetProjectReferenceFromOutputDts
     // GetProjectReferenceFromOutputDts implements checker.Program.
     pub fn get_project_reference_from_output_dts(
         &self,
@@ -367,7 +367,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:209 GetProjectReferenceFromSource
+    // Go: ls/autoimport/aliasresolver.go:208 GetProjectReferenceFromSource
     // GetProjectReferenceFromSource implements checker.Program.
     pub fn get_project_reference_from_source(
         &self,
@@ -376,7 +376,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:214 GetRedirectForResolution
+    // Go: ls/autoimport/aliasresolver.go:213 GetRedirectForResolution
     // GetRedirectForResolution implements checker.Program.
     pub fn get_redirect_for_resolution(
         &self,
@@ -385,13 +385,13 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:219 GetRedirectTargets
+    // Go: ls/autoimport/aliasresolver.go:218 GetRedirectTargets
     // GetRedirectTargets implements checker.Program.
     pub fn get_redirect_targets(&self, path: &tspath::Path) -> Vec<String> {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:224 GetResolvedModuleFromModuleSpecifier
+    // Go: ls/autoimport/aliasresolver.go:223 GetResolvedModuleFromModuleSpecifier
     // GetResolvedModuleFromModuleSpecifier implements checker.Program.
     pub fn get_resolved_module_from_module_specifier(
         &self,
@@ -401,7 +401,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:229 GetSourceOfProjectReferenceIfOutputIncluded
+    // Go: ls/autoimport/aliasresolver.go:228 GetSourceOfProjectReferenceIfOutputIncluded
     // GetSourceOfProjectReferenceIfOutputIncluded implements checker.Program.
     pub fn get_source_of_project_reference_if_output_included(
         &self,
@@ -410,7 +410,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:234 IsSourceFileDefaultLibrary
+    // Go: ls/autoimport/aliasresolver.go:233 IsSourceFileDefaultLibrary
     // IsSourceFileDefaultLibrary implements checker.Program.
     pub fn is_source_file_default_library(&self, path: &tspath::Path) -> bool {
         false
@@ -426,19 +426,19 @@ impl AliasResolver {
         false
     }
 
-    // Go: ls/autoimport/aliasresolver.go:239 IsSourceFromProjectReference
+    // Go: ls/autoimport/aliasresolver.go:238 IsSourceFromProjectReference
     // IsSourceFromProjectReference implements checker.Program.
     pub fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:244 SourceFileMayBeEmitted
+    // Go: ls/autoimport/aliasresolver.go:243 SourceFileMayBeEmitted
     // SourceFileMayBeEmitted implements checker.Program.
     pub fn source_file_may_be_emitted(&self, source_file: Node, force_dts_emit: bool) -> bool {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:248 GetPackagesMap
+    // Go: ls/autoimport/aliasresolver.go:247 GetPackagesMap
     // PORT: the Go nil map is an empty map.
     pub fn get_packages_map(&self) -> FxHashMap<String, bool> {
         FxHashMap::default()

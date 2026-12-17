@@ -68,12 +68,12 @@ fn test_build_order_generator() {
 }
 
 impl BuildOrderTestCase {
-    // Go: execute/build/graph_test.go:164 configName
+    // Go: execute/build/graph_test.go:161 configName
     fn config_name(project: &str) -> String {
         format!("/home/src/workspaces/project/{project}/tsconfig.json")
     }
 
-    // Go: execute/build/graph_test.go:168 projectName
+    // Go: execute/build/graph_test.go:165 projectName
     fn project_name(config: &str) -> String {
         let s = config
             .strip_prefix("/home/src/workspaces/project/")
@@ -81,7 +81,7 @@ impl BuildOrderTestCase {
         s.strip_suffix("/tsconfig.json").unwrap_or(s).to_string()
     }
 
-    // Go: execute/build/graph_test.go:174 run
+    // Go: execute/build/graph_test.go:171 run
     fn run(&self, t: &mut Subtests) {
         t.run(
             &format!("{} - {}", self.name, self.projects.join(",")),
@@ -395,8 +395,8 @@ fn test_build_scheduling_selected_references() {
     );
 }
 
-// Go: execute/build/graph_test.go:111 schedulingTestSystem, with
-// graph_test.go:101 schedulingTestFS
+// Go: execute/build/graph_test.go:108 schedulingTestSystem, with
+// graph_test.go:98 schedulingTestFS
 // PORT: Go embeds `*tsctests.TestSys`; every method but `FS` and `Writer`
 // calls the test system. The `schedulingTestFS` is a `wrapvfs` file system
 // whose `ReadFile` calls the hook first (see `test_build_scheduling`). The
@@ -410,14 +410,14 @@ struct SchedulingTestSystem {
 }
 
 impl System for SchedulingTestSystem {
-    // Go: graph_test.go:118 schedulingTestSystem.Writer
+    // Go: graph_test.go:115 schedulingTestSystem.Writer
     fn writer(&self) -> Writer {
         self.output.clone()
     }
     fn error_writer(&self) -> ErrorWriter {
         System::error_writer(&*self.test_sys)
     }
-    // Go: graph_test.go:117 schedulingTestSystem.FS
+    // Go: graph_test.go:114 schedulingTestSystem.FS
     fn fs(&self) -> Rc<dyn Fs> {
         self.fs.clone()
     }
@@ -452,7 +452,7 @@ impl System for SchedulingTestSystem {
     }
 }
 
-// Go: execute/build/graph_test.go:120 newSchedulingTestSystem
+// Go: execute/build/graph_test.go:117 newSchedulingTestSystem
 // PORT: Go `tsctests.NewTscSystem(files, tspath.CaseSensitive, "/project")`
 // is the in-process test system of `newTestSys` with the cwd `/project`
 // (`new_in_process_test_sys`), which also adds the test default libraries;
@@ -641,7 +641,7 @@ fn parse_with_cache(files: &[(&str, &str)]) -> Option<ParsedCommandLine> {
     cmd
 }
 
-// Go: execute/tsc/extendedconfigcache_test.go:110 assertHasCircularityDiagnostic
+// Go: execute/tsc/extendedconfigcache_test.go:98 assertHasCircularityDiagnostic
 fn assert_has_circularity_diagnostic(cmd: &ParsedCommandLine) -> Result<(), String> {
     if cmd.errors.iter().any(|d| d.code == 18000) {
         return Ok(());
@@ -652,7 +652,7 @@ fn assert_has_circularity_diagnostic(cmd: &ParsedCommandLine) -> Result<(), Stri
     ))
 }
 
-// Go: execute/tsc/extendedconfigcache_test.go:20 TestExtendedConfigCacheExtendsCircularity
+// Go: execute/tsc/extendedconfigcache_test.go:12 TestExtendedConfigCacheExtendsCircularity
 #[test]
 fn test_extended_config_cache_extends_circularity() {
     let mut t = Subtests::new("TestExtendedConfigCacheExtendsCircularity");
@@ -695,7 +695,7 @@ fn test_extended_config_cache_extends_circularity() {
     t.finish();
 }
 
-// Go: execute/tsc/extendedconfigcache_test.go:89 TestExtendedConfigCacheNullExtendsDoesNotPanic
+// Go: execute/tsc/extendedconfigcache_test.go:78 TestExtendedConfigCacheNullExtendsDoesNotPanic
 #[test]
 fn test_extended_config_cache_null_extends_does_not_panic() {
     let cmd = parse_with_cache(&[

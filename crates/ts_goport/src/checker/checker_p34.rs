@@ -30,7 +30,7 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::INTERSECTION);
 
 impl Checker {
-    // Go: checker/checker.go:31499 instantiateInstantiableTypes
+    // Go: checker/checker.go:31982 instantiateInstantiableTypes
     pub fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::INSTANTIABLE) {
@@ -55,7 +55,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:31516 pushCachedContextualType
+    // Go: checker/checker.go:31999 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
         let (effects, changes) = (self.effects(), lazy::changes());
         let t = self.get_contextual_type(node, ContextFlags::NONE);
@@ -65,7 +65,7 @@ impl Checker {
         (info.is_settled, info.changes) = (is_settled, changes);
     }
 
-    // Go: checker/checker.go:31520 pushContextualType
+    // Go: checker/checker.go:32003 pushContextualType
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
         self.contextual_infos.push(ContextualInfo {
             time: self.now(),
@@ -78,7 +78,7 @@ impl Checker {
         self.popped_contextual_info = ContextualInfo::default();
     }
 
-    // Go: checker/checker.go:31524 popContextualType
+    // Go: checker/checker.go:32007 popContextualType
     pub fn pop_contextual_type(&mut self) {
         let info = self.contextual_infos.pop().unwrap_or_default();
         self.popped_contextual_info = if info.is_cache {
@@ -189,7 +189,7 @@ impl Checker {
         (info.node == node && info.is_settled && info.changes == lazy::changes()).then_some(info)
     }
 
-    // Go: checker/checker.go:31530 findContextualNode
+    // Go: checker/checker.go:32013 findContextualNode
     pub fn find_contextual_node(&self, node: Node, include_caches: bool) -> i32 {
         for (i, info) in self.contextual_infos.iter().enumerate() {
             if node == info.node && (include_caches || !info.is_cache) {
@@ -200,7 +200,7 @@ impl Checker {
         -1
     }
 
-    // Go: checker/checker.go:31541 isContextSensitive
+    // Go: checker/checker.go:32024 isContextSensitive
     // Returns true if the given expression contains (at any level of nesting) a function or arrow expression
     // that is subject to contextual typing.
     pub fn is_context_sensitive(&mut self, node: Node) -> bool {
@@ -270,14 +270,14 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:31575 isContextSensitiveFunctionLikeDeclaration
+    // Go: checker/checker.go:32058 isContextSensitiveFunctionLikeDeclaration
     pub fn is_context_sensitive_function_like_declaration(&mut self, node: Node) -> bool {
         has_context_sensitive_parameters(node)
             || self.has_context_sensitive_return_expression(node)
             || self.has_context_sensitive_yield_expression(node)
     }
 
-    // Go: checker/checker.go:31579 hasContextSensitiveReturnExpression
+    // Go: checker/checker.go:32062 hasContextSensitiveReturnExpression
     pub fn has_context_sensitive_return_expression(&mut self, node: Node) -> bool {
         if !node.type_parameters().is_empty() || node.type_().is_some() {
             // PORT: Go `node.TypeParameters() != nil`; NodeSlice is empty when nil.
@@ -295,7 +295,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:31595 hasContextSensitiveYieldExpression
+    // Go: checker/checker.go:32078 hasContextSensitiveYieldExpression
     pub fn has_context_sensitive_yield_expression(&mut self, node: Node) -> bool {
         get_function_flags(node).intersects(FunctionFlags::GENERATOR)
             && node.body().is_some()
@@ -304,7 +304,7 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:31599 pushInferenceContext
+    // Go: checker/checker.go:32082 pushInferenceContext
     pub fn push_inference_context(&mut self, node: Node, context: InferenceContextId) {
         self.inference_context_infos.push(InferenceContextInfo {
             time: self.now(),
@@ -313,12 +313,12 @@ impl Checker {
         });
     }
 
-    // Go: checker/checker.go:31603 popInferenceContext
+    // Go: checker/checker.go:32086 popInferenceContext
     pub fn pop_inference_context(&mut self) {
         self.inference_context_infos.pop();
     }
 
-    // Go: checker/checker.go:31609 getInferenceContext
+    // Go: checker/checker.go:32092 getInferenceContext
     pub fn get_inference_context(&self, node: Node) -> InferenceContextId {
         // Go: `slices.Backward` (ts#63902).
         for v in self.inference_context_infos.iter().rev() {
@@ -334,17 +334,17 @@ impl Checker {
         InferenceContextId::NIL
     }
 
-    // Go: checker/checker.go:31618 getTypeFacts
+    // Go: checker/checker.go:32101 getTypeFacts
     pub fn get_type_facts(&mut self, t: TypeId, mask: TypeFacts) -> TypeFacts {
         self.get_type_facts_worker(t, mask) & mask
     }
 
-    // Go: checker/checker.go:31622 hasTypeFacts
+    // Go: checker/checker.go:32105 hasTypeFacts
     pub fn has_type_facts(&mut self, t: TypeId, mask: TypeFacts) -> bool {
         self.get_type_facts(t, mask).0 != 0
     }
 
-    // Go: checker/checker.go:31626 getTypeFactsWorker
+    // Go: checker/checker.go:32109 getTypeFactsWorker
     // PERF: Go's switch is split in two, in Go's order. The arms
     // that read only the type (flags, literal values, the false types, an
     // object whose facts the caller does not need) are
@@ -553,7 +553,7 @@ impl Checker {
         self.get_intersection_type_facts(t, caller_only_needs)
     }
 
-    // Go: checker/checker.go:31762 getIntersectionTypeFacts
+    // Go: checker/checker.go:32245 getIntersectionTypeFacts
     // PERF: Go walks the list twice: `maybeTypeOfKind(t,
     // Primitive)`, then `getTypeFactsWorker` of each member. Here the first
     // walk does the kind test and also takes the facts of each member that
@@ -635,14 +635,14 @@ impl Checker {
         (ored_facts & TypeFacts::OR_FACTS_MASK) | (anded_facts & TypeFacts::AND_FACTS_MASK)
     }
 
-    // Go: checker/checker.go:31780 isZeroBigInt
+    // Go: checker/checker.go:32263 isZeroBigInt
     pub fn is_zero_big_int(&self, t: TypeId) -> bool {
         // PORT: Go compares with `jsnum.PseudoBigInt{}` (the zero value).
         let v = self.get_big_int_literal_value(t);
         !v.negative && v.base10_value.is_empty()
     }
 
-    // Go: checker/checker.go:31784 isFunctionObjectType
+    // Go: checker/checker.go:32267 isFunctionObjectType
     pub fn is_function_object_type(&mut self, t: TypeId) -> bool {
         if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return false;
@@ -655,14 +655,14 @@ impl Checker {
                 && self.is_type_subtype_of(t, self.global_function_type.go_read(0x0))
     }
 
-    // Go: checker/checker.go:31794 getTypeWithFacts
+    // Go: checker/checker.go:32277 getTypeWithFacts
     pub fn get_type_with_facts(&mut self, t: TypeId, include: TypeFacts) -> TypeId {
         self.filter_type(t, &mut |c: &mut Checker, t: TypeId| {
             c.has_type_facts(t, include)
         })
     }
 
-    // Go: checker/checker.go:31803 getAdjustedTypeWithFacts
+    // Go: checker/checker.go:32286 getAdjustedTypeWithFacts
     // This function is similar to getTypeWithFacts, except that in strictNullChecks mode it replaces type
     // unknown with the union {} | null | undefined (and reduces that accordingly), and it intersects remaining
     // instantiable types with {}, {} | null, or {} | undefined in order to remove null and/or undefined.
@@ -705,7 +705,7 @@ impl Checker {
         reduced
     }
 
-    // Go: checker/checker.go:31823 removeNullableByIntersection
+    // Go: checker/checker.go:32306 removeNullableByIntersection
     pub fn remove_nullable_by_intersection(
         &mut self,
         t: TypeId,
@@ -743,7 +743,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:31845 recombineUnknownType
+    // Go: checker/checker.go:32328 recombineUnknownType
     pub fn recombine_unknown_type(&self, t: TypeId) -> TypeId {
         if t == self.unknown_union_type {
             return self.unknown_type;
@@ -751,7 +751,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:31852 getGlobalNonNullableTypeInstantiation
+    // Go: checker/checker.go:32335 getGlobalNonNullableTypeInstantiation
     pub fn get_global_non_nullable_type_instantiation(&mut self, t: TypeId) -> TypeId {
         let alias = self.get_global_non_nullable_type_alias_or_nil();
         if alias.is_some() {
@@ -761,7 +761,7 @@ impl Checker {
         self.get_intersection_type(&[t, empty_object_type])
     }
 
-    // Go: checker/checker.go:31860 convertAutoToAny
+    // Go: checker/checker.go:32343 convertAutoToAny
     pub fn convert_auto_to_any(&self, t: TypeId) -> TypeId {
         if t == self.auto_type {
             return self.any_type;
@@ -771,7 +771,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:31876 checkAwaitedType
+    // Go: checker/checker.go:32359 checkAwaitedType
     // Gets the "awaited type" of a type.
     // @param type The type to await.
     // @param withAlias When `true`, wraps the "awaited type" in `Awaited<T>` if needed.
@@ -796,7 +796,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:31897 getAwaitedType
+    // Go: checker/checker.go:32380 getAwaitedType
     // Gets the "awaited type" of a type.
     //
     // The "awaited type" of an expression is its "promised type" if the expression is a
@@ -809,7 +809,7 @@ impl Checker {
         self.get_awaited_type_ex(t, Node::NIL, None, Vec::new())
     }
 
-    // Go: checker/checker.go:31901 getAwaitedTypeEx
+    // Go: checker/checker.go:32384 getAwaitedTypeEx
     pub fn get_awaited_type_ex(
         &mut self,
         t: TypeId,
@@ -825,13 +825,13 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:31910 getAwaitedTypeNoAlias
+    // Go: checker/checker.go:32393 getAwaitedTypeNoAlias
     // Gets the "awaited type" of a type without introducing an `Awaited<T>` wrapper.
     pub fn get_awaited_type_no_alias(&mut self, t: TypeId) -> TypeId {
         self.get_awaited_type_no_alias_ex(t, Node::NIL, None, Vec::new())
     }
 
-    // Go: checker/checker.go:31914 getAwaitedTypeNoAliasEx
+    // Go: checker/checker.go:32397 getAwaitedTypeNoAliasEx
     pub fn get_awaited_type_no_alias_ex(
         &mut self,
         t: TypeId,
@@ -1010,7 +1010,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:32028 isAwaitedTypeInstantiation
+    // Go: checker/checker.go:32511 isAwaitedTypeInstantiation
     pub fn is_awaited_type_instantiation(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::CONDITIONAL) {
             let awaited_symbol = self.get_global_awaited_symbol_or_nil();
@@ -1023,7 +1023,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:32036 isAwaitedTypeNeeded
+    // Go: checker/checker.go:32519 isAwaitedTypeNeeded
     pub fn is_awaited_type_needed(&mut self, t: TypeId) -> bool {
         // If this is already an `Awaited<T>`, we shouldn't wrap it. This helps to avoid `Awaited<Awaited<T>>` in higher-order.
         if self.is_type_any(t) || self.is_awaited_type_instantiation(t) {
@@ -1048,7 +1048,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:32054 createAwaitedTypeIfNeeded
+    // Go: checker/checker.go:32537 createAwaitedTypeIfNeeded
     pub fn create_awaited_type_if_needed(&mut self, t: TypeId) -> TypeId {
         // We wrap type `T` in `Awaited<T>` based on the following conditions:
         // - `T` is not already an `Awaited<U>`, and
@@ -1066,7 +1066,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:32071 tryCreateAwaitedType
+    // Go: checker/checker.go:32554 tryCreateAwaitedType
     pub fn try_create_awaited_type(&mut self, t: TypeId) -> TypeId {
         // Nothing to do if `Awaited<T>` doesn't exist
         let awaited_symbol = self.get_global_awaited_symbol();
@@ -1083,7 +1083,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:32083 unwrapAwaitedType
+    // Go: checker/checker.go:32566 unwrapAwaitedType
     // For a generic `Awaited<T>`, gets `T`.
     pub fn unwrap_awaited_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::UNION) {
@@ -1096,7 +1096,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:32093 isThenableType
+    // Go: checker/checker.go:32576 isThenableType
     pub fn is_thenable_type(&mut self, t: TypeId) -> bool {
         let constraint = self.get_base_constraint_or_type(t);
         if self.all_types_assignable_to_kind(constraint, TypeFlags::PRIMITIVE | TypeFlags::NEVER) {
@@ -1113,12 +1113,12 @@ impl Checker {
             != 0
     }
 
-    // Go: checker/checker.go:32102 getAwaitedTypeOfPromise
+    // Go: checker/checker.go:32585 getAwaitedTypeOfPromise
     pub fn get_awaited_type_of_promise(&mut self, t: TypeId) -> TypeId {
         self.get_awaited_type_of_promise_ex(t, Node::NIL, None, Vec::new())
     }
 
-    // Go: checker/checker.go:32106 getAwaitedTypeOfPromiseEx
+    // Go: checker/checker.go:32589 getAwaitedTypeOfPromiseEx
     pub fn get_awaited_type_of_promise_ex(
         &mut self,
         t: TypeId,
@@ -1133,13 +1133,13 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:32115 isSomeSymbolAssigned
+    // Go: checker/checker.go:32598 isSomeSymbolAssigned
     // Check if a parameter or catch variable (or their bindings elements) is assigned anywhere
     pub fn is_some_symbol_assigned(&mut self, root_declaration: Node) -> bool {
         self.is_some_symbol_assigned_worker(root_declaration.name())
     }
 
-    // Go: checker/checker.go:32119 isSomeSymbolAssignedWorker
+    // Go: checker/checker.go:32602 isSomeSymbolAssignedWorker
     pub fn is_some_symbol_assigned_worker(&mut self, node: Node) -> bool {
         if node.kind() == SyntaxKind::Identifier {
             let symbol = self.get_symbol_of_declaration(node.parent());
@@ -1150,7 +1150,7 @@ impl Checker {
             .any(|e| e.name().is_some() && self.is_some_symbol_assigned_worker(e.name()))
     }
 
-    // Go: checker/checker.go:32135 getNarrowableTypeForReference
+    // Go: checker/checker.go:32618 getNarrowableTypeForReference
     pub fn get_narrowable_type_for_reference(
         &mut self,
         mut t: TypeId,
@@ -1181,7 +1181,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:32153 isConstraintPosition
+    // Go: checker/checker.go:32636 isConstraintPosition
     pub fn is_constraint_position(&mut self, t: TypeId, node: Node) -> bool {
         let parent = node.parent();
         // In an element access obj[x], we consider obj to be in a constraint position, except when obj is of
@@ -1204,7 +1204,7 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:32163 isGenericTypeWithUnionConstraint
+    // Go: checker/checker.go:32646 isGenericTypeWithUnionConstraint
     pub fn is_generic_type_with_union_constraint(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INTERSECTION) {
             return t
@@ -1221,7 +1221,7 @@ impl Checker {
             .intersects(TypeFlags::NULLABLE | TypeFlags::UNION)
     }
 
-    // Go: checker/checker.go:32170 isGenericTypeWithoutNullableConstraint
+    // Go: checker/checker.go:32653 isGenericTypeWithoutNullableConstraint
     pub fn is_generic_type_without_nullable_constraint(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INTERSECTION) {
             return t
@@ -1236,7 +1236,7 @@ impl Checker {
         !self.maybe_type_of_kind(constraint, TypeFlags::NULLABLE)
     }
 
-    // Go: checker/checker.go:32177 hasContextualTypeWithNoGenericTypes
+    // Go: checker/checker.go:32660 hasContextualTypeWithNoGenericTypes
     pub fn has_contextual_type_with_no_generic_types(
         &mut self,
         node: Node,
@@ -1266,7 +1266,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:32192 getNonUndefinedType
+    // Go: checker/checker.go:32675 getNonUndefinedType
     pub fn get_non_undefined_type(&mut self, t: TypeId) -> TypeId {
         let mut type_or_constraint = t;
         if self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
@@ -1282,7 +1282,7 @@ impl Checker {
         self.get_type_with_facts(type_or_constraint, TypeFacts::NE_UNDEFINED)
     }
 
-    // Go: checker/checker.go:32205 isGenericTypeWithUndefinedConstraint
+    // Go: checker/checker.go:32688 isGenericTypeWithUndefinedConstraint
     pub fn is_generic_type_with_undefined_constraint(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             let constraint = self.get_base_constraint_of_type(t);
@@ -1293,7 +1293,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:32215 getActualTypeVariable
+    // Go: checker/checker.go:32698 getActualTypeVariable
     pub fn get_actual_type_variable(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::SUBSTITUTION) {
@@ -1311,7 +1311,7 @@ impl Checker {
         self.get_non_distributed_type_parameter(t)
     }
 
-    // Go: checker/checker.go:32229 GetSymbolAtLocation
+    // Go: checker/checker.go:32712 GetSymbolAtLocation
     pub fn get_symbol_at_location_exported(&mut self, node: Node) -> SymbolId {
         // !!!
         // const node = getParseTreeNode(nodeIn);
@@ -1320,7 +1320,7 @@ impl Checker {
         self.get_symbol_at_location(get_reparsed_node_for_node(node), true /*ignoreErrors*/)
     }
 
-    // Go: checker/checker.go:32242 getSymbolAtLocation
+    // Go: checker/checker.go:32725 getSymbolAtLocation
     // Returns the symbol associated with a given AST node. Do *not* use this function in the checker itself! It should
     // be used only by the language service and external tools. The semantics of the function are deliberately "fuzzy"
     // and aim to just return *some* symbol for the node. To obtain the symbol associated with a node for type checking

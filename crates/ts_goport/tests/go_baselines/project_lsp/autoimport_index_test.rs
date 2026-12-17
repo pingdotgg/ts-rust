@@ -22,7 +22,7 @@ fn entry(name: &str, package: &str) -> TestEntry {
     }
 }
 
-// Go: index_test.go:19 TestIndexClone/filters entries by package
+// Go: index_test.go:16 TestIndexClone/filters entries by package
 #[test]
 fn filters_entries_by_package() {
     let mut idx = Index::<TestEntry>::default();
@@ -54,14 +54,14 @@ fn filters_entries_by_package() {
     assert_eq!(results.len(), 2);
 }
 
-// Go: index_test.go:52 TestIndexClone/handles nil index
+// Go: index_test.go:16 TestIndexClone/handles nil index
 #[test]
 fn handles_nil_index() {
     let cloned = Index::<TestEntry>::clone_(None, &mut |_e: &TestEntry| true);
     assert!(cloned.is_none());
 }
 
-// Go: index_test.go:60 TestIndexClone/handles empty index
+// Go: index_test.go:16 TestIndexClone/handles empty index
 #[test]
 fn handles_empty_index() {
     let idx = Index::<TestEntry>::default();
@@ -69,7 +69,7 @@ fn handles_empty_index() {
     assert_eq!(cloned.entries.len(), 0);
 }
 
-// Go: index_test.go:68 TestIndexClone/filters all entries
+// Go: index_test.go:16 TestIndexClone/filters all entries
 #[test]
 fn filters_all_entries() {
     let mut idx = Index::<TestEntry>::default();

@@ -24,7 +24,7 @@ use crate::project;
 use std::sync::{Arc, Mutex, PoisonError};
 
 impl Session {
-    // Go: api/session.go:2971 resolveTypePropertyOfType
+    // Go: api/session.go:3557 resolveTypePropertyOfType
     // resolveTypePropertyOfType resolves a type property of type `Type` and returns a type response.
     // ts#64397: takes the context and uses the setup checker.
     pub fn resolve_type_property_of_type(
@@ -47,7 +47,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, result))
     }
 
-    // Go: api/session.go:2992 resolveTypeArrayPropertyOfType
+    // Go: api/session.go:3578 resolveTypeArrayPropertyOfType
     // resolveTypeArrayPropertyOfType resolves a type property of an array of types and returns an array of type responses.
     // ts#64397: takes the context and uses the setup checker.
     pub fn resolve_type_array_property_of_type(
@@ -63,7 +63,7 @@ impl Session {
         Ok(setup.new_type_responses(&getter(t)))
     }
 
-    // Go: api/session.go:3017 resolveSymbolPropertyOfType
+    // Go: api/session.go:3606 resolveSymbolPropertyOfType
     // resolveSymbolPropertyOfType resolves a type property of type `Symbol` and returns a symbol response.
     pub fn resolve_symbol_property_of_type(
         &self,
@@ -81,7 +81,7 @@ impl Session {
         Ok(sd.new_symbol_response(result, params.project))
     }
 
-    // Go: api/session.go:405 resolveSymbolReference (ts#64518)
+    // Go: api/session.go:409 resolveSymbolReference (ts#64518)
     // resolveSymbolReference resolves a symbol without a semantic context. A file reference holds the
     // exact cached AST until the returned release function is called; a snapshot reference also returns
     // the snapshot and canonical project that own the symbol.
@@ -167,7 +167,7 @@ impl Session {
         Ok(Some(new_file_symbol_response(symbol)))
     }
 
-    // Go: api/session.go:3318 resolveSymbolPropertyOfSymbol
+    // Go: api/session.go:3625 resolveSymbolPropertyOfSymbol
     // resolveSymbolTablePropertyOfSymbol resolves a symbol property of type `Symbol` and returns a symbol response.
     // ts#64518: the symbol comes from its reference, and a file-owned answer
     // needs no snapshot.
@@ -199,7 +199,7 @@ impl Session {
         }
     }
 
-    // Go: api/session.go:3441 resolveSymbolTablePropertyOfSymbol (ts#64691)
+    // Go: api/session.go:3645 resolveSymbolTablePropertyOfSymbol (ts#64691)
     // resolveSymbolTablePropertyOfSymbol resolves a symbol property of type `SymbolTable` and returns an array of symbol responses.
     // Results are sorted using the checker's canonical symbol ordering so that API consumers receive
     // a stable, deterministic order instead of Go's randomized map iteration order.
@@ -277,7 +277,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:3099 resolveSymbolArrayPropertyOfSignature
+    // Go: api/session.go:3719 resolveSymbolArrayPropertyOfSignature
     // resolveSymbolArrayPropertyOfSignature resolves a signature property of an array of symbols and returns an array of symbol responses.
     pub fn resolve_symbol_array_property_of_signature(
         &self,
@@ -300,7 +300,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:3123 resolveSymbolPropertyOfSignature
+    // Go: api/session.go:3743 resolveSymbolPropertyOfSignature
     // resolveSymbolPropertyOfSignature resolves a signature property of type `Symbol` and returns a symbol response.
     pub fn resolve_symbol_property_of_signature(
         &self,
@@ -318,7 +318,7 @@ impl Session {
         Ok(sd.new_symbol_response(result, params.project))
     }
 
-    // Go: api/session.go:3141 resolveTypeArrayPropertyOfSignature
+    // Go: api/session.go:3761 resolveTypeArrayPropertyOfSignature
     // ts#64397: takes the context and uses the setup checker.
     pub fn resolve_type_array_property_of_signature(
         &self,
@@ -348,7 +348,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:3165 resolveSignaturePropertyOfSignature
+    // Go: api/session.go:3785 resolveSignaturePropertyOfSignature
     pub fn resolve_signature_property_of_signature(
         &self,
         params: &GetSignaturePropertyParams,
@@ -365,7 +365,7 @@ impl Session {
         Ok(sd.new_signature_response(params.project, result))
     }
 
-    // Go: api/session.go:3185 handleGetContextualType
+    // Go: api/session.go:3805 handleGetContextualType
     // handleGetContextualType returns the contextual type for a node.
     pub fn handle_get_contextual_type(
         &self,
@@ -429,7 +429,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, awaited))
     }
 
-    // Go: api/session.go:3239 handleGetBaseTypeOfLiteralType
+    // Go: api/session.go:3858 handleGetBaseTypeOfLiteralType
     // handleGetBaseTypeOfLiteralType returns the base type of a literal type (e.g. number for 42).
     pub fn handle_get_base_type_of_literal_type(
         &self,
@@ -449,7 +449,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, result))
     }
 
-    // Go: api/session.go:3255 handleGetNonNullableType
+    // Go: api/session.go:3874 handleGetNonNullableType
     // handleGetNonNullableType returns the type with null and undefined removed.
     pub fn handle_get_non_nullable_type(
         &self,
@@ -466,7 +466,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, result))
     }
 
-    // Go: api/session.go:3271 handleGetTypeFromTypeNode
+    // Go: api/session.go:4003 handleGetTypeFromTypeNode
     // handleGetTypeFromTypeNode returns the type for a type node.
     pub fn handle_get_type_from_type_node(
         &self,
@@ -488,7 +488,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, t))
     }
 
-    // Go: api/session.go:3287 handleGetWidenedType
+    // Go: api/session.go:4018 handleGetWidenedType
     // handleGetWidenedType returns the widened type.
     pub fn handle_get_widened_type(
         &self,
@@ -505,7 +505,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, result))
     }
 
-    // Go: api/session.go:3303 handleGetParameterType
+    // Go: api/session.go:4033 handleGetParameterType
     // handleGetParameterType returns the type of a parameter at a given index in a signature.
     pub fn handle_get_parameter_type(
         &self,
@@ -532,7 +532,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, t))
     }
 
-    // Go: api/session.go:3322 handleGetTypeParameterAtPosition
+    // Go: api/session.go:4052 handleGetTypeParameterAtPosition
     pub fn handle_get_type_parameter_at_position(
         &self,
         ctx: &Context,
@@ -556,7 +556,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, t))
     }
 
-    // Go: api/session.go:3340 handleIsArrayLikeType
+    // Go: api/session.go:4205 handleIsArrayLikeType
     // handleIsArrayLikeType returns whether a type is array-like.
     pub fn handle_is_array_like_type(
         &self,
@@ -571,7 +571,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:3356 handleIsTypeAssignableTo
+    // Go: api/session.go:4220 handleIsTypeAssignableTo
     // handleIsTypeAssignableTo returns whether source is assignable to target.
     pub fn handle_is_type_assignable_to(
         &self,
@@ -590,7 +590,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:3377 handleGetShorthandAssignmentValueSymbol
+    // Go: api/session.go:4241 handleGetShorthandAssignmentValueSymbol
     // handleGetShorthandAssignmentValueSymbol returns the value symbol of a shorthand property assignment.
     pub fn handle_get_shorthand_assignment_value_symbol(
         &self,
@@ -617,7 +617,7 @@ impl Session {
         Ok(setup.new_symbol_response(symbol))
     }
 
-    // Go: api/session.go:3401 handleGetTypeOfSymbolAtLocation
+    // Go: api/session.go:4265 handleGetTypeOfSymbolAtLocation
     // handleGetTypeOfSymbolAtLocation returns the narrowed type of a symbol at a specific location.
     pub fn handle_get_type_of_symbol_at_location(
         &self,
@@ -641,7 +641,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, t))
     }
 
-    // Go: api/session.go:3424 handleTypeToTypeNode
+    // Go: api/session.go:4288 handleTypeToTypeNode
     // handleTypeToTypeNode converts a Type to a TypeNode AST and returns it as binary-encoded data.
     pub fn handle_type_to_type_node(
         &self,
@@ -687,7 +687,7 @@ impl Session {
         }))
     }
 
-    // Go: api/session.go:3464 handleSignatureToSignatureDeclaration
+    // Go: api/session.go:4331 handleSignatureToSignatureDeclaration
     pub fn handle_signature_to_signature_declaration(
         &self,
         ctx: &Context,
@@ -741,7 +741,7 @@ impl Session {
         }))
     }
 
-    // Go: api/session.go:3503 handleTypeToString
+    // Go: api/session.go:4373 handleTypeToString
     // handleTypeToString converts a Type to its string representation.
     pub fn handle_type_to_string(
         &self,
@@ -778,7 +778,7 @@ impl Session {
         Ok(to_any(text))
     }
 
-    // Go: api/session.go:3564 handleEmit (tsgo#4699)
+    // Go: api/session.go:4580 handleEmit (tsgo#4699)
     // PORT: Go writes each output through the project session FS from the
     // emit goroutines. Here the write callback runs on the checker threads
     // and the FS belongs to this thread (`Rc`), so the callback keeps the
@@ -856,7 +856,7 @@ impl Session {
         })
     }
 
-    // Go: api/session.go:3611 handleEmitToString (tsgo#4699)
+    // Go: api/session.go:4627 handleEmitToString (tsgo#4699)
     pub fn handle_emit_to_string(
         &self,
         ctx: &Context,
@@ -868,7 +868,7 @@ impl Session {
         emit_to_output(ctx, &program, options)
     }
 
-    // Go: api/session.go:3619 handleSelectedFilesEmit (tsgo#4699)
+    // Go: api/session.go:4635 handleSelectedFilesEmit (tsgo#4699)
     pub fn handle_selected_files_emit(
         &self,
         ctx: &Context,
@@ -902,7 +902,7 @@ impl Session {
     }
 }
 
-// Go: api/session.go:3642 emitToOutput (tsgo#4699)
+// Go: api/session.go:4658 emitToOutput (tsgo#4699)
 // PORT: the write callback runs on the checker threads, so the outputs are
 // in an `Arc<Mutex>` (Go `mu`). The caller keeps `program` current.
 fn emit_to_output(
@@ -947,7 +947,7 @@ fn emit_to_output(
 }
 
 impl Session {
-    // Go: api/session.go:3671 getEmitOptions (tsgo#4699)
+    // Go: api/session.go:4687 getEmitOptions (tsgo#4699)
     pub fn get_emit_options(
         &self,
         params: &EmitParams,
@@ -963,7 +963,7 @@ impl Session {
         ))
     }
 
-    // Go: api/session.go:3685 getEmitProgram (tsgo#4699)
+    // Go: api/session.go:4701 getEmitProgram (tsgo#4699)
     pub fn get_emit_program(
         &self,
         snapshot: SnapshotID,
@@ -974,7 +974,7 @@ impl Session {
     }
 }
 
-// Go: api/session.go:3693 getEmitOnly (tsgo#4699)
+// Go: api/session.go:4709 getEmitOnly (tsgo#4699)
 // PORT: Go converts the number to `compiler.EmitOnly` (EmitAll 0,
 // EmitOnlyJs 1, EmitOnlyDts 2); the port matches it to the enum.
 fn get_emit_only(value: Option<u32>) -> Result<EmitOnly, GoError> {
@@ -992,7 +992,7 @@ fn get_emit_only(value: Option<u32>) -> Result<EmitOnly, GoError> {
     }
 }
 
-// Go: api/session.go:3704 emitProgram (tsgo#4699)
+// Go: api/session.go:4720 emitProgram (tsgo#4699)
 // PORT: Go `program.Emit` of the project program. The port runs the compile
 // emit (`program_emit::emit`) with the program current (`ls_program::enter`).
 // The first emit of a program version makes its compile checker pool;
@@ -1008,7 +1008,7 @@ fn emit_program(
     Ok(program_emit::emit(options))
 }
 
-// Go: api/session.go:3715 nonNilDiagnostics (tsgo#4699)
+// Go: api/session.go:4731 nonNilDiagnostics (tsgo#4699)
 // PORT: a Rust `Vec` has no nil. An empty list marshals as `[]`, the same as
 // Go's non-nil empty slice.
 fn non_nil_diagnostics(diags: &[Diagnostic]) -> Vec<DiagnosticResponse> {
@@ -1016,7 +1016,7 @@ fn non_nil_diagnostics(diags: &[Diagnostic]) -> Vec<DiagnosticResponse> {
 }
 
 impl Session {
-    // Go: api/session.go:4207 handleGetWellKnownSymbols (ts#64691)
+    // Go: api/session.go:4807 handleGetWellKnownSymbols (ts#64691)
     // handleGetWellKnownSymbols returns the handle ids of the per-checker singleton
     // symbols (unknown, undefined, arguments) so the client can identify them by id.
     pub fn handle_get_well_known_symbols(
@@ -1048,7 +1048,7 @@ impl Session {
         }))
     }
 
-    // Go: api/session.go:3810 handleGetWellKnownSignatures
+    // Go: api/session.go:4832 handleGetWellKnownSignatures
     // handleGetWellKnownSignatures returns the handle id of the per-checker unknown
     // signature so the client can identify it by id.
     pub fn handle_get_well_known_signatures(
@@ -1064,7 +1064,7 @@ impl Session {
         }))
     }
 
-    // Go: api/session.go:3725 handleFormatNodeForInsertion
+    // Go: api/session.go:4741 handleFormatNodeForInsertion
     // handleFormatNodeForInsertion formats a synthesized node with the correct indentation
     // for insertion at a specific position in an existing file.
     pub fn handle_format_node_for_insertion(
@@ -1157,7 +1157,7 @@ impl Session {
         ))
     }
 
-    // Go: api/session.go:3774 handleGetIntrinsicType
+    // Go: api/session.go:4790 handleGetIntrinsicType
     // handleGetIntrinsicType returns an intrinsic type (any, string, number, etc.).
     pub fn handle_get_intrinsic_type(
         &self,
@@ -1177,7 +1177,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, t))
     }
 
-    // Go: api/session.go:3823 handleIsContextSensitive
+    // Go: api/session.go:4845 handleIsContextSensitive
     // handleIsContextSensitive returns whether a node is context-sensitive.
     pub fn handle_is_context_sensitive(
         &self,
@@ -1200,7 +1200,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:3842 handleGetReturnTypeOfSignature
+    // Go: api/session.go:4864 handleGetReturnTypeOfSignature
     // handleGetReturnTypeOfSignature returns the return type of a signature.
     pub fn handle_get_return_type_of_signature(
         &self,
@@ -1220,7 +1220,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, t))
     }
 
-    // Go: api/session.go:3858 handleGetRestTypeOfSignature
+    // Go: api/session.go:4880 handleGetRestTypeOfSignature
     // handleGetRestTypeOfSignature returns the rest type of a signature.
     pub fn handle_get_rest_type_of_signature(
         &self,
@@ -1240,7 +1240,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, t))
     }
 
-    // Go: api/session.go:3875 handleGetTypePredicateOfSignature
+    // Go: api/session.go:4897 handleGetTypePredicateOfSignature
     // handleGetTypePredicateOfSignature returns the type predicate of a signature.
     pub fn handle_get_type_predicate_of_signature(
         &self,
@@ -1274,7 +1274,7 @@ impl Session {
         Ok(Some(resp))
     }
 
-    // Go: api/session.go:3905 handleIsArrayType
+    // Go: api/session.go:4927 handleIsArrayType
     // handleIsArrayType returns whether a type is Array<T> or ReadonlyArray<T>.
     pub fn handle_is_array_type(
         &self,
@@ -1359,7 +1359,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:3938 handleGetBaseTypes
+    // Go: api/session.go:5029 handleGetBaseTypes
     // handleGetBaseTypes returns the base types of an interface/class type.
     pub fn handle_get_base_types(
         &self,
@@ -1394,7 +1394,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:3965 handleGetPropertiesOfType
+    // Go: api/session.go:5056 handleGetPropertiesOfType
     // handleGetPropertiesOfType returns the properties of a type.
     pub fn handle_get_properties_of_type(
         &self,
@@ -1421,7 +1421,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:3992 handleGetApparentPropertiesOfType
+    // Go: api/session.go:5083 handleGetApparentPropertiesOfType
     // handleGetApparentPropertiesOfType returns the apparent properties of a type,
     // including CallableFunction or NewableFunction members where applicable.
     pub fn handle_get_apparent_properties_of_type(
@@ -1441,7 +1441,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:4013 handleGetApparentType
+    // Go: api/session.go:5104 handleGetApparentType
     // handleGetApparentType returns the apparent type of a type.
     pub fn handle_get_apparent_type(
         &self,
@@ -1458,7 +1458,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, apparent))
     }
 
-    // Go: api/session.go:4029 handleGetReducedType (ts#63899)
+    // Go: api/session.go:5120 handleGetReducedType (ts#63899)
     // handleGetReducedType returns the reduced type of a type.
     pub fn handle_get_reduced_type(
         &self,
@@ -1475,7 +1475,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, reduced))
     }
 
-    // Go: api/session.go:4046 handleGetIndexInfosOfType
+    // Go: api/session.go:5137 handleGetIndexInfosOfType
     // handleGetIndexInfosOfType returns the index infos of a type.
     pub fn handle_get_index_infos_of_type(
         &self,
@@ -1507,7 +1507,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:4108 handleGetConstraintOfTypeParameter
+    // Go: api/session.go:5199 handleGetConstraintOfTypeParameter
     // handleGetConstraintOfTypeParameter returns the constraint of a type parameter.
     pub fn handle_get_constraint_of_type_parameter(
         &self,
@@ -1531,7 +1531,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, constraint))
     }
 
-    // Go: api/session.go:4130 handleGetDefaultFromTypeParameter
+    // Go: api/session.go:5221 handleGetDefaultFromTypeParameter
     // handleGetDefaultFromTypeParameter returns the default type of a type parameter.
     pub fn handle_get_default_from_type_parameter(
         &self,
@@ -1551,7 +1551,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, result))
     }
 
-    // Go: api/session.go:4147 handleGetBaseConstraintOfType
+    // Go: api/session.go:5238 handleGetBaseConstraintOfType
     // handleGetBaseConstraintOfType returns the base constraint of an instantiable type.
     pub fn handle_get_base_constraint_of_type(
         &self,
@@ -1575,7 +1575,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, constraint))
     }
 
-    // Go: api/session.go:4169 handleGetPropertyOfType
+    // Go: api/session.go:5260 handleGetPropertyOfType
     // handleGetPropertyOfType returns a named property symbol of a type.
     pub fn handle_get_property_of_type(
         &self,
@@ -1616,7 +1616,7 @@ impl Session {
             .new_type_response(setup.project_id, &setup.checker, prop_type))
     }
 
-    // Go: api/session.go:4207 handleGetConstantValue
+    // Go: api/session.go:5298 handleGetConstantValue
     // handleGetConstantValue returns the constant value of an enum member or const enum access.
     pub fn handle_get_constant_value(
         &self,
@@ -1641,7 +1641,7 @@ impl Session {
         Ok(Some(result))
     }
 
-    // Go: api/session.go:4230 handleGetSignatureFromDeclaration
+    // Go: api/session.go:5321 handleGetSignatureFromDeclaration
     // handleGetSignatureFromDeclaration returns the signature of a function-like declaration.
     pub fn handle_get_signature_from_declaration(
         &self,
@@ -1661,7 +1661,7 @@ impl Session {
         Ok(setup.new_signature_response(sig))
     }
 
-    // Go: api/session.go:4247 handleGetExportSpecifierLocalTargetSymbol
+    // Go: api/session.go:5338 handleGetExportSpecifierLocalTargetSymbol
     // handleGetExportSpecifierLocalTargetSymbol returns the local target symbol of an export specifier.
     pub fn handle_get_export_specifier_local_target_symbol(
         &self,
@@ -1688,7 +1688,7 @@ impl Session {
         Ok(setup.new_symbol_response(symbol))
     }
 
-    // Go: api/session.go:4692 handleGetMergedSymbol (ts#64598)
+    // Go: api/session.go:5361 handleGetMergedSymbol (ts#64598)
     pub fn handle_get_merged_symbol(
         &self,
         ctx: &Context,
@@ -1702,7 +1702,7 @@ impl Session {
         Ok(setup.new_symbol_response(merged))
     }
 
-    // Go: api/session.go:4708 handleGetSymbolOfNode (ts#64598)
+    // Go: api/session.go:5377 handleGetSymbolOfNode (ts#64598)
     // @gen-proto-nullable
     pub fn handle_get_symbol_of_node(
         &self,
@@ -1719,7 +1719,7 @@ impl Session {
         Ok(setup.new_symbol_response(symbol))
     }
 
-    // Go: api/session.go:4724 handleGetSymbolOfDeclarationForChecker (ts#64598)
+    // Go: api/session.go:5393 handleGetSymbolOfDeclarationForChecker (ts#64598)
     // @gen-proto-nullable
     pub fn handle_get_symbol_of_declaration_for_checker(
         &self,
@@ -1735,7 +1735,7 @@ impl Session {
         Ok(setup.new_symbol_response(symbol))
     }
 
-    // Go: api/session.go:4739 handleGetParentOfSymbolForChecker (ts#64598)
+    // Go: api/session.go:5408 handleGetParentOfSymbolForChecker (ts#64598)
     // @gen-proto-nullable
     pub fn handle_get_parent_of_symbol_for_checker(
         &self,
@@ -1750,7 +1750,7 @@ impl Session {
         Ok(setup.new_symbol_response(parent))
     }
 
-    // Go: api/session.go:4271 handleGetAliasedSymbol
+    // Go: api/session.go:5424 handleGetAliasedSymbol
     // handleGetAliasedSymbol resolves an alias symbol to its target.
     pub fn handle_get_aliased_symbol(
         &self,
@@ -1765,7 +1765,7 @@ impl Session {
         Ok(setup.new_symbol_response(aliased))
     }
 
-    // Go: api/session.go:4288 handleGetFullyQualifiedName
+    // Go: api/session.go:5441 handleGetFullyQualifiedName
     // handleGetFullyQualifiedName returns the fully qualified name of a symbol
     // (e.g. `"/path/to/module".Namespace.Name`).
     pub fn handle_get_fully_qualified_name(
@@ -1787,7 +1787,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:4365 handleGetExportsOfModule
+    // Go: api/session.go:5518 handleGetExportsOfModule
     // handleGetExportsOfModule returns the resolved exports of a module symbol,
     // including those introduced by `export *` and re-exports.
     pub fn handle_get_exports_of_module(
@@ -1825,7 +1825,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:4421 handleGetJSDocTags
+    // Go: api/session.go:5574 handleGetJSDocTags
     // handleGetJSDocTags returns the JSDoc tags of a symbol as structured name/text pairs.
     pub fn handle_get_js_doc_tags(
         &self,
@@ -1853,7 +1853,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:4448 handleGetDocumentationComment
+    // Go: api/session.go:5601 handleGetDocumentationComment
     // handleGetDocumentationComment returns the rendered documentation comment of a symbol as plain text.
     pub fn handle_get_documentation_comment(
         &self,
@@ -1871,7 +1871,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:4468 handleGetTypeArguments
+    // Go: api/session.go:5621 handleGetTypeArguments
     // handleGetTypeArguments returns the type arguments of a type reference.
     pub fn handle_get_type_arguments(
         &self,
@@ -1904,7 +1904,7 @@ impl Session {
         Ok(results)
     }
 
-    // Go: api/session.go:4308 handleGetImmediateAliasedSymbol
+    // Go: api/session.go:5461 handleGetImmediateAliasedSymbol
     // handleGetImmediateAliasedSymbol resolves one level of alias indirection.
     pub fn handle_get_immediate_aliased_symbol(
         &self,
@@ -1956,7 +1956,7 @@ impl Session {
         Ok(setup.new_symbol_response(target))
     }
 
-    // Go: api/session.go:4396 handleGetMemberInModuleExports
+    // Go: api/session.go:5549 handleGetMemberInModuleExports
     // handleGetMemberInModuleExports returns an export by name from a module symbol.
     pub fn handle_get_member_in_module_exports(
         &self,
@@ -1983,7 +1983,7 @@ impl Session {
 }
 
 impl Session {
-    // Go: api/session.go:4493 handleGetTrueTypeOfConditionalType
+    // Go: api/session.go:5646 handleGetTrueTypeOfConditionalType
     pub fn handle_get_true_type_of_conditional_type(
         &self,
         ctx: &Context,
@@ -2002,7 +2002,7 @@ impl Session {
             .new_type_response(params.project, &setup.checker, result))
     }
 
-    // Go: api/session.go:4508 handleGetFalseTypeOfConditionalType
+    // Go: api/session.go:5661 handleGetFalseTypeOfConditionalType
     pub fn handle_get_false_type_of_conditional_type(
         &self,
         ctx: &Context,
@@ -2023,7 +2023,7 @@ impl Session {
 }
 
 impl SnapshotData {
-    // Go: api/session.go:5675 resolveNodeHandle
+    // Go: api/session.go:5676 resolveNodeHandle
     pub fn resolve_node_handle(
         &self,
         program: &compiler::NewProgram,
@@ -2075,7 +2075,7 @@ impl SnapshotData {
     }
 }
 
-// Go: api/session.go:4560 computeSnapshotChanges
+// Go: api/session.go:5713 computeSnapshotChanges
 // computeSnapshotChanges computes the per-project source file differences between
 // two snapshots. It uses DiffOrderedMaps on projects to find changed/removed projects,
 // then DiffMaps on FilesByPath for each changed project to collect file-level changes.
@@ -2256,7 +2256,7 @@ impl Session {
 }
 
 impl Session {
-    // Go: api/session.go:4683 Close
+    // Go: api/session.go:5836 Close
     // Close closes the session and releases all active snapshots,
     // regardless of their ref counts.
     // PORT: Go `closeOnce.Do`: `close_once` records the first call.
@@ -2324,14 +2324,14 @@ impl Session {
     }
 }
 
-// Go: api/session.go:4740 formatSessionID
+// Go: api/session.go:5893 formatSessionID
 pub fn format_session_id(id: u64) -> String {
     format!("api-session-{id}")
 }
 
 impl Session {
     // Go: api/session.go:4745 toPath (at 673a5f17d713; ts#64159 renames it
-    // pathKey, api/session.go:5231, which gives this key for rooted names)
+    // pathKey, api/session.go:5897, which gives this key for rooted names)
     // toPath converts a file name to a normalized path.
     pub fn to_path(&self, file_name: &str) -> tspath::Path {
         tspath::to_path(
@@ -2341,7 +2341,7 @@ impl Session {
         )
     }
 
-    // Go: api/session.go:4750 toFileChangeSummary
+    // Go: api/session.go:5910 toFileChangeSummary
     // toFileChangeSummary converts API file changes to a project.FileChangeSummary.
     pub fn to_file_change_summary(
         &self,
@@ -2375,7 +2375,7 @@ impl Session {
         summary
     }
 
-    // Go: api/session.go:4779 getDiagnostics
+    // Go: api/session.go:5939 getDiagnostics
     // PORT: Go `params.Files != nil` is `Some`: an empty list gives no
     // diagnostics, and no list gives the diagnostics of all files.
     pub fn get_diagnostics(
@@ -2402,7 +2402,7 @@ impl Session {
         Ok(new_diagnostic_responses(&getter(program, ctx, Node::NIL)))
     }
 
-    // Go: api/session.go:4806 handleGetSyntacticDiagnostics
+    // Go: api/session.go:5966 handleGetSyntacticDiagnostics
     pub fn handle_get_syntactic_diagnostics(
         &self,
         ctx: &Context,
@@ -2412,7 +2412,7 @@ impl Session {
         self.get_diagnostics(ctx, params, ls_program::get_syntactic_diagnostics)
     }
 
-    // Go: api/session.go:4812 handleGetBindDiagnostics
+    // Go: api/session.go:5972 handleGetBindDiagnostics
     pub fn handle_get_bind_diagnostics(
         &self,
         ctx: &Context,
@@ -2422,7 +2422,7 @@ impl Session {
         self.get_diagnostics(ctx, params, ls_program::get_bind_diagnostics)
     }
 
-    // Go: api/session.go:4818 handleGetSemanticDiagnostics
+    // Go: api/session.go:5978 handleGetSemanticDiagnostics
     pub fn handle_get_semantic_diagnostics(
         &self,
         ctx: &Context,
@@ -2432,7 +2432,7 @@ impl Session {
         self.get_diagnostics(ctx, params, ls_program::get_semantic_diagnostics)
     }
 
-    // Go: api/session.go:4824 handleGetSuggestionDiagnostics
+    // Go: api/session.go:5984 handleGetSuggestionDiagnostics
     pub fn handle_get_suggestion_diagnostics(
         &self,
         ctx: &Context,
@@ -2442,7 +2442,7 @@ impl Session {
         self.get_diagnostics(ctx, params, ls_program::get_suggestion_diagnostics)
     }
 
-    // Go: api/session.go:4830 handleGetDeclarationDiagnostics
+    // Go: api/session.go:5990 handleGetDeclarationDiagnostics
     pub fn handle_get_declaration_diagnostics(
         &self,
         ctx: &Context,
@@ -2452,7 +2452,7 @@ impl Session {
         self.get_diagnostics(ctx, params, ls_program::get_declaration_diagnostics)
     }
 
-    // Go: api/session.go:4837 handleGetConfigFileParsingDiagnostics
+    // Go: api/session.go:5997 handleGetConfigFileParsingDiagnostics
     // handleGetConfigFileParsingDiagnostics returns config file parsing diagnostics.
     pub fn handle_get_config_file_parsing_diagnostics(
         &self,
@@ -2469,7 +2469,7 @@ impl Session {
         Ok(new_diagnostic_responses(&diags))
     }
 
-    // Go: api/session.go:4854 handleGetProgramDiagnostics
+    // Go: api/session.go:6014 handleGetProgramDiagnostics
     // handleGetProgramDiagnostics returns program-wide diagnostics, including options diagnostics.
     pub fn handle_get_program_diagnostics(
         &self,
@@ -2486,7 +2486,7 @@ impl Session {
         Ok(new_diagnostic_responses(&diags))
     }
 
-    // Go: api/session.go:4871 handleGetGlobalDiagnostics
+    // Go: api/session.go:6031 handleGetGlobalDiagnostics
     // handleGetGlobalDiagnostics returns global (non-file-specific) semantic diagnostics.
     pub fn handle_get_global_diagnostics(
         &self,
@@ -2524,7 +2524,7 @@ impl Session {
         Ok(new_diagnostic_responses(&diags))
     }
 
-    // Go: api/session.go:4903 resolveOptionalSourceFile
+    // Go: api/session.go:6063 resolveOptionalSourceFile
     // resolveOptionalSourceFile resolves an optional DocumentIdentifier to a source file.
     // Returns nil if the identifier is nil (meaning all files).
     pub fn resolve_optional_source_file(
@@ -2551,7 +2551,7 @@ impl Session {
         Ok(source_file)
     }
 
-    // Go: api/session.go:4915 handleGetReferencesToSymbolInFile
+    // Go: api/session.go:6075 handleGetReferencesToSymbolInFile
     // handleGetReferencesToSymbolInFile returns node handles for all identifiers in a file that reference the given symbol.
     pub fn handle_get_references_to_symbol_in_file(
         &self,
@@ -2595,7 +2595,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:4944 handleGetSignatureUsages
+    // Go: api/session.go:6104 handleGetSignatureUsages
     pub fn handle_get_signature_usages(
         &self,
         ctx: &Context,
@@ -2635,7 +2635,7 @@ impl Session {
         Ok(result)
     }
 
-    // Go: api/session.go:4987 handleGetCompletionsAtPosition
+    // Go: api/session.go:6147 handleGetCompletionsAtPosition
     // handleGetCompletionsAtPosition returns completions at a position in a document.
     pub fn handle_get_completions_at_position(
         &self,
@@ -2854,7 +2854,7 @@ impl Session {
         }))
     }
 
-    // Go: api/session.go:5067 handleGetReferencedSymbolsForNode
+    // Go: api/session.go:6234 handleGetReferencedSymbolsForNode
     // handleGetReferencedSymbolsForNode returns node handles for all references found at a node.
     pub fn handle_get_referenced_symbols_for_node(
         &self,

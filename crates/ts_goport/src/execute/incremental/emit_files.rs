@@ -550,7 +550,7 @@ impl<'a> EmitFilesHandler<'a> {
         }
     }
 
-    // Go: incremental/emitfileshandler.go:286 updateSnapshot
+    // Go: incremental/emitfileshandler.go:284 updateSnapshot
     fn update_snapshot(&mut self) -> Vec<EmitResult> {
         let mut snapshot = self.program.snapshot.borrow_mut();
         if snapshot.can_use_incremental_state() {
@@ -1115,7 +1115,7 @@ impl ClientFlush<'_> {
 ///
 /// A failed OS write after a `useOS` answer (gopanicout3 `go-model.md`) is
 /// slower than a failed call: Go tries the write again after it makes the
-/// directory (vfs/osvfs/os.go:161 `writeFileEnsuringDir`). So it dooms its
+/// directory (vfs/osvfs/os.go:192 `writeFileEnsuringDir`). So it dooms its
 /// file after the round's OS writes, and in the next round the doomed
 /// file's output is called and written, and the next file's output is
 /// called without its write. Then only the doomed file's own outputs.
@@ -1242,7 +1242,7 @@ pub fn os_write_or_defer(
     }
 }
 
-// Go: incremental/emitfileshandler.go:252 skipDtsOutputOfComposite
+// Go: incremental/emitfileshandler.go:250 skipDtsOutputOfComposite
 // Compare to existing computed signature and store it or handle the changes in d.ts map option from before
 // returning undefined means that, we dont need to emit this d.ts file since its contents didnt change
 // PORT: Go `file` is `path` (its path) and `entry` (its snapshot entries).
@@ -1334,7 +1334,7 @@ pub(super) fn plan_affected_emit(program: &Program) {
     }
 }
 
-// Go: incremental/emitfileshandler.go:338 emitFiles
+// Go: incremental/emitfileshandler.go:336 emitFiles
 #[must_use]
 pub fn emit_files(program: &Program, options: EmitOptions, is_for_dts_errors: bool) -> EmitResult {
     let mut emit_handler = EmitFilesHandler::new(program, is_for_dts_errors);

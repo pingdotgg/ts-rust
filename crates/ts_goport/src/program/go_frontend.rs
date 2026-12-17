@@ -182,7 +182,7 @@ pub(super) fn try_load_with(
     times: &mut CompileTimes,
 ) -> Result<&'static GoProgram, String> {
     let opts = load_config(config_path, edit_options, times)?;
-    // Go: tsc.go:318 startTracingIfNeeded. PORT: the warning goes to stdout
+    // Go: tsc.go:28 startTracingIfNeeded. PORT: the warning goes to stdout
     // (Go `sys.Writer()`) as Go bytes, like `trace_from_sys`. A program
     // version (`try_load_version`) does not trace, as Go tsc starts tracing
     // only here.
@@ -248,7 +248,7 @@ pub(super) fn update_program_version(
     (build_program(&np, Entry::Version, cwd, Some(old)), reused)
 }
 
-// Go: compiler/program.go:2343 GetSymlinkCache (`get_symlink_cache`)
+// Go: compiler/program.go:2616 GetSymlinkCache (`get_symlink_cache`)
 // PORT: Go builds the cache on first use, on any goroutine. The port
 // builds it from the frontend program, which only the loading thread has,
 // and keeps a thread-safe copy in the program's shared state. The loading
@@ -512,7 +512,7 @@ impl SymlinkSeed {
     /// `GOPORT_PARSE_THREADS=0` and a load inside another load's prefetch.
     /// Its seed has none, so the finish makes the lookups that it needs
     /// (`HostStatCache::empty`). This is nearer to Go, which builds the
-    /// cache on first use in every mode (program.go:2330 `GetSymlinkCache`).
+    /// cache on first use in every mode (program.go:2616 `GetSymlinkCache`).
     // PERF (followups66): the eager build of a `--singleThreaded` VS Code
     // `--noEmit` check made 61 more readlink calls than the default mode.
     fn of(frontend: &NewProgram) -> Option<Self> {
@@ -656,7 +656,7 @@ pub(super) fn content_mapper_module_format_diagnostic(file: &SourceFile) -> Opti
         .get_content_mapper_module_format_diagnostic(file)
 }
 
-// Go: compiler/program.go:146 FileExists (the Go frontend program)
+// Go: compiler/program.go:152 FileExists (the Go frontend program)
 // PORT: the loading thread asks the program host (with its cache). Another
 // thread (a checker worker) cannot read that cache. It asks the program's
 // thread-safe cache (Go `cachedvfs.FS`, compiler/host.go:49), which asks
@@ -918,7 +918,7 @@ fn tables_of(np: &NewProgram, previous: Option<(&NewProgram, &VersionTables)>) -
         go: Some(GoSharedState::new(np, previous_go)),
         ..VersionTables::new(np.source_files().iter().map(|file| file.root).collect())
     };
-    // Go: compiler/program.go:360 ReuseProgram keeps `processedFiles`, so
+    // Go: compiler/program.go:383 ReuseProgram keeps `processedFiles`, so
     // the new program keeps the resolver and the package.json lookups of
     // module specifier generation in its cache (program.go:168-185).
     if let Some((old, old_tables)) = previous
@@ -930,7 +930,7 @@ fn tables_of(np: &NewProgram, previous: Option<(&NewProgram, &VersionTables)>) -
     tables
 }
 
-// Go: compiler/program.go:1836 CommonSourceDirectory.
+// Go: compiler/program.go:1995 CommonSourceDirectory.
 // PORT: Go computes it on first use, and `checkSourceFilesBelongToPath`
 // then adds include diagnostics. Go uses it first either in
 // `verifyCompilerOptions`, which the frontend program has already run, or
@@ -957,10 +957,10 @@ fn common_source_directory_of(p: &NewProgram) -> String {
     )
 }
 
-// Go: compiler/program.go:857 collectContentMapperOptionDiagnostics (#4712)
+// Go: compiler/program.go:1012 collectContentMapperOptionDiagnostics (#4712)
 // PORT: returns the list; Go sets `p.contentMapperOptionDiagnostics`.
 fn collect_content_mapper_option_diagnostics(p: &NewProgram) -> Vec<Diagnostic> {
-    // Go: compiler/program.go:159 ContentMapperProject
+    // Go: compiler/program.go:165 ContentMapperProject
     let Some(project) = p.host().content_mapper_project() else {
         return Vec::new();
     };
@@ -1070,14 +1070,14 @@ impl GoSharedState {
         }
     }
 
-    // Go: compiler/program.go:2130 GetSourceFileByPath
+    // Go: compiler/program.go:2367 GetSourceFileByPath
     pub(super) fn get_source_file_by_path(&self, path: &Path) -> Node {
         self.files_by_path
             .get(path)
             .map_or(Node::NIL, |file| file.root)
     }
 
-    // Go: compiler/program.go:2115 getSourceFileWithRedirect
+    // Go: compiler/program.go:2352 getSourceFileWithRedirect
     pub(super) fn get_source_file_with_redirect(&self, file_name: &str, path: &Path) -> Node {
         let file = self.get_source_file_by_path(path);
         if file.is_nil()
@@ -1088,7 +1088,7 @@ impl GoSharedState {
         file
     }
 
-    // Go: compiler/program.go:276 GetSourceFileFromReference
+    // Go: compiler/program.go:282 GetSourceFileFromReference
     pub(super) fn get_source_file_from_reference(&self, origin: Node, r: &FileReference) -> Node {
         find_source_file_from_reference(
             source_file_info(origin).file_name(),
@@ -1104,7 +1104,7 @@ impl GoSharedState {
         .unwrap_or(Node::NIL)
     }
 
-    // Go: compiler/program.go:1776 GetSourceFileMetaData
+    // Go: compiler/program.go:1935 GetSourceFileMetaData
     pub(super) fn get_source_file_meta_data(&self, path: &Path) -> &SourceFileMetaData {
         static MISSING: goport_cell::once::LazyLock<SourceFileMetaData> =
             goport_cell::once::LazyLock::new(SourceFileMetaData::default);
@@ -1112,7 +1112,7 @@ impl GoSharedState {
         found.unwrap_or_else(|| &MISSING)
     }
 
-    // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
+    // Go: compiler/program.go:1976 IsSourceFileDefaultLibrary
     pub(super) fn is_source_file_default_library(&self, path: &Path) -> bool {
         self.lib_files.contains_key(path)
     }
@@ -1123,7 +1123,7 @@ impl GoSharedState {
             .extension_for_file_name(file_name)
     }
 
-    // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
+    // Go: compiler/program.go:613 ContentMapperExtensionRewrites (ts#64581)
     pub(super) fn content_mapper_extension_rewrites(
         &self,
     ) -> &[crate::frontend::tspath::ExtensionRewrite] {
@@ -1135,7 +1135,7 @@ impl GoSharedState {
         &self.content_mapper_option_diagnostics
     }
 
-    // Go: compiler/program.go:207 GetSourceOfProjectReferenceIfOutputIncluded
+    // Go: compiler/program.go:213 GetSourceOfProjectReferenceIfOutputIncluded
     // (the map lookup; the caller falls back to the file name)
     pub(super) fn get_source_of_project_reference_if_output_included(
         &self,
@@ -1174,8 +1174,8 @@ impl GoSharedState {
             && references.source_to_project_reference.contains_key(path)
     }
 
-    // Go: compiler/program.go:232 GetRedirectForResolution
-    // Go: compiler/projectreferencefilemapper.go:107 getRedirectForResolution
+    // Go: compiler/program.go:238 GetRedirectForResolution
+    // Go: compiler/projectreferencefilemapper.go:100 getRedirectForResolution
     pub(super) fn get_redirect_for_resolution(
         &self,
         path: &Path,
@@ -1191,12 +1191,12 @@ impl GoSharedState {
             .map(|reference| &reference.resolved)
     }
 
-    // Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
+    // Go: compiler/program.go:170 GetGlobalTypingsCacheLocation
     pub(super) fn get_global_typings_cache_location(&self) -> &str {
         &self.typings_location
     }
 
-    // Go: compiler/program.go:246 GetResolvedProjectReferences
+    // Go: compiler/program.go:252 GetResolvedProjectReferences
     pub(super) fn get_resolved_project_references(
         &self,
     ) -> Vec<Option<Arc<ResolvedProjectReference>>> {
@@ -1211,7 +1211,7 @@ impl GoSharedState {
         self.known_symlinks.get().cloned()
     }
 
-    // Go: compiler/program.go:237 GetParseFileRedirect
+    // Go: compiler/program.go:243 GetParseFileRedirect
     // Go: compiler/projectreferencefilemapper.go:45 getParseFileRedirect
     // PORT: after the load, so `getSourceToDtsIfSymlink` only reads
     // `realpathDtsToSource`. None is the Go "".
@@ -1255,7 +1255,7 @@ impl GoSharedState {
         )
     }
 
-    // Go: compiler/program.go:199 GetRedirectTargets
+    // Go: compiler/program.go:205 GetRedirectTargets
     pub(super) fn get_redirect_targets(&self, path: &Path) -> Vec<String> {
         self.redirect_targets_map
             .as_ref()
@@ -1264,7 +1264,7 @@ impl GoSharedState {
             .unwrap_or_default()
     }
 
-    // Go: compiler/program.go:649 GetResolvedModule
+    // Go: compiler/program.go:720 GetResolvedModule
     // PERF: returns a borrow, and looks the name up as `&str`. A name has at
     // most one entry per mode, so the mode scan finds the Go map entry.
     pub(super) fn get_resolved_module(
@@ -1285,7 +1285,7 @@ impl GoSharedState {
         self.resolved_modules.get(path)
     }
 
-    // Go: compiler/program.go:669 GetResolvedModules (ranged over: every
+    // Go: compiler/program.go:740 GetResolvedModules (ranged over: every
     // resolution of every file)
     // PERF: borrows the version's own map, as Go returns `p.resolvedModules`
     // with no copy. The order is the map order; Go ranges over maps in a
@@ -1305,7 +1305,7 @@ impl GoSharedState {
         caches.map(|(key, resolved)| (key.mode, &**resolved))
     }
 
-    // Go: compiler/program.go:2241 GetJSXRuntimeImportSpecifier
+    // Go: compiler/program.go:2514 GetJSXRuntimeImportSpecifier
     pub(super) fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Node) {
         self.jsx_runtime_import_specifiers
             .as_ref()
@@ -1315,19 +1315,19 @@ impl GoSharedState {
             })
     }
 
-    // Go: compiler/program.go:1427 IsEmitBlocked
+    // Go: compiler/program.go:1582 IsEmitBlocked
     pub(super) fn is_emit_blocked(&self, emit_file_name: &str) -> bool {
         self.has_emit_blocking_diagnostics
             .contains(&self.to_path(emit_file_name))
     }
 
-    // Go: compiler/program.go:2237 IsSourceFileFromExternalLibrary
+    // Go: compiler/program.go:2510 IsSourceFileFromExternalLibrary
     pub(super) fn is_source_file_from_external_library(&self, path: &Path) -> bool {
         self.source_files_found_searching_node_modules
             .contains(path)
     }
 
-    // Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
+    // Go: compiler/program.go:2521 GetImportHelpersImportSpecifier
     pub(super) fn get_import_helpers_import_specifier(&self, path: &Path) -> Node {
         self.import_helpers_import_specifiers
             .as_ref()
@@ -1335,7 +1335,7 @@ impl GoSharedState {
             .unwrap_or(Node::NIL)
     }
 
-    // Go: compiler/program.go:869 GetIncludeProcessorDiagnostics (the
+    // Go: compiler/program.go:1024 GetIncludeProcessorDiagnostics (the
     // include processor part)
     // PORT: a read on the loading thread builds them. A checker thread reads
     // them after the loading thread built them (`fill_include_diagnostics`);
@@ -1477,7 +1477,7 @@ pub(super) mod tests {
     }
 
     // progtables1: Go builds the symlink cache on first use
-    // (program.go:2330 GetSymlinkCache, a `lazyValue`). A load does not
+    // (program.go:2616 GetSymlinkCache, a `lazyValue`). A load does not
     // build it. A seeded thread cannot read the frontend program, so the
     // loading thread makes the cache's seed when it seeds one, and both
     // read the same copy.

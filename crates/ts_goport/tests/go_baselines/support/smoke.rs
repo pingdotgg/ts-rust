@@ -8,7 +8,7 @@ use crate::support::runner::{
 };
 use crate::support::stringtestutil::dedent;
 
-// Go: tscbuild_test.go:300 TestBuildClean, input "tsx with dts emit"
+// Go: tscbuild_test.go:558 TestBuildClean, input "tsx with dts emit"
 fn build_clean_tsx_with_dts_emit() -> TscInput {
     TscInput {
         sub_scenario: "tsx with dts emit".to_string(),
@@ -34,7 +34,7 @@ fn build_clean_tsx_with_dts_emit() -> TscInput {
     }
 }
 
-// Go: tsc_test.go:300 TestTscComposite, input "converting to modules"
+// Go: tsc_test.go:438 TestTscComposite, input "converting to modules"
 fn tsc_composite_converting_to_modules() -> TscInput {
     TscInput {
         sub_scenario: "converting to modules".to_string(),

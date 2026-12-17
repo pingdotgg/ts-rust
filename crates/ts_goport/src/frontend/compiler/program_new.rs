@@ -92,7 +92,7 @@ pub struct ProgramFactories {
 }
 
 impl ProgramConfig {
-    // Go: program.go:65 (*ProgramConfig).canUseProjectReferenceSource
+    // Go: program.go:68 (*ProgramConfig).canUseProjectReferenceSource
     pub fn can_use_project_reference_source(&self) -> bool {
         self.use_source_of_project_reference
             && !self
@@ -119,7 +119,7 @@ impl<T> Default for LazyValue<T> {
 }
 
 impl<T: Clone> LazyValue<T> {
-    // Go: program.go:75 (*lazyValue[T]).getValue
+    // Go: program.go:78 (*lazyValue[T]).getValue
     pub fn get_value(&self, compute: impl FnOnce() -> T) -> &T {
         self.value.get_or_init(compute)
     }
@@ -130,7 +130,7 @@ impl<T: Clone> LazyValue<T> {
         self.value.get()
     }
 
-    // Go: program.go:85 (*lazyValue[T]).tryReuse
+    // Go: program.go:88 (*lazyValue[T]).tryReuse
     pub fn try_reuse(&mut self, from: &LazyValue<T>) {
         if let Some(value) = from.value.get() {
             self.value = OnceCell::from(value.clone());
@@ -145,7 +145,7 @@ impl<T: Clone> LazyValue<T> {
 // stays in program.rs), `declarationDiagnosticCache` (declaration emit),
 // `knownSymlinks`, `packageNames`, `hasTSFile` and `packagesMap` (language
 // service and auto-imports). None of them is read during construction.
-// Go: program.go:98 Program (ts#64519: `opts ProgramConfig`, `hosts
+// Go: program.go:101 Program (ts#64519: `opts ProgramConfig`, `hosts
 // ProgramHosts`, `resolutionData`, `includeProcessor` and
 // `moduleResolutionError`)
 // PORT: Go `resolutionData` is not ported yet: the module part of ts#64519
@@ -209,17 +209,17 @@ impl NewProgram {
             .borrow()
     }
 
-    // Go: program.go:146 (*Program).FileExists
+    // Go: program.go:152 (*Program).FileExists
     pub fn file_exists(&self, path: &str) -> bool {
         self.host().fs().file_exists(path)
     }
 
-    // Go: program.go:159 (*Program).ContentMapperProject (tsgo#4712)
+    // Go: program.go:165 (*Program).ContentMapperProject (tsgo#4712)
     pub fn content_mapper_project(&self) -> Option<Rc<dyn Project>> {
         self.hosts.host.content_mapper_project()
     }
 
-    // Go: program.go:151 (*Program).BaseDirectory (ts#64159, rule R1)
+    // Go: program.go:157 (*Program).BaseDirectory (ts#64159, rule R1)
     /// The directory that the program's paths resolve against: the config
     /// file's directory, or the current directory without a config file
     /// (`ParsedCommandLine.BaseDirectory()`, which is
@@ -235,7 +235,7 @@ impl NewProgram {
         base_directory.to_string()
     }
 
-    // Go: program.go:155 (*Program).GetCurrentDirectory (ts#64159)
+    // Go: program.go:161 (*Program).GetCurrentDirectory (ts#64159)
     // PORT: the path keys of the program's files are made against the
     // host's current directory (`FileLoader::to_path`); Go N' keys rooted
     // names with no directory. Sites that make such keys use
@@ -244,12 +244,12 @@ impl NewProgram {
         self.base_directory()
     }
 
-    // Go: program.go:164 (*Program).GetGlobalTypingsCacheLocation
+    // Go: program.go:170 (*Program).GetGlobalTypingsCacheLocation
     pub fn get_global_typings_cache_location(&self) -> String {
         self.opts.typings_location.clone()
     }
 
-    // Go: program.go:169 (*Program).GetNearestAncestorDirectoryWithPackageJson
+    // Go: program.go:175 (*Program).GetNearestAncestorDirectoryWithPackageJson
     pub fn get_nearest_ancestor_directory_with_package_json(&self, dirname: &str) -> String {
         let scoped = self.resolver_ref().get_package_scope_for_path(dirname);
         if let Some(scoped) = scoped
@@ -260,7 +260,7 @@ impl NewProgram {
         String::new()
     }
 
-    // Go: program.go:178 (*Program).GetPackageJsonInfo
+    // Go: program.go:184 (*Program).GetPackageJsonInfo
     pub fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         let directory = get_directory_path(pkg_json_path);
         let scoped = self.resolver_ref().get_package_scope_for_path(&directory);
@@ -273,7 +273,7 @@ impl NewProgram {
         None
     }
 
-    // Go: program.go:188 (*Program).PackageJsonCacheEntries (tsgo#4301)
+    // Go: program.go:194 (*Program).PackageJsonCacheEntries (tsgo#4301)
     // PackageJsonCacheEntries iterates on all package json cache entries.
     pub fn package_json_cache_entries(
         &self,
@@ -282,7 +282,7 @@ impl NewProgram {
         self.resolver_ref().package_json_cache_entries(&mut f);
     }
 
-    // Go: program.go:199 (*Program).GetRedirectTargets
+    // Go: program.go:205 (*Program).GetRedirectTargets
     // GetRedirectTargets returns the list of file paths that redirect to the given path.
     // These are files from the same package (same name@version) installed in different locations.
     pub fn get_redirect_targets(&self, path: &Path) -> Vec<String> {
@@ -293,7 +293,7 @@ impl NewProgram {
             .unwrap_or_default()
     }
 
-    // Go: program.go:207 (*Program).GetSourceOfProjectReferenceIfOutputIncluded
+    // Go: program.go:213 (*Program).GetSourceOfProjectReferenceIfOutputIncluded
     // gets the original file that was included in program
     // this returns original source file name when including output of project reference
     // otherwise same name
@@ -311,7 +311,7 @@ impl NewProgram {
         file.file_name().to_string()
     }
 
-    // Go: program.go:215 (*Program).GetProjectReferenceFromSource
+    // Go: program.go:221 (*Program).GetProjectReferenceFromSource
     pub fn get_project_reference_from_source(
         &self,
         path: &Path,
@@ -319,12 +319,12 @@ impl NewProgram {
         self.mapper().get_project_reference_from_source(path)
     }
 
-    // Go: program.go:220 (*Program).IsSourceFromProjectReference
+    // Go: program.go:226 (*Program).IsSourceFromProjectReference
     pub fn is_source_from_project_reference(&self, path: &Path) -> bool {
         self.mapper().is_source_from_project_reference(path)
     }
 
-    // Go: program.go:224 (*Program).GetProjectReferenceFromOutputDts
+    // Go: program.go:230 (*Program).GetProjectReferenceFromOutputDts
     pub fn get_project_reference_from_output_dts(
         &self,
         path: &Path,
@@ -332,7 +332,7 @@ impl NewProgram {
         self.mapper().get_project_reference_from_output_dts(path)
     }
 
-    // Go: program.go:228 (*Program).GetResolvedProjectReferenceFor
+    // Go: program.go:234 (*Program).GetResolvedProjectReferenceFor
     pub fn get_resolved_project_reference_for(
         &self,
         path: &Path,
@@ -340,7 +340,7 @@ impl NewProgram {
         self.mapper().get_resolved_reference_for(path)
     }
 
-    // Go: program.go:232 (*Program).GetRedirectForResolution
+    // Go: program.go:238 (*Program).GetRedirectForResolution
     pub fn get_redirect_for_resolution(
         &self,
         file: &dyn HasFileName,
@@ -349,18 +349,18 @@ impl NewProgram {
         redirect
     }
 
-    // Go: program.go:237 (*Program).GetParseFileRedirect
+    // Go: program.go:243 (*Program).GetParseFileRedirect
     pub fn get_parse_file_redirect(&self, file_name: &str) -> String {
         self.mapper()
             .get_parse_file_redirect(&new_has_file_name(file_name, &self.to_path(file_name)))
     }
 
-    // Go: program.go:246 (*Program).GetResolvedProjectReferences
+    // Go: program.go:252 (*Program).GetResolvedProjectReferences
     pub fn get_resolved_project_references(&self) -> Vec<Option<Rc<ParsedCommandLine>>> {
         self.mapper().get_resolved_project_references()
     }
 
-    // Go: program.go:250 (*Program).RangeResolvedProjectReference
+    // Go: program.go:256 (*Program).RangeResolvedProjectReference
     pub fn range_resolved_project_reference(
         &self,
         f: impl FnMut(
@@ -373,7 +373,7 @@ impl NewProgram {
         self.mapper().range_resolved_project_reference(f)
     }
 
-    // Go: program.go:254 (*Program).RangeResolvedProjectReferenceInChildConfig
+    // Go: program.go:260 (*Program).RangeResolvedProjectReferenceInChildConfig
     pub fn range_resolved_project_reference_in_child_config(
         &self,
         child_config: &Rc<ParsedCommandLine>,
@@ -388,7 +388,7 @@ impl NewProgram {
             .range_resolved_project_reference_in_child_config(child_config, f)
     }
 
-    // Go: program.go:261 (*Program).CaseSensitivity (ts#64159)
+    // Go: program.go:267 (*Program).CaseSensitivity (ts#64159)
     // PORT: the Rust tspath helpers take `ComparePathsOptions` for Go
     // `CaseSensitivity`. The current directory is empty, as in the N zero
     // value: the Go callers pass rooted paths.
@@ -399,17 +399,17 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:265 (*Program).UseCaseSensitiveFileNames
+    // Go: program.go:271 (*Program).UseCaseSensitiveFileNames
     pub fn use_case_sensitive_file_names(&self) -> bool {
         self.host().fs().use_case_sensitive_file_names()
     }
 
-    // Go: program.go:269 (*Program).UsesUriStyleNodeCoreModules
+    // Go: program.go:275 (*Program).UsesUriStyleNodeCoreModules
     pub fn uses_uri_style_node_core_modules(&self) -> Tristate {
         self.uses_uri_style_node_core_modules
     }
 
-    // Go: program.go:276 (*Program).GetSourceFileFromReference
+    // Go: program.go:282 (*Program).GetSourceFileFromReference
     pub fn get_source_file_from_reference(
         &self,
         origin: &SourceFile,
@@ -426,7 +426,7 @@ impl NewProgram {
     }
 }
 
-// Go: program.go:276 (*Program).GetSourceFileFromReference
+// Go: program.go:282 (*Program).GetSourceFileFromReference
 // PORT: a function of the inputs, for this program and for its shared state
 // on the checker threads (`program/go_frontend.rs`). `get_source_file` is Go
 // `getSourceFileWithRedirect`.
@@ -557,7 +557,7 @@ fn new_program_of_parts(
 }
 
 impl NewProgram {
-    // Go: program.go:336 (*Program).UpdateProgram
+    // Go: program.go:354 (*Program).UpdateProgram
     // Return an updated program for which it is known that only the file with the given path has changed.
     // In addition to a new program, return a boolean indicating whether the data of the old program was reused.
     // The returned source file is the changed file as acquired through newHost; it is None
@@ -749,7 +749,7 @@ impl NewProgram {
         (Some(result), Some(new_file), true)
     }
 
-    // Go: program.go:456 (*Program).initCheckerPool
+    // Go: program.go:472 (*Program).initCheckerPool
     // PORT: the checker pool stays in program.rs (`ls_program`), so only the
     // check is kept.
     pub fn init_checker_pool(&mut self) {
@@ -915,24 +915,24 @@ impl NewProgram {
     }
 }
 
-// Go: program.go:517 equalModuleSpecifiers
+// Go: program.go:576 equalModuleSpecifiers
 pub fn equal_module_specifiers(n1: Node, n2: Node) -> bool {
     n1.kind() == n2.kind() && (!is_string_literal(n1) || n1.text() == n2.text())
 }
 
-// Go: program.go:521 equalModuleAugmentationNames
+// Go: program.go:580 equalModuleAugmentationNames
 pub fn equal_module_augmentation_names(n1: Node, n2: Node) -> bool {
     n1.kind() == n2.kind() && n1.text() == n2.text()
 }
 
-// Go: program.go:525 equalFileReferences
+// Go: program.go:584 equalFileReferences
 pub fn equal_file_references(f1: &FileReference, f2: &FileReference) -> bool {
     f1.file_name == f2.file_name
         && f1.resolution_mode == f2.resolution_mode
         && f1.preserve == f2.preserve
 }
 
-// Go: program.go:529 equalCheckJSDirectives
+// Go: program.go:588 equalCheckJSDirectives
 pub fn equal_check_js_directives(
     d1: Option<&CheckJsDirective>,
     d2: Option<&CheckJsDirective>,
@@ -945,22 +945,22 @@ pub fn equal_check_js_directives(
 }
 
 impl NewProgram {
-    // Go: program.go:533 (*Program).SourceFiles
+    // Go: program.go:592 (*Program).SourceFiles
     pub fn source_files(&self) -> &[Arc<SourceFile>] {
         &self.files
     }
 
-    // Go: program.go:534 (*Program).DuplicateSourceFiles
+    // Go: program.go:593 (*Program).DuplicateSourceFiles
     pub fn duplicate_source_files(&self) -> &[DuplicateSourceFile] {
         &self.duplicate_source_files
     }
 
-    // Go: program.go:535 (*Program).Options
+    // Go: program.go:594 (*Program).Options
     pub fn options(&self) -> &CompilerOptions {
         self.opts.config.compiler_options()
     }
 
-    // Go: program.go:539 (*Program).GetContentMapper (tsgo#4712)
+    // Go: program.go:598 (*Program).GetContentMapper (tsgo#4712)
     // GetContentMapper returns the content mapper that produced the given source file, or nil if the
     // file was not produced by a content mapper.
     pub fn get_content_mapper(&self, file: &SourceFile) -> Option<Rc<Mapper>> {
@@ -1034,17 +1034,17 @@ impl NewProgram {
             .content_mapper_extension_for_file_name(file_name)
     }
 
-    // Go: program.go:552 (*Program).ContentMapperExtensionRewrites (ts#64581)
+    // Go: program.go:613 (*Program).ContentMapperExtensionRewrites (ts#64581)
     pub fn content_mapper_extension_rewrites(&self) -> &[ExtensionRewrite] {
         self.opts.config.content_mapper_extension_rewrites()
     }
 
-    // Go: program.go:555 (*Program).CommandLine
+    // Go: program.go:616 (*Program).CommandLine
     pub fn command_line(&self) -> &Rc<ParsedCommandLine> {
         &self.opts.config
     }
 
-    // Go: program.go:556 (*Program).Host
+    // Go: program.go:617 (*Program).Host
     pub fn host(&self) -> &Rc<dyn CompilerHost> {
         &self.hosts.host
     }
@@ -1061,10 +1061,10 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:557 (*Program).Tracing
+    // Go: program.go:618 (*Program).Tracing
     // PORT: the session is the process global `crate::tracing::get`.
 
-    // Go: program.go:558 (*Program).GetConfigFileParsingDiagnostics
+    // Go: program.go:619 (*Program).GetConfigFileParsingDiagnostics
     pub fn get_config_file_parsing_diagnostics(&self) -> Vec<Diagnostic> {
         self.opts
             .config
@@ -1072,7 +1072,7 @@ impl NewProgram {
             .to_vec()
     }
 
-    // Go: program.go:564 (*Program).GetUnresolvedImports
+    // Go: program.go:625 (*Program).GetUnresolvedImports
     // GetUnresolvedImports returns the unresolved imports for this program.
     // The result is cached and computed only once.
     pub fn get_unresolved_imports(&self) -> &FxHashSet<String> {
@@ -1080,7 +1080,7 @@ impl NewProgram {
             .get_value(|| self.extract_unresolved_imports())
     }
 
-    // Go: program.go:568 (*Program).extractUnresolvedImports
+    // Go: program.go:629 (*Program).extractUnresolvedImports
     fn extract_unresolved_imports(&self) -> FxHashSet<String> {
         let mut unresolved_set = FxHashSet::default();
 
@@ -1094,7 +1094,7 @@ impl NewProgram {
         unresolved_set
     }
 
-    // Go: program.go:581 (*Program).extractUnresolvedImportsFromSourceFile
+    // Go: program.go:642 (*Program).extractUnresolvedImportsFromSourceFile
     fn extract_unresolved_imports_from_source_file(&self, file: &SourceFile) -> Vec<String> {
         let mut unresolved_imports = Vec::new();
 
@@ -1116,12 +1116,12 @@ impl NewProgram {
         unresolved_imports
     }
 
-    // Go: program.go:596 (*Program).SingleThreaded
+    // Go: program.go:657 (*Program).SingleThreaded
     pub fn single_threaded(&self) -> bool {
         single_threaded(&self.opts)
     }
 
-    // Go: program.go:600 (*Program).BindSourceFiles
+    // Go: program.go:661 (*Program).BindSourceFiles
     // PORT: binding stays in program.rs (`bind_all`); not ported here.
 }
 

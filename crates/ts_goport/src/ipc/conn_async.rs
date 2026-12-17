@@ -1260,7 +1260,7 @@ pub(crate) mod tests {
     /// needs. Go's `synctest` finds a deadlock itself.
     const DEADLOCK: Duration = Duration::from_secs(60);
 
-    // Go: ipc/conn_async_test.go:19 noOpHandler
+    // Go: ipc/conn_async_test.go:20 noOpHandler
     pub(crate) struct NoOpHandler;
 
     impl Handler for NoOpHandler {
@@ -1321,7 +1321,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:29 queuedProtocol
+    // Go: ipc/conn_async_test.go:30 queuedProtocol
     struct QueuedProtocol {
         messages: Vec<Message>,
         response_err: Option<GoError>,
@@ -1369,7 +1369,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:59 blockingHandler
+    // Go: ipc/conn_async_test.go:60 blockingHandler
     // PORT: Go `started` is a buffered channel. Go `<-h.release` returns when
     // the test closes `release`; here the test drops the sender, and `recv`
     // returns.
@@ -1402,7 +1402,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:76 contextHandler
+    // Go: ipc/conn_async_test.go:77 contextHandler
     // PORT: Go waits for the handler context to be done and returns its
     // error. The Rust handler runs inline, before `run` reads the EOF that
     // cancels the context, so a wait would never end. The handler keeps its
@@ -1433,7 +1433,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:88 TestAsyncConnRunWaitsForHandlers
+    // Go: ipc/conn_async_test.go:89 TestAsyncConnRunWaitsForHandlers
     // PORT: Go receives both `started` signals before it checks `Run`. Here
     // the notification handler starts only after the request handler
     // returns, so the test checks `Run` after the first signal and receives
@@ -1600,7 +1600,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Go: ipc/conn_async_test.go:138 TestAsyncConnResponseWriteFailureWithNilTransport
+    // Go: ipc/conn_async_test.go:132 TestAsyncConnResponseWriteFailureWithNilTransport
     #[test]
     fn test_async_conn_response_write_failure_with_nil_transport() {
         let response_err = response_write_failed();
@@ -1624,7 +1624,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Go: ipc/conn_async_test.go:153 closeSignal
+    // Go: ipc/conn_async_test.go:147 closeSignal
     // PORT: Go closes the `closed` channel once; here `close` drops the
     // sender once, and the receiver's `recv` returns.
     struct CloseSignal {
@@ -1651,7 +1651,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:171 failingResponseProtocol
+    // Go: ipc/conn_async_test.go:165 failingResponseProtocol
     struct FailingResponseProtocol {
         closed: Receiver<()>,
         request_read: bool,
@@ -1748,7 +1748,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:202 TestAsyncConnCallReturnsWhenPeerCloses
+    // Go: ipc/conn_async_test.go:196 TestAsyncConnCallReturnsWhenPeerCloses
     #[test]
     fn test_async_conn_call_returns_when_peer_closes() {
         let (client, server) = UnixStream::pair().expect("socket pair");
@@ -1892,7 +1892,7 @@ pub(crate) mod tests {
         drop(server);
     }
 
-    // Go: ipc/conn_async_test.go:247 TestAsyncConnTerminalErrorIncludesResponseWriteFailure
+    // Go: ipc/conn_async_test.go:243 TestAsyncConnTerminalErrorIncludesResponseWriteFailure
     #[test]
     fn test_async_conn_terminal_error_includes_response_write_failure() {
         let response_err = response_write_failed();

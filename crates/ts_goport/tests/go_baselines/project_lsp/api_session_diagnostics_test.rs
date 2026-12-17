@@ -7,7 +7,7 @@
 //! compare can read its name. Here the version dies with its snapshot, and
 //! the collection reads the name that it kept when it stored the diagnostic.
 //!
-//! ts#64518 (Go N' api/session.go:777 checkerSetup.resolveSymbolHandle): `h`
+//! ts#64518 (Go N' api/session.go:785 checkerSetup.resolveSymbolHandle): `h`
 //! is a file-owned symbol of x.ts, which only A's program has, so B answers
 //! it with the client error "source file is not part of the requested
 //! program" and stores no diagnostic (see `api_session_crossproject_test`).

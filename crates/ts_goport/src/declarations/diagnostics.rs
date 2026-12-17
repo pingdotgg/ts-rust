@@ -338,7 +338,7 @@ pub(super) fn is_heritage_clause_type(node: Node) -> bool {
             && !is_class_expression(node.parent().parent()))
 }
 
-// Go: transformers/declarations/diagnostics.go:223 getVariableDeclarationTypeVisibilityDiagnosticMessage
+// Go: transformers/declarations/diagnostics.go:230 getVariableDeclarationTypeVisibilityDiagnosticMessage
 fn get_variable_declaration_type_visibility_diagnostic_message(
     node: Node,
     r: &SymbolAccessibilityResult,
@@ -389,7 +389,7 @@ fn get_variable_declaration_type_visibility_diagnostic_message(
     None
 }
 
-// Go: transformers/declarations/diagnostics.go:263 getAccessorDeclarationTypeVisibilityDiagnosticMessage
+// Go: transformers/declarations/diagnostics.go:270 getAccessorDeclarationTypeVisibilityDiagnosticMessage
 fn get_accessor_declaration_type_visibility_diagnostic_message(
     node: Node,
     r: &SymbolAccessibilityResult,
@@ -427,7 +427,7 @@ fn get_accessor_declaration_type_visibility_diagnostic_message(
     }
 }
 
-// Go: transformers/declarations/diagnostics.go:299 getReturnTypeVisibilityDiagnosticMessage
+// Go: transformers/declarations/diagnostics.go:306 getReturnTypeVisibilityDiagnosticMessage
 fn get_return_type_visibility_diagnostic_message(
     node: Node,
     r: &SymbolAccessibilityResult,
@@ -482,7 +482,7 @@ fn get_return_type_visibility_diagnostic_message(
     }
 }
 
-// Go: transformers/declarations/diagnostics.go:358 getParameterDeclarationTypeVisibilityDiagnosticMessage
+// Go: transformers/declarations/diagnostics.go:365 getParameterDeclarationTypeVisibilityDiagnosticMessage
 fn get_parameter_declaration_type_visibility_diagnostic_message(
     node: Node,
     r: &SymbolAccessibilityResult,
@@ -552,7 +552,7 @@ fn get_parameter_declaration_type_visibility_diagnostic_message(
     }
 }
 
-// Go: transformers/declarations/diagnostics.go:436 getTypeParameterConstraintVisibilityDiagnosticMessage
+// Go: transformers/declarations/diagnostics.go:443 getTypeParameterConstraintVisibilityDiagnosticMessage
 fn get_type_parameter_constraint_visibility_diagnostic_message(
     node: Node,
     _r: &SymbolAccessibilityResult,
@@ -588,7 +588,7 @@ fn get_type_parameter_constraint_visibility_diagnostic_message(
     })
 }
 
-// Go: transformers/declarations/diagnostics.go:471 getRelatedSuggestionByDeclarationKind
+// Go: transformers/declarations/diagnostics.go:478 getRelatedSuggestionByDeclarationKind
 fn get_related_suggestion_by_declaration_kind(kind: SyntaxKind) -> Option<&'static Message> {
     Some(match kind {
         SyntaxKind::ArrowFunction => diag::Add_a_return_type_to_the_function_expression,
@@ -609,7 +609,7 @@ fn get_related_suggestion_by_declaration_kind(kind: SyntaxKind) -> Option<&'stat
     })
 }
 
-// Go: transformers/declarations/diagnostics.go:502 getErrorByDeclarationKind
+// Go: transformers/declarations/diagnostics.go:509 getErrorByDeclarationKind
 fn get_error_by_declaration_kind(kind: SyntaxKind) -> Option<&'static Message> {
     Some(match kind {
         SyntaxKind::FunctionExpression | SyntaxKind::FunctionDeclaration | SyntaxKind::ArrowFunction => {
@@ -640,7 +640,7 @@ fn get_error_by_declaration_kind(kind: SyntaxKind) -> Option<&'static Message> {
     })
 }
 
-// Go: transformers/declarations/diagnostics.go:543 isDeclarationEnoughForErrors
+// Go: transformers/declarations/diagnostics.go:550 isDeclarationEnoughForErrors
 fn is_declaration_enough_for_errors(node: Node) -> bool {
     is_export_assignment(node)
         || is_statement(node)
@@ -649,12 +649,12 @@ fn is_declaration_enough_for_errors(node: Node) -> bool {
         || is_parameter_declaration(node)
 }
 
-// Go: transformers/declarations/diagnostics.go:547 isFunctionLikeAndNotConstructor
+// Go: transformers/declarations/diagnostics.go:554 isFunctionLikeAndNotConstructor
 fn is_function_like_and_not_constructor(node: Node) -> bool {
     is_function_like_declaration(node) && !is_constructor_declaration(node)
 }
 
-// Go: transformers/declarations/diagnostics.go:551 findNearestDeclaration
+// Go: transformers/declarations/diagnostics.go:558 findNearestDeclaration
 fn find_nearest_declaration(node: Node) -> Node {
     let result = find_ancestor(node, is_declaration_enough_for_errors);
     if result.is_nil() {
@@ -680,7 +680,7 @@ fn message(message: Option<&'static Message>) -> &'static Message {
     message.expect("nil diagnostic message")
 }
 
-// Go: transformers/declarations/diagnostics.go:568 createEntityInTypeNodeError
+// Go: transformers/declarations/diagnostics.go:575 createEntityInTypeNodeError
 fn create_entity_in_type_node_error(node: Node) -> Diagnostic {
     let mut diag = create_diagnostic_for_node(
         node,
@@ -691,7 +691,7 @@ fn create_entity_in_type_node_error(node: Node) -> Diagnostic {
     diag
 }
 
-// Go: transformers/declarations/diagnostics.go:574 addParentDeclarationRelatedInfo
+// Go: transformers/declarations/diagnostics.go:581 addParentDeclarationRelatedInfo
 fn add_parent_declaration_related_info(node: Node, diag: &mut Diagnostic) {
     let parent_declaration = find_nearest_declaration(node);
     if parent_declaration.is_nil() {
@@ -710,7 +710,7 @@ fn add_parent_declaration_related_info(node: Node, diag: &mut Diagnostic) {
     )));
 }
 
-// Go: transformers/declarations/diagnostics.go:586 createAccessorTypeError
+// Go: transformers/declarations/diagnostics.go:593 createAccessorTypeError
 fn create_accessor_type_error(node: Node) -> Diagnostic {
     let all_declarations =
         get_all_accessor_declarations_for_declaration(node, &node.symbol().declarations());
@@ -746,7 +746,7 @@ fn create_accessor_type_error(node: Node) -> Diagnostic {
     diag
 }
 
-// Go: transformers/declarations/diagnostics.go:604 createObjectLiteralError
+// Go: transformers/declarations/diagnostics.go:611 createObjectLiteralError
 fn create_object_literal_error(node: Node) -> Diagnostic {
     let mut diag = create_diagnostic_for_node(
         node,
@@ -757,7 +757,7 @@ fn create_object_literal_error(node: Node) -> Diagnostic {
     diag
 }
 
-// Go: transformers/declarations/diagnostics.go:610 createArrayLiteralError
+// Go: transformers/declarations/diagnostics.go:617 createArrayLiteralError
 fn create_array_literal_error(node: Node) -> Diagnostic {
     let mut diag = create_diagnostic_for_node(
         node,
@@ -768,7 +768,7 @@ fn create_array_literal_error(node: Node) -> Diagnostic {
     diag
 }
 
-// Go: transformers/declarations/diagnostics.go:616 createReturnTypeError
+// Go: transformers/declarations/diagnostics.go:623 createReturnTypeError
 fn create_return_type_error(node: Node) -> Diagnostic {
     let mut diag = create_diagnostic_for_node(
         node,
@@ -784,7 +784,7 @@ fn create_return_type_error(node: Node) -> Diagnostic {
     diag
 }
 
-// Go: transformers/declarations/diagnostics.go:623 createBindingElementError
+// Go: transformers/declarations/diagnostics.go:630 createBindingElementError
 fn create_binding_element_error(node: Node) -> Diagnostic {
     create_diagnostic_for_node(
         node,
@@ -793,7 +793,7 @@ fn create_binding_element_error(node: Node) -> Diagnostic {
     )
 }
 
-// Go: transformers/declarations/diagnostics.go:627 createVariableOrPropertyError
+// Go: transformers/declarations/diagnostics.go:634 createVariableOrPropertyError
 fn create_variable_or_property_error(node: Node) -> Diagnostic {
     let mut diag = create_diagnostic_for_node(
         node,
@@ -808,12 +808,12 @@ fn create_variable_or_property_error(node: Node) -> Diagnostic {
     diag
 }
 
-// Go: transformers/declarations/diagnostics.go:633 createExpressionError
+// Go: transformers/declarations/diagnostics.go:640 createExpressionError
 fn create_expression_error(node: Node) -> Diagnostic {
     create_expression_error_ex(node, None)
 }
 
-// Go: transformers/declarations/diagnostics.go:637 createClassExpressionError
+// Go: transformers/declarations/diagnostics.go:644 createClassExpressionError
 fn create_class_expression_error(node: Node) -> Diagnostic {
     create_expression_error_ex(
         node,
@@ -821,7 +821,7 @@ fn create_class_expression_error(node: Node) -> Diagnostic {
     )
 }
 
-// Go: transformers/declarations/diagnostics.go:641 isParentForIDDIagnostic
+// Go: transformers/declarations/diagnostics.go:648 isParentForIDDIagnostic
 fn is_parent_for_idd_iagnostic(node: Node) -> FindAncestorResult {
     if is_export_assignment(node) {
         return FindAncestorResult::FIND_ANCESTOR_TRUE;
@@ -832,7 +832,7 @@ fn is_parent_for_idd_iagnostic(node: Node) -> FindAncestorResult {
     to_find_ancestor_result(!is_parenthesized_expression(node) && !is_assertion_expression(node))
 }
 
-// Go: transformers/declarations/diagnostics.go:651 createExpressionErrorEx
+// Go: transformers/declarations/diagnostics.go:658 createExpressionErrorEx
 fn create_expression_error_ex(
     node: Node,
     mut diagnostic_message: Option<&'static Message>,
@@ -887,7 +887,7 @@ fn create_expression_error_ex(
 /// (inside a node builder call), or `None` when no checker is lent out.
 pub type GetIsolatedDeclarationError = Box<dyn Fn(Option<&mut Checker>, Node) -> Diagnostic>;
 
-// Go: transformers/declarations/diagnostics.go:683 createGetIsolatedDeclarationErrors
+// Go: transformers/declarations/diagnostics.go:690 createGetIsolatedDeclarationErrors
 pub fn create_get_isolated_declaration_errors(
     resolver: Rc<dyn EmitResolver>,
 ) -> GetIsolatedDeclarationError {

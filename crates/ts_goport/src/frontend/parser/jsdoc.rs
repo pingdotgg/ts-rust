@@ -142,7 +142,7 @@ pub enum JsDocSpeculation {
 ///
 /// A tag can parse an arrow function (a `[x = (a) => b]` default, a computed
 /// key in a type literal), and that parse reads `notParenthesizedArrow` (Go
-/// parser.go:4570 `parsePossibleParenthesizedArrowFunctionExpression`).
+/// parser.go:4647 `parsePossibleParenthesizedArrowFunctionExpression`).
 /// That set only grows during a parse (its only write is the `Add` at
 /// parser.go:4577), so its size is a version of it: an equal size is an
 /// equal set.
@@ -1113,7 +1113,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: jsdoc.go:793 parseBracketNameInPropertyAndParamTag
+    // Go: jsdoc.go:794 parseBracketNameInPropertyAndParamTag
     /// Returns `(name, is_bracketed)`.
     fn parse_bracket_name_in_property_and_param_tag(
         &mut self,
@@ -1192,7 +1192,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, start)
     }
 
-    // Go: jsdoc.go:858 parseNestedTypeLiteral
+    // Go: jsdoc.go:859 parseNestedTypeLiteral
     fn parse_nested_type_literal(
         &mut self,
         type_expression: Node,
@@ -1240,7 +1240,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: jsdoc.go:884 parseReturnTag
+    // Go: jsdoc.go:885 parseReturnTag
     fn parse_return_tag(
         &mut self,
         previous_tags: &[Node],
@@ -1268,7 +1268,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:894 parseTypeTag
+    // Go: jsdoc.go:895 parseTypeTag
     /// Pass `indent = -1` to skip parsing trailing comments (as when a type tag
     /// is nested in a typedef).
     fn parse_type_tag(
@@ -1301,7 +1301,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:907 parseSeeTag
+    // Go: jsdoc.go:908 parseSeeTag
     fn parse_see_tag(
         &mut self,
         start: i32,
@@ -1359,7 +1359,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:928 parseSatisfiesTag
+    // Go: jsdoc.go:929 parseSatisfiesTag
     fn parse_satisfies_tag(
         &mut self,
         start: i32,
@@ -1376,7 +1376,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:934 parseThrowsTag
+    // Go: jsdoc.go:935 parseThrowsTag
     fn parse_throws_tag(
         &mut self,
         start: i32,
@@ -1393,7 +1393,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:940 parseImportTag
+    // Go: jsdoc.go:941 parseImportTag
     fn parse_import_tag(
         &mut self,
         start: i32,
@@ -1453,7 +1453,7 @@ impl<'a> Parser<'a> {
         node
     }
 
-    // Go: jsdoc.go:981 parseSimpleTag
+    // Go: jsdoc.go:976 parseSimpleTag
     // PORT: Go passes a closure over `p.factory`. Here `create_tag` is a
     // `NodeFactory` method, called with `self.factory`.
     fn parse_simple_tag(
@@ -1470,7 +1470,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:985 parseThisTag
+    // Go: jsdoc.go:980 parseThisTag
     fn parse_this_tag(
         &mut self,
         start: i32,
@@ -1488,7 +1488,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, start)
     }
 
-    // Go: jsdoc.go:992 parseJSDocTypeNameWithNamespace
+    // Go: jsdoc.go:987 parseJSDocTypeNameWithNamespace
     fn parse_js_doc_type_name_with_namespace(&mut self, nested: bool) -> Node {
         let start = self.scanner.token_start();
         if !token_is_identifier_or_keyword(self.token) {
@@ -1521,7 +1521,7 @@ impl<'a> Parser<'a> {
         type_name_or_namespace_name
     }
 
-    // Go: jsdoc.go:1018 parseTypedefTag
+    // Go: jsdoc.go:1013 parseTypedefTag
     fn parse_typedef_tag(
         &mut self,
         start: i32,
@@ -1646,7 +1646,7 @@ impl<'a> Parser<'a> {
         typedef_tag
     }
 
-    // Go: jsdoc.go:1102 parseCallbackTagParameters
+    // Go: jsdoc.go:1097 parseCallbackTagParameters
     fn parse_callback_tag_parameters(&mut self, indent: i32) -> NodeList {
         let mut parameters: Vec<Node> = Vec::new();
         let pos = self.node_pos();
@@ -1759,7 +1759,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: jsdoc.go:1122 parseJSDocSignature
+    // Go: jsdoc.go:1117 parseJSDocSignature
     fn parse_js_doc_signature(&mut self, start: i32, indent: i32) -> Node {
         let parameters = self.parse_callback_tag_parameters(indent);
         let mut return_tag = Node::NIL;
@@ -1779,7 +1779,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:1138 parseCallbackTag
+    // Go: jsdoc.go:1133 parseCallbackTag
     fn parse_callback_tag(
         &mut self,
         start: i32,
@@ -1810,7 +1810,7 @@ impl<'a> Parser<'a> {
         self.finish_node_with_end(n, start, end)
     }
 
-    // Go: jsdoc.go:1158 parseOverloadTag
+    // Go: jsdoc.go:1153 parseOverloadTag
     fn parse_overload_tag(
         &mut self,
         start: i32,
@@ -1836,12 +1836,12 @@ impl<'a> Parser<'a> {
         self.finish_node_with_end(n, start, end)
     }
 
-    // Go: jsdoc.go:1186 parseChildPropertyTag
+    // Go: jsdoc.go:1181 parseChildPropertyTag
     fn parse_child_property_tag(&mut self, indent: i32) -> Node {
         self.parse_child_parameter_or_property_tag(PROPERTY_LIKE_PARSE_PROPERTY, indent, Node::NIL)
     }
 
-    // Go: jsdoc.go:1190 parseChildParameterOrPropertyTag
+    // Go: jsdoc.go:1185 parseChildParameterOrPropertyTag
     fn parse_child_parameter_or_property_tag(
         &mut self,
         target: PropertyLikeParse,
@@ -1888,7 +1888,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: jsdoc.go:1222 tryParseChildTag
+    // Go: jsdoc.go:1218 tryParseChildTag
     fn try_parse_child_tag(&mut self, target: PropertyLikeParse, indent: i32) -> Node {
         if self.token != SyntaxKind::AtToken {
             panic!("should only be called when at @");
@@ -1921,7 +1921,7 @@ impl<'a> Parser<'a> {
         self.parse_parameter_or_property_tag(start, tag_name, target, indent)
     }
 
-    // Go: jsdoc.go:1254 parseTemplateTagTypeParameter
+    // Go: jsdoc.go:1250 parseTemplateTagTypeParameter
     fn parse_template_tag_type_parameter(&mut self) -> Node {
         let type_parameter_pos = self.node_pos();
         let is_bracketed = self.parse_optional_jsdoc(SyntaxKind::OpenBracketToken);
@@ -1957,7 +1957,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, type_parameter_pos)
     }
 
-    // Go: jsdoc.go:1280 parseTemplateTagTypeParameters
+    // Go: jsdoc.go:1276 parseTemplateTagTypeParameters
     // PORT: Go builds a zero-value `ast.TypeParameterList{}` (not through the
     // factory), so its `Loc` is {0, 0}. The list is made at the end with that
     // range.
@@ -1978,7 +1978,7 @@ impl<'a> Parser<'a> {
         self.new_node_list(TextRange::new(0, 0), &nodes)
     }
 
-    // Go: jsdoc.go:1293 parseTemplateTag
+    // Go: jsdoc.go:1289 parseTemplateTag
     fn parse_template_tag(
         &mut self,
         start: i32,
@@ -2010,7 +2010,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, start)
     }
 
-    // Go: jsdoc.go:1314 parseOptionalJsdoc
+    // Go: jsdoc.go:1310 parseOptionalJsdoc
     pub(crate) fn parse_optional_jsdoc(&mut self, t: SyntaxKind) -> bool {
         if self.token == t {
             self.next_token_js_doc();
@@ -2019,7 +2019,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: jsdoc.go:1322 parseJSDocEntityName
+    // Go: jsdoc.go:1318 parseJSDocEntityName
     fn parse_js_doc_entity_name(&mut self, diagnostic_message: Option<&'static Message>) -> Node {
         let mut entity = self.parse_js_doc_identifier_name(diagnostic_message);
         if self.parse_optional(SyntaxKind::OpenBracketToken) {
@@ -2040,7 +2040,7 @@ impl<'a> Parser<'a> {
         entity
     }
 
-    // Go: jsdoc.go:1341 parseJSDocIdentifierName
+    // Go: jsdoc.go:1337 parseJSDocIdentifierName
     fn parse_js_doc_identifier_name(
         &mut self,
         diagnostic_message: Option<&'static Message>,
@@ -2100,7 +2100,7 @@ fn is_js_doc_link_tag(kind: &str) -> bool {
     kind == "link" || kind == "linkcode" || kind == "linkplain"
 }
 
-// Go: jsdoc.go:818 isObjectOrObjectArrayTypeReference
+// Go: jsdoc.go:819 isObjectOrObjectArrayTypeReference
 fn is_object_or_object_array_type_reference(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::ObjectKeyword => true,
@@ -2117,7 +2117,7 @@ fn is_object_or_object_array_type_reference(node: Node) -> bool {
     }
 }
 
-// Go: jsdoc.go:1174 textsEqual
+// Go: jsdoc.go:1169 textsEqual
 fn texts_equal(mut a: Node, mut b: Node) -> bool {
     while !is_identifier(a) || !is_identifier(b) {
         if !is_identifier(a) && !is_identifier(b) && a.right().text() == b.right().text() {

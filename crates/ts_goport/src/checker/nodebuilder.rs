@@ -596,7 +596,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/nodebuilder.go:299 Checker.getNodeBuilderEx
+    // Go: checker/nodebuilder.go:303 Checker.getNodeBuilderEx
     pub fn get_node_builder_ex(
         &mut self,
         id_to_symbol: Option<FxHashMap<Node, SymbolId>>,

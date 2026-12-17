@@ -11,7 +11,7 @@ use super::tokens::{BINARY, CALL, MEMBER, OPERAND, UPDATE, has_use};
 // argument is moved into a local first, in the Go order.
 
 impl<'a> Parser<'a> {
-    // Go: parser.go:4230 parseYieldExpression
+    // Go: parser.go:4328 parseYieldExpression
     pub fn parse_yield_expression(&mut self) -> Node {
         let pos = self.node_pos();
         // YieldExpression[In] :
@@ -39,7 +39,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, pos)
     }
 
-    // Go: parser.go:4248 isParenthesizedArrowFunctionExpression
+    // Go: parser.go:4346 isParenthesizedArrowFunctionExpression
     pub fn is_parenthesized_arrow_function_expression(&mut self) -> Tristate {
         if self.token == SyntaxKind::OpenParenToken
             || self.token == SyntaxKind::LessThanToken
@@ -60,7 +60,7 @@ impl<'a> Parser<'a> {
         Tristate::False
     }
 
-    // Go: parser.go:4265 nextIsParenthesizedArrowFunctionExpression
+    // Go: parser.go:4363 nextIsParenthesizedArrowFunctionExpression
     pub fn next_is_parenthesized_arrow_function_expression(&mut self) -> Tristate {
         if self.token == SyntaxKind::AsyncKeyword {
             self.next_token();
@@ -182,7 +182,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:4373 tryParseParenthesizedArrowFunctionExpression
+    // Go: parser.go:4471 tryParseParenthesizedArrowFunctionExpression
     // PERF: parsefast2. isParenthesizedArrowFunctionExpression is False at
     // once for any token but `(`, `<`, `async` and `=>`, which is nearly
     // every expression. That test is inline; the rest is out of line.
@@ -241,7 +241,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:4394 parseParenthesizedArrowFunctionExpression
+    // Go: parser.go:4492 parseParenthesizedArrowFunctionExpression
     pub fn parse_parenthesized_arrow_function_expression(
         &mut self,
         allow_ambiguity: bool,
@@ -368,7 +368,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:4492 parseModifiersForArrowFunction
+    // Go: parser.go:4590 parseModifiersForArrowFunction
     pub fn parse_modifiers_for_arrow_function(&mut self) -> ModifierList {
         if self.token == SyntaxKind::AsyncKeyword {
             let pos = self.node_pos();
@@ -381,7 +381,7 @@ impl<'a> Parser<'a> {
         ModifierList::NIL
     }
 
-    // Go: parser.go:4515 parseArrowFunctionExpressionBody
+    // Go: parser.go:4613 parseArrowFunctionExpressionBody
     pub fn parse_arrow_function_expression_body(
         &mut self,
         is_async: bool,
@@ -436,7 +436,7 @@ impl<'a> Parser<'a> {
         node
     }
 
-    // Go: parser.go:4544 isStartOfExpressionStatement
+    // Go: parser.go:4642 isStartOfExpressionStatement
     pub fn is_start_of_expression_statement(&mut self) -> bool {
         // As per the grammar, none of '{' or 'function' or 'class' can start an expression statement.
         self.token != SyntaxKind::OpenBraceToken
@@ -446,7 +446,7 @@ impl<'a> Parser<'a> {
             && self.is_start_of_expression()
     }
 
-    // Go: parser.go:4549 parsePossibleParenthesizedArrowFunctionExpression
+    // Go: parser.go:4647 parsePossibleParenthesizedArrowFunctionExpression
     pub fn parse_possible_parenthesized_arrow_function_expression(
         &mut self,
         allow_return_type_in_arrow_function: bool,
@@ -465,7 +465,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:4561 tryParseAsyncSimpleArrowFunctionExpression
+    // Go: parser.go:4659 tryParseAsyncSimpleArrowFunctionExpression
     pub fn try_parse_async_simple_arrow_function_expression(
         &mut self,
         allow_return_type_in_arrow_function: bool,
@@ -489,7 +489,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser.go:4573 nextIsUnParenthesizedAsyncArrowFunction
+    // Go: parser.go:4671 nextIsUnParenthesizedAsyncArrowFunction
     pub fn next_is_un_parenthesized_async_arrow_function(&mut self) -> bool {
         // AsyncArrowFunctionExpression:
         //      1) async[no LineTerminator here]AsyncArrowBindingIdentifier[?Yield][no LineTerminator here]=>AsyncConciseBody[?In]
@@ -512,7 +512,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:4594 parseSimpleArrowFunctionExpression
+    // Go: parser.go:4692 parseSimpleArrowFunctionExpression
     pub fn parse_simple_arrow_function_expression(
         &mut self,
         pos: i32,
@@ -555,7 +555,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:4605 parseConditionalExpressionRest
+    // Go: parser.go:4703 parseConditionalExpressionRest
     // PERF: parsefast2. Most expressions are not conditional: the test of
     // the token is inline (parseOptionalToken takes nothing at another
     // token), and the rest is out of line.
@@ -613,7 +613,7 @@ impl<'a> Parser<'a> {
         self.finish_node(conditional, pos)
     }
 
-    // Go: parser.go:4627 parseBinaryExpressionOrHigher
+    // Go: parser.go:4725 parseBinaryExpressionOrHigher
     pub fn parse_binary_expression_or_higher(&mut self, precedence: OperatorPrecedence) -> Node {
         let pos = self.node_pos();
         let left_operand = self.parse_unary_expression_or_higher();
@@ -744,14 +744,14 @@ impl<'a> Parser<'a> {
         left_operand
     }
 
-    // Go: parser.go:4713 makeSatisfiesExpression
+    // Go: parser.go:4834 makeSatisfiesExpression
     pub fn make_satisfies_expression(&mut self, expression: Node, type_node: Node) -> Node {
         let node = self.factory.new_satisfies_expression(expression, type_node);
         let node = self.finish_node(node, expression.pos());
         self.check_js_syntax(node)
     }
 
-    // Go: parser.go:4717 makeAsExpression
+    // Go: parser.go:4838 makeAsExpression
     pub fn make_as_expression(&mut self, left: Node, right: Node) -> Node {
         let node = self.factory.new_as_expression(left, right);
         let node = self.finish_node(node, left.pos());
@@ -858,7 +858,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:4764 isUpdateExpression
+    // Go: parser.go:4889 isUpdateExpression
     pub fn is_update_expression(&self) -> bool {
         match self.token {
             SyntaxKind::PlusToken
@@ -874,7 +874,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:4774 parseUpdateExpression
+    // Go: parser.go:4899 parseUpdateExpression
     pub fn parse_update_expression(&mut self) -> Node {
         let pos = self.node_pos();
         if self.token == SyntaxKind::PlusPlusToken || self.token == SyntaxKind::MinusMinusToken {
@@ -914,7 +914,7 @@ impl<'a> Parser<'a> {
         expression
     }
 
-    // Go: parser.go:4793 parseJsxElementOrSelfClosingElementOrFragment
+    // Go: parser.go:4918 parseJsxElementOrSelfClosingElementOrFragment
     pub fn parse_jsx_element_or_self_closing_element_or_fragment(
         &mut self,
         in_expression_context: bool,
@@ -1081,7 +1081,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:4873 parseJsxChildren
+    // Go: parser.go:4998 parseJsxChildren
     pub fn parse_jsx_children(&mut self, opening_tag: Node) -> NodeList {
         let pos = self.node_pos();
         let save_parsing_contexts = self.parsing_contexts;
@@ -1116,7 +1116,7 @@ impl<'a> Parser<'a> {
         self.new_node_list(TextRange::new(pos, end), &list)
     }
 
-    // Go: parser.go:4896 parseJsxChild
+    // Go: parser.go:5021 parseJsxChild
     pub fn parse_jsx_child(&mut self, opening_tag: Node, token: SyntaxKind) -> Node {
         match token {
             SyntaxKind::EndOfFile => {
@@ -1163,7 +1163,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:4924 parseJsxText
+    // Go: parser.go:5049 parseJsxText
     pub fn parse_jsx_text(&mut self) -> Node {
         let pos = self.node_pos();
         let text = self.scanner.token_value();
@@ -1174,7 +1174,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, pos)
     }
 
-    // Go: parser.go:4931 parseJsxExpression
+    // Go: parser.go:5056 parseJsxExpression
     pub fn parse_jsx_expression(&mut self, in_expression_context: bool) -> Node {
         let pos = self.node_pos();
         if !self.parse_expected(SyntaxKind::OpenBraceToken) {
@@ -1202,25 +1202,25 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:4955 scanJsxText
+    // Go: parser.go:5080 scanJsxText
     pub fn scan_jsx_text(&mut self) -> SyntaxKind {
         self.token = self.scanner.scan_jsx_token();
         self.token
     }
 
-    // Go: parser.go:4960 scanJsxIdentifier
+    // Go: parser.go:5085 scanJsxIdentifier
     pub fn scan_jsx_identifier(&mut self) -> SyntaxKind {
         self.token = self.scanner.scan_jsx_identifier();
         self.token
     }
 
-    // Go: parser.go:4965 scanJsxAttributeValue
+    // Go: parser.go:5090 scanJsxAttributeValue
     pub fn scan_jsx_attribute_value(&mut self) -> SyntaxKind {
         self.token = self.scanner.scan_jsx_attribute_value();
         self.token
     }
 
-    // Go: parser.go:4970 parseJsxClosingElement
+    // Go: parser.go:5095 parseJsxClosingElement
     pub fn parse_jsx_closing_element(&mut self, open: Node, in_expression_context: bool) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::LessThanSlashToken);
@@ -1241,7 +1241,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:4985 parseJsxOpeningOrSelfClosingElementOrOpeningFragment
+    // Go: parser.go:5110 parseJsxOpeningOrSelfClosingElementOrOpeningFragment
     pub fn parse_jsx_opening_or_self_closing_element_or_opening_fragment(
         &mut self,
         in_expression_context: bool,
@@ -1285,7 +1285,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, pos)
     }
 
-    // Go: parser.go:5020 parseJsxElementName
+    // Go: parser.go:5145 parseJsxElementName
     pub fn parse_jsx_element_name(&mut self) -> Node {
         let pos = self.node_pos();
         // JsxElement can have name in the form of
@@ -1346,7 +1346,7 @@ impl<'a> Parser<'a> {
         self.parse_identifier_name_error_on_unicode_escape_sequence()
     }
 
-    // Go: parser.go:5054 parseJsxAttributes
+    // Go: parser.go:5190 parseJsxAttributes
     pub fn parse_jsx_attributes(&mut self) -> Node {
         let pos = self.node_pos();
         let properties =
@@ -1355,7 +1355,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5059 parseJsxAttribute
+    // Go: parser.go:5195 parseJsxAttribute
     pub fn parse_jsx_attribute(&mut self) -> Node {
         if self.token == SyntaxKind::OpenBraceToken {
             return self.parse_jsx_spread_attribute();
@@ -1367,7 +1367,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5067 parseJsxSpreadAttribute
+    // Go: parser.go:5203 parseJsxSpreadAttribute
     pub fn parse_jsx_spread_attribute(&mut self) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::OpenBraceToken);
@@ -1392,7 +1392,7 @@ impl<'a> Parser<'a> {
         attr_name
     }
 
-    // Go: parser.go:5087 parseJsxAttributeValue
+    // Go: parser.go:5223 parseJsxAttributeValue
     pub fn parse_jsx_attribute_value(&mut self) -> Node {
         if self.token == SyntaxKind::EqualsToken {
             if self.scan_jsx_attribute_value() == SyntaxKind::StringLiteral {
@@ -1416,7 +1416,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser.go:5105 parseJsxClosingFragment
+    // Go: parser.go:5241 parseJsxClosingFragment
     pub fn parse_jsx_closing_fragment(&mut self, in_expression_context: bool) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::LessThanSlashToken);
@@ -1436,7 +1436,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5119 parseSimpleUnaryExpression
+    // Go: parser.go:5255 parseSimpleUnaryExpression
     pub fn parse_simple_unary_expression(&mut self) -> Node {
         match { self.token } {
             SyntaxKind::PlusToken
@@ -1468,7 +1468,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:5149 parsePrefixUnaryExpression
+    // Go: parser.go:5285 parsePrefixUnaryExpression
     pub fn parse_prefix_unary_expression(&mut self) -> Node {
         let pos = self.node_pos();
         let operator = self.token;
@@ -1478,7 +1478,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5156 parseDeleteExpression
+    // Go: parser.go:5292 parseDeleteExpression
     pub fn parse_delete_expression(&mut self) -> Node {
         let pos = self.node_pos();
         self.next_token();
@@ -1487,7 +1487,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5162 parseTypeOfExpression
+    // Go: parser.go:5298 parseTypeOfExpression
     pub fn parse_type_of_expression(&mut self) -> Node {
         let pos = self.node_pos();
         self.next_token();
@@ -1496,7 +1496,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5168 parseVoidExpression
+    // Go: parser.go:5304 parseVoidExpression
     pub fn parse_void_expression(&mut self) -> Node {
         let pos = self.node_pos();
         self.next_token();
@@ -1505,7 +1505,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5174 isAwaitExpression
+    // Go: parser.go:5310 isAwaitExpression
     pub fn is_await_expression(&mut self) -> bool {
         if self.token == SyntaxKind::AwaitKeyword {
             if self.in_await_context() {
@@ -1518,7 +1518,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:5185 parseAwaitExpression
+    // Go: parser.go:5321 parseAwaitExpression
     pub fn parse_await_expression(&mut self) -> Node {
         let pos = self.node_pos();
         self.next_token();
@@ -1527,7 +1527,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5191 parseTypeAssertion
+    // Go: parser.go:5327 parseTypeAssertion
     pub fn parse_type_assertion(&mut self) -> Node {
         debug_assert!(
             self.language_variant != LanguageVariant::JSX,
@@ -1542,7 +1542,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5222 parseLeftHandSideExpressionOrHigher
+    // Go: parser.go:5337 parseLeftHandSideExpressionOrHigher
     pub fn parse_left_hand_side_expression_or_higher(&mut self) -> Node {
         // Original Ecma:
         // LeftHandSideExpression: See 11.2
@@ -1620,12 +1620,12 @@ impl<'a> Parser<'a> {
         self.parse_call_expression_rest(pos, expression)
     }
 
-    // Go: parser.go:5291 nextTokenIsDot
+    // Go: parser.go:5406 nextTokenIsDot
     pub fn next_token_is_dot(&mut self) -> bool {
         self.next_token() == SyntaxKind::DotToken
     }
 
-    // Go: parser.go:5295 parseImportMetaPropertyName (ts#63915)
+    // Go: parser.go:5410 parseImportMetaPropertyName (ts#63915)
     pub fn parse_import_meta_property_name(&mut self) -> Node {
         if matches!(
             self.token,
@@ -1713,13 +1713,13 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5297 isTemplateStartOfTaggedTemplate
+    // Go: parser.go:5452 isTemplateStartOfTaggedTemplate
     pub fn is_template_start_of_tagged_template(&self) -> bool {
         self.token == SyntaxKind::NoSubstitutionTemplateLiteral
             || self.token == SyntaxKind::TemplateHead
     }
 
-    // Go: parser.go:5301 tryParseTypeArgumentsInExpression
+    // Go: parser.go:5456 tryParseTypeArgumentsInExpression
     // PERF: parsefast2. The member and call expression loops call this for
     // nearly every expression, and nearly every call returns at the first
     // test. The test is inline and the speculative parse is out of line, so
@@ -1764,7 +1764,7 @@ impl<'a> Parser<'a> {
         NodeList::NIL
     }
 
-    // Go: parser.go:5329 canFollowTypeArgumentsInExpression
+    // Go: parser.go:5484 canFollowTypeArgumentsInExpression
     pub fn can_follow_type_arguments_in_expression(&mut self) -> bool {
         match self.token {
             // These tokens can follow a type argument list in a call expression:
@@ -1790,7 +1790,7 @@ impl<'a> Parser<'a> {
             || !self.is_start_of_expression()
     }
 
-    // Go: parser.go:5348 parseMemberExpressionOrHigher
+    // Go: parser.go:5503 parseMemberExpressionOrHigher
     pub fn parse_member_expression_or_higher(&mut self) -> Node {
         // Note: to make our lives simpler, we decompose the NewExpression productions and
         // place ObjectCreationExpression and FunctionExpression into PrimaryExpression.
@@ -1844,7 +1844,7 @@ impl<'a> Parser<'a> {
         self.parse_member_expression_rest(pos, expression, true /*allowOptionalChain*/)
     }
 
-    // Go: parser.go:5401 parseMemberExpressionRest
+    // Go: parser.go:5556 parseMemberExpressionRest
     pub fn parse_member_expression_rest(
         &mut self,
         pos: i32,
@@ -1924,7 +1924,7 @@ impl<'a> Parser<'a> {
         expression
     }
 
-    // Go: parser.go:5447 isStartOfOptionalPropertyOrElementAccessChain
+    // Go: parser.go:5602 isStartOfOptionalPropertyOrElementAccessChain
     pub fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
         self.token == SyntaxKind::QuestionDotToken
             // PERF: the next byte tells it for a name, `[` and `(`.
@@ -1937,7 +1937,7 @@ impl<'a> Parser<'a> {
             }
     }
 
-    // Go: parser.go:5451 nextTokenIsIdentifierOrKeywordOrOpenBracketOrTemplate
+    // Go: parser.go:5606 nextTokenIsIdentifierOrKeywordOrOpenBracketOrTemplate
     pub fn next_token_is_identifier_or_keyword_or_open_bracket_or_template(&mut self) -> bool {
         self.next_token();
         token_is_identifier_or_keyword(self.token)
@@ -1945,7 +1945,7 @@ impl<'a> Parser<'a> {
             || self.is_template_start_of_tagged_template()
     }
 
-    // Go: parser.go:5456 parsePropertyAccessExpressionRest
+    // Go: parser.go:5611 parsePropertyAccessExpressionRest
     pub fn parse_property_access_expression_rest(
         &mut self,
         pos: i32,
@@ -1994,7 +1994,7 @@ impl<'a> Parser<'a> {
         self.finish_node_with_id(property_access, pos)
     }
 
-    // Go: parser.go:5473 tryReparseOptionalChain
+    // Go: parser.go:5628 tryReparseOptionalChain
     pub fn try_reparse_optional_chain(&mut self, mut node: Node) -> bool {
         if node.flags().intersects(NodeFlags::OPTIONAL_CHAIN) {
             return true;
@@ -2019,7 +2019,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:5495 parseElementAccessExpressionRest
+    // Go: parser.go:5650 parseElementAccessExpressionRest
     pub fn parse_element_access_expression_rest(
         &mut self,
         pos: i32,
@@ -2123,7 +2123,7 @@ impl<'a> Parser<'a> {
         expression
     }
 
-    // Go: parser.go:5543 parseArgumentList
+    // Go: parser.go:5698 parseArgumentList
     pub fn parse_argument_list(&mut self) -> NodeList {
         self.parse_expected(SyntaxKind::OpenParenToken);
         let result = self.parse_delimited_list(
@@ -2134,7 +2134,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:5550 parseArgumentExpression
+    // Go: parser.go:5705 parseArgumentExpression
     pub fn parse_argument_expression(&mut self) -> Node {
         self.do_in_context(
             NodeFlags::DISALLOW_IN_CONTEXT | NodeFlags::DECORATOR_CONTEXT,
@@ -2143,7 +2143,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser.go:5554 parseArgumentOrArrayLiteralElement
+    // Go: parser.go:5709 parseArgumentOrArrayLiteralElement
     pub fn parse_argument_or_array_literal_element(&mut self) -> Node {
         match self.token {
             SyntaxKind::DotDotDotToken => self.parse_spread_element(),
@@ -2156,7 +2156,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:5564 parseSpreadElement
+    // Go: parser.go:5719 parseSpreadElement
     pub fn parse_spread_element(&mut self) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::DotDotDotToken);
@@ -2165,7 +2165,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5571 parseTaggedTemplateRest
+    // Go: parser.go:5726 parseTaggedTemplateRest
     pub fn parse_tagged_template_rest(
         &mut self,
         pos: i32,
@@ -2198,7 +2198,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-// Go: parser.go:4503 typeHasArrowFunctionBlockingParseError
+// Go: parser.go:4601 typeHasArrowFunctionBlockingParseError
 // If true, we should abort parsing an error function.
 pub fn type_has_arrow_function_blocking_parse_error(node: Node) -> bool {
     match node.kind() {
@@ -2212,7 +2212,7 @@ pub fn type_has_arrow_function_blocking_parse_error(node: Node) -> bool {
     }
 }
 
-// Go: parser.go:4635 shouldConsumeBinaryOperator
+// Go: parser.go:4733 shouldConsumeBinaryOperator
 // shouldConsumeBinaryOperator reports whether an operator binds before the operator represented by currentPrecedence.
 // At equal precedence, only the right-associative exponentiation operator binds first.
 #[must_use]

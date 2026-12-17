@@ -289,7 +289,7 @@ fn json_kind_string(k: u8) -> String {
     }
 }
 
-// Go: lsp.go:174 errNotObject
+// Go: lsp.go:235 errNotObject
 // Generated methods return it before they read the value.
 pub fn err_not_object(k: u8) -> JsonError {
     SemanticError::method(
@@ -301,7 +301,7 @@ pub fn err_not_object(k: u8) -> JsonError {
     )
 }
 
-// Go: lsp.go:178 errNull
+// Go: lsp.go:239 errNull
 // Generated methods return it after the member name.
 pub(super) fn err_null(field: &str) -> JsonError {
     SemanticError::method(
@@ -313,7 +313,7 @@ pub(super) fn err_null(field: &str) -> JsonError {
     )
 }
 
-// Go: lsp.go:182 errMissing
+// Go: lsp.go:243 errMissing
 // Generated methods return it after the closing `}`.
 pub fn err_missing(props: &[&str]) -> JsonError {
     SemanticError::method(
@@ -322,7 +322,7 @@ pub fn err_missing(props: &[&str]) -> JsonError {
     )
 }
 
-// Go: lsp.go:186 errInvalidKind
+// Go: lsp.go:247 errInvalidKind
 // Generated methods return it after a peek, before they read the value.
 pub(super) fn err_invalid_kind(type_name: &str, got: u8) -> JsonError {
     SemanticError::method(
@@ -331,7 +331,7 @@ pub(super) fn err_invalid_kind(type_name: &str, got: u8) -> JsonError {
     )
 }
 
-// Go: lsp.go:190 errInvalidValue
+// Go: lsp.go:251 errInvalidValue
 // Generated methods return it after they read the value.
 pub(super) fn err_invalid_value(type_name: &str, data: impl AsRef<[u8]>) -> JsonError {
     SemanticError::method(
@@ -344,7 +344,7 @@ pub(super) fn err_invalid_value(type_name: &str, data: impl AsRef<[u8]>) -> Json
     )
 }
 
-// Go: lsp.go:194 errLiteralMismatch
+// Go: lsp.go:255 errLiteralMismatch
 // Generated methods return it after they read the value.
 pub(super) fn err_literal_mismatch(
     type_name: &str,
@@ -362,7 +362,7 @@ pub(super) fn err_literal_mismatch(
     )
 }
 
-// Go: lsp.go:211 jsonKeyCheck
+// Go: lsp.go:272 jsonKeyCheck
 // jsonKeyCheck compares a raw JSON key token (including quotes) against a Go string.
 pub(super) fn json_key_check(name: &[u8], key: &str) -> bool {
     name.len() == key.len() + 2 && name[0] == b'"' && &name[1..name.len() - 1] == key.as_bytes()
@@ -625,7 +625,7 @@ pub(super) fn unmarshal_discriminated_arm(
         .map_err(|err| state.arm_error(err, arm_dec.input_offset(), &object, &members, dec.input()))
 }
 
-// Go: lsp.go:248 jsonObjectHasKey
+// Go: lsp.go:309 jsonObjectHasKey
 // jsonObjectHasKey scans the top-level keys of a JSON object looking for any of the
 // given keys. Gives the union field of the first key found.
 // Bails early on first match without decoding any values.

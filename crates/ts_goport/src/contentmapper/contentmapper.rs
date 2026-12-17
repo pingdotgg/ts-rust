@@ -112,14 +112,14 @@ pub fn is_supported_virtual_extension(extension: &str) -> bool {
     .contains(&extension)
 }
 
-// Go: contentmapper/contentmapper.go:72 IsValidExtension (ts#64581)
+// Go: contentmapper/contentmapper.go:75 IsValidExtension (ts#64581)
 /// A dot, at least one more byte, and no path separator.
 #[must_use]
 pub fn is_valid_extension(extension: &str) -> bool {
     extension.len() > 1 && extension.starts_with('.') && !extension.contains(['/', '\\'])
 }
 
-// Go: contentmapper/contentmapper.go:76 HasReservedSourceExtension (ts#64581)
+// Go: contentmapper/contentmapper.go:79 HasReservedSourceExtension (ts#64581)
 /// Whether `extension` ends with a built-in extension (`.ts`, `.d.ts`,
 /// `.json`, ...), in any case.
 // PORT: Go compares the bytes of the suffix with `strings.EqualFold`.
@@ -141,7 +141,7 @@ pub fn has_reserved_source_extension(extension: &str) -> bool {
 }
 
 impl Mapper {
-    // Go: contentmapper/contentmapper.go:89 Mapper.DiagnosticName
+    // Go: contentmapper/contentmapper.go:92 Mapper.DiagnosticName
     // DiagnosticName returns the best available user-facing name, including when manifest resolution failed.
     #[must_use]
     pub fn diagnostic_name(&self) -> String {
@@ -154,7 +154,7 @@ impl Mapper {
         }
     }
 
-    // Go: contentmapper/contentmapper.go:102 Mapper.Identity
+    // Go: contentmapper/contentmapper.go:105 Mapper.Identity
     // Identity returns the mapper's "name@version" identity, or just the name when it declares no version,
     // or an empty string when the mapper has not been resolved to a name.
     #[must_use]
@@ -165,7 +165,7 @@ impl Mapper {
         self.manifest_identity()
     }
 
-    // Go: contentmapper/contentmapper.go:109 Mapper.manifestIdentity
+    // Go: contentmapper/contentmapper.go:112 Mapper.manifestIdentity
     fn manifest_identity(&self) -> String {
         if self.manifest.name.is_empty() {
             String::new()
@@ -245,7 +245,7 @@ impl Mapper {
         xxhash_rust::xxh3::xxh3_128(&buf)
     }
 
-    // Go: contentmapper/contentmapper.go:174 Mapper.MarshalDeclaredOptions
+    // Go: contentmapper/contentmapper.go:189 Mapper.MarshalDeclaredOptions
     // MarshalDeclaredOptions marshals just the compiler options this mapper declared it depends on, in the
     // declared order, skipping any that are unset. Marshaling only the declared fields avoids serializing the
     // whole CompilerOptions when a mapper depends on few options (or none).
@@ -277,7 +277,7 @@ impl Mapper {
     }
 }
 
-// Go: contentmapper/contentmapper.go:200 compilerOptionFields
+// Go: contentmapper/contentmapper.go:215 compilerOptionFields
 // compilerOptionFields maps each CompilerOptions option name (its json tag) to its struct field index.
 // PORT: Go reads the `json` tags by reflection and marshals each set field
 // by itself. The port has no reflection: it marshals the whole options with
@@ -299,7 +299,7 @@ fn compiler_option_fields(
 mod tests {
     use super::*;
 
-    // Go: contentmapper/host_test.go:30 TestEmptyOutputExtensionsOverrideSurvivesSerialization (ts#64581)
+    // Go: contentmapper/host_test.go:66 TestEmptyOutputExtensionsOverrideSurvivesSerialization (ts#64581)
     // PORT: the Go test is in `host_test.go`; it tests `Definition` only, so
     // it runs here on every platform (the host tests are Unix-only).
     #[test]

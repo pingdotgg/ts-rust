@@ -179,7 +179,7 @@ fn test_fs_events_shared_stream_routes_events() {
     });
 }
 
-// Go: fsevents_darwin_shared_test.go:113 setupFSEventsConsolidatedParent
+// Go: fsevents_darwin_shared_test.go:116 setupFSEventsConsolidatedParent
 fn setup_fs_events_consolidated_parent(t: &T) -> (Arc<dyn Watcher>, String) {
     let watcher = new_test_fs_events_watcher();
     let parent = join(&new_t_tmp_dir(t), "parent");
@@ -200,7 +200,7 @@ fn setup_fs_events_consolidated_parent(t: &T) -> (Arc<dyn Watcher>, String) {
     (watcher, parent)
 }
 
-// Go: fsevents_darwin_shared_test.go:141 TestFSEventsConsolidatedWatchValidatesLogicalRoot
+// Go: fsevents_darwin_shared_test.go:144 TestFSEventsConsolidatedWatchValidatesLogicalRoot
 #[test]
 fn test_fs_events_consolidated_watch_validates_logical_root() {
     run("TestFSEventsConsolidatedWatchValidatesLogicalRoot", &|t| {
@@ -220,7 +220,7 @@ fn test_fs_events_consolidated_watch_validates_logical_root() {
     });
 }
 
-// Go: fsevents_darwin_shared_test.go:161 TestFSEventsConsolidatedWatchTerminatesLogicalRoot
+// Go: fsevents_darwin_shared_test.go:164 TestFSEventsConsolidatedWatchTerminatesLogicalRoot
 #[test]
 fn test_fs_events_consolidated_watch_terminates_logical_root() {
     run("TestFSEventsConsolidatedWatchTerminatesLogicalRoot", &|t| {
@@ -260,7 +260,7 @@ fn test_fs_events_consolidated_watch_terminates_logical_root() {
     });
 }
 
-// Go: fsevents_darwin_shared_test.go:203 TestFSEventsSharedStreamFallsBackToChunks
+// Go: fsevents_darwin_shared_test.go:209 TestFSEventsSharedStreamFallsBackToChunks
 #[test]
 fn test_fs_events_shared_stream_falls_back_to_chunks() {
     run("TestFSEventsSharedStreamFallsBackToChunks", &|t| {
@@ -297,7 +297,7 @@ fn test_fs_events_shared_stream_falls_back_to_chunks() {
     });
 }
 
-// Go: fsevents_darwin_shared_test.go:240 TestWatchesForFSEventsPaths
+// Go: fsevents_darwin_shared_test.go:246 TestWatchesForFSEventsPaths
 #[test]
 fn test_watches_for_fs_events_paths() {
     run("TestWatchesForFSEventsPaths", &|t| {
@@ -320,7 +320,7 @@ fn test_watches_for_fs_events_paths() {
     });
 }
 
-// Go: fsevents_darwin_shared_test.go:265 TestFSEventsOverflowMatchesWatch
+// Go: fsevents_darwin_shared_test.go:271 TestFSEventsOverflowMatchesWatch
 #[test]
 fn test_fs_events_overflow_matches_watch() {
     run("TestFSEventsOverflowMatchesWatch", &|t| {
@@ -343,7 +343,7 @@ fn test_fs_events_overflow_matches_watch() {
     });
 }
 
-// Go: fsevents_darwin_shared_test.go:296 TestFSEventsCaseSensitiveRouting
+// Go: fsevents_darwin_shared_test.go:302 TestFSEventsCaseSensitiveRouting
 #[test]
 fn test_fs_events_case_sensitive_routing() {
     run("TestFSEventsCaseSensitiveRouting", &|t| {
@@ -422,7 +422,7 @@ fn test_fs_events_nfd_on_disk_nfc_subscribe() {
     });
 }
 
-// Go: fsevents_darwin_nfd_test.go:155 TestFSEventsNFDOnDiskNFCWatchFile
+// Go: fsevents_darwin_nfd_test.go:158 TestFSEventsNFDOnDiskNFCWatchFile
 #[test]
 fn test_fs_events_nfd_on_disk_nfc_watch_file() {
     run("TestFSEventsNFDOnDiskNFCWatchFile", &|t| {

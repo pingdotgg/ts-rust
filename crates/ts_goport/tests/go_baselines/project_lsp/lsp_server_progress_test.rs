@@ -9,13 +9,13 @@ use super::lsptestutil::{self, result_response};
 use super::projecttestutil::files;
 use super::util::uri;
 
-// Go: server_progress_test.go:129 tokenString
+// Go: server_progress_test.go:130 tokenString
 fn token_string(t: &lsproto::IntegerOrString) -> String {
     t.string.clone().unwrap_or_default()
 }
 
 child_test! {
-    // Go: server_progress_test.go:17 TestProgressNotificationsEndToEnd
+    // Go: server_progress_test.go:18 TestProgressNotificationsEndToEnd
     fn progress_notifications_end_to_end() {
         // Collect $/progress notifications. Signal when "end" arrives.
         let progress_notifications: Arc<Mutex<Vec<lsproto::ProgressParams>>> = Arc::default();

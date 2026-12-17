@@ -554,7 +554,7 @@ impl Tracing {
         tid
     }
 
-    // Go: tracing/tracing.go:415 (*Tracing).NewTypeTracer
+    // Go: tracing/tracing.go:420 (*Tracing).NewTypeTracer
     // NewTypeTracer creates a new tracer for a specific checker.
     // The checkerIndex is used to create unique filenames for each checker's output.
     // PORT: `goport` replaces a checker that panicked with a new checker of
@@ -580,7 +580,7 @@ impl Tracing {
         tracer
     }
 
-    // Go: tracing/tracing.go:437 (*Tracing).StopTracing
+    // Go: tracing/tracing.go:442 (*Tracing).StopTracing
     // StopTracing finalizes the tracing session and writes all output files.
     // PORT: Go dumps the types of every `tr.tracers` entry. Each checker
     // lives on its own worker thread here, so each dumps its own types there
@@ -749,7 +749,7 @@ fn trace_thread(args: &[(&'static str, Arg)]) -> Option<(String, i64)> {
 // Type tracer
 // ---------------------------------------------------------------------------
 
-// Go: tracing/tracing.go:485 typeTracer
+// Go: tracing/tracing.go:490 typeTracer
 // typeTracer is the per-checker tracer implementation
 // PORT: Go keeps `*TracedType` values, an adapter of `*Type`; the port keeps
 // the types.
@@ -760,7 +760,7 @@ pub struct TypeTracer {
 }
 
 impl TypeTracer {
-    // Go: tracing/tracing.go:493 (*typeTracer).RecordType
+    // Go: tracing/tracing.go:498 (*typeTracer).RecordType
     pub fn record_type(&self, t: TypeId) {
         self.types
             .lock()
@@ -768,7 +768,7 @@ impl TypeTracer {
             .push(t);
     }
 
-    // Go: tracing/tracing.go:499 (*typeTracer).DumpTypes
+    // Go: tracing/tracing.go:504 (*typeTracer).DumpTypes
     // PORT: Go reaches the checker through each type. Here the checker that
     // owns the types is passed in.
     pub fn dump_types(&self, checker: &mut Checker) -> Result<(), String> {
@@ -809,7 +809,7 @@ fn dump_checker_types(index: usize, checker: &mut Checker) -> Result<(), String>
         .map_err(|err| format!("failed to dump types for checker {index}: {err}"))
 }
 
-// Go: tracing/tracing.go:534 TypeDescriptor
+// Go: tracing/tracing.go:539 TypeDescriptor
 /// Writes the fields of a type into its JSON object. An empty text, an empty
 /// list and a nil type have no field (Go `omitzero`).
 struct TypeFields<'a>(&'a mut String);
@@ -838,7 +838,7 @@ impl TypeFields<'_> {
         }
     }
 
-    // Go: tracing/tracing.go:726 mapTypeIds
+    // Go: tracing/tracing.go:731 mapTypeIds
     // Go: a nil type maps to 0, which is the id of nil.
     fn ids(&mut self, key: &str, types: &[TypeId]) {
         for (i, t) in types.iter().enumerate() {
@@ -853,7 +853,7 @@ impl TypeFields<'_> {
         }
     }
 
-    // Go: tracing/tracing.go:739 getLocation, :569 Location, :576 LineAndChar
+    // Go: tracing/tracing.go:744 getLocation, :574 Location, :581 LineAndChar
     /// The place of a node: its file, and its start and end with lines and
     /// characters that start at 1.
     fn location(&mut self, key: &str, node: Node) {
@@ -881,7 +881,7 @@ impl TypeFields<'_> {
     }
 }
 
-// Go: tracing/tracing.go:581 (*typeTracer).buildTypeDescriptor
+// Go: tracing/tracing.go:586 (*typeTracer).buildTypeDescriptor
 // PORT: Go fills a `TypeDescriptor` and marshals it. This writes the fields
 // at once, in the same order. Go reads the type through the `TracedType`
 // adapter (checker/tracer.go). The adapter methods are inlined here, each

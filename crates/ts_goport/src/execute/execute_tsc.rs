@@ -186,7 +186,7 @@ pub fn is_build_flag(arg: &str) -> bool {
     matches!(lower.as_str(), "-b" | "--b" | "-build" | "--build")
 }
 
-// Go: execute/tsc.go:54 CommandLine
+// Go: execute/tsc.go:53 CommandLine
 // PORT: Go parses the build command line here and passes it on; the port
 // passes the arguments, because `goport_build` calls
 // `tsc_build_compilation` with them too. `hooks.build_mode` and
@@ -219,11 +219,11 @@ pub fn command_line(
     tsc_compilation(ctx, sys, parsed, hooks)
 }
 
-// Go: execute/tsc.go:66 fmtMain
+// Go: execute/tsc.go:69 fmtMain
 // PORT: not ported. Its only call (the `-f` case in `CommandLine`) is
 // commented out in Go, so it is dead code, and the formatter is not ported.
 
-// Go: execute/tsc.go:92 tscBuildCompilation
+// Go: execute/tsc.go:95 tscBuildCompilation
 // PORT: Go `CommandLine` parses the build command line and passes it in;
 // here it is the first step, which runs in the same order.
 // `command_line_args` is the full command line (Go `commandLineArgs`).
@@ -292,7 +292,7 @@ pub fn tsc_build_compilation(
     orchestrator.start_exported(ctx)
 }
 
-// Go: execute/tsc.go:123 tscCompilation
+// Go: execute/tsc.go:126 tscCompilation
 // PORT: `hooks.prepare_compilation` is the bin's step (not in Go).
 pub fn tsc_compilation(
     ctx: &Context,
@@ -550,7 +550,7 @@ pub fn tsc_compilation(
     )
 }
 
-// Go: execute/tsc.go:274 findConfigFile
+// Go: execute/tsc.go:286 findConfigFile
 fn find_config_file(
     search_path: &str,
     file_exists: impl Fn(&str) -> bool,
@@ -569,7 +569,7 @@ fn find_config_file(
     result
 }
 
-// Go: execute/tsc.go:288 getTraceFromSys
+// Go: execute/tsc.go:300 getTraceFromSys
 pub(crate) fn get_trace_from_sys(
     sys: &dyn System,
     locale: crate::locale::Locale,
@@ -628,7 +628,7 @@ fn program_options(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) ->
     }
 }
 
-// Go: execute/tsc.go:292 performIncrementalCompilation, :356 performCompilation
+// Go: execute/tsc.go:304 performIncrementalCompilation, :372 performCompilation
 // PORT: one function. The incremental compile of Go has the same steps as
 // the other, and three more: it reads the build info, makes the incremental
 // program, and gives that one to `EmitAndReportStatistics`.
@@ -811,7 +811,7 @@ impl Drop for CloseContentMapperProject {
     }
 }
 
-// Go: execute/tsc.go:411 getContentMapperProject (tsgo#4712)
+// Go: execute/tsc.go:431 getContentMapperProject (tsgo#4712)
 fn get_content_mapper_project(
     host: Option<&Rc<dyn ContentMapperHost>>,
     config: &ParsedCommandLine,
@@ -827,7 +827,7 @@ fn get_content_mapper_project(
     })
 }
 
-// Go: execute/tsc.go:422 showConfig
+// Go: execute/tsc.go:442 showConfig
 fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &str) {
     let ts_config = convert_to_ts_config(config, config_file_name);
     let writer = sys.writer();

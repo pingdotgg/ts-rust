@@ -176,7 +176,7 @@ impl Number {
 
     /// ECMAScript Number exponentiation operation, as the evaluator folds `**`.
     ///
-    /// Go: jsnum/jsnum.go:149 Number.Exponentiate. The result is Go's to the
+    /// Go: jsnum/jsnum.go:147 Number.Exponentiate. The result is Go's to the
     /// bit: Go's `math.Pow` (ported in `go_math`) and not the C library's
     /// `pow`, which can differ in the last bit (`10 ** -23`).
     #[must_use]

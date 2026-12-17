@@ -26,7 +26,7 @@ pub struct OwnDeclarations {
 }
 
 impl Checker {
-    // Go: checker/checker.go:14274 errorSkippedOnNoEmit
+    // Go: checker/checker.go:14316 errorSkippedOnNoEmit
     // PORT: Go sets the flag on the diagnostic that `c.error` returns: the stored
     // one (#4825: it can be an equal one added before). It returns that
     // diagnostic, but no caller uses it.
@@ -42,7 +42,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14280 errorOrSuggestion
+    // Go: checker/checker.go:14322 errorOrSuggestion
     pub fn error_or_suggestion(
         &mut self,
         is_error: bool,
@@ -53,7 +53,7 @@ impl Checker {
         self.add_error_or_suggestion(is_error, new_diagnostic_for_node(location, message, args));
     }
 
-    // Go: checker/checker.go:14284 errorAndMaybeSuggestAwait
+    // Go: checker/checker.go:14326 errorAndMaybeSuggestAwait
     // PORT: Go adds the related info to the diagnostic that `c.error` returns:
     // the stored one (#4825: it can be an equal one added before). `c.error` is
     // inlined so the related info goes on the stored diagnostic. The result is a
@@ -78,7 +78,7 @@ impl Checker {
         diagnostic
     }
 
-    // Go: checker/checker.go:14292 addErrorOrSuggestion
+    // Go: checker/checker.go:14334 addErrorOrSuggestion
     pub fn add_error_or_suggestion(&mut self, is_error: bool, diagnostic: Diagnostic) {
         if is_error {
             self.add_diagnostic(diagnostic);
@@ -89,13 +89,13 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14302 IsDeprecatedDeclaration
+    // Go: checker/checker.go:14344 IsDeprecatedDeclaration
     pub fn is_deprecated_declaration(&mut self, declaration: Node) -> bool {
         let flags = self.get_combined_node_flags_cached(declaration);
         is_deprecated_declaration_with_cached_flags(declaration, flags)
     }
 
-    // Go: checker/checker.go:14306 addDeprecatedSuggestion
+    // Go: checker/checker.go:14348 addDeprecatedSuggestion
     pub fn add_deprecated_suggestion(
         &mut self,
         location: Node,
@@ -107,7 +107,7 @@ impl Checker {
         self.add_deprecated_suggestion_worker(declarations, diagnostic)
     }
 
-    // Go: checker/checker.go:14311 addDeprecatedSuggestionWorker
+    // Go: checker/checker.go:14353 addDeprecatedSuggestionWorker
     // PORT: takes the diagnostic by value. Go (#4825) returns
     // `c.addSuggestionDiagnostic(diagnostic)`, the stored diagnostic or the
     // discarded one. Here the result is a clone of it.
@@ -134,7 +134,7 @@ impl Checker {
         diagnostic
     }
 
-    // Go: checker/checker.go:14322 isDeprecatedSymbol
+    // Go: checker/checker.go:14364 isDeprecatedSymbol
     #[inline]
     pub fn is_deprecated_symbol(&mut self, symbol: SymbolId) -> bool {
         // PERF: nearly all symbols end here.
@@ -177,12 +177,12 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:14334 hasParseDiagnostics
+    // Go: checker/checker.go:14376 hasParseDiagnostics
     pub fn has_parse_diagnostics(&self, source_file: Node) -> bool {
         !source_file_info(source_file).diagnostics.is_empty()
     }
 
-    // Go: checker/checker.go:14338 newSymbol
+    // Go: checker/checker.go:14380 newSymbol
     pub fn new_symbol(&mut self, flags: SymbolFlags, name: impl Into<Name>) -> SymbolId {
         self.symbol_count += 1;
         let result = SymbolId::new(&self.heap, flags | SymbolFlags::TRANSIENT, name);
@@ -190,7 +190,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:14354 newSymbolEx
+    // Go: checker/checker.go:14396 newSymbolEx
     pub fn new_symbol_ex(
         &mut self,
         flags: SymbolFlags,
@@ -202,21 +202,21 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:14360 newParameter
+    // Go: checker/checker.go:14402 newParameter
     pub fn new_parameter(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, name);
         self.value_symbol_links(symbol).resolved_type().init(t);
         symbol
     }
 
-    // Go: checker/checker.go:14366 newProperty
+    // Go: checker/checker.go:14408 newProperty
     pub fn new_property(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::PROPERTY, name);
         self.value_symbol_links(symbol).resolved_type().init(t);
         symbol
     }
 
-    // Go: checker/checker.go:14372 combineSymbolTables
+    // Go: checker/checker.go:14414 combineSymbolTables
     pub fn combine_symbol_tables(
         &mut self,
         first: SymbolTable,
@@ -234,7 +234,7 @@ impl Checker {
         combined
     }
 
-    // Go: checker/checker.go:14385 mergeSymbolTable
+    // Go: checker/checker.go:14427 mergeSymbolTable
     pub fn merge_symbol_table(
         &mut self,
         target: SymbolTable,
@@ -273,7 +273,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14422 mergeSymbol
+    // Go: checker/checker.go:14464 mergeSymbol
     /**
      * Note: if target is transient, then it is mutable, and mergeSymbol with both mutate and return it.
      * If target is not transient, mergeSymbol will produce a transient clone, mutate that and return it.
@@ -424,7 +424,7 @@ impl Checker {
         target.set_declarations(list);
     }
 
-    // Go: checker/checker.go:14477 reportMergeSymbolError
+    // Go: checker/checker.go:14519 reportMergeSymbolError
     pub fn report_merge_symbol_error(&mut self, target: SymbolId, source: SymbolId) {
         let target_flags = target.flags();
         let source_flags = source.flags();
@@ -475,7 +475,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14502 addDuplicateDeclarationErrorsForSymbols
+    // Go: checker/checker.go:14544 addDuplicateDeclarationErrorsForSymbols
     pub fn add_duplicate_declaration_errors_for_symbols(
         &mut self,
         target: SymbolId,
@@ -493,7 +493,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14508 addDuplicateDeclarationError
+    // Go: checker/checker.go:14550 addDuplicateDeclarationError
     // PORT: Go changes the diagnostic that `lookupOrIssueError` returns. Since
     // #4825 that is the stored one: an equal diagnostic added before, or the new
     // one. Here the call is inlined so the loop changes the stored entry in
@@ -554,7 +554,7 @@ fn add_duplicate_declaration_related_info(
     }
 }
 
-// Go: checker/checker.go:14534 createDiagnosticForNode
+// Go: checker/checker.go:14576 createDiagnosticForNode
 pub fn create_diagnostic_for_node(
     node: Node,
     message: &'static Message,
@@ -563,7 +563,7 @@ pub fn create_diagnostic_for_node(
     new_diagnostic_for_node(node, message, args)
 }
 
-// Go: checker/checker.go:14538 getAdjustedNodeForError
+// Go: checker/checker.go:14580 getAdjustedNodeForError
 pub fn get_adjusted_node_for_error(node: Node) -> Node {
     let name = get_name_of_declaration(node);
     if name.is_some() {
@@ -572,7 +572,7 @@ pub fn get_adjusted_node_for_error(node: Node) -> Node {
     node
 }
 
-// Go: checker/checker.go:14550 getFirstDeclaration
+// Go: checker/checker.go:14592 getFirstDeclaration
 fn get_first_declaration(symbol: SymbolId) -> Node {
     let declarations = symbol.declarations();
     if !declarations.is_empty() {
@@ -581,7 +581,7 @@ fn get_first_declaration(symbol: SymbolId) -> Node {
     Node::NIL
 }
 
-// Go: checker/checker.go:14557 getExcludedSymbolFlags
+// Go: checker/checker.go:14599 getExcludedSymbolFlags
 pub fn get_excluded_symbol_flags(flags: SymbolFlags) -> SymbolFlags {
     let mut result = SymbolFlags::NONE;
     if flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE) {
@@ -639,7 +639,7 @@ pub fn get_excluded_symbol_flags(flags: SymbolFlags) -> SymbolFlags {
 }
 
 impl Checker {
-    // Go: checker/checker.go:14613 cloneSymbol
+    // Go: checker/checker.go:14655 cloneSymbol
     pub fn clone_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         let result = self.new_symbol_ex(
             symbol.flags(),
@@ -694,7 +694,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14635 getParentOfSymbol
+    // Go: checker/checker.go:14676 getParentOfSymbol
     pub fn get_parent_of_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         let parent = symbol.parent();
         if parent.is_some() {
@@ -767,14 +767,14 @@ impl Checker {
                 || self.get(Merged(symbol)).is_some())
     }
 
-    // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)
+    // Go: checker/checker.go:14687 getResolvedTarget (ts#64469)
     pub fn get_resolved_target(&mut self, symbol: SymbolId) -> SymbolId {
         let merged = self.get_merged_symbol(symbol);
         let resolved = self.resolve_symbol(merged);
         self.get_merged_symbol(resolved)
     }
 
-    // Go: checker/checker.go:14650 getSymbolIfSameReference
+    // Go: checker/checker.go:14691 getSymbolIfSameReference
     pub fn get_symbol_if_same_reference(&mut self, s1: SymbolId, s2: SymbolId) -> SymbolId {
         // ts#64469, Go N' checker.go:14646
         if self.get_resolved_target(s1) == self.get_resolved_target(s2) {
@@ -783,7 +783,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:14657 getExportSymbolOfValueSymbolIfExported
+    // Go: checker/checker.go:14698 getExportSymbolOfValueSymbolIfExported
     pub fn get_export_symbol_of_value_symbol_if_exported(&self, mut symbol: SymbolId) -> SymbolId {
         if symbol.is_some()
             && symbol.flags().intersects(SymbolFlags::EXPORT_VALUE)
@@ -794,7 +794,7 @@ impl Checker {
         self.get_merged_symbol(symbol)
     }
 
-    // Go: checker/checker.go:14664 getSymbolOfDeclaration
+    // Go: checker/checker.go:14705 getSymbolOfDeclaration
     pub fn get_symbol_of_declaration(&mut self, node: Node) -> SymbolId {
         let symbol = node.symbol();
         if symbol.is_some() {
@@ -804,7 +804,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:14674 getSymbolOfNode
+    // Go: checker/checker.go:14715 getSymbolOfNode
     // Get the merged symbol for a node. If you know the node is a `Declaration`, it is more type safe to
     // use use `getSymbolOfDeclaration` instead.
     // PORT: Go reads `node.DeclarationData().Symbol`; `node.symbol()` is the
@@ -819,7 +819,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:14682 getLateBoundSymbol
+    // Go: checker/checker.go:14723 getLateBoundSymbol
     // PERF: most calls take the early exit. It is inlined, and the rest is
     // out of line (`get_late_bound_symbol_slow`), so the exit saves and
     // restores no registers.
@@ -872,12 +872,12 @@ impl Checker {
         late_symbol
     }
 
-    // Go: checker/checker.go:14702 resolveSymbol
+    // Go: checker/checker.go:14743 resolveSymbol
     pub fn resolve_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         self.resolve_symbol_ex(symbol, false /*dontResolveAlias*/)
     }
 
-    // Go: checker/checker.go:14706 resolveSymbolEx
+    // Go: checker/checker.go:14747 resolveSymbolEx
     pub fn resolve_symbol_ex(&mut self, symbol: SymbolId, dont_resolve_alias: bool) -> SymbolId {
         if !dont_resolve_alias
             && is_non_local_alias(
@@ -890,7 +890,7 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/checker.go:14713 getTargetOfImportEqualsDeclaration
+    // Go: checker/checker.go:14754 getTargetOfImportEqualsDeclaration
     pub fn get_target_of_import_equals_declaration(&mut self, node: Node) -> SymbolId {
         // Node is ImportEqualsDeclaration | VariableDeclaration
         if is_variable_declaration(node)
@@ -931,7 +931,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:14736 resolveExternalModuleTypeByLiteral
+    // Go: checker/checker.go:14777 resolveExternalModuleTypeByLiteral
     pub fn resolve_external_module_type_by_literal(&mut self, name: Node) -> TypeId {
         let module_sym = self.resolve_external_module_name(
             name,
@@ -949,7 +949,7 @@ impl Checker {
         self.any_type
     }
 
-    // Go: checker/checker.go:14748 getSymbolOfPartOfRightHandSideOfImportEquals
+    // Go: checker/checker.go:14789 getSymbolOfPartOfRightHandSideOfImportEquals
     // This function is only for imports with entity names
     pub fn get_symbol_of_part_of_right_hand_side_of_import_equals(
         &mut self,
@@ -990,7 +990,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:14768 checkAndReportErrorForResolvingImportAliasToTypeOnlySymbol
+    // Go: checker/checker.go:14809 checkAndReportErrorForResolvingImportAliasToTypeOnlySymbol
     pub fn check_and_report_error_for_resolving_import_alias_to_type_only_symbol(
         &mut self,
         node: Node,
@@ -1038,7 +1038,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14795 getTypeOnlyDeclarationOfEntityName
+    // Go: checker/checker.go:14836 getTypeOnlyDeclarationOfEntityName
     pub fn get_type_only_declaration_of_entity_name(&mut self, name: Node) -> Node {
         let symbol = self.resolve_entity_name(
             name,
@@ -1053,7 +1053,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:14802 getTargetOfImportClause
+    // Go: checker/checker.go:14843 getTargetOfImportClause
     pub fn get_target_of_import_clause(&mut self, node: Node) -> SymbolId {
         // ts#63915, Go N' checker.go:14798: `import source x from "m"` binds
         // x to a variable of type AbstractModuleSource.
@@ -1091,7 +1091,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:14821 getTargetOfModuleDefault
+    // Go: checker/checker.go:14862 getTargetOfModuleDefault
     pub fn get_target_of_module_default(
         &mut self,
         module_symbol: SymbolId,
@@ -1183,7 +1183,7 @@ impl Checker {
         export_default_symbol
     }
 
-    // Go: checker/checker.go:14885 reportNonDefaultExport
+    // Go: checker/checker.go:14926 reportNonDefaultExport
     pub fn report_non_default_export(&mut self, module_symbol: SymbolId, node: Node) {
         let exports = module_symbol.exports();
         let node_symbol = node.symbol();
@@ -1246,7 +1246,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:14909 resolveExportByName
+    // Go: checker/checker.go:14950 resolveExportByName
     pub fn resolve_export_by_name(
         &mut self,
         module_symbol: SymbolId,
@@ -1323,7 +1323,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:14941 getTargetOfImportSpecifier
+    // Go: checker/checker.go:14982 getTargetOfImportSpecifier
     pub fn get_target_of_import_specifier(&mut self, node: Node) -> SymbolId {
         let name = node.property_name_or_name();
         if is_import_specifier(node) && module_export_name_is_default(name) {
@@ -1500,7 +1500,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:15037 getPropertyOfVariable
+    // Go: checker/checker.go:15078 getPropertyOfVariable
     // PORT: `name` is a `&str` or a `&Name` (`TableKey`).
     pub fn get_property_of_variable<'a>(
         &mut self,
@@ -1518,7 +1518,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:15065 combineValueAndTypeSymbols
+    // Go: checker/checker.go:15106 combineValueAndTypeSymbols
     // This function creates a synthetic symbol that combines the value side of one symbol with the
     // type/namespace side of another symbol. Consider this example:
     //
@@ -1577,7 +1577,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:15088 getExportOfModule
+    // Go: checker/checker.go:15129 getExportOfModule
     // PORT: `name` is a `&str` or a `&Name` (`TableKey`). With a `Name`,
     // the exports lookup compares name ids.
     pub fn get_export_of_module<'a>(
@@ -1599,7 +1599,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:15099 isOnlyImportableAsDefault
+    // Go: checker/checker.go:15140 isOnlyImportableAsDefault
     pub fn is_only_importable_as_default(
         &mut self,
         usage: Node,
@@ -1627,7 +1627,7 @@ impl Checker {
         resolved_module.is_some() && is_json_module(resolved_module)
     }
 
-    // Go: checker/checker.go:15117 canHaveSyntheticDefault
+    // Go: checker/checker.go:15158 canHaveSyntheticDefault
     pub fn can_have_synthetic_default(
         &mut self,
         file: Node,
@@ -1750,7 +1750,7 @@ impl Checker {
                 .is_nil()
     }
 
-    // Go: checker/checker.go:15176 getEmitSyntaxForModuleSpecifierExpression
+    // Go: checker/checker.go:15217 getEmitSyntaxForModuleSpecifierExpression
     pub fn get_emit_syntax_for_module_specifier_expression(
         &mut self,
         usage: Node,
@@ -1761,7 +1761,7 @@ impl Checker {
         ModuleKind::NONE
     }
 
-    // Go: checker/checker.go:15183 errorNoModuleMemberSymbol
+    // Go: checker/checker.go:15224 errorNoModuleMemberSymbol
     pub fn error_no_module_member_symbol(
         &mut self,
         module_symbol: SymbolId,

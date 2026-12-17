@@ -306,7 +306,7 @@ impl Session {
         Ok(setup.new_symbol_responses(&props))
     }
 
-    // Go: api/session.go:3976 handleGetPrivateIdentifierPropertyOfType
+    // Go: api/session.go:3975 handleGetPrivateIdentifierPropertyOfType
     // handleGetPrivateIdentifierPropertyOfType looks up a private identifier (e.g. "#foo") lexically in
     // scope at the given location, and if found, returns the corresponding property of the type.
     pub fn handle_get_private_identifier_property_of_type(

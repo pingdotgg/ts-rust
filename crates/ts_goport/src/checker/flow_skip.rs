@@ -65,14 +65,14 @@ const K_ACC_THIS: u8 = 3;
 const KINDS: usize = 4;
 
 /// Mention and chain-site families. A `_U` family comes from a
-/// discriminant role (`getDiscriminantPropertyAccess`, flow.go:1436), which
+/// discriminant role (`getDiscriminantPropertyAccess`, flow.go:1442), which
 /// runs only when the declared type is a union.
 const F_IDENT: u8 = 1;
 const F_IDENT_U: u8 = 2;
 const F_ACC: u8 = 3;
 const F_ACC_U: u8 = 4;
 /// Matched against each proper prefix of an access reference
-/// (`containsMatchingReference`, flow.go:1841, and the `in` operand,
+/// (`containsMatchingReference`, flow.go:1859, and the `in` operand,
 /// flow.go:523).
 const F_ACCP: u8 = 5;
 /// Chain sites: the root identifier of an access target or source whose
@@ -200,9 +200,9 @@ enum Ev {
     /// `isMatchingReference(R, x)` with x a target (flow.go:1597). The flag
     /// marks a discriminant role (union declared type only).
     M(Node, bool),
-    /// `optionalChainContainsReference(x, R)` (flow.go:1851).
+    /// `optionalChainContainsReference(x, R)` (flow.go:1869).
     Oc(Node),
-    /// `containsMatchingReference(R, x)` (flow.go:1841), and the match of
+    /// `containsMatchingReference(R, x)` (flow.go:1859), and the match of
     /// `R.Expression()` with the `in` operand (flow.go:523). Access kinds.
     Cm(Node),
     /// An identifier in an N position at alias depth d < 5: M, resolved
@@ -216,7 +216,7 @@ enum Ev {
     Block,
 }
 
-/// Go `getReferenceCandidate` (flow.go:1861), which only reads the tree.
+/// Go `getReferenceCandidate` (flow.go:1879), which only reads the tree.
 fn reference_candidate(mut node: Node) -> Node {
     loop {
         match node.kind() {
@@ -279,7 +279,7 @@ enum Chain {
     /// Names from the top down, and the root (an identifier or `this`).
     Ok(SmallVec<[&'static str; 4]>, Node),
     /// An element access with an entity name argument: Go resolves the key
-    /// (`tryGetNameFromEntityNameExpression`, flow.go:1753).
+    /// (`tryGetNameFromEntityNameExpression`, flow.go:1771).
     KeySite,
     /// No reference of the port's kinds can match it, and nothing below is
     /// evaluated.
@@ -349,7 +349,7 @@ impl Scan {
                 )
                 && parent.left() == e
         {
-            // narrowTypeByOptionality (flow.go:415)
+            // narrowTypeByOptionality (flow.go:421)
             self.out.push(Ev::M(e, false));
             self.d(e);
             return;
@@ -378,7 +378,7 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByTruthiness` (flow.go:428).
+    /// Go `narrowTypeByTruthiness` (flow.go:434).
     fn t(&mut self, e: Node, at: bool) {
         self.out.push(Ev::M(e, false));
         if self.strict && at {
@@ -387,7 +387,7 @@ impl Scan {
         self.d(e);
     }
 
-    /// Go `getCandidateDiscriminantPropertyAccess` (flow.go:1457) for an
+    /// Go `getCandidateDiscriminantPropertyAccess` (flow.go:1463) for an
     /// ordinary reference.
     fn d(&mut self, x: Node) {
         if is_access_expression(x) {
@@ -397,8 +397,8 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByCallExpression` (flow.go:444) with
-    /// `hasMatchingArgument` (flow.go:1886). The `hasOwnProperty` match of
+    /// Go `narrowTypeByCallExpression` (flow.go:450) with
+    /// `hasMatchingArgument` (flow.go:1904). The `hasOwnProperty` match of
     /// `R.Expression()` (flow.go:459) is part of the CM site of the callee
     /// object: `getReferenceCandidate` strips a subset of what the target
     /// side of `isMatchingReference` strips.
@@ -416,7 +416,7 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByBinaryExpression` (flow.go:469).
+    /// Go `narrowTypeByBinaryExpression` (flow.go:475).
     fn binary(&mut self, e: Node, at: bool, d: u8) {
         let operator = e.operator_token().kind();
         match operator {
@@ -449,7 +449,7 @@ impl Scan {
                 }
                 self.d(left);
                 self.d(right);
-                // isMatchingConstructorReference (flow.go:750)
+                // isMatchingConstructorReference (flow.go:756)
                 for side in [left, right] {
                     let name = if is_property_access_expression(side) {
                         side.name()
@@ -479,7 +479,7 @@ impl Scan {
                 self.n(expr, at, d);
             }
             SyntaxKind::InstanceOfKeyword => {
-                // narrowTypeByInstanceof (flow.go:811)
+                // narrowTypeByInstanceof (flow.go:817)
                 let left = reference_candidate(e.left());
                 self.out.push(Ev::M(left, false));
                 if at && self.strict {
@@ -513,7 +513,7 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByTypeof` (flow.go:614) when the operand does not match.
+    /// Go `narrowTypeByTypeof` (flow.go:620) when the operand does not match.
     fn typeof_(&mut self, type_of_expr: Node) {
         let target = reference_candidate(type_of_expr.expression());
         self.out.push(Ev::M(target, false));
@@ -523,7 +523,7 @@ impl Scan {
         self.d(target);
     }
 
-    /// Go `getTypeAtSwitchClause` (flow.go:1059) after the walk of the
+    /// Go `getTypeAtSwitchClause` (flow.go:1065) after the walk of the
     /// antecedent.
     fn switch(&mut self, switch_statement: Node) {
         let expr = skip_parentheses(switch_statement.expression());
@@ -802,7 +802,7 @@ impl Out {
         }
     }
 
-    /// `optionalChainContainsReference(x, R)` (flow.go:1851): each prefix
+    /// `optionalChainContainsReference(x, R)` (flow.go:1869): each prefix
     /// of the chain is a source of `isMatchingReference` with R as the
     /// target.
     fn oc(&mut self, x: Node) {
@@ -837,7 +837,7 @@ impl Out {
         }
     }
 
-    /// `containsMatchingReference(R, x)` (flow.go:1841): each proper prefix
+    /// `containsMatchingReference(R, x)` (flow.go:1859): each proper prefix
     /// of an access reference is a source with x as the target.
     fn cm(&mut self, x: Node) {
         let t = unwrap_target(x);
@@ -1438,7 +1438,7 @@ impl Checker {
         }
     }
 
-    /// Go `isConstantReference(R)` (flow.go:1814) when it is pure: `None`
+    /// Go `isConstantReference(R)` (flow.go:1832) when it is pure: `None`
     /// when Go's call would write state.
     pub(crate) fn flow_skip_constant_reference(&mut self, node: Node) -> Option<bool> {
         match node.kind() {
@@ -1452,7 +1452,7 @@ impl Checker {
                     return Some(true);
                 }
                 if self.is_parameter_or_mutable_local_variable(symbol) {
-                    // isSymbolAssigned: ensureAssignmentsMarked (flow.go:2674)
+                    // isSymbolAssigned: ensureAssignmentsMarked (flow.go:2693)
                     // writes nothing when its function is marked already.
                     let parent =
                         find_ancestor(symbol.value_declaration(), is_function_or_source_file);

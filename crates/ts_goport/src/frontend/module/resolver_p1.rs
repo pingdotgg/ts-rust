@@ -41,7 +41,7 @@ fn entry_exists(info: &Option<Arc<InfoCacheEntry>>) -> bool {
     info.as_ref().is_some_and(|p| p.exists())
 }
 
-// Go: module/resolver.go:20 resolved
+// Go: module/resolver.go:21 resolved
 #[derive(Clone, Debug, Default)]
 pub struct Resolved {
     pub path: String,
@@ -53,25 +53,25 @@ pub struct Resolved {
     pub resolved_using_extra_extensions: bool,
 }
 
-// Go: module/resolver.go:29 resolved.shouldContinueSearching
+// Go: module/resolver.go:30 resolved.shouldContinueSearching
 // PORT: `Option::is_none` on `Option<Resolved>`.
 
-// Go: module/resolver.go:33 resolved.isResolved
+// Go: module/resolver.go:34 resolved.isResolved
 // PORT: the private `resolved_is_resolved` helper.
 
-// Go: module/resolver.go:37 continueSearching
+// Go: module/resolver.go:38 continueSearching
 #[must_use]
 pub fn continue_searching() -> Option<Resolved> {
     None
 }
 
-// Go: module/resolver.go:41 unresolved
+// Go: module/resolver.go:42 unresolved
 #[must_use]
 pub fn unresolved() -> Option<Resolved> {
     Some(Resolved::default())
 }
 
-// Go: module/resolver.go:130 pathForDynamicResolution (ts#64544)
+// Go: module/resolver.go:138 pathForDynamicResolution (ts#64544)
 // A relative module name under an encoded dynamic directory, with its
 // segments encoded as the dynamic file names are.
 pub(crate) fn path_for_dynamic_resolution<'a>(
@@ -136,7 +136,7 @@ pub(crate) fn resolve_dynamic_logical_path(
     resolved
 }
 
-// Go: module/resolver.go:140 resolutionCandidateFromRelativePath and :100
+// Go: module/resolver.go:148 resolutionCandidateFromRelativePath and :100
 // resolutionCandidateFromDiskLogicalPath (ts#64159)
 // `path` relative to `directory`, appended as written (a rooted-looking
 // segment such as "c:" stays a segment). An empty path is the directory. A
@@ -169,7 +169,7 @@ pub(crate) fn candidate_from_relative_path(
     resolved
 }
 
-// Go: module/resolver.go:83 resolutionCandidateFromDynamicLogicalPath (ts#64159)
+// Go: module/resolver.go:84 resolutionCandidateFromDynamicLogicalPath (ts#64159)
 // `resolve_dynamic_logical_path`, except that an empty path is the directory.
 pub(crate) fn candidate_from_dynamic_logical_path(directory: &str, path: &str) -> String {
     if path.is_empty() {
@@ -196,7 +196,7 @@ pub(crate) fn dynamic_directory_candidate(candidate: &str) -> Cow<'_, str> {
     Cow::Owned(combine_paths(&directory, &[&encoded_base]))
 }
 
-// Go: module/resolver.go:48 resolutionCandidate (ts#64159)
+// Go: module/resolver.go:49 resolutionCandidate (ts#64159)
 // PORT: the port keeps a candidate as one string, and a trailing separator
 // is Go's `directoryOnly`. `candidate_path` is Go's `path` field: the name
 // without that separator (a root keeps it, resolutionCandidateFromNormalized
@@ -208,7 +208,7 @@ pub(crate) fn candidate_path(candidate: &str) -> &str {
     candidate
 }
 
-// Go: module/resolver.go:165 resolutionCandidate.AsDirectoryPath (ts#64159)
+// Go: module/resolver.go:173 resolutionCandidate.AsDirectoryPath (ts#64159)
 // A directory-only candidate is already encoded as a directory; another
 // candidate uses its dynamic directory spelling (`dynamic_directory_candidate`).
 pub(crate) fn candidate_directory_path(candidate: &str) -> Cow<'_, str> {
@@ -218,19 +218,19 @@ pub(crate) fn candidate_directory_path(candidate: &str) -> Cow<'_, str> {
     dynamic_directory_candidate(candidate)
 }
 
-// Go: module/resolver.go:223 resolutionKindSpecificLoader
+// Go: module/resolver.go:231 resolutionKindSpecificLoader
 // PORT: Go closures capture `r`. Here the loader gets the state as its first
 // argument, so the caller can keep `&mut self`.
 pub type ResolutionKindSpecificLoader<'s> =
     dyn FnMut(&mut ResolutionState<'s>, Extensions, &str) -> Option<Resolved>;
 
-// Go: module/resolver.go:225 tracer
+// Go: module/resolver.go:233 tracer
 #[derive(Clone, Debug, Default)]
 pub struct Tracer {
     pub traces: Vec<DiagAndArgs>,
 }
 
-// Go: module/resolver.go:229 DiagAndArgs
+// Go: module/resolver.go:237 DiagAndArgs
 // PORT: Go `Args []any` is `Vec<String>`. Values are formatted with
 // `ToString` when written (`args!`), like the Go `%v` formatting later.
 #[derive(Clone, Debug)]
@@ -240,7 +240,7 @@ pub struct DiagAndArgs {
 }
 
 impl Tracer {
-    // Go: module/resolver.go:234 tracer.write
+    // Go: module/resolver.go:242 tracer.write
     // PORT: the Go nil check is on the caller side (`trace_write!`).
     pub fn write(&mut self, diag: &'static crate::diagnostics::Message, args: Vec<String>) {
         self.traces.push(DiagAndArgs {
@@ -249,7 +249,7 @@ impl Tracer {
         });
     }
 
-    // Go: module/resolver.go:240 tracer.getTraces
+    // Go: module/resolver.go:248 tracer.getTraces
     // PORT: a nil tracer gives an empty `Vec` (see `traces_of`).
     #[must_use]
     pub fn get_traces(&self) -> Vec<DiagAndArgs> {
@@ -265,7 +265,7 @@ fn traces_of(tracer: &Option<Rc<RefCell<Tracer>>>) -> Vec<DiagAndArgs> {
     }
 }
 
-// Go: module/resolver.go:247 resolutionState
+// Go: module/resolver.go:255 resolutionState
 pub struct ResolutionState<'a> {
     pub resolver: &'a DefaultResolver,
     pub tracer: Option<Rc<RefCell<Tracer>>>,
@@ -321,7 +321,7 @@ impl<'a> ResolutionState<'a> {
     }
 }
 
-// Go: module/resolver.go:273 newResolutionState
+// Go: module/resolver.go:284 newResolutionState
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn new_resolution_state<'a>(
@@ -371,7 +371,7 @@ pub fn new_resolution_state<'a>(
     state
 }
 
-// Go: module/resolver.go:325 GetCompilerOptionsWithRedirect
+// Go: module/resolver.go:336 GetCompilerOptionsWithRedirect
 #[must_use]
 pub fn get_compiler_options_with_redirect(
     compiler_options: &Arc<CompilerOptions>,
@@ -386,7 +386,7 @@ pub fn get_compiler_options_with_redirect(
     compiler_options.clone()
 }
 
-// Go: module/resolver.go:335 DefaultResolver (ts#64519)
+// Go: module/resolver.go:346 DefaultResolver (ts#64519)
 // PORT: Go embeds `*ResolutionData`; here it is the `resolution_data` field,
 // and `Deref` gives its fields (`resolver.compiler_options`) as Go field
 // promotion does. The Go resolution caches are the `caches` field.
@@ -405,7 +405,7 @@ impl std::ops::Deref for DefaultResolver {
     }
 }
 
-// Go: module/resolver.go:350 ResolverOptions
+// Go: module/resolver.go:361 ResolverOptions
 // PORT: the Go nil `Host` and `CompilerOptions` are `None`. Go copies the
 // struct by value; this is `Clone`.
 #[derive(Clone, Default)]
@@ -420,7 +420,7 @@ pub struct ResolverOptions {
     pub package_json_cache: Option<Rc<InfoCache>>,
 }
 
-// Go: module/resolver.go:363 NewResolver (ts#64519)
+// Go: module/resolver.go:375 NewResolver (ts#64519)
 // PORT: Go keeps a nil `Host` or `CompilerOptions` and panics at the first
 // use; `DefaultResolver` has no nil for them, so this panics now.
 #[must_use]
@@ -431,7 +431,7 @@ pub fn new_resolver(opts: ResolverOptions) -> DefaultResolver {
 }
 
 impl ResolutionData {
-    // Go: module/resolver.go:371 (*ResolutionData).NewResolver (ts#64519)
+    // Go: module/resolver.go:383 (*ResolutionData).NewResolver (ts#64519)
     /// A resolver on `host` that shares this data (the options and the
     /// package.json cache), with empty resolution caches.
     // PORT: the ts#64159 checks of Go N' (a rooted base directory, the same
@@ -448,13 +448,13 @@ impl ResolutionData {
 }
 
 impl DefaultResolver {
-    // Go: module/resolver.go:367 (*DefaultResolver).GetResolutionData (ts#64519)
+    // Go: module/resolver.go:379 (*DefaultResolver).GetResolutionData (ts#64519)
     #[must_use]
     pub fn get_resolution_data(&self) -> Rc<ResolutionData> {
         self.resolution_data.clone()
     }
 
-    // Go: module/resolver.go:401 newTraceBuilder
+    // Go: module/resolver.go:413 newTraceBuilder
     #[must_use]
     pub fn new_trace_builder(&self) -> Option<Rc<RefCell<Tracer>>> {
         if self.compiler_options.trace_resolution == Tristate::True {
@@ -463,7 +463,7 @@ impl DefaultResolver {
         None
     }
 
-    // Go: module/resolver.go:408 GetPackageScopeForPath
+    // Go: module/resolver.go:420 GetPackageScopeForPath
     pub fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         ResolutionState::zero(self, self.compiler_options.clone())
             .get_package_scope_for_path(directory)
@@ -497,7 +497,7 @@ impl DefaultResolver {
         }
     }
 
-    // Go: module/resolver.go:412 PackageJsonCacheEntries (tsgo#4301, ts#64519)
+    // Go: module/resolver.go:424 PackageJsonCacheEntries (tsgo#4301, ts#64519)
     // PORT: the entries include the package.json lookups of the parse
     // worker answers that this resolver took (`Caches::worker_package_jsons`),
     // so that they are what the one Go cache of all parse tasks holds: after
@@ -551,7 +551,7 @@ impl DefaultResolver {
 }
 
 impl Tracer {
-    // Go: module/resolver.go:416 tracer.traceResolutionUsingProjectReference
+    // Go: module/resolver.go:428 tracer.traceResolutionUsingProjectReference
     pub fn trace_resolution_using_project_reference(
         &mut self,
         redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
@@ -568,7 +568,7 @@ impl Tracer {
 }
 
 impl DefaultResolver {
-    // Go: module/resolver.go:422 ResolveTypeReferenceDirective
+    // Go: module/resolver.go:434 ResolveTypeReferenceDirective
     pub fn resolve_type_reference_directive(
         &self,
         type_reference_directive_name: &str,
@@ -674,7 +674,7 @@ impl DefaultResolver {
         (result, traces_of(&trace_builder))
     }
 
-    // Go: module/resolver.go:467 ResolveModuleName
+    // Go: module/resolver.go:479 ResolveModuleName
     // PORT: the `module.Resolver` form is `Resolver::resolve_module_name`,
     // whose result can be nil. This one is never nil and never fails (Go
     // returns a nil error).
@@ -695,7 +695,7 @@ impl DefaultResolver {
         (result, trace, None)
     }
 
-    // Go: module/resolver.go:472 ResolveModuleNameFromDirectory (ts#64299)
+    // Go: module/resolver.go:484 ResolveModuleNameFromDirectory (ts#64299)
     // PORT: see `resolve_module_name`.
     pub fn resolve_module_name_from_directory(
         &self,
@@ -792,7 +792,7 @@ impl DefaultResolver {
             .insert(directory.to_string(), Rc::from(directory));
     }
 
-    // Go: module/resolver.go:477 resolveModuleName
+    // Go: module/resolver.go:489 resolveModuleName
     // PORT: named `resolve_module_name_worker`; the Go names
     // `ResolveModuleName` and `resolveModuleName` share a snake name.
     // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per module name.
@@ -1083,7 +1083,7 @@ impl DefaultResolver {
         result
     }
 
-    // Go: module/resolver.go:577 resolveConfig
+    // Go: module/resolver.go:605 resolveConfig
     pub fn resolve_config(&self, module_name: &str, containing_file: &str) -> ResolvedModule {
         let containing_directory = get_directory_path(containing_file);
         let mut state = new_resolution_state(
@@ -1103,7 +1103,7 @@ impl DefaultResolver {
 }
 
 impl Tracer {
-    // Go: module/resolver.go:585 tracer.traceTypeReferenceDirectiveResult
+    // Go: module/resolver.go:613 tracer.traceTypeReferenceDirectiveResult
     pub fn trace_type_reference_directive_result(
         &mut self,
         type_reference_directive_name: &str,
@@ -1138,7 +1138,7 @@ impl Tracer {
 }
 
 impl ResolutionState<'_> {
-    // Go: module/resolver.go:606 resolveTypeReferenceDirective
+    // Go: module/resolver.go:634 resolveTypeReferenceDirective
     pub fn resolve_type_reference_directive(
         &mut self,
         type_roots: &[String],
@@ -1231,7 +1231,7 @@ impl ResolutionState<'_> {
         self.create_resolved_type_reference_directive(resolved, false /*primary*/)
     }
 
-    // Go: module/resolver.go:659 getCandidateFromTypeRoot
+    // Go: module/resolver.go:687 getCandidateFromTypeRoot
     pub fn get_candidate_from_type_root(&mut self, type_root: &str) -> String {
         let mut name_for_lookup = self.name.clone();
         if type_root.ends_with("/node_modules/@types")
@@ -1249,7 +1249,7 @@ impl ResolutionState<'_> {
         )
     }
 
-    // Go: module/resolver.go:667 resolutionState.mangleScopedPackageName
+    // Go: module/resolver.go:695 resolutionState.mangleScopedPackageName
     pub fn mangle_scoped_package_name(&mut self, name: &str) -> String {
         let mangled = mangle_scoped_package_name(name);
         if self.tracer.is_some() && mangled != name {
@@ -1258,7 +1258,7 @@ impl ResolutionState<'_> {
         mangled
     }
 
-    // Go: module/resolver.go:678 resolveFromTypeRoot
+    // Go: module/resolver.go:706 resolveFromTypeRoot
     // resolveFromTypeRoot tries to resolve a module name from the configured typeRoots.
     // This is used as a fallback after node_modules resolution fails, for declaration file lookups.
     // Returns nil if typeRoots is not configured or if no matching module is found in any typeRoot directory.
@@ -1304,7 +1304,7 @@ impl ResolutionState<'_> {
         None
     }
 
-    // Go: module/resolver.go:707 getPackageScopeForPath
+    // Go: module/resolver.go:735 getPackageScopeForPath
     pub fn get_package_scope_for_path(&mut self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         let resolver = self.resolver;
         for_each_ancestor_directory_stopping_at_global_cache(
@@ -1320,7 +1320,7 @@ impl ResolutionState<'_> {
         )
     }
 
-    // Go: module/resolver.go:719 resolveNodeLike
+    // Go: module/resolver.go:747 resolveNodeLike
     pub fn resolve_node_like(&mut self) -> ResolvedModule {
         if self.tracer.is_some() {
             let conditions = self
@@ -1377,7 +1377,7 @@ impl ResolutionState<'_> {
         result
     }
 
-    // Go: module/resolver.go:752 resolveNodeLikeWorker
+    // Go: module/resolver.go:780 resolveNodeLikeWorker
     pub fn resolve_node_like_worker(&mut self) -> ResolvedModule {
         let resolved = self.try_load_module_using_optional_resolution_settings();
         if resolved.is_some() {
@@ -1438,7 +1438,7 @@ impl ResolutionState<'_> {
         self.create_resolved_module(None, false)
     }
 
-    // Go: module/resolver.go:796 loadModuleFromSelfNameReference
+    // Go: module/resolver.go:824 loadModuleFromSelfNameReference
     pub fn load_module_from_self_name_reference(&mut self) -> Option<Resolved> {
         let directory_path = get_normalized_absolute_path(
             &self.containing_directory,
@@ -1512,7 +1512,7 @@ impl ResolutionState<'_> {
         self.load_module_from_exports(&scope, secondary_extensions, &subpath)
     }
 
-    // Go: module/resolver.go:842 loadModuleFromImports
+    // Go: module/resolver.go:870 loadModuleFromImports
     pub fn load_module_from_imports(&mut self) -> Option<Resolved> {
         if self.name == "#"
             || (self.name.starts_with("#/")
@@ -1576,7 +1576,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:876 loadModuleFromExports
+    // Go: module/resolver.go:904 loadModuleFromExports
     pub fn load_module_from_exports(
         &mut self,
         package_info: &Option<Arc<InfoCacheEntry>>,
@@ -1652,7 +1652,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:909 loadModuleFromExportsOrImports
+    // Go: module/resolver.go:937 loadModuleFromExportsOrImports
     pub fn load_module_from_exports_or_imports(
         &mut self,
         extensions: Extensions,
@@ -1746,7 +1746,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:950 loadModuleFromTargetExportOrImport
+    // Go: module/resolver.go:978 loadModuleFromTargetExportOrImport
     #[allow(clippy::too_many_arguments)]
     pub fn load_module_from_target_export_or_import(
         &mut self,
@@ -2001,7 +2001,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1094 tryLoadInputFileForPath
+    // Go: module/resolver.go:1122 tryLoadInputFileForPath
     pub fn try_load_input_file_for_path(
         &mut self,
         final_path: &str,
@@ -2111,7 +2111,7 @@ impl ResolutionState<'_> {
     }
 
     // Go: module/resolver.go:955 getOutputDirectoriesForBaseDirectory (at 673a5f17d713;
-    // ts#64159 makes it getOutputDirectories, module/resolver.go:1165)
+    // ts#64159 makes it getOutputDirectories, module/resolver.go:1193)
     #[must_use]
     pub fn get_output_directories_for_base_directory(
         &self,
@@ -2143,7 +2143,7 @@ impl ResolutionState<'_> {
         candidate_directories
     }
 
-    // Go: module/resolver.go:1176 loadModuleFromNearestNodeModulesDirectory
+    // Go: module/resolver.go:1204 loadModuleFromNearestNodeModulesDirectory
     pub fn load_module_from_nearest_node_modules_directory(
         &mut self,
         types_scope_only: bool,
@@ -2195,7 +2195,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1208 loadModuleFromNearestNodeModulesDirectoryWorker
+    // Go: module/resolver.go:1236 loadModuleFromNearestNodeModulesDirectoryWorker
     // PORT: Go does not read `mode`.
     pub fn load_module_from_nearest_node_modules_directory_worker(
         &mut self,
@@ -2227,7 +2227,7 @@ impl ResolutionState<'_> {
         result
     }
 
-    // Go: module/resolver.go:1222 loadModuleFromImmediateNodeModulesDirectory
+    // Go: module/resolver.go:1250 loadModuleFromImmediateNodeModulesDirectory
     pub fn load_module_from_immediate_node_modules_directory(
         &mut self,
         extensions: Extensions,
@@ -2288,7 +2288,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1251 loadModuleFromSpecificNodeModulesDirectory
+    // Go: module/resolver.go:1279 loadModuleFromSpecificNodeModulesDirectory
     pub fn load_module_from_specific_node_modules_directory(
         &mut self,
         ext: Extensions,

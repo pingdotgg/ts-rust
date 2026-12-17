@@ -68,7 +68,7 @@ impl NodeFactory {
         Self::default()
     }
 
-    // Go: ast/ast.go:76 NewNodeFactory
+    // Go: ast/ast.go:72 NewNodeFactory
     /// The factory of the emit context `context`.
     #[must_use]
     pub(crate) fn for_context(context: Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
@@ -383,7 +383,7 @@ impl NodeFactory {
         }
         add(&self.node_count, 1);
         if self.context.is_some() {
-            // Go: printer/emitcontext.go:50 onCreate
+            // Go: printer/emitcontext.go:51 onCreate
             add_node_flags(node, NodeFlags::SYNTHESIZED);
         }
         node
@@ -761,7 +761,7 @@ impl<'a> IntoIterator for &'a Nodes {
 // ── Constructors that are not generated ───────────────────────────────
 
 impl NodeFactory {
-    // Go: ast/ast.go:2446 NewSourceFile
+    // Go: ast/ast.go:2460 NewSourceFile
     /// A SourceFile node of a synthetic tree. For a parsed file see
     /// `new_parsed_source_file`.
     pub fn new_source_file(
@@ -815,7 +815,7 @@ impl NodeFactory {
         updated
     }
 
-    // Go: ast/ast.go:2549 UpdateSourceFile
+    // Go: ast/ast.go:2761 UpdateSourceFile
     #[must_use]
     pub fn update_source_file(
         &self,
@@ -830,7 +830,7 @@ impl NodeFactory {
         self.update_node(updated, node)
     }
 
-    // Go: ast/ast.go:3042 NewCommentRange
+    // Go: ast/ast.go:3051 NewCommentRange
     #[must_use]
     pub fn new_comment_range(
         &self,
@@ -846,12 +846,12 @@ impl NodeFactory {
         }
     }
 
-    // Go: ast/ast.go:1599 NewModifier
+    // Go: ast/ast.go:1608 NewModifier
     pub fn new_modifier(&self, kind: SyntaxKind) -> Node {
         self.new_token(kind)
     }
 
-    // Go: ast/ast_generated.go:2333 NewJSTypeAliasDeclaration
+    // Go: ast/ast_generated.go:2373 NewJSTypeAliasDeclaration
     pub fn new_js_type_alias_declaration(
         &self,
         modifiers: ModifierList,
@@ -870,7 +870,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: ast/ast_generated.go:2595 NewJSImportDeclaration
+    // Go: ast/ast_generated.go:2635 NewJSImportDeclaration
     pub fn new_js_import_declaration(
         &self,
         modifiers: ModifierList,
@@ -889,7 +889,7 @@ impl NodeFactory {
         )
     }
 
-    // Go: ast/ast_generated.go:8718 NewJSDocParameterOrPropertyTag
+    // Go: ast/ast_generated.go:8763 NewJSDocParameterOrPropertyTag
     #[allow(clippy::too_many_arguments)]
     pub fn new_js_doc_parameter_or_property_tag(
         &self,

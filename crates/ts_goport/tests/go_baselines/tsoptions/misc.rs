@@ -101,7 +101,7 @@ fn compiler_options_declaration() {
     );
 }
 
-// Go: decls_test.go:72 checkCompilerOptionJsonTagName
+// Go: decls_test.go:115 checkCompilerOptionJsonTagName
 fn check_compiler_option_json_tag_name(errors: &mut Vec<String>, field_name: &str, name: &str) {
     let want = format!("{name},omitzero");
     let got = compiler_options_json_tag(field_name);
@@ -243,7 +243,7 @@ fn compiler_option_invalidation_strict_defaults() {
 // parsinghelpers_test.go
 // ---------------------------------------------------------------------------
 
-// Go: parsinghelpers_test.go:11 TestParseCompilerOptionNoMissingFields
+// Go: parsinghelpers_test.go:149 TestParseCompilerOptionNoMissingFields
 // PORT: Go calls the unexported `parseCompilerOptions(key, zero value, &co)`
 // and reads its `foundKey` result. The Rust worker that returns `found`
 // (`parse_compiler_options_worker`, src/frontend/tsoptions/parsing_helpers.rs:226)

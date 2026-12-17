@@ -14,7 +14,7 @@ use std::hash::BuildHasher;
 // Go `[][]string` extension groups are `Vec<Vec<String>>`. Go `int` is
 // `i32`.
 
-// Go: tsoptions/options_generated.go:313 getDefaultTypeAcquisition (ts#64457 generates it)
+// Go: tsoptions/options_generated.go:317 getDefaultTypeAcquisition (ts#64457 generates it)
 pub fn get_default_type_acquisition(config_file_name: &str) -> TypeAcquisition {
     let mut options = TypeAcquisition::default();
     if !config_file_name.is_empty() && get_base_file_name(config_file_name) == "jsconfig.json" {
@@ -23,7 +23,7 @@ pub fn get_default_type_acquisition(config_file_name: &str) -> TypeAcquisition {
     options
 }
 
-// Go: tsoptions/tsconfigparsing.go:840 convertCompilerOptionsFromJsonWorker
+// Go: tsoptions/tsconfigparsing.go:867 convertCompilerOptionsFromJsonWorker
 fn convert_compiler_options_from_json_worker(
     json_options: &CompilerOptionsValue,
     base_path: &str,
@@ -50,7 +50,7 @@ fn convert_compiler_options_from_json_worker(
     (options, unresolved_paths, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:852 convertTypeAcquisitionFromJsonWorker
+// Go: tsoptions/tsconfigparsing.go:879 convertTypeAcquisitionFromJsonWorker
 fn convert_type_acquisition_from_json_worker(
     json_options: &CompilerOptionsValue,
     base_path: &str,
@@ -70,7 +70,7 @@ fn convert_type_acquisition_from_json_worker(
     (options, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:858 parseOwnConfigOfJson
+// Go: tsoptions/tsconfigparsing.go:885 parseOwnConfigOfJson
 // PORT: Go stores a `[]string` (maybe nil) in the `any` field, so the field
 // is never Go nil. It is always `Some` here.
 // PORT: Go sets the converted `compileOnSave` in the caller's map, which
@@ -142,7 +142,7 @@ fn parse_own_config_of_json(
     (parsed_config, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:890 readJsonConfigFile
+// Go: tsoptions/tsconfigparsing.go:918 readJsonConfigFile
 // PORT: the file is static: diagnostics keep its nodes.
 fn read_json_config_file(
     file_name: &str,
@@ -178,7 +178,7 @@ fn read_json_config_file(
     (file, diagnostic)
 }
 
-// Go: tsoptions/tsconfigparsing.go:909 getExtendedConfig
+// Go: tsoptions/tsconfigparsing.go:937 getExtendedConfig
 fn get_extended_config(
     source_file: Option<&TsConfigSourceFile>,
     extended_config_file_name: &str,
@@ -232,7 +232,7 @@ fn get_extended_config(
     (cache_entry.extended_config.clone(), errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:946 ParseExtendedConfig
+// Go: tsoptions/tsconfigparsing.go:974 ParseExtendedConfig
 // PORT: Go returns a pointer; this returns the value. Callers wrap it in
 // `Rc` where Go shares it.
 pub fn parse_extended_config(
@@ -546,10 +546,10 @@ pub fn parse_config(
     (own_config, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:1117 defaultIncludeSpec
+// Go: tsoptions/tsconfigparsing.go:1158 defaultIncludeSpec
 pub const DEFAULT_INCLUDE_SPEC: &str = "**/*";
 
-// Go: tsoptions/tsconfigparsing.go:1119 propOfRaw
+// Go: tsoptions/tsconfigparsing.go:1160 propOfRaw
 // PORT: Go nil `sliceValue` is `None`.
 struct PropOfRaw {
     slice_value: Option<Vec<CompilerOptionsValue>>,
@@ -621,7 +621,7 @@ fn is_map_element(element: &CompilerOptionsValue) -> bool {
     matches!(element, CompilerOptionsValue::Map(_))
 }
 
-// Go: tsoptions/tsconfigparsing.go:1124 isStringValue
+// Go: tsoptions/tsconfigparsing.go:1165 isStringValue
 fn is_string_value(element: &CompilerOptionsValue) -> bool {
     matches!(element, CompilerOptionsValue::String(_))
 }
@@ -697,7 +697,7 @@ pub(crate) fn stringify_json(value: &CompilerOptionsValue, out: &mut String) {
 // host: Instance of ParseConfigHost used to enumerate files in folder.
 // basePath: A root directory to resolve relative path entries in the config file to. e.g. outDir
 // resolutionStack: Only present for backwards-compatibility. Should be empty.
-// Go: tsoptions/tsconfigparsing.go:1135 parseJsonConfigFileContentWorker (ts#64581: content mapper output extensions, ts#64832)
+// Go: tsoptions/tsconfigparsing.go:1176 parseJsonConfigFileContentWorker (ts#64581: content mapper output extensions, ts#64832)
 // PORT: Go `sourceFile` is a pointer that the result keeps, so it moves in
 // and into `ParsedCommandLine.config_file`. The Go `getFileNames` and
 // `getProjectReferences` closures run inline, in Go order. When `parseConfig`
@@ -1073,14 +1073,14 @@ pub fn parse_json_config_file_content_worker(
     }
 }
 
-// Go: tsoptions/tsconfigparsing.go:1493 canJsonReportNoInputFiles
+// Go: tsoptions/tsconfigparsing.go:1621 canJsonReportNoInputFiles
 fn can_json_report_no_input_files(raw_config: &IndexMap<String, CompilerOptionsValue>) -> bool {
     let files_exists = raw_config.contains_key("files");
     let references_exists = raw_config.contains_key("references");
     !files_exists && !references_exists
 }
 
-// Go: tsoptions/tsconfigparsing.go:1499 shouldReportNoInputFiles
+// Go: tsoptions/tsconfigparsing.go:1627 shouldReportNoInputFiles
 fn should_report_no_input_files(
     file_names: &[String],
     can_json_report_no_input_files: bool,
@@ -1089,7 +1089,7 @@ fn should_report_no_input_files(
     file_names.is_empty() && can_json_report_no_input_files && resolution_stack.is_empty()
 }
 
-// Go: tsoptions/tsconfigparsing.go:1503 createDiagnosticForSpec (ts#64832)
+// Go: tsoptions/tsconfigparsing.go:1631 createDiagnosticForSpec (ts#64832)
 fn create_diagnostic_for_spec(
     json_source_file: Node,
     spec_key: &str,
@@ -1105,7 +1105,7 @@ fn create_diagnostic_for_spec(
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:1512 validateSpecs (ts#64832)
+// Go: tsoptions/tsconfigparsing.go:1640 validateSpecs (ts#64832)
 // PORT: Go calls this only for a list that is not nil. No list gives no spec.
 fn validate_specs(
     specs: &PropOfRaw,
@@ -1135,7 +1135,7 @@ fn validate_specs(
     (final_specs, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:1530 specToDiagnostic (ts#64832)
+// Go: tsoptions/tsconfigparsing.go:1658 specToDiagnostic (ts#64832)
 pub(crate) fn spec_to_diagnostic(
     spec: &str,
     disallow_trailing_recursion: bool,
@@ -1157,7 +1157,7 @@ pub(crate) fn spec_to_diagnostic(
     None
 }
 
-// Go: tsoptions/tsconfigparsing.go:1545 invalidTrailingRecursion
+// Go: tsoptions/tsconfigparsing.go:1673 invalidTrailingRecursion
 fn invalid_trailing_recursion(spec: &str) -> bool {
     // Matches **, /**, **/, and /**/, but not a**b.
     // Strip optional trailing slash, then check if it ends with /** or is just **
@@ -1165,7 +1165,7 @@ fn invalid_trailing_recursion(spec: &str) -> bool {
     s == "**" || s.ends_with("/**")
 }
 
-// Go: tsoptions/tsconfigparsing.go:1552 invalidDotDotAfterRecursiveWildcard
+// Go: tsoptions/tsconfigparsing.go:1680 invalidDotDotAfterRecursiveWildcard
 // PORT: Go string indexes are byte offsets, as are Rust `find` results.
 fn invalid_dot_dot_after_recursive_wildcard(s: &str) -> bool {
     // We used to use the regex /(^|\/)\*\*\/(.*\/)?\.\.($|\/)/ to check for this case, but
@@ -1189,7 +1189,7 @@ fn invalid_dot_dot_after_recursive_wildcard(s: &str) -> bool {
     last_dot_index > wildcard_index
 }
 
-// Go: tsoptions/tsconfigparsing.go:1576 GetTsConfigPropArrayElementValue
+// Go: tsoptions/tsconfigparsing.go:1704 GetTsConfigPropArrayElementValue
 // PORT: Go returns `*ast.StringLiteral`; that is a `Node` (`NIL` for nil).
 pub fn get_tsconfig_prop_array_element_value(
     tsconfig_source_file: Node,
@@ -1203,7 +1203,7 @@ pub fn get_tsconfig_prop_array_element_value(
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:1586 ForEachTsConfigPropArray
+// Go: tsoptions/tsconfigparsing.go:1714 ForEachTsConfigPropArray
 /// The first property `prop_key` of the top level object of a config file.
 // PORT: as `find_property_assignment`, for the Go function with a callback.
 pub fn find_tsconfig_prop(tsconfig_source_file: Node, prop_key: &str) -> Option<Node> {
@@ -1213,7 +1213,7 @@ pub fn find_tsconfig_prop(tsconfig_source_file: Node, prop_key: &str) -> Option<
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:1593 CreateDiagnosticAtReferenceSyntax
+// Go: tsoptions/tsconfigparsing.go:1721 CreateDiagnosticAtReferenceSyntax
 // PORT: Go returns a nilable `*ast.Diagnostic`; that is `Option`.
 // ts#64637: a command line with no config file has no reference syntax.
 pub fn create_diagnostic_at_reference_syntax(
@@ -1235,7 +1235,7 @@ pub fn create_diagnostic_at_reference_syntax(
     ))
 }
 
-// Go: tsoptions/tsconfigparsing.go:1608 createDiagnosticAtProjectReferenceProperty
+// Go: tsoptions/tsconfigparsing.go:1736 createDiagnosticAtProjectReferenceProperty
 // PORT: Go `*TsConfigSourceFile` is its source file node (`Node::NIL` for
 // nil); the Go variadic `args` is a `Vec`.
 fn create_diagnostic_at_project_reference_property(
@@ -1269,8 +1269,8 @@ fn property_value_or_object(object: Node, key: &str) -> Node {
         .unwrap_or(object)
 }
 
-// Go: tsoptions/tsconfigparsing.go:1640 GetOptionsSyntaxByArrayElementValue
-// Go: tsoptions/tsconfigparsing.go:1629 GetCallbackForFindingPropertyAssignmentByValue
+// Go: tsoptions/tsconfigparsing.go:1768 GetOptionsSyntaxByArrayElementValue
+// Go: tsoptions/tsconfigparsing.go:1757 GetCallbackForFindingPropertyAssignmentByValue
 /// The string `element_value` in the array of the property `prop_key`.
 pub fn get_options_syntax_by_array_element_value(
     object_literal: Node,
@@ -1295,7 +1295,7 @@ fn string_element(node: Node, text: &str) -> Node {
     Node::NIL
 }
 
-// Go: tsoptions/tsconfigparsing.go:1648 getContentMapperSyntax (tsgo#4712)
+// Go: tsoptions/tsconfigparsing.go:1776 getContentMapperSyntax (tsgo#4712)
 // getContentMapperSyntax returns the tsconfig JSON node to attribute a diagnostic about the content
 // mapper at index to: the value of subKey within that mapper's object (when subKey is non-empty),
 // falling back to the mapper element, then to the "contentMappers" array. An index outside the array
@@ -1319,7 +1319,7 @@ pub(super) fn get_content_mapper_syntax(source_file: Node, index: i32, sub_key: 
     property_value_or_object(mapper, sub_key)
 }
 
-// Go: tsoptions/tsconfigparsing.go:1672 GetContentMapperOptionDiagnosticLocation (tsgo#4712)
+// Go: tsoptions/tsconfigparsing.go:1800 GetContentMapperOptionDiagnosticLocation (tsgo#4712)
 // PORT: Go returns `(*ast.SourceFile, core.TextRange)`; the file is a
 // `Node` (`Node::NIL` for nil). Go `slices.Index` compares the mapper
 // pointers (`Rc::ptr_eq`). Go indexes the array with a negative
@@ -1373,14 +1373,14 @@ pub fn get_content_mapper_option_diagnostic_location(
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:1709 getContentMappersKeySyntax (tsgo#4712)
+// Go: tsoptions/tsconfigparsing.go:1837 getContentMappersKeySyntax (tsgo#4712)
 // getContentMappersKeySyntax returns the "contentMappers" property key node, used to attribute a
 // diagnostic about the setting as a whole rather than a specific mapper.
 pub(super) fn get_content_mappers_key_syntax(source_file: Node) -> Node {
     find_tsconfig_prop(source_file, "contentMappers").map_or(Node::NIL, Node::name)
 }
 
-// Go: tsoptions/tsconfigparsing.go:1720 getContentMapperExtensionSyntax (tsgo#4712)
+// Go: tsoptions/tsconfigparsing.go:1848 getContentMapperExtensionSyntax (tsgo#4712)
 // getContentMapperExtensionSyntax returns the node for a specific extension string within the content
 // mapper at index, falling back to the "extensions" array or the mapper element.
 pub(super) fn get_content_mapper_extension_syntax(
@@ -1392,7 +1392,7 @@ pub(super) fn get_content_mapper_extension_syntax(
     string_element(node, ext).get().unwrap_or(node)
 }
 
-// Go: tsoptions/tsconfigparsing.go:1743 ForEachPropertyAssignment
+// Go: tsoptions/tsconfigparsing.go:1871 ForEachPropertyAssignment
 /// The first property of `object_literal` that has one of the names `keys`.
 // PORT: Go calls a callback for this property only and returns its result.
 // Here the caller takes the property.
@@ -1409,7 +1409,7 @@ pub fn find_property_assignment(object_literal: Node, keys: &[&str]) -> Option<N
     None
 }
 
-// Go: tsoptions/tsconfigparsing.go:1759 getTsConfigObjectLiteralExpression
+// Go: tsoptions/tsconfigparsing.go:1887 getTsConfigObjectLiteralExpression
 fn get_tsconfig_object_literal_expression(tsconfig_source_file: Node) -> Node {
     if tsconfig_source_file.is_some()
         && let Some(statement) = tsconfig_source_file.statements().first()
@@ -1420,7 +1420,7 @@ fn get_tsconfig_object_literal_expression(tsconfig_source_file: Node) -> Node {
     Node::NIL
 }
 
-// Go: tsoptions/tsconfigparsing.go:1769 getSubstitutedPathWithConfigDirTemplate
+// Go: tsoptions/tsconfigparsing.go:1897 getSubstitutedPathWithConfigDirTemplate
 pub(crate) fn get_substituted_path_with_config_dir_template(
     value: &str,
     base_path: &str,
@@ -1428,7 +1428,7 @@ pub(crate) fn get_substituted_path_with_config_dir_template(
     get_normalized_absolute_path(&value.replacen(CONFIG_DIR_TEMPLATE, "./", 1), base_path)
 }
 
-// Go: tsoptions/tsconfigparsing.go:1774 getSubstitutedStringArrayWithConfigDirTemplate
+// Go: tsoptions/tsconfigparsing.go:1902 getSubstitutedStringArrayWithConfigDirTemplate
 // PORT: Go returns a nil slice for "no change"; that is `None`.
 fn get_substituted_string_array_with_config_dir_template(
     list: &[String],
@@ -1468,7 +1468,7 @@ fn merge_unresolved_paths(
     }
 }
 
-// Go: tsoptions/options_generated.go:1332 handleOptionConfigDirTemplateSubstitution (ts#64457 generates it)
+// Go: tsoptions/options_generated.go:1687 handleOptionConfigDirTemplateSubstitution (ts#64457 generates it)
 // PORT: Go clones the shared `Paths` map before the first change (tsgo#4362)
 // so a cached extended config keeps its value. Each options value here owns
 // its `paths`, so no clone is needed.
@@ -1521,7 +1521,7 @@ fn extension_group<'e>(
 
 // hasFileWithHigherPriorityExtension determines whether a literal or wildcard file has already been included that has a higher extension priority.
 // file is the path to the file.
-// Go: tsoptions/tsconfigparsing.go:1792 hasFileWithHigherPriorityExtension
+// Go: tsoptions/tsconfigparsing.go:1943 hasFileWithHigherPriorityExtension
 fn has_file_with_higher_priority_extension(
     file: &str,
     extensions: &[Vec<String>],
@@ -1553,7 +1553,7 @@ fn has_file_with_higher_priority_extension(
 
 // Removes files included via wildcard expansion with a lower extension priority that have already been included.
 // file is the path to the file.
-// Go: tsoptions/tsconfigparsing.go:1824 removeWildcardFilesWithLowerPriorityExtension
+// Go: tsoptions/tsconfigparsing.go:1971 removeWildcardFilesWithLowerPriorityExtension
 fn remove_wildcard_files_with_lower_priority_extension(
     file: &str,
     extensions: &[Vec<String>],
@@ -1770,7 +1770,7 @@ fn owned_groups(groups: &[&[&str]]) -> Vec<Vec<String>> {
         .collect()
 }
 
-// Go: tsoptions/tsconfigparsing.go:1946 GetSupportedExtensions
+// Go: tsoptions/tsconfigparsing.go:2101 GetSupportedExtensions
 // PORT: Go returns the shared tspath tables; this returns owned copies.
 // tsgo#4712: the extra extensions are plain extension strings.
 pub fn get_supported_extensions(
@@ -1801,7 +1801,7 @@ pub fn get_supported_extensions(
     extensions
 }
 
-// Go: tsoptions/tsconfigparsing.go:1970 GetSupportedExtensionsWithJsonIfResolveJsonModule
+// Go: tsoptions/tsconfigparsing.go:2125 GetSupportedExtensionsWithJsonIfResolveJsonModule
 // PORT: Go `core.Same` compares slice identity. Content equality gives the
 // same result here: a new Go slice equal to a tspath table gets `.json`
 // appended, which equals the matching `WITH_JSON` table.
@@ -1827,7 +1827,7 @@ pub fn get_supported_extensions_with_json_if_resolve_json_module(
 }
 
 // Reads the config file and reports errors.
-// Go: tsoptions/tsconfigparsing.go:1984 GetParsedCommandLineOfConfigFile
+// Go: tsoptions/tsconfigparsing.go:2139 GetParsedCommandLineOfConfigFile
 // PORT: Go returns a nilable `*ParsedCommandLine`; that is `Option`.
 pub fn get_parsed_command_line_of_config_file(
     config_file_name: &str,
@@ -1853,7 +1853,7 @@ pub fn get_parsed_command_line_of_config_file(
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:1994 GetParsedCommandLineOfConfigFilePath
+// Go: tsoptions/tsconfigparsing.go:2149 GetParsedCommandLineOfConfigFilePath
 pub fn get_parsed_command_line_of_config_file_path(
     config_file_name: &str,
     path: Path,

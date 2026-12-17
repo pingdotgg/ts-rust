@@ -12,7 +12,7 @@ use std::cell::Cell;
 
 /// The index of each file in the program, by `Node::file_index`. Less than 0:
 /// another file.
-// Go: checker/checker.go:1154 createFileIndexMap
+// Go: checker/checker.go:1167 createFileIndexMap
 pub struct FileIndexMap(Vec<i32>);
 
 impl FileIndexMap {
@@ -44,7 +44,7 @@ pub(crate) fn changes_globals(file: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:1162 countGlobalSymbols
+    // Go: checker/checker.go:1175 countGlobalSymbols
     // PORT: a Go package function.
     pub fn count_global_symbols(&self, files: &[Node]) -> i32 {
         let mut count = 0;
@@ -56,7 +56,7 @@ impl Checker {
         count
     }
 
-    // Go: checker/checker.go:1172 reportUnreliableWorker
+    // Go: checker/checker.go:1185 reportUnreliableWorker
     pub fn report_unreliable_worker(&mut self, t: TypeId) -> TypeId {
         if t == self.marker_super_type || t == self.marker_sub_type || t == self.marker_other_type {
             self.reliability_flags |= RelationComparisonResult::REPORTS_UNRELIABLE;
@@ -64,7 +64,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:1179 reportUnmeasurableWorker
+    // Go: checker/checker.go:1192 reportUnmeasurableWorker
     pub fn report_unmeasurable_worker(&mut self, t: TypeId) -> TypeId {
         if t == self.marker_super_type || t == self.marker_sub_type || t == self.marker_other_type {
             self.reliability_flags |= RelationComparisonResult::REPORTS_UNMEASURABLE;
@@ -72,7 +72,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:1221 getGlobalTypeAliasSymbol
+    // Go: checker/checker.go:1234 getGlobalTypeAliasSymbol
     pub fn get_global_type_alias_symbol(
         &mut self,
         name: &str,
@@ -110,7 +110,7 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/checker.go:1238 GetTypeAliasTypeParameters
+    // Go: checker/checker.go:1251 GetTypeAliasTypeParameters
     pub fn get_type_alias_type_parameters(&mut self, symbol: SymbolId) -> List<TypeId> {
         if !symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
@@ -119,7 +119,7 @@ impl Checker {
         self.get(self.find_type_alias_links(symbol).type_parameters())
     }
 
-    // Go: checker/checker.go:1246 getGlobalType
+    // Go: checker/checker.go:1259 getGlobalType
     pub fn get_global_type(&mut self, name: &str, arity: i32, report_errors: bool) -> TypeId {
         let symbol = self.get_global_symbol(
             name,
@@ -158,7 +158,7 @@ impl Checker {
         self.empty_object_type
     }
 
-    // Go: checker/checker.go:1267 getGlobalTypeDeclaration
+    // Go: checker/checker.go:1280 getGlobalTypeDeclaration
     // PORT: a Go package function.
     pub fn get_global_type_declaration(&self, symbol: SymbolId) -> Node {
         for declaration in symbol.declarations() {
@@ -173,7 +173,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:1277 getGlobalSymbol
+    // Go: checker/checker.go:1290 getGlobalSymbol
     // PORT: the nil-able Go `*diagnostics.Message` is `Option<&'static Message>`.
     pub fn get_global_symbol(
         &mut self,
@@ -192,7 +192,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:1332 initializeChecker
+    // Go: checker/checker.go:1346 initializeChecker
     // PORT: `files` is Go `c.files`, less those that change nothing here
     // (`changes_globals`). Nothing else reads it.
     pub fn initialize_checker(&mut self, files: &[Node]) {
@@ -339,7 +339,7 @@ impl Checker {
         self.merges_at_start = self.merge_version;
     }
 
-    // Go: checker/checker.go:1423 mergeGlobalSymbol
+    // Go: checker/checker.go:1437 mergeGlobalSymbol
     pub fn merge_global_symbol(&mut self, symbol: SymbolId) {
         let name = symbol.name();
         let global_symbol = self.globals.get(name);
@@ -352,7 +352,7 @@ impl Checker {
         self.globals.set(&self.heap, name, merged);
     }
 
-    // Go: checker/checker.go:1435 mergePatternAmbientModules
+    // Go: checker/checker.go:1449 mergePatternAmbientModules
     // Pattern ambient modules are merged together if they have the same pattern and identical import attributes type.
     // PORT: Go `module.Pattern.Text` is the prefix, the star and the suffix
     // (`PatternAmbientModule` stores the prefix and suffix).
@@ -416,7 +416,7 @@ impl Checker {
         self.fixed.pattern_ambient_modules = modules.into();
     }
 
-    // Go: checker/checker.go:1462 mergeModuleAugmentation
+    // Go: checker/checker.go:1476 mergeModuleAugmentation
     pub fn merge_module_augmentation(&mut self, module_name: Node) {
         let module_node = module_name.parent();
         let module_augmentation_symbol = module_node.symbol();
@@ -524,7 +524,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:1519 addUndefinedToGlobalsOrErrorOnRedeclaration
+    // Go: checker/checker.go:1533 addUndefinedToGlobalsOrErrorOnRedeclaration
     pub fn add_undefined_to_globals_or_error_on_redeclaration(&mut self) {
         let name = self.undefined_symbol.name();
         let target_symbol = self.globals.get(name);
@@ -543,26 +543,26 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:1566 symbolReferenced
+    // Go: checker/checker.go:1580 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
         if !self.leaves_use(symbol, meaning) {
             self.add_reference_kinds(symbol, meaning);
         }
     }
 
-    // Go: checker/checker.go:1570 getRequiresScopeChangeCache
+    // Go: checker/checker.go:1584 getRequiresScopeChangeCache
     pub fn get_requires_scope_change_cache(&mut self, node: Node) -> Tristate {
         self.find_node_links(node)
             .declaration_requires_scope_change()
     }
 
-    // Go: checker/checker.go:1574 setRequiresScopeChangeCache
+    // Go: checker/checker.go:1588 setRequiresScopeChangeCache
     pub fn set_requires_scope_change_cache(&mut self, node: Node, value: Tristate) {
         self.node_links(node)
             .set_declaration_requires_scope_change(value);
     }
 
-    // Go: checker/checker.go:1581 checkAndReportErrorForInvalidInitializer
+    // Go: checker/checker.go:1595 checkAndReportErrorForInvalidInitializer
     // The invalid initializer error is needed in two situation:
     // 1. When result is undefined, after checking for a missing "this."
     // 2. When result is defined
@@ -605,7 +605,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:1599 checkAndReportErrorForMissingPrefix
+    // Go: checker/checker.go:1613 checkAndReportErrorForMissingPrefix
     pub fn check_and_report_error_for_missing_prefix(
         &mut self,
         error_location: Node,
@@ -662,7 +662,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:1631 onFailedToResolveSymbol
+    // Go: checker/checker.go:1645 onFailedToResolveSymbol
     pub fn on_failed_to_resolve_symbol(
         &mut self,
         error_location: Node,
@@ -766,7 +766,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/checker.go:1675 checkAndReportErrorForUsingTypeAsNamespace
+    // Go: checker/checker.go:1689 checkAndReportErrorForUsingTypeAsNamespace
     pub fn check_and_report_error_for_using_type_as_namespace(
         &mut self,
         error_location: Node,
@@ -813,7 +813,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:1696 checkAndReportErrorForExportingPrimitiveType
+    // Go: checker/checker.go:1710 checkAndReportErrorForExportingPrimitiveType
     pub fn check_and_report_error_for_exporting_primitive_type(
         &mut self,
         error_location: Node,
@@ -833,13 +833,13 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:1704 isPrimitiveTypeName
+// Go: checker/checker.go:1718 isPrimitiveTypeName
 pub fn is_primitive_type_name(s: &str) -> bool {
     s == "any" || s == "string" || s == "number" || s == "boolean" || s == "never" || s == "unknown"
 }
 
 impl Checker {
-    // Go: checker/checker.go:1708 checkAndReportErrorForUsingNamespaceAsTypeOrValue
+    // Go: checker/checker.go:1722 checkAndReportErrorForUsingNamespaceAsTypeOrValue
     pub fn check_and_report_error_for_using_namespace_as_type_or_value(
         &mut self,
         error_location: Node,
@@ -890,7 +890,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:1729 checkAndReportErrorForUsingTypeAsValue
+    // Go: checker/checker.go:1743 checkAndReportErrorForUsingTypeAsValue
     pub fn check_and_report_error_for_using_type_as_value(
         &mut self,
         error_location: Node,
@@ -984,13 +984,13 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:1771 isES2015OrLaterConstructorName
+// Go: checker/checker.go:1785 isES2015OrLaterConstructorName
 pub fn is_es2015_or_later_constructor_name(s: &str) -> bool {
     s == "Promise" || s == "Symbol" || s == "Map" || s == "WeakMap" || s == "Set" || s == "WeakSet"
 }
 
 impl Checker {
-    // Go: checker/checker.go:1775 maybeMappedType
+    // Go: checker/checker.go:1789 maybeMappedType
     pub fn maybe_mapped_type(&mut self, mut node: Node, symbol: SymbolId) -> bool {
         loop {
             node = node.parent();
@@ -1010,7 +1010,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:1789 checkAndReportErrorForUsingValueAsType
+    // Go: checker/checker.go:1803 checkAndReportErrorForUsingValueAsType
     pub fn check_and_report_error_for_using_value_as_type(
         &mut self,
         error_location: Node,
@@ -1039,7 +1039,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:1800 getSuggestedLibForNonExistentName
+    // Go: checker/checker.go:1814 getSuggestedLibForNonExistentName
     pub fn get_suggested_lib_for_non_existent_name(&mut self, name: &str) -> String {
         get_feature_map_entries(name)
             .next()
@@ -1047,14 +1047,14 @@ impl Checker {
             .unwrap_or_default()
     }
 
-    // Go: checker/checker.go:1808 getSuggestedSymbolForNonexistentSymbol
+    // Go: checker/checker.go:1822 getSuggestedSymbolForNonexistentSymbol
     pub fn get_suggested_symbol_for_nonexistent_symbol(
         &mut self,
         location: Node,
         outer_name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
-        // Go: `c.resolveNameForSymbolSuggestion` (checker.go:1551 createNameResolverForSuggestion)
+        // Go: `c.resolveNameForSymbolSuggestion` (checker.go:1565 createNameResolverForSuggestion)
         resolve(
             self,
             location,
@@ -1067,8 +1067,8 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:1812 primitiveTypeAliasSuggestions
-    // Go: checker/checker.go:1830 getPrimitiveTypeAliasSuggestions
+    // Go: checker/checker.go:1826 primitiveTypeAliasSuggestions
+    // Go: checker/checker.go:1844 getPrimitiveTypeAliasSuggestions
     // PORT: Go builds the six transient suggestion symbols once per process
     // (`sync.OnceValue`) and yields those whose builtin name is present in
     // `symbols`, in random map order. Here each call makes them, in the
@@ -1095,7 +1095,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:1842 getSuggestionForSymbolNameLookup
+    // Go: checker/checker.go:1856 getSuggestionForSymbolNameLookup
     // PERF: the globals table gives the same suggestion for the same name and
     // meaning while its names and the flags and declarations of its symbols
     // stay the same, so the result is kept in `global_spelling_suggestions`
@@ -1182,7 +1182,7 @@ impl Checker {
         best
     }
 
-    // Go: checker/checker.go:1867 getSpellingSuggestionForName
+    // Go: checker/checker.go:1881 getSpellingSuggestionForName
     // Given a name and a list of symbols whose names are *not* equal to the name, return a spelling suggestion if there is
     // one that is close enough. Names less than length 3 only check for case-insensitive equality, not levenshtein distance.
     //
@@ -1254,7 +1254,7 @@ impl Checker {
         best
     }
 
-    // Go: checker/checker.go:1868 getSpellingSuggestionForName.getCandidateName
+    // Go: checker/checker.go:1882 getSpellingSuggestionForName.getCandidateName
     // PORT: Go closure inside getSpellingSuggestionForName.
     fn get_candidate_name_for_spelling_suggestion(
         &mut self,
@@ -1308,7 +1308,7 @@ impl Checker {
         ""
     }
 
-    // Go: checker/checker.go:1887 onSuccessfullyResolvedSymbol
+    // Go: checker/checker.go:1901 onSuccessfullyResolvedSymbol
     pub fn on_successfully_resolved_symbol(
         &mut self,
         error_location: Node,
@@ -1483,7 +1483,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:1955 checkResolvedBlockScopedVariable
+    // Go: checker/checker.go:1969 checkResolvedBlockScopedVariable
     pub fn check_resolved_block_scoped_variable(&mut self, result: SymbolId, error_location: Node) {
         let result_flags = result.flags();
         debug_assert!(
@@ -1554,7 +1554,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:1989 isBlockScopedNameDeclaredBeforeUse
+    // Go: checker/checker.go:2003 isBlockScopedNameDeclaredBeforeUse
     pub fn is_block_scoped_name_declared_before_use(
         &mut self,
         declaration: Node,
@@ -1711,7 +1711,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:2078 isUsedInFunctionOrInstanceProperty
+    // Go: checker/checker.go:2092 isUsedInFunctionOrInstanceProperty
     pub fn is_used_in_function_or_instance_property(
         &mut self,
         usage: Node,

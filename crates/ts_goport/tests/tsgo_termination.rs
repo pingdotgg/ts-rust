@@ -43,7 +43,7 @@ enum Ready {
     Listens,
 }
 
-// Go: cmd/tsc/sys_unix_test.go:137 TestCommandLineTermination
+// Go: cmd/tsc/sys_unix_test.go:142 TestCommandLineTermination
 #[test]
 fn command_line_termination() {
     let cases = [
@@ -90,7 +90,7 @@ fn command_line_termination() {
     });
 }
 
-// Go: cmd/tsc/sys_unix_test.go:137 TestCommandLineTermination, the cases of
+// Go: cmd/tsc/sys_unix_test.go:142 TestCommandLineTermination, the cases of
 // the API
 #[test]
 fn api_termination() {
@@ -132,7 +132,7 @@ fn check_ends_by_signals(name: &str, args: &str, ready: Ready, profiled: bool) {
     }
 }
 
-// Go: cmd/tsc/sys_unix_test.go:290 TestTerminationCleanup
+// Go: cmd/tsc/sys_unix_test.go:313 TestTerminationCleanup
 // PORT: the profiles show that the run did its cleanup.
 #[test]
 fn termination_cleanup() {

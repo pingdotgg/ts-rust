@@ -233,7 +233,7 @@ impl<'a> AffectedFilesHandler<'a> {
         std::mem::take(&mut *signatures.lock().expect("signature lock"))
     }
 
-    // Go: incremental/affectedfileshandler.go:89 updateShapeSignature (ts#64026, ts#64659)
+    // Go: incremental/affectedfileshandler.go:87 updateShapeSignature (ts#64026, ts#64659)
     fn update_shape_signature(&mut self, file: Node, use_file_version_as_signature: bool) -> bool {
         let path = path_of(file);
         if use_file_version_as_signature {
@@ -308,7 +308,7 @@ impl<'a> AffectedFilesHandler<'a> {
         }
     }
 
-    // Go: incremental/affectedfileshandler.go:117 collectFilesAffectedBy (ts#64659)
+    // Go: incremental/affectedfileshandler.go:113 collectFilesAffectedBy (ts#64659)
     // PORT: the signature of `file` is up to date (`run_queue`).
     fn collect_files_affected_by(&mut self, file: Node) {
         let path = path_of(file);
@@ -355,7 +355,7 @@ impl<'a> AffectedFilesHandler<'a> {
         self.collect_referencing_files(file);
     }
 
-    // Go: incremental/affectedfileshandler.go:145 collectReferencingFiles (ts#64659)
+    // Go: incremental/affectedfileshandler.go:140 collectReferencingFiles (ts#64659)
     fn collect_referencing_files(&mut self, file: Node) {
         for path in self.referenced_by(&path_of(file)).iter() {
             let current_file = get_source_file_by_path(path);
@@ -516,7 +516,7 @@ impl<'a> AffectedFilesHandler<'a> {
         info.is_some_and(|info| info.affects_global_scope)
     }
 
-    // Go: incremental/affectedfileshandler.go:160 forEachFileReferencedBy
+    // Go: incremental/affectedfileshandler.go:154 forEachFileReferencedBy
     fn for_each_file_referenced_by(
         &mut self,
         file: Node,
@@ -552,7 +552,7 @@ impl<'a> AffectedFilesHandler<'a> {
         seen_file_names_map
     }
 
-    // Go: incremental/affectedfileshandler.go:182 handleDtsMayChangeOfAffectedFile (ts#64691)
+    // Go: incremental/affectedfileshandler.go:184 handleDtsMayChangeOfAffectedFile (ts#64691)
     // Handles semantic diagnostics and dts emit for affectedFile and files, that are referencing modules that export entities from affected file
     // This is because even though js emit doesnt change, dts emit / type used can change resulting in need for dts emit and js change
     fn handle_dts_may_change_of_affected_file(&mut self, affected_file: Node) {
@@ -653,7 +653,7 @@ impl<'a> AffectedFilesHandler<'a> {
         }
     }
 
-    // Go: incremental/affectedfileshandler.go:274 handleDtsMayChangeOfFileAndReferences
+    // Go: incremental/affectedfileshandler.go:276 handleDtsMayChangeOfFileAndReferences
     fn handle_dts_may_change_of_file_and_references(
         &mut self,
         file_path: &Path,
@@ -688,7 +688,7 @@ impl<'a> AffectedFilesHandler<'a> {
         })
     }
 
-    // Go: incremental/affectedfileshandler.go:296 handleDtsMayChangeOfGlobalScope
+    // Go: incremental/affectedfileshandler.go:298 handleDtsMayChangeOfGlobalScope
     fn handle_dts_may_change_of_global_scope(
         &mut self,
         file_path: &Path,
@@ -706,7 +706,7 @@ impl<'a> AffectedFilesHandler<'a> {
         true
     }
 
-    // Go: incremental/affectedfileshandler.go:310 handleDtsMayChangeOf
+    // Go: incremental/affectedfileshandler.go:312 handleDtsMayChangeOf
     // Handle the dts may change, so they need to be added to pending emit if dts emit is enabled,
     // Also we need to make sure signature is updated for these files
     fn handle_dts_may_change_of(&mut self, path: &Path, invalidate_js_files: bool) {
@@ -739,7 +739,7 @@ impl<'a> AffectedFilesHandler<'a> {
 }
 
 impl SnapshotUpdate {
-    // Go: incremental/affectedfileshandler.go:333 updateSnapshot
+    // Go: incremental/affectedfileshandler.go:335 updateSnapshot
     fn update_snapshot(self, program: &Program) {
         let mut snapshot = program.snapshot.borrow_mut();
         for (file_path, update) in self.updated_signatures {
@@ -827,7 +827,7 @@ pub(super) fn prints_signatures(old_program: &Program, changed: &[Node]) -> bool
     !changed.iter().all(|&file| handler.has_few_importers(file))
 }
 
-// Go: incremental/affectedfileshandler.go:370 collectAllAffectedFiles (ts#64659)
+// Go: incremental/affectedfileshandler.go:361 collectAllAffectedFiles (ts#64659)
 pub fn collect_all_affected_files(program: &Program) {
     let snapshot = program.snapshot.borrow();
     if snapshot.changed_files_set.is_empty() {
@@ -1035,7 +1035,7 @@ mod tests {
         });
     }
 
-    // Go: execute/incremental/affectedfileshandler_internal_test.go:93 TestCollectFilesAffectedByChangedDefaultLibrary (ts#64659)
+    // Go: execute/incremental/affectedfileshandler_internal_test.go:89 TestCollectFilesAffectedByChangedDefaultLibrary (ts#64659)
     #[test]
     fn test_collect_files_affected_by_changed_default_library() {
         let lib_path = "/node_modules/@typescript/lib-dom/index.d.ts";

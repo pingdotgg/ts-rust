@@ -20,7 +20,7 @@ fn or_else_type_p22(t: TypeId, fallback: TypeId) -> TypeId {
 }
 
 impl Checker {
-    // Go: checker/checker.go:19973 isValidBaseType
+    // Go: checker/checker.go:20244 isValidBaseType
     pub fn is_valid_base_type(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             let constraint = self.get_base_constraint_of_type(t);
@@ -79,7 +79,7 @@ impl Checker {
         check(self, t, check_base, &mut HSet::new())
     }
 
-    // Go: checker/checker.go:20002 getTargetType
+    // Go: checker/checker.go:20281 getTargetType
     pub fn get_target_type(&self, t: TypeId) -> TypeId {
         if t.object_flags().intersects(ObjectFlags::REFERENCE) {
             return t.target();
@@ -87,7 +87,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:20009 getTypeWithThisArgument
+    // Go: checker/checker.go:20288 getTypeWithThisArgument
     pub fn get_type_with_this_argument(
         &mut self,
         t: TypeId,
@@ -154,7 +154,7 @@ impl Checker {
         s.is_nil() || !s.flags().intersects(SymbolFlags::VALUE)
     }
 
-    // Go: checker/checker.go:20048 resolveDeclaredMembers
+    // Go: checker/checker.go:20334 resolveDeclaredMembers
     pub fn resolve_declared_members(&mut self, t: TypeId) -> DeclaredMembers {
         let slot = t.as_interface_type().resolved_declared_members();
         let mut known = self.get_final(slot);
@@ -193,7 +193,7 @@ impl Checker {
         self.settle_part(frame, slot, declared)
     }
 
-    // Go: checker/checker.go:20061 getIndexInfosOfSymbol
+    // Go: checker/checker.go:20347 getIndexInfosOfSymbol
     pub fn get_index_infos_of_symbol(&mut self, symbol: SymbolId) -> Vec<IndexInfoId> {
         let index_symbol = self.get_index_symbol(symbol);
         if index_symbol.is_some() {
@@ -205,7 +205,7 @@ impl Checker {
     }
 
     // note intentional similarities to index signature building in `checkObjectLiteral` for parity
-    // Go: checker/checker.go:20070 getIndexInfosOfIndexSymbol
+    // Go: checker/checker.go:20356 getIndexInfosOfIndexSymbol
     pub fn get_index_infos_of_index_symbol(
         &mut self,
         index_symbol: SymbolId,
@@ -334,7 +334,7 @@ impl Checker {
     }
 
     // NOTE: currently does not make pattern literal indexers, eg `${number}px`
-    // Go: checker/checker.go:20157 getObjectLiteralIndexInfo
+    // Go: checker/checker.go:20443 getObjectLiteralIndexInfo
     pub fn get_object_literal_index_info(
         &mut self,
         is_readonly: bool,
@@ -373,7 +373,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:20177 isSymbolWithSymbolName
+    // Go: checker/checker.go:20463 isSymbolWithSymbolName
     pub fn is_symbol_with_symbol_name(&mut self, symbol: SymbolId) -> bool {
         if self.is_known_symbol(symbol) {
             return true;
@@ -389,7 +389,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20188 isSymbolWithNumericName
+    // Go: checker/checker.go:20474 isSymbolWithNumericName
     pub fn is_symbol_with_numeric_name(&mut self, symbol: SymbolId) -> bool {
         if is_numeric_literal_name(&symbol.name()) {
             return true;
@@ -401,7 +401,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20199 isSymbolWithComputedName
+    // Go: checker/checker.go:20485 isSymbolWithComputedName
     pub fn is_symbol_with_computed_name(&self, symbol: SymbolId) -> bool {
         if let Some(&decl) = symbol.declarations().first() {
             let name = decl.name();
@@ -410,7 +410,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20207 isNumericName
+    // Go: checker/checker.go:20493 isNumericName
     pub fn is_numeric_name(&mut self, name: Node) -> bool {
         match name.kind() {
             SyntaxKind::ComputedPropertyName => return self.is_numeric_computed_name(name),
@@ -422,7 +422,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20217 isNumericComputedName
+    // Go: checker/checker.go:20503 isNumericComputedName
     pub fn is_numeric_computed_name(&mut self, name: Node) -> bool {
         // It seems odd to consider an expression of type Any to result in a numeric name,
         // but this behavior is consistent with checkIndexedAccess
@@ -430,7 +430,7 @@ impl Checker {
         self.is_type_assignable_to_kind(t, TypeFlags::NUMBER_LIKE)
     }
 
-    // Go: checker/checker.go:20223 isValidIndexKeyType
+    // Go: checker/checker.go:20509 isValidIndexKeyType
     pub fn is_valid_index_key_type(&mut self, t: TypeId) -> bool {
         if t.flags()
             .intersects(TypeFlags::STRING | TypeFlags::NUMBER | TypeFlags::ES_SYMBOL)
@@ -446,13 +446,13 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20238 getIndexSymbol
+    // Go: checker/checker.go:20524 getIndexSymbol
     pub fn get_index_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         let members = self.get_members_of_symbol(symbol);
         members.get(INTERNAL_SYMBOL_NAME_INDEX)
     }
 
-    // Go: checker/checker.go:20242 getSignaturesOfSymbol
+    // Go: checker/checker.go:20528 getSignaturesOfSymbol
     pub fn get_signatures_of_symbol(&mut self, symbol: SymbolId) -> Vec<SignatureId> {
         if symbol.is_nil() {
             return Vec::new();
@@ -487,7 +487,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:20272 getSignatureFromDeclaration
+    // Go: checker/checker.go:20558 getSignatureFromDeclaration
     pub fn get_signature_from_declaration(&mut self, declaration: Node) -> SignatureId {
         let resolved = self.linked_signature(declaration);
         if resolved.is_some() {
@@ -637,7 +637,7 @@ impl Checker {
         self.finish(frame, NodeSignature(declaration), sig)
     }
 
-    // Go: checker/checker.go:20348 getTypeParametersFromDeclaration
+    // Go: checker/checker.go:20634 getTypeParametersFromDeclaration
     pub fn get_type_parameters_from_declaration(&mut self, declaration: Node) -> List<TypeId> {
         let sig = self.get_signature_of_full_signature_type(declaration);
         if sig.is_some() {
@@ -651,7 +651,7 @@ impl Checker {
         self.list(&result)
     }
 
-    // Go: checker/checker.go:20359 getAnnotatedAccessorThisParameter
+    // Go: checker/checker.go:20645 getAnnotatedAccessorThisParameter
     pub fn get_annotated_accessor_this_parameter(&mut self, accessor: Node) -> SymbolId {
         let parameter = self.get_accessor_this_parameter(accessor);
         if parameter.is_some() {
@@ -660,7 +660,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:20367 getAccessorThisParameter
+    // Go: checker/checker.go:20653 getAccessorThisParameter
     pub fn get_accessor_this_parameter(&self, accessor: Node) -> Node {
         let expected = if is_get_accessor_declaration(accessor) {
             1
@@ -676,7 +676,7 @@ impl Checker {
     /**
      * Indicates whether a declaration has an early-bound name or a dynamic name that can be late-bound.
      */
-    // Go: checker/checker.go:20377 hasBindableName
+    // Go: checker/checker.go:20663 hasBindableName
     pub fn has_bindable_name(&mut self, node: Node) -> bool {
         !has_dynamic_name(node) || self.has_late_bindable_name(node)
     }
@@ -684,7 +684,7 @@ impl Checker {
     /**
      * Indicates whether a declaration has a late-bindable dynamic name.
      */
-    // Go: checker/checker.go:20384 hasLateBindableName
+    // Go: checker/checker.go:20670 hasLateBindableName
     pub fn has_late_bindable_name(&mut self, node: Node) -> bool {
         let name = get_name_of_declaration(node);
         name.is_some() && self.is_late_bindable_name(name)
@@ -698,7 +698,7 @@ impl Checker {
      * `ElementAccessExpression` consisting only of these same three types of nodes.
      * - The type of its expression is a string or numeric literal type, or is a `unique symbol` type.
      */
-    // Go: checker/checker.go:20397 isLateBindableName
+    // Go: checker/checker.go:20683 isLateBindableName
     pub fn is_late_bindable_name(&mut self, node: Node) -> bool {
         if !is_late_bindable_ast(node) {
             return false;
@@ -711,13 +711,13 @@ impl Checker {
         self.is_type_usable_as_property_name(t)
     }
 
-    // Go: checker/checker.go:20407 hasLateBindableIndexSignature
+    // Go: checker/checker.go:20693 hasLateBindableIndexSignature
     pub fn has_late_bindable_index_signature(&mut self, node: Node) -> bool {
         let name = get_name_of_declaration(node);
         name.is_some() && self.is_late_bindable_index_signature(name)
     }
 
-    // Go: checker/checker.go:20412 isLateBindableIndexSignature
+    // Go: checker/checker.go:20698 isLateBindableIndexSignature
     pub fn is_late_bindable_index_signature(&mut self, node: Node) -> bool {
         if !is_late_bindable_ast(node) {
             return false;
@@ -730,14 +730,14 @@ impl Checker {
         self.is_type_usable_as_index_signature_declaration(t)
     }
 
-    // Go: checker/checker.go:20422 isTypeUsableAsIndexSignatureDeclaration
+    // Go: checker/checker.go:20708 isTypeUsableAsIndexSignatureDeclaration
     pub fn is_type_usable_as_index_signature_declaration(&mut self, t: TypeId) -> bool {
         let string_number_symbol_type = self.string_number_symbol_type;
         self.is_type_assignable_to(t, string_number_symbol_type)
     }
 }
 
-// Go: checker/checker.go:20426 isLateBindableAST
+// Go: checker/checker.go:20712 isLateBindableAST
 pub fn is_late_bindable_ast(node: Node) -> bool {
     let mut expr = Node::NIL;
     if is_computed_property_name(node) {
@@ -749,7 +749,7 @@ pub fn is_late_bindable_ast(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:20437 getReturnTypeOfSignature
+    // Go: checker/checker.go:20723 getReturnTypeOfSignature
     pub fn get_return_type_of_signature(&mut self, sig: SignatureId) -> TypeId {
         let resolved = self.get(sig.resolved_return_type());
         if resolved.is_some() {
@@ -847,7 +847,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature
+    // Go: checker/checker.go:20773 getNonCircularReturnTypeOfSignature
     pub fn get_non_circular_return_type_of_signature(&mut self, sig: SignatureId) -> TypeId {
         if self.is_resolving_return_type_of_signature(sig, Node::NIL) {
             return self.any_type;
@@ -855,7 +855,7 @@ impl Checker {
         self.get_return_type_of_signature(sig)
     }
 
-    // Go: checker/checker.go:20494 getReturnTypeFromAnnotation
+    // Go: checker/checker.go:20780 getReturnTypeFromAnnotation
     pub fn get_return_type_from_annotation(&mut self, declaration: Node) -> TypeId {
         if is_constructor_declaration(declaration) {
             let merged = self.get_merged_symbol(declaration.parent().symbol());
@@ -873,7 +873,7 @@ impl Checker {
         self.get_return_type_of_full_signature(declaration)
     }
 
-    // Go: checker/checker.go:20508 getSignatureOfFullSignatureType
+    // Go: checker/checker.go:20794 getSignatureOfFullSignatureType
     pub fn get_signature_of_full_signature_type(&mut self, node: Node) -> SignatureId {
         if is_in_js_file(node)
             && (is_function_declaration(node)
@@ -887,7 +887,7 @@ impl Checker {
         SignatureId::NIL
     }
 
-    // Go: checker/checker.go:20515 getParameterTypeOfFullSignature
+    // Go: checker/checker.go:20801 getParameterTypeOfFullSignature
     pub fn get_parameter_type_of_full_signature(&mut self, node: Node, parameter: Node) -> TypeId {
         let signature = self.get_signature_of_full_signature_type(node);
         if signature.is_some() {
@@ -905,7 +905,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:20527 getReturnTypeOfFullSignature
+    // Go: checker/checker.go:20813 getReturnTypeOfFullSignature
     pub fn get_return_type_of_full_signature(&mut self, node: Node) -> TypeId {
         let signature = self.get_signature_of_full_signature_type(node);
         if signature.is_some() {
@@ -914,7 +914,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:20534 getAnnotatedAccessorType
+    // Go: checker/checker.go:20820 getAnnotatedAccessorType
     pub fn get_annotated_accessor_type(&mut self, accessor: Node) -> TypeId {
         let node = self.get_annotated_accessor_type_node(accessor);
         if node.is_some() {
@@ -923,7 +923,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:20542 getAnnotatedAccessorTypeNode
+    // Go: checker/checker.go:20828 getAnnotatedAccessorTypeNode
     pub fn get_annotated_accessor_type_node(&self, accessor: Node) -> Node {
         if accessor.is_some() {
             match accessor.kind() {
@@ -940,7 +940,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:20554 getEffectiveSetAccessorTypeAnnotationNode
+// Go: checker/checker.go:20840 getEffectiveSetAccessorTypeAnnotationNode
 pub fn get_effective_set_accessor_type_annotation_node(node: Node) -> Node {
     let param = get_set_accessor_value_parameter(node);
     if param.is_some() {
@@ -950,7 +950,7 @@ pub fn get_effective_set_accessor_type_annotation_node(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:20562 getReturnTypeFromBody
+    // Go: checker/checker.go:20848 getReturnTypeFromBody
     pub fn get_return_type_from_body(&mut self, fn_: Node, check_mode: CheckMode) -> TypeId {
         let body = fn_.body();
         if body.is_nil() {
@@ -1171,7 +1171,7 @@ impl Checker {
     }
 
     // Returns the aggregated list of return types, plus a bool indicating a never-returning function.
-    // Go: checker/checker.go:20695 checkAndAggregateReturnExpressionTypes
+    // Go: checker/checker.go:20981 checkAndAggregateReturnExpressionTypes
     pub fn check_and_aggregate_return_expression_types(
         &mut self,
         fn_: Node,
@@ -1237,14 +1237,14 @@ impl Checker {
         (aggregated_types, false)
     }
 
-    // Go: checker/checker.go:20743 functionHasImplicitReturn
+    // Go: checker/checker.go:21029 functionHasImplicitReturn
     pub fn function_has_implicit_return(&mut self, fn_: Node) -> bool {
         let end_flow_node = fn_.end_flow_node();
         end_flow_node.is_some() && self.is_reachable_flow_node(end_flow_node)
     }
 }
 
-// Go: checker/checker.go:20748 mayReturnNever
+// Go: checker/checker.go:21034 mayReturnNever
 pub fn may_return_never(fn_: Node) -> bool {
     match fn_.kind() {
         SyntaxKind::FunctionExpression | SyntaxKind::ArrowFunction => return true,
@@ -1309,7 +1309,7 @@ impl Checker {
         (yield_types, next_types)
     }
 
-    // Go: checker/checker.go:20784 createPromiseType
+    // Go: checker/checker.go:21072 createPromiseType
     pub fn create_promise_type(&mut self, promised_type: TypeId) -> TypeId {
         // creates a `Promise<T>` type where `T` is the promisedType argument
         let global_promise_type = self.get_global_promise_type_checked();
@@ -1324,7 +1324,7 @@ impl Checker {
         self.unknown_type
     }
 
-    // Go: checker/checker.go:20796 createPromiseLikeType
+    // Go: checker/checker.go:21084 createPromiseLikeType
     pub fn create_promise_like_type(&mut self, promised_type: TypeId) -> TypeId {
         // creates a `PromiseLike<T>` type where `T` is the promisedType argument
         let global_promise_like_type = self.get_global_promise_like_type();
@@ -1339,7 +1339,7 @@ impl Checker {
         self.unknown_type
     }
 
-    // Go: checker/checker.go:20808 createPromiseReturnType
+    // Go: checker/checker.go:21096 createPromiseReturnType
     pub fn create_promise_return_type(&mut self, fn_: Node, promised_type: TypeId) -> TypeId {
         let promise_type = self.create_promise_type(promised_type);
         if promise_type == self.unknown_type {
@@ -1362,7 +1362,7 @@ impl Checker {
         promise_type
     }
 
-    // Go: checker/checker.go:20824 unwrapReturnType
+    // Go: checker/checker.go:21112 unwrapReturnType
     pub fn unwrap_return_type(
         &mut self,
         return_type: TypeId,
@@ -1392,7 +1392,7 @@ impl Checker {
         return_type
     }
 
-    // Go: checker/checker.go:20843 getWidenedLiteralLikeTypeForContextualReturnTypeIfNeeded
+    // Go: checker/checker.go:21131 getWidenedLiteralLikeTypeForContextualReturnTypeIfNeeded
     pub fn get_widened_literal_like_type_for_contextual_return_type_if_needed(
         &mut self,
         mut t: TypeId,
@@ -1414,7 +1414,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:20859 getWidenedLiteralLikeTypeForContextualIterationTypeIfNeeded
+    // Go: checker/checker.go:21147 getWidenedLiteralLikeTypeForContextualIterationTypeIfNeeded
     pub fn get_widened_literal_like_type_for_contextual_iteration_type_if_needed(
         &mut self,
         mut t: TypeId,
@@ -1436,7 +1436,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:20870 createGeneratorType
+    // Go: checker/checker.go:21158 createGeneratorType
     pub fn create_generator_type(
         &mut self,
         yield_type: TypeId,

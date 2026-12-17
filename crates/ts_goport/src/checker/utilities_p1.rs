@@ -12,7 +12,7 @@ use crate::prelude::*;
 use goport_cell::small::SmallVec;
 use std::cmp::Ordering;
 
-// Go: checker/utilities.go:22 NewDiagnosticForNode
+// Go: checker/utilities.go:21 NewDiagnosticForNode
 pub fn new_diagnostic_for_node(
     node: Node,
     message: &'static crate::diagnostics::Message,
@@ -27,7 +27,7 @@ pub fn new_diagnostic_for_node(
     new_diagnostic(file, loc, message, args)
 }
 
-// Go: checker/utilities.go:32 NewDiagnosticChainForNode
+// Go: checker/utilities.go:31 NewDiagnosticChainForNode
 pub fn new_diagnostic_chain_for_node(
     chain: Option<Diagnostic>,
     node: Node,
@@ -40,38 +40,38 @@ pub fn new_diagnostic_chain_for_node(
     new_diagnostic_for_node(node, message, args)
 }
 
-// Go: checker/utilities.go:48 tokenIsIdentifierOrKeyword
+// Go: checker/utilities.go:47 tokenIsIdentifierOrKeyword
 pub fn token_is_identifier_or_keyword(token: SyntaxKind) -> bool {
     token >= SyntaxKind::Identifier
 }
 
-// Go: checker/utilities.go:52 tokenIsIdentifierOrKeywordOrGreaterThan
+// Go: checker/utilities.go:51 tokenIsIdentifierOrKeywordOrGreaterThan
 pub fn token_is_identifier_or_keyword_or_greater_than(token: SyntaxKind) -> bool {
     token == SyntaxKind::GreaterThanToken || token_is_identifier_or_keyword(token)
 }
 
-// Go: checker/utilities.go:56 hasOverrideModifier
+// Go: checker/utilities.go:55 hasOverrideModifier
 pub fn has_override_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::OVERRIDE)
 }
 
-// Go: checker/utilities.go:60 hasAsyncModifier
+// Go: checker/utilities.go:59 hasAsyncModifier
 pub fn has_async_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::ASYNC)
 }
 
-// Go: checker/utilities.go:64 getSelectedModifierFlags
+// Go: checker/utilities.go:63 getSelectedModifierFlags
 pub fn get_selected_modifier_flags(node: Node, flags: ModifierFlags) -> ModifierFlags {
     node.modifier_flags() & flags
 }
 
-// Go: checker/utilities.go:68 hasReadonlyModifier
+// Go: checker/utilities.go:67 hasReadonlyModifier
 pub fn has_readonly_modifier(node: Node) -> bool {
     has_modifier(node, ModifierFlags::READONLY)
 }
 
 impl Checker {
-    // Go: checker/utilities.go:72 isStaticPrivateIdentifierProperty
+    // Go: checker/utilities.go:71 isStaticPrivateIdentifierProperty
     pub fn is_static_private_identifier_property(&self, s: SymbolId) -> bool {
         // PERF: the binder looked for a private name.
         if s.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
@@ -87,7 +87,7 @@ impl Checker {
 // (`AssignmentKind::NONE`, `DEFINITE`, `COMPOUND`). Go `AssignmentTarget` is a
 // `*ast.Node` alias, so it is `Node`.
 
-// Go: checker/utilities.go:90 getAssignmentTargetKind
+// Go: checker/utilities.go:89 getAssignmentTargetKind
 // PERF: Inline with the first step of `get_assignment_target`:
 // most calls end there with no target, with no call. The kind of a target
 // is read out of line.
@@ -124,7 +124,7 @@ fn assignment_kind_of_target(target: Node) -> AssignmentKind {
     panic!("Unhandled case in getAssignmentTargetKind")
 }
 
-// Go: checker/utilities.go:110 isDeleteTarget
+// Go: checker/utilities.go:109 isDeleteTarget
 pub fn is_delete_target(node: Node) -> bool {
     if !is_access_expression(node) {
         return false;
@@ -133,7 +133,7 @@ pub fn is_delete_target(node: Node) -> bool {
     node.is_some() && node.kind() == SyntaxKind::DeleteExpression
 }
 
-// Go: checker/utilities.go:118 isInCompoundLikeAssignment
+// Go: checker/utilities.go:117 isInCompoundLikeAssignment
 pub fn is_in_compound_like_assignment(node: Node) -> bool {
     let target = get_assignment_target(node);
     target.is_some()
@@ -141,14 +141,14 @@ pub fn is_in_compound_like_assignment(node: Node) -> bool {
         && is_compound_like_assignment(target)
 }
 
-// Go: checker/utilities.go:123 isCompoundLikeAssignment
+// Go: checker/utilities.go:122 isCompoundLikeAssignment
 pub fn is_compound_like_assignment(assignment: Node) -> bool {
     let right = skip_parentheses(assignment.right());
     right.kind() == SyntaxKind::BinaryExpression
         && checker_is_shift_operator_or_higher(right.operator_token().kind())
 }
 
-// Go: checker/utilities.go:134 isConstTypeReferenceName
+// Go: checker/utilities.go:133 isConstTypeReferenceName
 // isConstTypeReferenceName reports whether node is the `const` type name of a `const`
 // assertion (`x as const` / `<const>x`), which must not be resolved as a real name.
 pub fn is_const_type_reference_name(node: Node) -> bool {
@@ -160,7 +160,7 @@ pub fn is_const_type_reference_name(node: Node) -> bool {
         && is_assertion_expression(node.parent().parent())
 }
 
-// Go: checker/utilities.go:144 isExportAssignmentExpressionName
+// Go: checker/utilities.go:143 isExportAssignmentExpressionName
 // isExportAssignmentExpressionName reports whether node is (the root entity name of) the
 // expression of an `export =` / `export default` assignment. Referencing a namespace or
 // type-only name there is legal, and checkExportAssignment decides whether it is an error,
@@ -178,7 +178,7 @@ pub fn is_export_assignment_expression_name(node: Node) -> bool {
         && current.parent().expression() == current
 }
 
-// Go: checker/utilities.go:162 isTypeReferenceIdentifier
+// Go: checker/utilities.go:161 isTypeReferenceIdentifier
 pub fn is_type_reference_identifier(mut node: Node) -> bool {
     while node.parent().kind() == SyntaxKind::QualifiedName {
         node = node.parent();
@@ -186,7 +186,7 @@ pub fn is_type_reference_identifier(mut node: Node) -> bool {
     is_type_reference_node(node.parent())
 }
 
-// Go: checker/utilities.go:169 IsInTypeQuery
+// Go: checker/utilities.go:168 IsInTypeQuery
 pub fn is_in_type_query(node: Node) -> bool {
     // TypeScript 1.0 spec (April 2014): 3.6.3
     // A type query consists of the keyword typeof followed by an expression.
@@ -201,7 +201,7 @@ pub fn is_in_type_query(node: Node) -> bool {
     .is_some()
 }
 
-// Go: checker/utilities.go:184 canHaveLocals
+// Go: checker/utilities.go:183 canHaveLocals
 pub fn can_have_locals(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -236,19 +236,19 @@ pub fn can_have_locals(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:198 isShorthandAmbientModuleSymbol
+    // Go: checker/utilities.go:197 isShorthandAmbientModuleSymbol
     pub fn is_shorthand_ambient_module_symbol(&self, module_symbol: SymbolId) -> bool {
         is_shorthand_ambient_module(module_symbol.value_declaration())
     }
 }
 
-// Go: checker/utilities.go:202 isShorthandAmbientModule
+// Go: checker/utilities.go:201 isShorthandAmbientModule
 pub fn is_shorthand_ambient_module(node: Node) -> bool {
     // The only kind of module that can be missing a body is a shorthand ambient module.
     node.is_some() && node.kind() == SyntaxKind::ModuleDeclaration && node.body().is_nil()
 }
 
-// Go: checker/utilities.go:207 getAliasDeclarationFromName
+// Go: checker/utilities.go:206 getAliasDeclarationFromName
 pub fn get_alias_declaration_from_name(node: Node) -> Node {
     match node.parent().kind() {
         SyntaxKind::ImportClause
@@ -263,13 +263,13 @@ pub fn get_alias_declaration_from_name(node: Node) -> Node {
     }
 }
 
-// Go: checker/utilities.go:218 entityNameToString
+// Go: checker/utilities.go:217 entityNameToString
 // PORT: renamed; `entity_name_to_string` is `ast.EntityNameToString(name, getTextOfNode)`.
 pub fn checker_entity_name_to_string(name: Node) -> String {
     entity_name_to_string(name, Some(&get_text_of_node))
 }
 
-// Go: checker/utilities.go:222 getContainingQualifiedNameNode
+// Go: checker/utilities.go:221 getContainingQualifiedNameNode
 pub fn get_containing_qualified_name_node(mut node: Node) -> Node {
     while is_qualified_name(node.parent()) {
         node = node.parent();
@@ -277,13 +277,13 @@ pub fn get_containing_qualified_name_node(mut node: Node) -> Node {
     node
 }
 
-// Go: checker/utilities.go:229 isSideEffectImport
+// Go: checker/utilities.go:228 isSideEffectImport
 pub fn is_side_effect_import(node: Node) -> bool {
     let ancestor = find_ancestor(node, is_import_declaration);
     ancestor.is_some() && ancestor.import_clause().is_nil()
 }
 
-// Go: checker/utilities.go:234 getExternalModuleRequireArgument
+// Go: checker/utilities.go:233 getExternalModuleRequireArgument
 pub fn get_external_module_require_argument(node: Node) -> Node {
     if is_variable_declaration_initialized_to_require(node) {
         return node.initializer().arguments().get(0);
@@ -291,7 +291,7 @@ pub fn get_external_module_require_argument(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: checker/utilities.go:241 isRightSideOfAccessExpression
+// Go: checker/utilities.go:240 isRightSideOfAccessExpression
 pub fn is_right_side_of_access_expression(node: Node) -> bool {
     node.parent().is_some()
         && (is_property_access_expression(node.parent()) && node.parent().name() == node
@@ -299,7 +299,7 @@ pub fn is_right_side_of_access_expression(node: Node) -> bool {
                 && node.parent().argument_expression() == node)
 }
 
-// Go: checker/utilities.go:246 isTopLevelInExternalModuleAugmentation
+// Go: checker/utilities.go:245 isTopLevelInExternalModuleAugmentation
 pub fn is_top_level_in_external_module_augmentation(node: Node) -> bool {
     node.is_some()
         && node.parent().is_some()
@@ -307,7 +307,7 @@ pub fn is_top_level_in_external_module_augmentation(node: Node) -> bool {
         && is_external_module_augmentation(node.parent().parent())
 }
 
-// Go: checker/utilities.go:250 isSyntacticDefault
+// Go: checker/utilities.go:249 isSyntacticDefault
 pub fn is_syntactic_default(node: Node) -> bool {
     (is_export_assignment(node) && !node.is_export_equals())
         || has_syntactic_modifier(node, ModifierFlags::DEFAULT)
@@ -316,7 +316,7 @@ pub fn is_syntactic_default(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:257 hasExportAssignmentSymbol
+    // Go: checker/utilities.go:256 hasExportAssignmentSymbol
     pub fn has_export_assignment_symbol(&self, module_symbol: SymbolId) -> bool {
         module_symbol
             .exports()
@@ -325,12 +325,12 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:261 isTypeAlias
+// Go: checker/utilities.go:260 isTypeAlias
 pub fn is_type_alias(node: Node) -> bool {
     is_type_or_js_type_alias_declaration(node)
 }
 
-// Go: checker/utilities.go:265 hasOnlyExpressionInitializer
+// Go: checker/utilities.go:264 hasOnlyExpressionInitializer
 pub fn has_only_expression_initializer(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -343,7 +343,7 @@ pub fn has_only_expression_initializer(node: Node) -> bool {
     )
 }
 
-// Go: checker/utilities.go:273 hasDotDotDotToken
+// Go: checker/utilities.go:272 hasDotDotDotToken
 pub fn has_dot_dot_dot_token(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::Parameter => node.dot_dot_dot_token().is_some(),
@@ -355,24 +355,24 @@ pub fn has_dot_dot_dot_token(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:287 IsTypeAny
+    // Go: checker/utilities.go:286 IsTypeAny
     pub fn is_type_any(&self, t: TypeId) -> bool {
         t.is_some() && t.flags().intersects(TypeFlags::ANY)
     }
 }
 
-// Go: checker/utilities.go:295 isExclamationToken
+// Go: checker/utilities.go:294 isExclamationToken
 pub fn is_exclamation_token(node: Node) -> bool {
     node.is_some() && node.kind() == SyntaxKind::ExclamationToken
 }
 
-// Go: checker/utilities.go:299 isOptionalDeclaration
+// Go: checker/utilities.go:298 isOptionalDeclaration
 pub fn is_optional_declaration(declaration: Node) -> bool {
     has_question_token(declaration)
 }
 
 impl Checker {
-    // Go: checker/utilities.go:303 isOptionalParameter
+    // Go: checker/utilities.go:302 isOptionalParameter
     pub fn is_optional_parameter(&mut self, node: Node) -> bool {
         // !!! TODO: JSDoc support
         if is_parameter_declaration(node) && node.question_token().is_some() {
@@ -418,7 +418,7 @@ fn find_parameter_index(node: Node) -> i32 {
     -1
 }
 
-// Go: checker/utilities.go:334 declarationBelongsToPrivateAmbientMember
+// Go: checker/utilities.go:333 declarationBelongsToPrivateAmbientMember
 // PORT: Go also has a `Checker` method with this name (checker.go:18465,
 // ported in checker_p20.rs); methods and free functions do not clash in Rust.
 pub fn declaration_belongs_to_private_ambient_member(declaration: Node) -> bool {
@@ -430,14 +430,14 @@ pub fn declaration_belongs_to_private_ambient_member(declaration: Node) -> bool 
     is_private_within_ambient(member_declaration)
 }
 
-// Go: checker/utilities.go:343 isPrivateWithinAmbient
+// Go: checker/utilities.go:342 isPrivateWithinAmbient
 pub fn is_private_within_ambient(node: Node) -> bool {
     (has_modifier(node, ModifierFlags::PRIVATE)
         || is_private_identifier_class_element_declaration(node))
         && node.flags().intersects(NodeFlags::AMBIENT)
 }
 
-// Go: checker/utilities.go:347 isTypeAssertion
+// Go: checker/utilities.go:346 isTypeAssertion
 // PORT: renamed; `is_type_assertion` is `ast.IsTypeAssertion`, which only
 // checks for `KindTypeAssertionExpression`. This checker function differs:
 // it skips parentheses and accepts any assertion expression.
@@ -446,7 +446,7 @@ pub fn checker_is_type_assertion(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:351 createSymbolTable
+    // Go: checker/utilities.go:350 createSymbolTable
     pub fn create_symbol_table(&self, symbols: &[SymbolId]) -> SymbolTable {
         if symbols.is_empty() {
             return SymbolTable::NIL;
@@ -458,7 +458,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/utilities.go:362 sortSymbols
+    // Go: checker/utilities.go:361 sortSymbols
     // PORT: Go sorts with `c.compareSymbols`, which is always
     // `c.compareSymbolsWorker` ("closure optimization"), so this needs only
     // `&self`.
@@ -579,7 +579,7 @@ impl Checker {
         key
     }
 
-    // Go: checker/utilities.go:366 compareSymbolsWorker
+    // Go: checker/utilities.go:365 compareSymbolsWorker
     pub fn compare_symbols_worker(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         self.compare_symbols_ex::<false>(s1, s2)
     }
@@ -704,7 +704,7 @@ impl Checker {
         order.unwrap_or_else(|| self.compare_symbol_parts(type1.symbol(), type2.symbol()))
     }
 
-    // Go: checker/utilities.go:393 compareNodes
+    // Go: checker/utilities.go:392 compareNodes
     pub fn compare_nodes(&self, n1: Node, n2: Node) -> i32 {
         if n1 == n2 {
             return 0;
@@ -825,7 +825,7 @@ fn compare_numbers(a: crate::jsnum::Number, b: crate::jsnum::Number) -> i32 {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:418 CompareTypes
+    // Go: checker/utilities.go:417 CompareTypes
     // PORT: Go panics when the types come from different checkers. A type has
     // no checker field here, so that check is dropped. Go calls
     // `t1.checker.compareSymbols`, which is always `compareSymbolsWorker`, so
@@ -1261,7 +1261,7 @@ impl Checker {
             }
             TypeKind::TypeReference => {
                 // Go makes the type of an array literal from the plain
-                // reference (`createArrayLiteralType`, checker.go:8301).
+                // reference (`createArrayLiteralType`, checker.go:8328).
                 let of_literal =
                     |t: TypeId| t.object_flags().intersects(ObjectFlags::ARRAY_LITERAL);
                 let c = of_literal(t1).cmp(&of_literal(t2)) as i32;
@@ -1654,7 +1654,7 @@ fn compare_string_slices(s1: &[Name], s2: &[Name]) -> i32 {
     0
 }
 
-// Go: checker/utilities.go:628 getSortOrderFlags
+// Go: checker/utilities.go:627 getSortOrderFlags
 // PORT: returns Go `int` as `i64`.
 pub fn get_sort_order_flags(t: TypeId) -> i64 {
     // Return TypeFlagsEnum for all enum-like unit types (they'll be sorted by their symbols)
@@ -1668,7 +1668,7 @@ pub fn get_sort_order_flags(t: TypeId) -> i64 {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:636 compareTypeNames
+    // Go: checker/utilities.go:635 compareTypeNames
     // PERF: Inlined into `compare_types`, its one caller.
     #[inline(always)]
     pub fn compare_type_names(&self, t1: TypeId, t2: TypeId) -> i32 {
@@ -1712,7 +1712,7 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:655 getTypeNameSymbol
+// Go: checker/utilities.go:654 getTypeNameSymbol
 pub fn get_type_name_symbol(t: TypeId) -> SymbolId {
     if t.alias().is_some() {
         return t.alias().symbol();
@@ -1727,7 +1727,7 @@ pub fn get_type_name_symbol(t: TypeId) -> SymbolId {
     SymbolId::NIL
 }
 
-// Go: checker/utilities.go:672 compareTupleTypes
+// Go: checker/utilities.go:671 compareTupleTypes
 pub fn compare_tuple_types(t1: TypeId, t2: TypeId) -> i32 {
     if t1 == t2 {
         return 0;
@@ -1758,7 +1758,7 @@ pub fn compare_tuple_types(t1: TypeId, t2: TypeId) -> i32 {
     0
 }
 
-// Go: checker/utilities.go:695 compareElementLabels
+// Go: checker/utilities.go:694 compareElementLabels
 pub fn compare_element_labels(n1: Node, n2: Node) -> i32 {
     if n1 == n2 {
         return 0;
@@ -1773,7 +1773,7 @@ pub fn compare_element_labels(n1: Node, n2: Node) -> i32 {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:708 compareTypeLists
+    // Go: checker/utilities.go:707 compareTypeLists
     pub fn compare_type_lists(&self, s1: &[TypeId], s2: &[TypeId]) -> i32 {
         if s1.len() != s2.len() {
             return s1.len() as i32 - s2.len() as i32;
@@ -1791,7 +1791,7 @@ impl Checker {
         0
     }
 
-    // Go: checker/utilities.go:720 compareTypeMappers
+    // Go: checker/utilities.go:719 compareTypeMappers
     pub fn compare_type_mappers(&self, m1: MapperId, m2: MapperId) -> i32 {
         if m1 == m2 {
             return 0;
@@ -1833,7 +1833,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/utilities.go:771 getDeclarationModifierFlagsFromSymbol
+    // Go: checker/utilities.go:770 getDeclarationModifierFlagsFromSymbol
     pub fn get_declaration_modifier_flags_from_symbol(&self, s: SymbolId) -> ModifierFlags {
         self.get_declaration_modifier_flags_from_symbol_ex(s, false /*isWrite*/)
     }
@@ -1852,7 +1852,7 @@ impl Checker {
         self.get_declaration_modifier_flags_from_symbol(s) & ModifierFlags::ACCESSIBILITY_MODIFIER
     }
 
-    // Go: checker/utilities.go:775 getDeclarationModifierFlagsFromSymbolEx
+    // Go: checker/utilities.go:774 getDeclarationModifierFlagsFromSymbolEx
     pub fn get_declaration_modifier_flags_from_symbol_ex(
         &self,
         s: SymbolId,
@@ -1920,7 +1920,7 @@ impl Checker {
 // `is_binary_operator` (Go `ast.IsXxxOperator`, generated from the same kind
 // sets), so the unprefixed names would be ambiguous through the prelude.
 
-// Go: checker/utilities.go:2002 quotedAndCommaSeparated
+// Go: checker/utilities.go:2030 quotedAndCommaSeparated
 pub fn quoted_and_comma_separated(items: &[String]) -> String {
     items
         .iter()
@@ -1929,46 +1929,46 @@ pub fn quoted_and_comma_separated(items: &[String]) -> String {
         .join(", ")
 }
 
-// Go: checker/utilities.go:814 isExponentiationOperator
+// Go: checker/utilities.go:813 isExponentiationOperator
 pub fn checker_is_exponentiation_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::AsteriskAsteriskToken
 }
 
-// Go: checker/utilities.go:818 isMultiplicativeOperator
+// Go: checker/utilities.go:817 isMultiplicativeOperator
 pub fn checker_is_multiplicative_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::AsteriskToken
         || kind == SyntaxKind::SlashToken
         || kind == SyntaxKind::PercentToken
 }
 
-// Go: checker/utilities.go:822 isMultiplicativeOperatorOrHigher
+// Go: checker/utilities.go:821 isMultiplicativeOperatorOrHigher
 pub fn checker_is_multiplicative_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_exponentiation_operator(kind) || checker_is_multiplicative_operator(kind)
 }
 
-// Go: checker/utilities.go:826 isAdditiveOperator
+// Go: checker/utilities.go:825 isAdditiveOperator
 pub fn checker_is_additive_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::PlusToken || kind == SyntaxKind::MinusToken
 }
 
-// Go: checker/utilities.go:830 isAdditiveOperatorOrHigher
+// Go: checker/utilities.go:829 isAdditiveOperatorOrHigher
 pub fn checker_is_additive_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_additive_operator(kind) || checker_is_multiplicative_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:834 isShiftOperator
+// Go: checker/utilities.go:833 isShiftOperator
 pub fn checker_is_shift_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::LessThanLessThanToken
         || kind == SyntaxKind::GreaterThanGreaterThanToken
         || kind == SyntaxKind::GreaterThanGreaterThanGreaterThanToken
 }
 
-// Go: checker/utilities.go:839 isShiftOperatorOrHigher
+// Go: checker/utilities.go:838 isShiftOperatorOrHigher
 pub fn checker_is_shift_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_shift_operator(kind) || checker_is_additive_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:843 isRelationalOperator
+// Go: checker/utilities.go:842 isRelationalOperator
 pub fn checker_is_relational_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::LessThanToken
         || kind == SyntaxKind::LessThanEqualsToken
@@ -1978,12 +1978,12 @@ pub fn checker_is_relational_operator(kind: SyntaxKind) -> bool {
         || kind == SyntaxKind::InKeyword
 }
 
-// Go: checker/utilities.go:848 isRelationalOperatorOrHigher
+// Go: checker/utilities.go:847 isRelationalOperatorOrHigher
 pub fn checker_is_relational_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_relational_operator(kind) || checker_is_shift_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:852 isEqualityOperator
+// Go: checker/utilities.go:851 isEqualityOperator
 pub fn checker_is_equality_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::EqualsEqualsToken
         || kind == SyntaxKind::EqualsEqualsEqualsToken
@@ -1991,31 +1991,31 @@ pub fn checker_is_equality_operator(kind: SyntaxKind) -> bool {
         || kind == SyntaxKind::ExclamationEqualsEqualsToken
 }
 
-// Go: checker/utilities.go:857 isEqualityOperatorOrHigher
+// Go: checker/utilities.go:856 isEqualityOperatorOrHigher
 pub fn checker_is_equality_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_equality_operator(kind) || checker_is_relational_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:861 isBitwiseOperator
+// Go: checker/utilities.go:860 isBitwiseOperator
 pub fn checker_is_bitwise_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::AmpersandToken
         || kind == SyntaxKind::BarToken
         || kind == SyntaxKind::CaretToken
 }
 
-// Go: checker/utilities.go:865 isBitwiseOperatorOrHigher
+// Go: checker/utilities.go:864 isBitwiseOperatorOrHigher
 pub fn checker_is_bitwise_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_bitwise_operator(kind) || checker_is_equality_operator_or_higher(kind)
 }
 
 impl Checker {
-    // Go: checker/utilities.go:881 isObjectLiteralType
+    // Go: checker/utilities.go:880 isObjectLiteralType
     pub fn is_object_literal_type(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::OBJECT_LITERAL)
     }
 }
 
-// Go: checker/utilities.go:885 isDeclarationReadonly
+// Go: checker/utilities.go:884 isDeclarationReadonly
 pub fn is_declaration_readonly(declaration: Node) -> bool {
     get_combined_modifier_flags(declaration).intersects(ModifierFlags::READONLY)
         && !is_parameter_property_declaration(declaration, declaration.parent())
@@ -2023,10 +2023,10 @@ pub fn is_declaration_readonly(declaration: Node) -> bool {
 
 // orderedSetMapThreshold is the size at which an orderedSet materializes its dedup map.
 // Below this, contains() scans the values slice.
-// Go: checker/utilities.go:891 orderedSetMapThreshold
+// Go: checker/utilities.go:890 orderedSetMapThreshold
 pub const ORDERED_SET_MAP_THRESHOLD: usize = 16;
 
-// Go: checker/utilities.go:893 orderedSet
+// Go: checker/utilities.go:892 orderedSet
 // PORT: Go nil map is `None`.
 #[derive(Clone, Debug)]
 pub struct OrderedSet<T: Eq + std::hash::Hash + Clone> {
@@ -2044,7 +2044,7 @@ impl<T: Eq + std::hash::Hash + Clone> Default for OrderedSet<T> {
 }
 
 impl<T: Eq + std::hash::Hash + Clone> OrderedSet<T> {
-    // Go: checker/utilities.go:963 orderedSet.contains
+    // Go: checker/utilities.go:1003 orderedSet.contains
     pub fn contains(&self, value: &T) -> bool {
         match &self.values_by_key {
             None => self.values.contains(value),
@@ -2052,7 +2052,7 @@ impl<T: Eq + std::hash::Hash + Clone> OrderedSet<T> {
         }
     }
 
-    // Go: checker/utilities.go:971 orderedSet.add
+    // Go: checker/utilities.go:1011 orderedSet.add
     pub fn add(&mut self, value: T) {
         self.values.push(value.clone());
         // Small sets are served by a linear scan over values; only materialize the map once the set
@@ -2074,7 +2074,7 @@ impl<T: Eq + std::hash::Hash + Clone> OrderedSet<T> {
     }
 }
 
-// Go: checker/utilities.go:987 getContainingFunctionOrClassStaticBlock
+// Go: checker/utilities.go:1040 getContainingFunctionOrClassStaticBlock
 pub fn get_containing_function_or_class_static_block(node: Node) -> Node {
     find_ancestor(
         node.parent(),
@@ -2083,13 +2083,13 @@ pub fn get_containing_function_or_class_static_block(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:1001 isTypeUsableAsPropertyName
+    // Go: checker/utilities.go:1054 isTypeUsableAsPropertyName
     pub fn is_type_usable_as_property_name(&self, t: TypeId) -> bool {
         t.flags()
             .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE)
     }
 
-    // Go: checker/utilities.go:1008 getPropertyNameFromType
+    // Go: checker/utilities.go:1061 getPropertyNameFromType
     /**
      * Gets the symbolic name for a member from its type.
      */
@@ -2111,7 +2111,7 @@ impl Checker {
 
 pub use crate::jsnum::is_numeric_literal_name;
 
-// Go: checker/utilities.go:1045 isThisProperty
+// Go: checker/utilities.go:1073 isThisProperty
 pub fn is_this_property(node: Node) -> bool {
     (is_property_access_expression(node) || is_element_access_expression(node))
         && node.expression().kind() == SyntaxKind::ThisKeyword

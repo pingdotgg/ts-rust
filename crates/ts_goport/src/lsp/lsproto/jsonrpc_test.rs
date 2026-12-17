@@ -66,7 +66,7 @@ fn test_marshal_message() {
     }
 }
 
-// Go: jsonrpc_test.go:40 TestResponseErrorString (ts#65500)
+// Go: jsonrpc_test.go:39 TestResponseErrorString (ts#65500)
 #[test]
 fn test_response_error_string() {
     let error = |code, message: &str, data| ResponseError {

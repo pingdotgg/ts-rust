@@ -247,7 +247,7 @@ impl CompilerHost {
     }
 }
 
-// Go: project/compilerhost.go:14 `var _ compiler.CompilerHost = (*compilerHost)(nil)`
+// Go: project/compilerhost.go:19 `var _ compiler.CompilerHost = (*compilerHost)(nil)`
 impl compiler::CompilerHost for CompilerHost {
     // Go: project/compilerhost.go:73 compilerHost.DefaultLibraryPath
     // DefaultLibraryPath implements compiler.CompilerHost.

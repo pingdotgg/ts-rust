@@ -61,7 +61,7 @@ pub struct CodeAction {
 }
 
 impl CodeAction {
-    // Go: ls/codeactions.go:48 (*CodeAction).Compare
+    // Go: ls/codeactions.go:49 (*CodeAction).Compare
     // Compare defines a total ordering for CodeAction values, comparing description
     // then text edits lexicographically. Used with slices.BinarySearchFunc.
     // PORT: Go `strings.Compare` is a byte-wise comparison, like `str::cmp`.

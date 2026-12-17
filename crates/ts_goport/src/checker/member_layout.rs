@@ -425,7 +425,7 @@ impl Checker {
     }
 
     /// Go `t.properties`: all members, in property order.
-    // Go: checker/types.go:1213 getProperties
+    // Go: checker/types.go:1212 getProperties
     #[inline]
     pub fn get_properties(&mut self, t: ResolvedMembers) -> List<SymbolId> {
         let properties = t.property_list();
@@ -861,7 +861,7 @@ impl Checker {
     }
 
     /// The layout of `t`, which has the declared members of `source`.
-    // Go: checker/checker.go:19808 getMemberLayout
+    // Go: checker/checker.go:19809 getMemberLayout
     pub(super) fn get_member_layout(
         &mut self,
         t: TypeId,
@@ -888,7 +888,7 @@ impl Checker {
         self.member_layouts.add(hash, layout)
     }
 
-    // Go: checker/checker.go:19827 getMemberLayoutKey
+    // Go: checker/checker.go:19826 getMemberLayoutKey
     fn member_layout_key(
         &mut self,
         source: TypeId,

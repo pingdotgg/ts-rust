@@ -22,7 +22,7 @@ use ts_goport::program::bind_file_outside_program;
 use super::projecttestutil::{self, files};
 use super::util::bg;
 
-// Go: aliasresolver_crash_test.go:19 fakeCloneHost
+// Go: aliasresolver_crash_test.go:20 fakeCloneHost
 struct FakeCloneHost {
     fs: Rc<dyn Fs>,
 }
@@ -97,7 +97,7 @@ fn alias_resolver_with_type_error() -> (Rc<AliasResolver>, Node) {
 }
 
 child_test! {
-    // Go: aliasresolver_crash_test.go:44 TestAliasResolverGetDiagnosticsDoesNotPanic
+    // Go: aliasresolver_crash_test.go:49 TestAliasResolverGetDiagnosticsDoesNotPanic
     // Regression test for microsoft/typescript-go#4322.
     //
     // During auto-import export extraction, the checker is built on top of an

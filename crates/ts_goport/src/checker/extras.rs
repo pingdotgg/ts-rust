@@ -15,12 +15,12 @@ impl Checker {
         FlowNodeId::new_ex(&self.heap, flags, node, antecedent)
     }
 
-    // Go: checker/emitresolver.go:383 isConstEnumOrConstEnumOnlyModule
+    // Go: checker/emitresolver.go:382 isConstEnumOrConstEnumOnlyModule
     pub fn is_const_enum_or_const_enum_only_module(&self, s: SymbolId) -> bool {
         self.is_const_enum_symbol(s) || s.flags().intersects(SymbolFlags::CONST_ENUM_ONLY_MODULE)
     }
 
-    // Go: checker/symbolaccessibility.go:657 compareSymbolChainsWorker
+    // Go: checker/symbolaccessibility.go:670 compareSymbolChainsWorker
     pub fn compare_symbol_chains_worker(&mut self, a: &[SymbolId], b: &[SymbolId]) -> i32 {
         let chain_len = a.len() as i32 - b.len() as i32;
         if chain_len != 0 {
@@ -36,7 +36,7 @@ impl Checker {
     }
 }
 
-// Go: checker/nodebuilderimpl.go:1194 TryGetModuleSpecifierFromDeclaration
+// Go: checker/nodebuilderimpl.go:1213 TryGetModuleSpecifierFromDeclaration
 pub fn try_get_module_specifier_from_declaration(node: Node) -> Node {
     let res = try_get_module_specifier_from_declaration_worker(node);
     if res.is_nil() || !is_string_literal(res) {
@@ -45,7 +45,7 @@ pub fn try_get_module_specifier_from_declaration(node: Node) -> Node {
     res
 }
 
-// Go: checker/nodebuilderimpl.go:1202 tryGetModuleSpecifierFromDeclarationWorker
+// Go: checker/nodebuilderimpl.go:1221 tryGetModuleSpecifierFromDeclarationWorker
 fn try_get_module_specifier_from_declaration_worker(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::VariableDeclaration | SyntaxKind::BindingElement => {

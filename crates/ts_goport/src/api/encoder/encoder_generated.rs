@@ -32,7 +32,7 @@ pub fn get_node_data_type(kind: SyntaxKind) -> u32 {
     }
 }
 
-// Go: api/encoder/encoder_generated.go:541 getNodeCommonData
+// Go: api/encoder/encoder_generated.go:544 getNodeCommonData
 /// `kind` is the kind of `node`.
 #[inline]
 pub fn get_node_common_data(node: Node, kind: SyntaxKind) -> u32 {
@@ -66,7 +66,7 @@ pub fn get_node_common_data(node: Node, kind: SyntaxKind) -> u32 {
         SyntaxKind::ImportAttributes => {
             u32::from(node.multi_line()) | u32::from(node.token() == SyntaxKind::AssertKeyword) << 1
         }
-        // Go: api/encoder/encoder.go:919 getNodeCommonData_SyntheticExpression
+        // Go: api/encoder/encoder.go:935 getNodeCommonData_SyntheticExpression
         // SyntheticExpression is an internal compiler node that is never part of a parsed AST.
         SyntaxKind::SyntheticExpression => panic!("SyntheticExpression should never be encoded"),
         SyntaxKind::JsxText => u32::from(node.contains_only_trivia_white_spaces()),

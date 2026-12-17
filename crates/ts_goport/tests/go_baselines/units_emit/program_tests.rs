@@ -179,7 +179,7 @@ fn test_emit_stops_writing_on_cancellation() {
     );
 }
 
-// Go: compiler/program_test.go:247 esnextLibs
+// Go: compiler/program_test.go:300 esnextLibs
 #[rustfmt::skip]
 const ESNEXT_LIBS: &[&str] = &[
     "lib.es5.d.ts",
@@ -308,7 +308,7 @@ type ProgramTest = (
     ScriptTarget,
 );
 
-// Go: compiler/program_test.go:350 programTestCases
+// Go: compiler/program_test.go:403 programTestCases
 #[rustfmt::skip]
 const PROGRAM_TEST_CASES: &[ProgramTest] = &[
     (
@@ -364,7 +364,7 @@ const PROGRAM_TEST_CASES: &[ProgramTest] = &[
     ),
 ];
 
-// Go: compiler/program_test.go:446 TestProgram
+// Go: compiler/program_test.go:499 TestProgram
 // PORT: the Go subtests run on one map file system each. Here they run in
 // one child process with one map file system (the OS override is set once
 // per process); each subtest writes its files over the previous ones, and
@@ -422,7 +422,7 @@ fn test_program() {
     });
 }
 
-// Go: compiler/checkerpool_test.go:12 TestGetSourceFileForResolvedModuleUsesResolvedPath
+// Go: compiler/checkerpool_test.go:66 TestGetSourceFileForResolvedModuleUsesResolvedPath
 // (ts#64159). PORT: Go makes a `Program` with only `filesByPath`; the port
 // loads a program of the file, so the test runs in a child process.
 #[test]
@@ -504,7 +504,7 @@ fn test_get_source_file_for_resolved_module_empty_path_misses() {
     );
 }
 
-// Go: compiler/program_test.go:540 TestIncludeProcessorDiagnosticsWithMissingFileCasing
+// Go: compiler/program_test.go:598 TestIncludeProcessorDiagnosticsWithMissingFileCasing
 #[test]
 fn test_include_processor_diagnostics_with_missing_file_casing() {
     in_child(
@@ -634,7 +634,7 @@ fn test_collect_package_names_looks_up_the_scope_of_the_file_directory() {
     );
 }
 
-// Go: checker/checker_test.go:22 TestGetSymbolAtLocation
+// Go: checker/checker_test.go:23 TestGetSymbolAtLocation
 #[test]
 fn test_get_symbol_at_location() {
     in_child(module_path!(), "test_get_symbol_at_location", || {
@@ -700,12 +700,12 @@ foo.bar;";
     });
 }
 
-// PORT: no Go counterpart (followups11 item 1). Go `EagerJSDoc` (ast.go:1506)
+// PORT: no Go counterpart (followups11 item 1). Go `EagerJSDoc` (ast.go:1515)
 // reads the file's JSDoc cache, which also holds the comments that a lazy
-// parse (`resolveJSDoc`, ast.go:2672) added. The parser defers a TS comment
+// parse (`resolveJSDoc`, ast.go:2681) added. The parser defers a TS comment
 // whose `{@link}` its prefilter misses (`{@link<form feed>Foo}`). The call
 // `f()` before `f` reads that comment lazily (the `@deprecated` check), so
-// `checkSourceElementWorker` (checker.go:2321) sees the link and marks `Foo`
+// `checkSourceElementWorker` (checker.go:2335) sees the link and marks `Foo`
 // used. Go N reports nothing; before 6472f970b the port reported TS6133
 // "'Foo' is declared but its value is never read".
 #[test]
@@ -828,7 +828,7 @@ fn resolved_base_types(t: TypeId) -> Option<Vec<TypeId>> {
 // PORT: no Go test (followups22, R169 reviewer on basetype1). As
 // `test_has_base_type_reads_resolved_base_types_in_place`, but this one
 // installs its program as `tsc` does (`program::load`, one program in the
-// process). The answers must be Go `hasBaseType`'s (checker.go:19987).
+// process). The answers must be Go `hasBaseType`'s (checker.go:20258).
 #[test]
 fn test_has_base_type_reads_arena_base_types_in_place() {
     in_child(
@@ -883,7 +883,7 @@ fn test_has_base_type_reads_arena_base_types_in_place() {
 }
 
 // PORT: no Go test (basetype1). `has_base_type` (Go `hasBaseType`,
-// checker.go:19987) must run Go `getBaseTypes` (checker.go:19603) for each
+// checker.go:19987) must run Go `getBaseTypes` (checker.go:19901) for each
 // type that it visits, with its side effects in Go's order, and no other
 // type gets its base types resolved.
 #[test]
@@ -1199,7 +1199,7 @@ impl contentmapper::Project for FakeContentMapperHost {
     }
 }
 
-// Go: compiler/contentmapper_test.go:40 newContentMapperProgram
+// Go: compiler/contentmapper_test.go:42 newContentMapperProgram
 fn new_content_mapper_program(
     transform: FakeTransform,
     files: &[(&str, &str)],
@@ -1347,7 +1347,7 @@ fn test_content_mapper_virtual_extension_sets_implied_node_format() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:90 TestContentMapperDirectivesPreserveIncrementalGlobals
+// Go: compiler/contentmapper_test.go:848 TestContentMapperDirectivesPreserveIncrementalGlobals
 #[test]
 fn test_content_mapper_directives_preserve_incremental_globals() {
     in_child(
@@ -1432,7 +1432,7 @@ fn test_content_mapper_directives_preserve_incremental_globals() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:149 TestCompositeProjectContentMapperSupplementalRoots
+// Go: compiler/contentmapper_test.go:907 TestCompositeProjectContentMapperSupplementalRoots
 #[test]
 fn test_composite_project_content_mapper_supplemental_roots() {
     in_child(
@@ -1506,7 +1506,7 @@ fn test_composite_project_content_mapper_supplemental_roots() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:212 collectContentMapperDiagnostics
+// Go: compiler/contentmapper_test.go:970 collectContentMapperDiagnostics
 fn collect_content_mapper_diagnostics(program: &NewProgram) -> Vec<Diagnostic> {
     let ctx = context::background();
     let mut diagnostics = ls_program::get_syntactic_diagnostics(program, &ctx, Node::NIL);
@@ -1519,7 +1519,7 @@ fn collect_content_mapper_diagnostics(program: &NewProgram) -> Vec<Diagnostic> {
     diagnostics
 }
 
-// Go: compiler/contentmapper_test.go:221 TestContentMapperInvalidMappings
+// Go: compiler/contentmapper_test.go:979 TestContentMapperInvalidMappings
 #[test]
 fn test_content_mapper_invalid_mappings() {
     in_child(
@@ -1569,7 +1569,7 @@ fn test_content_mapper_invalid_mappings() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:247 TestContentMapperSourceFileState
+// Go: compiler/contentmapper_test.go:1005 TestContentMapperSourceFileState
 #[test]
 fn test_content_mapper_source_file_state() {
     in_child(
@@ -1649,7 +1649,7 @@ fn test_content_mapper_source_file_state() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:298 TestContentMapperProjectErrorDiagnostics
+// Go: compiler/contentmapper_test.go:1056 TestContentMapperProjectErrorDiagnostics
 #[test]
 fn test_content_mapper_project_error_diagnostics() {
     let tests = [

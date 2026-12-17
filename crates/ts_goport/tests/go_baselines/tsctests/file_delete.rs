@@ -1,5 +1,5 @@
 //! Port-only test of `handle_file_delete` (Go
-//! `incremental/programtosnapshot.go:170 handleFileDelete`).
+//! `incremental/programtosnapshot.go:174 handleFileDelete`).
 //!
 //! PORT: before ts#64845 Go stopped at the first gone file of a
 //! random-order `SyncMap`, so Go took the global branch with chance (gone

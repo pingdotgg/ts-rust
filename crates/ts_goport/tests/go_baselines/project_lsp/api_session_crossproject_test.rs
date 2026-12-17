@@ -1,11 +1,11 @@
 //! Port-only tests of a symbol of project A used in a request on project B
 //! (editfuzz4 triage G1, apisym1). Go hands the `*ast.Symbol` to B's checker
-//! (api/session.go:2439 handleGetTypeOfSymbol), which reads the bound
+//! (api/session.go:2981 handleGetTypeOfSymbol), which reads the bound
 //! declarations of any file. The port does the same: a symbol handle is
 //! valid in each checker. So B gets Go's answer also for a file version
 //! bound after its checker was made, and B's next answers do not change.
 //!
-//! ts#64518 (Go N' api/session.go:777 checkerSetup.resolveSymbolHandle): a
+//! ts#64518 (Go N' api/session.go:785 checkerSetup.resolveSymbolHandle): a
 //! binder symbol is now file-owned. Its reference names its source file,
 //! and a checker resolves it only through a file of its own program, so B
 //! answers a symbol of x.ts or m.d.ts (files of A only) with the client

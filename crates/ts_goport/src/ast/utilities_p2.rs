@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use goport_cell::known;
 
-// Go: ast/utilities.go:960 FindAncestor
+// Go: ast/utilities.go:958 FindAncestor
 /// Walks up the parents of a node to find the ancestor that matches the callback.
 pub fn find_ancestor(mut node: Node, mut callback: impl FnMut(Node) -> bool) -> Node {
     while node.is_some() {
@@ -15,7 +15,7 @@ pub fn find_ancestor(mut node: Node, mut callback: impl FnMut(Node) -> bool) -> 
     Node::NIL
 }
 
-// Go: ast/utilities.go:990 FindAncestorKind
+// Go: ast/utilities.go:988 FindAncestorKind
 /// Walks up the parents of a node to find the ancestor that matches the kind.
 pub fn find_ancestor_kind(mut node: Node, kind: SyntaxKind) -> Node {
     while node.is_some() {
@@ -27,7 +27,7 @@ pub fn find_ancestor_kind(mut node: Node, kind: SyntaxKind) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:1008 ToFindAncestorResult
+// Go: ast/utilities.go:1006 ToFindAncestorResult
 pub fn to_find_ancestor_result(b: bool) -> FindAncestorResult {
     if b {
         return FindAncestorResult::FIND_ANCESTOR_TRUE;
@@ -35,7 +35,7 @@ pub fn to_find_ancestor_result(b: bool) -> FindAncestorResult {
     FindAncestorResult::FIND_ANCESTOR_FALSE
 }
 
-// Go: ast/utilities.go:1016 FindAncestorOrQuit
+// Go: ast/utilities.go:1014 FindAncestorOrQuit
 /// Walks up the parents of a node to find the ancestor that matches the callback.
 pub fn find_ancestor_or_quit(
     mut node: Node,
@@ -53,7 +53,7 @@ pub fn find_ancestor_or_quit(
     Node::NIL
 }
 
-// Go: ast/utilities.go:1029 IsNodeDescendantOf
+// Go: ast/utilities.go:1027 IsNodeDescendantOf
 pub fn is_node_descendant_of(mut node: Node, ancestor: Node) -> bool {
     while node.is_some() {
         if node == ancestor {
@@ -64,7 +64,7 @@ pub fn is_node_descendant_of(mut node: Node, ancestor: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:1039 ModifierToFlag
+// Go: ast/utilities.go:1037 ModifierToFlag
 pub fn modifier_to_flag(token: SyntaxKind) -> ModifierFlags {
     match token {
         SyntaxKind::StaticKeyword => ModifierFlags::STATIC,
@@ -87,7 +87,7 @@ pub fn modifier_to_flag(token: SyntaxKind) -> ModifierFlags {
     }
 }
 
-// Go: ast/utilities.go:1077 ModifiersToFlags
+// Go: ast/utilities.go:1075 ModifiersToFlags
 pub fn modifiers_to_flags(modifiers: &[Node]) -> ModifierFlags {
     let mut flags = ModifierFlags::NONE;
     for modifier in modifiers {
@@ -96,28 +96,28 @@ pub fn modifiers_to_flags(modifiers: &[Node]) -> ModifierFlags {
     flags
 }
 
-// Go: ast/utilities.go:1085 HasSyntacticModifier
+// Go: ast/utilities.go:1083 HasSyntacticModifier
 pub fn has_syntactic_modifier(node: Node, flags: ModifierFlags) -> bool {
     node.modifier_flags().intersects(flags)
 }
 
-// Go: ast/utilities.go:1089 HasAccessorModifier
+// Go: ast/utilities.go:1087 HasAccessorModifier
 pub fn has_accessor_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::ACCESSOR)
 }
 
-// Go: ast/utilities.go:1093 HasStaticModifier
+// Go: ast/utilities.go:1091 HasStaticModifier
 pub fn has_static_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::STATIC)
 }
 
-// Go: ast/utilities.go:1097 IsStatic
+// Go: ast/utilities.go:1095 IsStatic
 pub fn is_static(node: Node) -> bool {
     // https://tc39.es/ecma262/#sec-static-semantics-isstatic
     is_class_element(node) && has_static_modifier(node) || is_class_static_block_declaration(node)
 }
 
-// Go: ast/utilities.go:1102 CanHaveSymbol
+// Go: ast/utilities.go:1100 CanHaveSymbol
 pub fn can_have_symbol(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -180,7 +180,7 @@ pub fn can_have_symbol(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:1121 CanHaveIllegalDecorators
+// Go: ast/utilities.go:1119 CanHaveIllegalDecorators
 pub fn can_have_illegal_decorators(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -205,7 +205,7 @@ pub fn can_have_illegal_decorators(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:1137 CanHaveIllegalModifiers
+// Go: ast/utilities.go:1135 CanHaveIllegalModifiers
 pub fn can_have_illegal_modifiers(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -217,7 +217,7 @@ pub fn can_have_illegal_modifiers(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:1149 CanHaveModifiers
+// Go: ast/utilities.go:1147 CanHaveModifiers
 pub fn can_have_modifiers(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -250,7 +250,7 @@ pub fn can_have_modifiers(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:1182 CanHaveDecorators
+// Go: ast/utilities.go:1180 CanHaveDecorators
 pub fn can_have_decorators(node: Node) -> bool {
     can_have_decorators_kind(node.kind())
 }
@@ -269,19 +269,19 @@ pub fn can_have_decorators_kind(kind: SyntaxKind) -> bool {
     )
 }
 
-// Go: ast/utilities.go:1196 IsFunctionOrModuleBlock
+// Go: ast/utilities.go:1194 IsFunctionOrModuleBlock
 pub fn is_function_or_module_block(node: Node) -> bool {
     is_source_file(node)
         || is_module_block(node)
         || is_block(node) && is_function_like(node.parent())
 }
 
-// Go: ast/utilities.go:1200 IsFunctionExpressionOrArrowFunction
+// Go: ast/utilities.go:1198 IsFunctionExpressionOrArrowFunction
 pub fn is_function_expression_or_arrow_function(node: Node) -> bool {
     is_function_expression(node) || is_arrow_function(node)
 }
 
-// Go: ast/utilities.go:1206 ForEachReturnStatement
+// Go: ast/utilities.go:1204 ForEachReturnStatement
 /// Warning: This has the same semantics as the forEach family of functions in
 /// that traversal terminates in the event that 'visitor' returns true.
 pub fn for_each_return_statement(body: Node, mut visitor: impl FnMut(Node) -> bool) -> bool {
@@ -311,7 +311,7 @@ pub fn for_each_return_statement(body: Node, mut visitor: impl FnMut(Node) -> bo
     traverse(body, &mut visitor)
 }
 
-// Go: ast/utilities.go:1222 GetRootDeclaration
+// Go: ast/utilities.go:1220 GetRootDeclaration
 pub fn get_root_declaration(mut node: Node) -> Node {
     while node.kind() == SyntaxKind::BindingElement {
         node = node.parent().parent();
@@ -319,7 +319,7 @@ pub fn get_root_declaration(mut node: Node) -> Node {
     node
 }
 
-// Go: ast/utilities.go:1229 GetCombinedModifierFlags
+// Go: ast/utilities.go:1227 GetCombinedModifierFlags
 pub fn get_combined_modifier_flags(node: Node) -> ModifierFlags {
     let mut node = get_root_declaration(node);
     let mut flags = node.modifier_flags();
@@ -336,7 +336,7 @@ pub fn get_combined_modifier_flags(node: Node) -> ModifierFlags {
     flags
 }
 
-// Go: ast/utilities.go:1245 GetCombinedNodeFlags
+// Go: ast/utilities.go:1243 GetCombinedNodeFlags
 pub fn get_combined_node_flags(node: Node) -> NodeFlags {
     let mut node = get_root_declaration(node);
     let mut flags = node.flags();
@@ -353,19 +353,19 @@ pub fn get_combined_node_flags(node: Node) -> NodeFlags {
     flags
 }
 
-// Go: ast/utilities.go:1262 IsVarAwaitUsing
+// Go: ast/utilities.go:1260 IsVarAwaitUsing
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of an `await using` declaration.
 pub fn is_var_await_using(node: Node) -> bool {
     get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::AWAIT_USING
 }
 
-// Go: ast/utilities.go:1267 IsVarUsing
+// Go: ast/utilities.go:1265 IsVarUsing
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `using` declaration.
 pub fn is_var_using(node: Node) -> bool {
     get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::USING
 }
 
-// Go: ast/utilities.go:1272 GetJSDocDeprecatedTag
+// Go: ast/utilities.go:1270 GetJSDocDeprecatedTag
 /// Returns the first @deprecated JSDoc tag for the given node, or nil if none exists.
 pub fn get_js_doc_deprecated_tag(node: Node) -> Node {
     for jsdoc in node.js_doc(Node::NIL) {
@@ -378,7 +378,7 @@ pub fn get_js_doc_deprecated_tag(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:1289 IsDeprecatedDeclaration
+// Go: ast/utilities.go:1287 IsDeprecatedDeclaration
 /// Reports whether the given declaration is marked as @deprecated.
 /// It checks NodeFlagsPossiblyContainsDeprecatedTag on combined node flags, then confirms
 /// by walking up to find the node with the flag and performing a JSDoc lookup.
@@ -386,7 +386,7 @@ pub fn is_deprecated_declaration(declaration: Node) -> bool {
     is_deprecated_declaration_with_cached_flags(declaration, get_combined_node_flags(declaration))
 }
 
-// Go: ast/utilities.go:1295 IsDeprecatedDeclarationWithCachedFlags
+// Go: ast/utilities.go:1293 IsDeprecatedDeclarationWithCachedFlags
 /// The core logic for IsDeprecatedDeclaration, parameterized on pre-computed
 /// combined flags so the checker can supply cached flags.
 pub fn is_deprecated_declaration_with_cached_flags(
@@ -410,26 +410,26 @@ pub fn is_deprecated_declaration_with_cached_flags(
     false
 }
 
-// Go: ast/utilities.go:1310 IsVarConst
+// Go: ast/utilities.go:1308 IsVarConst
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `const` declaration.
 pub fn is_var_const(node: Node) -> bool {
     get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::CONST
 }
 
-// Go: ast/utilities.go:1315 IsVarConstLike
+// Go: ast/utilities.go:1313 IsVarConstLike
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `const`, `using` or `await using` declaration.
 pub fn is_var_const_like(node: Node) -> bool {
     let flags = get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED;
     flags == NodeFlags::CONST || flags == NodeFlags::USING || flags == NodeFlags::AWAIT_USING
 }
 
-// Go: ast/utilities.go:1324 IsVarLet
+// Go: ast/utilities.go:1322 IsVarLet
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `let` declaration.
 pub fn is_var_let(node: Node) -> bool {
     get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::LET
 }
 
-// Go: ast/utilities.go:1328 IsImportMeta
+// Go: ast/utilities.go:1326 IsImportMeta
 pub fn is_import_meta(node: Node) -> bool {
     if node.kind() == SyntaxKind::MetaProperty {
         return node.keyword_token() == SyntaxKind::ImportKeyword && node.name().text() == "meta";
@@ -437,7 +437,7 @@ pub fn is_import_meta(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:1335 WalkUpBindingElementsAndPatterns
+// Go: ast/utilities.go:1333 WalkUpBindingElementsAndPatterns
 pub fn walk_up_binding_elements_and_patterns(binding: Node) -> Node {
     let mut node = binding.parent();
     while is_binding_element(node.parent()) {
@@ -446,18 +446,18 @@ pub fn walk_up_binding_elements_and_patterns(binding: Node) -> Node {
     node.parent()
 }
 
-// Go: ast/utilities.go:1343 IsSourceFileJS
+// Go: ast/utilities.go:1341 IsSourceFileJS
 pub fn is_source_file_js(file: Node) -> bool {
     let script_kind = with_source_file_info(file, |info| info.script_kind);
     script_kind == ScriptKind::JS || script_kind == ScriptKind::JSX
 }
 
-// Go: ast/utilities.go:1347 IsInJSFile
+// Go: ast/utilities.go:1345 IsInJSFile
 pub fn is_in_js_file(node: Node) -> bool {
     node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
 }
 
-// Go: ast/utilities.go:1351 IsDeclaration
+// Go: ast/utilities.go:1349 IsDeclaration
 #[inline]
 pub fn is_declaration(node: Node) -> bool {
     if node.kind() == SyntaxKind::TypeParameter {
@@ -466,7 +466,7 @@ pub fn is_declaration(node: Node) -> bool {
     is_declaration_node(node)
 }
 
-// Go: ast/utilities.go:1359 IsDeclarationName
+// Go: ast/utilities.go:1357 IsDeclarationName
 /// True if `name` is the name of a declaration node.
 pub fn is_declaration_name(name: Node) -> bool {
     !matches!(
@@ -478,7 +478,7 @@ pub fn is_declaration_name(name: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:1364 IsDeclarationNameOrImportPropertyName
+// Go: ast/utilities.go:1362 IsDeclarationNameOrImportPropertyName
 /// Like 'isDeclarationName', but returns true for LHS of `import { x as y }` or `export { x as y }`.
 pub fn is_declaration_name_or_import_property_name(name: Node) -> bool {
     match name.parent().kind() {
@@ -492,7 +492,7 @@ pub fn is_declaration_name_or_import_property_name(name: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:1373 IsLiteralComputedPropertyDeclarationName
+// Go: ast/utilities.go:1371 IsLiteralComputedPropertyDeclarationName
 pub fn is_literal_computed_property_declaration_name(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -505,25 +505,25 @@ pub fn is_literal_computed_property_declaration_name(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:1379 IsExternalModuleImportEqualsDeclaration
+// Go: ast/utilities.go:1377 IsExternalModuleImportEqualsDeclaration
 pub fn is_external_module_import_equals_declaration(node: Node) -> bool {
     node.kind() == SyntaxKind::ImportEqualsDeclaration
         && node.module_reference().kind() == SyntaxKind::ExternalModuleReference
 }
 
-// Go: ast/utilities.go:1383 IsModuleOrEnumDeclaration
+// Go: ast/utilities.go:1381 IsModuleOrEnumDeclaration
 pub fn is_module_or_enum_declaration(node: Node) -> bool {
     node.kind() == SyntaxKind::ModuleDeclaration || node.kind() == SyntaxKind::EnumDeclaration
 }
 
-// Go: ast/utilities.go:1387 IsLiteralImportTypeNode
+// Go: ast/utilities.go:1385 IsLiteralImportTypeNode
 pub fn is_literal_import_type_node(node: Node) -> bool {
     is_import_type_node(node)
         && is_literal_type_node(node.argument())
         && is_string_literal(node.argument().literal())
 }
 
-// Go: ast/utilities.go:1391 IsJsxTagName
+// Go: ast/utilities.go:1389 IsJsxTagName
 pub fn is_jsx_tag_name(node: Node) -> bool {
     let parent = node.parent();
     match parent.kind() {
@@ -534,32 +534,32 @@ pub fn is_jsx_tag_name(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:1400 IsImportOrExportSpecifier
+// Go: ast/utilities.go:1398 IsImportOrExportSpecifier
 pub fn is_import_or_export_specifier(node: Node) -> bool {
     is_import_specifier(node) || is_export_specifier(node)
 }
 
-// Go: ast/utilities.go:1408 IsExportsIdentifier
+// Go: ast/utilities.go:1406 IsExportsIdentifier
 pub fn is_exports_identifier(node: Node) -> bool {
     is_identifier(node) && node.name_text().0 == known!("exports")
 }
 
-// Go: ast/utilities.go:1412 IsModuleIdentifier
+// Go: ast/utilities.go:1410 IsModuleIdentifier
 pub fn is_module_identifier(node: Node) -> bool {
     is_identifier(node) && node.name_text().0 == known!("module")
 }
 
-// Go: ast/utilities.go:1416 IsThisIdentifier
+// Go: ast/utilities.go:1414 IsThisIdentifier
 pub fn is_this_identifier(node: Node) -> bool {
     is_identifier(node) && node.name_text().0 == known!("this")
 }
 
-// Go: ast/utilities.go:1420 IsThisParameter
+// Go: ast/utilities.go:1418 IsThisParameter
 pub fn is_this_parameter(node: Node) -> bool {
     is_parameter_declaration(node) && node.name().is_some() && is_this_identifier(node.name())
 }
 
-// Go: ast/utilities.go:1424 IsBindableStaticAccessExpression
+// Go: ast/utilities.go:1422 IsBindableStaticAccessExpression
 pub fn is_bindable_static_access_expression(node: Node, exclude_this_keyword: bool) -> bool {
     is_property_access_expression(node)
         && (!exclude_this_keyword && node.expression().kind() == SyntaxKind::ThisKeyword
@@ -571,7 +571,7 @@ pub fn is_bindable_static_access_expression(node: Node, exclude_this_keyword: bo
         || is_bindable_static_element_access_expression(node, exclude_this_keyword)
 }
 
-// Go: ast/utilities.go:1430 IsBindableStaticElementAccessExpression
+// Go: ast/utilities.go:1428 IsBindableStaticElementAccessExpression
 pub fn is_bindable_static_element_access_expression(
     node: Node,
     exclude_this_keyword: bool,
@@ -585,7 +585,7 @@ pub fn is_bindable_static_element_access_expression(
             ))
 }
 
-// Go: ast/utilities.go:1437 IsPrototypeAccess
+// Go: ast/utilities.go:1435 IsPrototypeAccess
 pub fn is_prototype_access(node: Node) -> bool {
     if is_bindable_static_access_expression(node, false /*excludeThisKeyword*/) {
         let name = get_element_or_property_access_name(node);
@@ -596,19 +596,19 @@ pub fn is_prototype_access(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:1446 IsLiteralLikeElementAccess
+// Go: ast/utilities.go:1444 IsLiteralLikeElementAccess
 pub fn is_literal_like_element_access(node: Node) -> bool {
     is_element_access_expression(node)
         && is_string_or_numeric_literal_like(node.argument_expression())
 }
 
-// Go: ast/utilities.go:1450 IsBindableStaticNameExpression
+// Go: ast/utilities.go:1448 IsBindableStaticNameExpression
 pub fn is_bindable_static_name_expression(node: Node, exclude_this_keyword: bool) -> bool {
     is_entity_name_expression(node)
         || is_bindable_static_access_expression(node, exclude_this_keyword)
 }
 
-// Go: ast/utilities.go:1456 GetElementOrPropertyAccessName
+// Go: ast/utilities.go:1454 GetElementOrPropertyAccessName
 /// Does not handle signed numeric names like `a[+0]` - handling those would require handling prefix unary expressions
 /// throughout late binding handling as well, which is awkward (but ultimately probably doable if there is demand)
 pub fn get_element_or_property_access_name(node: Node) -> Node {
@@ -631,12 +631,12 @@ pub fn get_element_or_property_access_name(node: Node) -> Node {
     panic!("Unhandled case in GetElementOrPropertyAccessName")
 }
 
-// Go: ast/utilities.go:1479 IsExpressionWithTypeArgumentsInClassExtendsClause
+// Go: ast/utilities.go:1477 IsExpressionWithTypeArgumentsInClassExtendsClause
 pub fn is_expression_with_type_arguments_in_class_extends_clause(node: Node) -> bool {
     try_get_class_extending_expression_with_type_arguments(node).is_some()
 }
 
-// Go: ast/utilities.go:1483 TryGetClassExtendingExpressionWithTypeArguments
+// Go: ast/utilities.go:1481 TryGetClassExtendingExpressionWithTypeArguments
 pub fn try_get_class_extending_expression_with_type_arguments(node: Node) -> Node {
     if !is_expression_with_type_arguments(node) {
         return Node::NIL;
@@ -649,7 +649,7 @@ pub fn try_get_class_extending_expression_with_type_arguments(node: Node) -> Nod
     Node::NIL
 }
 
-// Go: ast/utilities.go:1494 TryGetClassImplementingOrExtendingHeritageClauseElement
+// Go: ast/utilities.go:1492 TryGetClassImplementingOrExtendingHeritageClauseElement
 /// Returns `(class, isImplements)`.
 pub fn try_get_class_implementing_or_extending_heritage_clause_element(node: Node) -> (Node, bool) {
     if (is_expression_with_type_arguments(node) || is_type_reference_node(node))
@@ -664,7 +664,7 @@ pub fn try_get_class_implementing_or_extending_heritage_clause_element(node: Nod
     (Node::NIL, false)
 }
 
-// Go: ast/utilities.go:1502 GetNameOfDeclaration
+// Go: ast/utilities.go:1500 GetNameOfDeclaration
 pub fn get_name_of_declaration(declaration: Node) -> Node {
     if declaration.is_nil() {
         return Node::NIL;
@@ -682,7 +682,7 @@ pub fn get_name_of_declaration(declaration: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:1516 GetNonAssignedNameOfDeclaration
+// Go: ast/utilities.go:1514 GetNonAssignedNameOfDeclaration
 pub fn get_non_assigned_name_of_declaration(declaration: Node) -> Node {
     // !!!
     match declaration.kind() {
@@ -717,7 +717,7 @@ pub fn get_non_assigned_name_of_declaration(declaration: Node) -> Node {
     declaration.name()
 }
 
-// Go: ast/utilities.go:1541 GetAssignedName
+// Go: ast/utilities.go:1539 GetAssignedName
 pub fn get_assigned_name(node: Node) -> Node {
     let parent = node.parent();
     if parent.is_some() {
@@ -760,7 +760,7 @@ pub fn get_assigned_name(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:1596 GetAssignmentDeclarationKind
+// Go: ast/utilities.go:1594 GetAssignmentDeclarationKind
 pub fn get_assignment_declaration_kind(node: Node) -> JSDeclarationKind {
     match node.kind() {
         SyntaxKind::BinaryExpression => {
@@ -808,7 +808,7 @@ pub fn get_assignment_declaration_kind(node: Node) -> JSDeclarationKind {
     JSDeclarationKind::NONE
 }
 
-// Go: ast/utilities.go:1630 IsBindableObjectDefinePropertyCall
+// Go: ast/utilities.go:1628 IsBindableObjectDefinePropertyCall
 pub fn is_bindable_object_define_property_call(node: Node) -> bool {
     let args = node.arguments();
     if args.len() == 3 {
@@ -826,7 +826,7 @@ pub fn is_bindable_object_define_property_call(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:1651 HasDynamicName
+// Go: ast/utilities.go:1649 HasDynamicName
 /// A declaration has a dynamic name if all of the following are true:
 ///   1. The declaration has a computed property name.
 ///   2. The computed name is *not* expressed as a StringLiteral.
@@ -838,7 +838,7 @@ pub fn has_dynamic_name(declaration: Node) -> bool {
     name.is_some() && is_dynamic_name(name)
 }
 
-// Go: ast/utilities.go:1656 IsDynamicName
+// Go: ast/utilities.go:1654 IsDynamicName
 pub fn is_dynamic_name(name: Node) -> bool {
     let expr = match name.kind() {
         SyntaxKind::ComputedPropertyName => name.expression(),
@@ -848,12 +848,12 @@ pub fn is_dynamic_name(name: Node) -> bool {
     !is_string_or_numeric_literal_like(expr) && !is_signed_numeric_literal(expr)
 }
 
-// Go: ast/utilities.go:1669 IsEntityNameExpression
+// Go: ast/utilities.go:1667 IsEntityNameExpression
 pub fn is_entity_name_expression(node: Node) -> bool {
     is_entity_name_expression_ex(node, false /*allowJS*/)
 }
 
-// Go: ast/utilities.go:1673 IsEntityNameExpressionEx
+// Go: ast/utilities.go:1671 IsEntityNameExpressionEx
 pub fn is_entity_name_expression_ex(node: Node, allow_js: bool) -> bool {
     is_identifier(node)
         || is_property_access_entity_name_expression(node, allow_js)
@@ -862,21 +862,21 @@ pub fn is_entity_name_expression_ex(node: Node, allow_js: bool) -> bool {
                 || is_element_access_entity_name_expression(node, allow_js))
 }
 
-// Go: ast/utilities.go:1679 IsPropertyAccessEntityNameExpression
+// Go: ast/utilities.go:1677 IsPropertyAccessEntityNameExpression
 pub fn is_property_access_entity_name_expression(node: Node, allow_js: bool) -> bool {
     is_property_access_expression(node)
         && is_identifier(node.name())
         && is_entity_name_expression_ex(node.expression(), allow_js)
 }
 
-// Go: ast/utilities.go:1683 isElementAccessEntityNameExpression
+// Go: ast/utilities.go:1681 isElementAccessEntityNameExpression
 pub fn is_element_access_entity_name_expression(node: Node, allow_js: bool) -> bool {
     is_element_access_expression(node)
         && is_string_or_numeric_literal_like(node.argument_expression())
         && is_entity_name_expression_ex(node.expression(), allow_js)
 }
 
-// Go: ast/utilities.go:1687 IsDottedName
+// Go: ast/utilities.go:1685 IsDottedName
 pub fn is_dotted_name(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::Identifier
@@ -890,18 +890,18 @@ pub fn is_dotted_name(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:1707 IsAmbientModule
+// Go: ast/utilities.go:1695 IsAmbientModule
 pub fn is_ambient_module(node: Node) -> bool {
     is_module_declaration(node)
         && (node.name().kind() == SyntaxKind::StringLiteral || is_global_scope_augmentation(node))
 }
 
-// Go: ast/utilities.go:1711 IsAmbientModuleSymbolName
+// Go: ast/utilities.go:1699 IsAmbientModuleSymbolName
 pub fn is_ambient_module_symbol_name(s: &str) -> bool {
     try_get_ambient_module_name_from_symbol_name(s).is_some()
 }
 
-// Go: ast/utilities.go:1718 TryGetAmbientModuleNameFromSymbolName (ts#63931)
+// Go: ast/utilities.go:1706 TryGetAmbientModuleNameFromSymbolName (ts#63931)
 // Ambient module symbols are either of the form `"modulename"` or `InternalSymbolNamePrefix + "\"modulename\"pattern@nodeId"`;
 // see `getDeclarationName`.
 // PORT: `(string, bool)` returns `Option<&str>`. `s` is the port form of the
@@ -923,7 +923,7 @@ pub fn try_get_ambient_module_name_from_symbol_name(s: &str) -> Option<&str> {
     Some(&rest[..marker_index])
 }
 
-// Go: ast/utilities.go:1735 IsExternalModule
+// Go: ast/utilities.go:1723 IsExternalModule
 /// PORT: Go takes `*SourceFile`; this takes the SourceFile node.
 pub fn is_external_module(file: Node) -> bool {
     with_source_file_info(file, |info| info.external_module_indicator.is_some())
@@ -934,12 +934,12 @@ fn is_common_js_module(file: Node) -> bool {
     source_file(file).common_js_module_indicator().is_some()
 }
 
-// Go: ast/utilities.go:1739 IsExternalOrCommonJSModule
+// Go: ast/utilities.go:1727 IsExternalOrCommonJSModule
 pub fn is_external_or_common_js_module(file: Node) -> bool {
     is_external_module(file) || is_common_js_module(file)
 }
 
-// Go: ast/utilities.go:1744 IsEffectiveExternalModule
+// Go: ast/utilities.go:1732 IsEffectiveExternalModule
 // TODO(Go): Should we deprecate `IsExternalOrCommonJSModule` in favor of this function?
 pub fn is_effective_external_module(node: Node, compiler_options: &CompilerOptions) -> bool {
     is_external_module(node)
@@ -947,12 +947,12 @@ pub fn is_effective_external_module(node: Node, compiler_options: &CompilerOptio
             && is_common_js_module(node))
 }
 
-// Go: ast/utilities.go:1748 isCommonJSContainingModuleKind
+// Go: ast/utilities.go:1736 isCommonJSContainingModuleKind
 pub fn is_common_js_containing_module_kind(kind: ModuleKind) -> bool {
     kind == ModuleKind::COMMON_JS || ModuleKind::NODE16 <= kind && kind <= ModuleKind::NODE_NEXT
 }
 
-// Go: ast/utilities.go:1752 IsExternalModuleIndicator
+// Go: ast/utilities.go:1740 IsExternalModuleIndicator
 pub fn is_external_module_indicator(node: Node) -> bool {
     // Exported top-level member indicates moduleness
     is_any_import_or_re_export(node)
@@ -960,7 +960,7 @@ pub fn is_external_module_indicator(node: Node) -> bool {
         || has_syntactic_modifier(node, ModifierFlags::EXPORT)
 }
 
-// Go: ast/utilities.go:1757 IsExportNamespaceAsDefaultDeclaration
+// Go: ast/utilities.go:1745 IsExportNamespaceAsDefaultDeclaration
 pub fn is_export_namespace_as_default_declaration(node: Node) -> bool {
     if is_export_declaration(node) {
         let export_clause = node.export_clause();
@@ -970,12 +970,12 @@ pub fn is_export_namespace_as_default_declaration(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:1765 IsGlobalScopeAugmentation
+// Go: ast/utilities.go:1753 IsGlobalScopeAugmentation
 pub fn is_global_scope_augmentation(node: Node) -> bool {
     is_module_declaration(node) && node.keyword() == SyntaxKind::GlobalKeyword
 }
 
-// Go: ast/utilities.go:1769 IsModuleAugmentationExternal
+// Go: ast/utilities.go:1757 IsModuleAugmentationExternal
 pub fn is_module_augmentation_external(node: Node) -> bool {
     // external module augmentation is a ambient module declaration that is either:
     // - defined in the top level scope and source file is an external module
@@ -992,34 +992,34 @@ pub fn is_module_augmentation_external(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:1783 IsModuleWithStringLiteralName
+// Go: ast/utilities.go:1771 IsModuleWithStringLiteralName
 pub fn is_module_with_string_literal_name(node: Node) -> bool {
     is_module_declaration(node) && node.name().kind() == SyntaxKind::StringLiteral
 }
 
-// Go: ast/utilities.go:1787 GetContainingClass
+// Go: ast/utilities.go:1775 GetContainingClass
 pub fn get_containing_class(node: Node) -> Node {
     find_ancestor(node.parent(), is_class_like)
 }
 
-// Go: ast/utilities.go:1791 GetExtendsHeritageClauseElements
+// Go: ast/utilities.go:1779 GetExtendsHeritageClauseElements
 pub fn get_extends_heritage_clause_elements(node: Node) -> NodeSlice {
     get_heritage_elements(node, SyntaxKind::ExtendsKeyword)
 }
 
-// Go: ast/utilities.go:1795 GetImplementsHeritageClauseElements
+// Go: ast/utilities.go:1783 GetImplementsHeritageClauseElements
 pub fn get_implements_heritage_clause_elements(node: Node) -> NodeSlice {
     get_heritage_elements(node, SyntaxKind::ImplementsKeyword)
 }
 
-// Go: ast/utilities.go:1799 GetHeritageElements
+// Go: ast/utilities.go:1787 GetHeritageElements
 /// Go returns `[]*HeritageClauseElement`: ExpressionWithTypeArguments or
 /// TypeReference nodes (tsgo#4797).
 pub fn get_heritage_elements(node: Node, kind: SyntaxKind) -> NodeSlice {
     get_heritage_clause(node, kind).types().nodes()
 }
 
-// Go: ast/utilities.go:1808 GetHeritageClauseElementName
+// Go: ast/utilities.go:1796 GetHeritageClauseElementName
 /// GetHeritageClauseElementName returns the expression or type name of a heritage clause element.
 pub fn get_heritage_clause_element_name(node: Node) -> Node {
     if is_type_reference_node(node) {
@@ -1028,7 +1028,7 @@ pub fn get_heritage_clause_element_name(node: Node) -> Node {
     node.expression()
 }
 
-// Go: ast/utilities.go:1815 IsNameOfHeritageClauseTypeReference
+// Go: ast/utilities.go:1803 IsNameOfHeritageClauseTypeReference
 pub fn is_name_of_heritage_clause_type_reference(mut node: Node) -> bool {
     let mut parent = node.parent();
     while parent.kind() == SyntaxKind::QualifiedName {
@@ -1040,7 +1040,7 @@ pub fn is_name_of_heritage_clause_type_reference(mut node: Node) -> bool {
         && parent.parent().kind() == SyntaxKind::HeritageClause
 }
 
-// Go: ast/utilities.go:1824 GetHeritageClause
+// Go: ast/utilities.go:1812 GetHeritageClause
 pub fn get_heritage_clause(node: Node, kind: SyntaxKind) -> Node {
     for clause in get_heritage_clauses(node).nodes() {
         if clause.token() == kind {
@@ -1050,7 +1050,7 @@ pub fn get_heritage_clause(node: Node, kind: SyntaxKind) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:1836 getHeritageClauses
+// Go: ast/utilities.go:1824 getHeritageClauses
 pub fn get_heritage_clauses(node: Node) -> NodeList {
     match node.kind() {
         SyntaxKind::ClassDeclaration
@@ -1060,7 +1060,7 @@ pub fn get_heritage_clauses(node: Node) -> NodeList {
     }
 }
 
-// Go: ast/utilities.go:1848 IsPartOfTypeQuery
+// Go: ast/utilities.go:1836 IsPartOfTypeQuery
 pub fn is_part_of_type_query(mut node: Node) -> bool {
     while node.kind() == SyntaxKind::QualifiedName || node.kind() == SyntaxKind::Identifier {
         node = node.parent();
@@ -1068,7 +1068,7 @@ pub fn is_part_of_type_query(mut node: Node) -> bool {
     node.kind() == SyntaxKind::TypeQuery
 }
 
-// Go: ast/utilities.go:1862 IsPartOfParameterDeclaration
+// Go: ast/utilities.go:1850 IsPartOfParameterDeclaration
 /// This function returns true if the this node's root declaration is a parameter.
 /// For example, passing a `ParameterDeclaration` will return true, as will passing a
 /// binding element that is a child of a `ParameterDeclaration`.
@@ -1078,7 +1078,7 @@ pub fn is_part_of_parameter_declaration(node: Node) -> bool {
     get_root_declaration(node).kind() == SyntaxKind::Parameter
 }
 
-// Go: ast/utilities.go:1866 IsInTopLevelContext
+// Go: ast/utilities.go:1854 IsInTopLevelContext
 pub fn is_in_top_level_context(mut node: Node) -> bool {
     // The name of a class or function declaration is a BindingIdentifier in its surrounding scope.
     if is_identifier(node) {
@@ -1096,7 +1096,7 @@ pub fn is_in_top_level_context(mut node: Node) -> bool {
     is_source_file(container)
 }
 
-// Go: ast/utilities.go:1878 GetThisContainer
+// Go: ast/utilities.go:1866 GetThisContainer
 pub fn get_this_container(
     mut node: Node,
     include_arrow_functions: bool,

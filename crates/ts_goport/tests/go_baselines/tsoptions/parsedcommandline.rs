@@ -12,7 +12,7 @@ use super::tsoptionstest::{
     Subtests, file_map, get_parsed_command_line, new_vfs_parse_config_host, vfs_from_map,
 };
 
-// Go: parsedcommandline_test.go:13 TestParsedCommandLine
+// Go: parsedcommandline_test.go:15 TestParsedCommandLine
 #[test]
 fn parsed_command_line() {
     let mut t = Subtests::new("TestParsedCommandLine");
@@ -260,7 +260,7 @@ fn parsed_command_line() {
     t.finish();
 }
 
-// Go: parsedcommandline_test.go:47 assertMatches (closure in TestParsedCommandLine)
+// Go: parsedcommandline_test.go:49 assertMatches (closure in TestParsedCommandLine)
 // PORT: Go `assert.Equal` is fatal, so the first mismatch panics.
 fn assert_matches(
     parsed_command_line: &ParsedCommandLine,

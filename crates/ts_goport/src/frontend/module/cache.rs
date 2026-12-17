@@ -6,10 +6,10 @@ use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
 use std::sync::Arc;
 
-// Go: module/cache.go:10 ModeAwareCache
+// Go: module/cache.go:11 ModeAwareCache
 pub type ModeAwareCache<T> = FxHashMap<ModeAwareCacheKey, T>;
 
-// Go: module/cache.go:12 moduleResolutionCacheKey
+// Go: module/cache.go:13 moduleResolutionCacheKey
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleResolutionCacheKey {
     pub containing_directory: String,
@@ -89,7 +89,7 @@ impl ModuleResolutionCacheKey {
     }
 }
 
-// Go: module/cache.go:19 moduleResolutionCache
+// Go: module/cache.go:20 moduleResolutionCache
 // PORT: Go `collections.SyncMap` is a plain map behind a `RefCell`, so the
 // `DefaultResolver` methods can take `&self`. Cached Go pointers are `Arc`: parse
 // workers share them (`SharedResolutionCache`), and checker threads read
@@ -100,20 +100,20 @@ pub struct ModuleResolutionCache {
 }
 
 impl ModuleResolutionCache {
-    // Go: module/cache.go:23 moduleResolutionCache.Get
+    // Go: module/cache.go:24 moduleResolutionCache.Get
     #[must_use]
     pub fn get(&self, key: &dyn ModuleKey) -> Option<Arc<ResolvedModule>> {
         self.cache.borrow().get(key).cloned()
     }
 
-    // Go: module/cache.go:27 moduleResolutionCache.Set
+    // Go: module/cache.go:28 moduleResolutionCache.Set
     // PORT: Go `LoadOrStore`: the first stored value wins.
     pub fn set(&self, key: ModuleResolutionCacheKey, value: Arc<ResolvedModule>) {
         self.cache.borrow_mut().entry(key).or_insert(value);
     }
 }
 
-// Go: module/cache.go:31 typeRefDirectiveResolutionCacheKey
+// Go: module/cache.go:32 typeRefDirectiveResolutionCacheKey
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TypeRefDirectiveResolutionCacheKey {
     pub containing_directory: String,
@@ -123,7 +123,7 @@ pub struct TypeRefDirectiveResolutionCacheKey {
     pub from_inferred_types_containing_file: bool,
 }
 
-// Go: module/cache.go:39 typeRefDirectiveResolutionCache
+// Go: module/cache.go:40 typeRefDirectiveResolutionCache
 // PORT: see `ModuleResolutionCache`.
 #[derive(Default)]
 pub struct TypeRefDirectiveResolutionCache {
@@ -132,7 +132,7 @@ pub struct TypeRefDirectiveResolutionCache {
 }
 
 impl TypeRefDirectiveResolutionCache {
-    // Go: module/cache.go:43 typeRefDirectiveResolutionCache.Get
+    // Go: module/cache.go:44 typeRefDirectiveResolutionCache.Get
     #[must_use]
     pub fn get(
         &self,
@@ -141,7 +141,7 @@ impl TypeRefDirectiveResolutionCache {
         self.cache.borrow().get(key).cloned()
     }
 
-    // Go: module/cache.go:47 typeRefDirectiveResolutionCache.Set
+    // Go: module/cache.go:48 typeRefDirectiveResolutionCache.Set
     // PORT: Go `Store`: the last stored value wins.
     pub fn set(
         &self,
@@ -152,7 +152,7 @@ impl TypeRefDirectiveResolutionCache {
     }
 }
 
-// Go: module/cache.go:51 parsedPatternsCache
+// Go: module/cache.go:52 parsedPatternsCache
 // PORT: Go keys the `SyncMap` by the `*OrderedMap` of `paths`, and the key
 // keeps that map alive. The Rust `paths` map is a field of the
 // `CompilerOptions`, so the key is the address of that field (0 for a nil
@@ -163,7 +163,7 @@ pub struct ParsedPatternsCache {
 }
 
 impl ParsedPatternsCache {
-    // Go: module/cache.go:55 parsedPatternsCache.Get
+    // Go: module/cache.go:56 parsedPatternsCache.Get
     // PORT: Go takes `compilerOptions.Paths`; this takes the options that
     // own it (see the type).
     pub fn get(&self, compiler_options: &Arc<CompilerOptions>) -> Rc<ParsedPatterns> {
@@ -191,7 +191,7 @@ impl ParsedPatternsCache {
     }
 }
 
-// Go: module/cache.go:63 ResolutionData (ts#64519)
+// Go: module/cache.go:64 ResolutionData (ts#64519)
 /// The part of a resolver that a program keeps and that later resolvers
 /// share (`new_resolver`): the options and the package.json cache. It holds
 /// no host and no resolution caches.
@@ -211,7 +211,7 @@ pub struct ResolutionData {
     pub package_json_info_cache: Rc<InfoCache>,
 }
 
-// Go: module/cache.go:72 newResolutionData (ts#64519)
+// Go: module/cache.go:74 newResolutionData (ts#64519)
 // PORT: Go keeps a nil `CompilerOptions` and panics at its first use; this
 // panics now (as `new_resolver` did).
 pub(crate) fn new_resolution_data(opts: &ResolverOptions) -> ResolutionData {
@@ -234,7 +234,7 @@ pub(crate) fn new_resolution_data(opts: &ResolverOptions) -> ResolutionData {
     }
 }
 
-// Go: module/cache.go:86 (*ResolutionData).Clone (ts#64519)
+// Go: module/cache.go:90 (*ResolutionData).Clone (ts#64519)
 /// The same data with a copy of the package.json cache table
 /// (`InfoCache::clone`).
 impl Clone for ResolutionData {
@@ -251,7 +251,7 @@ impl Clone for ResolutionData {
 }
 
 impl ResolutionData {
-    // Go: module/cache.go:97 (*ResolutionData).PackageJsonCacheEntries (ts#64519)
+    // Go: module/cache.go:101 (*ResolutionData).PackageJsonCacheEntries (ts#64519)
     // PORT: the loader's resolver also lists the package.json lookups of the
     // parse worker answers that it took
     // (`DefaultResolver::package_json_cache_entries`). They are in its
@@ -273,7 +273,7 @@ impl ResolutionData {
     }
 }
 
-// Go: module/resolver.go:335 DefaultResolver (the caches; ts#64519 moves
+// Go: module/resolver.go:346 DefaultResolver (the caches; ts#64519 moves
 // them there from module/cache.go:62 caches at 673a5f17d713)
 // PORT: the Go fields `moduleResolutionCache`, `typeRefDirectiveResolutionCache`
 // and `parsedPatternsForPaths` of `DefaultResolver`, with the Rust-only
@@ -679,7 +679,7 @@ impl Caches {
     }
 }
 
-// Go: module/cache.go:19 moduleResolutionCache and :40
+// Go: module/cache.go:20 moduleResolutionCache and :40
 // typeRefDirectiveResolutionCache, the `SyncMap`s themselves.
 // PORT: Go shares one resolver, and so these maps, between all parse tasks
 // of a program. The Rust loader resolves on one thread with `Rc` values
@@ -1522,9 +1522,9 @@ impl Caches {
 }
 
 // Go: module/cache.go:74 newCaches (at 673a5f17d713; removed by ts#64519,
-// which makes it newResolutionData, module/cache.go:72 `new_resolution_data`)
+// which makes it newResolutionData, module/cache.go:74 `new_resolution_data`)
 
-// Go: module/cache.go:101 getRedirectConfigName
+// Go: module/cache.go:105 getRedirectConfigName
 #[must_use]
 pub fn get_redirect_config_name(redirect: Option<&dyn ModuleResolvedProjectReference>) -> String {
     match redirect {

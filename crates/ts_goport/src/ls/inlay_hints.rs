@@ -6,7 +6,7 @@ use crate::frontend::stringutil_ls;
 use crate::spanmap::Feature;
 
 impl LanguageService {
-    // Go: ls/inlay_hints.go:25 ProvideInlayHint
+    // Go: ls/inlay_hints.go:24 ProvideInlayHint
     pub fn provide_inlay_hint(
         &self,
         ctx: &Context,
@@ -65,7 +65,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/inlay_hints.go:61 inlayHintState
+// Go: ls/inlay_hints.go:60 inlayHintState
 // PORT: Go `checker *checker.Checker` is the leased checker, borrowed for the
 // request (`&mut Checker`).
 struct InlayHintState<'a> {
@@ -79,7 +79,7 @@ struct InlayHintState<'a> {
     result: Vec<lsproto::InlayHint>,
 }
 
-// Go: ls/inlay_hints.go:830 parameterInfo
+// Go: ls/inlay_hints.go:856 parameterInfo
 struct ParameterInfo {
     parameter: Node,
     name: String,
@@ -164,7 +164,7 @@ impl InlayHintState<'_> {
         node.for_each_child(|child| self.visit(child))
     }
 
-    // Go: ls/inlay_hints.go:117 inlayHintState.visitFunctionDeclarationLikeForReturnType
+    // Go: ls/inlay_hints.go:116 inlayHintState.visitFunctionDeclarationLikeForReturnType
     // FunctionDeclaration | MethodDeclaration | GetAccessor | FunctionExpression | ArrowFunction
     fn visit_function_declaration_like_for_return_type(&mut self, decl: Node) {
         if is_arrow_function(decl) {
@@ -300,7 +300,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:217 inlayHintState.visitEnumMember
+    // Go: ls/inlay_hints.go:227 inlayHintState.visitEnumMember
     fn visit_enum_member(&mut self, member: Node) {
         if member.initializer().is_some() {
             return;
@@ -312,7 +312,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:228 inlayHintState.visitVariableLikeDeclaration
+    // Go: ls/inlay_hints.go:238 inlayHintState.visitVariableLikeDeclaration
     fn visit_variable_like_declaration(&mut self, decl: Node) {
         if decl.initializer().is_nil()
             && !(is_property_declaration(decl) && {
@@ -362,7 +362,7 @@ impl InlayHintState<'_> {
         self.add_type_hints(hint_parts, decl.name().end());
     }
 
-    // Go: ls/inlay_hints.go:264 inlayHintState.visitFunctionLikeForParameterType
+    // Go: ls/inlay_hints.go:274 inlayHintState.visitFunctionLikeForParameterType
     fn visit_function_like_for_parameter_type(&mut self, node: Node) {
         let signature = self.checker.get_signature_from_declaration_exported(node);
         if signature.is_nil() {
@@ -387,7 +387,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:288 inlayHintState.addParameterTypeHint
+    // Go: ls/inlay_hints.go:298 inlayHintState.addParameterTypeHint
     fn add_parameter_type_hint(&mut self, node: Node, symbol: SymbolId) {
         let type_annotation = node.type_();
         if type_annotation.is_some() || symbol.is_nil() {
@@ -406,7 +406,7 @@ impl InlayHintState<'_> {
         self.add_type_hints(type_hints, pos);
     }
 
-    // Go: ls/inlay_hints.go:306 inlayHintState.getParameterDeclarationTypeHints
+    // Go: ls/inlay_hints.go:316 inlayHintState.getParameterDeclarationTypeHints
     fn get_parameter_declaration_type_hints(
         &mut self,
         symbol: SymbolId,
@@ -426,7 +426,7 @@ impl InlayHintState<'_> {
         Some(self.type_to_inlay_hint_parts(signature_param_type))
     }
 
-    // Go: ls/inlay_hints.go:320 inlayHintState.typeToInlayHintParts
+    // Go: ls/inlay_hints.go:330 inlayHintState.typeToInlayHintParts
     // PORT: Go `c.TypeToTypeNode(t, nil, flags, idToSymbol)` shares
     // `idToSymbol` with the node builder, which fills it. The Rust builder owns
     // its map, so this inlines the wrapper body (`getNodeBuilderEx` plus
@@ -455,7 +455,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:332 inlayHintState.typePredicateToInlayHintParts
+    // Go: ls/inlay_hints.go:342 inlayHintState.typePredicateToInlayHintParts
     // PORT: see type_to_inlay_hint_parts about `idToSymbol`.
     fn type_predicate_to_inlay_hint_parts(
         &mut self,
@@ -485,7 +485,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:344 inlayHintState.addTypeHints
+    // Go: ls/inlay_hints.go:354 inlayHintState.addTypeHints
     fn add_type_hints(&mut self, hint: lsproto::StringOrInlayHintLabelParts, position: i32) {
         let (lsp_position, fidelity) =
             self.converters
@@ -518,7 +518,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // Go: ls/inlay_hints.go:362 inlayHintState.addEnumMemberValueHints
+    // Go: ls/inlay_hints.go:372 inlayHintState.addEnumMemberValueHints
     fn add_enum_member_value_hints(&mut self, text: &str, position: i32) {
         let (lsp_position, fidelity) =
             self.converters
@@ -537,7 +537,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // Go: ls/inlay_hints.go:376 inlayHintState.addParameterHints
+    // Go: ls/inlay_hints.go:386 inlayHintState.addParameterHints
     fn add_parameter_hints(
         &mut self,
         text: &str,
@@ -581,7 +581,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // Go: ls/inlay_hints.go:443 inlayHintState.getInlayHintLabelParts
+    // Go: ls/inlay_hints.go:453 inlayHintState.getInlayHintLabelParts
     // PORT: the Go closures `visitForDisplayParts`, `visitDisplayPartList` and
     // `visitParametersAndTypeParameters` are methods below. They take the
     // captured `parts` and `idToSymbol` as parameters. Go returns
@@ -597,7 +597,7 @@ impl InlayHintState<'_> {
         parts.into_iter().map(Some).collect()
     }
 
-    // Go: ls/inlay_hints.go:450 visitForDisplayParts (closure in getInlayHintLabelParts)
+    // Go: ls/inlay_hints.go:460 visitForDisplayParts (closure in getInlayHintLabelParts)
     fn visit_for_display_parts(
         &self,
         node: Node,
@@ -962,7 +962,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:765 visitDisplayPartList (closure in getInlayHintLabelParts)
+    // Go: ls/inlay_hints.go:791 visitDisplayPartList (closure in getInlayHintLabelParts)
     fn visit_display_part_list(
         &self,
         nodes: NodeSlice,
@@ -978,7 +978,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:774 visitParametersAndTypeParameters (closure in getInlayHintLabelParts)
+    // Go: ls/inlay_hints.go:800 visitParametersAndTypeParameters (closure in getInlayHintLabelParts)
     fn visit_parameters_and_type_parameters(
         &self,
         node: Node,
@@ -995,7 +995,7 @@ impl InlayHintState<'_> {
         parts.push(label_part(")"));
     }
 
-    // Go: ls/inlay_hints.go:789 inlayHintState.getNodeDisplayPart
+    // Go: ls/inlay_hints.go:815 inlayHintState.getNodeDisplayPart
     fn get_node_display_part(&self, text: &str, node: Node) -> lsproto::InlayHintLabelPart {
         let file = get_source_file_of_node(node);
         let pos = astnav::get_start_of_node(node, file, false /*includeJSDoc*/);
@@ -1021,7 +1021,7 @@ impl InlayHintState<'_> {
         part
     }
 
-    // Go: ls/inlay_hints.go:806 inlayHintState.getLiteralText
+    // Go: ls/inlay_hints.go:832 inlayHintState.getLiteralText
     fn get_literal_text(&self, node: Node) -> String {
         match node.kind() {
             SyntaxKind::StringLiteral => {
@@ -1166,7 +1166,7 @@ impl InlayHintState<'_> {
         None
     }
 
-    // Go: ls/inlay_hints.go:918 inlayHintState.leadingCommentsContainsParameterName
+    // Go: ls/inlay_hints.go:981 inlayHintState.leadingCommentsContainsParameterName
     fn leading_comments_contains_parameter_name(&self, node: Node, name: &str) -> bool {
         if !is_identifier_text(name, source_file_info(self.file).language_variant) {
             return false;
@@ -1187,7 +1187,7 @@ impl InlayHintState<'_> {
         false
     }
 
-    // Go: ls/inlay_hints.go:937 inlayHintState.getTypeAnnotationPosition
+    // Go: ls/inlay_hints.go:1000 inlayHintState.getTypeAnnotationPosition
     fn get_type_annotation_position(&self, decl: Node) -> i32 {
         let close_paren_token =
             astnav::find_child_of_kind(decl, SyntaxKind::CloseParenToken, self.file);
@@ -1207,7 +1207,7 @@ fn label_part(value: &str) -> lsproto::InlayHintLabelPart {
     }
 }
 
-// Go: ls/inlay_hints.go:398 shouldShowParameterNameHints
+// Go: ls/inlay_hints.go:408 shouldShowParameterNameHints
 fn should_show_parameter_name_hints(preferences: &lsutil::InlayHintsPreferences) -> bool {
     preferences.include_inlay_parameter_name_hints
         == lsutil::IncludeInlayParameterNameHints::LITERALS
@@ -1215,7 +1215,7 @@ fn should_show_parameter_name_hints(preferences: &lsutil::InlayHintsPreferences)
             == lsutil::IncludeInlayParameterNameHints::ALL
 }
 
-// Go: ls/inlay_hints.go:403 shouldShowLiteralParameterNameHintsOnly
+// Go: ls/inlay_hints.go:413 shouldShowLiteralParameterNameHintsOnly
 fn should_show_literal_parameter_name_hints_only(
     preferences: &lsutil::InlayHintsPreferences,
 ) -> bool {
@@ -1223,7 +1223,7 @@ fn should_show_literal_parameter_name_hints_only(
         == lsutil::IncludeInlayParameterNameHints::LITERALS
 }
 
-// Go: ls/inlay_hints.go:408 isSignatureSupportingReturnAnnotation
+// Go: ls/inlay_hints.go:418 isSignatureSupportingReturnAnnotation
 // node is FunctionDeclaration | ArrowFunction | FunctionExpression | MethodDeclaration | GetAccessor
 fn is_signature_supporting_return_annotation(node: Node) -> bool {
     is_arrow_function(node)
@@ -1233,7 +1233,7 @@ fn is_signature_supporting_return_annotation(node: Node) -> bool {
         || is_get_accessor_declaration(node)
 }
 
-// Go: ls/inlay_hints.go:413 isHintableDeclaration
+// Go: ls/inlay_hints.go:423 isHintableDeclaration
 fn is_hintable_declaration(node: Node) -> bool {
     if (is_part_of_parameter_declaration(node)
         || is_variable_declaration(node) && is_var_const(node))
@@ -1248,7 +1248,7 @@ fn is_hintable_declaration(node: Node) -> bool {
     true
 }
 
-// Go: ls/inlay_hints.go:423 isHintableLiteral
+// Go: ls/inlay_hints.go:433 isHintableLiteral
 // PORT: Go calls `ast.IsInfinityOrNaNString`, which has no ast port; the
 // checker port `is_infinity_or_nan_string` has the same body.
 fn is_hintable_literal(node: Node) -> bool {
@@ -1275,13 +1275,13 @@ fn is_hintable_literal(node: Node) -> bool {
     is_literal_expression(node)
 }
 
-// Go: ls/inlay_hints.go:438 isModuleReferenceType
+// Go: ls/inlay_hints.go:448 isModuleReferenceType
 fn is_module_reference_type(t: TypeId) -> bool {
     let symbol = t.symbol();
     symbol.is_some() && symbol.flags().intersects(SymbolFlags::MODULE)
 }
 
-// Go: ls/inlay_hints.go:901 getParameterDeclarationIdentifier
+// Go: ls/inlay_hints.go:964 getParameterDeclarationIdentifier
 fn get_parameter_declaration_identifier(symbol: SymbolId) -> Node {
     let value_declaration = symbol.value_declaration();
     if value_declaration.is_some()
@@ -1293,7 +1293,7 @@ fn get_parameter_declaration_identifier(symbol: SymbolId) -> Node {
     Node::NIL
 }
 
-// Go: ls/inlay_hints.go:908 identifierOrAccessExpressionPostfixMatchesParameterName
+// Go: ls/inlay_hints.go:971 identifierOrAccessExpressionPostfixMatchesParameterName
 fn identifier_or_access_expression_postfix_matches_parameter_name(
     expr: Node,
     parameter_name: &str,
@@ -1307,7 +1307,7 @@ fn identifier_or_access_expression_postfix_matches_parameter_name(
     false
 }
 
-// Go: ls/inlay_hints.go:945 isAnyInlayHintEnabled
+// Go: ls/inlay_hints.go:1008 isAnyInlayHintEnabled
 fn is_any_inlay_hint_enabled(preferences: &lsutil::InlayHintsPreferences) -> bool {
     preferences.include_inlay_parameter_name_hints != lsutil::IncludeInlayParameterNameHints::NONE
         || preferences

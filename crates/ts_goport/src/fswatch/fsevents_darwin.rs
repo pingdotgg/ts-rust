@@ -280,7 +280,7 @@ fn start_stream(
     }))
 }
 
-// Go: fsevents_darwin.go:383 stopFSEventsStreams
+// Go: fsevents_darwin.go:387 stopFSEventsStreams
 /// PORT: Go's atomic swap makes a second stop a no-op; `take` does that. The
 /// streams stop on a thread of their own (see the file comment).
 fn stop_fs_events_streams(streams: Vec<Arc<FseventsStream>>) {
@@ -294,7 +294,7 @@ fn stop_fs_events_streams(streams: Vec<Arc<FseventsStream>>) {
 }
 
 impl FsEventsBackend {
-    // Go: fsevents_darwin.go:408 fsEventsBackend.subscribeMany
+    // Go: fsevents_darwin.go:412 fsEventsBackend.subscribeMany
     fn subscribe_watches(&self, watches_to_add: &[Arc<DirWatch>]) -> Result<(), GoError> {
         if watches_to_add.is_empty() {
             return Ok(());
@@ -364,17 +364,17 @@ impl WatcherImpl for FsEventsBackend {
         Ok(())
     }
 
-    // Go: fsevents_darwin.go:404 fsEventsBackend.subscribe
+    // Go: fsevents_darwin.go:408 fsEventsBackend.subscribe
     fn subscribe(&self, w: &Arc<DirWatch>) -> Result<(), GoError> {
         self.subscribe_watches(std::slice::from_ref(w))
     }
 
-    // Go: fsevents_darwin.go:408 fsEventsBackend.subscribeMany
+    // Go: fsevents_darwin.go:412 fsEventsBackend.subscribeMany
     fn subscribe_many(&self, watches: &[Arc<DirWatch>]) -> Option<Result<(), GoError>> {
         Some(self.subscribe_watches(watches))
     }
 
-    // Go: fsevents_darwin.go:450 fsEventsBackend.closeWatch
+    // Go: fsevents_darwin.go:454 fsEventsBackend.closeWatch
     fn close_watch(&self, w: &Arc<DirWatch>) -> Result<(), GoError> {
         let state = w.state.lock().unwrap().take();
         let Some(state) = state.and_then(|s| s.downcast::<Arc<FseventsState>>().ok()) else {
@@ -406,7 +406,7 @@ enum Change {
     Updated,
 }
 
-// Go: fsevents_darwin.go:482 fsEventsCallback
+// Go: fsevents_darwin.go:486 fsEventsCallback
 /// Routes one `notify` event to the watches of its stream.
 ///
 /// PORT: called on the stream's run loop thread with one flag of one
@@ -511,7 +511,7 @@ pub fn fs_events_callback(
     touched
 }
 
-// Go: fsevents_darwin.go:626 fseventsDisplayPath
+// Go: fsevents_darwin.go:633 fseventsDisplayPath
 /// `raw_path` under the watch's physical root (or its logical root), as a
 /// path under the logical root `w.dir`.
 pub fn fs_events_display_path(w: &DirWatch, raw_path: &str) -> Option<String> {
@@ -542,7 +542,7 @@ pub fn fs_events_display_path(w: &DirWatch, raw_path: &str) -> Option<String> {
     None
 }
 
-// Go: fsevents_darwin.go:643 fseventsOverflowMatches
+// Go: fsevents_darwin.go:650 fseventsOverflowMatches
 /// True when the overflow at `raw_path` is in the watched tree or above it.
 pub fn fs_events_overflow_matches(w: &DirWatch, raw_path: &str) -> bool {
     let mut raw = ComparisonPath {
