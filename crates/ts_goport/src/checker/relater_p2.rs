@@ -1844,6 +1844,7 @@ impl Checker {
                     self.begin_with(it, group, &found, VarianceTest::First);
                 pairs_after.push(pairs);
             }
+            self.begin_with_others(group, &found);
         }
         let others = std::mem::take(&mut self.open_variances.others);
         let is_inner = is_inner(self);
@@ -2033,6 +2034,40 @@ impl Checker {
             let is_member = group.iter().any(|it| it.symbol == symbol);
             if !is_member && slot.published().is_nil() && !self.get(slot).is_empty() {
                 self.open_variances.others.push((symbol, self.get(slot)));
+            }
+        }
+    }
+
+    /// A type outside of `group` that a test has computed is a part of the circle in
+    /// some orders. So it can be the first, too, and then it can have other variances
+    /// than in the circle (`note_others`).
+    fn begin_with_others(&mut self, group: &[VarianceStackEntry], found: &[List<VarianceFlags>]) {
+        let mut asked = FxHashSet::default();
+        let mut i = 0;
+        while let Some(&(symbol, _)) = self.open_variances.others.get(i) {
+            i += 1;
+            if group.len() + asked.len() >= 20 || !asked.insert(symbol) {
+                continue;
+            }
+            let type_parameters = if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
+                let links = self.find_type_alias_links(symbol);
+                self.get(links.type_parameters()).to_vec()
+            } else {
+                let t = self.get_declared_type_of_symbol(symbol);
+                t.as_interface_type().type_parameters().to_vec()
+            };
+            let none = vec![VarianceFlags::VARIANCE_MASK; type_parameters.len()];
+            let first = VarianceStackEntry {
+                time: FINAL,
+                symbol,
+                type_parameters,
+            };
+            let (is_same, ..) = self.begin_with(&first, group, found, VarianceTest::First);
+            if !is_same {
+                // The circle has other variances then. No variances of `symbol` are
+                // the same as these.
+                let none = self.list_non_nil(&none);
+                self.open_variances.others.push((symbol, none));
             }
         }
     }
