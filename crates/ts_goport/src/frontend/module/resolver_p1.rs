@@ -1836,7 +1836,9 @@ impl ResolutionState<'_> {
                 } else {
                     &target_parts[..]
                 };
-                let parts_after_first = &parts[1..];
+                let Some(parts_after_first) = parts.get(1..) else {
+                    go_panic("runtime error: slice bounds out of range [1:0]".to_string());
+                };
                 if parts_after_first
                     .iter()
                     .any(|p| matches!(*p, ".." | "." | "node_modules"))
