@@ -1365,7 +1365,7 @@ impl Checker {
             if let Some(order) = order.filter(|&it| !(it == OrderTest::OfJob && is_small)) {
                 self.end_order_test(&mut r.borrow_mut(), order);
             } else {
-                self.settle_doubt(&r, source, target, head_message, result);
+                self.settle_doubt(&r, source, target, error_node, head_message, result);
             }
             (overflow, has_error_chain, _) = ends(&r);
         }
