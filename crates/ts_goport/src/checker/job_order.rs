@@ -1758,6 +1758,11 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn find_for_others<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        // Each level of a chain asks again in a guess, so without a limit the work
+        // doubles with each level.
+        if self.is_guess() && self.count_work(1) {
+            return None;
+        }
         let looks = std::mem::replace(&mut self.job_order.looks_for_others, true);
         let result = self.guess(most, |c| {
             let result = run(c);

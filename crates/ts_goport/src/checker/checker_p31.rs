@@ -218,10 +218,13 @@ impl Checker {
             return TypeId::NIL;
         }
         // PERF: no reference to a target with members has one, and that is
-        // nearly each target. So a store needs no entry for the reference.
+        // nearly each target. So a store needs no entry for the reference. When
+        // nobody has asked for the members, this one asks, as in Go: the type of
+        // a late name can close a circle here.
         if self.has_frames() {
             let bases = self.get(target.as_interface_type().resolved_base_types());
-            if bases.is_some() && (bases.len() != 1 || !target.symbol().members().is_empty()) {
+            let members = self.members_and_exports_links(target.symbol()).members();
+            if bases.is_some() && (bases.len() != 1 || !self.get_final(members).is_empty()) {
                 return TypeId::NIL;
             }
         }

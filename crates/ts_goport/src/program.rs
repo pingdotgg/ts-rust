@@ -2813,9 +2813,10 @@ pub fn pays_beside_others(np: &crate::frontend::compiler::NewProgram) -> bool {
 }
 
 /// PORT: not in Go. False when fast mode has nothing to share out: one checker,
-/// or a program that is too small for a store (`Size::pays_for_store`). Then it
-/// is checked as in default mode. So is one in a process that has made so many
-/// stores that the costs of values can run out (`are_scarce`).
+/// few cores and no `--checkers` (`has_cores_for_store`), or a program that is too
+/// small for a store (`Size::pays_for_store`). Then it is checked as in default
+/// mode. So is one in a process that has made so many stores that the costs of
+/// values can run out (`are_scarce`).
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
     if crate::fast_mode::enabled()
         && (goport_cell::cost::are_scarce()
@@ -2826,7 +2827,8 @@ fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
     }
     crate::fast_mode::enabled() && crate::fast_mode::tests_store()
         || !np.single_threaded()
-            && np.options().checkers != Some(1)
+            && (np.options().checkers)
+                .map_or_else(crate::fast_mode::has_cores_for_store, |count| count != 1)
             && program_size(np).pays_for_store()
 }
 
