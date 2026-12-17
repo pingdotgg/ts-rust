@@ -338,11 +338,15 @@ pub struct Run {
     flags: RelationComparisonResult,
     error: ErrorState,
     doubt: Doubt,
+    /// A guess has asked for a value that is computed around the comparison, and
+    /// the first run has not: a circle, so an error where the value began.
+    closes_circle: bool,
 }
 
 impl Run {
     fn is_same(&self, other: &Run) -> bool {
-        (self.answer == Ternary::FALSE) == (other.answer == Ternary::FALSE)
+        !self.closes_circle
+            && (self.answer == Ternary::FALSE) == (other.answer == Ternary::FALSE)
             && self.flags == other.flags
             && is_same_error(&self.error, &other.error)
     }
@@ -383,6 +387,7 @@ impl Relater {
                 related_info: std::mem::take(&mut self.related_info),
             },
             doubt: *self.doubt.take().unwrap_or_default(),
+            closes_circle: false,
         }
     }
 
@@ -823,7 +828,9 @@ impl Checker {
             ..
         } = first.doubt;
         let is_own = has_own && !has_unsure;
-        let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
+        let shows = r.borrow().error_node.is_some()
+            || !self.variance_stack.is_empty()
+            || self.computes_member();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
         let (least, more) = match self.variance_stack.is_empty() {
@@ -851,9 +858,12 @@ impl Checker {
                     rb.error_node.is_some()
                 };
                 let (recursion, state) = (RecursionFlags::BOTH, IntersectionState::NONE);
+                let circles = c.closed_circles();
                 let answer =
                     c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
-                r.borrow_mut().end_run(answer, c.reliability_flags)
+                let mut run = r.borrow_mut().end_run(answer, c.reliability_flags);
+                run.closes_circle = c.closed_circles() != circles;
+                run
             });
             if run.is_none() && self.job_order.guess.get().is_none() {
                 self.doubts.or(pair(source, target), IN_VAIN);
@@ -861,8 +871,9 @@ impl Checker {
             run
         };
         // Only the text of an error or the flags of a variance can change when
-        // nested types are not related. Without a yes of this job the first run
-        // has related as less as a run can.
+        // nested types are not related, or the run asks for a member that is
+        // computed around it. Without a yes of this job the first run has
+        // related as less as a run can.
         let less = (has_unsure && (!fails || shows) || has_own_yes && !fails).then(|| run(false));
         let more = (fails && (has_own || knows_failure)).then(|| run(true));
         let mut runs = less.iter().chain(&more);
@@ -915,6 +926,23 @@ impl Checker {
             }
         }
         self.unsettled = Some(unsettled);
+    }
+
+    /// Is the type of a member computed now? A comparison of types that have it
+    /// can ask for it again.
+    fn computes_member(&self) -> bool {
+        self.type_resolutions.iter().any(|it| match it.target {
+            TypeSystemEntity::Symbol(symbol) => {
+                it.result && symbol.flags().intersects(SymbolFlags::CLASS_MEMBER)
+            }
+            _ => false,
+        })
+    }
+
+    /// How many of the values that are computed now are in a circle.
+    pub(super) fn closed_circles(&self) -> usize {
+        let open = &self.type_resolutions;
+        open.iter().filter(|it| !it.result).count()
     }
 
     /// How many comparisons a test of the variances that this job has just

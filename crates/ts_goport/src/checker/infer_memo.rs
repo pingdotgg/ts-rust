@@ -609,10 +609,13 @@ impl Checker {
         let visits = n.visited.place();
         let second = n.second.as_ref().map(SecondWalk::place);
         n.is_guess = true;
+        let circles = self.closed_circles();
         let after = self.guess(shared_rules::WORK_OF_INFERENCE, |c| {
             c.infer_action(n, key, action, first, start);
-            read(n)
+            // A circle with a value around this walk is an error in Go.
+            (c.closed_circles() == circles).then(|| read(n))
         });
+        let after = after.flatten();
         n.is_guess = false;
         self.set_inferences(n.inferences, &mut before.iter().copied());
         self.clear_cached_inferences(n.inferences);
