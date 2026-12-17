@@ -1378,7 +1378,9 @@ impl Checker {
                     ],
                 );
             }
-            self.reach_limit();
+            if !has_doubt {
+                self.reach_limit();
+            }
             if error_node.is_nil() {
                 error_node = self.current_node;
             }

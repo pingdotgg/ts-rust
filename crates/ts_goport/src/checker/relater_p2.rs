@@ -1407,9 +1407,7 @@ impl Checker {
                 self.first_decides();
             }
         }
-        if !std::mem::take(&mut self.open_variances.settled).is_empty() {
-            self.first_decides();
-        }
+        self.open_variances.settled.clear();
     }
 
     /// This job uses the variances of `symbol`, and they can depend on the order.
@@ -2242,9 +2240,11 @@ impl Checker {
         let restarts = self.open_variances.restarts.len();
         let settled = self.open_variances.settled.len();
         let counts = (self.instantiation_count, self.total_instantiation_count);
+        let last_type = self.last_type_id();
         let frame = self.begin();
         self.depends_on(self.now());
         let result = test(self);
+        self.note_tried(last_type);
         let reads_older = self.has_frames() && self.low() < self.frames.values.start();
         self.open_variances.reads_older = reads_older;
         self.forget(frame);
@@ -2332,6 +2332,22 @@ impl Checker {
             let slot = self.find_variance_links(symbol).asks();
             let _ = self.set(slot, self.list(&others));
         }
+    }
+
+    /// A comparison of two marker types of `S` has failed in the job that computed
+    /// the variances of `S`. This job computes other variances and has not asked for
+    /// those of `S`. There Go has not compared the two yet. It compares them by the
+    /// variances, and they can say `UNRELIABLE` where the failure does not.
+    #[inline]
+    pub fn is_failure_of_others(&self, source: TypeId, target: TypeId) -> bool {
+        let is_marker = |t| self.tables.marker_types.get(t).is_some();
+        !self.variance_stack.is_empty()
+            && self.has_frames()
+            && (is_marker(source) || is_marker(target))
+            && Self::generic_of(source, target).is_some_and(|symbol| {
+                self.last_ask(symbol).is_none()
+                    && !self.variance_stack.iter().any(|it| it.symbol == symbol)
+            })
     }
 
     /// When this job has asked for the variances of `symbol` for the last time. When
@@ -2521,9 +2537,13 @@ impl Checker {
     /// say the ones that are computed with them. And some types are other ones
     /// when their variances are known, as
     /// `interface Chain<T> { value: T; lift?: Chain<(x: T) => void> }`.
+    ///
+    /// Each type of a circle asks this for the other ones, so trials run inside of
+    /// each other. Without a limit they try each order of the types.
     fn marker_matters(&mut self, symbol: SymbolId) -> bool {
         const NO: u32 = 1;
         const YES: u32 = 2;
+        const MOST_TRIALS: usize = 2;
         let links = self.find_variance_links(symbol);
         let variances = self.get(links.variances());
         if variances.is_empty() {
@@ -2536,6 +2556,9 @@ impl Checker {
         }
         if let Some(known) = links.marker().ready() {
             return known == YES;
+        }
+        if self.open_variances.again.len() >= MOST_TRIALS {
+            return true;
         }
         let type_parameters = if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             self.get(self.find_type_alias_links(symbol).type_parameters())

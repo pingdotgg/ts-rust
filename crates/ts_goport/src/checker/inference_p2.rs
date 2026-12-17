@@ -695,7 +695,8 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
-        if r.borrow().doubt.is_some() {
+        let has_doubt = r.borrow().doubt.is_some();
+        if has_doubt {
             self.settle_doubt(&r, source, target, Node::NIL, None, result);
         }
         let (overflow, has_error_chain) = {
@@ -731,7 +732,9 @@ impl Checker {
                     ],
                 );
             }
-            self.reach_limit();
+            if !has_doubt {
+                self.reach_limit();
+            }
             let source_string = self.type_to_string(source);
             let target_string = self.type_to_string(target);
             let diagnostic = new_diagnostic_for_node(

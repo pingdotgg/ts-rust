@@ -1691,7 +1691,12 @@ impl Checker {
         #[cfg(debug_assertions)]
         self.note_call(slot, Call::Subtypes(types.to_vec(), has_object_types));
         let frame = self.begin_fact(slot);
+        let sorted = self.sort_forms(types);
         let done = self.remove_subtypes_worker(types, has_object_types);
+        if let Some(mut sorted) = sorted {
+            sorted.retain(|t| types.contains(t));
+            *types = sorted;
+        }
         if !done {
             self.end(frame);
             return false;

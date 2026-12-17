@@ -785,7 +785,8 @@ export interface User { name: string; id: number }
 
 /// A union has only the older one of two types of one literal. `current` has the
 /// widened type of its literal, and `commands[0]` the regular one, which gets
-/// `help?: undefined` from the other `return`.
+/// `help?: undefined` from the other `return`. In `latest.ts` the literal has a third
+/// type, the one of `last`, with `error?: undefined`.
 #[test]
 fn a_literal_that_is_kept_and_returned_has_the_properties_of_go() {
     let files = [
@@ -810,12 +811,38 @@ const command = parse(['--help']);
 if (command.help) console.log('help');
 ",
         ),
+        (
+            "latest.ts",
+            "export function latest(lines: string[]) {
+  const entries = [];
+  let entry;
+  for (const line of lines) {
+    entry = { text: line };
+    entries.push(entry);
+  }
+  if (lines.length > 9) return entries[0];
+  const last = entry || { error: 'no lines' };
+  if (lines.length > 5) return entries.pop();
+  return lines.length ? last : { empty: true };
+}
+",
+        ),
+        (
+            "print.ts",
+            "import { latest } from './latest';
+const found = latest(['a']);
+if (found?.text) console.log(found.text.length);
+",
+        ),
     ];
-    assert_eq!(text_in_each_order("literal", &files, &["main.ts"], "4"), "");
+    let args = ["main.ts", "print.ts"];
+    assert_eq!(text_in_each_order("literal", &files, &args, "4"), "");
 }
 
 /// The variances of these types depend on the order in which a checker comes to them.
-/// A job must see that also when the question arises in a trial of another order.
+/// A job must see that also when the question arises in a trial of another order. In
+/// `page.ts` the types of `sort` are compared by the arguments of their alias. The type
+/// of `Page<string>` has the ones of `Page<T>` when `sort` had its type before.
 #[test]
 fn circles_of_generic_types_have_the_errors_of_go() {
     let assigns = |name: &str| {
@@ -851,11 +878,25 @@ export interface Store<T> { load: (from: Repo<T>) => void; repo: () => Store<T |
 export function change(from: Store<string>): Store<number> { return from; }
 ",
         ),
+        (
+            "page.ts",
+            "export interface Sort<K> { by: K; order: 'asc' | 'desc' }
+export type SortOf<T> = Pick<Sort<keyof T>, 'by'>;
+export interface Row<T> { id: string; value: T }
+export type Page<T> = { sort: SortOf<Row<T>> };
+export function change(from: Page<string>): Page<number> { return from; }
+export interface User { id: string; value: string }
+export type UserPage = { sort: SortOf<User> };
+export function open(from: UserPage): Page<string> { return from; }
+",
+        ),
     ];
-    let args = ["a.ts", "b.ts", "c.ts"];
+    let args = ["a.ts", "b.ts", "c.ts", "page.ts"];
     let text = text_in_each_order("variances", &files, &args, "4");
-    assert!(text.starts_with("c.ts(2,62): error TS2322:"), "{text}");
-    assert_eq!(text.matches("error TS").count(), 1, "{text}");
+    for error in ["c.ts(2,62)", "page.ts(8,54)"] {
+        assert!(text.contains(&format!("{error}: error TS2322:")), "{text}");
+    }
+    assert_eq!(text.matches("error TS").count(), 2, "{text}");
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
