@@ -1526,8 +1526,11 @@ impl Checker {
         } else {
             CheckMode::NORMAL
         };
-        let parent_type =
-            self.get_type_for_binding_element_parent(declaration.parent().parent(), check_mode);
+        let parent_type = self.get_type_for_binding_element_parent(
+            declaration.parent().parent(),
+            declaration,
+            check_mode,
+        );
         if parent_type.is_some() {
             return self.get_binding_element_type_from_parent_type(
                 declaration,
@@ -1538,32 +1541,8 @@ impl Checker {
         TypeId::NIL
     }
 
-    /// An element in the pattern of `parameter` has an error. When the checker
-    /// has asked for the type of the parameter before, the text has the widened
-    /// type, or there is no error (`has_type_of_initializer`).
-    #[cold]
-    pub(super) fn has_error_in_pattern(&mut self, parameter: Node) {
-        if !self.has_type_of_initializer(parameter) {
-            return;
-        }
-        if get_source_file_of_node(parameter) != self.checking_file {
-            // The check of that file knows if it has asked before.
-            return self.never_final();
-        }
-        let symbol = self.get_symbol_of_declaration(parameter);
-        let resolved_type = self.peek(self.value_symbol_links(symbol).resolved_type());
-        if resolved_type.is_some()
-            && resolved_type
-                != self.get_type_for_variable_like_declaration(parameter, false, CheckMode::NORMAL)
-        {
-            self.first_decides();
-        }
-    }
-
-    /// Rule `known`: Go reads the type of a parameter for the elements of its
-    /// pattern when this checker has asked for it before. Else they get the type
-    /// of the initializer, which is not widened. In a store another job can have
-    /// asked. So here they always get the type of the initializer.
+    /// Is this a parameter that has its type only from an initializer? Then the
+    /// rule of `get_type_of_initializer_for` is for the elements of its pattern.
     fn has_type_of_initializer(&self, node: Node) -> bool {
         self.shared_rules.known
             && is_parameter_declaration(node)
@@ -1597,31 +1576,111 @@ impl Checker {
             && !self.is_unfinished(ContextChecked(node.parent()))
     }
 
+    /// Rule `known`: the type of `parameter` for `element` of its pattern, or for
+    /// the narrowing by the whole pattern when `element` is nil.
+    ///
+    /// Go reads the type of the parameter when this checker has asked for it
+    /// before. That type is widened: `{}` takes in all other parts of a union,
+    /// and a property that only a part has is missing. Else Go takes the type of
+    /// the initializer. In a store another job can have asked. So this gives the
+    /// type of the initializer. When the element gets another answer from the
+    /// widened type, each job finds out itself, and when the type of the parameter
+    /// is known, the file is checked alone.
+    fn get_type_of_initializer_for(&mut self, parameter: Node, element: Node) -> TypeId {
+        let t = self.get_type_for_variable_like_declaration(
+            parameter,
+            false, /*includeOptionality*/
+            CheckMode::NORMAL,
+        );
+        if t.is_nil() || self.strict_null_checks && is_optional_declaration(parameter) {
+            return t;
+        }
+        let widened = self.get_widened_type(t);
+        if widened != t && !self.is_same_for_element(t, widened, element) {
+            self.never_final();
+            let symbol = self.get_symbol_of_declaration(parameter);
+            let known = self.peek(self.value_symbol_links(symbol).resolved_type());
+            if known.is_some() {
+                self.first_decides();
+            }
+        }
+        t
+    }
+
+    /// See `get_type_of_initializer_for`. The type of a name is widened, too.
+    fn is_same_for_element(&mut self, t: TypeId, widened: TypeId, element: Node) -> bool {
+        if element.is_nil() {
+            return !t.flags().intersects(TypeFlags::UNION);
+        }
+        if !is_object_binding_pattern(element.parent()) {
+            return false;
+        }
+        if has_dot_dot_dot_token(element) {
+            let mut properties = self.get_properties_of_type(t).into_iter();
+            return properties.all(|property| {
+                let other = self.get_property_of_type(widened, property.name());
+                other.is_some()
+                    && self.get_type_of_symbol(other) == self.get_type_of_symbol(property)
+            });
+        }
+        let name = element.property_name_or_name();
+        if is_binding_pattern(name) {
+            return false;
+        }
+        let key = self.get_literal_type_from_property_name(name);
+        if !self.is_type_usable_as_property_name(key) {
+            return false;
+        }
+        let name = self.get_property_name_from_type_as_name(key);
+        let a = self.get_property_of_type(t, name);
+        let b = self.get_property_of_type(widened, name);
+        let is_optional = |property: SymbolId| property.flags().intersects(SymbolFlags::OPTIONAL);
+        if a.is_nil() || b.is_nil() || is_optional(a) != is_optional(b) {
+            return false;
+        }
+        let (a, b) = (self.get_type_of_symbol(a), self.get_type_of_symbol(b));
+        if a == b {
+            return true;
+        }
+        if element.initializer().is_some() {
+            // The type of the name is a union with the type of the default.
+            return false;
+        }
+        let pattern = element.name();
+        if is_binding_pattern(pattern) {
+            let mut elements = pattern.elements().iter();
+            return !a.flags().intersects(TypeFlags::UNION)
+                && elements.all(|element| self.is_same_for_element(a, b, element));
+        }
+        self.get_widened_type(a) == self.get_widened_type(b)
+            && !(self.no_implicit_any && !self.strict_null_checks && self.has_widening_part(a))
+    }
+
     // Return the type of a binding element parent. We check SymbolLinks first to see if a type has been
     // assigned by contextual typing.
+    // PORT: `element` is the one that asks, or nil for the whole pattern.
     // Go: checker/checker.go:18127 getTypeForBindingElementParent
     pub fn get_type_for_binding_element_parent(
         &mut self,
         node: Node,
+        element: Node,
         check_mode: CheckMode,
     ) -> TypeId {
+        if check_mode == CheckMode::NORMAL && self.has_type_of_initializer(node) {
+            return self.get_type_of_initializer_for(node, element);
+        }
         let is_after_call = check_mode != CheckMode::NORMAL && self.comes_after_call(node);
         // Rule `known`: Go reads the type of the symbol when somebody has asked
-        // for it before. That type is widened. So an element with a default can
-        // get an error from it that the type of the initializer does not give,
-        // and an error about the default itself is lost.
-        let (mut is_wider, mut can_widen) = (false, false);
-        if self.shared_rules.known
+        // for it before. That type is widened, and an error about the default of
+        // an element is lost.
+        let can_widen = self.shared_rules.known
             && check_mode == CheckMode::NORMAL
             && node.type_().is_nil()
             && !is_parameter_typed_by_context(node)
-        {
-            is_wider = node.initializer().is_some() && has_default_in_part(node.name());
-            can_widen =
-                self.no_implicit_any && !self.strict_null_checks && has_default(node.name());
-        }
-        let is_open = is_wider || can_widen;
-        if is_open {
+            && self.no_implicit_any
+            && !self.strict_null_checks
+            && has_default(node.name());
+        if can_widen {
             self.never_final();
         }
         if check_mode == CheckMode::NORMAL || is_after_call {
@@ -1632,17 +1691,14 @@ impl Checker {
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {
-                    let is_own =
-                        check_mode == CheckMode::NORMAL && self.has_type_of_initializer(node);
-                    if !is_open && !is_own {
-                        return resolved_type;
+                    if can_widen {
+                        let own =
+                            self.get_type_for_variable_like_declaration(node, false, check_mode);
+                        if own != resolved_type && self.has_widening_part(own) {
+                            self.first_decides();
+                        }
                     }
-                    let own = self.get_type_for_variable_like_declaration(node, false, check_mode);
-                    if is_open && own != resolved_type && (is_wider || self.has_widening_part(own))
-                    {
-                        self.first_decides();
-                    }
-                    return if is_own { own } else { resolved_type };
+                    return resolved_type;
                 }
             }
         }
@@ -1651,21 +1707,6 @@ impl Checker {
             check_mode,
         )
     }
-}
-
-/// Does an element of `pattern` have a default for a property that the type of
-/// the initializer does not have? Go adds the properties that are missing, but
-/// only those with a name and not those of an inner pattern (`padObjectLiteralType`,
-/// checker.go:17231).
-fn has_default_in_part(pattern: Node) -> bool {
-    is_binding_pattern(pattern)
-        && pattern.elements().iter().any(|element| {
-            is_binding_element(element)
-                && (has_default(element.name())
-                    || element.initializer().is_some()
-                        && element.property_name().is_some()
-                        && is_computed_property_name(element.property_name()))
-        })
 }
 
 /// Does an element of `pattern`, or of a pattern in it, have a default?
