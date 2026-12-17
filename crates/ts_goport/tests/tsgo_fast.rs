@@ -959,6 +959,36 @@ export function c(from: Page<never, never, never>): Page<string, string, string>
     let text = text_in_each_order("pages", &files, &args, "4");
     assert!(!text.contains("c.ts"), "{text}");
     assert_eq!(text.matches("error TS").count(), 2, "{text}");
+
+    // The test of this circle needs too many comparisons. What it has found by then must
+    // not go out to other files.
+    let files = [
+        (
+            "types.ts",
+            "export interface Repo<T> { first: Store<Table<T>>; load: (item: Page<Repo<T>>) => void; tables: Table<Table<T>> }
+export interface Table<T> { rows: Partial<T> }
+export type Page<V> = { rows: Partial<V>; parent: Row<Store<V>> };
+export interface Store<T> { repo: Repo<T>; load: (from: Repo<T>) => void }
+export interface Row<T> { table: Store<T>; value: T }
+",
+        ),
+        (
+            "a.ts",
+            "import type { Table } from './types';
+export function a(from: Table<string>): Table<undefined> { return from; }
+",
+        ),
+        (
+            "b.ts",
+            "import type { Page } from './types';
+export function b(from: Page<Date>): Page<Date | undefined> { return from; }
+",
+        ),
+    ];
+    let args = ["--lib", "es2022", "types.ts", "a.ts", "b.ts"];
+    let text = text_in_each_order("limit", &files, &args, "4");
+    assert!(text.starts_with("a.ts(2,60): error TS2322:"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 1, "{text}");
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
@@ -1121,6 +1151,23 @@ export function open(from: { sort: SortOf<User> }): Page<string> { return from; 
 ";
     let text = text_in_each_order("alias", &[("page.ts", page)], &["page.ts"], "4");
     assert!(text.starts_with("page.ts(7,68): error TS2322:"), "{text}");
+}
+
+/// The array of `Flags<T[]>` has no type variables, but the mapped type had
+/// some. So Go makes a new union for `Flag`, with this name.
+#[test]
+fn a_union_with_a_mapped_array_gets_the_name_of_its_alias() {
+    let lib = "type Flags<A extends unknown[]> = { [K in keyof A]: { on: boolean } };
+export type FlagsOf<T> = {} extends {} ? Flags<T[]> | null : never;
+";
+    let main = "import type { FlagsOf } from './lib';
+type Flag = FlagsOf<number>;
+declare const flag: Flag;
+export const text: string = flag;
+";
+    let files = [("lib.ts", lib), ("main.ts", main)];
+    let text = text_in_each_order("mapped", &files, &["main.ts"], "4");
+    assert!(text.contains("Type 'Flag' is not assignable"), "{text}");
 }
 
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the

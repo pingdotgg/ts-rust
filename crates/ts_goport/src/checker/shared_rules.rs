@@ -201,6 +201,10 @@ impl ObjectFlags {
     /// Not in Go. Something else than a type node asked for this type
     /// reference (`SharedRules::creators`). `FROM_TYPE_NODE` can be set too.
     pub const NOT_FROM_TYPE_NODE: ObjectFlags = ObjectFlags(1 << 30);
+    /// Not in Go. The type has no type variables, but it is an array that a
+    /// mapped type with type variables became, or it has such an array. In Go
+    /// the first question decides if it has `COULD_CONTAIN_TYPE_VARIABLES`.
+    pub const OF_GENERIC_MAPPED: ObjectFlags = ObjectFlags(1 << 31);
 }
 
 impl ExpandingFlags {
