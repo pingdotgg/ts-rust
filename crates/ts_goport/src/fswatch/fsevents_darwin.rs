@@ -30,9 +30,11 @@
 //! - `notify` watches only paths that exist, and it reports no stream create
 //!   or start failure. A watch root that is gone when the stream set is made
 //!   again is left out, so its watch gets no events until it is made again
-//!   (Go keeps the path in the stream). A stream that fails to start leaves
-//!   its watches silent, with no error, and the fallback to streams of
-//!   `FSEVENTS_PATHS_PER_STREAM` paths does not run in practice.
+//!   (Go keeps the path in the stream). Known fault: when another watch starts
+//!   or ends just after a root is deleted, the old streams can stop before they
+//!   tell it, and the watch of the root gets no delete event. A stream that
+//!   fails to start leaves its watches silent, with no error, and the fallback
+//!   to streams of `FSEVENTS_PATHS_PER_STREAM` paths does not run in practice.
 //! - `notify` aborts the process on an event path that is not UTF-8. APFS and
 //!   HFS+ reject such names.
 //! - The old streams stop on a thread of their own: `notify` waits for an
@@ -44,7 +46,8 @@
 //!   `DirWatch::physical_dir` is the root with its symlinks resolved, so the
 //!   routing below matches Go's.
 //! - The paths compare as bytes, as on Linux: the port has no CoreFoundation
-//!   case folding (see PORTING.md, "Not ported").
+//!   case folding (see PORTING.md, "Not ported"). Known fault: a watch root
+//!   that the caller spells in another case than the disk gets no events.
 
 use crate::fswatch::prelude::*;
 
