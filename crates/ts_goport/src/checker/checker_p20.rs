@@ -663,7 +663,14 @@ impl Checker {
             let declarations = symbol.declarations();
             for (i, &declaration) in declarations.iter().enumerate() {
                 if is_binary_expression(declaration) && declaration.type_().is_some() {
-                    t = self.get_type_from_type_node(declaration.type_());
+                    // An assignment to a read-only property is an error, and its check does
+                    // not look at the type.
+                    let get_type = |c: &mut Self| c.get_type_from_type_node(declaration.type_());
+                    t = if self.is_readonly_symbol(symbol) {
+                        self.report_to_reader(get_type)
+                    } else {
+                        get_type(self)
+                    };
                     break;
                 }
                 let assigned_type = self.get_assignment_declaration_initializer_type(declaration);
