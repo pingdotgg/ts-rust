@@ -1390,6 +1390,17 @@ fn a_comparison_that_fails_keeps_the_error_of_nested_types() {
     assert!(text.ends_with(deep), "{text}");
 }
 
+/// The keys of an object as a tuple. A checker of other files can have another constraint at
+/// each level of this type. To look at both at each level would not end.
+#[test]
+fn a_tuple_of_the_keys_of_an_object_ends() {
+    let main = "type Prepend<E, T extends any[]> = Extract<T extends unknown ? ((first: E, ...rest: T) => void) extends (...args: infer R) => void ? R : never : never, any[]>;
+export type Keys<T, K = keyof T> = { 0: []; 1: Prepend<K, Keys<T, Exclude<keyof T, K>>> }[[K] extends [never] ? 0 : 1];
+";
+    let text = text_in_each_order("keys_tuple", &[("main.ts", main)], &["main.ts"], "4");
+    assert_eq!(text, "");
+}
+
 /// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
 /// which can be written outside of the class.
 #[test]
