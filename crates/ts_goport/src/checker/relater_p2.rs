@@ -2150,12 +2150,14 @@ impl Checker {
         let answers = self.open_variances.answers.len();
         let circles = self.open_variances.circles.len();
         let counts = (self.instantiation_count, self.total_instantiation_count);
+        let last_type = self.last_type_id();
         let frame = self.begin();
         self.depends_on(self.now());
         let result = test(self);
         let reads_older = self.has_frames() && self.low() < self.frames.values.start();
         self.open_variances.reads_older = reads_older;
         self.forget(frame);
+        self.note_tried(last_type);
         (self.instantiation_count, self.total_instantiation_count) = counts;
         self.variance_group.truncate(group_len);
         self.open_variances.questions.truncate(questions);
