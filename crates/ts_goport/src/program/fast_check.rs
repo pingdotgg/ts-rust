@@ -1052,11 +1052,12 @@ impl Pass {
         Some(before)
     }
 
-    /// `FEW_FILES`.
+    /// True when the line of a file has all files that can ask before it: the
+    /// lines are the ones of Go, or there are `FEW_FILES`.
     fn is_small(&self) -> bool {
         let files = self.position.iter().flatten().map(|&i| self.files[i]);
         let files = files.filter(|&file| !source_file_info(file).is_declaration_file);
-        files.count() <= FEW_FILES
+        has_lines_of_go() || files.count() <= FEW_FILES
     }
 
     /// The results of `files` after the files before them in their lines, and of

@@ -641,8 +641,9 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
-    /// As `places_in_go`, for Go with more checkers (`line_before`).
-    places_in_lines: OnceLock<Vec<(usize, usize)>>,
+    /// As `places_in_go`, for Go with more checkers (`line_before`). None when
+    /// the lines are the ones of `places_in_go`.
+    places_in_lines: OnceLock<Option<Vec<(usize, usize)>>>,
     /// `has_rare_import`.
     rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
@@ -2939,21 +2940,27 @@ const NODES_FOR_LINES: usize = 100_000;
 /// checkers, no other file can change what it says about `file`. In a small
 /// program, and with `--checkers`, the lines are the ones of `place_in_go`.
 fn place_in_line(file: Node) -> (usize, usize) {
-    with_tables(|tables| {
-        let places = tables.places_in_lines.get_or_init(|| {
-            let files = tables.source_files.iter();
-            let checked = files.filter(|&&file| !skip_type_checking(file, false));
-            let (count, nodes) = checked.fold((0, 0), |(count, nodes), &file| {
-                (count + 1, nodes + source_file_info(file).node_count)
-            });
-            if options().checkers.is_some() || nodes < NODES_FOR_LINES {
-                return places_with(tables, tables.go_split.checkers());
-            }
-            let count = (count / FILES_IN_LINE).clamp(16, 256);
-            places_with(tables, &tables.go_split.split(count))
+    let place = |tables: &VersionTables| Some(places_in_lines(tables)?[file.file_index()]);
+    with_tables(place).unwrap_or_else(|| place_in_go(file))
+}
+
+/// Fast mode: true when the lines are the ones of `place_in_go`.
+fn has_lines_of_go() -> bool {
+    with_tables(|tables| places_in_lines(tables).is_none())
+}
+
+fn places_in_lines(tables: &VersionTables) -> Option<&Vec<(usize, usize)>> {
+    let places = || {
+        let files = tables.source_files.iter();
+        let checked = files.filter(|&&file| !skip_type_checking(file, false));
+        let (count, nodes) = checked.fold((0, 0), |(count, nodes), &file| {
+            (count + 1, nodes + source_file_info(file).node_count)
         });
-        places[file.file_index()]
-    })
+        let count = (count / FILES_IN_LINE).clamp(16, 256);
+        (options().checkers.is_none() && nodes >= NODES_FOR_LINES)
+            .then(|| places_with(tables, &tables.go_split.split(count)))
+    };
+    tables.places_in_lines.get_or_init(places).as_ref()
 }
 
 /// Fast mode: the files that are checked before `file` in its line.

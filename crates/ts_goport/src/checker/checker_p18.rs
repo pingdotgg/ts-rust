@@ -310,7 +310,8 @@ impl Checker {
             let member = merged.get(name);
             let declarations = member.declarations();
             let have_types = declarations.iter().all(|&node| is_typed_property(node));
-            if !have_types || self.job.is_in_callback() {
+            // The `prototype` of a class has no declaration.
+            if declarations.is_empty() || !have_types || self.job.is_in_callback() {
                 self.reach_limit();
                 continue;
             }
