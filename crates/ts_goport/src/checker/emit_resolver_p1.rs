@@ -928,6 +928,18 @@ impl crate::printer::EmitResolver for EmitResolver {
             // script file
             return false;
         }
+        // PERF: Go finds the file of the import first. Few files have an export
+        // that was merged. Go gives ids on the way: the check of the file gave
+        // one to the module, and the first import of a file goes the long way,
+        // because the exports have none.
+        let is_known = |c: &mut Checker| {
+            let links = c.find_source_file_links(file);
+            (links.is_some_and(|links| links.type_checked) || c.has_frames())
+                && c.has_only_unmerged_exports(file_symbol)
+        };
+        if get_import_attributes(decl).is_nil() && self.with_checker(is_known) {
+            return false;
+        }
         let import_target =
             crate::printer::EmitResolver::get_external_module_file_from_declaration(self, decl);
         if import_target.is_nil() {
