@@ -837,6 +837,9 @@ impl Checker {
             (true, true) => return Some(is_later),
             (is_start, _) => return Some(!is_start),
         }
+        if let Some(is_newer) = self.is_newer_marker(t, last) {
+            return Some(is_newer);
+        }
         // An import that made the older one first does not change the order.
         if order != Order::Any
             && self.is_of_this_job(t)
@@ -848,6 +851,57 @@ impl Checker {
             Some(true)
         } else if self.contains_part(last, t) {
             Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// `is_newer` for two marker types of one generic type, such as `Box<K, SUPER>`
+    /// and `Box<K, SUB>`. Go makes them in this order (`compute_variances`), and
+    /// nothing else makes a type with the other type parameters of `Box` itself.
+    fn is_newer_marker(&self, t: TypeId, last: TypeId) -> Option<bool> {
+        if self.variance_stack.is_empty() {
+            return None;
+        }
+        let markers = [
+            self.marker_super_type,
+            self.marker_sub_type,
+            self.marker_other_type,
+        ];
+        let place = |t: TypeId| markers.iter().position(|&marker| marker == t);
+        let (alias, last_alias) = (t.alias(), last.alias());
+        let is_reference = |t: TypeId| {
+            t.object_flags().intersects(ObjectFlags::REFERENCE)
+                && t.as_type_reference().node().is_nil()
+        };
+        let compare = |new: &[TypeId], old: &[TypeId], parameters: &[TypeId]| {
+            let mut is_newer = None;
+            for ((&new, &old), &parameter) in new.iter().zip(old).zip(parameters) {
+                if new != old && is_newer.is_none() {
+                    is_newer = Some(place(new)? > place(old)?);
+                } else if new != old || new != parameter {
+                    return None;
+                }
+            }
+            is_newer.filter(|_| parameters.len() > 1)
+        };
+        if alias.is_some() && last_alias.is_some() {
+            if alias.symbol() != last_alias.symbol() {
+                return None;
+            }
+            let links = self.find_type_alias_links(alias.symbol());
+            let parameters = self.get(links.type_parameters());
+            compare(
+                &alias.type_arguments(),
+                &last_alias.type_arguments(),
+                &parameters,
+            )
+        } else if is_reference(t) && is_reference(last) && t.target() == last.target() {
+            compare(
+                &t.resolved_type_arguments().plain(),
+                &last.resolved_type_arguments().plain(),
+                &t.target().as_interface_type().type_parameters(),
+            )
         } else {
             None
         }
@@ -878,7 +932,8 @@ impl Checker {
     pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
         // PERF: `is_newer` can look into both types.
         if t != last && !self.is_of_start(t) && !self.is_of_start(last) {
-            return !self.contains_part(last, t) || is_declared_conditional(last);
+            return (!self.contains_part(last, t) || is_declared_conditional(last))
+                && self.is_newer_marker(t, last) != Some(false);
         }
         self.is_newer(t, last, Order::Any) != Some(false)
     }
