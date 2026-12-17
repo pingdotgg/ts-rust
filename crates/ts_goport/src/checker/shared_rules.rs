@@ -1027,7 +1027,9 @@ impl Checker {
                     }));
                     rb.error_node = error_node;
                 }
-                let reports = error_node.is_some();
+                // PERF: without an error in the first run nobody reads the texts.
+                // They can double at each level of a type.
+                let reports = error_node.is_some() && fails;
                 let (recursion, state) = (RecursionFlags::BOTH, IntersectionState::NONE);
                 let answer =
                     c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
