@@ -26,6 +26,7 @@ use crate::ls::prelude::*;
 
 use crate::frontend::json_ext::AnyValue;
 use goport_cell::channel as chan;
+use std::cell::OnceCell;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -492,7 +493,17 @@ struct JobHost {
     query: QueryFn,
     /// Files outside the program that the job read through the dispatch
     /// thread (the item's snapshot does not change during the job).
-    files: RefCell<FxHashMap<String, (FileText, bool)>>,
+    files: RefCell<FxHashMap<String, Rc<OtherFile>>>,
+}
+
+/// A file outside the program.
+// Go: project/overlayfs.go fileBase
+struct OtherFile {
+    text: FileText,
+    exists: bool,
+    /// A source map asks for them once for each of its mappings.
+    line_map: OnceCell<Rc<lsconv::LSPLineMap>>,
+    line_info: OnceCell<Rc<sourcemap::lineinfo::ECMALineInfo>>,
 }
 
 impl SearchView {
@@ -560,21 +571,30 @@ impl SearchView {
     fn read_file(&self, file_name: &str) -> (FileText, bool) {
         match self.program_file(file_name) {
             Some(file) => (file.text.clone(), true),
-            None => self.read_other_file(file_name),
+            None => {
+                let file = self.read_other_file(file_name);
+                (file.text.clone(), file.exists)
+            }
         }
     }
 
     /// A file outside the program, from the item's snapshot.
-    fn read_other_file(&self, file_name: &str) -> (FileText, bool) {
+    fn read_other_file(&self, file_name: &str) -> Rc<OtherFile> {
         if let Some(job) = &*self.job.borrow()
             && let Some(file) = job.files.borrow().get(file_name)
         {
             return file.clone();
         }
-        let file = match self.query(HostQuery::ReadFile(file_name.to_string())) {
+        let (text, exists) = match self.query(HostQuery::ReadFile(file_name.to_string())) {
             HostAnswer::File(text, ok) => (text, ok),
             _ => (FileText::default(), false),
         };
+        let file = Rc::new(OtherFile {
+            text,
+            exists,
+            line_map: OnceCell::new(),
+            line_info: OnceCell::new(),
+        });
         if let Some(job) = &*self.job.borrow() {
             job.files
                 .borrow_mut()
@@ -594,8 +614,9 @@ impl SearchView {
                 .clone();
             return Some(line_map);
         }
-        let (text, ok) = self.read_other_file(file_name);
-        ok.then(|| lsconv::compute_lsp_line_starts(&text))
+        let file = self.read_other_file(file_name);
+        let line_map = || lsconv::compute_lsp_line_starts(&file.text);
+        (file.exists).then(|| file.line_map.get_or_init(line_map).clone())
     }
 
     // Go: project/snapshot.go GetECMALineInfo
@@ -615,8 +636,8 @@ impl SearchView {
                 .clone();
             return Some(line_info);
         }
-        let (text, ok) = self.read_other_file(file_name);
-        ok.then(|| line_info(&text))
+        let file = self.read_other_file(file_name);
+        (file.exists).then(|| (file.line_info.get_or_init(|| line_info(&file.text))).clone())
     }
 
     fn query_bool(&self, query: HostQuery) -> bool {
