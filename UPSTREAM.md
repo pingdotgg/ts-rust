@@ -25,7 +25,9 @@ The port tracks the Go code of [`microsoft/TypeScript`](https://github.com/micro
 `tsc-rs` output is meant to be byte-equal to `tsc` at this commit. When you compare, use the
 pinned build, not `typescript@7.0.x` or `@typescript/native-preview` (its last build is from
 July). A difference that the pinned build also shows is upstream behavior: it changes when the
-port moves to a newer pin after upstream fixes it.
+port moves to a newer pin after upstream fixes it. Where our output is another one, the reason is in
+[Known problems](README.md#known-problems), or it is an input
+[where Go stops and the port goes on](crates/ts_goport/PORTING.md#where-go-stops-and-the-port-goes-on).
 
 ## Earlier pins
 
@@ -183,6 +185,11 @@ when the condition no longer holds.
 - The other memos of the checker: `checker/infer_memo.rs`, `tag_memo.rs`, `managed_memo.rs`, `flow_skip.rs` and
   `member_layout.rs`. The head of each file tells on which Go code it rests. Check: when Go changes one of the
   functions that the head names, read the head again.
+- Three functions have a short way, and Go gives a symbol its id or asks for a constraint on the long one:
+  `generic_arguments` (`checker/checker_p19.rs`, Go `isTypeReferenceWithGenericArguments`),
+  `is_import_required_by_augmentation` (`checker/emit_resolver_p1.rs`, emitresolver.go:251) and
+  `get_unmatched_properties_worker` (`checker/relater_p2.rs`, relater.go:999). Check: a change of one of these functions in
+  Go that gives a new id or asks a new question.
 - `--fast` (`checker/shared_rules.rs`, `program/fast_check.rs`) has a rule for each place where an answer of Go depends
   on what was checked before. A new place needs a rule, or the output of `--fast` changes from run to run. Look in
   the diff of `internal/checker` for these new places. Then compare random programs with `--fast` against Go.
