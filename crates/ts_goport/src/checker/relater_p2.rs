@@ -1463,6 +1463,9 @@ impl Checker {
                         return c.is_type_assignable_to(source, target);
                     }
                     let (flags, asks) = (c.reliability_flags, c.open_variances.own_asks);
+                    if c.open_variances.is_round {
+                        c.forget_known_markers(source, target);
+                    }
                     c.open_variances.order = order;
                     let is_assignable = c.is_type_assignable_to(source, target);
                     c.open_variances.order = None;
@@ -1542,6 +1545,16 @@ impl Checker {
         self.reliability_flags |= result & RelationComparisonResult::REPORTS_MASK;
         let time = self.now();
         self.open_variances.compared.push((time, key));
+    }
+
+    /// A round of a proof compares two marker types. An older comparison of this
+    /// round can have found their result with the variances that it has to prove:
+    /// `Repo<B, T>` has the same relation key as the marker type `Repo<A, T>`. In Go
+    /// they are open then, and an open answer leaves no result.
+    fn forget_known_markers(&mut self, source: TypeId, target: TypeId) {
+        let state = IntersectionState::NONE;
+        let (key, _) = self.get_relation_key(source, target, state, false, false);
+        self.clear(Related(RelationKind::Assignable, key));
     }
 
     /// A computation of a store reads the variances of `symbol` while they are
