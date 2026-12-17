@@ -92,6 +92,9 @@ const NOTIFY_CHANGE_FILTER: u32 = 0x1 | 0x2 | 0x8 | 0x10;
 
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 
+/// Opens a folder too.
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
 // Go: windows.go:123 windowsBackend
 /// windowsBackend.
 ///
@@ -222,10 +225,18 @@ fn watched_directory_removed() -> GoError {
 }
 
 /// PORT: Go `windows.GetFileAttributes`, which does not follow a link. None
-/// when there is nothing at `path`.
+/// when there is nothing at `path`, and for what is marked for deletion: its
+/// name stays until the last handle closes. `std::fs::symlink_metadata` finds
+/// that name in the parent folder, so this opens `path` itself.
 fn is_directory(path: &str) -> Option<bool> {
-    let data = std::fs::symlink_metadata(os_path(path)).ok()?;
-    Some(data.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0)
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let file = OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(os_path(path))
+        .ok()?;
+    let attributes = file.metadata().ok()?.file_attributes();
+    Some(attributes & FILE_ATTRIBUTE_DIRECTORY != 0)
 }
 
 // Go: windows.go:163 newWindowsSubscription
@@ -235,7 +246,6 @@ pub fn new_windows_subscription(
 ) -> Result<Arc<WindowsSubscription>, GoError> {
     const FILE_LIST_DIRECTORY: u32 = 0x1;
     const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x1 | 0x2 | 0x4;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
     let sub = |handle| WindowsSubscription {
         mu: Mutex::new(WindowsSubscriptionLocked {
@@ -496,5 +506,29 @@ mod tests {
         sub.process_completion(&[]);
         let err = sub.dir_watch.events.get_error();
         assert!(err.is_some_and(|err| errors::is(&err, &ERR_OVERFLOW)));
+    }
+
+    /// Windows tells the watch of a folder about the deletion before the name
+    /// is gone, and the handle of the watch can keep the name.
+    #[test]
+    fn a_folder_that_is_marked_for_deletion_is_gone() {
+        const DELETE: u32 = 0x1_0000;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        let dir = format!("goport-fswatch-gone-{}", std::process::id());
+        let dir = std::env::temp_dir().join(dir);
+        std::fs::create_dir(&dir).unwrap();
+        let open = |access, flags| {
+            OpenOptions::new()
+                .access_mode(access)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | flags)
+                .open(&dir)
+                .unwrap()
+        };
+        let path = dir.to_str().unwrap();
+        assert_eq!(is_directory(path), Some(true));
+        let watch = open(0, 0);
+        drop(open(DELETE, FILE_FLAG_DELETE_ON_CLOSE));
+        assert_eq!(is_directory(path), None);
+        drop(watch);
     }
 }
