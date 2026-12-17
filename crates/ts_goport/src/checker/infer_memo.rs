@@ -574,10 +574,7 @@ impl Checker {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
             } else if expanding_flags.is_only_here() {
-                if self.stops_at_candidate(n, source, target, action) {
-                    self.own_order_decides();
-                }
-                self.never_final();
+                self.stops_only_here(n, source, target, action);
             }
             n.inference_priority = InferencePriority::CIRCULARITY;
             self.walk_counts()
@@ -600,20 +597,20 @@ impl Checker {
     }
 
     /// Go stops at this level of `n` because of the order in which this job has made
-    /// the types. When it goes on in another order, does an argument of `source` give
-    /// a new candidate?
+    /// the types. When it goes on in another order and an argument of `source` gives
+    /// a new candidate there, that order decides about the inference.
     ///
     /// PERF: this does not look at the levels below. A walk through them took more
     /// than a minute for a config of Angular.
     #[cold]
     #[inline(never)]
-    fn stops_at_candidate(
+    fn stops_only_here(
         &self,
         n: &InferenceState,
         source: TypeId,
         target: TypeId,
         action: InferenceAction,
-    ) -> bool {
+    ) {
         let arguments = |t: TypeId| match action {
             InferenceAction::AliasArguments => t.alias().type_arguments(),
             InferenceAction::ReferenceArguments => self.get(t.resolved_type_arguments()),
@@ -632,10 +629,11 @@ impl Checker {
                     && !is_known
             })
         };
-        arguments(source)
-            .into_iter()
-            .zip(arguments(target))
-            .any(is_new)
+        let mut pairs = arguments(source).into_iter().zip(arguments(target));
+        if pairs.any(is_new) {
+            self.own_order_decides();
+        }
+        self.never_final();
     }
 
     /// Go stops at this level of `n` or goes on: only the files that were
