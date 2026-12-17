@@ -23,9 +23,9 @@
 //! - The progress thread (`progress.rs`) and the parent watchdog
 //!   (`cmd/tsgo/lsp.rs`) touch only `Send` data.
 //! - An API session (`custom/initializeAPISession`) has an accept thread
-//!   and, once connected, a reader thread. They queue the connection and
-//!   wake-ups in the request queue; the dispatch thread serves the
-//!   connection (`ApiConnProtocol`).
+//!   and, once connected, a reader thread. They queue the connection and its
+//!   messages in the request queue. So the dispatch thread serves the LSP and
+//!   all API connections in arrival order (`Server::serve_api_message`).
 //!
 //! So Go `*Server` is split. `ServerShared` (`Arc`, `Send + Sync`) holds
 //! the queues, the pending maps, the atomics and the state that
@@ -48,9 +48,8 @@
 //! - A request that arrives while the auto-import warm runs waits for it
 //!   (below). Go runs the request at the same time.
 //! - LSP messages wait while an API request runs, and API requests wait
-//!   while an LSP message runs. Go runs them at the same time. An API
-//!   connection that opens while another is connected holds the other's
-//!   requests until it closes (`ApiConnProtocol`).
+//!   while an LSP message or a request of another API connection runs. Go
+//!   runs them at the same time.
 //!
 //! Background tasks and timers stay on the dispatch thread. A task that the
 //! sync part of a request queues (the snapshot update's logging, watch
@@ -88,8 +87,8 @@
 //! synthetic nodes of a released program wait in the same way only for the
 //! first release after a client pause, and only when the client has not sent
 //! its next edit yet (`gostd::local::drop_after_pause`), so only the releases
-//! of one message wait (on an API connection, of one pipelined burst). Other
-//! releases free them at once, so that the next check reuses their memory.
+//! of one message wait. Other releases free them at once, so that the next
+//! check reuses their memory.
 //!
 //! Cancellation is Go's: `$/cancelRequest` reaches only a request that the
 //! dispatch loop took (`pending_client_requests`); a cancel for a queued
@@ -255,6 +254,7 @@ pub fn new_server(opts: ServerOptions) -> Rc<Server> {
         content_mapper_extensions_registered: Cell::new(false),
         cpu_profiler: crate::pprof::CpuProfiler::default(),
         dispatch_ctx: RefCell::new(None),
+        lsp_panic: RefCell::new(None),
         free_since: Cell::new(Instant::now()),
     })
 }
@@ -407,12 +407,14 @@ pub fn to_writer(w: Box<dyn Write + Send>) -> Box<dyn Writer + Send> {
 
 /// PORT: an item of the request queue. Go queues `*lsproto.RequestMessage`.
 /// The port also queues `Wake` from `gostd::local` timers (the dispatch
-/// loop contract in PORTING.md "Go runtime") and from API reader threads,
-/// and `ApiAccepted` from API accept threads (`handle_initialize_api_session`).
+/// loop contract in PORTING.md "Go runtime"), `ApiAccepted` from API accept
+/// threads (`handle_initialize_api_session`), and `ApiMessage` from API reader
+/// threads (`start_api_reader`): a message is in the inbox of this API session.
 pub enum QueuedRequest {
     Request(lsproto::RequestMessage),
     Wake,
     ApiAccepted(ApiAccepted),
+    ApiMessage(Arc<str>),
 }
 
 /// PORT: the end of Go's `transport.Accept()` in the API session goroutine
@@ -426,22 +428,21 @@ pub struct ApiAccepted {
 // Go: server.go:256 apiSessionState (ts#64544)
 // PORT: `mu` is dropped (dispatch thread). Go's goroutine runs `Accept` and
 // the `Close` after it on the accept thread; its rest runs on the dispatch
-// thread (`serve_api_connection`). So `done` is `accept` (the accept thread,
-// which `stop` joins) and `ended`, set when that rest has finished.
+// thread, from `start_api_connection` to `end_api_session`. So `done` is
+// `accept` (the accept thread, which `stop` joins) and `ended`.
 pub struct ApiSessionState {
     session: Rc<api::Session>,
     transport: Arc<ipc::PipeTransport>,
     cancel: CancelFunc,
     accept: RefCell<Option<std::thread::JoinHandle<()>>>,
     // PORT: Go makes `apiCtx` in `handleInitializeAPISession` and the
-    // goroutine reads it; the state keeps it for `serve_api_connection`.
+    // goroutine reads it; the state keeps it for `serve_api_message`.
     api_ctx: Context,
     connection: RefCell<Option<Arc<dyn ipc::ReadWriteCloser>>>,
     stopped: Cell<bool>,
     ended: Cell<bool>,
-    // PORT: the state of the running connection (`run_api_connection`),
-    // for `stop`.
-    conn_state: RefCell<Option<Rc<ApiConnState>>>,
+    // PORT: Go's `conn`, while its `Run` runs.
+    conn: RefCell<Option<Rc<ApiConn>>>,
 }
 
 impl ApiSessionState {
@@ -462,27 +463,25 @@ impl ApiSessionState {
     // thread, which logs the accept error before it ends. On Windows a close
     // does not end a waiting `Accept` (transport.rs `new_pipe_listener`), so
     // the port does not join there; a client that connects later finds no
-    // session (`serve_api_connection`) and is closed. For the rest of `done`:
+    // session (`start_api_connection`) and is closed. For the rest of `done`:
     // - Without a connection, the port runs the end of the goroutine here
     //   (`apiSession.Close()`; the caller removed the session).
-    // - With a connection, the connection waits for its next message below
-    //   on this thread's stack (an LSP message that it serves called this),
-    //   so the port cannot wait. Closing the connection ends its wait, and
-    //   `serve_api_connection` runs the end of the goroutine afterwards;
-    //   Shutdown closes the project session then
-    //   (`Server::close_session_after_api_sessions`).
-    // - When an API request below waits for the answer of a call to the
-    //   client, its wait keeps the LSP requests that need the session
+    // - With a connection, closing it ends the read of its reader thread. The
+    //   dispatch loop gets that end as the next message, and
+    //   `serve_api_message` runs the end of the goroutine; Shutdown closes the
+    //   project session then (`Server::close_session_after_api_sessions`).
+    // - When a call to the client waits for its answer below on this thread's
+    //   stack, its wait keeps the LSP requests that need the session
     //   (`ApiConnProtocol`), and Go's dispatch goroutine would still be
     //   blocked on them. Ending the wait would serve them on the session
     //   that Shutdown closes, so the port leaves this connection and ends
     //   it with the dispatch loop (exit), as before ts#64544.
     fn stop(&self) {
         let waits_for_client = self
-            .conn_state
+            .conn
             .borrow()
             .as_ref()
-            .is_some_and(|state| state.calls.get() > 0);
+            .is_some_and(|conn| conn.calls.get() > 0);
         if !self.stopped.replace(true) && !waits_for_client {
             (self.cancel)();
             let _ = self.transport.close();
@@ -593,10 +592,10 @@ pub struct Server {
     // apiSessions holds active API sessions keyed by their ID
     // PORT: `apiSessionsMu` is dropped (dispatch thread). `None` is Go's nil map.
     pub api_sessions: RefCell<Option<FxHashMap<String, Rc<ApiSessionState>>>>,
-    // PORT: the API sessions that `close_api_sessions` stopped while their
-    // connection still ran below on the dispatch thread's stack. Go's
-    // `stop` waits for them before Shutdown closes the project session; the
-    // port closes the project session when the last of them has ended
+    // PORT: the API sessions that `close_api_sessions` stopped and whose
+    // connection has not ended yet. Go's `stop` waits for them before
+    // Shutdown closes the project session; the port closes the project
+    // session when the last of them has ended
     // (`close_session_after_api_sessions`).
     pub stopping_api_sessions: RefCell<Vec<Rc<ApiSessionState>>>,
     pub close_session_after_api_sessions: Cell<bool>,
@@ -625,9 +624,12 @@ pub struct Server {
 
     pub cpu_profiler: crate::pprof::CpuProfiler,
     // PORT: the dispatch loop's context and Go `lspExit`, set by
-    // `dispatch_loop`. An API connection that waits for its next message
-    // runs the dispatch loop with them (`ApiConnProtocol`).
+    // `dispatch_loop`. A call to an API client serves LSP messages with them
+    // while it waits (`ApiConnProtocol`).
     pub dispatch_ctx: RefCell<Option<(Context, CancelCauseFunc)>>,
+    // PORT: the panic of an LSP message that such a call served. It ends the
+    // dispatch loop (`dispatch_next`), as any panic of an LSP message.
+    lsp_panic: RefCell<Option<Box<dyn Any + Send>>>,
     // PORT: when the dispatch loop last finished a message (see
     // `IDLE_QUIET_PERIOD` and `gostd::local::note_message_gap`).
     pub free_since: Cell<Instant>,
@@ -1756,8 +1758,8 @@ fn cancels_warm_auto_import(method: &lsproto::Method) -> bool {
         || *method == lsproto::Method::WORKSPACE_DID_CHANGE_WATCHED_FILES
 }
 
-/// PORT: the LSP messages that the wait of a call to the client from an
-/// API request serves (`wait_during_api_call`). Their Go handlers queue
+/// PORT: the LSP messages that the wait of a call to an API client
+/// serves (`wait_during_api_call`). Their Go handlers queue
 /// file changes and timers and do not build a snapshot (session.go:363
 /// DidCloseFile, :375 DidChangeFile, :410 DidSaveFile; server.go:1875
 /// handleSetTrace does nothing). Go's DidChangeFile reads the session's
@@ -1891,19 +1893,19 @@ impl ServerShared {
         }
     }
 
-    /// PORT: the wait of a call to the client from an API request
-    /// (`ApiConnProtocol`). Returns when a message is in `inbox` or `ctx`
-    /// is done, or with an LSP message to serve now, which it takes out of
-    /// the request queue. Go serves LSP messages on its dispatch goroutine
-    /// while the API goroutine waits (server.go:1005 dispatchLoop), and its
-    /// process exits when the dispatch loop ends. Here the API request is
-    /// in the middle of its work on the session, so the wait serves, in
-    /// arrival order, only the messages that do not need the session
-    /// (`served_during_api_call`). The first message that needs it stays
-    /// in the queue with all messages after it, except `shutdown` and
-    /// `exit`, which never wait behind another message. The API reader
-    /// queues a `Wake` after each message it puts in `inbox`, so each
-    /// message signals `queued_cond`.
+    /// PORT: the wait of a call to an API client (`ApiConnProtocol`).
+    /// Returns when a message is in `inbox` or `ctx` is done, or with an LSP
+    /// message to serve now, which it takes out of the request queue. Go
+    /// serves LSP messages on its dispatch goroutine while the API goroutine
+    /// waits (server.go:1005 dispatchLoop), and its process exits when the
+    /// dispatch loop ends. Here the request that makes the call is in the
+    /// middle of its work on the session, so the wait serves, in arrival
+    /// order, only the messages that do not need the session
+    /// (`served_during_api_call`). The first message that needs it stays in
+    /// the queue with all messages after it, except `shutdown` and `exit`,
+    /// which never wait behind another message. The API reader queues an
+    /// `ApiMessage` after each message it puts in `inbox`, so each message
+    /// signals `queued_cond`.
     fn wait_during_api_call(
         self: &Arc<Self>,
         ctx: &Context,
@@ -2008,15 +2010,22 @@ impl Server {
                     .is_some_and(|s| next_edit_waits(&s.request_queue))
             }));
         }
-        loop {
-            self.dispatch_next(&ctx, &lsp_exit)?;
+        let result = loop {
+            if let Err(err) = self.dispatch_next(&ctx, &lsp_exit) {
+                break Err(err);
+            }
+        };
+        // PORT: Go's process exits now, which closes the API connections.
+        for state in self.all_api_sessions() {
+            if state.conn.borrow().is_some() {
+                self.end_api_session(&state);
+            }
         }
+        result
     }
 
     /// PORT: one turn of the Go dispatch loop: waits for the next item of
-    /// the request queue and handles it. `dispatch_loop` calls it, and so
-    /// does an API connection while it waits for its next message
-    /// (`ApiConnProtocol`). An error is the end of the loop.
+    /// the request queue and handles it. An error is the end of the loop.
     fn dispatch_next(
         self: &Rc<Self>,
         ctx: &Context,
@@ -2029,34 +2038,32 @@ impl Server {
         );
 
         let item = self.shared.request_queue.get(ctx)?;
-        if matches!(item, QueuedRequest::Request(_)) {
+        let is_request = matches!(item, QueuedRequest::Request(_));
+        if is_request {
             gostd::local::note_message_gap(self.free_since.get().elapsed());
         }
         self.shared.queued_requests.fetch_sub(1, Ordering::SeqCst);
-        let req = match item {
-            QueuedRequest::Request(req) => Rc::new(req),
-            QueuedRequest::Wake => {
-                gostd::local::run_pending();
-                return Ok(());
-            }
-            QueuedRequest::ApiAccepted(accepted) => {
-                self.serve_api_connection(accepted);
-                gostd::local::run_pending();
-                return Ok(());
-            }
-        };
-
-        self.dispatch_request(ctx, lsp_exit, &req);
+        match item {
+            QueuedRequest::Request(req) => self.dispatch_request(ctx, lsp_exit, &Rc::new(req)),
+            QueuedRequest::Wake => {}
+            QueuedRequest::ApiAccepted(accepted) => self.start_api_connection(accepted),
+            QueuedRequest::ApiMessage(session_id) => self.serve_api_message(&session_id),
+        }
+        if let Some(payload) = self.lsp_panic.take() {
+            std::panic::resume_unwind(payload);
+        }
 
         gostd::local::run_pending();
-        self.free_since.set(Instant::now());
+        if is_request {
+            self.free_since.set(Instant::now());
+        }
         Ok(())
     }
 
     /// PORT: the part of one turn of the Go dispatch loop that handles the
     /// request or notification `req`. `dispatch_next` calls it, and so does
-    /// the wait of a call to the client from an API request for the LSP
-    /// messages that it serves (`ApiConnProtocol`).
+    /// the wait of a call to an API client for the LSP messages that it
+    /// serves (`ApiConnProtocol`).
     fn dispatch_request(
         self: &Rc<Self>,
         ctx: &Context,
@@ -3839,7 +3846,7 @@ impl Server {
         if self.stopping_api_sessions.borrow().is_empty() {
             self.session_ref().close();
         } else {
-            // PORT: an API connection still runs below (see
+            // PORT: an API connection has not ended yet (see
             // `stopping_api_sessions`); the session closes when it ends.
             self.close_session_after_api_sessions.set(true);
         }
@@ -4841,7 +4848,7 @@ impl Server {
             connection: RefCell::new(None),
             stopped: Cell::new(false),
             ended: Cell::new(false),
-            conn_state: RefCell::new(None),
+            conn: RefCell::new(None),
         });
         self.api_sessions
             .borrow_mut()
@@ -4853,7 +4860,7 @@ impl Server {
         // PORT: `transport.Accept()` runs on its own thread. The connection
         // reads the project session, which lives on the dispatch thread, so
         // the accepted connection goes back to the dispatch loop
-        // (`QueuedRequest::ApiAccepted`, `serve_api_connection`).
+        // (`QueuedRequest::ApiAccepted`, `start_api_connection`).
         let accept = {
             let shared = self.shared.clone();
             let session_id = api_session.id();
@@ -4889,14 +4896,14 @@ impl Server {
     }
 
     /// PORT: the rest of Go's API session goroutine after
-    /// `transport.Accept()` (`handle_initialize_api_session`), on the
-    /// dispatch thread. It returns when the connection ends. Meanwhile the
-    /// connection runs the dispatch loop whenever it waits for a message
-    /// (`ApiConnProtocol`), so LSP messages are served as in Go.
+    /// `transport.Accept()` (`handle_initialize_api_session`), up to
+    /// `conn.Run`, on the dispatch thread. The dispatch loop runs `conn.Run`
+    /// in turns, one for each message that the reader thread of the connection
+    /// queues (`serve_api_message`), so the LSP and all connections are served.
     /// ts#64544: a session that `close_api_sessions` stopped is gone from
     /// `api_sessions`, so a connection that its accept thread still gave is
     /// closed (Go `attachConnection` returns false).
-    fn serve_api_connection(self: &Rc<Self>, accepted: ApiAccepted) {
+    fn start_api_connection(self: &Rc<Self>, accepted: ApiAccepted) {
         let state = self
             .api_sessions
             .borrow()
@@ -4908,23 +4915,88 @@ impl Server {
             }
             return;
         };
-        let api_session = state.session.clone();
-        let lsp_panic = match accepted.rwc {
-            Some(rwc) if state.attach_connection(rwc.clone()) => {
-                let lsp_panic = self.run_api_connection(&state, rwc.clone());
-                // Go: defer rwc.Close() (ts#64544)
-                let _ = rwc.close();
-                lsp_panic
-            }
-            _ => None,
+        let rwc = match accepted.rwc {
+            Some(rwc) if state.attach_connection(rwc.clone()) => rwc,
+            _ => return self.end_api_session(&state),
         };
-        // PORT: when the server ends while the connection waits, Go's
-        // process exits and this defer never runs (the project session may
-        // be closed by then), so the port skips it too.
+        let inbox = Arc::new(ApiInbox::default());
+        let protocol = ApiConnProtocol {
+            inner: ipc::new_jsonrpc_protocol(rwc.clone()),
+            inbox: inbox.clone(),
+            server: Rc::downgrade(self),
+        };
+        let conn = Rc::new(ApiConn {
+            conn: ipc::new_async_conn_with_protocol(
+                rwc.clone(),
+                Box::new(protocol),
+                state.session.clone(),
+            ),
+            inbox: inbox.clone(),
+            calls: Cell::new(0),
+        });
+        // ts#64299
+        state.session.set_connection(conn.clone());
+        *state.conn.borrow_mut() = Some(conn);
+        start_api_reader(&self.shared, accepted.session_id.into(), rwc, inbox);
+    }
+
+    /// PORT: one turn of Go's `conn.Run(apiCtx)`, with its panic recovery, for
+    /// the next message of API session `session_id`. A call to the client can
+    /// have taken that message, or have found the end of the connection.
+    fn serve_api_message(self: &Rc<Self>, session_id: &str) {
+        let state = self
+            .all_api_sessions()
+            .into_iter()
+            .find(|state| state.session.id() == session_id);
+        let Some((state, conn)) = state.and_then(|state| {
+            let conn = state.conn.borrow().clone()?;
+            Some((state, conn))
+        }) else {
+            return;
+        };
+        let read = lock(&conn.inbox.messages).pop_front();
+        // Run the connection with panic recovery
+        // PORT: a Go `recover()` (`core::go_recover`), as `recover_guard`.
+        let result = crate::core::go_recover(|| conn.conn.run_turn(&state.api_ctx, read));
+        match result {
+            Ok(None) => return,
+            // PORT: when the dispatch loop ended in the turn (stdin EOF while
+            // a call to the client waits), Go's process exits before this
+            // goroutine logs the error.
+            Ok(Some(Err(api_err))) if !self.dispatch_ended() => {
+                self.logger
+                    .errorf(&format!("API session {session_id}: {}", api_err.error()));
+            }
+            Ok(Some(_)) => {}
+            Err(r) => {
+                conn.conn.close_pending_calls(None);
+                let stack = crate::core::go_recovered_stack(r.as_ref());
+                self.logger.errorf(&format!(
+                    "API session {session_id}: panic: {}\n{stack}",
+                    panic_value_string(r.as_ref()),
+                ));
+            }
+        }
+        self.end_api_session(&state);
+    }
+
+    /// The deferred functions of Go's API session goroutine.
+    fn end_api_session(&self, state: &ApiSessionState) {
+        state.conn.take();
+        // PORT: the session and its connection hold each other. Without this
+        // they stay in memory, with an open socket. Go's collector frees them.
+        state.session.conn.take();
+        // Go: defer rwc.Close() (ts#64544)
+        if let Some(connection) = state.connection.borrow().as_ref() {
+            let _ = connection.close();
+        }
+        // PORT: when the server ends before the connection, Go's process exits
+        // and this defer never runs (the project session may be closed by
+        // then), so the port skips it too.
         if !self.dispatch_ended() {
             // Go: defer { apiSession.Close(); s.removeAPISession(apiSession.ID()) }
-            api_session.close();
-            self.remove_api_session(&api_session.id());
+            state.session.close();
+            self.remove_api_session(&state.session.id());
         }
         // Go: defer apiCancel(); defer close(state.done)
         (state.cancel)();
@@ -4932,9 +5004,15 @@ impl Server {
         if !self.dispatch_ended() {
             self.close_session_after_api_sessions();
         }
-        if let Some(payload) = lsp_panic {
-            std::panic::resume_unwind(payload);
-        }
+    }
+
+    /// The API sessions that have not ended, also those that
+    /// `close_api_sessions` stopped.
+    fn all_api_sessions(&self) -> Vec<Rc<ApiSessionState>> {
+        let api_sessions = self.api_sessions.borrow();
+        let running = api_sessions.iter().flat_map(FxHashMap::values);
+        let stopping = self.stopping_api_sessions.borrow();
+        running.chain(stopping.iter()).cloned().collect()
     }
 
     /// PORT: true when the dispatch loop ended (or never ran). Go's process
@@ -4944,72 +5022,6 @@ impl Server {
             Some((ctx, _)) => ctx.err().is_some(),
             None => true,
         }
-    }
-
-    /// PORT: Go's `conn.Run(apiCtx)` with its panic recovery. Returns the
-    /// panic of an LSP message that the connection's wait served
-    /// (`ApiConnProtocol`): it is not the API's, so the caller raises it
-    /// again after the cleanup.
-    fn run_api_connection(
-        self: &Rc<Self>,
-        session_state: &ApiSessionState,
-        rwc: Arc<dyn ipc::ReadWriteCloser>,
-    ) -> Option<Box<dyn Any + Send>> {
-        // ts#64544: the context is the session state's.
-        let api_session = &session_state.session;
-        let api_ctx = &session_state.api_ctx;
-        let api_cancel = &session_state.cancel;
-        let state = Rc::new(ApiConnState::default());
-        *session_state.conn_state.borrow_mut() = Some(state.clone());
-        let lsp_panic = Rc::new(RefCell::new(None));
-
-        // Run the connection with panic recovery
-        // PORT: a Go `recover()` (`core::go_recover`), as `recover_guard`.
-        let result = crate::core::go_recover(|| {
-            let protocol = ApiConnProtocol {
-                inner: ipc::new_jsonrpc_protocol(rwc.clone()),
-                inbox: start_api_reader(&self.shared, rwc.clone()),
-                server: Rc::downgrade(self),
-                state: state.clone(),
-                lsp_panic: lsp_panic.clone(),
-            };
-            let conn = ipc::new_async_conn_with_protocol(
-                rwc.clone(),
-                Box::new(protocol),
-                api_session.clone(),
-            );
-            // ts#64299
-            api_session.set_connection(Rc::new(ApiSessionConn {
-                conn: conn.clone(),
-                state: state.clone(),
-            }));
-            // PORT: when the dispatch loop ended while the connection
-            // waited (stdin EOF while a call to the client waits), Go's
-            // process exits before this goroutine logs the error.
-            if let Err(api_err) = conn.run(api_ctx)
-                && !self.dispatch_ended()
-            {
-                self.logger.errorf(&format!(
-                    "API session {}: {}",
-                    api_session.id(),
-                    api_err.error()
-                ));
-            }
-        });
-        if let Err(r) = result {
-            let stack = crate::core::go_recovered_stack(r.as_ref());
-            self.logger.errorf(&format!(
-                "API session {}: panic: {}\n{}",
-                api_session.id(),
-                panic_value_string(r.as_ref()),
-                stack
-            ));
-            // Cancel the context to shut down the connection
-            api_cancel();
-            // Close the underlying connection
-            let _ = rwc.close();
-        }
-        lsp_panic.take()
     }
 
     // Go: server.go:2409 generateAPIPipeName (ts#64818; generateAPIPipePath
@@ -5093,17 +5105,16 @@ struct ApiInbox {
     messages: Mutex<VecDeque<Result<ipc::Message, GoError>>>,
 }
 
-/// PORT: starts the thread that reads the messages of an API connection
-/// into an inbox, up to the first read error. After each message it queues
-/// a `Wake`, so a dispatch loop that waits for the request queue looks at
-/// the inbox again.
+/// PORT: starts the thread that reads the messages of the connection of API
+/// session `session_id` into `inbox`, up to the first read error. After each
+/// message it queues an `ApiMessage`.
 fn start_api_reader(
     shared: &Arc<ServerShared>,
+    session_id: Arc<str>,
     rwc: Arc<dyn ipc::ReadWriteCloser>,
-) -> Arc<ApiInbox> {
-    let inbox = Arc::new(ApiInbox::default());
+    inbox: Arc<ApiInbox>,
+) {
     let shared = shared.clone();
-    let thread_inbox = inbox.clone();
     // The Go stack size, as the LSP reader thread has.
     crate::core::GoThread::new()
         .name("api-reader".to_string())
@@ -5113,45 +5124,34 @@ fn start_api_reader(
             loop {
                 let read = protocol.read_message();
                 let end = read.is_err();
-                lock(&thread_inbox.messages).push_back(read);
+                lock(&inbox.messages).push_back(read);
                 let ctx = shared.background_ctx();
-                if shared.queue_request(&ctx, QueuedRequest::Wake).is_err() || end {
+                let item = QueuedRequest::ApiMessage(session_id.clone());
+                if shared.queue_request(&ctx, item).is_err() || end {
                     return;
                 }
             }
         });
-    inbox
 }
 
 /// PORT: the protocol of an API connection of the LSP server. Writes go to
-/// the JSON-RPC protocol. A read takes the next message from the inbox.
-/// While the inbox is empty and no call to the client waits, the read runs
-/// the dispatch loop (`dispatch_next`), so LSP messages, exit, stdin
-/// EOF, SIGTERM and the parent watchdog work while the connection waits,
-/// as in Go, where the connection has its own goroutine. A read for a call
-/// to the client (`AsyncConn::call` in a request handler) serves only the
-/// LSP messages that do not need the session, in order, and `shutdown` and
-/// `exit` (`ServerShared::wait_during_api_call`), because the handler is in
-/// the middle of its work on the session. When the dispatch loop ends, the
-/// read returns EOF, which ends the connection. A panic of an LSP message
-/// served in a read ends the connection too, and `run_api_connection`
-/// raises it again.
+/// the JSON-RPC protocol. Only a call to the client (`AsyncConn::call` in a
+/// request handler) reads: it takes the next message from the inbox. While the
+/// inbox is empty, the read serves the LSP messages that do not need the
+/// session, in order, and `shutdown` and `exit`
+/// (`ServerShared::wait_during_api_call`), because the handler is in the
+/// middle of its work on the session. When the dispatch loop ends, the read
+/// returns EOF, which ends the connection. A panic of an LSP message served in
+/// a read does so too, and `dispatch_next` raises it again.
 ///
 /// Limits of the one dispatch thread: LSP messages wait while an API
-/// request runs (as they wait for a slow LSP request), and the other LSP
-/// messages wait while a call to the client waits, until the client
-/// answers (Go answers them). A connection that is accepted while another
-/// waits runs inside the other's wait, so the first one's messages wait
-/// until the second one ends; a client that waits for the first before it
-/// closes the second deadlocks. A call to the client from an LSP message
-/// served in the wait fails (`ApiSessionConn`).
+/// request runs (as they wait for a slow LSP request). While a call to the
+/// client waits, the other LSP messages and the messages of the other API
+/// connections wait until the client answers (Go answers them).
 struct ApiConnProtocol {
     inner: ipc::JSONRPCProtocol,
     inbox: Arc<ApiInbox>,
     server: Weak<Server>,
-    state: Rc<ApiConnState>,
-    /// The panic of an LSP message served in a read (`run_api_connection`).
-    lsp_panic: Rc<RefCell<Option<Box<dyn Any + Send>>>>,
 }
 
 impl ipc::Protocol for ApiConnProtocol {
@@ -5163,31 +5163,18 @@ impl ipc::Protocol for ApiConnProtocol {
             return Err(errors::EOF.clone());
         };
         loop {
-            // After an LSP message panicked in a read, the connection ends.
-            if ctx.err().is_some() || self.lsp_panic.borrow().is_some() {
+            if ctx.err().is_some() || server.lsp_panic.borrow().is_some() {
                 return Err(errors::EOF.clone());
             }
             if let Some(msg) = lock(&self.inbox.messages).pop_front() {
                 return msg;
             }
-            self.state.serving_lsp.set(true);
-            let served = catch_unwind(AssertUnwindSafe(|| {
-                if self.state.calls.get() == 0 {
-                    return server.dispatch_next(&ctx, &lsp_exit);
-                }
-                if let Some(req) = server.shared.wait_during_api_call(&ctx, &self.inbox) {
+            if let Some(req) = server.shared.wait_during_api_call(&ctx, &self.inbox) {
+                let served = catch_unwind(AssertUnwindSafe(|| {
                     server.dispatch_request(&ctx, &lsp_exit, &Rc::new(req));
-                }
-                Ok(())
-            }));
-            self.state.serving_lsp.set(false);
-            match served {
-                Ok(Ok(())) => {}
-                // The dispatch loop ended.
-                Ok(Err(_)) => return Err(errors::EOF.clone()),
-                Err(payload) => {
-                    *self.lsp_panic.borrow_mut() = Some(payload);
-                    return Err(errors::EOF.clone());
+                }));
+                if let Err(payload) = served {
+                    *server.lsp_panic.borrow_mut() = Some(payload);
                 }
             }
         }
@@ -5230,10 +5217,9 @@ impl ipc::Protocol for ApiConnProtocol {
 /// PORT: the stream check of `gostd::local::drop_after_pause`, which
 /// `dispatch_loop` installs: whether the client already sent its next edit,
 /// so a notification (the next didChange) waits in `queue`. Then the client
-/// sends a stream, not one burst of requests. A request, a `Wake` and an
-/// accepted API connection do not count. `$/cancelRequest` never waits
-/// here: the read loop handles it. An API message is in the inbox of its
-/// connection, not here (see `gostd::local::drop_after_pause`).
+/// sends a stream, not one burst of requests. A request, a `Wake` and the
+/// items of API connections do not count. `$/cancelRequest` never waits
+/// here: the read loop handles it.
 fn next_edit_waits(queue: &DynamicQueue<QueuedRequest>) -> bool {
     queue.with_items(|items| {
         items
@@ -5242,38 +5228,13 @@ fn next_edit_waits(queue: &DynamicQueue<QueuedRequest>) -> bool {
     })
 }
 
-/// PORT: what an API connection of the LSP server is doing, for its
-/// protocol (`ApiConnProtocol`) and its session connection
-/// (`ApiSessionConn`).
-#[derive(Default)]
-struct ApiConnState {
+/// PORT: a running API connection of the LSP server. It is also the
+/// connection of the API session (`apiSession.SetConnection(conn)`).
+struct ApiConn {
+    conn: Rc<ipc::AsyncConn>,
+    inbox: Arc<ApiInbox>,
     /// The calls to the client that wait for their answer.
     calls: Cell<u32>,
-    /// Whether a read runs the dispatch loop.
-    serving_lsp: Cell<bool>,
-}
-
-/// PORT: the connection of an API session of the LSP server
-/// (`apiSession.SetConnection(conn)`). It counts the calls to the client
-/// for `ApiConnProtocol`. While a read of the connection runs the dispatch
-/// loop, `AsyncConn` holds its protocol, so a call or notification to the
-/// client from an LSP message (a callback module resolver of a project
-/// that the API session opened, when an LSP request rebuilds it) returns
-/// an error here instead of a panic. Go makes the call.
-struct ApiSessionConn {
-    conn: Rc<ipc::AsyncConn>,
-    state: Rc<ApiConnState>,
-}
-
-impl ApiSessionConn {
-    fn check_idle(&self) -> Result<(), GoError> {
-        if self.state.serving_lsp.get() {
-            return Err(errors::new(
-                "ipc: the API connection cannot write while an LSP message runs in its read",
-            ));
-        }
-        Ok(())
-    }
 }
 
 /// Counts one call to the client until it is dropped (also on a panic).
@@ -5285,7 +5246,7 @@ impl Drop for PendingCall<'_> {
     }
 }
 
-impl ipc::Conn for ApiSessionConn {
+impl ipc::Conn for ApiConn {
     fn run(&self, ctx: &Context) -> Result<(), GoError> {
         self.conn.run(ctx)
     }
@@ -5296,14 +5257,12 @@ impl ipc::Conn for ApiSessionConn {
         method: &str,
         params: Option<AnyValue>,
     ) -> Result<json_ext::JsonValue, GoError> {
-        self.check_idle()?;
-        self.state.calls.set(self.state.calls.get() + 1);
-        let _pending = PendingCall(&self.state.calls);
+        self.calls.set(self.calls.get() + 1);
+        let _pending = PendingCall(&self.calls);
         self.conn.call(ctx, method, params)
     }
 
     fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError> {
-        self.check_idle()?;
         self.conn.notify(ctx, method, params)
     }
 }

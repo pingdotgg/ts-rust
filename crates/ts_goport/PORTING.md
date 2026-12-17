@@ -1351,12 +1351,10 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   more, and only when the client has not sent its next edit yet (no
   notification waits) and nothing from an earlier message waits
   (`gostd::local::drop_after_pause`). So only the releases of one message
-  wait, and the check after a pause holds the old checkers too. On an API
-  connection they are the releases of a pipelined burst, which wait until
-  its inbox is empty (`ApiConnProtocol`). Every other release frees them at
-  once, because the next check then reuses their memory (freecheck1,
-  freecheck2). Other threads free at once. Do not use a synthetic node of a
-  released version in either case.
+  wait, and the check after a pause holds the old checkers too. Every other
+  release frees them at once, because the next check then reuses their memory
+  (freecheck1, freecheck2). Other threads free at once. Do not use a synthetic
+  node of a released version in either case.
 - Parse workers (`CompilerHost::prefetch_parses`, not in Go) run only for
   the first program load of a project. A later load gets its files from
   the parse cache.
@@ -1517,19 +1515,19 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     goroutine: in `requestQueue.Get`, in the sync part of a handler, or in
     goroutine work.
   - Every dispatch level must set the phase of its own turn, and give the
-    outer phase back when it returns. This includes the inner
-    `dispatch_next` that an API connection's read runs while it waits, and
-    the `dispatch_request` that it runs while an API request waits for a
-    client call (`ApiConnProtocol::read_message`).
+    outer phase back when it returns. This includes the `dispatch_request`
+    that runs while a request waits for a call to an API client
+    (`ApiConnProtocol::read_message`).
   - The apisig1 lane (branch `goport-apisig1`, `lsp/run_end.rs`) set the
     phase only at the outermost level. With an API session connection
     open, the sync part of an LSP message ran in `Work`, so a signal or
     the end of stdin ended the run at once, where Go waits.
 - API sessions of the LSP server (`custom/initializeAPISession`) are
-  served on the dispatch thread too (`lsp/server.rs` `ApiConnProtocol`).
-  LSP messages and API requests do not run at the same time. These
-  limits are more than order and timing:
-  - While an API request waits for a client callback, the server serves
+  served on the dispatch thread too: each message of an API connection is
+  an item of the request queue (`lsp/server.rs` `serve_api_message`). LSP
+  messages and the requests of all API sessions do not run at the same
+  time. These limits are more than order and timing:
+  - While a request waits for a callback of an API client, the server serves
     `didChange`, `didClose`, `didSave` and `$/setTrace` in arrival order.
     Other LSP messages, and all messages after the first of them, wait
     until the client answers. `shutdown` and `exit` are served wherever
@@ -1537,11 +1535,9 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     waits behind them is answered later, or not at all after `exit`. Go
     answers the waiting messages, except those that need the snapshot
     that an API request builds for the session.
-  - A second connected API session holds the first until it closes. A
-    client that waits for the first before it closes the second
-    deadlocks.
-  - A client callback from an LSP message served while an API connection
-    waits returns an error. Go makes the call.
+  - The messages of the other API sessions wait for that callback too. A
+    client that needs an answer of a second session before it answers the
+    callback deadlocks.
   - `--api --async` and the API sessions run requests one at a time
     (`ipc/conn_async.rs`). A pipelined request sees the result of the one
     before it. Go runs them at the same time.
