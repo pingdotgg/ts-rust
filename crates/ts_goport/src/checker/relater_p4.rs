@@ -698,6 +698,13 @@ impl Checker {
             relation.compare_template(source, target);
         }
         let mut entry = self.related(kind, id);
+        if entry != RelationComparisonResult::NONE
+            && !self.variance_stack.is_empty()
+            && self.has_frames()
+            && self.is_too_early(kind, id, source, target)
+        {
+            entry = RelationComparisonResult::NONE;
+        }
         let failed_part = |parts| FailedPart::new(recursion_flags, source, target, parts);
         let mut parts = FailedParts::NIL;
         if entry == RelationComparisonResult::NONE && self.has_frames() {
