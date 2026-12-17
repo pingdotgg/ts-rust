@@ -126,23 +126,20 @@ impl Checker {
             return (Cow::Borrowed(name), true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
-            // PORT: the fact is `InternalSymbolNameMissing` for Go `hasName == TSFalse`. A name that is "" is
-            // computed at each read.
             let mut name = self.get(self.find_computed_name_links(node).name());
             if name.is_empty() {
                 let slot = self.computed_name_links(node).name();
                 let frame = self.begin_fact(slot);
                 let t = self.get_type_of_expression(node.expression());
-                let (type_name, exists) = self.try_get_name_from_type(t);
-                name = if exists {
-                    type_name
-                } else {
-                    INTERNAL_SYMBOL_NAME_MISSING.into()
+                name = match self.try_get_name_from_type(t) {
+                    (_, false) => INTERNAL_SYMBOL_NAME_MISSING.into(),
+                    (Name::EMPTY, true) => INTERNAL_SYMBOL_NAME_COMPUTED.into(),
+                    (type_name, true) => type_name,
                 };
                 name = self.finish(frame, slot, name);
             }
-            if name == INTERNAL_SYMBOL_NAME_MISSING {
-                return (Cow::Borrowed(""), false);
+            if name == INTERNAL_SYMBOL_NAME_MISSING || name == INTERNAL_SYMBOL_NAME_COMPUTED {
+                return (Cow::Borrowed(""), name == INTERNAL_SYMBOL_NAME_COMPUTED);
             }
             return (Cow::Borrowed(name.as_str()), true);
         }
