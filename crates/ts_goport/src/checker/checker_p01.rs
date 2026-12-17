@@ -887,6 +887,9 @@ pub struct Checker {
     pub open_members: Vec<(TypeId, ResolvedMembers)>,
     /// Go `resolvingObjectTypeStack`: only the types with bases.
     pub resolving_object_types: Vec<ResolvingObjectType>,
+    /// Not in Go: the last place of each type in `resolving_object_types`,
+    /// when it is not one of the first (`FEW_OBJECT_TYPES`).
+    pub deep_object_types: FxHashMap<TypeId, usize>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -1160,6 +1163,7 @@ impl Checker {
             members_in_progress: 0,
             open_members: Vec::new(),
             resolving_object_types: Vec::new(),
+            deep_object_types: FxHashMap::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),

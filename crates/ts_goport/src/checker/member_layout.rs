@@ -597,7 +597,14 @@ pub struct ResolvingObjectType {
     time: Time,
     /// How many types have their members in work, with this one.
     members_in_progress: u32,
+    /// The place of `t` in `Checker::deep_object_types` before this one.
+    outer: Option<usize>,
 }
+
+/// So many entries of `resolving_object_types` are searched one by one. The
+/// others are in `deep_object_types`: in a type without an end, each of ten
+/// thousands of types asks for properties of types that are not in work.
+const FEW_OBJECT_TYPES: usize = 32;
 
 // The parts of `resolve_object_type_members`.
 impl Checker {
@@ -612,6 +619,11 @@ impl Checker {
         this_argument: TypeId,
     ) -> List<TypeId> {
         let place = self.resolving_object_types.len();
+        let outer = if place < FEW_OBJECT_TYPES {
+            None
+        } else {
+            self.deep_object_types.insert(t, place)
+        };
         self.resolving_object_types.push(ResolvingObjectType {
             t,
             mapper,
@@ -619,6 +631,7 @@ impl Checker {
             resolved_members: SmallVec::new(),
             time: self.now(),
             members_in_progress: self.members_in_progress,
+            outer,
         });
         let mut instantiated_base_types = base_types;
         if this_argument.is_some() {
@@ -654,6 +667,12 @@ impl Checker {
         if !base_types.is_empty() {
             let resolving = self.resolving_object_types.pop();
             let resolving = resolving.expect("open_object_type has added it");
+            if self.resolving_object_types.len() >= FEW_OBJECT_TYPES {
+                match resolving.outer {
+                    Some(place) => self.deep_object_types.insert(resolving.t, place),
+                    None => self.deep_object_types.remove(&resolving.t),
+                };
+            }
             let slots = self.member_slots(lazy);
             for (name, member) in resolving.resolved_members {
                 let Some(i) = layout.members().position(name) else {
@@ -680,8 +699,13 @@ impl Checker {
         t: TypeId,
         name: TableKey<'_>,
     ) -> SymbolId {
-        let mut entries = self.resolving_object_types.iter();
-        let Some(place) = entries.rposition(|entry| entry.t == t) else {
+        let deep = self.deep_object_types.get(&t).copied();
+        let place = deep.or_else(|| {
+            let entries = &self.resolving_object_types;
+            let few = &entries[..entries.len().min(FEW_OBJECT_TYPES)];
+            few.iter().rposition(|entry| entry.t == t)
+        });
+        let Some(place) = place else {
             return SymbolId::NIL;
         };
         if self.get(Members(t)).is_some() {

@@ -538,8 +538,9 @@ impl Checker {
                 true,  /*isIdentity*/
                 false, /*ignoreConstraints*/
             );
-            let related = self.identity_relation.borrow().get(id);
+            let related = self.related(RelationKind::Identity, id);
             if related != RelationComparisonResult::NONE {
+                self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }

@@ -2309,7 +2309,36 @@ impl Checker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
     use crate::checker::inference_p2::clone_inference_info;
+
+    /// microsoft/TypeScript#65030: an answer from the identity cache has the
+    /// flags of that comparison. The inference for `Y` finds
+    /// what the one for `X` has compared. Without the flags `Y` is strict in `T`.
+    #[test]
+    fn an_identity_that_is_known_keeps_its_flags() {
+        let text = r#"
+interface IA<T> { a: { [K in keyof T]: T[K] } }
+interface IB<T> { a: { [K in keyof T]: T[K] | 1 } }
+interface X<T extends { v: number }> {
+  m: (<U>(this: (x: T["v"]) => T["v"]) => IA<T> | U) | ((this: (x: T["v"]) => T["v"]) => IA<T> | IB<T>);
+}
+interface Y<T extends { v: number }> {
+  m: (<U>(this: (x: T["v"]) => T["v"]) => IA<T> | U) | ((this: (x: T["v"]) => T["v"]) => IA<T> | IB<T>);
+}
+declare const x: X<{ v: 2; id: string }>;
+export const x2: X<{ v: 2 }> = x;
+declare const y: Y<{ v: 2; id: string }>;
+export const y2: Y<{ v: 2 }> = y;
+"#;
+        let options = r#""strict": true, "target": "esnext", "noEmit": true"#;
+        let errors = with_diagnostics_of_a(&[("a.ts", text.to_string())], options, |_, d, _| {
+            d.iter()
+                .map(crate::program::format_diagnostic)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(errors, Vec::<String>::new());
+    }
 
     /// `count` types with the ids 1 to `count`.
     fn types(heap: &Bump, count: u32) -> Vec<TypeId> {

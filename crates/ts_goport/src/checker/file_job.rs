@@ -782,6 +782,7 @@ impl Checker {
             ("open_iifes", self.open_iifes.len()),
             ("open_tables", self.open_tables.len()),
             ("open_members", self.open_members.len()),
+            ("resolving_object_types", self.resolving_object_types.len()),
             ("instantiation_stack", self.instantiation_stack.len()),
             ("in_check_identifier", self.in_check_identifier.len()),
             (
