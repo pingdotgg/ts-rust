@@ -4970,10 +4970,20 @@ pub fn get_diagnostics_of_any_program(
     }
     all_diagnostics.extend(syntactic_diagnostics);
 
+    if all_diagnostics.len() != config_file_parsing_diagnostics_length {
+        // PORT: not in Go. Without a check, the outputs of a file can depend on
+        // the outputs that its checker has made before, so no store makes them.
+        leave_store();
+    }
+
     // If we didn't have any syntactic errors, then also try getting the program (options),
     // global and semantic errors.
     if all_diagnostics.len() == config_file_parsing_diagnostics_length {
         all_diagnostics.extend(get_program_diagnostics());
+        if all_diagnostics.len() != config_file_parsing_diagnostics_length {
+            // PORT: as above.
+            leave_store();
+        }
 
         // Do binding early so we can track the time.
         bind_source_files();
