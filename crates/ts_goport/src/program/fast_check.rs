@@ -1163,10 +1163,12 @@ impl Pass {
     /// what the jobs of these have made after their check.
     fn check_lines(&self, lines: Vec<(Vec<Node>, Vec<Node>)>, check: Check) -> Option<Vec<AsGo>> {
         let workers = checker_count();
+        let has_errors = OfThreads::new(AtomicBool::new(self.has_other_errors(&lines)));
         let jobs = lines.into_iter().enumerate().map(|(at, (line, wanted))| {
             let me = at % workers;
             let budget = OfThreads::clone(&self.budget);
             let is_stopped = OfThreads::clone(&self.stopped);
+            let has_errors = OfThreads::clone(&has_errors);
             let (declarations, emit) = (self.declarations, self.emit.clone());
             send_thread_job(me, move || {
                 let last = *line.last().expect("not empty");
@@ -1186,15 +1188,23 @@ impl Pass {
                     results.collect::<Vec<_>>()
                 });
                 checker.is_stopped = None;
+                let mut found = results.iter().flatten();
+                if found.any(|it| !it.checked.diagnostics.is_empty()) {
+                    has_errors.store(true, Ordering::Relaxed);
+                }
                 as_worker(&mut checker, || {
                     let goes_on = |_: &Node| results.is_some() && !has_ended();
                     for file in wanted.into_iter().take_while(goes_on) {
                         set_checker_of(file, me);
-                        if declarations {
+                        // Go makes neither of them then. It can even stop with a
+                        // panic there.
+                        let has_errors = has_errors.load(Ordering::Relaxed);
+                        if declarations && !has_errors {
                             with_declaration_diagnostic_cache(|cache| cache.remove(&file));
                             with_lookups(|| get_declaration_diagnostics_for_file(file));
                         }
-                        if let Some(emit) = &emit {
+                        let skips = has_errors && options().no_emit_on_error.is_true();
+                        if let Some(emit) = emit.as_ref().filter(|_| !skips) {
                             emit.run_again(file);
                         }
                     }
@@ -1207,6 +1217,15 @@ impl Pass {
         });
         let results = wait_jobs(jobs.collect()).into_iter().flatten().collect();
         (!self.budget.is_over()).then_some(results)
+    }
+
+    /// Is there an error in a file that `lines` do not check again?
+    fn has_other_errors(&self, lines: &[(Vec<Node>, Vec<Node>)]) -> bool {
+        let again: FxHashSet<Node> = lines.iter().flat_map(|(_, it)| it).copied().collect();
+        let state = self.lock();
+        let has_error = |checked: &Checked| !checked.diagnostics.is_empty();
+        let mut results = self.files.iter().zip(&state.results);
+        results.any(|(file, it)| !again.contains(file) && it.as_ref().is_some_and(has_error))
     }
 
     /// Tests the facts of the checkers after the last file, or when the pass

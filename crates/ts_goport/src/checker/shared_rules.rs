@@ -314,7 +314,8 @@ impl InferencePriority {
 }
 
 /// The results that a comparison found in its two runs, when they are not the
-/// same (`Checker::settle_doubt`).
+/// same (`Checker::settle_doubt`): first the one of the run with which fewer types
+/// are related. `NONE`: this run did not compare them.
 pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>;
 
 /// The comparison of a relater depends on an open question
@@ -510,6 +511,9 @@ impl Relater {
 /// How many comparisons a test of variances makes at most, and how many more than
 /// the variances themselves have taken.
 const TEST_SIZE: i32 = 20_000;
+/// PERF: how many comparisons follow the first open question of a comparison. The
+/// benchmark projects have less than 7,000.
+const MOST_IN_DOUBT: i32 = 20_000;
 const MORE_THAN_VARIANCES: u32 = 1_000;
 
 impl Doubt {
@@ -1055,6 +1059,10 @@ impl Checker {
             self.job_order.work = work;
             is_settled = below.is_none_or(|run| run.is_same(&first));
         }
+        if is_settled {
+            let variances_before = r.borrow().variances_before;
+            self.note_settled(variances_before);
+        }
         {
             let rb = &mut *r.borrow_mut();
             (rb.overflow, rb.doubt) = (false, None);
@@ -1107,8 +1115,15 @@ impl Checker {
                 if self.related(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
-            } else if !has_failed {
-                unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
+            } else {
+                // Go can know a failure from here on, too. A later comparison of the
+                // same types would find another answer where they are nested too deep.
+                let other = guess.unwrap_or_default();
+                let results = match has_failed {
+                    true => [result, other],
+                    false => [other, result],
+                };
+                unsettled.insert((kind, key), results);
             }
         }
         self.unsettled = Some(unsettled);
@@ -1189,10 +1204,26 @@ impl Checker {
     pub fn open_doubt(&mut self, r: &mut Relater) {
         if self.has_frames() {
             r.questions += 1;
+            self.limit_doubt(r);
             r.doubt.get_or_insert_default().has_unsure = true;
             self.unsettled.get_or_insert_default();
         } else {
             self.first_decides();
+        }
+    }
+
+    /// The relater `r` has its first question. In another order than the one of Go
+    /// the comparison can look at many more types: two generic types with a member
+    /// of their own type took 20 seconds. So it ends after some of them, and the file
+    /// is checked again.
+    fn limit_doubt(&self, r: &mut Relater) {
+        if r.doubt.is_none() {
+            let most = if self.is_checked_again() {
+                MOST_IN_DOUBT / 10
+            } else {
+                MOST_IN_DOUBT
+            };
+            r.relation_count = r.relation_count.min(most);
         }
     }
 
@@ -1229,6 +1260,7 @@ impl Checker {
     fn open_own_doubt(&mut self, r: &mut Relater, is_nested: bool) {
         if self.has_frames() {
             r.questions += 1;
+            self.limit_doubt(r);
             let doubt = r.doubt.get_or_insert_default();
             doubt.has_own = true;
             doubt.has_own_yes |= is_nested;
@@ -1265,15 +1297,13 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
-        let result = match r.doubt.as_deref().is_some_and(is_guess) {
+        r.questions += 1;
+        let doubt = r.doubt.get_or_insert_default();
+        doubt.has_unsure = true;
+        match is_guess(doubt) {
             true => fewest,
             false => most,
-        };
-        if result != RelationComparisonResult::NONE {
-            r.questions += 1;
-            r.doubt.get_or_insert_default().has_unsure = true;
         }
-        result
     }
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.

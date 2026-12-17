@@ -1414,7 +1414,7 @@ impl Checker {
     }
 
     /// True for `A<T>` of `type A<T> = 1 | 2`. An instantiation changes only
-    /// the text of such a type.
+    /// the arguments of the alias (`read_alias`).
     #[inline]
     pub(crate) fn has_variables_in_alias_only(&mut self, t: TypeId) -> bool {
         let alias = t.alias();

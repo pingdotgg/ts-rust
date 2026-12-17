@@ -821,6 +821,8 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
+        self.read_alias(source);
+        self.read_alias(target);
         let symbol = source.alias().symbol();
         let source_arguments = source.alias().type_arguments();
         let target_arguments = target.alias().type_arguments();
