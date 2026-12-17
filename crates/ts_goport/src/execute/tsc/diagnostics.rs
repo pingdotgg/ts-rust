@@ -21,7 +21,7 @@ use super::compile::{System, Writer, write_str};
 use super::compile::CommandLineTesting;
 use crate::diagnostics::Category;
 use crate::diagnostics_loc::message_localize;
-use crate::frontend::tspath::{ComparePathsOptions, convert_to_relative_path, path_is_absolute};
+use crate::frontend::tspath::{ComparePathsOptions, relative_name_from_directory};
 use crate::gostd::local_time::local_clock;
 use crate::locale::Locale;
 
@@ -873,6 +873,16 @@ fn write_with_style_and_reset(output: &Writer, text: &str, format_style: &str) {
     write_str(output, RESET_ESCAPE_SEQUENCE);
 }
 
+// Go: diagnosticwriter/diagnosticwriter.go:27 formatFileNameRelativeTo
+fn format_file_name_relative_to(file_name: &str, format_opts: &FormattingOptions) -> String {
+    let options = &format_opts.compare_paths_options;
+    relative_name_from_directory(
+        &options.current_directory,
+        file_name,
+        options.use_case_sensitive_file_names,
+    )
+}
+
 // Go: diagnosticwriter/diagnosticwriter.go:417 WriteLocation
 // PORT: `file` is a `FileLike` or a source file node.
 pub fn write_location(
@@ -885,9 +895,7 @@ pub fn write_location(
     let file = file.into();
     let (first_line, first_char) = get_ecma_line_and_utf16_character_of_file_position(&file, pos);
     let relative_file_name = match format_opts {
-        Some(format_opts) => {
-            convert_to_relative_path(file.file_name(), &format_opts.compare_paths_options)
-        }
+        Some(format_opts) => format_file_name_relative_to(file.file_name(), format_opts),
         None => file.file_name().to_string(),
     };
 
@@ -1086,12 +1094,7 @@ fn pretty_path_for_file_error(
         return String::new();
     }
     let line = get_ecma_line_of_file_position(file, AstDiagnostic(file_errors[0]).pos());
-    let mut file_name = file.file_name().to_string();
-    if path_is_absolute(&file_name)
-        && path_is_absolute(&format_opts.compare_paths_options.current_directory)
-    {
-        file_name = convert_to_relative_path(file.file_name(), &format_opts.compare_paths_options);
-    }
+    let file_name = format_file_name_relative_to(file.file_name(), format_opts);
     format!(
         "{}{}:{}{}",
         file_name,
@@ -1111,9 +1114,7 @@ pub fn write_format_diagnostic(
     if let Some(file) = wrapped.file() {
         let (line, character) =
             get_ecma_line_and_utf16_character_of_file_position(&file, wrapped.pos());
-        let file_name = file.file_name();
-        let relative_file_name =
-            convert_to_relative_path(file_name, &format_opts.compare_paths_options);
+        let relative_file_name = format_file_name_relative_to(file.file_name(), format_opts);
         write_str(
             output,
             &format!("{}({},{}): ", relative_file_name, line + 1, character + 1),

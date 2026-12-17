@@ -2066,7 +2066,7 @@ impl ResolutionState<'_> {
                     use_case_sensitive_file_names,
                 ) {
                     // The matched export is looking up something in either the out declaration or js dir, now map the written path back into the source dir and source extension
-                    let possible_input_base = combine_paths(&root_dir, &[&path_fragment]);
+                    let possible_input_base = resolve_relative_file(&root_dir, &path_fragment);
                     let js_and_dts_extensions = [
                         EXTENSION_MJS,
                         EXTENSION_CJS,

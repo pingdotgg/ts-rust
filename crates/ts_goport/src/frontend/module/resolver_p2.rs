@@ -995,18 +995,20 @@ impl ResolutionState<'_> {
             && (package_file.is_empty()
                 || contains_rooted_path(candidate, &package_file, false /*CaseInsensitive*/))
         {
-            let module_name = if !package_file.is_empty() {
-                get_relative_path_from_directory(
-                    candidate,
-                    &package_file,
-                    &ComparePathsOptions::default(),
-                )
+            let module_path = if !package_file.is_empty() {
+                &package_file
             } else {
-                get_relative_path_from_directory(
-                    candidate,
-                    &index_path,
-                    &ComparePathsOptions::default(),
-                )
+                &index_path
+            };
+            let Some(module_name) = relative_path_from_directory(
+                candidate,
+                module_path,
+                false, /*CaseInsensitive*/
+            ) else {
+                crate::core::go_panic(
+                    "package module path must have the same root as its candidate directory"
+                        .to_string(),
+                );
             };
             // ts#64544: the typesVersions patterns match the logical name.
             let module_name = if is_encoded_dynamic_file_name(candidate) {

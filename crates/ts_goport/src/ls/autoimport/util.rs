@@ -360,18 +360,11 @@ pub fn get_package_realpath_funcs(
     let real_package_dir = fs.realpath(package_dir);
     let is_symlinked = real_package_dir != package_dir;
     // Go `fileName.RelativeTo(directory)` (rooted_path.go:422, case sensitive
-    // below the root) and `RootedDirectoryPath.ResolveRelativeFile`
-    // (rooted_path.go:746). ts#64159 replaces ts#64544's replacePrefix
-    // (at 59f5b0233 util.go:256) with them.
+    // below the root). ts#64159 replaces ts#64544's replacePrefix (at
+    // 59f5b0233 util.go:256) with it and `ResolveRelativeFile`.
     fn relative_to(file_name: &str, directory: &str) -> Option<String> {
         tspath::relative_path_within_directory(directory, file_name, true)
             .map(|relative| relative.into_owned())
-    }
-    fn resolve_relative_file(directory: &str, relative: &str) -> String {
-        if relative.is_empty() {
-            return directory.to_string();
-        }
-        tspath::combine_paths(directory, &[relative])
     }
     // Cache of package-directory-level symlink→realpath prefix mappings for
     // external packages encountered via re-exports. Keyed by the node_modules
@@ -389,7 +382,7 @@ pub fn get_package_realpath_funcs(
                 // ts#64544: only at a component boundary, so a sibling "pkg2"
                 // of "pkg" is not inside the package.
                 if let Some(relative) = relative_to(file_name, &package_dir) {
-                    return resolve_relative_file(&real_package_dir, &relative);
+                    return tspath::resolve_relative_file(&real_package_dir, &relative);
                 }
             }
             // Files outside the package (e.g. re-exports into symlinked deps):
@@ -411,7 +404,7 @@ pub fn get_package_realpath_funcs(
                     return file_name.to_string();
                 }
                 let relative = relative_to(file_name, &file_package_dir).unwrap_or_default();
-                return resolve_relative_file(&real_dir, &relative);
+                return tspath::resolve_relative_file(&real_dir, &relative);
             }
             let real_dir = fs.realpath(&file_package_dir);
             dir_cache
@@ -421,7 +414,7 @@ pub fn get_package_realpath_funcs(
                 return file_name.to_string();
             }
             let relative = relative_to(file_name, &file_package_dir).unwrap_or_default();
-            resolve_relative_file(&real_dir, &relative)
+            tspath::resolve_relative_file(&real_dir, &relative)
         })
     };
     if !is_symlinked {
@@ -439,7 +432,7 @@ pub fn get_package_realpath_funcs(
         Rc::new(move |file_name: &str| -> String {
             // ts#64159: only at a component boundary, as in `to_realpath`.
             if let Some(relative) = relative_to(file_name, &real_package_dir) {
-                return resolve_relative_file(&package_dir, &relative);
+                return tspath::resolve_relative_file(&package_dir, &relative);
             }
             file_name.to_string()
         })

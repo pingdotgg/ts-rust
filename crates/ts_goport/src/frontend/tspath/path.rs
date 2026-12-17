@@ -1437,6 +1437,19 @@ pub fn relative_path_from_directory(
     Some(relative)
 }
 
+/// `relative_path_from_directory`, or `path` itself when it gives none: another
+/// root, or a relative path that looks like a root (`^/a.ts`, `c:/a.ts`).
+// Go: diagnosticwriter/diagnosticwriter.go:27 formatFileNameRelativeTo. Other
+// Go functions have the same lines.
+pub fn relative_name_from_directory(
+    directory: &str,
+    path: &str,
+    use_case_sensitive_file_names: bool,
+) -> String {
+    relative_path_from_directory(directory, path, use_case_sensitive_file_names)
+        .unwrap_or_else(|| path.to_string())
+}
+
 // Go: tspath/relative_path.go:94 CaseSensitivity.RelativePathFromFileToPath (ts#64159)
 // PORT: Go RelativePathFromFile (:90) only turns its `to` into a path, so
 // it is this function. `from.Directory()` is `get_directory_path` for a
@@ -1593,6 +1606,24 @@ pub fn to_rooted_path(path: &str, current_directory: &str) -> String {
         normalized.push('/');
     }
     normalized
+}
+
+// Go: tspath/rooted_path.go:749 RootedDirectoryPath.ResolveRelativeFile (ts#64159)
+/// The relative normal `path` below `directory`. A path that looks like a root
+/// (`^/a.ts`, `c:/a.ts`) is relative, too: `combine_paths` drops `directory`
+/// then.
+pub fn resolve_relative_file(directory: &str, path: &str) -> String {
+    if path.is_empty() {
+        return directory.to_string();
+    }
+    if path == ".." || path.starts_with("../") || has_trailing_directory_separator(path) {
+        return get_normalized_absolute_path(path, directory);
+    }
+    if has_trailing_directory_separator(directory) {
+        format!("{directory}{path}")
+    } else {
+        format!("{directory}/{path}")
+    }
 }
 
 // Go: tspath/rooted_path.go:787 RootedDirectoryPath.ResolveDirectory (ts#64159)

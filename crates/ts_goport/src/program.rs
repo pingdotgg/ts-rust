@@ -5262,13 +5262,13 @@ pub fn format_diagnostic(diagnostic: &Diagnostic) -> String {
             get_ecma_line_and_utf16_character_of_position(diagnostic.file, resolved.loc.pos())
         };
         let info = source_file_info(diagnostic.file);
-        let compare_options = tspath::ComparePathsOptions {
-            use_case_sensitive_file_names: use_case_sensitive_file_names(),
-            current_directory: get_current_directory().to_string(),
-        };
         output.push_str(&format!(
             "{}({},{}): ",
-            tspath::convert_to_relative_path(info.file_name(), &compare_options),
+            tspath::relative_name_from_directory(
+                &get_current_directory(),
+                info.file_name(),
+                use_case_sensitive_file_names()
+            ),
             line + 1,
             character + 1
         ));
