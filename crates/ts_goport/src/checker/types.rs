@@ -221,7 +221,7 @@ heap_struct! {
     // Links for variances of type aliases and interface types
 
     // Go: checker/types.go:362 VarianceLinks
-    pub struct VarianceLinks: (44) [
+    pub struct VarianceLinks: (48) [
         variances: List<VarianceFlags> = 8;
         /// Not in Go. The variances depend on which type of a group is asked
         /// first. These are right after this one (`Checker::settle_variances`).
@@ -245,6 +245,11 @@ heap_struct! {
         pairs: List<u32> = 36;
         /// Not in Go. The types of the group, when there is a `first`.
         group: List<SymbolId> = 40;
+        /// Not in Go. This type is in no group. But when another type of a circle is
+        /// asked first, the computation of the circle computes this one, too, and Go
+        /// keeps what it finds: these variances, one after the other
+        /// (`Checker::note_others`).
+        in_circles: List<VarianceFlags> = 44;
     ] {}
 
     // Go: checker/types.go:380 MarkedAssignmentSymbolLinks
