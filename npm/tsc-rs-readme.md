@@ -44,10 +44,14 @@ npx tsc-rs -p tsconfig.json --fast
 hardware thread, at most 16. It is an option of `tsc-rs` only, and it is off by default.
 
 - It works in a new way since this version. Its aim is the same errors and files as without it, in less time. We test
-  this, but we have not proved it. In rare programs it prints a wrong error, or loses one. When the two runs do not
-  agree, the one without `--fast` is right.
+  this, but we have not proved it. In rare programs it prints a wrong error, loses one, or writes another text into an
+  error or a `.d.ts` file. When the two runs do not agree, the one without `--fast` is right: it has the answer of `tsc` 7.
+- For some programs, `tsc` 7 has more than one answer, for example with another value of `--checkers`. There, `--fast` can
+  print one or the other, also from run to run.
 - It saves time in the full check of a large program. A small program takes the time of a run without it. So do most
   runs after an edit with `--incremental`, `tsc -b` or `--watch`. Some projects take longer with it.
+- With 4 or fewer CPUs it works as a run without it, because most projects would take longer. `--fast --checkers 4` turns the
+  shared store on there, too.
 - The counts of `--extendedDiagnostics` are different.
 - With `tsc -b`, put `-b` first: `tsc-rs -b --fast`. The language server and the API do not have `--fast`.
 
