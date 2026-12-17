@@ -22,7 +22,7 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 - The synthetic nodes of the dispatch thread.
 - The parsed and bound copies of the lib files (`lib_parse.bin`, `lib_bind.bin`). `scripts/goport/lib-blobs.sh` has nothing to do any more.
 - The memory of `export *` chains, of defaults of type parameters, and of chains of spreads.
-- The editor growth: 0.03 MiB or less for each edit, in sessions of 1,000 edits. The defect `editor-long-growth` is still open in the saved state. Root closes it with the evidence of the accepted revision.
+- The editor growth: 0.01 MiB or less for each edit, between edit 200 and edit 1,000 of a session (a04476180). The defect `editor-long-growth` is still open in the saved state. Root closes it with the evidence of the accepted revision.
 
 **Follow-ups, `--fast`:**
 
@@ -30,6 +30,7 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 - Wrong errors. The [README](../README.md#the-fast-mode) has what we know. Each wrong program shows a place that breaks a rule of [the store](../crates/ts_goport/PORTING.md#the-store-of---fast). The small programs that were hard for `--fast` are not in git yet (`target/goal/lanes/docs/tools/programs.tzst`). A CI job must run them, with `GOPORT_STORE_THREADS`.
 - Slow projects. 129 of 1,372 configurations of real projects are slower than the default mode in two scans (162a8c517). In 104 configurations the pass has no result and the whole program is checked again: 19.4 of the 23.8 s that are lost.
   - Decided for this release: such a second check has the 4 checkers of Go's default. With 16 (branch `core2-stslow16`) it is 8% faster in sum. But then it prints another text than the default mode in 5 configurations, and it needs 20 to 70% more memory there.
+  - The client packages of tRPC take 1.8 to 2.6 times as long as before a40e328cc: `settle_variances` finds no order in which the variances of `TRPCUntypedClient` are right, so each file that uses it gets a sign. When each order gives the same variances, a public value without a sign is enough (`target/goal/lanes/store/STORE.md`, 17:40 PST).
   - xstate, zod and Prisma: too many values that only one job knows. The largest reason is a value that has read the variances of a circle of a checked file. First idea: the value stays public, and each reader gets its question as a note, as with the costs (`checker/costs.rs`).
 - An edit with old build state costs the time of the default mode, because Go prints declarations before it checks. First idea: find the errors that this order decides, and check only these files as Go does.
 - `tsc -b --fast --force`, 16 vCPUs, default and `--fast` (67bbc4ee7): TanStack Query 0.773 and 0.780 s, Effect 5.62 and 6.55 s, the five T3 Code projects with declarations 3.67 and 2.15 s. In Effect most projects are small, and the others lose time to second checks.
