@@ -6,10 +6,11 @@
 //!
 //! - A static file lives until the process ends. All files of the CLI are
 //!   static.
-//! - A freeable file is the parse of a path that this process parsed before
-//!   (`freeable_path`: an edited file in a language server, API or
-//!   `tsc --watch` process). It is freed with the last `Arc` of it. A program
-//!   version keeps the files that it has.
+//! - A freeable file is freed with the last `Arc` of it. A program version
+//!   keeps the files that it has. In a language server, API or `tsc --watch`
+//!   process a later parse of a path is freeable, and in a language server or
+//!   API process also the first parse of a path after the first release of a
+//!   program (`freeable_path`).
 //!
 //! A node of a file is in the memory of the file, and a read of the node does
 //! not ask the registry. So a thread reads the nodes of a freeable file only
@@ -131,9 +132,10 @@ thread_local! {
 }
 
 /// Records that a publish on this thread published a file at `path`. Does
-/// nothing while `free_file_versions` is off.
+/// nothing while `free_file_versions` is off, or when each parse of `path` is
+/// freeable from now on.
 pub fn note_published_path(path: &str) {
-    if !free_file_versions() {
+    if !free_file_versions() || frees_first_parse(path) {
         return;
     }
     PUBLISHED_PATHS.with(|paths| {
@@ -144,9 +146,9 @@ pub fn note_published_path(path: &str) {
     });
 }
 
-/// The paths whose new parse on this thread is a freeable file version
-/// (`freeable_path`), for the parse workers of a program load, which
-/// cannot read this thread's state. Empty while `free_file_versions` is off.
+/// The paths that a publish on this thread published (`freeable_path`), for
+/// the parse workers of a program load, which cannot read this thread's
+/// state. Empty while `free_file_versions` is off.
 pub fn published_paths() -> Arc<FxHashSet<String>> {
     if !free_file_versions() {
         return Arc::default();
@@ -156,9 +158,24 @@ pub fn published_paths() -> Arc<FxHashSet<String>> {
 
 /// The freeable rule: true when a new parse of `path` is a freeable file
 /// (`enter_freeable_parse`), because `free_file_versions` is on and a publish
-/// on this thread published `path` before.
+/// on this thread published `path` before, or `frees_first_parse`.
 pub fn freeable_path(path: &str) -> bool {
-    free_file_versions() && PUBLISHED_PATHS.with(|paths| paths.borrow().contains(path))
+    free_file_versions()
+        && (frees_first_parse(path) || PUBLISHED_PATHS.with(|paths| paths.borrow().contains(path)))
+}
+
+/// True when also the first parse of `path` is freeable: in a language server
+/// or API process after its first release of a program. So a session that
+/// opens and closes new files or projects does not grow. A lib stays static:
+/// there are few.
+// PERF: before the first release nothing can be given back, so those files
+// are static. A static file needs no pin (`pinned`), and after each edit the
+// checker reads all files of the program.
+pub(crate) fn frees_first_parse(path: &str) -> bool {
+    EDITOR_PROCESS.load(Ordering::Relaxed)
+        && PIN_EPOCH.load(Ordering::Relaxed) != 0
+        && free_file_versions()
+        && !crate::frontend::bundled::is_bundled(path)
 }
 
 thread_local! {
@@ -565,8 +582,7 @@ impl<T: ?Sized + std::fmt::Debug + 'static> std::fmt::Debug for FileRef<T> {
 }
 
 /// The text of one file (Go `SourceFile.text`). It derefs to `str`.
-/// - `Static`: a file that is never freed (every CLI file, a lib, the first
-///   version of an edited file).
+/// - `Static`: a file that is never freed (every CLI file, a lib).
 /// - `Shared`: a freeable file. It goes with its last holder.
 // PORT: Go strings are GC values. No node data points into the text: the
 // node texts are owned copies or interned names.

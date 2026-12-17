@@ -1195,6 +1195,7 @@ impl Snapshot {
         // PORT: Go `autoImports, err := ...`; on an error Go `autoImports` is nil.
         let auto_imports: Option<Rc<autoimport::Registry>> = match clone_result {
             Ok(auto_imports) => {
+                auto_import_host.release_older_files(&auto_imports);
                 auto_imports_watch = WatchedFiles::clone_(
                     self.auto_imports_watch.as_deref(),
                     auto_imports.node_modules_directories(),

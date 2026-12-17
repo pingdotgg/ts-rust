@@ -302,16 +302,19 @@ it is not accepted until Theo approves.
   message, while no message waits (`drop_garbage`); more than 16 are
   dropped even when messages wait. Other threads drop them at once.
 - Static and freeable files (`ast/file_version.rs`). A static file lives
-  until the process ends. All files of a one-program process are static,
-  and so is the first parse of each path in the other processes. A freeable
-  file is a later parse of a path in a language server, API or watch
-  process (`ast::freeable_path`; `tsc --watch` and `tsc -b --watch` set
-  `ast::set_watch_process`). It dies with its last `Arc`, as Go's GC frees
-  a file. The holders are the parse caches, the frontend program, the
-  `VersionTables` of each program version that has the file, an API lease,
-  and what keeps diagnostics (below). An API lease (`acquire_source_file`)
-  notes its path before the parse, so its file is freeable even as the
-  first parse of the path.
+  until the process ends. All files of a one-program process are static.
+  In a language server, API or watch process a later parse of a path is
+  freeable (`ast::freeable_path`; `tsc --watch` and `tsc -b --watch` set
+  `ast::set_watch_process`). In a language server or API process that
+  released a program, the first parse of a path is freeable too, except for
+  a lib (`ast::frees_first_parse`), so a session that opens and closes new
+  files or projects does not grow. Before that release nothing can be given
+  back, and the main project is faster with static files: they need no pin.
+  A freeable file dies with its last `Arc`, as Go's GC frees a file. The
+  holders are the parse caches, the frontend program, the `VersionTables` of
+  each program version that has the file, an API lease, and what keeps
+  diagnostics (below). An API lease (`acquire_source_file`) notes its path
+  before the parse, so its file is always freeable.
   A file owns the memory of its parse, its bind and its caches (lazy JSDoc,
   tokens, API and language service data: `SourceFile::caches`), so all of
   it goes with the file. A read of a node does not ask the registry, so a

@@ -6,7 +6,8 @@
 //! and a later read of its file data panics. The memory of its nodes,
 //! symbols and flow nodes waits for two more program releases
 //! (`ast::release_file_version_pins`) and is then used again. The first
-//! version of a file and every file of the CLI are static.
+//! version of a file that the server parsed before its first program release
+//! and every file of the CLI are static.
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -635,6 +636,42 @@ child_test! {
         assert_eq!(facts, expected);
         assert_eq!(file_name, INDEX_FILE);
         assert!(probe.is_freed(), "the file version outlives the seeded thread");
+    }
+}
+
+child_test! {
+    // After the first program release of a session also the first parse of a
+    // path is freeable, so a session that opens and closes new projects does
+    // not grow. The files of p2 die with its project: index.ts, and dep, which
+    // only the auto-import registry read.
+    fn new_projects_die_after_the_first_release() {
+        let mut map = p1_files();
+        let index = |project: &str| format!("/home/projects/TS/{project}/index.ts");
+        for project in ["p2", "p3"] {
+            let dir = format!("/home/projects/TS/{project}");
+            map.insert(format!("{dir}/tsconfig.json"), "{}".into());
+            map.insert(index(project), "export const x = 1;".into());
+            map.insert(format!("{dir}/package.json"), r#"{"dependencies":{"dep":"*"}}"#.into());
+            let dep = format!("{dir}/node_modules/dep");
+            map.insert(format!("{dep}/package.json"), r#"{"name":"dep","types":"index.d.ts"}"#.into());
+            map.insert(format!("{dep}/index.d.ts"), "export declare const dep: number;".into());
+        }
+        let session = bare_session(map);
+        open(&session, INDEX_URI, INDEX_TEXT);
+        let _ = language_service(&session, INDEX_URI);
+        body_edit(&session, 2, "2");
+        assert_eq!((file_versions_made(), dead_file_versions()), (1, 0));
+
+        for (project, counts) in [("p2", (3, 0)), ("p3", (5, 2))] {
+            let uri = format!("file://{}", index(project));
+            open(&session, &uri, "export const x = 1;");
+            let _ = session
+                .get_current_language_service_with_auto_imports(&bg(), &super::util::uri(&uri))
+                .unwrap_or_else(|err| panic!("auto imports of {project}: {}", err.error()));
+            close(&session, &uri);
+            session.wait_for_background_tasks();
+            assert_eq!((file_versions_made(), dead_file_versions()), counts, "after {project}");
+        }
     }
 }
 
