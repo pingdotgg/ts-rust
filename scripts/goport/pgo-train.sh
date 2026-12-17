@@ -171,7 +171,9 @@ run_set() {
     s=$SECONDS
     one "$name" check -p "$config" --noEmit --pretty false --tsBuildInfoFile "$o/check.tsbuildinfo"
     one "$name" st -p "$config" --noEmit --pretty false --singleThreaded --tsBuildInfoFile "$o/st.tsbuildinfo"
-    one "$name" fast -p "$config" --noEmit --pretty false --fast --tsBuildInfoFile "$o/fast.tsbuildinfo"
+    # With 4 or fewer CPUs --fast works as the default mode, and the training has one CPU. The variable
+    # turns the store of --fast on. The first of its two threads does all the work then.
+    GOPORT_STORE_THREADS=2 one "$name" fast -p "$config" --noEmit --pretty false --fast --tsBuildInfoFile "$o/fast.tsbuildinfo"
     if [[ $runs == emit ]]; then
       one "$name" emit -p "$config" --pretty false --noEmit false --outDir "$o/emit" --tsBuildInfoFile "$o/emit.tsbuildinfo"
       one "$name" cjs -p "$config" --pretty false --noEmit false --outDir "$o/cjs" --tsBuildInfoFile "$o/cjs.tsbuildinfo" \

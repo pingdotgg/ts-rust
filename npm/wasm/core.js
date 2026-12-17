@@ -293,9 +293,9 @@ function prepareRun(module, options) {
  * - `caseInsensitive`: the file system ignores case.
  * - `tty`: stdout is a terminal (tsc then defaults to `--pretty`).
  *
- * Returns `{ exitCode, diagnostics }`. A panic (also when the memory is full)
- * gives exit code 70 and a text on stderr. Any other crash (no more stack)
- * throws, with the stderr text so far in `error.stderr`.
+ * Returns `{ exitCode, diagnostics }`. A panic gives exit code 70 and a text
+ * on stderr, a full memory gives exit code 2 and a text. Any other crash (no
+ * more stack) throws, with the stderr text so far in `error.stderr`.
  */
 export function runTsc(module, options) {
     const run = prepareRun(module, options);
