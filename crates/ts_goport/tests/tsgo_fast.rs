@@ -1380,6 +1380,16 @@ fn an_error_has_the_reason_of_go_when_other_files_compare_the_same_types() {
     assert_eq!(text, errors.concat());
 }
 
+/// Two chains of chains are not related. Go sees that only after it has looked into types that
+/// are nested too deep for a checker of other files. There it meets the limit of instantiations.
+#[test]
+fn a_comparison_that_fails_keeps_the_error_of_nested_types() {
+    let main = "class Chain<A> {\n  next: A extends { id: { [K in A]: any } } ? A : Chain<[Chain<Chain<A>>]>;\n  visit: [A, (it: A extends Chain<A> ? bigint : any) => void];\n}\nChain<Chain<Chain<bigint>> extends Chain<Chain<'ab'>> ? 'x' : never>;\n";
+    let text = text_in_each_order("nested_limit", &[("main.ts", main)], &["main.ts"], "4");
+    let deep = "main.ts(5,1): error TS2589: Type instantiation is excessively deep and possibly infinite.\n";
+    assert!(text.ends_with(deep), "{text}");
+}
+
 /// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
 /// which can be written outside of the class.
 #[test]
