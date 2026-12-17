@@ -245,10 +245,10 @@ builds of commit `a04476180`.
   and the JS API are in both. `@tsc-rs/typescript` takes about 39 MB with npm, because npm makes two
   copies of its platform package. With pnpm and bun it takes the same as `tsc-rs`.
 - Packed with `gzip -9`, `tsc` for Linux x64 has 6,344,572 bytes, and Go's has 10,454,244 (60.7%).
-- The WebAssembly module has 2,245,014 bytes, 1,020,652 with gzip and 884,307 with brotli. The one of
-  Go, which upstream calls experimental, has 53,591,910 bytes (13,434,578 and 9,708,015). It has the
-  language server and the messages of all languages too, and ours does not. Our own module before the
-  new core had 5,100,700 bytes (1,786,106 with brotli).
+- The WebAssembly module has 2.2 MB, 1.02 MB with gzip and 0.88 MB with brotli. The one of
+  Go, which upstream calls experimental, has 53.6 MB (13.4 and 9.7). It has the language server and
+  the messages of all languages too, and ours does not. Our own module before the new core had
+  5.1 MB (1.79 with brotli).
 
 Why it is smaller than our old core:
 

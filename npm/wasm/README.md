@@ -4,9 +4,9 @@ The ts-rust TypeScript compiler (`crates/ts_goport`, a Rust port of typescript-g
 WebAssembly module. It type-checks and emits like the native `tsc-rs`, in Node, Deno, Bun and
 browsers. The package is not on npm: build it from this repository.
 
-The module has 2,245,014 bytes, 1,020,652 with gzip and 884,307 with brotli. The one of Go
+The module has 2.2 MB, 1.02 MB with gzip and 0.88 MB with brotli. The one of Go
 (`@typescript/typescript-wasip1-wasm` 7.2.0-dev.20261208.1, upstream calls it experimental) has
-53,591,910 bytes, 13,434,578 with gzip and 9,708,015 with brotli. It is for WASI hosts, and it also has
+53.6 MB, 13.4 MB with gzip and 9.7 MB with brotli. It is for WASI hosts, and it also has
 the language server and the messages in 13 languages, which this module does not have.
 
 ## Build
@@ -78,10 +78,11 @@ on a very long expression: see [The stack](#the-stack).
 
 ## How it works
 
-- `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
-  profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
-  2.2 MB (1.02 MB gzip, 0.88 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
-  next to each other and numbers their locals in one way, so gzip and brotli find more matches.
+- `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo profile
+  (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it small. Its bytes
+  change a little with the folder in which you build it. `scripts/wasm/order-functions.mjs` puts similar
+  functions next to each other and numbers their locals in one way, so gzip and brotli find more
+  matches.
 - The standard library of the module is a changed copy (`scripts/wasm/std.patch`), which makes the
   module smaller. A drop gives only the pointer of the memory to the allocator, so the global allocator
   must be the one of `goport_cell` (`alloc.rs`).
