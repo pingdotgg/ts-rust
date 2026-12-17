@@ -8,6 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
+use crate::checker::costs::ForMemo;
 use crate::checker::job_order::JobOrder;
 use crate::checker::member_layout::MemberLayouts;
 use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
@@ -1001,7 +1002,7 @@ pub struct Checker {
     pub(crate) named_members_scratch: crate::checker::checker_p24::NamedMembersScratch,
     /// PERF: not in Go. The `(symbol, enclosing declaration)` calls of
     /// `get_alternative_containing_modules` whose import loop found nothing.
-    pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
+    pub(crate) alternative_module_import_misses: FxHashMap<(SymbolId, Node), ForMemo>,
     /// PERF: not in Go. The searches of `get_alias_for_symbol_in_container`:
     /// for an exports table and a symbol, the `merge_version` from before the
     /// search and what it found.
@@ -1234,7 +1235,7 @@ impl Checker {
             named_members_scratch: Default::default(),
             member_layouts,
             long_lists: Default::default(),
-            alternative_module_import_misses: FxHashSet::default(),
+            alternative_module_import_misses: FxHashMap::default(),
             aliases_in_exports: FxHashMap::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
