@@ -1029,6 +1029,8 @@ impl Checker {
             TypeKind::Object => {
                 source.symbol() == target.symbol()
                     && flags(source) != flags(target)
+                    // Else Go puts the one with a mapper first (`compare_types`).
+                    && self.compare_type_mappers(source.mapper(), target.mapper()) == 0
                     && self.is_type_strict_subtype_of(target, source)
             }
             _ => false,
