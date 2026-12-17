@@ -14,6 +14,7 @@
 //! PORT: all Go struct fields are `pub` so other port files can read and
 //! write them like Go code in the same package does.
 
+use crate::checker::costs::ForMemo;
 use crate::checker::type_objects::LiteralKind;
 use crate::jsnum::Number;
 use crate::prelude::*;
@@ -268,12 +269,12 @@ pub struct AccessibleChainCacheKey {
 // Go: checker/types.go:391 ContainingSymbolLinks
 #[derive(Clone, Debug, Default)]
 pub struct ContainingSymbolLinks {
-    // PORT: Go keys by `ast.NodeId` of the file node; the `Node` handle of
-    // the file is the same identity here.
-    pub extended_containers_by_file: FxHashMap<Node, Vec<SymbolId>>, // Symbols of nodes which which logically contain this one, cached by file the request is made within
+    // PORT: each with a `ForMemo`, and Go keys by `ast.NodeId` of the file node; the
+    // `Node` handle of the file is the same identity here.
+    pub extended_containers_by_file: FxHashMap<Node, (Vec<SymbolId>, ForMemo)>, // Symbols of nodes which which logically contain this one, cached by file the request is made within
     // PORT: Go `*[]*ast.Symbol`; nil pointer is `None`.
-    pub extended_containers: Option<Vec<SymbolId>>, // Containers (other than the parent) which this symbol is aliased in
-    pub accessible_chain_cache: FxHashMap<AccessibleChainCacheKey, Vec<SymbolId>>,
+    pub extended_containers: Option<(Vec<SymbolId>, ForMemo)>, // Containers (other than the parent) which this symbol is aliased in
+    pub accessible_chain_cache: FxHashMap<AccessibleChainCacheKey, (Vec<SymbolId>, ForMemo)>,
 }
 
 heap_struct! {

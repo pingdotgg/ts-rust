@@ -121,6 +121,34 @@ pub(super) struct Costs {
     ticked: u32,
     /// `Checker::cost_reads`.
     reads: u64,
+    /// The costs with finds since the first of the running `begin_for_memo`.
+    finds: Vec<CostId>,
+    /// How many `begin_for_memo` run now.
+    keepers: u32,
+    /// Moves when something is read that a memo has for this file only.
+    own_reads: u64,
+}
+
+/// What a memo of this thread keeps with a thing that lives longer than the check
+/// of a file (`Checker::end_for_memo`).
+#[derive(Clone, Debug, Default)]
+pub struct ForMemo {
+    /// The only file that can take the thing: its making has read something
+    /// unfinished. Nil: each file can.
+    file: Node,
+    /// The costs with finds of the values that its making has read or made. Who
+    /// takes the thing needs these values, too.
+    finds: Box<[CostId]>,
+}
+
+impl ForMemo {
+    /// For a thing that is not complete.
+    pub(super) fn only(file: Node) -> Self {
+        Self {
+            file,
+            finds: Box::default(),
+        }
+    }
 }
 
 impl Default for Costs {
@@ -133,6 +161,9 @@ impl Default for Costs {
             paid: 0,
             ticked: 0,
             reads: 0,
+            finds: Vec::new(),
+            keepers: 0,
+            own_reads: 0,
         }
     }
 }
@@ -142,6 +173,8 @@ impl Costs {
     pub(super) fn forget(&mut self) {
         self.known.clear();
         self.met.clear();
+        self.finds.clear();
+        self.keepers = 0;
         self.recent = [0; RECENT];
     }
 
@@ -259,15 +292,71 @@ impl Checker {
     /// The running computation reads the value of `slot`, which has this cost.
     #[cold]
     pub(super) fn read_cost<S: Slot>(&self, slot: S, id: CostId) {
+        self.read_cost_of(slot.code(), id);
+    }
+
+    fn read_cost_of(&self, slot: u64, id: CostId) {
         Stats::add(|stats| &stats.cost_reads, 1);
-        self.note(id.word());
+        self.note_id(id);
         if id.get().has_finds && self.is_in_text() {
             self.read_in_text(|| slots_with_finds(id));
         }
         // Another thread was faster than this one, which has done the work,
         // too.
-        let is_own = self.frames.values.place(slot.code()).is_some();
+        let is_own = self.frames.values.place(slot).is_some();
         self.pay(id, !is_own);
+    }
+
+    /// The running computation makes something for a memo of this thread now, which
+    /// lives longer than the check of a file. For `end_for_memo`.
+    pub(super) fn begin_for_memo(&self) -> (usize, u64) {
+        let mut costs = self.frames.costs.borrow_mut();
+        costs.keepers += 1;
+        (costs.finds.len(), costs.own_reads + self.unfinished_reads())
+    }
+
+    /// The thing is complete. It goes into the memo with this.
+    pub(super) fn end_for_memo(&self, (start, reads): (usize, u64)) -> ForMemo {
+        let mut costs = self.frames.costs.borrow_mut();
+        costs.keepers -= 1;
+        let mut finds = costs.finds[start..].to_vec();
+        if costs.keepers == 0 {
+            costs.finds.clear();
+        }
+        finds.sort_unstable_by_key(|id| id.word());
+        finds.dedup();
+        let is_final = costs.own_reads + self.unfinished_reads() == reads;
+        ForMemo {
+            file: if is_final {
+                Node::NIL
+            } else {
+                self.checking_file
+            },
+            finds: finds.into(),
+        }
+    }
+
+    /// Can the running computation take the thing with `made_for` from the memo? Then it
+    /// has read the values that the thing is made of.
+    pub(super) fn read_from_memo(&self, made_for: &ForMemo) -> bool {
+        if made_for.file.is_some() {
+            if made_for.file != self.checking_file {
+                return false;
+            }
+            self.frames.costs.borrow_mut().own_reads += 1;
+        }
+        for &id in &made_for.finds {
+            self.read_cost_of(id.get().slot, id);
+        }
+        true
+    }
+
+    fn note_id(&self, id: CostId) {
+        self.note(id.word());
+        let mut costs = self.frames.costs.borrow_mut();
+        if costs.keepers != 0 && id.get().has_finds {
+            costs.finds.push(id);
+        }
     }
 
     /// Moves when a value with a cost is read. Each file must pay for it. So a
@@ -404,7 +493,7 @@ impl Checker {
     #[inline]
     pub(super) fn note_cost(&self, cost: Option<CostId>) {
         if let Some(id) = cost {
-            self.note(id.word());
+            self.note_id(id);
         }
     }
 
@@ -414,7 +503,7 @@ impl Checker {
         let mut cost = None;
         let _ = self.look(slot, |id| cost = Some(id));
         if let Some(id) = cost {
-            self.note(id.word());
+            self.note_id(id);
             self.pay(id, false);
         }
     }
