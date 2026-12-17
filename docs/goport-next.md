@@ -36,6 +36,7 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 - `tsc -b --fast --force`, 16 vCPUs, default and `--fast` (67bbc4ee7): TanStack Query 0.773 and 0.780 s, Effect 5.62 and 6.55 s, the five T3 Code projects with declarations 3.67 and 2.15 s. In Effect most projects are small, and the others lose time to second checks.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
 - `core2-relate` and `core2-relate-store`: a memo of the texts of errors. Excalidraw takes 5% less time with it in the default mode. It did not land before the release.
+- With the store, a generic type with 1,600 type parameters that have defaults, and 400 references to it, needs 8.2 GB. The default mode needs 49 MB (a04476180) and Go 151 MB. `fill_missing_type_arguments` copies the list for each default, and in the store the copies stay.
 - The language server and the API do not use the store. Its owners (`checker/worker.rs`) end with the program. A design is needed first.
 - The default mode pays for the store in `recursive_type_related_to`: 0.3 to 0.4% of its instructions. `target/goal/lanes/store/area6/exact-copy.patch` makes two functions from it, one of them without the tests of the store. It waits for the end of the order rules, because they change the same lines.
 
