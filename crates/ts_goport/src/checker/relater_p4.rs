@@ -555,9 +555,11 @@ impl Checker {
             && source.flags().intersects(TypeFlags::CONDITIONAL)
             && self.is_restrictive_in_job(source)
             && self.is_constraint_related(r, source, target) == Some(false);
-        let level = r.borrow().target_stack.len();
-        let outer = asks_all
-            .then(|| std::mem::replace(&mut r.borrow_mut().unrelated_source, (source, level)));
+        let outer = asks_all.then(|| {
+            let mut rb = r.borrow_mut();
+            let level = rb.target_stack.len();
+            std::mem::replace(&mut rb.unrelated_source, (source, level))
+        });
         let mut related = Ternary::FALSE;
         for t in target_types {
             related = self.is_related_to_ex(

@@ -426,7 +426,7 @@ impl Relater {
 
     /// A level begins, and it has added `new` to the flags.
     #[inline]
-    pub fn begin_open_end(&mut self, new: ExpandingFlags) -> Option<OpenEnd> {
+    pub fn begin_open_end(&mut self, new: ExpandingFlags) -> Option<Box<OpenEnd>> {
         if self.expanding_flags.0 <= 3 || new == ExpandingFlags::NONE {
             return None;
         }
@@ -437,18 +437,18 @@ impl Relater {
             return None;
         }
         doubt.open_ends += 1;
-        Some(OpenEnd {
+        Some(Box::new(OpenEnd {
             from: doubt.below_ends.len(),
             error: ErrorState {
                 error_chain: self.error_chain.clone(),
                 related_info: self.related_info.clone(),
             },
-        })
+        }))
     }
 
     /// The level ends with `result`. Its own key is the one at `at` of
     /// `maybe_keys`. Gives back its result in this run.
-    pub fn finish_open_end(&mut self, end: OpenEnd, result: Ternary, at: usize) -> Ternary {
+    pub fn finish_open_end(&mut self, end: Box<OpenEnd>, result: Ternary, at: usize) -> Ternary {
         let Some(doubt) = self.doubt.as_deref_mut() else {
             return result;
         };
