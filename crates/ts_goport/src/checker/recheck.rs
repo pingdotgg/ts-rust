@@ -1112,6 +1112,7 @@ const LAZY_FLAGS: ObjectFlags = ObjectFlags(
     ObjectFlags::MEMBERS_RESOLVED.0
         | ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES.0
         | ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED.0
+        | ObjectFlags::OF_GENERIC_MAPPED.0
         | ObjectFlags::IS_GENERIC_TYPE.0
         | ObjectFlags::IS_GENERIC_TYPE_COMPUTED.0
         | ObjectFlags::IS_UNKNOWN_LIKE_UNION.0
