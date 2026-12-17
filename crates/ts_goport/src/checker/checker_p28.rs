@@ -1900,12 +1900,19 @@ struct KeptUnionCall {
 /// The types of `type_set` that are in none of `named_unions`. `full_set` is
 /// the set before the reductions. It has all members of the named unions.
 // PERF: all lists have one order, so this walks them together. Go searches
-// each named union for each type.
+// each named union for each type. Many unions are in a set: a walk looks at
+// each union for each type, too.
 fn types_not_in_named_unions(
     full_set: &[TypeId],
     type_set: &[TypeId],
     named_unions: &[TypeId],
 ) -> Vec<TypeId> {
+    if named_unions.len() > 8 {
+        let types = named_unions.iter().flat_map(|u| u.types());
+        let named: FxHashSet<TypeId> = types.collect();
+        let types = type_set.iter().copied();
+        return types.filter(|t| !named.contains(t)).collect();
+    }
     let mut named: SmallVec<[_; 4]> = named_unions
         .iter()
         .map(|u| u.types().into_iter().peekable())
