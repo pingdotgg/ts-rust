@@ -314,7 +314,8 @@ impl InferencePriority {
 }
 
 /// The results that a comparison found in its two runs, when they are not the
-/// same (`Checker::settle_doubt`).
+/// same (`Checker::settle_doubt`): first the one of the run with which fewer types
+/// are related. `NONE`: this run did not compare them.
 pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>;
 
 /// The comparison of a relater depends on an open question
