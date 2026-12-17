@@ -7,7 +7,6 @@ use crate::execute::incremental::build_info::{
     BuildInfoRootInfoReader, build_info_version, content_mapper_identities,
     is_build_info_file_name_default_library,
 };
-use crate::execute::incremental::build_info_to_snapshot::go_index;
 use crate::execute::incremental::emit_files::{
     buffer_early_emit_writes, flush_writes_on_this_thread, fs_error_text,
 };
