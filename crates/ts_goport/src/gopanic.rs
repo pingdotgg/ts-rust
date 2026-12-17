@@ -351,6 +351,10 @@ pub fn in_drop(f: impl FnOnce()) {
 /// `catch_unwind` that also returns a panic that a drop in `f` kept
 /// (`in_drop`).
 pub fn catch<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
+    // In the wasm module a panic ends the run.
+    if cfg!(not(panic = "unwind")) {
+        return Ok(f());
+    }
     let outer = KEPT_PANIC.replace(Some(None));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     match KEPT_PANIC.replace(outer) {
