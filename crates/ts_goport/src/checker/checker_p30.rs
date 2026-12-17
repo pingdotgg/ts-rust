@@ -5,6 +5,7 @@ use crate::checker::job_order::ConstraintOfJob;
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
 use crate::prelude::*;
+use crate::program::is_small_program;
 use goport_cell::small::SmallVec;
 
 /// The flags of the types whose base constraint Go
@@ -1000,6 +1001,13 @@ impl Checker {
             ..ConstraintChain::default()
         };
         let constraint = self.base_constraint_in_chain(t, &mut chain);
+        // In Go a file before this one can have asked for a part of the chain,
+        // which ends there then and is not cut.
+        // PERF: not in a large program. The types of TanStack Router have two
+        // answers in 12 files of one, which says the same with both.
+        if (chain.deepest >= CUT || chain.needs_order) && self.has_frames() && is_small_program() {
+            self.note_first(t.resolved_base_constraint(), constraint);
+        }
         (constraint, chain.needs_order)
     }
 

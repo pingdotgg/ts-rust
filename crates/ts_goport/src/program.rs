@@ -2931,9 +2931,10 @@ fn place_in_line(file: Node) -> (usize, usize) {
     with_tables(place).unwrap_or_else(|| place_in_go(file))
 }
 
-/// Fast mode: true when the lines are the ones of `place_in_go`.
-fn has_lines_of_go() -> bool {
-    with_tables(|tables| places_in_lines(tables).is_none())
+/// Fast mode: true when the line of a file has all files that can ask before it:
+/// the lines are the ones of `place_in_go`, or there are few files.
+fn is_in_line_of_go() -> bool {
+    with_tables(|tables| places_in_lines(tables).is_none()) || is_small_program()
 }
 
 fn places_in_lines(tables: &VersionTables) -> Option<&Vec<(usize, usize)>> {

@@ -182,8 +182,8 @@ struct Checked {
 }
 
 /// A doubt about the first creators of types (`JobOrder::is_open_by_order`) is
-/// not worth more. Files that use Effect have many of them, and a check of one
-/// can take some seconds. The number is the same in each run.
+/// not worth more in a large program. Files that use Effect have many of them,
+/// and a check of one can take some seconds. The number is the same in each run.
 const MOST_TYPES: u32 = 8_000;
 
 /// How much `Checker::all_work` the checks after a sign can do in a program with
@@ -217,10 +217,6 @@ const MOST_NODES_AGAIN: u64 = 20_000;
 /// checked before it and that have asked a question first
 /// (`Pass::ask_who_is_first`).
 type FilesBefore = BTreeMap<usize, BTreeSet<usize>>;
-
-/// With so few files that are no declaration files each one is alone in its line
-/// (`line_before`), or nearly.
-const FEW_FILES: usize = 16;
 
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
@@ -738,9 +734,12 @@ impl Pass {
             || has_cycle
                 && (checker.job.has_inner_cycle
                     || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
-        // The cycle can begin at another place in Go then. Only a check as Go does
-        // it tells if that shows.
-        let has_late_cycle = has_cycle && !order_shows && checker.job.has_late_nodes;
+        // The cycle can begin at another place in Go then. When the jobs agree
+        // about it, only a check as Go does it tells if that shows.
+        let mut has_late_cycle = has_cycle && !order_shows && checker.job.has_late_nodes;
+        if has_late_cycle && self.disagrees_with_others(i, &cycle_errors) {
+            (has_late_cycle, order_shows) = (false, true);
+        }
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
@@ -768,13 +767,18 @@ impl Pass {
         let mut cause = None;
         if has_sign {
             let is_limited = has_doubt && !by_order && !has_late_cycle;
-            let most_types = if is_limited { MOST_TYPES } else { 0 };
+            let most_types = match is_limited && !is_small_program() {
+                true => MOST_TYPES,
+                false => 0,
+            };
             let early = self.wait_for_early(checker, i);
             let found =
                 early.unwrap_or_else(|| self.check_alone(me, checker, i, most_types, check));
             match found {
                 // Both answers are of some order. This one is the same in each run.
-                Err(ENDS_EARLY) if is_limited && !self.is_stopped() => {}
+                Err(ENDS_EARLY) if is_limited && !self.is_stopped() => {
+                    Stats::add_sign(|| format!("{} keeps an open order", self.name(i)));
+                }
                 Ok(found) if has_limit => {
                     let mut globals = checker.start_global_diagnostics();
                     globals.extend_from_slice(&checked.globals);
@@ -958,6 +962,17 @@ impl Pass {
         files
     }
 
+    /// The job of file `i` has found these `errors` of cycles
+    /// (`State::cycle_errors`). True when one is in another file, or when others
+    /// have found one in `i` that is not there: so the jobs did not enter the
+    /// cycles at the same places.
+    fn disagrees_with_others(&self, i: usize, errors: &[(usize, usize, i32, i32)]) -> bool {
+        let state = self.lock();
+        let mut others = state.cycle_errors.iter().filter(|error| error.1 == i);
+        errors.iter().any(|error| error.1 != i)
+            || others.any(|&(_, file, code, pos)| !errors.contains(&(i, file, code, pos)))
+    }
+
     /// PERF: true when the files with cycles until now are too many for
     /// `check_in_lines`. Then the pass has no result, so its other jobs are in
     /// vain. In jest the last one takes a second.
@@ -1049,7 +1064,7 @@ impl Pass {
                 questions.entry(question).or_default().push((*file, answer));
             }
         }
-        let is_small = self.is_small();
+        let is_small = is_in_line_of_go();
         let place = if is_small { place_in_line } else { place_in_go };
         let place = |it: &(usize, First)| place(self.files[it.0]);
         let (mut late, mut before) = (BTreeSet::new(), FilesBefore::new());
@@ -1075,14 +1090,6 @@ impl Pass {
         }
         before.retain(|file, _| late.contains(file));
         Some(before)
-    }
-
-    /// True when the line of a file has all files that can ask before it: the
-    /// lines are the ones of Go, or there are `FEW_FILES`.
-    fn is_small(&self) -> bool {
-        let files = self.position.iter().flatten().map(|&i| self.files[i]);
-        let files = files.filter(|&file| !source_file_info(file).is_declaration_file);
-        has_lines_of_go() || files.count() <= FEW_FILES
     }
 
     /// The results of `files` after the files before them in their lines, and of
@@ -1278,9 +1285,9 @@ impl Pass {
             return None;
         };
         // A check alone needs its line. In a small program all have theirs.
-        let needs_line = |i: &usize| self.is_small() || results[*i].is_as_go;
+        let needs_line = |i: &usize| is_in_line_of_go() || results[*i].is_as_go;
         let mut again: BTreeSet<usize> = asked.keys().copied().filter(needs_line).collect();
-        if self.is_small() {
+        if is_in_line_of_go() {
             asked.clear();
         }
         let limits = std::mem::take(&mut state.limits);

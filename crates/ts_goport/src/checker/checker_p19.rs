@@ -1605,6 +1605,40 @@ impl Checker {
         TypeId::NIL
     }
 
+    /// An element in the pattern of `parameter` has an error. When the checker
+    /// has asked for the type of the parameter before, the text has the widened
+    /// type, or there is no error (`has_type_of_initializer`).
+    #[cold]
+    pub(super) fn has_error_in_pattern(&mut self, parameter: Node) {
+        if !self.has_type_of_initializer(parameter) {
+            return;
+        }
+        if get_source_file_of_node(parameter) != self.checking_file {
+            // The check of that file knows if it has asked before.
+            return self.never_final();
+        }
+        let symbol = self.get_symbol_of_declaration(parameter);
+        let resolved_type = self.peek(self.value_symbol_links(symbol).resolved_type());
+        if resolved_type.is_some()
+            && resolved_type
+                != self.get_type_for_variable_like_declaration(parameter, false, CheckMode::NORMAL)
+        {
+            self.first_decides();
+        }
+    }
+
+    /// Rule `known`: Go reads the type of a parameter for the elements of its
+    /// pattern when this checker has asked for it before. Else they get the type
+    /// of the initializer, which is not widened. In a store another job can have
+    /// asked. So here they always get the type of the initializer.
+    fn has_type_of_initializer(&self, node: Node) -> bool {
+        self.shared_rules.known
+            && is_parameter_declaration(node)
+            && node.type_().is_nil()
+            && node.initializer().is_some()
+            && !is_parameter_typed_by_context(node)
+    }
+
     /// Does `t`, the type of a binding pattern, get an error when it is widened?
     /// Its flags do not tell that for the types of its properties.
     fn has_widening_part(&mut self, t: TypeId) -> bool {
@@ -1620,6 +1654,16 @@ impl Checker {
                     })
     }
 
+    /// In a store the check of a signature can run after the call around it
+    /// (`Once::Signature`). Go has the context of the first candidate there, and
+    /// only the type of the symbol of the parameter `node` still comes from it.
+    pub(super) fn comes_after_call(&self, node: Node) -> bool {
+        self.has_frames()
+            && is_parameter_typed_by_context(node)
+            && self.get(ContextChecked(node.parent())) != NodeCheckFlags::NONE
+            && !self.is_unfinished(ContextChecked(node.parent()))
+    }
+
     // Return the type of a binding element parent. We check SymbolLinks first to see if a type has been
     // assigned by contextual typing.
     // Go: checker/checker.go:18127 getTypeForBindingElementParent
@@ -1628,14 +1672,7 @@ impl Checker {
         node: Node,
         check_mode: CheckMode,
     ) -> TypeId {
-        // In a store the check of a signature can run after the call around it
-        // (`Once::Signature`). Go has the context of the first candidate there,
-        // and only the type of the symbol still comes from it.
-        let is_after_call = check_mode != CheckMode::NORMAL
-            && self.has_frames()
-            && is_parameter_typed_by_context(node)
-            && self.get(ContextChecked(node.parent())) != NodeCheckFlags::NONE
-            && !self.is_unfinished(ContextChecked(node.parent()));
+        let is_after_call = check_mode != CheckMode::NORMAL && self.comes_after_call(node);
         // Rule `known`: Go reads the type of the symbol when somebody has asked
         // for it before. That type is widened. So an element with a default can
         // get an error from it that the type of the initializer does not give,
@@ -1662,14 +1699,17 @@ impl Checker {
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {
-                    if is_open {
-                        let own =
-                            self.get_type_for_variable_like_declaration(node, false, check_mode);
-                        if own != resolved_type && (is_wider || self.has_widening_part(own)) {
-                            self.first_decides();
-                        }
+                    let is_own =
+                        check_mode == CheckMode::NORMAL && self.has_type_of_initializer(node);
+                    if !is_open && !is_own {
+                        return resolved_type;
                     }
-                    return resolved_type;
+                    let own = self.get_type_for_variable_like_declaration(node, false, check_mode);
+                    if is_open && own != resolved_type && (is_wider || self.has_widening_part(own))
+                    {
+                        self.first_decides();
+                    }
+                    return if is_own { own } else { resolved_type };
                 }
             }
         }
