@@ -256,7 +256,7 @@ pub fn try_go_file(file: usize) -> Option<FileRef<SourceFile>> {
     if let Some(file) = static_go_file(file) {
         return Some(FileRef::Static(file));
     }
-    with_pinned(file, |file| FileRef::pinned(Arc::clone(file)))
+    pinned(file).map(FileRef::pinned)
 }
 
 /// The parsed file `file` (`Node::file_index`).
@@ -271,8 +271,6 @@ pub fn go_file(file: usize) -> FileRef<SourceFile> {
 }
 
 /// Runs `read` on `go_file(file)`.
-// PERF: no write to the count of an `Arc`, for a small read of a freeable
-// file that many threads read.
 #[inline]
 pub fn with_go_file<R>(file: usize, read: impl FnOnce(&SourceFile) -> R) -> R {
     try_with_go_file(file, read).unwrap_or_else(|| no_file(file))
@@ -283,7 +281,7 @@ pub fn with_go_file<R>(file: usize, read: impl FnOnce(&SourceFile) -> R) -> R {
 pub fn try_with_go_file<R>(file: usize, read: impl FnOnce(&SourceFile) -> R) -> Option<R> {
     match static_go_file(file) {
         Some(file) => Some(read(file)),
-        None => with_pinned(file, |file| read(file)),
+        None => pinned(file).map(|file| read(&file)),
     }
 }
 
@@ -306,30 +304,30 @@ fn no_file(file: usize) -> ! {
 
 struct Pins {
     epoch: usize,
-    files: Vec<Arc<SourceFile>>,
+    files: FxHashMap<usize, Arc<SourceFile>>,
 }
 
 thread_local! {
     /// The freeable files that this thread read since the last pin release.
     static PINS: RefCell<Pins> = const {
-        RefCell::new(Pins { epoch: 0, files: Vec::new() })
+        RefCell::new(Pins { epoch: 0, files: FxHashMap::with_hasher(rustc_hash::FxBuildHasher) })
     };
 }
 
-/// Runs `read` on freeable file `file`. The first read of a thread pins the
+/// Freeable file `file`, if it is alive. The first read of a thread pins the
 /// file: the next reads take no lock, and the file lives until the thread
 /// drops the pin.
 #[inline(never)]
-fn with_pinned<R>(file: usize, read: impl FnOnce(&Arc<SourceFile>) -> R) -> Option<R> {
+fn pinned(file: usize) -> Option<Arc<SourceFile>> {
     if !CAN_FREE_FILES {
         return None;
     }
-    let find = |pins: &Pins| pins.files.iter().rev().find(|f| f.id() == file).cloned();
+    let find = |pins: &Pins| pins.files.get(&file).cloned();
     let epoch = PIN_EPOCH.load(Ordering::Acquire);
     let (found, old) = PINS.with(|pins| {
         let pins = &mut *pins.borrow_mut();
         if pins.epoch == epoch {
-            return (find(pins), Vec::new());
+            return (find(pins), FxHashMap::default());
         }
         pins.epoch = epoch;
         (None, std::mem::take(&mut pins.files))
@@ -340,12 +338,12 @@ fn with_pinned<R>(file: usize, read: impl FnOnce(&Arc<SourceFile>) -> R) -> Opti
             .unwrap_or_else(PoisonError::into_inner)
             .get(&file)?
             .upgrade()?;
-        PINS.with(|pins| pins.borrow_mut().files.push(Arc::clone(&file)));
+        PINS.with(|pins| pins.borrow_mut().files.insert(file.id(), Arc::clone(&file)));
         Some(file)
     });
     // Outside the borrow: the last drop of a file runs code.
     drop(old);
-    found.map(|file| read(&file))
+    found
 }
 
 /// Drops the pins of this thread, makes every other thread drop its pins at
