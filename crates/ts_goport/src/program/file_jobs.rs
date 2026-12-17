@@ -19,6 +19,7 @@
 
 use super::*;
 use crate::emitter::program_emit::{EmitterOptions, PrintedFile};
+use goport_cell::writers;
 use std::sync::{Condvar, MutexGuard};
 
 /// One piece of work for each of some files.
@@ -208,9 +209,18 @@ fn with_worker_checker<R>(f: impl FnOnce(&mut Checker) -> R) -> R {
 
 /// Runs `work` with `other` as the checker of this worker thread.
 pub(super) fn as_worker<R>(other: &mut Checker, work: impl FnOnce() -> R) -> R {
+    // One that shares nothing has its links in the symbols of all threads, and
+    // no other checker uses them. So its plain writes are right.
+    let is_checked = writers::is_worker() && !other.has_frames();
+    if is_checked {
+        writers::end();
+    }
     with_worker_checker(|mine| std::mem::swap(mine, other));
     let result = work();
     with_worker_checker(|mine| std::mem::swap(mine, other));
+    if is_checked {
+        writers::begin();
+    }
     result
 }
 
