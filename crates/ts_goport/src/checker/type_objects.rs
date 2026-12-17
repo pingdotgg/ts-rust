@@ -120,9 +120,10 @@ kind_fields! {
 
     // Go: checker/types.go:1123 ConstrainedType
     /// Not in Go. Shared rule `depth`: how many levels of constraints are
-    /// below this type (`base_constraint_in_chain`). The offset of
+    /// below this type (`base_constraint_in_chain`). Two threads can find
+    /// different chains at one time: it is the greatest number. The offset of
     /// `literal_kind`.
-    base_constraint_depth, set_base_constraint_depth: u8 = 21, K::is_constrained, shared;
+    base_constraint_depth, raise_base_constraint_depth: u8 = 21, K::is_constrained, max;
 
     // Go: checker/types.go:1089 LiteralType
     /// Regular version of type.
@@ -341,16 +342,6 @@ heap_bits! {
     /// PORT: no Go field. `getRestrictiveTypeParameter` made it. The bit of
     /// `contains_error`, which only a mapped type has.
     is_restrictive, set_is_restrictive = 2;
-    // Conditional
-    /// PORT: no Go field. The distributive constraint of the type decided a
-    /// result (`Checker::need_distributive_constraint`).
-    needs_constraint, set_needs_constraint, put_needs_constraint = 0;
-    /// PORT: no Go field. A job has asked for the type as a restrictive form, and
-    /// `keeps_constraint`: it had asked for its distributive constraint before
-    /// (`Checker::ask_form_again`). The bits of `has_given_members` and
-    /// `contains_error`.
-    is_asked_form, set_is_asked_form, put_is_asked_form = 1;
-    keeps_constraint, set_keeps_constraint, put_keeps_constraint = 2;
     // Object
     /// PORT: no Go field. The constructor of the type set its members, so they
     /// are not lazy (`Checker::for_each_part`). The bit of `is_distributed`.

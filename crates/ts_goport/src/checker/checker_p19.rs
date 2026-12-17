@@ -704,12 +704,9 @@ impl Checker {
     // Go: checker/checker.go:17764 getConstraintOfConditionalType
     pub fn get_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
-            if self.has_forms_to_ask(t) {
-                self.ask_as_simplified(t);
-            }
             if self.is_restrictive_in_job(t) {
-                // Another job can get that one. Go does not ask for it here.
-                if self.ask_more(|c| c.get_distributive_constraint(t).is_some()) != Some(false) {
+                if self.others_have_constraint(t) {
+                    // Another job can get that one.
                     self.never_final();
                 }
             } else if self.get_distributive_constraint(t).is_some() {
@@ -776,6 +773,7 @@ impl Checker {
     // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.is_restrictive_in_job(t) {
+            self.ask_distributive_constraint(t);
             return TypeId::NIL;
         }
         self.get_distributive_constraint(t)
@@ -807,6 +805,13 @@ impl Checker {
         let mut constraint = self.get_simplified_type(check_type, false /*writing*/);
         if constraint == check_type {
             constraint = self.get_constraint_of_type(constraint);
+            // This constraint goes into another type, so its base is not enough.
+            if check_type.flags().intersects(TypeFlags::CONDITIONAL)
+                && self.has_asked_constraint(check_type)
+                && self.get_distributive_constraint(check_type).is_some()
+            {
+                self.need_distributive_constraint(check_type, false);
+            }
         }
         if constraint == check_type {
             return TypeId::NIL;
@@ -864,12 +869,12 @@ impl Checker {
             let frame = self.begin();
             t = self.new_object_type(kind, symbol);
             self.set_unfinished(declared_type, t);
-            let reads = self.unfinished_reads();
+            let reads = self.open_reads();
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             // A function around the class can get type parameters from its
             // context. Then the type comes with the context.
-            let is_final = reads == self.unfinished_reads();
+            let is_final = reads == self.open_reads();
             let outer_type_parameter_count = outer_type_parameters.len();
             let type_parameters = self
                 .append_local_type_parameters_of_class_or_interface_or_type_alias(

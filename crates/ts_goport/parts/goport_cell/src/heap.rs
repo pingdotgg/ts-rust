@@ -31,7 +31,7 @@
 //! public). After that only these change, with atomic operations:
 //! - a slot (a field in brackets in `heap_struct!`, `fact.rs`);
 //! - a word of bits (`bits`, `heap_bits!`, `raw::or32`);
-//! - a field with the word `shared`.
+//! - a field with the word `shared` or `max`.
 //!
 //! Every other field is a plain number, so LLVM can keep it in a register,
 //! read it once for two uses and move the read out of a loop. A write that
@@ -69,6 +69,7 @@
 // has 32 bits by design (`region::PAGES`).
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
+use crate::reuse::{self, Reuse};
 #[cfg(target_pointer_width = "64")]
 use crate::{alloc::Shared, atom::KNOWN_DATA};
 use std::cell::Cell;
@@ -1011,6 +1012,14 @@ pub mod raw {
         at16(h, offset).fetch_or(bits, Ordering::Release);
     }
 
+    /// Raises a number that other threads can raise too. A thread that sees what
+    /// this one writes later sees at least `value`.
+    #[inline(always)]
+    pub fn max8(h: u32, offset: usize, value: u8) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at8(h, offset).fetch_max(value, Ordering::Release);
+    }
+
     /// Clears `bits` in a word of `or32`.
     #[inline(always)]
     pub fn clear32(h: u32, offset: usize, bits: u32) {
@@ -1122,7 +1131,8 @@ pub const FREED: u64 = u64::from_ne_bytes([0xdd; 8]);
 
 /// Clears the units from `from` to `to`: nothing uses them.
 fn wipe(from: u32, to: u32) {
-    write_all(from, to, if cfg!(debug_assertions) { FREED } else { 0 });
+    let fill = cfg!(debug_assertions) || reuse::mode() != Reuse::Default;
+    write_all(from, to, if fill { FREED } else { 0 });
 }
 
 /// The memory of an owner that allocates no more (`Bump::freeze`). Threads
@@ -1132,6 +1142,8 @@ pub struct Pages {
     /// The newest chunk (see `HEAD`).
     chunks: u32,
     owner: u32,
+    #[cfg(any(debug_assertions, feature = "stress"))]
+    places: reuse::Places,
 }
 
 /// Allocates objects of one owner: a parsed file, a program or a checker.
@@ -1151,6 +1163,8 @@ pub struct Bump {
     /// bytes, the first of a chain (`block`).
     old_blocks: [Cell<u32>; BLOCK_SIZES],
     owner: u32,
+    #[cfg(any(debug_assertions, feature = "stress"))]
+    places: reuse::Places,
 }
 
 const BLOCK_SIZES: usize = 16;
@@ -1161,6 +1175,9 @@ pub struct Mark {
     next: u32,
     end: u32,
     chunks: u32,
+    /// The objects that the `Bump` has made (`reuse`).
+    #[cfg(any(debug_assertions, feature = "stress"))]
+    places: usize,
 }
 
 impl Default for Bump {
@@ -1186,6 +1203,8 @@ impl Bump {
             pages: Cell::new(0),
             old_blocks: [const { Cell::new(NIL) }; BLOCK_SIZES],
             owner,
+            #[cfg(any(debug_assertions, feature = "stress"))]
+            places: reuse::Places::new(),
         }
     }
 
@@ -1208,6 +1227,13 @@ impl Bump {
     #[inline(always)]
     pub fn alloc_bytes(&self, bytes: usize) -> u32 {
         let units = all_units(bytes);
+        #[cfg(any(debug_assertions, feature = "stress"))]
+        if !reuse::is_file(self.owner)
+            && let Some(h) = self.places.again(self.owner, units as u32)
+        {
+            write_all(h, h + units as u32, 0);
+            return h;
+        }
         let h = self.next.get();
         let h = if units > (self.end.get() - h) as usize {
             self.grow(units)
@@ -1215,6 +1241,8 @@ impl Bump {
             self.next.set(h + units as u32);
             h
         };
+        #[cfg(any(debug_assertions, feature = "stress"))]
+        self.places.note(h, units as u32);
         if cfg!(debug_assertions) {
             write_all(h, h + units as u32, 0);
         }
@@ -1222,16 +1250,22 @@ impl Bump {
     }
 
     /// Clears the object `h` of `bytes` bytes (`FREED` in a debug build):
-    /// nothing uses it. The caller can give its memory to `reuse`.
-    pub fn free_bytes(&self, h: u32, bytes: usize) {
-        wipe(h, h + all_units(bytes) as u32);
+    /// nothing uses it. True when the caller can give its memory to `reuse`:
+    /// always, but not with some values of `GOPORT_REUSE`.
+    #[inline]
+    #[must_use]
+    pub fn free_bytes(&self, h: u32, bytes: usize) -> bool {
+        if reuse::mode() != Reuse::Never {
+            wipe(h, h + all_units(bytes) as u32);
+        }
+        !matches!(reuse::mode(), Reuse::Never | Reuse::Fill)
     }
 
     /// The memory that `free_bytes` cleared for an object of `bytes` bytes, as
     /// a new object: all zero.
     #[must_use]
     pub fn reuse(&self, h: u32, bytes: usize) -> u32 {
-        if cfg!(debug_assertions) {
+        if cfg!(debug_assertions) || reuse::mode() != Reuse::Default {
             write_all(h, h + all_units(bytes) as u32, 0);
         }
         h
@@ -1263,6 +1297,15 @@ impl Bump {
             // A new chunk is a quarter of what the owner has, so a small file
             // takes one page and a checker takes large chunks.
             let pages = need.max((self.pages.get() / 4).min(MAX_CHUNK_PAGES));
+            #[cfg(any(debug_assertions, feature = "stress"))]
+            let (chunk, pages) = match reuse::chunk(self.owner, pages) {
+                Some((page, pages)) => {
+                    write_all(page * PAGE_UNITS, (page + pages) * PAGE_UNITS, 0);
+                    (page * PAGE_UNITS, pages)
+                }
+                None => (take_pages(pages), pages),
+            };
+            #[cfg(not(any(debug_assertions, feature = "stress")))]
             let chunk = take_pages(pages);
             if self.owner != 0 {
                 set_owner((chunk + HEAD) / PAGE_UNITS, pages, self.owner);
@@ -1331,6 +1374,8 @@ impl Bump {
             next: self.next.get(),
             end: self.end.get(),
             chunks: self.chunks.get(),
+            #[cfg(any(debug_assertions, feature = "stress"))]
+            places: self.places.len(),
         }
     }
 
@@ -1341,6 +1386,10 @@ impl Bump {
     /// When `mark` is of another `Bump`.
     #[must_use]
     pub fn made_after(&self, mark: Mark, h: u32) -> bool {
+        #[cfg(any(debug_assertions, feature = "stress"))]
+        if reuse::mode() != Reuse::Default {
+            return self.places.has_after(mark.places, h);
+        }
         let mut chunk = self.chunks.get();
         while chunk != mark.chunks {
             assert!(chunk != NIL, "the mark is of another `Bump`");
@@ -1360,6 +1409,13 @@ impl Bump {
     ///
     /// When `mark` is of another `Bump`.
     pub fn rewind(&self, mark: Mark) {
+        #[cfg(any(debug_assertions, feature = "stress"))]
+        if reuse::mode() != Reuse::Default {
+            for first in &self.old_blocks {
+                first.set(NIL);
+            }
+            return self.places.free(self.owner, mark.places, wipe);
+        }
         // No current chunk and no old blocks until the end: after the panic
         // below, the freed memory must not be in use.
         let (next, end) = (self.next.take(), self.end.take());
@@ -1407,12 +1463,16 @@ impl Bump {
         if let Some(first) = self.old_blocks.get(size as usize)
             && block > EMPTY
             && owner(block) == self.owner
+            && !matches!(reuse::mode(), Reuse::Never | Reuse::Fill)
         {
             // All checkers have the owner number 0.
             debug_assert!(
-                self.made_after(Self::new().mark(), block),
+                reuse::mode() != Reuse::Default || self.made_after(Self::new().mark(), block),
                 "a map must grow in its own `Bump`"
             );
+            if reuse::mode() != Reuse::Default {
+                wipe(block, block + units(8 << size));
+            }
             raw::store32(block, 0, first.get());
             first.set(block);
         }
@@ -1440,6 +1500,8 @@ impl Bump {
             pages: Cell::new(self.pages.take()),
             old_blocks: std::array::from_fn(|i| Cell::new(self.old_blocks[i].replace(NIL))),
             owner: self.owner,
+            #[cfg(any(debug_assertions, feature = "stress"))]
+            places: self.places.take(),
         }
     }
 
@@ -1455,7 +1517,11 @@ impl Bump {
     #[cfg(target_pointer_width = "64")]
     fn give_end_back(&self) {
         let chunk = self.chunks.get();
-        if chunk == NIL || chunk_end(chunk) != self.end.get() {
+        if chunk == NIL
+            || chunk_end(chunk) != self.end.get()
+            // The next version of the file needs as many pages again.
+            || reuse::mode() != Reuse::Default
+        {
             return;
         }
         let pages = raw::load32(chunk, 4);
@@ -1486,6 +1552,8 @@ impl Bump {
         Pages {
             chunks: self.chunks.replace(NIL),
             owner: self.owner,
+            #[cfg(any(debug_assertions, feature = "stress"))]
+            places: self.places.take(),
         }
     }
 
@@ -1515,6 +1583,8 @@ impl Drop for Bump {
             drop(Pages {
                 chunks,
                 owner: self.owner,
+                #[cfg(any(debug_assertions, feature = "stress"))]
+                places: self.places.take(),
             });
         }
     }
@@ -1526,8 +1596,34 @@ impl std::fmt::Debug for Pages {
     }
 }
 
+/// `drop` of `Pages` with a value of `GOPORT_REUSE`.
+#[cfg(any(debug_assertions, feature = "stress"))]
+fn drop_pages(pages: &Pages) {
+    let mode = reuse::mode();
+    let mut chunk = pages.chunks;
+    while chunk != NIL {
+        let (before, n) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
+        LIVE_PAGES.fetch_sub(n, Ordering::Relaxed);
+        if reuse::is_file(pages.owner) && mode != Reuse::Never {
+            set_owner((chunk + HEAD) / PAGE_UNITS, n, 0);
+            wipe(chunk, chunk + n * PAGE_UNITS);
+            if mode != Reuse::Fill {
+                reuse::give_chunk(chunk / PAGE_UNITS, n);
+            }
+        }
+        chunk = before;
+    }
+    if !reuse::is_file(pages.owner) {
+        pages.places.free(pages.owner, 0, wipe);
+    }
+}
+
 impl Drop for Pages {
     fn drop(&mut self) {
+        #[cfg(any(debug_assertions, feature = "stress"))]
+        if reuse::mode() != Reuse::Default {
+            return drop_pages(self);
+        }
         let mut chunk = self.chunks;
         while chunk != NIL {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
@@ -1637,7 +1733,7 @@ mod tests {
     fn a_freed_object_is_zero_when_it_is_used_again() {
         let heap = Bump::new();
         let all = fill(&heap, 3);
-        heap.free_bytes(all[1], 16);
+        assert!(heap.free_bytes(all[1], 16));
         let freed = if cfg!(debug_assertions) { FREED } else { 0 };
         assert_eq!(raw::load64(all[1], 8), freed);
         let again = heap.reuse(all[1], 16);

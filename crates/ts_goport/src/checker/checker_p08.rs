@@ -1294,10 +1294,13 @@ impl Checker {
             return quick_type;
         }
         // If a type has been cached for the node, return it.
-        if let Some((cached_type, low)) = self.flow_type_cache.get(node) {
+        if let Some((cached_type, low, asked)) = self.flow_type_cache.get(node) {
             if cached_type.is_some() {
                 // Some checks run with this cache empty.
-                self.sees_unfinished(low);
+                lazy::touch();
+                if low != FINAL {
+                    self.take_flow_type(node, cached_type, low, asked);
+                }
                 return cached_type;
             }
         }

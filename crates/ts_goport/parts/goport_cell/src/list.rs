@@ -218,6 +218,7 @@ macro_rules! scalar_enum {
 ///   not see what the other thread wrote before (a slot does that);
 /// - `bits`: other threads add bits to the word (`raw::or32`). The setter
 ///   writes the whole word, so only the maker of the object calls it;
+/// - `max`: each thread can raise the number at any time (`raw::max8`);
 /// - `lazy`: nil until its value is computed, for objects of one thread
 ///   (`lazy.rs`).
 #[macro_export]
@@ -322,6 +323,9 @@ macro_rules! store_field {
     };
     ($ty:ty, $h:expr, $offset:expr, $value:expr, bits) => {
         $crate::list::store_bits::<$ty>($h, $offset, $value)
+    };
+    ($ty:ty, $h:expr, $offset:expr, $value:expr, max) => {
+        $crate::heap::raw::max8($h, $offset, $value)
     };
 }
 

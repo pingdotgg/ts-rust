@@ -486,8 +486,8 @@ impl Checker {
                 _ => panic!("interface conversion: TypeSystemEntity is not *Signature"),
             },
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => {
-                let slot = as_type(r.target).as_constrained_type();
-                self.get(slot.resolved_base_constraint()).is_some()
+                let (known, is_late) = self.known_base_constraint(as_type(r.target));
+                known.is_some() && !is_late
             }
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
                 TypeSystemEntity::Node(n) => {

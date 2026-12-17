@@ -47,6 +47,7 @@
 //! - `GOPORT_STORE_LOSE=<count>`, in the same build: one of `count` statements
 //!   is lost for no reason. It runs again and must find the same errors.
 
+use crate::checker::asks::Asks;
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
     EnumRelationKey, FlowLoopKey, InstantiationExpressionKey, IterationTypesKey, NarrowedTypeKey,
@@ -56,7 +57,7 @@ use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
 use crate::checker::file_job::Visible;
 use crate::checker::nodebuilder_impl_p1::CompositeTypeCacheIdentity;
-use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
+use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul, without_maker};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
 use crate::modulespecifiers::host::{forget_lookups, lookup_count};
@@ -64,8 +65,8 @@ use crate::prelude::*;
 use crate::switch::OfThreads;
 use goport_cell::cost::{CostId, value_of};
 use goport_cell::fact::{Fact, Write, commit, wait_for};
+pub use goport_cell::frames::{ASKED, FINAL, Time};
 use goport_cell::frames::{Ended, Group, Private, Statement};
-pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{Grow, List, Word};
 use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
@@ -84,7 +85,7 @@ pub trait Slot: Copy {
     /// `look`. The running computation reads the value.
     #[inline(always)]
     fn load(self, c: &Checker) -> Option<Self::Value> {
-        self.look(c, |id| c.read_cost(self, id))
+        self.look(c, |id| c.read_cost(self.code(), id))
     }
     /// Writes the value into a slot that no other thread sees. A write of a
     /// value that Go keeps for later counts (`goport_cell::lazy`).
@@ -121,6 +122,26 @@ pub trait Slot: Copy {
     /// True when the slot can have a cost with its value (`costs.rs`).
     fn keeps_cost(self, _: &Checker) -> bool {
         false
+    }
+    /// Who reads the value must know what its computation has asked for
+    /// (`asks.rs`).
+    const HAS_READERS: bool = true;
+    /// False when the slot has no word for the value, and so none for a cost.
+    const HAS_ROOM: bool = true;
+    /// The value as its cost has it.
+    #[inline(always)]
+    fn word_in_cost(self, _: &Checker, value: Self::Value) -> u32 {
+        value.to_bits()
+    }
+    /// `publish`, for a value with a cost and a slot without room for it.
+    fn publish_apart(
+        self,
+        c: &mut Checker,
+        value: Self::Value,
+        cost: CostId,
+    ) -> Result<Self::Value, Self::Value> {
+        c.keep_apart(self.code(), cost);
+        Ok(value)
     }
 
     /// The slot, as a value for the private list.
@@ -255,11 +276,27 @@ macro_rules! slot_kinds {
                 }
             }
 
+            /// `Checker::look`.
+            pub(super) fn look(self, c: &Checker, read: &mut dyn FnMut(CostId)) -> u32 {
+                match self {
+                    Self::Field(fact) => c.look(fact, read),
+                    $(Self::$kind(slot) => c.look(slot, read).to_bits(),)*
+                }
+            }
+
             /// `Checker::settled`.
             fn settled(self, c: &Checker) -> u32 {
                 match self {
                     Self::Field(fact) => c.settled(fact),
                     $(Self::$kind(slot) => c.settled(slot).to_bits(),)*
+                }
+            }
+
+            /// `Slot::HAS_ROOM`.
+            fn has_room(self) -> bool {
+                match self {
+                    Self::Field(_) => true,
+                    $(Self::$kind(_) => $kind::HAS_ROOM,)*
                 }
             }
 
@@ -498,8 +535,18 @@ fn reverse_mapped_code(kind: Kind, key: ReverseMappedTypeKey) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Members(pub TypeId);
 
+impl Members {
+    /// False when another thread was faster. Else the others wait for the end.
+    fn commit(self, value: ResolvedMembers) -> bool {
+        let is_first = commit(&mut [value.claim(self.0)], || value.fill(self.0));
+        pause_at(Pause::Values);
+        is_first
+    }
+}
+
 impl Slot for Members {
     type Value = ResolvedMembers;
+    const HAS_ROOM: bool = false;
     #[inline(always)]
     fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<ResolvedMembers> {
         // None, and not a nil value: then `Checker::look` asks `is_held`.
@@ -525,8 +572,13 @@ impl Slot for Members {
     fn is_held(self, _: &Checker) -> bool {
         self.0.has_claimed_members()
     }
-    fn wait(self, _: &Checker, _: impl FnOnce(CostId)) -> ResolvedMembers {
-        wait_for(|| Some(self.0.known_members()).filter(|members| members.is_some()))
+    fn wait(self, c: &Checker, read: impl FnOnce(CostId)) -> ResolvedMembers {
+        let cost = wait_for(|| match self.0.known_members() {
+            ResolvedMembers::NIL => c.cost_apart(self.code()).map(Some),
+            _ => Some(None),
+        });
+        cost.map(read);
+        ResolvedMembers::of(self.0.bits())
     }
     fn write(self, _: &Checker, value: ResolvedMembers) -> Option<Write<'static>> {
         Some(value.claim(self.0))
@@ -543,12 +595,23 @@ impl Slot for Members {
         c: &mut Checker,
         value: ResolvedMembers,
     ) -> Result<ResolvedMembers, ResolvedMembers> {
-        if !commit(&mut [value.claim(self.0)], || value.fill(self.0)) {
+        if !self.commit(value) {
             return Err(self.wait(c, |_| ()));
         }
-        pause_at(Pause::Values);
         self.complete(c, value);
         Ok(self.0.known_members())
+    }
+    fn publish_apart(
+        self,
+        c: &mut Checker,
+        value: ResolvedMembers,
+        cost: CostId,
+    ) -> Result<ResolvedMembers, ResolvedMembers> {
+        if !self.commit(value) {
+            return Err(self.wait(c, |_| ()));
+        }
+        c.keep_apart(self.code(), cost);
+        Ok(ResolvedMembers::of(self.0.bits()))
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -616,6 +679,7 @@ pub struct ReducedIntersection(pub TypeId);
 
 impl Slot for ReducedIntersection {
     type Value = TypeId;
+    const HAS_ROOM: bool = false;
     #[inline(always)]
     fn look(self, c: &Checker, _: impl FnOnce(CostId)) -> Option<TypeId> {
         let flags = self.0.object_flags();
@@ -626,6 +690,12 @@ impl Slot for ReducedIntersection {
         } else {
             Some(self.0)
         }
+    }
+    fn is_held(self, c: &Checker) -> bool {
+        c.cost_apart(self.code()).is_some()
+    }
+    fn wait(self, c: &Checker, read: impl FnOnce(CostId)) -> TypeId {
+        c.look_apart(self, read)
     }
     fn store(self, c: &mut Checker, value: TypeId) {
         self.fill(c, value);
@@ -725,6 +795,8 @@ flag_words! { ObjectFlags CheckFlags NodeCheckFlags RelationComparisonResult }
 /// An object with a word of flags.
 trait Flagged: Copy {
     type Flags;
+    /// `Slot::HAS_READERS`.
+    const HAS_READERS: bool = true;
     fn load_flags(self, c: &Checker) -> Self::Flags;
     /// It only stores, after `make_flags`.
     fn or_flags(self, c: &Checker, flags: Self::Flags);
@@ -763,6 +835,8 @@ impl Flagged for SymbolId {
 
 impl Flagged for Node {
     type Flags = NodeCheckFlags;
+    // They say what the check has done there.
+    const HAS_READERS: bool = false;
     #[inline(always)]
     fn load_flags(self, c: &Checker) -> NodeCheckFlags {
         c.find_node_links(self).flags()
@@ -790,9 +864,17 @@ macro_rules! bit_slots {
 
         impl Slot for $kind {
             type Value = $flags;
+            const HAS_READERS: bool = <$key as Flagged>::HAS_READERS;
+            const HAS_ROOM: bool = false;
             #[inline(always)]
             fn look(self, c: &Checker, _: impl FnOnce(CostId)) -> Option<$flags> {
-                Some(self.0.load_flags(c) & Self::BITS)
+                Some(self.0.load_flags(c) & Self::BITS).filter(|&value| value != $flags::NONE)
+            }
+            fn is_held(self, c: &Checker) -> bool {
+                Self::HAS_READERS && c.cost_apart(self.code()).is_some()
+            }
+            fn wait(self, c: &Checker, read: impl FnOnce(CostId)) -> $flags {
+                c.look_apart(self, read)
             }
             #[inline(always)]
             fn store(self, c: &mut Checker, value: $flags) {
@@ -927,8 +1009,11 @@ pub struct Related(pub RelationKind, pub RelationKey);
 impl Slot for Related {
     type Value = RelationComparisonResult;
     #[inline(always)]
-    fn look(self, c: &Checker, _: impl FnOnce(CostId)) -> Option<RelationComparisonResult> {
-        Some(c.relation_of(self.0).borrow().get(self.1))
+    fn look(self, c: &Checker, read: impl FnOnce(CostId)) -> Option<RelationComparisonResult> {
+        Some((c.relation_of(self.0).borrow()).get_with_cost(self.1, read))
+    }
+    fn word_in_cost(self, c: &Checker, value: RelationComparisonResult) -> u32 {
+        c.relation_of(self.0).borrow().with_maker(value).to_bits()
     }
     #[inline(always)]
     fn store(self, c: &mut Checker, value: RelationComparisonResult) {
@@ -945,7 +1030,7 @@ impl Slot for Related {
         value: RelationComparisonResult,
     ) -> Result<RelationComparisonResult, RelationComparisonResult> {
         let mut relation = c.relation_of(self.0).borrow_mut();
-        Ok(relation.set(&c.heap, self.1, value))
+        first(relation.set(&c.heap, self.1, value), value)
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -991,6 +1076,7 @@ impl Word for Found {
 
 impl Slot for Report {
     type Value = Found;
+    const HAS_READERS: bool = false;
     fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<Found> {
         None
     }
@@ -1014,6 +1100,7 @@ impl Slot for Report {
 pub struct Frames {
     pub(super) values: goport_cell::frames::Frames<Place>,
     pub(super) costs: RefCell<Costs>,
+    pub(super) asks: RefCell<Asks>,
     /// The time of the last `begin_count`.
     pub(super) count_start: Time,
     /// The inference contexts of the running computations and their starts.
@@ -1082,9 +1169,10 @@ fn own_kinds() -> &'static Kinds {
     &KINDS
 }
 
-/// Values that a job keeps with their `low`, for a cache that is not a fact.
+/// Values that a job keeps, for a cache that is not a fact. Each is with its
+/// `low_for_cache` and its `asks_until`.
 pub struct TimedCache<K, V> {
-    values: FxHashMap<K, (V, Time)>,
+    values: FxHashMap<K, (V, Time, Time)>,
     /// The keys with a value that is not final (`insert_made`: of each value),
     /// and when each was made. Empty when no computation runs.
     unfinished: Vec<(K, Time)>,
@@ -1110,12 +1198,13 @@ impl<K, V> Default for TimedCache<K, V> {
 }
 
 impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
-    pub(crate) fn get(&self, key: K) -> Option<(V, Time)> {
+    /// The value, its `low` and its `asked`.
+    pub(crate) fn get(&self, key: K) -> Option<(V, Time, Time)> {
         self.values.get(&key).copied()
     }
 
-    fn insert(&mut self, key: K, value: V, low: Time, now: Time) {
-        self.values.insert(key, (value, low));
+    fn insert(&mut self, key: K, value: V, low: Time, asked: Time, now: Time) {
+        self.values.insert(key, (value, low, asked));
         if low != FINAL {
             self.unfinished.push((key, now));
         }
@@ -1123,8 +1212,8 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
 
     /// `insert` for a value that goes away with the computation that has made
     /// it, also when it is final (`take_since`).
-    fn insert_made(&mut self, key: K, value: V, low: Time, now: Time) {
-        self.values.insert(key, (value, low));
+    fn insert_made(&mut self, key: K, value: V, low: Time, asked: Time, now: Time) {
+        self.values.insert(key, (value, low, asked));
         self.unfinished.push((key, now));
     }
 
@@ -1148,7 +1237,11 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
             && made >= start
         {
             self.unfinished.pop();
-            if self.values.get(&key).is_some_and(|&(_, low)| low != FINAL) {
+            if self
+                .values
+                .get(&key)
+                .is_some_and(|&(_, low, _)| low != FINAL)
+            {
                 self.values.remove(&key);
             }
         }
@@ -1159,8 +1252,8 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
             if *made < start {
                 break;
             }
-            if let Some((_, old)) = self.values.get_mut(key)
-                && *old != FINAL
+            if let Some((_, old, _)) = self.values.get_mut(key)
+                && *old < ASKED
             {
                 *old = low.min(*old);
             }
@@ -1170,10 +1263,10 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
     /// No computation runs any more. What is not `never_final` is final.
     fn settle(&mut self) {
         for (key, _) in self.unfinished.drain(..) {
-            if let Some((_, low)) = self.values.get_mut(&key)
+            if let Some((_, low, asked)) = self.values.get_mut(&key)
                 && *low != 0
             {
-                *low = FINAL;
+                *low = if *asked == FINAL { FINAL } else { ASKED };
             }
         }
     }
@@ -1198,7 +1291,7 @@ pub(crate) struct JobEnds;
 
 /// What the computation around a light one has read (`begin_light`).
 #[must_use = "`end_light` gives it back"]
-pub(crate) struct Light(Time);
+pub(crate) struct Light((Time, Time));
 
 /// Finds a forgotten `end`.
 #[cfg(debug_assertions)]
@@ -1214,6 +1307,7 @@ impl Frames {
         Self {
             values: goport_cell::frames::Frames::new(on),
             costs: RefCell::default(),
+            asks: RefCell::default(),
             count_start: 0,
             contexts: Vec::new(),
             read_loop: Cell::new(0),
@@ -1231,6 +1325,7 @@ impl Frames {
         Self {
             maps: self.maps.share(),
             instantiations: self.instantiations.share(),
+            asks: RefCell::new(self.asks.borrow().share()),
             ..Self::new(self.values.is_on())
         }
     }
@@ -1250,6 +1345,7 @@ impl Frames {
     pub(super) fn drop_private_values(&mut self) {
         let left = self.values.take_all();
         self.costs.get_mut().forget();
+        self.asks.get_mut().forget();
         let left = left.iter().flat_map(|left| &left.values);
         Stats::add_left(left.map(|it| it.place.kind_name()));
         if self.has_own_kinds {
@@ -1375,11 +1471,11 @@ impl Checker {
     /// computation around it has read. `set` gives its value to the slot, and
     /// `end_light` comes after it. It costs a third of a frame.
     #[inline(always)]
-    pub(crate) fn begin_light(&self) -> Light {
+    pub(crate) fn begin_light(&mut self) -> Light {
         Light(if self.shares() {
             self.frames.values.begin_light()
         } else {
-            FINAL
+            (FINAL, 0)
         })
     }
 
@@ -1469,20 +1565,29 @@ impl Checker {
             self.note_cost(cost);
             return value;
         };
-        if self.publish(&group.values) {
-            return self.get(slot);
+        if self.end_group(group, slot.place()) {
+            return self.settled(slot);
         }
-        let winner = self.settled(slot);
-        if winner.to_bits() != 0 {
+        self.get(slot)
+    }
+
+    /// The values of a group go out. True when another thread was faster with the
+    /// one of `place`.
+    #[inline(never)]
+    fn end_group(&mut self, group: Group<Place>, place: Place) -> bool {
+        if self.publish(&group.values) {
+            return false;
+        }
+        let is_lost = place.settled(self) != 0;
+        if is_lost {
             #[cfg(debug_assertions)]
             self.note_lost(&group);
             let mark = self.frames.values.lose_group(&group);
-            self.undo_lost(group.start, mark, slot.place());
-            self.take_cost(slot);
-            return winner;
+            self.undo_lost(group.start, mark, place);
+        } else {
+            self.lose_statement(group);
         }
-        self.lose_statement(group);
-        self.get(slot)
+        is_lost
     }
 
     /// The computation ends with a value that makes an identity: a declared
@@ -1710,12 +1815,11 @@ impl Checker {
         let start = self.frames.values.start();
         let mark = self.frames.values.lose_running();
         self.undo_lost(start, mark, slot.place());
-        self.take_cost(slot);
         winner
     }
 
     /// `start`: of the lost computation, and `mark`: the changes of the job at
-    /// that time.
+    /// that time. `place` has the value of the winner.
     #[cold]
     fn undo_lost(&mut self, start: Time, mark: u32, place: Place) {
         debug_assert!(
@@ -1728,6 +1832,7 @@ impl Checker {
         Stats::add(|stats| &stats.older_changes, usize::from(changes_stay));
         self.undo_job(mark);
         self.lose_memos(start);
+        self.take_cost(place);
     }
 
     /// Takes back what a lost computation has changed in the job.
@@ -1755,17 +1860,22 @@ impl Checker {
     fn publish(&mut self, values: &[Private<Place>]) -> bool {
         let is_own =
             |c: &Self, it: &Private<Place>| c.frames.has_own_kinds && own_kinds().has(it.place);
+        // The cost of a value that must be in `keep_apart`.
+        let cost_apart =
+            |it: &Private<Place>| CostId::of(it.value).filter(|_| !it.place.has_room());
+        let is_member = |it: &&Private<Place>| matches!(it.place, Place::Members(_));
         let mut group = Vec::with_capacity(values.len());
         for it in values {
             if !is_own(self, it) {
-                group.extend(it.place.write(self, it.value));
+                let word = cost_apart(it).map_or(it.value, |cost| cost.get().value);
+                group.extend(it.place.write(self, word));
             }
         }
         pause_at(Pause::Commit);
         let c = &*self;
         let fill = || {
             for it in values {
-                if !is_own(c, it) {
+                if !is_own(c, it) && (cost_apart(it).is_none() || is_member(&it)) {
                     it.place.fill(c, value_of(it.value));
                 }
             }
@@ -1776,15 +1886,19 @@ impl Checker {
         pause_at(Pause::Values);
         // The results of comparisons are the last: they say something about
         // types, which must have their members then.
-        let is_member = |it: &&Private<Place>| matches!(it.place, Place::Members(_));
-        for it in values.iter().filter(is_member) {
-            if !is_own(self, it) {
-                it.place.complete(self, value_of(it.value));
-            }
-        }
-        for it in values.iter().filter(|it| !is_member(it)) {
-            if !is_own(self, it) {
-                it.place.complete(self, value_of(it.value));
+        for is_first in [true, false] {
+            for it in values.iter().filter(|it| is_member(it) == is_first) {
+                if is_own(self, it) {
+                    continue;
+                }
+                if let Some(cost) = cost_apart(it) {
+                    self.keep_apart(it.code, cost);
+                } else if let Place::Related(slot) = it.place {
+                    // The other slots have their cost since `commit`.
+                    slot.complete(self, RelationComparisonResult(it.value));
+                } else {
+                    it.place.complete(self, value_of(it.value));
+                }
             }
         }
         for it in values {
@@ -1876,21 +1990,38 @@ impl Checker {
     /// `flow_type_cache` gets the type of `node`.
     pub(crate) fn keep_flow_type(&mut self, node: Node, t: TypeId) {
         let (low, now) = (self.low_for_cache(), self.now());
-        self.flow_type_cache.insert(lasting(node), t, low, now);
+        let asked = self.asks_until(low);
+        (self.flow_type_cache).insert(lasting(node), t, low, asked, now);
+    }
+
+    /// The running computation takes `t`, the type of `node`, from
+    /// `flow_type_cache`. When it does not say what `t` has asked for, it computes
+    /// the type again, for the questions alone: two types of one object literal
+    /// are not the same.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn take_flow_type(&mut self, node: Node, t: TypeId, low: Time, asked: Time) {
+        self.depends_on(low);
+        if self.is_unheard(asked) {
+            let now = self.now();
+            self.flow_type_cache.insert(node, t, low, now, now);
+            self.check_expression_ex(node, CheckMode::TYPE_ONLY);
+        }
     }
 
     /// The node builder keeps the text that the running print has made.
     pub(super) fn keep_text(&mut self, key: TextKey) {
         if self.has_frames() {
             let (low, now) = (self.low_for_cache(), self.now());
-            self.frames.texts.insert_made(key, (), low, now);
+            let asked = self.asks_until(low);
+            self.frames.texts.insert_made(key, (), low, asked, now);
         }
     }
 
     /// The running print takes a text that the node builder has kept.
     pub(super) fn take_text(&self, key: TextKey) {
         if self.has_frames()
-            && let Some(((), low)) = self.frames.texts.get(key)
+            && let Some(((), low, _)) = self.frames.texts.get(key)
         {
             self.depends_on(low);
         }
@@ -1915,6 +2046,7 @@ impl Checker {
         if self.job_order.lose(start) {
             self.infer_memo.end_job();
         }
+        self.frames.asks.get_mut().lose(start);
         self.forget_printed_types(start);
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
@@ -1939,13 +2071,13 @@ impl Checker {
         self.frames.texts.lower(start, low);
         let active = self.active_mappers.len();
         for cache in &mut self.active_type_mappers_caches[..active] {
-            if cache.low != FINAL {
+            if cache.low < ASKED {
                 cache.low = low.min(cache.low);
             }
         }
         self.popped_contextual_info = Default::default();
         for info in &mut self.contextual_infos {
-            if info.low != FINAL {
+            if info.low < ASKED {
                 info.low = low.min(info.low);
             }
         }
@@ -2286,8 +2418,8 @@ impl Checker {
         self.has_frames() && self.low() != FINAL
     }
 
-    /// `low`, for a cache that is not a fact and ends with its computation. It
-    /// keeps it with its values, for `depends_on`. It must be in
+    /// `low`, or `ASKED`, for a cache that is not a fact and ends with its
+    /// computation. It keeps it with its values, for `depends_on`. It must be in
     /// `clear_unfinished_caches`.
     #[inline(always)]
     pub(crate) fn low_for_cache(&self) -> Time {
@@ -2299,12 +2431,18 @@ impl Checker {
         self.frames.values.len()
     }
 
-    /// Moves when unfinished state is read. A cache that is not a fact and
-    /// lives longer than a computation keeps a value only when this did not
+    /// Moves when unfinished state is read, and when the computation asks for
+    /// something that its value must say (`asks.rs`). A cache that is not a fact
+    /// and lives longer than a computation keeps a value only when this did not
     /// move while the value was computed: a time says nothing later.
     #[inline(always)]
     pub(crate) fn unfinished_reads(&self) -> u64 {
         self.frames.values.reads()
+    }
+
+    /// Moves only when unfinished state is read.
+    pub(crate) fn open_reads(&self) -> u64 {
+        self.frames.values.open_reads()
     }
 
     /// The running computation has read unfinished state that was made at
@@ -2485,6 +2623,14 @@ impl Checker {
         }
     }
 
+    /// The value of `keep_apart`, or nil.
+    #[inline]
+    fn look_apart<S: Slot>(&self, slot: S, read: impl FnOnce(CostId)) -> S::Value {
+        let cost = self.cost_apart(slot.code());
+        cost.map(read);
+        S::Value::from_bits(value_of(cost.map_or(0, CostId::word)))
+    }
+
     /// As `get`, but a value that this thread has made for itself comes first.
     /// With `get` the value of another thread hides it.
     #[inline(always)]
@@ -2529,7 +2675,7 @@ impl Checker {
 
     #[inline(never)]
     fn get_shared<S: Slot>(&self, slot: S) -> S::Value {
-        let value = self.look(slot, |id| self.read_cost(slot, id));
+        let value = self.look(slot, |id| self.read_cost(slot.code(), id));
         if value.to_bits() == 0 {
             let code = slot.code();
             let word = self.frames.values.get(code);
@@ -2568,7 +2714,7 @@ impl Checker {
 
     #[inline(never)]
     fn get_shared_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
-        let read = |id| self.read_cost(Instantiation(key, 0), id);
+        let read = |id| self.read_cost(Instantiation(key, 0).code(), id);
         let known = self.frames.instantiations.get(key, read);
         match known {
             Some(known) if known.0.is_some() => known,
@@ -2604,7 +2750,8 @@ impl Checker {
 
     #[inline(never)]
     fn set_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
-        if self.low() == FINAL && value.to_bits() != 0 && self.is_only_for_slot(slot) {
+        let is_unread = self.frames.values.is_unread();
+        if is_unread && value.to_bits() != 0 && self.is_only_for_slot(slot) {
             return either(self.publish_to_slot(slot, value));
         }
         self.set_slowly(slot, value)
@@ -2612,8 +2759,9 @@ impl Checker {
 
     #[inline(never)]
     fn set_slowly<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        let cost = self.cost_of_asks(slot, value);
         if self.low() == FINAL && value.to_bits() != 0 {
-            return either(self.publish_one(slot, value, None));
+            return either(self.publish_one(slot, value, cost));
         }
         if self.frames.values.is_from_loop() {
             self.never_final();
@@ -2627,7 +2775,8 @@ impl Checker {
             self.note_twice(slot.code(), known.to_bits(), value.to_bits(), true);
             return known;
         }
-        values.put(slot.code(), slot.place(), value.to_bits());
+        let word = cost.map_or(value.to_bits(), CostId::word);
+        values.put(slot.code(), slot.place(), word);
         value
     }
 
@@ -2686,6 +2835,11 @@ impl Checker {
         let Some(id) = cost else {
             return self.publish_to_slot(slot, value);
         };
+        if !S::HAS_ROOM {
+            #[cfg(debug_assertions)]
+            self.note_final(slot.place(), slot.code(), false);
+            return slot.publish_apart(self, value, id);
+        }
         // `value` is no value for another thread before it is in the slot.
         match self.publish_to_slot(slot, S::Value::from_bits(id.word())) {
             Err(winner) => first(winner, value),
@@ -2754,14 +2908,25 @@ impl Checker {
         }
     }
 
+    /// `related`, without the private results of this thread.
+    #[inline(always)]
+    pub(super) fn related_in_store(
+        &self,
+        kind: RelationKind,
+        key: RelationKey,
+    ) -> RelationComparisonResult {
+        let read = |id| self.read_cost(Related(kind, key).code(), id);
+        (self.relation_of(kind).borrow()).get_with_cost(key, read)
+    }
+
     /// Go `relation.get(key)`, as `get(Related(kind, key))`.
     // PERF: the key has several words, and each function that takes the slot
     // by value writes it to the stack again. So only a private value has one.
     #[inline(always)]
     pub fn related(&self, kind: RelationKind, key: RelationKey) -> RelationComparisonResult {
-        let result = self.relation_of(kind).borrow().get(key);
+        let result = self.related_in_store(kind, key);
         if result == RelationComparisonResult::NONE && self.shares() {
-            return self.get_private(Related(kind, key));
+            return without_maker(self.get_private(Related(kind, key)));
         }
         result
     }

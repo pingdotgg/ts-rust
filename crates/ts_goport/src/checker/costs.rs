@@ -33,10 +33,10 @@
 //! value. There a checker of Go makes the value, and can drop some of it
 //! (`Checker::meet_finds`).
 
-use crate::checker::frames::Slot;
+use crate::checker::frames::{Place, Slot};
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use goport_cell::cost::{Cost, CostId, FINDS, MANY, RESTART, has_finds, total_of, value_of};
+use goport_cell::cost::{Cost, CostId, FINDS, MANY, RESTART, has_finds, total_of};
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
 
@@ -289,22 +289,27 @@ impl Checker {
         self.frames.values.note(note);
     }
 
-    /// The running computation reads the value of `slot`, which has this cost.
+    /// The running computation reads the value of the slot with this
+    /// `Slot::code`, which has this cost.
     #[cold]
-    pub(super) fn read_cost<S: Slot>(&self, slot: S, id: CostId) {
-        self.read_cost_of(slot.code(), id);
-    }
-
-    fn read_cost_of(&self, slot: u64, id: CostId) {
+    pub(super) fn read_cost(&self, slot: u64, id: CostId) {
         Stats::add(|stats| &stats.cost_reads, 1);
-        self.note_id(id);
         if id.get().has_finds && self.is_in_text() {
             self.read_in_text(|| slots_with_finds(id));
         }
         // Another thread was faster than this one, which has done the work,
         // too.
-        let is_own = self.frames.values.place(slot).is_some();
-        self.pay(id, !is_own);
+        self.take(id, || self.frames.values.place(slot).is_none());
+    }
+
+    /// The running computation takes a value with this cost. `counts`: see `pay`.
+    fn take(&self, id: CostId, counts: impl FnOnce() -> bool) {
+        self.take_asks(id.get().asks);
+        // PERF: most values with a cost have only asked for something.
+        if !id.get().parts.is_empty() {
+            self.note_id(id);
+            self.pay(id, counts());
+        }
     }
 
     /// The running computation makes something for a memo of this thread now, which
@@ -346,16 +351,21 @@ impl Checker {
             self.frames.costs.borrow_mut().own_reads += 1;
         }
         for &id in &made_for.finds {
-            self.read_cost_of(id.get().slot, id);
+            self.read_cost(id.get().slot, id);
         }
         true
     }
 
     fn note_id(&self, id: CostId) {
-        self.note(id.word());
-        let mut costs = self.frames.costs.borrow_mut();
-        if costs.keepers != 0 && id.get().has_finds {
-            costs.finds.push(id);
+        let cost = id.get();
+        if !cost.parts.is_empty() {
+            self.note(id.word());
+        }
+        if cost.has_finds {
+            let mut costs = self.frames.costs.borrow_mut();
+            if costs.keepers != 0 {
+                costs.finds.push(id);
+            }
         }
     }
 
@@ -434,20 +444,20 @@ impl Checker {
     }
 
     /// The running computation ends with `value`. Gives back the cost of the
-    /// value when it took many instantiations, or has read a value with a cost.
+    /// value when it took many instantiations, or has read a value with a cost,
+    /// or has asked for something (`asks.rs`).
     #[inline]
     pub(super) fn end_cost<S: Slot>(&mut self, slot: S, value: S::Value) -> Option<CostId> {
-        if !self.frames.values.has_notes() {
-            return None;
-        }
-        let mut cost = None;
-        if value.to_bits() != 0 && slot.keeps_cost(self) {
-            cost = self.make_cost(slot.code(), value.to_bits());
-        }
-        if cost.is_none() {
+        if self.frames.values.has_notes() {
+            if value.to_bits() != 0
+                && slot.keeps_cost(self)
+                && let Some(cost) = self.make_cost(slot.code(), value.to_bits())
+            {
+                return Some(cost);
+            }
             self.end_marks();
         }
-        cost
+        self.cost_of_asks(slot, value)
     }
 
     /// The notes of a computation without a cost go to the one around it. Its
@@ -486,7 +496,7 @@ impl Checker {
             parts.extend(self.finds_of_fact(slot));
         }
         Stats::add(|stats| &stats.costs, 1);
-        let cost = CostId::new(value, slot, parts);
+        let cost = CostId::new(value, slot, parts, self.asked());
         if cost.is_none() {
             // Nobody can count the work for this value.
             self.reach_limit();
@@ -504,12 +514,11 @@ impl Checker {
 
     /// The computation of this slot is lost. Its work was the same as the one
     /// of the winner.
-    pub(super) fn take_cost<S: Slot>(&mut self, slot: S) {
+    pub(super) fn take_cost(&mut self, place: Place) {
         let mut cost = None;
-        let _ = self.look(slot, |id| cost = Some(id));
+        let _ = place.look(self, &mut |id| cost = Some(id));
         if let Some(id) = cost {
-            self.note_id(id);
-            self.pay(id, false);
+            self.take(id, || false);
         }
     }
 
@@ -517,7 +526,11 @@ impl Checker {
     // PERF: a word with a cost is larger than all others, so this is one test.
     #[inline]
     pub(super) fn read_word(&self, word: u32) -> u32 {
-        self.note_cost(CostId::of(word));
-        value_of(word)
+        let Some(id) = CostId::of(word) else {
+            return word;
+        };
+        self.note_id(id);
+        self.take_asks(id.get().asks);
+        id.get().value
     }
 }
