@@ -3416,14 +3416,14 @@ pub struct GetModeForResolutionAtIndexParams {
     pub snapshot: SnapshotID,
     pub project: project::Handle,
     pub file: DocumentIdentifier,
-    pub index: i32,
+    pub index: i64, // Go int
 }
 
 json_struct!("api" GetModeForResolutionAtIndexParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
-    index: "index" plain,
+    index: "index" goint,
 });
 
 // Go: proto.go GetResolvedModuleParams (ts#64247)
@@ -3751,14 +3751,14 @@ pub struct GetReferencedSymbolsForNodeParams {
     pub snapshot: SnapshotID,
     pub project: project::Handle,
     pub node: NodeHandle,
-    pub position: i32,
+    pub position: i64, // Go int
 }
 
 json_struct!("api" GetReferencedSymbolsForNodeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     node: "node" plain,
-    position: "position" plain,
+    position: "position" goint,
 });
 
 // ReferencedSymbolEntry represents a symbol definition and its references.

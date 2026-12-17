@@ -2899,11 +2899,13 @@ impl Session {
         // Go byte offset in `node` when `node` is a source file
         // (`getReferenceAtPosition`). Port offsets differ from Go offsets
         // after a marker unit (see `scanner_util::GO_STRING_MARKER`), so it
-        // is mapped there (`port_byte_offset`).
+        // is mapped there (`port_byte_offset`). No reference is at a position
+        // that is not an `i32`.
+        let position = i32::try_from(params.position).unwrap_or(i32::MAX);
         let position = if node.kind() == SyntaxKind::SourceFile {
-            crate::scanner_util::port_byte_offset(&source_file_text(node), params.position)
+            crate::scanner_util::port_byte_offset(&source_file_text(node), position)
         } else {
-            params.position
+            position
         };
         let entries =
             lang_svc.get_referenced_symbols_for_node_exported(ctx, position, node, &source_files);
