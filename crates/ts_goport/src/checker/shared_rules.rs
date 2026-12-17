@@ -314,7 +314,8 @@ impl InferencePriority {
 }
 
 /// The results that a comparison found in its two runs, when they are not the
-/// same (`Checker::settle_doubt`).
+/// same (`Checker::settle_doubt`): first the one of the run with which fewer types
+/// are related. `NONE`: this run did not compare them.
 pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>;
 
 /// The comparison of a relater depends on an open question
@@ -1102,8 +1103,15 @@ impl Checker {
                 if self.related(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
-            } else if !has_failed {
-                unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
+            } else {
+                // Go can know a failure from here on, too. A later comparison of the
+                // same types would find another answer where they are nested too deep.
+                let other = guess.unwrap_or_default();
+                let results = match has_failed {
+                    true => [result, other],
+                    false => [other, result],
+                };
+                unsettled.insert((kind, key), results);
             }
         }
         self.unsettled = Some(unsettled);
@@ -1260,15 +1268,13 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
-        let result = match r.doubt.as_deref().is_some_and(is_guess) {
+        r.questions += 1;
+        let doubt = r.doubt.get_or_insert_default();
+        doubt.has_unsure = true;
+        match is_guess(doubt) {
             true => fewest,
             false => most,
-        };
-        if result != RelationComparisonResult::NONE {
-            r.questions += 1;
-            r.doubt.get_or_insert_default().has_unsure = true;
         }
-        result
     }
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.
