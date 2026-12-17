@@ -755,6 +755,7 @@ impl Checker {
             target = target.regular_type();
         }
         if source == target {
+            self.read_alias(source);
             return true;
         }
         let is_identity = kind == RelationKind::Identity;
@@ -798,6 +799,10 @@ impl Checker {
                 // Propagate the reliability flags recorded with the cached result so that variance measurement
                 // doesn't lose `Unmeasurable`/`Unreliable` when a probe is answered from the cache.
                 self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
+                if self.has_frames() && Self::generic_of(source, target).is_some() {
+                    self.read_alias(source);
+                    self.read_alias(target);
+                }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
