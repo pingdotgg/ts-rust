@@ -1167,10 +1167,11 @@ impl Checker {
             return;
         }
         self.count_ask();
-        if self.note_restrictive_form(form) {
+        let is_new = self.note_restrictive_form(form);
+        self.ask_with_value(form, FORM);
+        if is_new {
             self.test_restrictive_form(form);
         }
-        self.ask_with_value(form, FORM);
     }
 
     /// This job asks for the constraint of the distributive conditional type `t`,
@@ -1182,9 +1183,8 @@ impl Checker {
         }
         self.count_ask();
         self.note_distributive_constraint(t);
-        if !self.is_restrictive_in_job(t) {
-            self.ask_with_value(t, CONSTRAINT);
-        }
+        // Also when this job has asked for the form before: others have not.
+        self.ask_with_value(t, CONSTRAINT);
     }
 
     /// False when the job has asked for it before.
@@ -1284,11 +1284,12 @@ impl Checker {
             return;
         }
         let conditional = form.as_conditional_type();
-        let constraint = self.get(conditional.resolved_constraint_of_distributive());
+        // This only looks. So the job has not asked what these values say.
+        let constraint = self.look(conditional.resolved_constraint_of_distributive(), |_| ());
         if constraint.is_nil() || constraint == self.no_constraint_type {
             return;
         }
-        let known = self.get(form.resolved_base_constraint());
+        let known = self.look(form.resolved_base_constraint(), |_| ());
         if form.needs_constraint()
             || known.is_some() && {
                 let default = self.get_default_constraint_of_conditional_type(form);
@@ -1309,7 +1310,7 @@ impl Checker {
             type_id: t,
         };
         if self.asked_form(t).is_some()
-            || self.shared_rules.known && self.get(CachedType(form)) == t
+            || self.shared_rules.known && self.look(CachedType(form), |_| ()) == t
         {
             // Another job has asked for the form, or can have asked for it first.
             // PERF: with the mark all later jobs that ask would get a sign, and
