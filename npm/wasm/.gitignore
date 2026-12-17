@@ -1,2 +1,4 @@
 # Built by scripts/wasm/build.sh.
 /ts_rust.wasm
+/LICENSE
+/NOTICE.txt
