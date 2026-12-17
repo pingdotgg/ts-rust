@@ -17,7 +17,7 @@ This page has the results of commit `a04476180` against Go at the pin `37bcb0e90
 | Benchmark projects with `--fast` | The errors of 11 projects, 20 runs each | 220 of 220 runs right |
 | Counts | The files, symbols, types and instantiations of `--extendedDiagnostics` on the same projects, with 1, 4 and 16 checkers | Same |
 | Random programs | Test cases with random changes, random code and small random projects, in the default mode and with other numbers of checkers: **[fuzz.exact: not measured yet]** | **[fuzz.result: not measured yet]** |
-| Small programs that were hard for an older build | 2,496 programs: the default mode once, and `--fast` with 1, 2, 4 and 16 threads, 3 runs each | The default mode is wrong in 0, and `--fast` in 45 |
+| Small programs that were hard for an older build | 2,616 programs: the default mode once, and `--fast` with 1, 2, 4 and 16 threads, 3 runs each | The default mode is wrong in 0, and `--fast` in 62 |
 | Test suite | Go's tests and baselines (ported), and our own tests | 192,792 pass, 0 fail |
 | API client tests | The tests of `packages/typescript` | 1,265 of 1,267 pass. The other 2 fail with `tsc` 7 from npm too: they need the lib files inside of the binary |
 | Language server | 231,334 requests on Query core, Hono, zod and Effect, and in the editor tests of TypeScript | 230,018 same, 1,186 not judged (Go has more than one answer), 130 known differences |
@@ -35,24 +35,24 @@ This page has the results of commit `a04476180` against Go at the pin `37bcb0e90
   - In 1 run a line of `--traceResolution` says that an answer comes from the cache.
 - **Lines in another order.** In 81 more runs our lines have another order than Go's, or a trace has
   other words about cached lookups. Go's own output changes there from run to run.
-- **Test cases with `--fast`.** There are 29. 21 are of the kinds above. In the other 8 runs (6 test
-  cases) the answer of Go depends on the number of checkers or on the order of the files. There,
-  `--fast` gives an answer that Go gives with another number. Many of these cases are Go's own tests for
-  this.
+- **Test cases with `--fast`.** There are 29. 21 are of the kinds above. In 5 runs only the counts of
+  `--extendedDiagnostics` and `--diagnostics` are other ones. In 3 runs of the test case
+  `clonedTypeParameterUnionOrder.ts` the answer of Go depends on the number of checkers or on the order
+  of the files. There, `--fast` gives an answer that Go gives with another number or order.
 - **Real projects.** **[real.known: not measured yet]** comparisons have a known difference.
   **[real.known_info: not measured yet]** of them are the build info after an edit. The other
   **[real.known_other: not measured yet]** are a count of `--extendedDiagnostics`, a line about a file,
   or lines of a trace. **[real.skipped: not measured yet]**
 - **Language server.** The 130 known differences are the Effect rules and refactors, which Go does not have.
-- **API.** `tsc-rs` asks the file system of the client for a few files more than Go. An id is the number
-  that the server gives to a type or a symbol.
+- **API.** `tsc-rs` asks the file system of the client for a few files more than Go.
 - **Requests that we did not send.** The recordings have 17,539 more requests for the language server
   and 517,064 for the API. Each one needs an item of an earlier answer, and that answer has none.
 - **Builds.** 13 steps on Hono are "same", but their build info has the known difference of a project
   with `noEmit`. In 1 editor session, some completion lists have an import from another module: Go's
   list changes there from run to run too.
-- **Small programs.** `--fast` gives an answer that `tsc` 7 does not give in 45 of them, in some or all
-  of 12 runs each. One of these did not end in 30 s. The default mode does that in none. [The fast
+- **Small programs.** `--fast` gives an answer that `tsc` 7 does not give in 62 of them, in some or all
+  of 12 runs each. One of these did not end in 30 s. The default mode does that in none. We left out 67
+  more, because `tsc` 7 does not end in 30 s or crashes there. [The fast
   mode](fast-mode.md#what-is-still-wrong) has the kinds.
 
 ## What this does not show

@@ -65,7 +65,8 @@ Everything below this was written by my LLMs, not me.
 
 > **Draft.** This page describes commit `a04476180`. The final numbers are not there yet. In this draft:
 >
-> - suite, barrel: of commit `d48b95c44`, not of commit a04476180
+> - suite, barrel: of commit `d5de2294b`, not of commit a04476180
+> - bench-modes: of commit `e1c74cadb`, not of commit a04476180
 > - platforms.txt is missing: only Linux x64 has a size (native.txt)
 > - corpus-st16.txt: 19 new differences: FAIL: 48 new differences, 0 known, 0 known differences are gone. 104,431 runs (full), 534 s, tsc 3312d7a2c25b, results in /home/user/out
 > - corpus-st2.txt: 19 new differences: FAIL: 48 new differences, 0 known, 0 known differences are gone. 104,431 runs (full), 279 s, tsc 3312d7a2c25b, results in /home/user/out
@@ -75,7 +76,6 @@ Everything below this was written by my LLMs, not me.
 > - No value for `real.configs`, `real.projects`, `real.short`, `real.fast_short`, `real.compares`, `real.result`, `real.fast_compares`, `real.fast_result`, `real.known`, `real.known_info`, `real.known_other`, `real.skipped`: target/goal/int/reh1/real-a.tar.zst is missing (real-{a,b,c,d}.tar.zst (results.json of real.py), real-{a,b,c,d}.txt)
 > - No value for `fuzz.exact`, `fuzz.short`, `fuzz.result`: target/goal/int/reh1/fuzz.txt is missing (fuzz.txt)
 > - No value for `effect.table`, `effect.text`, `effect.diags`, `effect.v.effect-tsgo`, `effect.v.tsc7e`, `effect.method`, `top.table`, `effect.v.commit`: target/goal/int/reh1/bench-effect.json is missing (bench-effect.json, bench-effect.versions, bench-all.json)
-> - No value for `modes.v.commit`, `modes.v.date`, `modes.v.vcpu`, `modes.runs`, `modes.times`, `modes.fast`, `modes.files`, `modes.v.cpu`, `modes.v.ram`, `modes.v.tsrs`, `modes.v.bun`, `modes.span`, `modes.cpu`, `modes.memory`, `modes.errors`, `modes.bun_errors`: target/goal/int/reh1/bench-modes.json is missing (bench-modes.json, bench-modes.versions)
 > - No value for `wasm.result`, `wasm.paths`: wasmcheck.txt has no line like: ^results: \S+results\.json (wasm.txt, wasmcheck.txt)
 > - No value for `walk.text`: target/goal/int/reh1/corpus-ex-walk.txt is missing (corpus-{ex,st16,st2}-walk.txt)
 
@@ -156,10 +156,12 @@ version.
 
 ## Status
 
-`tsc-rs` follows one commit of microsoft/TypeScript,
+tsc-rs follows TypeScript 7.2.0-dev.20261208.1. That is 7.1.1-rc and 17 more changes. T3 Code checks
+with 7.1.0-beta and its editor uses 7.1.1-rc.
+
+`typescript@7.2.0-dev.20261208.1` is the commit
 [`37bcb0e907ba`](https://github.com/microsoft/TypeScript/commit/37bcb0e907ba5311a7f012e9d105a3fbe6da7922)
-(2026-12-08). npm has it as `typescript@7.2.0-dev.20261208.1`. That is 7.1.1-rc and 17 more changes. T3
-Code checks with 7.1.0-beta and its editor uses 7.1.1-rc.
+of microsoft/TypeScript (2026-12-08).
 
 To compare, use `typescript@7.2.0-dev.20261208.1`, not 7.0.x or `@typescript/native-preview`. A
 difference that this build also shows is behavior of `tsc` 7. It goes away when the port moves to a
@@ -174,7 +176,8 @@ slower and larger, and their `--fast` works in another way.
   [Conformance](#conformance) has the results, and [Known problems](#known-problems) has the exceptions.
 - **Faster.** On 11 projects and 16 vCPUs, the default mode is 4.0 times as fast as `tsc` 7,
   and `--fast` is 8.9 times as fast (geometric mean). See
-  [the benchmark](#benchmark-real-world-apps).
+  [the benchmark](#benchmark-real-world-apps). But `tsc -b` with many small projects is slower: see
+  [Known problems](#known-problems).
 - **Less memory.** In the same runs, the peak memory of the default mode is 43% to 55% of the
   peak of `tsc` 7.
 - **Smaller.** `tsc` for Linux x64 has 12.1 MB. The one of `typescript@7.2.0-dev.20261208.1` has 26.7 MB.
@@ -366,14 +369,22 @@ tool, the versions, the changes that we made to the configs, and the commands.
 ### Builds and watch mode
 
 `tsc -b --force` builds each project again. With `tsc -w`, the time is from an edit to the next result.
-Commit `**[modes.v.commit: not measured yet]**`, **[modes.v.date: not measured yet]**, **[modes.v.vcpu:
-not measured yet]** vCPUs, median of **[modes.runs: not measured yet]**, in seconds:
+Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 3, in seconds:
 
-**[modes.times: not measured yet]**
+|  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, [TanStack Query](https://github.com/TanStack/query/tree/6a85e7fcc91f1502a9180b47033bab60c2cc4559), 28 projects | 1.85 | 2.05 | 0.972 | 0.825 | 0.735 | **0.632** | 0.750 |
+| `-b`, [Effect](https://github.com/Effect-TS/effect/tree/6a4c7095b8fa6e34465b08fabd220cdad589c3c2), 53 projects | 12.74 | 7.18 | **3.01** | 3.70 | 3.98 | 4.17 | 3.79 |
+| `-b`, T3 Code, the 5 projects above | 20.29 | 9.22 | 3.85 | **2.29** | 6.01 | 5.71 | 3.68 |
+| `-b`, 200 small projects of 6 files, made by a script | 0.994 | 3.15 | 1.49 | 1.46 | 0.586 | **0.539** | 0.576 |
+| `-w`, T3 Code `apps/server`, a new export in a file that about 200 files import | 9.61 | 3.81 | **1.28** | **1.28** | 2.54 | 1.36 | no `-w` |
+| `-w`, the same file, a new comment | 0.135 | 0.147 | 0.058 | 0.069 | **0.033** | 0.470 | no `-w` |
 
-- The builds with `--fast`, against the default mode: **[modes.fast: not measured yet]**.
+- The builds with `--fast`, against the default mode: 15% less time in TanStack Query, 23% more time in
+  Effect, 41% less time in T3 Code and about the same time in 200 small projects.
 - In these builds `tsc-rs` gives the text, the exit code and each written file of `tsc` 7, byte for
-  byte, with `--fast` too. The number of files is **[modes.files: not measured yet]**.
+  byte, with `--fast` too. The number of files is 1,638 in TanStack Query, 6,021 in Effect, 5 in T3 Code
+  and 5,000 in 200 small projects.
 - `bun check -b` only checks. It writes no `.js` and no `.d.ts` files.
 - The first edit of a file takes as long as a new export, also when it is a comment. `tsc` 7 and
   `tsc-rs` have no declarations of the file to compare with then, so they check all files that import
@@ -385,9 +396,10 @@ not measured yet]** vCPUs, median of **[modes.runs: not measured yet]**, in seco
 
 With `--fast`:
 
-- **It can print a wrong error in rare programs, and it is slower in some projects.** The default mode
-  does not have these problems. [What is still wrong](docs/fast-mode.md#what-is-still-wrong) has the
-  cases that we know.
+- **It can print a wrong error in rare programs, and it is slower in some projects.** A few recursive
+  types take 10 to 100 times as long. The default mode does not have these problems. [What is still
+  wrong](docs/fast-mode.md#what-is-still-wrong) has the cases that we know, and [Where it is
+  slower](docs/fast-mode.md#where-it-is-slower) has the times.
 
 With and without `--fast`:
 
@@ -400,6 +412,9 @@ With and without `--fast`:
   errors are the same, but after a file is deleted `tsc` 7 can print an old error that a run without
   build info does not have. The file is right for the next run of `tsc-rs` and of `tsc`.
   `GOPORT_DTS_WALK_FALLBACK=0` turns this off.
+- **`tsc -b` with 100 or more small projects takes longer than with `tsc` 7.** 200 projects of 6 files
+  take 1.49 s, and 0.994 s with `tsc` 7 (commit `e1c74cadb`, 2026-12-17, 16 vCPUs). One thread makes all
+  programs and writes their files. The output is the same.
 - **`tsc -b` without a project reference.** When one project imports the output of another project and
   has no reference to it, the two can build at the same time. Then the time decides if `tsc` reads the
   old or the new output, so its result changes between runs. `tsc-rs` writes the outputs of a project
@@ -414,9 +429,9 @@ With and without `--fast`:
   `tsc -w` the number depends on the order of the checks, as in `tsc`. So it can change between runs.
 - **A program can use at most 32 GiB for its types and syntax trees.** Then `tsc-rs` ends with an error
   and exit code 2. `tsc` 7 has no such limit.
-- **For a few rare inputs `tsc` 7 ends with a panic, and `tsc-rs` has an answer.** An example is
-  `{ ...n }` in a class, when `n` is `import * as n` of a module with `export = SomeClass`. [The
-  list](crates/ts_goport/PORTING.md#where-go-stops-and-the-port-goes-on) has the inputs that we know.
+- **For a few rare inputs `tsc` 7 ends with a panic, and `tsc-rs` has an answer.** An example is the import
+  `"./a https://example.com/?x/y"`: `tsc-rs` reports that it does not find this module.
+  [The list](crates/ts_goport/PORTING.md#where-go-stops-and-the-port-goes-on) has the inputs that we know.
 - **The language server and the API do all requests on one thread**, and only parts of the work use
   more. `tsc` 7 can answer several requests at the same time. When two API sessions share one language
   server, a client must not wait for an answer of one session before it answers a callback of the other

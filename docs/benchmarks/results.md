@@ -120,42 +120,57 @@ changed some inputs, for all tools in the same way:
 
 ## Builds and watch mode
 
-**[modes.v.vcpu: not measured yet]** vCPUs (**[modes.v.cpu: not measured yet]**), **[modes.v.ram: not
-measured yet]**, **[modes.v.date: not measured yet]**, `tsc-rs` commit
-`**[modes.v.commit: not measured yet]**`, `tsrs` **[modes.v.tsrs: not measured yet]**, Bun
-**[modes.v.bun: not measured yet]**. The medians are in
-[README.md](../../README.md#builds-and-watch-mode).
+16 vCPUs (AMD EPYC, family 26 model 68), 32 GB, 2026-12-17, `tsc-rs` commit `e1c74cadb`, `tsrs` 7.1.0-rc.5,
+Bun 1.5.0-canary.1+25b69b447. The medians are in [README.md](../../README.md#builds-and-watch-mode).
 
 ### Fastest and slowest run in seconds
 
-**[modes.span: not measured yet]**
+|  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, TanStack Query | 1.56 to 1.90 | 1.83 to 2.38 | 0.915 to 1.01 | 0.721 to 1.02 | 0.730 to 0.907 | 0.601 to 0.809 | 0.742 to 0.999 |
+| `-b`, Effect | 12.55 to 13.09 | 6.29 to 9.39 | 2.99 to 4.34 | 3.60 to 3.74 | 3.88 to 4.36 | 4.12 to 4.39 | 3.74 to 3.99 |
+| `-b`, T3 Code | 11.99 to 31.84 | 8.91 to 10.39 | 3.34 to 4.62 | 1.89 to 3.06 | 5.69 to 7.08 | 5.21 to 7.26 | 3.62 to 3.80 |
+| `-b`, 200 small projects | 0.914 to 1.57 | 3.05 to 4.15 | 1.37 to 1.74 | 1.40 to 1.62 | 0.576 to 0.772 | 0.537 to 0.675 | 0.572 to 0.701 |
+| `-w`, a new export | 9.29 to 10.06 | 2.96 to 4.10 | 1.24 to 1.48 | 1.14 to 1.60 | 2.47 to 2.80 | 1.33 to 1.37 | no `-w` |
+| `-w`, a new comment | 0.128 to 8.18 | 0.143 to 4.81 | 0.049 to 1.37 | 0.056 to 1.21 | 0.028 to 0.036 | 0.462 to 0.501 | no `-w` |
 
 ### CPU time in seconds
 
-**[modes.cpu: not measured yet]**
+|  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, TanStack Query | 18.1 | 11.7 | 5.9 | 5.3 | 6.1 | 5.5 | 9.5 |
+| `-b`, Effect | 90.7 | 44.0 | 19.3 | 24.6 | 24.8 | 28.4 | 33.7 |
+| `-b`, T3 Code | 188.2 | 64.3 | 27.8 | 29.3 | 38.2 | 69.4 | 45.1 |
+| `-b`, 200 small projects | 9.0 | 8.6 | 3.0 | 2.9 | 4.0 | 4.1 | 6.3 |
 
 ### Peak memory in MB
 
-**[modes.memory: not measured yet]**
+|  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, TanStack Query | 1,057 | 709 | 455 | 447 | 403 | 477 | 734 |
+| `-b`, Effect | 5,083 | 4,260 | 1,986 | 2,049 | 1,757 | 2,155 | 1,537 |
+| `-b`, T3 Code | 5,996 | 5,102 | 2,444 | 2,001 | 1,880 | 2,891 | 1,618 |
+| `-b`, 200 small projects | 159 | 357 | 136 | 136 | 192 | 192 | 295 |
 
 ### Method
 
 - `-b`: `<tool> -b --force --pretty false <configs>`. One run of each tool that does not count: we
-  compare its text, exit code and files with `tsc` 7. Then **[modes.runs: not measured yet]** rounds.
-  Each round runs each tool one time and starts with another tool.
+  compare its text, exit code and files with `tsc` 7. Then 3 rounds. Each round runs each tool one time
+  and starts with another tool.
 - TanStack Query: `packages/*/tsconfig.json`. We installed it without its install scripts. So it has
   errors, the same ones with each tool.
 - Effect: `tsconfig.packages.json`. We renamed the plugin `@effect/language-service` in its configs, so
   no tool runs the Effect rules.
 - T3 Code: the 5 configs without the Effect plugin, on one command line. They have no references. The tools
   write only the build info.
+- The 200 small projects: a script makes them. Each one has 6 files, `composite` and at most 4
+  references to others.
 - Bun: `bun check -b --force --no-pretty --all --no-script`, with a config that names the same projects.
-- `tsc` 7 reports these errors: **[modes.errors: not measured yet]**. Bun reports **[modes.bun_errors:
-  not measured yet]**.
+- `tsc` 7 reports these errors: 751 in TanStack Query, 0 in Effect, 1 in T3 Code and 0 in 200 small
+  projects. Bun reports 751 in TanStack Query, 0 in Effect, 1 in T3 Code and 0 in 200 small projects.
 - `-w`: `<tool> -w -p apps/server/tsconfig.noeffect.json --noEmit`, one session for each tool. A script
   adds one line to `apps/server/src/config.ts`. It takes the time until the tool prints "Watching for
-  file changes." and then prints nothing for one second. This second is not in the time. There are
-  **[modes.runs: not measured yet]** edits with a comment and **[modes.runs: not measured yet]** with an
-  export, in turn.
+  file changes." and then prints nothing for one second. This second is not in the time. There are 3
+  edits with a comment and 3 with an export, in turn.
 - The first edit of a session takes about as long as an edit with an export, in all tools except `tsrs`. The
   median does not show this.

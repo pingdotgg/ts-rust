@@ -19,39 +19,48 @@ npx tsc-rs -b --fast
 
 ## What we measured
 
-- **Real projects.** We ran `--fast` on 1,370 configurations of 78 real projects, 4 times each (an older
-  commit, `2a5ef8dd5`, 2026-12-16). Each run had the errors of `tsc` 7.
+- **Real projects.** We ran `--fast` on 806 configurations of 46 real projects, 2 to 8 times each
+  (commit `d48b95c44`, 2026-12-17). Each run had the text and the exit code of the default mode.
 - **The projects of [the benchmark](../README.md#benchmark-real-world-apps).** 220 of 220 runs had the
   errors of `tsc` 7.
-- **Small programs that were hard for an older build.** There are 2,496 of them, from our own tests and
-  from random generators (measured with commit `d48b95c44`). In many of them, types refer to each other
+- **Small programs that were hard for an older build.** There are 2,616 of them, from our own tests and
+  from random generators (measured with commit `d5de2294b`). In many of them, types refer to each other
   in circles over several files, or are very deep. Most are too small for the shared store, so in this
-  test a switch turns it on. `--fast` gives an answer that `tsc` 7 does not give in 45 of them, in some
-  or all of 12 runs each. One of these did not end in 30 s. The default mode does that in none.
+  test a switch turns it on. `--fast` gives an answer that `tsc` 7 does not give in 62 of them, in some
+  or all of 12 runs each. One of these did not end in 30 s. The default mode does that in none. We left
+  out 67 more, because `tsc` 7 does not end in 30 s or crashes there.
 
 ## What is still wrong
 
-Each case is rare. There can be more cases that we do not know.
+Each wrong answer is rare. There can be more cases that we do not know.
 
-In code that a person could write, we know these in commit `d48b95c44` (2026-12-17):
+In code that a person could write, we know these in commit `d5de2294b` (2026-12-17):
 
-- **Generic types that need each other in a circle over several files.** For example, a method of
-  `Thread<T>` returns `User<T | null>`, a method of `User<T>` takes `Drive<T>[]`, and `Drive<T>` needs
-  `User<T>` again through `Tag<T>`. A TS2345 or TS2322 can be false or lost, in some runs or in all of
-  them.
+- **The lines below a TS2322 or TS2345 of generic types that need each other.** The error is right, but
+  these lines tell another reason, for example another property.
 - **JavaScript files with `checkJs`** whose functions and classes need the inferred types of each other
   in circles. An error is lost or false.
 - **A type alias that gives itself to another alias**, as in
   `type Tree<T> = { items: T; next: Keys<Tree<T>> }`. An assignment to such a type can get a false
   TS2322. `tsc` 7 prints such an error only when the files have another order.
 - **The order of the members of a union.** `B | A` can stand in the place of `A | B`, in a message or in
-  a `.d.ts` file. The types are the same. One form is a generic function that copies a value of a union
-  type and returns the copy, as in `const seen = { ...state, at: Date.now() }`.
-- **Many generic types in one large circle, or the typed paths of a form library.** The check can take
-  much longer than in the default mode. The slowest one takes 12 s.
+  a `.d.ts` file. The types mean the same, but the lines below an error can name another member. One
+  form is a generic function that copies a value of a union type and returns the copy, as in
+  `const seen = { ...state, at: Date.now() }`.
+- **A type for all paths of an object with a depth**, `type Paths<T, D extends number = 10> = ..`, in a
+  generic function such as `function get<T>(value: T, path: Paths<T>)`. The check can take about 100
+  times as long as in the default mode. Our example takes 14 s.
+- **Libraries with recursive types, when `skipLibCheck` is off.** An example is the setter of a store in
+  `solid-js`. The check of such a declaration file can take about 10 times as long as in the default
+  mode. Our example takes 20 s.
+- **Code for which `tsc` 7 reports a TS2589 or TS2590** (a type is too deep or too large). An example is
+  a generic function around the types of `json-schema-to-ts`. The check can take about 10 times as long
+  as in the default mode. The slowest one takes 20 s.
 
 In random programs and in programs that we made to break it, we know these:
 
+- **Random modules that re-export each other in circles** with `export *`. A TS2308, TS1362 or TS2339
+  can be false or lost, and an import can be missing in an output file or stay there.
 - **The text of an error is different**, and the error itself is right. It has the name of a type alias
   in place of the type, another type, two properties in another order, or other lines below the first
   line. With `--pretty`, the second place of a TS2313
@@ -67,10 +76,10 @@ In random programs and in programs that we made to break it, we know these:
   About 1 of 3,000 to 6,000 of them got a false error (an older commit, 2026-12-16).
 - **A TS2589 for a very large type can be lost.** `tsc` 7 stops an expression after 5,000,000 type
   instantiations. With `--fast`, the work of another thread on the same types does not count. We know
-  one such program, and we made it to test this limit (commit `d48b95c44`, 2026-12-17).
+  one such program, and we made it to test this limit (commit `7414ec694`, 2026-12-17).
 - **An import that is not needed can stay in the output.** We know one such program: it has errors, and
-  two of its modules import each other with `import * as` and `import type`, one with `export =`. In 9
-  of 12 runs its `.cjs` file had one more `require` (commit `d48b95c44`, 2026-12-17).
+  two of its modules import each other with `import * as` and `import type`, one with `export =`. In
+  some runs its `.cjs` file has one more `require`.
 
 ## When Go has more than one answer
 
@@ -110,8 +119,8 @@ changed file before it checks the other files. This order decides which errors i
 of the default mode do this work, also with `--fast`.
 
 We measured one edit in a file that many files import, with 16 vCPUs and an older commit (`98a1802e4`,
-2026-12-16). The last column shows why we do not use the store there: it is faster, but it lost some
-errors.
+2026-12-16, TypeScript 7.1.0-beta). The last column shows why we do not use the store there: it is
+faster, but it lost some errors.
 
 | Project | `--fast`, after the edit | The same with the shared store |
 | --- | ---: | ---: |
@@ -128,23 +137,30 @@ errors.
 
 ## Where it is slower
 
-We measured both modes on 1,370 configurations of 78 real projects (an older commit, `162a8c517`,
-2026-12-16, 16 vCPUs). `--fast` is slower in about 1 of 10 of them, and 60 of these are in xstate,
-Prisma, Drizzle ORM, TanStack Router and zod. The sum of all is 261 s with `--fast` and 278 s without
-it. The two sums are close, because about two thirds of the configurations are small, and `--fast` works
-as the default mode there.
+We measured both modes on 536 configurations of 25 real projects (commit `edf09fe08`, 2026-12-17, 16
+vCPUs). 220 of them use the shared store. The others are too small for it, so `--fast` is the default
+mode there. Of the 220, 73 take more than 10% longer with `--fast`, 21 more than 50%, and 6 more than
+two times as long. Most of the lost time is in prisma, xstate, type-fest, nest and material-ui. The sum
+of all is 75.1 s with `--fast` and 86.2 s without it.
 
 - **The whole program is checked again** in some projects (rule 7 [below](#how-it-works)). This is the
-  usual reason. With 8 CPUs we timed 292 configurations of real projects that are large enough for the
-  store (commit `d48b95c44`, 2026-12-17). 64 of them were checked again: they took 54.1 s with `--fast`
-  and 40.8 s without it. The other 228 took 74.6 s and 94.0 s.
-- **With 4 CPUs the store costs more than it saves.** 314 such configurations took about 139 s with the
-  store and about 110 s without it (commits `edf09fe08` and `fcf106167`, 2026-12-17). So `--fast` works
-  as the default mode there. Some projects are an exception: the five projects of T3 Code use many types
-  of Effect, and took 22 to 32% less time with the store (commit `1c4a9634e`, 2026-12-17). For such a
-  project, use `--fast --checkers 4`.
+  usual reason. With 8 CPUs, this was so in 64 of 292 configurations (commit `d48b95c44`, 2026-12-17).
+  They took 54.1 s with `--fast` and 40.8 s without it. The other 228 took 74.6 s and 94.0 s.
+- **With fewer CPUs, `--fast` saves less.** The table has the sums for real projects that are large
+  enough for the store, on 2026-12-17. A time is the fastest run of a mode. Compare only inside a row:
+  the configurations are not the same ones.
+- **With 4 or fewer CPUs, `--fast` works as the default mode,** because the store costs more than it
+  saves there. Some projects are an exception: the five projects of T3 Code use many types of Effect,
+  and took 22 to 32% less time with the store (commit `1c4a9634e`, 2026-12-17). For such a project, use
+  `--fast --checkers 4`.
 - **A build of many small projects** takes the same time or longer: see
   [Builds and watch mode](../README.md#builds-and-watch-mode).
+
+| CPUs | Configurations | With the store | Without it | More than 10% slower with it | Commit |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 8 | 292 | 128.7 s | 134.8 s | 102 | `d48b95c44` |
+| 6 | 240 | 73.1 s | 65.1 s | 80 | `d48b95c44` |
+| 4 | 314 | 138.8 s | 110.5 s | 124 | `edf09fe08`, `fcf106167` |
 
 ## CPU time and memory
 
@@ -177,8 +193,8 @@ The difficult part is the order. Some answers of Go depend on what was checked b
 types is newer, or where a circle of types starts. In `tsc` 7 the order of a checker is always the same.
 With one store and many threads the order changes from run to run. So `--fast` has these rules:
 
-1. The order of the threads never decides. Sometimes Go asks which of two types is newer. A worker uses
-   that order only when it made both types itself, for the file that it checks.
+1. The order of the threads must not decide. Sometimes Go asks which of two types is newer. A worker
+   uses that order only when it made both types itself, for the file that it checks.
 2. When something of another file decides, two answers are possible. `--fast` looks if both end in the
    same result. Then that is the result.
 3. If not, the file has a sign: its answer can depend on other files. Then a new checker that shares
