@@ -292,6 +292,8 @@ impl StdioServer {
         // If callbacks are enabled, set the connection on the FS
         if let Some(callback_fs) = &callback_fs {
             callback_fs.set_connection(ctx, conn.clone());
+            let has_callbacks = !self.options.callbacks.is_empty();
+            session.has_callbacks.set(has_callbacks);
         }
         // ts#64299
         session.set_connection(conn.clone());

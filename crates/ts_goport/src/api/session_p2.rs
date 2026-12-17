@@ -788,11 +788,7 @@ impl Session {
     // to the result of the file that emitted it, sorted with that file's
     // diagnostics as in Go (`program_emit::add_write_failures`), and the
     // file leaves `emittedFiles`.
-    pub fn handle_emit(
-        &self,
-        _ctx: &Context,
-        params: &EmitParams,
-    ) -> Result<EmitResponse, GoError> {
+    pub fn handle_emit(&self, ctx: &Context, params: &EmitParams) -> Result<EmitResponse, GoError> {
         let (program, mut options) = self.get_emit_options(params)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(&program);
@@ -812,9 +808,9 @@ impl Session {
         // outputs (Go `outputFiles`) and writes nothing.
         let sd = self.get_snapshot_data(params.snapshot)?;
         let keep_outputs = requestfilesystem::has_full_file_system(sd.file_system.as_deref());
-        // Go `emitProgram` (see `emit_program`), with the per-file results
-        // apart until the write failures are in.
-        let mut results = program_emit::emit_file_results(options);
+        // Go `emitProgram`, with the per-file results apart until the write
+        // failures are in.
+        let mut results = self.emit_file_results(ctx, params.snapshot, &program, options)?;
         let writes = std::mem::take(&mut *writes.lock().unwrap_or_else(PoisonError::into_inner));
         let mut output_files: Option<FxHashMap<String, String>> = None;
         if keep_outputs {
@@ -865,7 +861,7 @@ impl Session {
         let (program, options) = self.get_emit_options(params)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(&program);
-        emit_to_output(ctx, &program, options)
+        emit_to_output(self, ctx, params.snapshot, &program, options)
     }
 
     // Go: api/session.go:4635 handleSelectedFilesEmit (tsgo#4699)
@@ -890,7 +886,9 @@ impl Session {
             target_source_files.push(source_file);
         }
         emit_to_output(
+            self,
             ctx,
+            params.snapshot,
             &program,
             EmitOptions {
                 target_source_files: Some(target_source_files),
@@ -906,7 +904,9 @@ impl Session {
 // PORT: the write callback runs on the checker threads, so the outputs are
 // in an `Arc<Mutex>` (Go `mu`). The caller keeps `program` current.
 fn emit_to_output(
+    session: &Session,
     ctx: &Context,
+    snapshot: SnapshotID,
     program: &compiler::NewProgram,
     mut options: EmitOptions,
 ) -> Result<EmitOutputResponse, GoError> {
@@ -931,7 +931,8 @@ fn emit_to_output(
     );
     options.write_file = Some(write_file);
 
-    let result = emit_program(ctx, program, options)?;
+    let results = session.emit_file_results(ctx, snapshot, program, options)?;
+    let result = program_emit::combine_emit_results(results);
     let mut output_files =
         std::mem::take(&mut *output_files.lock().unwrap_or_else(PoisonError::into_inner));
     // Go: api/session.go:2698 slices.SortFunc(outputFiles, strings.Compare on the names)
@@ -972,6 +973,41 @@ impl Session {
         let sd = self.get_snapshot_data(snapshot)?;
         sd.get_program(project_id)
     }
+
+    // Go: api/session.go:4720 emitProgram (tsgo#4699)
+    // PORT: Go `program.Emit` of the project program, before it combines the
+    // results. The compile emit (`program_emit`) runs on threads, with its own
+    // checkers: the first emit of a program version makes that pool, and
+    // `ls_program` frees it with the program. To name a module in a
+    // declaration, a thread asks the disk which files there are. When that is
+    // not right, this thread emits, with the checkers of the project.
+    fn emit_file_results(
+        &self,
+        ctx: &Context,
+        snapshot: SnapshotID,
+        program: &compiler::NewProgram,
+        options: EmitOptions,
+    ) -> Result<Vec<EmitResult>, GoError> {
+        let sd = self.get_snapshot_data(snapshot)?;
+        // A thread finds a file of the client in the tables of the program.
+        let note_file = |name: &str| {
+            crate::program::note_client_file(name);
+            !name.ends_with("/package.json")
+        };
+        let file_system = sd.file_system.as_deref();
+        let overlays = sd.snapshot.overlays();
+        let threads_know_files = !self.has_callbacks.get()
+            && file_system.is_none_or(|fs| requestfilesystem::is_layer_of_files(fs, &note_file))
+            && (overlays.values()).all(|overlay| note_file(&overlay.file_base.file_name));
+        if threads_know_files {
+            return Ok(program_emit::emit_file_results(options));
+        }
+        let results = ls_program::emit_file_results(program, ctx, options);
+        match ctx.err() {
+            Some(err) => Err(err),
+            None => Ok(results),
+        }
+    }
 }
 
 // Go: api/session.go:4709 getEmitOnly (tsgo#4699)
@@ -990,22 +1026,6 @@ fn get_emit_only(value: Option<u32>) -> Result<EmitOnly, GoError> {
             vec![ERR_CLIENT_ERROR.clone()],
         )),
     }
-}
-
-// Go: api/session.go:4720 emitProgram (tsgo#4699)
-// PORT: Go `program.Emit` of the project program. The port runs the compile
-// emit (`program_emit::emit`) with the program current (`ls_program::enter`).
-// The first emit of a program version makes its compile checker pool;
-// `ls_program` frees it with the program.
-// `program_emit::emit` takes no context and always returns a result, so
-// Go's nil result branches (a canceled `ctx`) do not happen here.
-fn emit_program(
-    _ctx: &Context,
-    program: &compiler::NewProgram,
-    options: EmitOptions,
-) -> Result<EmitResult, GoError> {
-    let _program = ls_program::enter(program);
-    Ok(program_emit::emit(options))
 }
 
 // Go: api/session.go:4731 nonNilDiagnostics (tsgo#4699)
