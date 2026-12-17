@@ -6,11 +6,13 @@ Each item: one line of goal, the files or worktree it owns, and what it waits fo
 
 Paths that begin with `target/`, and the names of reports such as `perf11/decisions.md`, are work files on the development machine. They are not in git.
 
-## New core (2026-12-15)
+## New core and TypeScript 7.2 (2026-12-16)
 
-Nodes, symbols, types, links and names are now objects in one heap with 4-byte handles. The port has its own allocator, and one copy of the table code. `--fast` has one store of types for all threads. The rules for code are in [PORTING.md](../crates/ts_goport/PORTING.md#the-heap), and the numbers are in the [README](../README.md#status). The sections below are older. Their items name code that can be gone: read the code before you start one.
+Nodes, symbols, types, links and names are now objects in one heap with 4-byte handles. The port has its own allocator, and one copy of the table code. `--fast` has one store of types for all threads. The port follows TypeScript 7.2.0-dev.20261208.1 (pin `37bcb0e907ba`, `"target"` in `UPSTREAM.json`), the version that T3 Code uses. The rules for code are in [PORTING.md](../crates/ts_goport/PORTING.md#the-heap), and the numbers are in the [README](../README.md#status). The sections below are older. Their items name code that can be gone: read the code before you start one.
 
-**Closed by the new core, and removed from this list:**
+The checks of a commit at this pin run on Boat with the tools in `scripts/goal`: `goport-tests.sh`, `diff-corpus.py`, `real.py`, `fuzz.py`, `lsp-api.sh`, `gate-rest.sh` and `go-answers.sh`. The head of each file has its usage.
+
+**Closed by the new core and the new pin, and removed from this list:**
 
 - AST node records, own symbol ids in the checker arena, and noderef1 (the read path of a node).
 - parsefast1 with the AST memory work.
@@ -18,21 +20,31 @@ Nodes, symbols, types, links and names are now objects in one heap with 4-byte h
 - infmemo2: see `checker/infer_memo.rs` and the store.
 - The one-hash sharded map and the flat arena: see `goport_cell`.
 - The synthetic nodes of the dispatch thread.
+- The parsed and bound copies of the lib files (`lib_parse.bin`, `lib_bind.bin`). `scripts/goport/lib-blobs.sh` has nothing to do any more.
+- The memory of `export *` chains, of defaults of type parameters, and of chains of spreads.
 - The editor growth: 0.03 MiB or less for each edit, in sessions of 1,000 edits. The defect `editor-long-growth` is still open in the saved state. Root closes it with the evidence of the accepted revision.
 
 **Follow-ups, `--fast`:**
 
 - Is `--fast` the default? A question for Theo. It needs some weeks of use first, and random programs with 0 wrong answers.
-- Wrong errors. The [README](../README.md#known-problems) has the counts. Each wrong program shows a place that breaks a rule of [the store](../crates/ts_goport/PORTING.md#the-store-of---fast). The small programs that were hard for `--fast` are not in git yet (`target/goal/lanes/docs/tools/programs.tzst`). A CI job must run them.
-- Slow projects. The README has the counts. The usual reason is a file with a sign: a new checker that shares nothing checks it again, and it needs most of the program.
-- zod and other projects with errors at a limit are checked two times. A limit that stops only one file and not the program would help.
-- A small project gains little. On trpc-server the store was 8 to 10 ms slower than the old `--fast`. `core2-stgaps` (2026-12-16) took 5 ms off. The next steps are the weights of the files, and the idle time between load, check and exit.
-- `tsc -b --fast` takes longer than the default mode in two builds of many projects. With 9422afea8 (16 vCPUs, 7 runs) TanStack Query took 0.646 against 0.544 s, and Effect 3.19 against 2.66 s, with 21% and 32% more CPU time. The five T3 Code projects took 0.990 against 1.89 s. With `--checkers 4`, Query was back at 0.548 s, but Effect stayed at 3.07 s. So the number of threads is not the only cause. The old `--fast` did not have this cost (0.522 and 2.64 s). First idea: no store for a small program in a build.
+- Wrong errors. The [README](../README.md#the-fast-mode) has what we know. Each wrong program shows a place that breaks a rule of [the store](../crates/ts_goport/PORTING.md#the-store-of---fast). The small programs that were hard for `--fast` are not in git yet (`target/goal/lanes/docs/tools/programs.tzst`). A CI job must run them, with `GOPORT_STORE_THREADS`.
+- Slow projects. 129 of 1,372 configurations of real projects are slower than the default mode in two scans (162a8c517). In 104 configurations the pass has no result and the whole program is checked again: 19.4 of the 23.8 s that are lost.
+  - Decided for this release: such a second check has the 4 checkers of Go's default. With 16 (branch `core2-stslow16`) it is 8% faster in sum. But then it prints another text than the default mode in 5 configurations, and it needs 20 to 70% more memory there.
+  - xstate, zod and Prisma: too many values that only one job knows. The largest reason is a value that has read the variances of a circle of a checked file. First idea: the value stays public, and each reader gets its question as a note, as with the costs (`checker/costs.rs`).
+- An edit with old build state costs the time of the default mode, because Go prints declarations before it checks. First idea: find the errors that this order decides, and check only these files as Go does.
+- `tsc -b --fast --force`, 16 vCPUs, default and `--fast` (67bbc4ee7): TanStack Query 0.773 and 0.780 s, Effect 5.62 and 6.55 s, the five T3 Code projects with declarations 3.67 and 2.15 s. In Effect most projects are small, and the others lose time to second checks.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
-- t3-server, incremental, first run: an error that Go does not print came in about 1 of 100 to 200 runs (`target/goal/lanes/store/s6emit.md`). Find the cause, or show that the last rules closed it.
 - `core2-relate` and `core2-relate-store`: a memo of the texts of errors. Excalidraw takes 5% less time with it in the default mode. It did not land before the release.
 - The language server and the API do not use the store. Its owners (`checker/worker.rs`) end with the program. A design is needed first.
 - The default mode pays for the store in `recursive_type_related_to`: 0.3 to 0.4% of its instructions. `target/goal/lanes/store/area6/exact-copy.patch` makes two functions from it, one of them without the tests of the store. It waits for the end of the order rules, because they change the same lines.
+
+**Follow-ups, TypeScript and Effect:**
+
+- The Effect rules are the ones of effect-tsgo 0.51.1. T3 Code uses 0.76.2: 237 more commits, 39 more rule files. Port them, with the oracle of `scripts/effect`.
+- The next pin: the final TypeScript 7.2. [UPSTREAM.md](../UPSTREAM.md#pin-bump-checks) has the list of what to check.
+- `UPSTREAM.json` still has the old `"current"` pin, and AGENTS.md names the pin before this one and the lib blobs. Theo or root changes them.
+- The platform packages have two alias names, for the old and the new VS Code extension. Remove `@typescript/typescript-<os>-<arch>` when the old extension is gone.
+- The scripts that make the tables of the README are not in git (`target/bench/push/goalbench.py`, `target/goal/lanes/docs`). Bring them into `scripts/bench-apps`.
 
 **Follow-ups, size and memory:**
 
@@ -48,7 +60,7 @@ Nodes, symbols, types, links and names are now objects in one heap with 4-byte h
 - 26 places still have `debug_assert!` for a Go `debug.Assert`.
 - A language server that gets `exit` without `shutdown`: the exit code is a race, in main too.
 - 742 of 155,121 random programs differ from Go, 739 of them in main too: mostly one symbol or type fewer in the counts (`target/goal/lanes/OLD-DIFFS.md`).
-- A chain of 2,000 classes, each one extending the one before, takes 26 s. Go is slower and main has no memory left. A chain of interfaces is fast.
+- A chain of 1,200 classes, each one extending the one before, takes 8.9 s and 2.6 GB (a04476180). Go takes 26 s and 5.5 GB. The time grows with the third power of the length. A chain of interfaces is fast.
 - `transpileModule` of the API, 3,000 calls: 6.9 s, Go 0.6 s. Probably a thread starts and ends for each call.
 - After a pin bump run the parser fuzzer against Go (`target/goal/lanes/parser/gofuzz`).
 

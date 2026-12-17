@@ -10,8 +10,14 @@ The port tracks the Go code of [`microsoft/TypeScript`](https://github.com/micro
 - Version: `tsc-rs --version` and the build info print `7.2.0-dev.20261208.1`, as the npm build
   does. A `tsc` that you build from the commit prints `7.2.0-dev`: the npm build sets the rest.
 - Oracle: `tsc/cmd/tsc` built with Go 1.27.1 (`~/.local/bin/tsgo-oracle-37bcb0e907ba`), or `lib/tsc`
-  of the npm package `@typescript/typescript-linux-x64@7.2.0-dev.20261208.1`. `"target"` in
-  `UPSTREAM.json` names this pin.
+  of the npm package `@typescript/typescript-linux-x64@7.2.0-dev.20261208.1` (built with Go 1.27.4).
+  `"target"` in `UPSTREAM.json` names this pin.
+- Not ported: Go's `wasip1` platform and its API for wasm hosts (`internal/api/wasmreactor`,
+  microsoft/TypeScript#64174), which are the npm package `@typescript/typescript-wasip1-wasm`. Our wasm
+  module ([npm/wasm](npm/wasm/README.md)) has another design. The other parts that are not ported are in
+  [PORTING.md](crates/ts_goport/PORTING.md#not-ported).
+- The Effect rules are a port of another project, with a pin of its own:
+  [docs/effect-diagnostics.md](docs/effect-diagnostics.md).
 
 `tsc-rs` output is meant to be byte-equal to `tsc` at this commit. When you compare, use the
 pinned build, not `typescript@7.0.x` or `@typescript/native-preview` (its last build is from
