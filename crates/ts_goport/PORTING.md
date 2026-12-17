@@ -978,8 +978,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - A thread that runs Go code (the work thread of a binary, the parse,
   bind, checker, emit, search and goroutine threads, the `tsc -b` config
   and build info threads, the file watcher thread and the LSP read thread)
-  gets the stack size of `gostd::stack::max_stack_size`: 1 GiB, the Go
-  maximum goroutine stack. A Rust stack does not grow, so it is reserved
+  gets the stack size of `gostd::stack::max_stack_size`: 512 MiB, the
+  largest goroutine stack. A Rust stack does not grow, so it is reserved
   at the start. Under an address space or data limit (`ulimit -v`,
   `ulimit -d`), the size is 1/64 of the limit, so the threads start and the
   heap keeps room. The 1/64 share does not count the threads, so with many

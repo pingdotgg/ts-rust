@@ -3,23 +3,27 @@
 //! the `tsc -b` config and build info threads, the file watcher thread and
 //! the LSP read thread.
 //!
-//! Go: a goroutine stack starts small and grows up to the maximum stack
-//! size (runtime `maxstacksize`, 1e9 bytes on 64-bit systems). Past it, Go
-//! stops with "goroutine stack exceeds 1000000000-byte limit".
-//! PORT: a Rust thread stack does not grow, so each thread reserves the Go
-//! maximum when it starts. The reservation is only address space, but an
-//! address space or data limit (`ulimit -v`, `ulimit -d`) counts all of it:
-//! ten 1 GiB stacks need 10 GiB, where Go checks Query core in less than
-//! 2 GiB. Under such a limit, a stack gets 1/64 of the limit. The rules of
-//! Linux for a machine with little memory are limits too (`commit_limit`,
-//! `mapping_limit`). A deep input can then overflow the stack sooner than in
-//! Go, and the port stops with the Rust stack overflow message.
+//! Go: a goroutine stack starts small and doubles while it stays below the
+//! maximum (runtime `maxstacksize`, 1e9 bytes on 64-bit systems), so the
+//! largest stack is 512 MiB. Past it, Go stops with "goroutine stack exceeds
+//! 1000000000-byte limit".
+//! PORT: a Rust thread stack does not grow, so each thread reserves the
+//! largest stack of Go when it starts. The frames are smaller here: nested
+//! code goes 2 to 7 times deeper than in Go. The reservation is only address
+//! space, but an address space or data limit (`ulimit -v`, `ulimit -d`)
+//! counts all of it: ten stacks need 5 GiB, where Go checks Query core in
+//! less than 2 GiB. Under such a limit, a stack gets 1/64 of the limit. The
+//! rules of Linux for a machine with little memory are limits too
+//! (`commit_limit`, `mapping_limit`). A deep input can then overflow the stack
+//! sooner than in Go, and the port stops with the Rust stack overflow message.
 
 use goport_cell::once::OnceLock;
 use std::cell::Cell;
 
-/// The stack size with no limit: the Go maximum (1e9 bytes), rounded up.
-const MAX_STACK_SIZE: usize = 1 << 30;
+/// The stack size with no limit: the largest stack of Go. With a larger one, a
+/// recursion that has no end takes longer until it stops, some with the square
+/// of the depth (`Checker::find_contextual_node`).
+const MAX_STACK_SIZE: usize = 1 << 29;
 
 /// The smallest stack under a limit: the Linux default for a main thread.
 const MIN_STACK_SIZE: usize = 8 << 20;
@@ -32,7 +36,7 @@ const MIN_STACK_SIZE: usize = 8 << 20;
 /// exits 70 at both.
 const LIMIT_SHARE: u64 = 64;
 
-/// The stack size of a thread that runs Go code: 1 GiB, or 1/64 of the
+/// The stack size of a thread that runs Go code: 512 MiB, or 1/64 of the
 /// address space limit (`address_space_limit`), at least 8 MiB. It is the
 /// same for the whole process.
 pub fn max_stack_size() -> usize {
@@ -42,7 +46,7 @@ pub fn max_stack_size() -> usize {
 
 /// How much of the stack a job of the shared store can use (`begin_depth`). No
 /// real program comes near this. A circle that has no end comes here in some
-/// tenths of a second, and to half of the stack in a minute.
+/// tenths of a second, and to half of the stack much later.
 pub const DEPTH_OF_JOB: usize = 32 << 20;
 
 thread_local! {
@@ -106,7 +110,7 @@ pub fn memory_limit() -> Option<u64> {
 
 /// With `vm.overcommit_memory=2`, Linux counts a whole thread stack when the
 /// thread starts, and all processes together get no more than the commit
-/// limit. A few stacks of 1 GiB reach it, and then no thread can start.
+/// limit. A few stacks of 512 MiB reach it, and then no thread can start.
 #[cfg(unix)]
 fn commit_limit() -> Option<u64> {
     if !cfg!(target_os = "linux") {
@@ -125,8 +129,8 @@ fn commit_limit() -> Option<u64> {
 }
 
 /// Linux refuses one mapping that is larger than all memory of the machine
-/// (before 5.2: than the memory that is free now). So with 1 GB of memory, no
-/// thread with a stack of 1 GiB starts. When the system does not give 2 GiB,
+/// (before 5.2: than the memory that is free now). So with 512 MB of memory, no
+/// thread with a stack of 512 MiB starts. When the system does not give 2 GiB,
 /// a stack gets 1/8 of what it gives, at least 8 MiB. 64 MiB is enough for
 /// 15,000 calls in each other.
 fn mapping_limit() -> Option<u64> {
@@ -153,8 +157,8 @@ mod tests {
     #[test]
     fn stack_size_follows_the_limit() {
         const GIB: u64 = 1 << 30;
-        assert_eq!(stack_size_for(None), 1 << 30);
-        assert_eq!(stack_size_for(Some(128 * GIB)), 1 << 30);
+        assert_eq!(stack_size_for(None), 512 << 20);
+        assert_eq!(stack_size_for(Some(128 * GIB)), 512 << 20);
         assert_eq!(stack_size_for(Some(8 * GIB)), 128 << 20);
         assert_eq!(stack_size_for(Some(2 * GIB)), 32 << 20);
         assert_eq!(stack_size_for(Some(GIB / 4)), 8 << 20);
