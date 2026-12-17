@@ -87,6 +87,18 @@ struct Sets {
     all: Vec<Set>,
 }
 
+/// What an action of an inference has asked for (`Checker::invoke_once`). Each is
+/// the number of a set, or 0.
+#[derive(Clone, Copy, Default)]
+pub struct ActionAsks {
+    /// Not in the calls that the action has made.
+    pub(super) own: u32,
+    /// In them.
+    pub(super) calls: u32,
+    /// `Frames::asks_noted` when both were complete.
+    noted: u64,
+}
+
 /// What a checker knows about the questions of values. The maps have no order,
 /// and their keys are numbers that a store gives once.
 pub(super) struct Asks {
@@ -171,7 +183,7 @@ impl Asks {
     }
 
     fn join(&mut self, first: u32, then: u32) -> u32 {
-        if first == then || first.max(then) == TOO_MANY {
+        if first == then || first.min(then) == 0 || first.max(then) == TOO_MANY {
             return first.max(then);
         }
         if let Some(&both) = self.joins.get(&pair(first, then)) {
@@ -223,8 +235,12 @@ impl Checker {
 
     #[inline(never)]
     fn take_some_asks(&self, asks: u32) {
-        self.count_ask();
         self.frames.values.note_asks(asks);
+        self.note_set(asks);
+    }
+
+    /// This file has asked for `asks`.
+    fn note_set(&self, asks: u32) {
         let mut own = self.frames.asks.borrow_mut();
         if own.known.contains_key(&asks) {
             return;
@@ -258,6 +274,112 @@ impl Checker {
             if question & NEEDED != 0 {
                 self.note_who_asks_first(type_of(question));
             }
+        }
+    }
+
+    // ── The memos of an inference (`infer_memo.rs`) ───────────────────
+
+    /// A walk begins with nothing asked. Gives what `end_walk_asks` needs.
+    #[inline]
+    pub(super) fn begin_walk_asks(&mut self, walk: &mut ActionAsks) -> Time {
+        if !self.has_frames() {
+            return 0;
+        }
+        let noted = self.frames.values.asks_noted();
+        *walk = ActionAsks {
+            noted,
+            ..ActionAsks::default()
+        };
+        self.frames.values.begin_part()
+    }
+
+    /// The walk has ended. Gives all that it has asked for.
+    #[inline]
+    pub(super) fn end_walk_asks(&mut self, walk: &mut ActionAsks, part: Time) -> u32 {
+        if !self.has_frames() {
+            return 0;
+        }
+        self.add_own_asks(walk);
+        self.frames.values.end_part(part);
+        self.frames.asks.get_mut().join(walk.own, walk.calls)
+    }
+
+    /// `action` makes a call, and `action` is now the one of the call. Gives what
+    /// `end_call_asks` needs.
+    #[inline]
+    pub(super) fn begin_call_asks(&mut self, action: &mut ActionAsks) -> (ActionAsks, Time) {
+        if !self.has_frames() {
+            return Default::default();
+        }
+        self.add_own_asks(action);
+        let noted = action.noted;
+        let call = ActionAsks {
+            noted,
+            ..ActionAsks::default()
+        };
+        let caller = std::mem::replace(action, call);
+        (caller, self.frames.values.begin_part())
+    }
+
+    /// The call has ended. Gives all that it has asked for.
+    #[inline]
+    pub(super) fn end_call_asks(
+        &mut self,
+        action: &mut ActionAsks,
+        (caller, part): (ActionAsks, Time),
+    ) -> u32 {
+        if !self.has_frames() {
+            return 0;
+        }
+        self.add_own_asks(action);
+        let call = std::mem::replace(action, caller);
+        self.frames.values.end_part(part);
+        if call.noted == caller.noted {
+            return 0;
+        }
+        // The caller has the ones before the call already.
+        let _ = self.frames.values.begin_part();
+        action.noted = call.noted;
+        let own = self.frames.asks.get_mut();
+        let all = own.join(call.own, call.calls);
+        action.calls = own.join(action.calls, all);
+        all
+    }
+
+    /// `own` gets what the action has asked for since its last call.
+    #[inline]
+    pub(super) fn add_own_asks(&mut self, action: &mut ActionAsks) {
+        let noted = self.frames.values.asks_noted();
+        if action.noted != noted {
+            action.noted = noted;
+            let asks = self.asked();
+            action.own = self.frames.asks.get_mut().join(action.own, asks);
+        }
+    }
+
+    /// Can a memo keep work that has asked for `asks`, and then for `more`? Who
+    /// takes the work asks in this order. So the other order must be the same. Then
+    /// the file has asked for `asks`.
+    pub(super) fn can_keep_asks(&mut self, asks: u32, more: u32) -> bool {
+        if asks == 0 {
+            return true;
+        }
+        let own = self.frames.asks.get_mut();
+        if asks == TOO_MANY || own.join(asks, more) != own.join(more, asks) {
+            return false;
+        }
+        self.note_set(asks);
+        true
+    }
+
+    /// Can this file take work from a memo that has asked for `asks`? Then it has
+    /// asked for the same before, and got the same constraints as the file that did
+    /// the work.
+    #[inline]
+    pub(super) fn can_take_asks(&self, asks: u32) -> bool {
+        asks == 0 || {
+            let own = self.frames.asks.borrow();
+            own.known.contains_key(&asks) && !own.late.contains_key(&asks)
         }
     }
 

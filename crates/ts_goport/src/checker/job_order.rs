@@ -811,6 +811,12 @@ impl Checker {
     /// this did not move.
     #[inline]
     pub(crate) fn asks(&self) -> u64 {
+        self.job_asks() + self.frames.values.asks_noted()
+    }
+
+    /// As `asks`, but it does not move for what a value says (`asks.rs`).
+    #[inline]
+    pub(super) fn job_asks(&self) -> u64 {
         self.job_order.asks.get().into()
     }
 

@@ -440,6 +440,28 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.has_asked(|_| true)
     }
 
+    /// Moves at `note_asks`.
+    #[inline(always)]
+    #[must_use]
+    pub fn asks_noted(&self) -> u64 {
+        self.asks_noted.get()
+    }
+
+    /// What the running computation asks for from now on is apart from what it has
+    /// asked for before, as in a light one. Gives what `end_part` needs.
+    #[inline]
+    #[must_use]
+    pub fn begin_part(&mut self) -> Time {
+        self.tick();
+        self.light.replace(self.time)
+    }
+
+    /// It has asked for both.
+    #[inline]
+    pub fn end_part(&self, part: Time) {
+        self.light.set(part);
+    }
+
     /// All that the running computation has asked for, or 0. `join` makes one
     /// number of what comes first and of what comes then.
     #[inline]

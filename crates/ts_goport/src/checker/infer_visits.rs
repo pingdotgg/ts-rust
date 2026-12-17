@@ -13,7 +13,8 @@
 //! `SAME`, because the answer of that one can be another one. While the second
 //! walk makes the calls of the first one, it has the same stacks and the same
 //! `visited` at each of them, so such a call has the same answer, also when the
-//! stacks cut it. All other calls run again. When one of them makes another
+//! stacks cut it. It says what it has asked for (`asks.rs`), and the second walk
+//! asks for the same. All other calls run again. When one of them makes another
 //! call than the first time, the rest of the walk runs as in Go: `visited` has
 //! the calls of the first walk up to there.
 //!
@@ -118,13 +119,18 @@ struct Visit {
     priority: InferencePriority,
     /// `Visits::list.len()` at the end of the call.
     end: u32,
-    /// Its calls: the place of their number in `Visits::calls`.
+    /// Its calls: the place of their number in `Visits::calls`. Or `SAME`, and
+    /// what it has asked for.
     calls: u32,
 }
 
 impl Visit {
-    /// `calls` of a call that has the same answer in the next walk.
-    const SAME: u32 = u32::MAX;
+    /// A bit of `calls`: the call has the same answer in the next walk.
+    const SAME: u32 = 1 << 31;
+
+    fn is_same(&self) -> bool {
+        self.calls & Self::SAME != 0
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -230,7 +236,7 @@ impl Visits {
         let slot = match found {
             Ok(i) => {
                 let v = &self.list[i];
-                if v.calls != Visit::SAME && v.end != 0 {
+                if !v.is_same() && v.end != 0 {
                     repeats.set(repeats.get().wrapping_add(1));
                 }
                 return Some(v.priority);
@@ -324,11 +330,17 @@ impl Visits {
     }
 
     /// The end of the call `visit`, whose action began when `open` had the
-    /// length `first`.
+    /// length `first`. `same`: what it has asked for, when it is `SAME`.
     #[inline]
-    pub fn close(&mut self, visit: usize, first: usize, priority: InferencePriority, same: bool) {
-        let calls = if same {
-            Visit::SAME
+    pub fn close(
+        &mut self,
+        visit: usize,
+        first: usize,
+        priority: InferencePriority,
+        same: Option<u32>,
+    ) {
+        let calls = if let Some(asks) = same.filter(|asks| asks & Visit::SAME == 0) {
+            Visit::SAME | asks
         } else if self.are_too_many() {
             0
         } else {
@@ -427,13 +439,15 @@ impl SecondWalk {
         (self.passed, self.next, self.is_same) = place;
     }
 
-    /// The answer of the next call, or `None` when it must run.
+    /// The answer of the next call and what it has asked for, or `None` when it
+    /// must run.
     #[inline]
     pub fn answer(
         &mut self,
         mut key: InferenceKey,
         action: InferenceAction,
-    ) -> Option<InferencePriority> {
+    ) -> Option<(InferencePriority, u32)> {
+        let answer = |v: &Visit| (v.priority, v.calls & !Visit::SAME);
         key.state ^= self.shift;
         let visits = &self.first.visits;
         if self.is_same {
@@ -442,18 +456,18 @@ impl SecondWalk {
                 let v = &visits.list[visit as usize];
                 if v.key == key && v.action == action {
                     self.next.start += 1;
-                    if v.calls != Visit::SAME {
+                    if !v.is_same() {
                         return None;
                     }
                     self.passed = self.passed.max(v.end);
-                    return Some(v.priority);
+                    return Some(answer(v));
                 }
             }
             self.is_same = false;
         }
         let visit = visits.find(&key, key.flat_hash()).ok()?;
         let v = &visits.list[visit];
-        ((visit as u32) < self.passed && v.calls == Visit::SAME).then_some(v.priority)
+        ((visit as u32) < self.passed && v.is_same()).then(|| answer(v))
     }
 
     /// The call that had no answer runs its action. The calls of the caller,
@@ -508,7 +522,7 @@ mod tests {
                     map.get(&k).copied()
                 );
                 if visits.len() > visit {
-                    visits.close(visit, visits.open_len(), priority, true);
+                    visits.close(visit, visits.open_len(), priority, Some(0));
                     map.insert(k, priority);
                 }
                 assert_eq!(visits.len(), map.len());

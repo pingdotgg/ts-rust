@@ -1,3 +1,4 @@
+use crate::checker::asks::ActionAsks;
 use crate::checker::infer_memo::WalkCounts;
 use crate::checker::infer_visits::{InferenceAction, SecondWalk, Visits};
 use crate::checker::inference_p2::NormalizedSlot;
@@ -337,6 +338,8 @@ pub struct InferenceState {
     // PORT: perf. Not in Go. The work in the calls that the open action of
     // `invoke_once` made.
     pub nested: WalkCounts,
+    // PORT: perf. Not in Go. What the open action has asked for.
+    pub asks: ActionAsks,
     // PORT: perf. Not in Go. The last walk, when it was from the same source
     // to the same target.
     pub second: Option<SecondWalk>,
@@ -418,6 +421,7 @@ impl Checker {
                 question,
                 questions,
                 nested: _,
+                asks: _,
                 second: _,
                 is_guess: _,
                 next,
