@@ -1355,10 +1355,10 @@ impl Checker {
     /// they stay in this job, nobody has. So the job notes them, and when another
     /// job has other ones, the first file of each checker of Go decides.
     ///
-    /// Go starts the circle again at its smallest type. When it has compared the
-    /// marker types of that one before, it finds the result and does not add what
+    /// Go starts the circle again at its smallest type. When it had compared the
+    /// marker types of that one before, it found the result and did not add what
     /// the comparison says about the variances (react-hook-form: a file that asks
-    /// for `UseFormReturn` before `Control`).
+    /// for `UseFormReturn` before `Control`). Since ts#65030 it adds that.
     fn note_circles(&mut self) {
         let mut seen = FxHashSet::default();
         for symbol in std::mem::take(&mut self.open_variances.circles) {
