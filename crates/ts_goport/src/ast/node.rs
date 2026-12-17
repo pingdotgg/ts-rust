@@ -24,6 +24,9 @@
 //! binder writes its fields into the slots, as in Go.
 //!
 //! A read of nil, or of a field that the kind does not have, gives zero.
+//!
+//! PORT: `type_()` of a JSDocSignature gives its `Type` field, the return tag.
+//! Go `Node.Type()` gives nil since ts#65499 (ast/ast.go:604).
 
 use super::ast_generated::{
     CLASSES, END_FLOW_NODE, FLOW_NODE, FULL_SIGNATURE, LOCAL_SYMBOL, LOCALS, NAME_FIRST,
@@ -308,7 +311,9 @@ impl Drop for FileIds {
 
 // Go: ast/utilities.go:24 GetNodeId
 /// Go gives an id on the first call, so the values differ between runs with
-/// threads. Nothing in the output depends on a value or on the order.
+/// threads. Nothing in the output depends on the order. A value shows only in
+/// the text `(generated@N)` of a generated name that no printer has named
+/// (`printer/factory.rs`), and there it is not the id of Go.
 #[must_use]
 pub fn get_node_id(node: Node) -> u64 {
     u64::from(node.id())
