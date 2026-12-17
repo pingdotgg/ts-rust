@@ -1509,6 +1509,35 @@ fn methods_of_classes_in_a_circle_have_the_return_types_of_go() {
     assert_eq!(text, errors.concat());
 }
 
+/// `Signal` and `Post` need each other, and all files compare them. An error names the
+/// first property that its own file has found, also when another file was faster.
+#[test]
+fn an_error_has_the_reason_of_go_when_other_files_compare_the_same_types() {
+    let query = "import type { Post, PostNext, Query, Signal } from './model';\nexport function next(from: Signal<Query<Post>>): Signal<Query<PostNext>> { return from; }\n";
+    let lens = "import type { Lens, Post, PostNext } from './model';\nexport function last(from: Lens<PostNext>): Lens<Post> { return from; }\n";
+    let model = "export interface Signal<T> {\n  listen(fn: (value: Query<T>) => string): string;\n  merge(...others: Signal<T>): T;\n}\nexport interface Lens<T> { update: (fn: () => T) => void }\nexport interface Query<T> { error: Errors<T>; keys: keyof T }\nexport type Errors<T> = { [K in keyof T]?: string };\nexport interface Post { id: string; owner: Signal<Post>; meta: 1; name: string }\nexport interface PostNext { id: string; owner: Signal<PostNext>; meta: 1; name: PostNext }\n";
+    let files = [
+        ("query1.ts", query),
+        ("query2.ts", query),
+        ("lens1.ts", lens),
+        ("lens2.ts", lens),
+        ("model.ts", model),
+    ];
+    let roots = ["lens1.ts", "lens2.ts", "query1.ts", "query2.ts"];
+    let text = text_in_each_order("same_types", &files, &roots, "4");
+    let reason = "error TS2322: Type 'Lens<PostNext>' is not assignable to type 'Lens<Post>'.
+  Type 'Post' is not assignable to type 'PostNext'.
+    Types of property 'name' are incompatible.
+      Type 'string' is not assignable to type 'PostNext'.
+";
+    let errors = [
+        &format!("lens1.ts(2,58): {reason}"),
+        &format!("lens2.ts(2,58): {reason}"),
+        "model.ts(3,9): error TS2370: A rest parameter must be of an array type.\n",
+    ];
+    assert_eq!(text, errors.concat());
+}
+
 /// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
 /// which can be written outside of the class.
 #[test]

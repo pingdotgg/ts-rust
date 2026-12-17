@@ -355,20 +355,24 @@ pub struct Relation {
 /// failure is.
 const FAILURE_DEPTH: u32 = 6;
 
-/// In a store a failure has the job that made it above its depth. So has a
-/// result with `REPORTS_MASK`.
-const MAKER_SHIFT: u32 = FAILURE_DEPTH + 7;
+/// In a store: the job that made a failure has met one of another job there.
+const BY_OTHERS: u32 = FAILURE_DEPTH + 7;
+
+/// In a store a failure has the job that made it above that. So has a result with
+/// `REPORTS_MASK`.
+const MAKER_SHIFT: u32 = BY_OTHERS + 1;
 
 pub(super) fn without_maker(result: RelationComparisonResult) -> RelationComparisonResult {
-    RelationComparisonResult(result.0 & ((1 << MAKER_SHIFT) - 1))
+    RelationComparisonResult(result.0 & ((1 << BY_OTHERS) - 1))
 }
 
 impl RelationComparisonResult {
     /// The comparison fails `depth` levels below the two types (1 to 100).
+    /// `is_by_others`: see `Relation::is_by_others`.
     #[must_use]
-    pub fn with_failure_depth(self, depth: usize) -> Self {
-        debug_assert!(depth < 1 << (MAKER_SHIFT - FAILURE_DEPTH));
-        Self(self.0 | (depth as u32) << FAILURE_DEPTH)
+    pub fn with_failure(self, depth: usize, is_by_others: bool) -> Self {
+        debug_assert!(depth < 1 << (BY_OTHERS - FAILURE_DEPTH));
+        Self(self.0 | (depth as u32) << FAILURE_DEPTH | u32::from(is_by_others) << BY_OTHERS)
     }
 
     #[inline]
@@ -475,6 +479,21 @@ impl Relation {
         // Each checker has the ones of the start.
         let maker = self.get_shared(key, |_| ()).0 >> MAKER_SHIFT;
         maker != 0 && maker != self.maker
+    }
+
+    /// In a store: has another job made the failure `key`, or one from which this job
+    /// has made it? `private`: its word when only this job knows it.
+    pub(super) fn is_by_others(
+        &self,
+        key: RelationKey,
+        private: impl FnOnce() -> RelationComparisonResult,
+    ) -> bool {
+        let mut word = self.get_shared(key, |_| ()).0;
+        if word == 0 {
+            word = private().0;
+        }
+        let maker = word >> MAKER_SHIFT;
+        word & 1 << BY_OTHERS != 0 || maker != 0 && maker != self.maker
     }
 
     /// In a store: the parts that are the reason of the failure `key`.

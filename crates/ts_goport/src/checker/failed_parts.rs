@@ -29,6 +29,8 @@ pub struct FailedPart {
     target: TypeId,
     /// The parts of them that are the reason.
     parts: FailedParts,
+    /// `Relation::is_by_others`.
+    pub is_by_others: bool,
 }
 
 /// The `FailedPart`s of a failure, each in three words. `NIL`: the two types
@@ -64,7 +66,13 @@ const MOST_PARTS: u32 = 300;
 const FEW_PARTS: u32 = 16;
 
 impl FailedPart {
-    pub fn new(flags: RecursionFlags, source: TypeId, target: TypeId, parts: FailedParts) -> Self {
+    pub fn new(
+        flags: RecursionFlags,
+        source: TypeId,
+        target: TypeId,
+        parts: FailedParts,
+        is_by_others: bool,
+    ) -> Self {
         let side = |side, t| {
             if flags.intersects(side) {
                 t
@@ -76,6 +84,7 @@ impl FailedPart {
             source: side(RecursionFlags::SOURCE, source),
             target: side(RecursionFlags::TARGET, target),
             parts,
+            is_by_others,
         }
     }
 
@@ -86,6 +95,7 @@ impl FailedPart {
                 source: TypeId::from_bits(word(0)),
                 target: TypeId::from_bits(word(1)),
                 parts: List::from_bits(word(2)),
+                is_by_others: false,
             }
         })
     }

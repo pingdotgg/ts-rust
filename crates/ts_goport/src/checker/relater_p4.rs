@@ -695,8 +695,11 @@ impl Checker {
         {
             entry = RelationComparisonResult::NONE;
         }
-        let failed_part = |parts| FailedPart::new(recursion_flags, source, target, parts);
+        let failed_part = |parts, is_by_others| {
+            FailedPart::new(recursion_flags, source, target, parts, is_by_others)
+        };
         let mut parts = FailedParts::NIL;
+        let mut is_by_others = false;
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
             if entry == RelationComparisonResult::NONE && kind == RelationKind::Assignable {
@@ -707,9 +710,16 @@ impl Checker {
             && self.shared_rules.failures
         {
             let mut rb = r.borrow_mut();
-            if rb.has_levels() || rb.error_node.is_some() || rb.knows_deep_failure {
+            if rb.began_unknown(&id) && self.relation_of(kind).borrow().is_of_other(id) {
+                // Another job was faster. Go still compares them, so they are related for
+                // now. Else this job makes failures of the types around them that Go does
+                // not have, and an error gets another reason.
+                entry = RelationComparisonResult::NONE;
+            } else if rb.has_levels() || rb.error_node.is_some() || rb.knows_deep_failure {
+                let private = || self.get_private(Related(kind, id));
+                is_by_others = (self.relation_of(kind).borrow()).is_by_others(id, private);
                 parts = self.parts_of_failure(kind, id, entry);
-                entry = self.known_failure(&mut rb, id, entry, failed_part(parts));
+                entry = self.known_failure(&mut rb, id, entry, failed_part(parts, is_by_others));
             }
         }
         if entry != RelationComparisonResult::NONE {
@@ -731,7 +741,8 @@ impl Checker {
                     }
                     rb.relation_count -= 1;
                     if entry.intersects(RelationComparisonResult::FAILED) && rb.has_levels() {
-                        self.failed_at(&mut rb, entry.failure_depth(), failed_part(parts));
+                        let part = failed_part(parts, is_by_others);
+                        self.failed_at(&mut rb, entry.failure_depth(), part);
                     }
                     drop(rb);
                     self.note_ask_of_known(source, target);
@@ -828,7 +839,7 @@ impl Checker {
                 self.depends_on(low);
             }
             let maybe_start = rb.maybe_keys.len() as i32;
-            rb.push_maybe_key(id, self.now());
+            rb.push_maybe_key(id, self.now(), entry == RelationComparisonResult::NONE);
             let save_expanding_flags = rb.expanding_flags;
             let mut new_flags = ExpandingFlags::NONE;
             let save_failures = (
@@ -995,13 +1006,15 @@ impl Checker {
                 if depth > 1 {
                     parts = self.pack_failed_parts(&rb.failed_parts[save_failures.1..]);
                 }
+                let below = &rb.failed_parts[save_failures.1..];
+                is_by_others = below.iter().any(|part| part.is_by_others);
                 rb.failed_parts.truncate(save_failures.1);
                 if level > 0 {
-                    self.failed_at(&mut rb, depth, failed_part(parts));
+                    self.failed_at(&mut rb, depth, failed_part(parts, is_by_others));
                 }
                 // The two runs of a doubt compare their results.
                 if rb.doubt_since(questions).is_none() {
-                    failed = failed.with_failure_depth(depth);
+                    failed = failed.with_failure(depth, is_by_others);
                     if depth > 1 {
                         let relation = self.relation_of(kind).borrow();
                         relation.keep_failed_parts(&self.heap, id, parts);
