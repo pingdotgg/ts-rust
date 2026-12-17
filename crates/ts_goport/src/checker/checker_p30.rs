@@ -1111,7 +1111,12 @@ impl Checker {
             constraint = self.circular_constraint_type;
         }
         if self.shared_rules.depth {
-            self.note_constraint(t, constraint, depth, is_for_job);
+            // A call can hide this run from the stack of resolutions, and then
+            // `t` is asked for inside of itself. Go keeps the value of the inner
+            // run, which can have found a circle.
+            if self.job_order.constraints.find(t).is_none() {
+                self.note_constraint(t, constraint, depth, is_for_job);
+            }
             if depth >= CUT {
                 self.import_decides(t);
             }

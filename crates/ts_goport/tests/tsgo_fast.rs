@@ -737,6 +737,61 @@ export const g = (o: Obj<{ a: 1 }>) => f(o);
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `Control` and `Form` are a circle, and most jobs compute its variances only for
+/// themselves. In Go a file has them from the first file of its checker that asks.
+/// `use01.ts` asks for `Control` first, and the others ask for `Form` first. Then
+/// `Control` loses a mark, and with it the errors. (react-hook-form has this in
+/// `useFormContext.tsx`. With 16 files or less each one decides for itself.)
+#[test]
+fn the_first_file_of_a_checker_decides_variances_that_stay_in_a_job() {
+    let lib = "export type Values = Record<string, any>;
+type DeepRequired<T> = T extends Date ? T : { [K in keyof T]-?: NonNullable<DeepRequired<T[K]>> };
+type ErrorsImpl<T> = { [K in keyof T]?: T[K] extends Date ? ErrorsImpl<T[K]> : any };
+type Errors<T> = Partial<ErrorsImpl<DeepRequired<T>>>;
+type DeepPartial<T> = T | { [K in keyof T]?: T[K] | DeepPartial<T[K]> };
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type DeepMap<T, V> = IsAny<T> extends true ? any : T extends object ? { [K in keyof T]: DeepMap<any, V> } : V;
+type State<T extends Values> = { fields: Partial<Readonly<DeepMap<DeepPartial<T>, boolean>>>; errors: Errors<T> };
+type Observer<T> = { next: (value: T) => void };
+type Subject<T> = { subscribe: (value: Observer<T>) => any } & Observer<T>;
+export type Control<A extends Values = Values, B = any, C = A> = { state: Subject<Partial<State<A>>>; options: Partial<{ form?: Omit<Form<A, C>, 'formState'> }> };
+export type Form<A extends Values = Values, B = any, C = A> = { formState: State<A>; control: Control<A, C> };
+";
+    let first = "import type { Control, Values } from './lib';
+export const f = <T extends Values, C, V>(a: Control | null) => a as Control<T, C, V>;
+";
+    let user = "import type { Control, Form, Values } from './lib';
+export const f = <T extends Values, C, V>(a: Form<T, C, V>) => a as Form;
+export const g = <T extends Values, C, V>(a: Control<T, C, V>) => a as Control;
+";
+    let names: Vec<String> = (1..=20).map(|i| format!("use{i:02}.ts")).collect();
+    let mut files = vec![
+        ("lib.ts".into(), lib.into()),
+        (names[0].clone(), first.into()),
+    ];
+    files.extend(names[1..].iter().map(|name| (name.clone(), user.into())));
+    let dir = scratch("circle_in_jobs", &files);
+    let mut args = vec!["--noEmit", "--strict", "--exactOptionalPropertyTypes"];
+    args.extend(names.iter().map(String::as_str));
+    let text = stdout(&tsgo(&dir, &args, &[]));
+    let later = text.lines().filter(|line| !line.starts_with("use01.ts"));
+    let later = later.filter(|line| line.contains(": error TS")).count();
+    // Some files are after `use01.ts` in its checker, and others are not.
+    assert!((1..2 * names.len() - 2).contains(&later), "{text}");
+    args.push("--fast");
+    for order in ["rev", "1", "2", "3"] {
+        for threads in ["1", "4", "16"] {
+            let vars = [
+                ("GOPORT_STORE_THREADS", threads),
+                ("GOPORT_STORE_ORDER", order),
+            ];
+            let label = format!("order {order:?}, {threads} threads");
+            assert_eq!(stdout(&tsgo(&dir, &args, &vars)), text, "{label}");
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
 /// computed name to the symbol that is asked first. (The packages of
 /// `@reduxjs/toolkit` have this form.)

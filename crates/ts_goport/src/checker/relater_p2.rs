@@ -50,6 +50,9 @@ pub(crate) struct OpenVariances {
     /// The ends of the order gave no proof: each comparison has to say itself if
     /// the order matters (`Checker::settle_doubt`).
     settles_each: bool,
+    /// The types that have met themselves in the computation of their variances
+    /// (`Checker::note_circles`).
+    circles: Vec<SymbolId>,
     /// How many computations run after `Checker::begin_variances`.
     pub(super) in_work: u32,
 }
@@ -1178,6 +1181,10 @@ impl Checker {
             });
             if let Some(stack_index) = self.get_variance_stack_index(symbol) {
                 self.sees_unfinished(self.variance_stack[stack_index].time);
+                if self.has_frames() {
+                    let circle = self.variance_stack[stack_index..].iter();
+                    (self.open_variances.circles).extend(circle.map(|entry| entry.symbol));
+                }
                 // We've detected a circularity. Since we may compute different variances depending on where
                 // we enter a circularity, we find the generic type with the "smallest" symbol in the circular
                 // region of the variance stack and restart the computation from there if necessary. This
@@ -1290,6 +1297,9 @@ impl Checker {
             } else {
                 self.end(frame);
             }
+            if self.variance_stack.is_empty() && self.open_variances.test == VarianceTest::None {
+                self.note_circles();
+            }
             if slot.ready().is_some() {
                 self.open_variances.markers.truncate(markers);
             } else if !self.variance_stack.is_empty() {
@@ -1338,6 +1348,32 @@ impl Checker {
         if first.is_some() {
             self.sees_variances_after(symbol, first);
         }
+    }
+
+    /// The variances of a circle of types can depend on the type of it that is
+    /// asked first. When they go out, `settle_variances` has tested that. When
+    /// they stay in this job, nobody has. So the job notes them, and when another
+    /// job has other ones, the first file of each checker of Go decides.
+    ///
+    /// Go starts the circle again at its smallest type. When it has compared the
+    /// marker types of that one before, it finds the result and does not add what
+    /// the comparison says about the variances (react-hook-form: a file that asks
+    /// for `UseFormReturn` before `Control`).
+    fn note_circles(&mut self) {
+        let mut seen = FxHashSet::default();
+        for symbol in std::mem::take(&mut self.open_variances.circles) {
+            let slot = self.find_variance_links(symbol).variances();
+            if seen.insert(symbol) && slot.published().is_nil() && !self.get(slot).is_nil() {
+                self.note_variances(symbol);
+            }
+        }
+    }
+
+    /// This job uses the variances of `symbol`, and they can depend on the order.
+    fn note_variances(&self, symbol: SymbolId) {
+        let variances = self.get(self.find_variance_links(symbol).variances());
+        let bits: SmallVec<[_; 8]> = variances.iter().map(|it| it.bits()).collect();
+        self.note_first((symbol, "variances"), bits);
     }
 
     /// `get_variances_worker` again, and each comparison says itself if the
@@ -1509,6 +1545,14 @@ impl Checker {
         }
         if asks_itself {
             self.note_first(first, if is_right { first } else { symbol });
+            for &member in self.get(self.find_variance_links(symbol).group()).iter() {
+                if is_right {
+                    self.note_variances(member);
+                } else {
+                    // This job has other ones, and nobody knows them.
+                    self.note_first((member, "variances"), symbol);
+                }
+            }
         }
         if is_right || asks_itself {
             let _ = self.first_check(Once::Variances, first);
@@ -1701,11 +1745,18 @@ impl Checker {
                 self.set_table(group, &pairs_after, asked_first);
             }
         }
+        let symbols: SmallVec<[_; 8]> = if is_right {
+            SmallVec::new()
+        } else {
+            group.iter().map(|it| it.symbol).collect()
+        };
+        let symbols = self.list(&symbols);
         for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
             self.set_asks(it.symbol, &asked);
             let _ = self.set(slot(self, it), variances);
             if !is_right {
                 let links = self.find_variance_links(it.symbol);
+                let _ = self.set(links.group(), symbols);
                 let _ = self.set(links.first(), first);
                 if right_after {
                     let _ = self.set(links.same_as_first(), 1);
@@ -1888,11 +1939,12 @@ impl Checker {
         }
     }
 
-    /// Another thread has published a part of the group, and that comes from
-    /// another circle. So the rest does not go with it.
+    /// Another job has published a part of the group, and that comes from another
+    /// circle. So the rest does not go with it. No answer is wrong (`lose`): it
+    /// happens with one thread, too.
     fn lose_mixed_group(&mut self) {
         self.never_final();
-        self.lose();
+        self.frames.values.lose();
     }
 
     /// Makes `test` again with the other columns of the tables that it has read
@@ -2020,6 +2072,7 @@ impl Checker {
         let group_len = self.variance_group.len();
         let questions = self.open_variances.questions.len();
         let answers = self.open_variances.answers.len();
+        let circles = self.open_variances.circles.len();
         let counts = (self.instantiation_count, self.total_instantiation_count);
         let frame = self.begin();
         self.depends_on(self.now());
@@ -2031,6 +2084,7 @@ impl Checker {
         self.variance_group.truncate(group_len);
         self.open_variances.questions.truncate(questions);
         self.open_variances.answers.truncate(answers);
+        self.open_variances.circles.truncate(circles);
         self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
         result

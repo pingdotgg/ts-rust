@@ -689,6 +689,7 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
+        self.job.has_silent_cycle = true;
         self.never_final();
     }
 
