@@ -2204,7 +2204,12 @@ pub(crate) fn source_file_meta_data(
     let find = || PackageScope::of(resolver.get_package_scope_for_path(&directory).as_deref());
     let package_json_scope = resolver
         .as_default_resolver()
-        .and_then(|default| default.caches.package_scope_ahead(&directory, find))
+        .and_then(|default| {
+            let package_jsons = &default.package_json_info_cache;
+            default
+                .caches
+                .package_scope_ahead(&directory, package_jsons, find)
+        })
         .unwrap_or_else(find);
     meta_of_package_scope(package_json_scope, options, file_name)
 }

@@ -155,6 +155,8 @@ pub struct NewProgram {
     pub hosts: ProgramHosts,
     /// What the resolvers of this program share (`new_resolver`).
     pub resolution_data: Rc<ResolutionData>,
+    /// Made by the first `package_scope_for_path`.
+    scope_resolver: OnceCell<DefaultResolver>,
     // ts#64299, ts#64519
     pub module_resolution_error: Option<GoError>,
     // Go `caseSensitivity` (program.go:110, ts#64159) has no field here:
@@ -216,6 +218,16 @@ impl NewProgram {
             .new_resolver(resolution_host(self.shared_mapper(), host))
     }
 
+    /// `new_resolver().get_package_scope_for_path(directory)`.
+    // PERF: Go makes a resolver for each question. This question reads the
+    // package.json cache and the host, and none of the caches that a resolver
+    // has for itself. So one resolver answers all.
+    fn package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
+        self.scope_resolver
+            .get_or_init(|| self.new_resolver())
+            .get_package_scope_for_path(directory)
+    }
+
     // Go: program.go:146 (*Program).FileExists
     pub fn file_exists(&self, path: &str) -> bool {
         self.host().fs().file_exists(path)
@@ -258,7 +270,7 @@ impl NewProgram {
 
     // Go: program.go:175 (*Program).GetNearestAncestorDirectoryWithPackageJson
     pub fn get_nearest_ancestor_directory_with_package_json(&self, dirname: &str) -> String {
-        let scoped = self.new_resolver().get_package_scope_for_path(dirname);
+        let scoped = self.package_scope_for_path(dirname);
         if let Some(scoped) = scoped
             && scoped.exists()
         {
@@ -270,7 +282,7 @@ impl NewProgram {
     // Go: program.go:184 (*Program).GetPackageJsonInfo
     pub fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         let directory = get_directory_path(pkg_json_path);
-        let scoped = self.new_resolver().get_package_scope_for_path(&directory);
+        let scoped = self.package_scope_for_path(&directory);
         if let Some(scoped) = scoped
             && scoped.exists()
             && scoped.package_directory == directory
@@ -549,6 +561,7 @@ fn new_program_of_parts(
         opts: config,
         hosts,
         resolution_data,
+        scope_resolver: OnceCell::new(),
         module_resolution_error,
         processed_files,
         uses_uri_style_node_core_modules: Tristate::default(),
@@ -711,6 +724,7 @@ impl NewProgram {
             opts: self.opts.clone(),
             hosts: ProgramHosts { host: new_host },
             resolution_data: Rc::new(self.resolution_data.as_ref().clone()),
+            scope_resolver: OnceCell::new(),
             module_resolution_error: None,
             processed_files: self.processed_files.clone(),
             uses_uri_style_node_core_modules: self.uses_uri_style_node_core_modules,
@@ -1016,9 +1030,7 @@ impl NewProgram {
         let format = |file_name: &str| {
             let mut package_json_type = String::new();
             if !self.opts.skip_module_resolution
-                && let Some(scope) = self
-                    .new_resolver()
-                    .get_package_scope_for_path(&get_directory_path(file_name))
+                && let Some(scope) = self.package_scope_for_path(&get_directory_path(file_name))
                 && let Some(contents) = scope.get_contents()
             {
                 (package_json_type, _) = contents.header_fields.type_.get_value();

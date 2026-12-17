@@ -843,7 +843,8 @@ impl DefaultResolver {
             // PERF: a resolve-ahead worker may have resolved this key
             // (compiler/resolve_ahead.rs). The loader takes the answer only
             // after it checked it on its own file system.
-            if let Some(found) = self.caches.take_resolved_ahead(key_parts) {
+            let package_jsons = &self.package_json_info_cache;
+            if let Some(found) = self.caches.take_resolved_ahead(key_parts, package_jsons) {
                 self.caches.module_resolution_cache.set(
                     ModuleResolutionCacheKey::from_parts(key_parts),
                     found.clone(),

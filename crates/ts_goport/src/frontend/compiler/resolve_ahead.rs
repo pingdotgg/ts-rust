@@ -342,13 +342,15 @@ impl ResolveAhead {
             None => host.accept,
             Some(scratch) => {
                 let accept = host.accept;
-                Rc::new(move |answer: AheadAnswer<'_>, calls: &[AheadCall]| {
-                    let accepted = accept(answer, calls);
-                    if accepted {
-                        debug_check_answer(&config, &scratch(), answer, calls);
-                    }
-                    accepted
-                }) as AheadAccept
+                Rc::new(
+                    move |answer: AheadAnswer<'_>, calls: &[AheadCall], cache: &InfoCache| {
+                        let accepted = accept(answer, calls, cache);
+                        if accepted {
+                            debug_check_answer(&config, &scratch(), answer, calls);
+                        }
+                        accepted
+                    },
+                ) as AheadAccept
             }
         };
         *resolver.caches.ahead.borrow_mut() = Some(AheadLink {
