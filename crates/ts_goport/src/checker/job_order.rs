@@ -72,6 +72,9 @@ pub struct JobOrder {
     /// Where a chain of base constraints came to the last level of Go
     /// (`Checker::has_passed_last_level`).
     pub last_levels: Vec<TypeId>,
+    /// A chain of base constraints was cut
+    /// (`Checker::can_have_error_of_cut_chain`).
+    pub has_cut_chain: bool,
     /// `Checker::try_constraint_of_start` runs.
     pub tries_constraint: bool,
     /// PERF: it has no answer, so what is left of it does not matter.

@@ -696,7 +696,7 @@ impl Pass {
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         checker.end_restrictive_forms();
-        if checker.has_passed_last_level() {
+        if checker.has_passed_last_level() || checker.can_have_error_of_cut_chain() {
             checker.first_decides();
         }
         let firsts = checker.job_order.firsts.take();

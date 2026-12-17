@@ -976,6 +976,7 @@ impl Checker {
             ..ConstraintChain::default()
         };
         let constraint = self.base_constraint_in_chain(t, &mut chain);
+        self.job_order.has_cut_chain |= chain.deepest >= CUT;
         // In Go a file before this one can have asked for a part of the chain,
         // which ends there then and is not cut.
         // PERF: not in a large program. The types of TanStack Router have two
@@ -1204,6 +1205,15 @@ impl Checker {
             let known = t.resolved_base_constraint().published();
             known.is_some() && known != self.no_constraint_type
         })
+    }
+
+    /// Go makes each value in this checker, and asks for base constraints on its
+    /// way. So a chain can end at one of these in Go, and be cut here, when the job
+    /// has found the value (`return type of a method: Kind<Of<k>["a"]>`). Then the
+    /// type has another constraint, and a comparison can fail that does not in Go.
+    /// PERF: most files with such a chain have no error, and they get no sign.
+    pub fn can_have_error_of_cut_chain(&self) -> bool {
+        self.job_order.has_cut_chain && !self.job.diagnostics.all().is_empty()
     }
 
     /// The base constraint of `t` when `t` is the start of the chain and this
