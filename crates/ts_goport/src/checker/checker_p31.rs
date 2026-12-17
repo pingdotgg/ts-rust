@@ -75,6 +75,9 @@ impl Checker {
         });
         let cached = self.get(slot);
         if cached.is_some() {
+            if self.has_forms_to_ask(t) {
+                self.ask_as_simplified(t);
+            }
             return cached;
         }
         let frame = self.begin_fact(slot);
