@@ -1352,15 +1352,13 @@ impl Checker {
         }
         if origin.is_nil() && includes.intersects(TypeFlags::UNION) {
             let named_unions = self.add_named_unions(Vec::new(), types);
-            let mut reduced_types: Vec<TypeId> = if full_set.is_empty() {
-                let in_named = |&t: &TypeId| {
-                    let mut named_unions = named_unions.iter();
-                    named_unions.any(|u| self.contains_type(&u.types(), t))
-                };
-                type_set.iter().copied().filter(|t| !in_named(t)).collect()
-            } else {
-                types_not_in_named_unions(&full_set, &type_set, &named_unions)
-            };
+            let reduced_types = types_not_in_named_unions(&full_set, &type_set, &named_unions);
+            let mut reduced_types = reduced_types.unwrap_or_else(|| {
+                let types = named_unions.iter().flat_map(|u| u.types());
+                let named_types: FxHashSet<TypeId> = types.collect();
+                let types = type_set.iter().copied();
+                types.filter(|t| !named_types.contains(t)).collect()
+            });
             if alias.is_nil() && named_unions.len() == 1 && reduced_types.is_empty() {
                 return named_unions[0];
             }
@@ -1917,14 +1915,15 @@ struct KeptUnionCall {
 }
 
 /// The types of `type_set` that are in none of `named_unions`. `full_set` is
-/// the set before the reductions. It has all members of the named unions.
-// PERF: all lists have one order, so this walks them together. Go searches
-// each named union for each type.
+/// the set before the reductions. It has all members of the named unions, or it
+/// is empty: then this gives `None`.
+// PERF: the lists have one order, so this walks them together. Go makes a set.
+// `None` also when they do not: `CompareTypes` can have a circle.
 fn types_not_in_named_unions(
     full_set: &[TypeId],
     type_set: &[TypeId],
     named_unions: &[TypeId],
-) -> Vec<TypeId> {
+) -> Option<Vec<TypeId>> {
     let mut named: SmallVec<[_; 4]> = named_unions
         .iter()
         .map(|u| u.types().into_iter().peekable())
@@ -1940,7 +1939,8 @@ fn types_not_in_named_unions(
             result.push(t);
         }
     }
-    result
+    let at_end = named.iter_mut().all(|types| types.peek().is_none());
+    (at_end && kept.peek().is_none()).then_some(result)
 }
 
 /// PERF (unionmemo1, not in Go; Bun `UnionCalls`, `check/unions.rs`):
