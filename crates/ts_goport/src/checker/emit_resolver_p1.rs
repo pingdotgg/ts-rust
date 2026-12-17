@@ -257,6 +257,9 @@ impl Checker {
             }
             let visible = self.determine_if_declaration_is_visible(node);
             self.job.outputs().visible.nodes.insert(node, visible);
+            if !visible && self.can_be_marked_by_its_file(node) {
+                self.first_decides();
+            }
             return visible;
         }
         let links = self.node_links(node);
@@ -268,6 +271,24 @@ impl Checker {
             });
         }
         links.is_visible() == Tristate::True
+    }
+
+    /// Do the outputs of another file mark some of its declarations as visible
+    /// (`mark_linked_aliases`)? In Go all later files of the checker see that.
+    fn can_be_marked_by_its_file(&self, node: Node) -> bool {
+        let file = get_source_file_of_node(node);
+        file != self.job_order.file
+            && !with_source_file_info(file, |info| info.is_declaration_file)
+            && file
+                .statements()
+                .iter()
+                .any(|statement| match statement.kind() {
+                    SyntaxKind::ExportDeclaration => statement.module_specifier().is_nil(),
+                    SyntaxKind::ExpressionStatement => {
+                        alias_marking_target(statement.expression()).is_some()
+                    }
+                    _ => alias_marking_target(statement).is_some(),
+                })
     }
 
     /// Go `declarationLinks.Get(node).isVisible = core.TSTrue`.

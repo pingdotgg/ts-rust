@@ -1376,6 +1376,47 @@ fn a_use_of_a_module_copy_in_another_file_makes_no_error() {
     assert_eq!(text_in_each_order("module-copy", &files, &args, "4"), "");
 }
 
+/// The start of the checker asks for the type of `* as n2`, so each file has the one with
+/// `default`. And the declarations of `m4.ts` make `ns` visible for the files before it.
+#[test]
+fn what_a_checker_knows_already_counts_for_each_file() {
+    let default = [
+        (
+            "m0.ts",
+            "import * as n2 from './m2.js';\nexport = n2;\ndeclare module './m0.js' { interface X {} }\n",
+        ),
+        (
+            "m1.mts",
+            "import * as n from './m2.js';\nexport const x = n.default.x;\n",
+        ),
+        (
+            "m2.ts",
+            "export function f() {}\nexport default { x: 1 };\n",
+        ),
+    ];
+    let visible = [
+        (
+            "m1.ts",
+            "export {};\ndeclare module './m4' { interface I { a: 1 } const q1: I; }\n",
+        ),
+        (
+            "m4.ts",
+            "namespace ns { export interface I { b: 1 } export const z = 1; }\nexport = ns;\n",
+        ),
+    ];
+    let options = "--target es2022 --declaration --outDir out --fast --module";
+    for (module, files) in [("nodenext", &default[..]), ("commonjs", &visible)] {
+        let texts: Vec<_> = (files.iter())
+            .map(|&(name, text)| (name.into(), text.into()))
+            .collect();
+        let dir = scratch(module, &texts);
+        let names = files.iter().map(|&(name, _)| name);
+        let args: Vec<&str> = names.chain(options.split(' ')).chain([module]).collect();
+        assert_eq!(stdout(&tsgo(&dir, &args, &[])), "", "{module}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
 /// which can be written outside of the class.
 #[test]
