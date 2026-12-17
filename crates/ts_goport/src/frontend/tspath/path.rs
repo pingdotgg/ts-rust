@@ -1516,18 +1516,6 @@ pub fn has_url_root(path: &str) -> bool {
     get_encoded_root_length(path) < 0 && path.contains("://")
 }
 
-// Go: tspath/rooted_path.go:29 ToRootedPath (ts#64159)
-// ToRootedPath resolves path against currentDirectory and normalizes it.
-// Go `ToRootedFilePath` (:120) and `ToRootedDirectoryPath` (:154) are this
-// function with a typed result. An empty `path`, or a URL `path` with a
-// query or fragment, is a Go panic; a request handler answers it as
-// `panic: <message>`.
-// PORT: the API and the command line parser use it. Go normalizes with
-// `getNormalizedAbsolutePathFromDirectory` (path.go:409), which gives the
-// text of `get_normalized_absolute_path` for a rooted current directory.
-pub fn to_rooted_path(path: &str, current_directory: &str) -> String {
-    if path.is_empty() {
-        crate::core::go_panic("path must not be empty".to_string());
 // Go: tspath/rooted_path.go:86 TryRootedPathFromNormalized (ts#64159)
 /// Whether `path` is rooted and normalized: no URL query or fragment, no
 /// backslash, no relative or empty segment, and a trailing separator only
@@ -1572,6 +1560,18 @@ pub fn replace_file_extension(file: &str, extension: &str, suffix: &str) -> Stri
     result
 }
 
+// Go: tspath/rooted_path.go:29 ToRootedPath (ts#64159)
+// ToRootedPath resolves path against currentDirectory and normalizes it.
+// Go `ToRootedFilePath` (:120) and `ToRootedDirectoryPath` (:154) are this
+// function with a typed result. An empty `path`, or a URL `path` with a
+// query or fragment, is a Go panic; a request handler answers it as
+// `panic: <message>`.
+// PORT: the API and the command line parser use it. Go normalizes with
+// `getNormalizedAbsolutePathFromDirectory` (path.go:409), which gives the
+// text of `get_normalized_absolute_path` for a rooted current directory.
+pub fn to_rooted_path(path: &str, current_directory: &str) -> String {
+    if path.is_empty() {
+        crate::core::go_panic("path must not be empty".to_string());
     }
     if has_rooted_url_suffix(path) {
         crate::core::go_panic("path must not contain a URL query or fragment".to_string());
