@@ -1156,6 +1156,14 @@ impl Checker {
                 if target_kind == SyntaxKind::VariableDeclaration
                     || target_kind == SyntaxKind::BindingElement
                 {
+                    // Go compares the names first and does not look for the symbol when
+                    // they differ. That shows only for a private name: nothing else looks
+                    // for it before, and it can be an error.
+                    if source.kind() == SyntaxKind::PrivateIdentifier
+                        && is_identifier(target.name())
+                    {
+                        return false;
+                    }
                     let export_symbol = self.memo_export_symbol(source);
                     // PERF: Go compares `export_symbol` with
                     // `getMergedSymbol(target.Symbol())`. The binder puts
