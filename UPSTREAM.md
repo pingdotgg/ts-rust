@@ -126,7 +126,7 @@ when the condition no longer holds.
   is not checked. Check: `grep -n 'resolvedSymbol = ' internal/checker/*.go`, the callers of
   `mergeSymbol` and `mergeSymbolTable`, and the walk itself. If a new writer of `resolvedSymbol` can reach a TypeReference node (or the first
   identifier of a `typeof` query), or the walk reads other state, drop the memo or clear it there.
-- `Type::member_mask` (`checker/types.rs`, memberflags1): a new union or intersection stores the OR
+- `TypeId::member_mask` (`checker/type_objects.rs`, memberflags1): a new union or intersection stores the OR
   of its members' flags and of nested members' masks, and `maybe_type_of_kind`
   (`checker/checker_p30.rs`) tests that mask in place of Go's walk (`maybeTypeOfKind`,
   checker.go:28211 at `3e9236361fa9`). That is exact only while no type's flags and no member list
@@ -171,6 +171,17 @@ when the condition no longer holds.
   `grep -n 'ObjectFlagsInstantiationExpressionType, ' internal/checker/*.go` for a second place that
   makes such a type.
 
+- The other memos of the checker: `checker/infer_memo.rs`, `tag_memo.rs`, `managed_memo.rs`, `flow_skip.rs` and
+  `member_layout.rs`. The head of each file tells on which Go code it rests. Check: when Go changes one of the
+  functions that the head names, read the head again.
+- `--fast` (`checker/shared_rules.rs`, `program/fast_check.rs`) has a rule for each place where an answer of Go depends
+  on what was checked before. A new place needs a rule, or the output of `--fast` changes from run to run. Look in
+  the diff of `internal/checker` for these new places. Then compare random programs with `--fast` against Go.
+  - A read of the id of a type or symbol.
+  - A question if a value is known already (`MembersResolved`, `links.x != nil`).
+  - A limit: a counter that is compared with a constant.
+  - A mark for a circle.
+
 ## Pins in microsoft/TypeScript
 
 `microsoft/typescript-go` is archived. From 2026-08-19 the Go code is in
@@ -189,7 +200,7 @@ the module path `github.com/microsoft/TypeScript/tsc`. Pin B (`16c25522e123`) is
   `record.py corpus` maps the old sample paths. `cmd/tsgo` is now `cmd/tsc`.
 - `record.py typesyms` rewrites the module path in its overlay main. `drift.py` reads the new repo
   with `--repo <clone> --subdir tsc`.
-- Not adapted yet: the fourslash trace recorder (goport-ls `scripts/goport/fourslash-record`),
+- Not adapted yet: the fourslash trace recorder (`fourslash-record`, not in git),
   `np-suite.sh` (the client moved to `packages/typescript` at the repo root) and the
   `tests/go_baselines` submodule runner. Bump C ports them (see
   `target/continuation-r97-goport/upstream/bumpC/plan.md`).

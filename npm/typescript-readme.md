@@ -27,7 +27,8 @@ catalog:
 To also replace the `typescript` that other packages depend on, use `overrides` (npm, in
 `package.json`, or pnpm, in `pnpm-workspace.yaml`) with the same value.
 
-Then run `npx tsc -p tsconfig.json`. `tsc` takes the same options as TypeScript 7's `tsc`.
+Then run `npx tsc -p tsconfig.json`. `tsc` takes the same options as TypeScript 7's `tsc`, and
+[`--fast`](https://www.npmjs.com/package/tsc-rs#faster-with---fast).
 
 `tsc --version` prints the TypeScript version that tsc-rs ports (7.2.0-dev.20261208.1), and so does
 `require("typescript").version`. The compiler matches `typesVersions` against that version. The

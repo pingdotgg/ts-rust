@@ -1,8 +1,11 @@
 # ts-rust-wasm
 
 The ts-rust TypeScript compiler (`crates/ts_goport`, a Rust port of typescript-go) as one
-WebAssembly module. It type-checks and emits like the native `tsgo`, in Node, Deno, Bun and
-browsers. Nothing here publishes.
+WebAssembly module. It type-checks and emits like the native `tsc-rs`, in Node, Deno, Bun and
+browsers. The package is not on npm: build it from this repository.
+
+The module has 2,077,452 bytes, 954,010 with gzip and 828,154 with brotli. TypeScript
+7.1.0-beta has no WebAssembly module.
 
 ## Build
 
@@ -17,10 +20,18 @@ faster and larger, with your own toolchain (`rustup target add wasm32-wasip1`).
 
 ## Use
 
-Node, on the real file system:
+Install the package from your copy of this repository, after the build:
 
 ```sh
-npx tsc-wasm -p tsconfig.json
+npm install <path of the repository>/npm/wasm
+```
+
+Node, Bun or Deno, on the real file system:
+
+```sh
+npx tsc-wasm -p tsconfig.json                                            # Node
+bun node_modules/ts-rust-wasm/bin/tsc-wasm.js -p tsconfig.json           # Bun
+deno run -A node_modules/ts-rust-wasm/bin/tsc-wasm.js -p tsconfig.json   # Deno
 ```
 
 ```js
@@ -83,10 +94,23 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   small WASI shim gives clocks, random bytes, stdout and stderr. There is no WASI file system and
   no `node:wasi`.
 - wasm has one thread. The checkers run their jobs on the calling thread
-  (`program.rs` `send_thread_job`), as Go's `--singleThreaded` runs its work groups inline. Each
-  checker keeps its own node and symbol ids, as a native checker thread does.
+  (`program.rs` `send_thread_job`), as Go's `--singleThreaded` runs its work groups inline.
 - Each run uses a new instance of the compiled module, because the compiler keeps one program per
   process. The module is compiled once. Memory goes back when a run ends.
+- A module can use up to 4 GiB of memory. A project that needs more than 2 GiB works in Node, Deno, Bun,
+  Chrome, Firefox and WebKit. A run that needs more than 4 GiB ends with exit code 70. The peak memory with
+  the module of commit `077f1618d`:
+
+| Input | Module in Node | Native `tsc-rs` |
+| --- | ---: | ---: |
+| Check of VS Code | 2,670 MB | 2,478 MB |
+| Check of Sentry | 1,988 MB | 1,751 MB |
+| Sentry with `.js`, `.d.ts` and maps | 2,338 MB | 1,054 MB |
+| The file with the union | exit code 70 at 4 GiB | 65 MB |
+
+  The last row is a file of 96 KB with a union of 1,300 types and one `if` for each type. `tsc` 7 needs
+  more than 4 minutes for it. The module keeps all temporary lists of this check, so it has not enough
+  memory.
 - The compiler recurses on some deep nesting, so it can run out of stack. Node runs each call in a
   worker thread with a 256 MB stack. Bun ignores that setting, so under Bun a call runs on the
   calling thread. In a browser worker, `tsc` runs through JSPI where the engine has it, which gives
@@ -112,14 +136,16 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   stack of Node, the module's own stack of 32 MB ends first, at about 25,000 method calls. A run
   with no more stack throws. A run that used the last KB of the module's stack gives exit code 70,
   because its output can be wrong.
-- `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the
-  multiprog fixtures and more, and `scripts/wasm/corpus.mjs` on the TypeScript compiler test cases.
-  Exit codes, output and emitted files are byte-identical.
-- wasm cannot unwind, and the module has no text for a Rust panic. A run that ends in one (or that
-  has no more memory) gives exit code 70, and stderr shows the memory in use and the wasm stack. A
+- `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the multiprog
+  fixtures and more, and `scripts/wasm/corpus.mjs` on the TypeScript compiler test cases. Exit codes,
+  output and emitted files are the same, byte for byte. 7 print another path for a lib file: the module
+  has these files inside.
+- wasm cannot unwind, and the module has no text for a Rust panic. A run that ends in one gives exit code
+  70, and so does a run that has no more memory. Then stderr shows the memory in use and the wasm stack. A
   panic that Go has too keeps the text and the exit code 2 of tsgo.
 - Not supported: `--watch`, `--pprofDir`, `--lsp`, `--api`, diagnostics as JSON with `--build`, and
-  plugins or content mappers that start processes. `--locale` gives English: the module has no
+  plugins or content mappers that start processes. There is no `--fast`: the module has one thread, so
+  there is nothing to share. `--locale` gives English: the module has no
   message catalogs, to keep it small. With `--generateTrace`, a panic in the trace's type display
   ends the run (native recovers from it).
 - `tsc -b` keeps a part of each finished project until the run ends, as native does: 22 MB of a

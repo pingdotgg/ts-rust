@@ -3,7 +3,8 @@
 ts-rust is licensed under the [MIT License](LICENSE).
 
 ts-rust is a port of other projects. Those parts keep their original licenses and notices, so the
-crates and npm packages say `MIT AND Apache-2.0`.
+crates and npm packages say `MIT AND Apache-2.0`. In the npm packages this file is the first part of
+NOTICE.txt. The license texts of `licenses/` that a package needs come after it.
 
 ## TypeScript
 
@@ -75,11 +76,43 @@ License: [licenses/MinGW-w64-LICENSE.txt](licenses/MinGW-w64-LICENSE.txt).
 ## hashbrown and rustc-hash
 
 hashbrown: Copyright (c) 2016 Amanieu d'Antras. rustc-hash: by The Rust Project Developers. Both
-are licensed under the MIT License or the Apache License, Version 2.0.
+are licensed under the [MIT License](#mit-license) or the Apache License, Version 2.0.
 
-`crates/vendor` has a changed copy of the two crates. [crates/vendor/README.md](crates/vendor/README.md)
-tells what we changed.
+`crates/vendor` has a changed copy of the two crates. Its
+[README](https://github.com/pingdotgg/ts-rust/blob/main/crates/vendor/README.md) tells what we changed.
 
-Licenses: `LICENSE-MIT` and `LICENSE-APACHE` in
-[crates/vendor/hashbrown](crates/vendor/hashbrown) and
-[crates/vendor/rustc-hash](crates/vendor/rustc-hash).
+## Effect-TS/tsgo
+
+Copyright (c) 2026 Effect. Licensed under the [MIT License](#mit-license).
+
+`crates/ts_goport/src/effect` and the messages in `crates/ts_goport/src/diagnostics/effect_catalog.rs`
+are a port of [Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1.
+
+## Rust standard library
+
+By The Rust Project Developers. Licensed under the [MIT License](#mit-license) or the Apache License,
+Version 2.0. Its notices are in [COPYRIGHT](https://github.com/rust-lang/rust/blob/main/COPYRIGHT) of
+[rust-lang/rust](https://github.com/rust-lang/rust).
+
+Each binary has the standard library linked in, built from its source. The WebAssembly module has a
+changed copy: `scripts/wasm/std.patch` has all changes.
+
+## MIT License
+
+This is the license text of hashbrown, rustc-hash, Effect-TS/tsgo and the Rust standard library. Their
+copyright lines are above.
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+> associated documentation files (the "Software"), to deal in the Software without restriction,
+> including without limitation the rights to use, copy, modify, merge, publish, distribute,
+> sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+> NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+> OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
