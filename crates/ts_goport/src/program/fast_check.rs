@@ -45,6 +45,8 @@
 //! one of a cycle in a file that has not found it itself, the order decides.
 //! Then all files with a cycle in this part of the program (`Pass::parts`) are
 //! checked after the files before them in their lines (`Pass::check_in_lines`).
+//! Nodes that other jobs have left can come too late to have their place
+//! (`FileJob::has_late_nodes`). Then the cycle is a sign first.
 //! A cycle can also be the same in each order, or have no sign, as a question
 //! about members that are in work. A later file of the line finds what it has
 //! left. So each file that keeps a value for its own job only is one of them
@@ -211,6 +213,15 @@ const MOST_NODES_AGAIN: u64 = 20_000;
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 const TOO_MUCH: &str = "the checks of single files cost too much";
+
+impl Checked {
+    /// The codes and the places of the errors of cycles.
+    fn cycle_errors(&self) -> impl Iterator<Item = (i32, i32)> {
+        let errors = self.own.iter();
+        let errors = errors.filter(|error| CYCLE_CODES.contains(&error.code));
+        errors.map(|error| (error.code, error.pos))
+    }
+}
 
 /// The answer of a checker that does what Go does.
 struct AsGo {
@@ -704,11 +715,13 @@ impl Pass {
         // error tells it when this job or another one makes the value again,
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
-        let order_shows = is_silent
+        let mut order_shows = is_silent
             || has_cycle
-                && (checker.job.has_late_nodes
-                    || checker.job.has_inner_cycle
+                && (checker.job.has_inner_cycle
                     || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
+        // The cycle can begin at another place in Go then. Only a check as Go does
+        // it tells if that shows.
+        let has_late_cycle = has_cycle && !order_shows && checker.job.has_late_nodes;
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
@@ -718,6 +731,7 @@ impl Pass {
                 );
             has_sign = has_doubt;
         }
+        has_sign |= has_late_cycle;
         if !checker.no_implicit_any {
             let is_shown = |error: &Diagnostic| !IMPLICIT_ANY_CODES.contains(&error.code);
             checked.diagnostics.retain(is_shown);
@@ -732,7 +746,7 @@ impl Pass {
         }
         let mut cause = None;
         if has_sign {
-            let is_limited = has_doubt && !by_order;
+            let is_limited = has_doubt && !by_order && !has_late_cycle;
             let most_types = if is_limited { MOST_TYPES } else { 0 };
             let early = self.wait_for_early(checker, i);
             let found =
@@ -748,7 +762,12 @@ impl Pass {
                     }
                     self.lock().limits.push((i, found.diagnostics));
                 }
-                Ok(found) => checked = found,
+                Ok(found) => {
+                    // Not all errors: other jobs can have found some of the file.
+                    order_shows |=
+                        has_late_cycle && !found.cycle_errors().eq(checked.cycle_errors());
+                    checked = found;
+                }
                 Err(why) => cause = Some(why),
             }
         }
