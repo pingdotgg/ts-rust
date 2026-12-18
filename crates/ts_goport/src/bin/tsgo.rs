@@ -28,7 +28,7 @@
 //! (`go_runtime_start`; PORTING.md "Process start").
 //! PORT: Go `core.ApplyDebugStackLimit` (`TS_GO_DEBUG_STACK_LIMIT`) is a
 //! debug setting and is skipped. The work runs on a thread with the stack
-//! size of `gostd::stack::max_stack_size` (512 MiB with no address space or
+//! size of `gostd::stack::max_stack_size` (1 GiB with no address space or
 //! data limit), like the other goport bins.
 //! PORT: Go `osSys` and `newSystem` (cmd/tsc/sys.go) are ported as
 //! `OsSystem` and `new_os_system` in execute/tsc/compile.rs.
@@ -115,7 +115,7 @@ fn main() -> MainResult {
     goport_cell::windows::enable_escape_codes();
     install_panic_hook();
     // The thread ends the process itself once `run_main` has written the
-    // output, so the exit does not wait for the thread stacks (up to 512 MiB
+    // output, so the exit does not wait for the thread stacks (up to 1 GiB
     // each, `max_stack_size`) to unmap, the thread-local destructors or the
     // join. It is the goroutine of Go's `runWithSignals`. A thread that cannot
     // start ends the process as the Go runtime does (`GoThread`).
