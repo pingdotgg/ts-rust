@@ -1919,7 +1919,9 @@ impl Checker {
         }
         let related = std::mem::take(&mut diagnostic.related_information);
         if let Some(stored) = self.add_diagnostic(diagnostic) {
-            stored.related_information.extend(related);
+            if !related.is_empty() {
+                stored.related_information.extend(related.iter().cloned());
+            }
         }
     }
 

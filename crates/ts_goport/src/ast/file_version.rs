@@ -588,7 +588,7 @@ pub(crate) fn diagnostic_file_versions<'a>(
         if !d.file.is_nil() {
             files.push(d.file.file_index());
         }
-        for d in d.message_chain.iter().chain(&d.related_information) {
+        for d in d.message_chain.iter().chain(d.related_information.iter()) {
             note(d, files);
         }
     }

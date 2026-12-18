@@ -4974,14 +4974,15 @@ fn compact_and_merge_related_infos(diagnostics: Vec<Diagnostic>) -> Vec<Diagnost
         while let Some(other) =
             diagnostics.next_if(|other| equal_diagnostics_no_related_info(&d, other))
         {
-            d.related_information.extend(other.related_information);
+            d.related_information
+                .extend(other.related_information.iter().cloned());
             n += 1;
         }
         if n > 1 {
             // Go: compiler/program.go:1714 slices.SortFunc(relatedInfos, ast.CompareDiagnostics)
-            crate::gostd::slices::sort_func(&mut d.related_information, compare_diagnostics);
-            d.related_information
-                .dedup_by(|b, a| equal_diagnostics(a, b));
+            let related: &mut Vec<Diagnostic> = &mut d.related_information;
+            crate::gostd::slices::sort_func(related, compare_diagnostics);
+            related.dedup_by(|b, a| equal_diagnostics(a, b));
         }
         result.push(d);
     }

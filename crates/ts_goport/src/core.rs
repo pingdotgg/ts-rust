@@ -80,7 +80,7 @@ pub struct Diagnostic {
     pub message_text: String,
     pub message_args: Vec<String>,
     pub message_chain: Vec<Diagnostic>,
-    pub related_information: Vec<Diagnostic>,
+    pub related_information: RelatedDiagnostics,
     pub reports_unnecessary: bool,
     pub reports_deprecated: bool,
     /// Go `skippedOnNoEmit`: dropped from semantic diagnostics when noEmit is set.
@@ -89,6 +89,32 @@ pub struct Diagnostic {
     /// resolution diagnostic chain. `Arc` because diagnostics cross the
     /// checker threads.
     pub repopulate_info: Option<std::sync::Arc<crate::ast::RepopulateDiagnosticInfo>>,
+}
+
+/// The related information of a diagnostic. All levels of a message chain have the
+/// same list, as in Go, where they have the same slice: a chain can have thousands
+/// of levels and as many related diagnostics. A change makes a copy for its owner.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RelatedDiagnostics(Option<std::sync::Arc<Vec<Diagnostic>>>);
+
+impl From<Vec<Diagnostic>> for RelatedDiagnostics {
+    fn from(list: Vec<Diagnostic>) -> Self {
+        RelatedDiagnostics((!list.is_empty()).then(|| list.into()))
+    }
+}
+
+impl std::ops::Deref for RelatedDiagnostics {
+    type Target = Vec<Diagnostic>;
+    fn deref(&self) -> &Vec<Diagnostic> {
+        static NONE: Vec<Diagnostic> = Vec::new();
+        self.0.as_deref().unwrap_or(&NONE)
+    }
+}
+
+impl std::ops::DerefMut for RelatedDiagnostics {
+    fn deref_mut(&mut self) -> &mut Vec<Diagnostic> {
+        std::sync::Arc::make_mut(self.0.get_or_insert_default())
+    }
 }
 
 /// Go `...any` diagnostic arguments. Go formats each with `%v`; we use

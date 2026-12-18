@@ -1455,8 +1455,10 @@ pub fn attach_file_to_diagnostics(
         let name = Name::from(file_name).as_str();
         for d in &mut diagnostics {
             d.set_file(file, name);
-            for r in &mut d.related_information {
-                r.set_file(file, name);
+            if !d.related_information.is_empty() {
+                for r in d.related_information.iter_mut() {
+                    r.set_file(file, name);
+                }
             }
         }
     }

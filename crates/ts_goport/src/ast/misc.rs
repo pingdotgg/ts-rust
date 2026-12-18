@@ -364,7 +364,7 @@ impl Diagnostic {
 
     // Go: ast/diagnostic.go:100 SetRelatedInfo
     pub fn set_related_info(&mut self, related_information: Vec<Diagnostic>) -> &mut Self {
-        self.related_information = related_information;
+        self.related_information = related_information.into();
         self
     }
 
@@ -569,7 +569,7 @@ pub fn new_diagnostic_from_serialized(
         message_text: String::new(),
         message_args,
         message_chain,
-        related_information,
+        related_information: related_information.into(),
         reports_unnecessary,
         reports_deprecated,
         skipped_on_no_emit,
@@ -610,7 +610,7 @@ pub fn new_diagnostic_from_text(
         message_text: String::new(),
         message_args: Vec::new(),
         message_chain,
-        related_information,
+        related_information: related_information.into(),
         reports_unnecessary,
         reports_deprecated,
         skipped_on_no_emit: false,
@@ -667,7 +667,7 @@ pub fn new_diagnostic(
         message_text: String::new(),
         message_args: args,
         message_chain: Vec::new(),
-        related_information: Vec::new(),
+        related_information: crate::core::RelatedDiagnostics::default(),
         reports_unnecessary: message.reports_unnecessary(),
         reports_deprecated: message.reports_deprecated(),
         skipped_on_no_emit: false,
@@ -685,9 +685,8 @@ pub fn new_diagnostic_chain(
     if let Some(chain) = chain {
         let related_information = chain.related_information.clone();
         let mut result = new_diagnostic(chain.file, chain.loc(), message, args);
-        result
-            .add_message_chain(Some(chain))
-            .set_related_info(related_information);
+        result.add_message_chain(Some(chain));
+        result.related_information = related_information;
         return result;
     }
     new_diagnostic(Node::NIL, TextRange::new(0, 0), message, args)
@@ -731,7 +730,7 @@ pub fn new_external_diagnostic(
         message_text: message_text.to_string(),
         message_args: Vec::new(),
         message_chain: Vec::new(),
-        related_information: Vec::new(),
+        related_information: crate::core::RelatedDiagnostics::default(),
         reports_unnecessary: false,
         reports_deprecated: false,
         skipped_on_no_emit: false,
