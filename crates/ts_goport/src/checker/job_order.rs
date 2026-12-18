@@ -87,6 +87,7 @@ pub struct JobOrder {
     pub vain_trials: u32,
     /// How much work the job has done (`Checker::count_work`).
     pub work: u32,
+    pub limits: JobLimits,
     /// When the job began the variances that it computes now, and how much work
     /// it had done then.
     pub variances_from: (Time, u32),
@@ -160,10 +161,11 @@ pub struct JobOrder {
     asks: Cell<u32>,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
-    /// PERF: what `Checker::last_import_of` has found.
-    last_files: RefCell<FxHashMap<TypeId, Node>>,
-    /// PERF: `Checker::all_parts_of` of the types on the stacks.
-    parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
+    /// PERF: what `Checker::last_file_of` has found, and if that is a file before
+    /// the one of the job.
+    last_files: RefCell<FxHashMap<TypeId, (Node, bool)>>,
+    /// PERF: `Checker::parts_since` of the types on the stacks, with its `since`.
+    parts: RefCell<FxHashMap<TypeId, (u32, Box<[u32]>)>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
     /// PERF: the sources and unions for which `Checker::is_constraint_related` has
@@ -211,6 +213,58 @@ impl First {
             is_public: false,
             is_needed: true,
         }
+    }
+}
+
+/// How much work (`Checker::count_work`) the check of one file can do in a store.
+#[derive(Clone, Copy)]
+pub struct JobLimits {
+    /// More of it takes longer than a check of the whole program as Go does it
+    /// (`Checker::end_long_job`).
+    work: u32,
+    /// The work after which `end_long_job` decides: first a part of `work`.
+    next: u32,
+    /// The work of all guesses (`Checker::guess`). Then the file is checked a second
+    /// time.
+    pub guessed: u32,
+}
+
+impl Default for JobLimits {
+    fn default() -> JobLimits {
+        JobLimits {
+            work: u32::MAX,
+            next: u32::MAX,
+            guessed: MOST_GUESSED,
+        }
+    }
+}
+
+// PERF: the file of the 11 benchmark projects with the most work in guesses has 13,149.
+const MOST_GUESSED: u32 = 40_000;
+
+impl JobLimits {
+    /// For a program with this number of nodes in the files that are checked.
+    // PERF: 1,000 units take 3 ms. The file of the 11 benchmark projects that comes
+    // nearest does 55% of `work` (the server of tRPC). In a small program a second
+    // check takes less time than many guesses: `nodes.ts` of @types/three made 100,486
+    // units in 0.23 s, and its check takes 0.01 s.
+    #[must_use]
+    pub fn of_program(nodes: u64) -> JobLimits {
+        let sum = |first: u64, more: u64, most: u32| (first + more).min(most.into()) as u32;
+        let limits = JobLimits {
+            work: sum(40_000, nodes / 3, u32::MAX),
+            guessed: sum(5_000, nodes / 8, MOST_GUESSED),
+            ..JobLimits::default()
+        };
+        limits.of_new_job()
+    }
+
+    fn of_new_job(self) -> JobLimits {
+        let next = match self.work {
+            u32::MAX => u32::MAX,
+            work => work / 4 * 3,
+        };
+        JobLimits { next, ..self }
     }
 }
 
@@ -621,6 +675,7 @@ impl Checker {
             has_told: before.has_told,
             has_outputs: before.has_outputs,
             told_private: before.told_private,
+            limits: before.limits.of_new_job(),
             ..JobOrder::default()
         };
         if is_new {
@@ -706,16 +761,17 @@ impl Checker {
         if !self.shared_rules.imports || self.is_of_start(t) {
             return Node::NIL;
         }
-        if let Some(&import) = self.job_order.last_files.borrow().get(&t) {
-            return import;
-        }
-        let mut last = Node::NIL;
-        self.last_file_of(t, &mut last, &mut BUDGET.clone());
-        let own = self.job_order.file;
-        let is_before = last.is_some() && own.is_some() && self.compare_nodes(last, own) < 0;
-        let import = if is_before { last } else { Node::NIL };
-        self.job_order.last_files.borrow_mut().insert(t, import);
-        import
+        let known = self.job_order.last_files.borrow().get(&t).copied();
+        let (last, is_before) = known.unwrap_or_else(|| {
+            let mut last = Node::NIL;
+            self.last_file_of(t, &mut last, &mut BUDGET.clone());
+            let own = self.job_order.file;
+            let is_before = last.is_some() && own.is_some() && self.compare_nodes(last, own) < 0;
+            let mut last_files = self.job_order.last_files.borrow_mut();
+            last_files.insert(t, (last, is_before));
+            (last, is_before)
+        });
+        if is_before { last } else { Node::NIL }
     }
 
     /// Sets `last` to the last checked file that `t` needs (`last_import_of`).
@@ -725,7 +781,7 @@ impl Checker {
         }
         *budget -= 1;
         let own = self.job_order.file;
-        let mut add = |declaration: Node| {
+        let add = |declaration: Node, last: &mut Node, budget: &mut u32| {
             let file = get_source_file_of_node(declaration);
             if file != *last
                 && (last.is_nil() || self.compare_nodes(*last, file) < 0)
@@ -743,19 +799,27 @@ impl Checker {
             if symbol.is_some()
                 && let Some(&declaration) = symbol.declarations().first()
             {
-                add(declaration);
+                add(declaration, last, budget);
             }
         }
         // Some types are found by their type node, not only by names.
         if t.object_flags().intersects(ObjectFlags::REFERENCE) {
             let node = t.as_type_reference().node();
             if node.is_some() {
-                add(node);
+                add(node, last, budget);
             }
         } else if t.flags().intersects(TypeFlags::CONDITIONAL) {
-            add(t.as_conditional_type().root().node());
+            add(t.as_conditional_type().root().node(), last, budget);
         }
-        self.for_each_part(t, &mut |part| self.last_file_of(part, last, budget));
+        self.for_each_part(t, &mut |part| {
+            // PERF: the types of a chain have each other as parts.
+            let known = self.job_order.last_files.borrow().get(&part).copied();
+            match known {
+                Some((file, _)) if file.is_some() => add(file, last, budget),
+                Some(_) => {}
+                None => self.last_file_of(part, last, budget),
+            }
+        });
     }
 
     /// The import with a declaration that is in evaluation now, such as the
@@ -874,6 +938,37 @@ impl Checker {
                 self.stop_workers("too many values that only one job knows");
             }
         }
+    }
+
+    /// Has the job done so much work that `end_long_job` must decide?
+    #[inline(always)]
+    pub(super) fn is_long_job(&self) -> bool {
+        HAS_STORE && self.job_order.work > self.job_order.limits.next
+    }
+
+    /// The first time a check of the whole program begins on the threads that have no
+    /// file. Later the pass ends, and who asks ends what it does (true). A comparison or
+    /// an instantiation in a store costs up to four times as much as in a checker of Go,
+    /// when no other job can use what it finds.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn end_long_job(&mut self) -> bool {
+        let limits = &mut self.job_order.limits;
+        if self.is_stopped.is_none() {
+            // The pass has ended, and somebody needs the types of this checker.
+            limits.next = u32::MAX;
+            return false;
+        }
+        if limits.next < limits.work {
+            limits.next = limits.work;
+            if let Some(signs) = &self.early_signs {
+                signs.doubt(Doubt::Perhaps);
+            }
+            return false;
+        }
+        self.stop_workers("one file costs more than a check of the program");
+        self.never_final();
+        true
     }
 
     /// Moves when the running computation asks for something that the job notes
@@ -1247,21 +1342,37 @@ impl Checker {
     /// Is `part` in `t` (`for_each_part`)? Then it is older in each order. No type
     /// of the start.
     fn contains_part(&self, t: TypeId, part: TypeId) -> bool {
-        let mut parts = self.job_order.parts.borrow_mut();
-        let parts = parts.entry(t).or_insert_with(|| self.all_parts_of(t));
+        // PERF: no type of this checker is older than its parts. So a walk that looks
+        // for one of them does not go into types that are older.
+        let is_own = |t: TypeId| self.type_ids.is_of_job(t.number());
+        let since = if is_own(part) { part.number() } else { 0 };
+        if t.number() < since && is_own(t) {
+            return false;
+        }
+        let mut known = self.job_order.parts.borrow_mut();
+        let (known_since, parts) = known.entry(t).or_insert((u32::MAX, Box::default()));
+        if since < *known_since {
+            (*known_since, *parts) = (since, self.parts_since(t, since));
+        }
         parts.binary_search(&part.number()).is_ok()
     }
 
-    /// The numbers of the parts of `t` and of their parts, sorted. At most
-    /// `BUDGET`, and none of the start: these have only parts of the start.
-    fn all_parts_of(&self, t: TypeId) -> Box<[u32]> {
-        let mut parts: Vec<TypeId> = vec![t];
-        let mut seen: FxHashSet<TypeId> = FxHashSet::default();
+    /// The numbers of the parts of `t` and of their parts, sorted. At most `BUDGET`,
+    /// and none of the start: these have only parts of the start. Without the types of
+    /// this job that are older than the type with the number `since`, and their parts.
+    fn parts_since(&self, t: TypeId, since: u32) -> Box<[u32]> {
+        let mut parts: SmallVec<[TypeId; 32]> = SmallVec::new();
+        parts.push(t);
         let mut next = 0;
         while let Some(&t) = parts.get(next) {
             next += 1;
             self.for_each_part(t, &mut |part| {
-                if parts.len() <= BUDGET as usize && !self.is_of_start(part) && seen.insert(part) {
+                let number = part.number();
+                if parts.len() <= BUDGET as usize
+                    && !self.is_of_start(part)
+                    && (number >= since || !self.type_ids.is_of_job(number))
+                    && !parts[1..].contains(&part)
+                {
                     parts.push(part);
                 }
             });

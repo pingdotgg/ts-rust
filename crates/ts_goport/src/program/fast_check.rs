@@ -71,6 +71,7 @@
 //!   (`Checker::is_stopped`);
 //! - the checks after a sign cost too much, or too many values are for one job
 //!   only (`Checker::tell_private_values`);
+//! - one file costs more than the check of the program (`Checker::end_long_job`);
 //! - an output of a file with a sign or a cycle is not the same in each order
 //!   (`file_jobs::answer_in_job`);
 //! - with `noEmitOnError`, an error is not in each order;
@@ -99,7 +100,7 @@ use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, FileDoubt, ForeignNodes, IMPLICIT_ANY_CODES, Others};
 use crate::checker::frames::{JobEnds, Related};
-use crate::checker::job_order::{Budget, Doubt, EarlySigns, First, Firsts, Loops};
+use crate::checker::job_order::{Budget, Doubt, EarlySigns, First, Firsts, JobLimits, Loops};
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::frontend::compiler::ImportGraph;
@@ -600,6 +601,7 @@ impl Pass {
         while let Some(i) = self.next() {
             let file = self.files[i];
             with_checker_at(me, |checker| {
+                checker.job_order.limits = JobLimits::of_program(self.checked_nodes);
                 #[cfg(debug_assertions)]
                 if let Some(mut job) = checker.ask_random(file, &self.files) {
                     self.add_errors_for_others(usize::MAX, job.public_errors());
