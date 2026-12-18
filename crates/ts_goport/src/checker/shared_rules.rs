@@ -403,6 +403,10 @@ pub(super) const WORK_OF_ONE: u32 = 2_000;
 pub(super) const WORK_OF_UNION: u32 = 4 * WORK_OF_ONE;
 const MORE_FOR_ONE: u32 = 25_000;
 const WORK_OF_VARIANCE: u32 = 5_500;
+/// The most work of all guesses of a file. Then it is checked a second time.
+// PERF: `nodes.ts` of @types/three made 100,486 units in 0.23 s, and its check takes
+// 0.01 s. The file of the 11 benchmark projects with the most work has 13,149.
+const MOST_GUESSED: u32 = 40_000;
 /// The most work of the run that looks below (`OpenEnd`). PERF: with as much as
 /// the first run typeorm took 1.7% more. Only small types need it so far.
 const WORK_BELOW: u32 = 100;
@@ -868,11 +872,20 @@ impl Checker {
         if self.is_checked_again() {
             return None;
         }
+        let is_outer = !self.is_guess();
+        if is_outer && self.job_order.guessed >= MOST_GUESSED {
+            self.first_decides();
+            return None;
+        }
+        let before = self.job_order.work;
         let has_cycle = self.cycle_decides;
         let outer_closes_cycle = std::mem::take(&mut self.job_order.closes_cycle);
         let result = self.with_most_work(most, |c| c.try_out(run).0);
         self.cycle_decides = has_cycle;
         let closes_cycle = std::mem::replace(&mut self.job_order.closes_cycle, outer_closes_cycle);
+        if is_outer {
+            self.job_order.guessed += self.job_order.work - before;
+        }
         result.filter(|_| !closes_cycle)
     }
 

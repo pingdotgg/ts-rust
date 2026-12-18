@@ -95,6 +95,10 @@ pub struct JobOrder {
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
+    /// How much work its guesses have done (`Checker::guess`).
+    pub guessed: u32,
+    /// The part of it that is for questions about other files.
+    work_for_others: u32,
     /// The same for its types (`Checker::type_count`), or 0.
     pub guess_types: u32,
     /// A trial has found that a value needs itself which was in evaluation before
@@ -172,6 +176,13 @@ fn is_infer_type(t: TypeId) -> bool {
         && t.symbol().is_some()
         && t.symbol().declarations().into_iter().any(is_infer)
 }
+/// The most work of a job for its questions about other files
+/// (`Checker::find_for_others`). Without an answer it takes the careful way.
+// PERF: all paths into an object (`Paths<T, 10>`) as the type of a parameter took
+// 3,528 questions with 2,270,427 units of work, 7 s. The file of the 11 benchmark
+// projects with the most work needs 13,149.
+const MOST_FOR_OTHERS: u32 = 20_000;
+
 /// A question of `Checker::note_first` about a conditional type: did a file ask
 /// for it as a restrictive form before it asked for its distributive constraint?
 const FORM_FIRST: &str = "form first";
@@ -710,6 +721,7 @@ impl Checker {
             return;
         }
         *budget -= 1;
+        let own = self.job_order.file;
         let mut add = |declaration: Node| {
             let file = get_source_file_of_node(declaration);
             if file != *last
@@ -717,6 +729,11 @@ impl Checker {
                 && !skip_type_checking(file, false)
             {
                 *last = file;
+                // PERF: no import then. A tuple that grows with each step has walks
+                // through all of its elements.
+                if own.is_some() && self.compare_nodes(file, own) >= 0 {
+                    *budget = 0;
+                }
             }
         };
         for symbol in [t.symbol(), t.alias().symbol()] {
@@ -1760,15 +1777,22 @@ impl Checker {
     pub fn find_for_others<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
         // Each level of a chain asks again in a guess, so without a limit the work
         // doubles with each level.
-        if self.is_guess() && self.count_work(1) {
+        let is_inner = self.is_guess();
+        if is_inner && self.count_work(1)
+            || !is_inner && self.job_order.work_for_others >= MOST_FOR_OTHERS
+        {
             return None;
         }
         let looks = std::mem::replace(&mut self.job_order.looks_for_others, true);
+        let before = self.job_order.work;
         let result = self.guess(most, |c| {
             let result = run(c);
             (!c.has_read_unfinished()).then_some(result)
         });
         self.job_order.looks_for_others = looks;
+        if !is_inner {
+            self.job_order.work_for_others += self.job_order.work - before;
+        }
         result.flatten()
     }
 
