@@ -949,7 +949,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     }
 
     /// The running computation ends, after `is_alone`.
-    #[inline(always)]
+    #[inline(never)] // Each kind of slot has a caller.
     pub fn end_alone(&mut self) {
         let running = self.pop();
         self.end_low(&running);
