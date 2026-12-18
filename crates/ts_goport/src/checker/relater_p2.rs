@@ -236,7 +236,13 @@ const ALL_KNOWN: u32 = u32::MAX;
 
 /// Are these the bits of all types of a group with `len` types?
 fn knows_all(known: u32, len: usize) -> bool {
-    known.count_ones() as usize >= len
+    known == ALL_KNOWN || known.count_ones() as usize >= len
+}
+
+/// Is this the bit of the type at `i` of its group? The types after the first 32 have
+/// no bit.
+fn knows(known: u32, i: usize) -> bool {
+    known == ALL_KNOWN || i < u32::BITS as usize && known >> i & 1 != 0
 }
 
 /// Not how deep the failure is: a comparison in a doubt does not know that.
@@ -1808,7 +1814,7 @@ impl Checker {
             self.note_first(first, if is_right { first } else { symbol });
         }
         for (i, &member) in group.iter().enumerate() {
-            if is_right && known & 1 << i == 0 || self.has_checked(Once::Variances, member) {
+            if is_right && !knows(known, i) || self.has_checked(Once::Variances, member) {
                 continue;
             }
             if asks_itself {
@@ -2511,7 +2517,7 @@ impl Checker {
             let group = self.get(links.group());
             let find = || group.iter().position(|&it| it == symbol);
             let i = *place.get_or_insert_with(|| find().unwrap_or(0));
-            if asked.known & 1 << i != 0 {
+            if knows(asked.known, i) {
                 return;
             }
         }
