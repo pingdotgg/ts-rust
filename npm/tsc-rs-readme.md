@@ -3,8 +3,8 @@
 A Rust port of the TypeScript 7 compiler (`tsc`).
 
 It is a direct port of Microsoft's native TypeScript compiler, which is written in Go. On the
-projects we test, it gives the same diagnostics and output as that compiler, and it is faster. The
-[repository](https://github.com/pingdotgg/ts-rust#status) has the numbers.
+projects we test, it gives the same diagnostics and output as that compiler. It is faster on most of them, but not in
+`tsc -b` with 200 small projects. The [repository](https://github.com/pingdotgg/ts-rust#status) has the numbers.
 
 This is an early release. Report problems at https://github.com/pingdotgg/ts-rust/issues.
 
@@ -131,6 +131,8 @@ When only `tsc-rs` is installed, the path is the `lib` folder of the platform pa
 - In `tsc -b`, when one project imports the output of another project without a project reference,
   `tsc-rs` can report TS2307 (cannot find module) where `tsc` happens to build the other project
   first. Add the reference to fix it.
+- `tsc -b` with 200 small projects takes longer than with `tsc` 7. See
+  [the times](https://github.com/pingdotgg/ts-rust#many-small-projects).
 - `--fast` can print a wrong error, or lose one. Please report it when `--fast` and a run without it do not agree.
 
 The [repository](https://github.com/pingdotgg/ts-rust#known-problems) has the full list.
