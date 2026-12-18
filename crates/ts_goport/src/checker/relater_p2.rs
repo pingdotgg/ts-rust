@@ -70,9 +70,14 @@ pub(crate) struct OpenVariances {
     /// The variances that the running test has computed, also in a run that is
     /// forgotten, each once (`Checker::begin_with`, `Checker::take_others`).
     tested: Others,
-    /// What the running test has compared: two types of one generic type or alias
-    /// (`Checker::add_odd_failures`).
-    compared: Vec<(TypeId, TypeId)>,
+    /// How often a comparison has read something that Go does not find there later:
+    /// variances that are open, or a result from such a read (`Checker::note_compared`).
+    // PERF: without it a test compares each two types again (playwright: 0.4%).
+    open_reads: u32,
+    /// The results of the running test with such a read (`Checker::add_odd_results`).
+    compared: Vec<(TypeId, TypeId, IntersectionState)>,
+    /// Their keys.
+    compared_keys: FxHashSet<RelationKey>,
     /// What the running proof of a circle has found for types outside of it
     /// (`Checker::note_others`).
     pub(super) others: Others,
@@ -191,16 +196,32 @@ pub(super) struct AskedTable {
     time: Time,
 }
 
-/// The result for two marker types (`Checker::compared_markers`), or an odd failure
-/// (`Checker::add_odd_failures`).
+/// The result for two marker types (`Checker::compared_markers`), or an odd one
+/// (`Checker::add_odd_results`).
 struct ComparedPair {
     source: TypeId,
     target: TypeId,
+    state: IntersectionState,
     key: RelationKey,
     result: RelationComparisonResult,
     /// The variances say something else.
     is_odd: bool,
 }
+
+impl ComparedPair {
+    /// The row that it has in a table, which is sorted (`Checker::set_table`).
+    fn place_in_table(&self) -> [u32; IN_FRONT] {
+        [self.source.bits(), self.target.bits(), self.state.0]
+    }
+}
+
+/// How many numbers a row of a table has in front of its results.
+const IN_FRONT: usize = 3;
+
+/// How many comparisons `Checker::compare_again` makes at most for each result. Without an
+/// answer the result counts as odd, and that is never wrong: it only stays in the table.
+// PERF: nearly all need 1 or 2. Two types of trpc and sentry need 40.
+const MOST_AGAIN: u32 = 8;
 
 /// How long `Checker::variance_group` gets at most when it stays in this job. It has
 /// a type once for each time that it was computed.
@@ -219,14 +240,32 @@ fn knows_all(known: u32, len: usize) -> bool {
 }
 
 /// Not how deep the failure is: a comparison in a doubt does not know that.
-fn has_same_result(a: &ComparedPair, b: &ComparedPair) -> bool {
+fn is_same_result(a: RelationComparisonResult, b: RelationComparisonResult) -> bool {
     let flags = RelationComparisonResult::FAILED | RelationComparisonResult::REPORTS_MASK;
-    a.key == b.key && a.result & flags == b.result & flags
+    a & flags == b & flags
+}
+
+fn has_same_result(a: &ComparedPair, b: &ComparedPair) -> bool {
+    a.key == b.key && is_same_result(a.result, b.result)
 }
 
 fn has_equal_pairs(a: &[ComparedPair], b: &[ComparedPair]) -> bool {
     let has = |it: &ComparedPair| b.iter().any(|other| has_same_result(it, other));
     a.len() == b.len() && a.iter().all(has)
+}
+
+/// How many of the numbers below `len` are `is_before`: these are the first ones.
+fn partition(len: usize, is_before: impl Fn(usize) -> bool) -> usize {
+    let (mut start, mut end) = (0, len);
+    while start < end {
+        let middle = usize::midpoint(start, end);
+        if is_before(middle) {
+            start = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    start
 }
 
 /// `a` and `b` are for two orders of the types. Has a later comparison the same
@@ -1685,6 +1724,7 @@ impl Checker {
     /// So each file has to find out itself.
     fn sees_open_variances(&mut self, symbol: SymbolId) {
         self.tests_outside(symbol);
+        self.note_open_read();
         let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
         let resolution = self.type_resolutions.last();
         if let (Some(open), Some(resolution)) = (open, resolution)
@@ -2121,7 +2161,7 @@ impl Checker {
             for (_, target) in
                 others.filter(|&(j, it)| i != j && (it.symbol, it.parameter) == group)
             {
-                let pair = self.known_pair(source.t, target.t);
+                let pair = self.known_pair(source.t, target.t, IntersectionState::NONE);
                 if pair.result != RelationComparisonResult::NONE {
                     pairs.push(pair);
                 }
@@ -2160,7 +2200,7 @@ impl Checker {
                 });
                 c.take_others(group);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
-                c.add_odd_failures(&mut pairs);
+                c.add_odd_results(first, &mut pairs);
                 for (it, i) in group.iter().zip(0..u32::BITS) {
                     let slot = c.find_variance_links(it.symbol).variances();
                     known |= u32::from(!c.get(slot).is_nil()) << i;
@@ -2196,13 +2236,18 @@ impl Checker {
         (is_right, pairs, known)
     }
 
-    fn known_pair(&mut self, source: TypeId, target: TypeId) -> ComparedPair {
-        let state = IntersectionState::NONE;
+    fn known_pair(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        state: IntersectionState,
+    ) -> ComparedPair {
         let (key, _) = self.get_relation_key(source, target, state, false, false);
         let result = self.related(RelationKind::Assignable, key);
         ComparedPair {
             source,
             target,
+            state,
             key,
             result,
             is_odd: false,
@@ -2210,28 +2255,88 @@ impl Checker {
     }
 
     /// Finds the results in `pairs` that do not fit to the variances (`is_odd`), and adds
-    /// the other failures of the running test that do not.
+    /// the other results of the running test that do not. It has begun with `first`.
     ///
-    /// Go keeps each failure, also one from the time when a type of the circle had
-    /// another result: `readonly Panel<SUB>[]` is no `readonly Panel<SUPER>[]`, but
-    /// `Panel` is covariant. It finds it when it computes other variances after that.
-    fn add_odd_failures(&mut self, pairs: &mut Vec<ComparedPair>) {
+    /// Go keeps each result, also one from the time when a type of the circle had other
+    /// variances: `readonly Panel<SUB>[]` is no `readonly Panel<SUPER>[]`, but `Panel` is
+    /// covariant. It finds it when it computes other variances after that. The two types
+    /// can be of any kind, as `Panel<SUB> | undefined` or a function with a `Panel`.
+    fn add_odd_results(&mut self, first: &VarianceStackEntry, pairs: &mut Vec<ComparedPair>) {
         for it in &mut *pairs {
             let has_failed = it.result.intersects(RelationComparisonResult::FAILED);
             it.is_odd = has_failed == self.is_related_by_variances(it.source, it.target);
         }
-        for (source, target) in std::mem::take(&mut self.open_variances.compared) {
-            let pair = self.known_pair(source, target);
-            if pair.result.intersects(RelationComparisonResult::FAILED)
-                && pairs.iter().all(|it| it.key != pair.key)
-                && self.is_related_by_variances(source, target)
+        let mut seen: FxHashSet<_> = pairs.iter().map(|it| it.key).collect();
+        let mut others = Vec::new();
+        for (source, target, state) in std::mem::take(&mut self.open_variances.compared) {
+            let pair = self.known_pair(source, target, state);
+            // A public result is the same in each order.
+            if pair.result != RelationComparisonResult::NONE
+                && seen.insert(pair.key)
+                && self.related_in_store(RelationKind::Assignable, pair.key)
+                    == RelationComparisonResult::NONE
             {
-                pairs.push(ComparedPair {
-                    is_odd: true,
-                    ..pair
-                });
+                others.push(pair);
             }
         }
+        // A comparison finds the odd results, so there can be more with these.
+        while !others.is_empty() {
+            let mut again = self.compare_again(first, &others).into_iter();
+            let len = pairs.len();
+            pairs.extend(others.extract_if(.., |it| {
+                it.is_odd = again
+                    .next()
+                    .is_none_or(|new| !is_same_result(it.result, new));
+                it.is_odd
+            }));
+            if pairs.len() == len {
+                break;
+            }
+        }
+    }
+
+    /// What a comparison of the types in `pairs` gives now, when the variances are known
+    /// and the results in `pairs` are not. Nothing when that takes too long.
+    fn compare_again(
+        &mut self,
+        first: &VarianceStackEntry,
+        pairs: &[ComparedPair],
+    ) -> Vec<RelationComparisonResult> {
+        let mut results = Vec::new();
+        // The test itself has asked for all that these comparisons need.
+        let tests_low = self.open_variances.tests_low;
+        self.try_variances(self.open_variances.test, |c| {
+            for it in pairs {
+                let slot = Related(RelationKind::Assignable, it.key);
+                c.set_unfinished(slot, RelationComparisonResult::NONE);
+            }
+            // As in a computation of other variances.
+            c.variance_stack.push(VarianceStackEntry {
+                time: c.now(),
+                ..first.clone()
+            });
+            let flags = c.reliability_flags;
+            let most = MOST_AGAIN * pairs.len() as u32;
+            let new = c.with_most_work(most, |c| {
+                let compare = |it: &ComparedPair| {
+                    c.reliability_flags = RelationComparisonResult::NONE;
+                    c.open_variances.order = c.open_variances.with_order;
+                    let result = match c.is_type_assignable_to(it.source, it.target) {
+                        true => RelationComparisonResult::SUCCEEDED,
+                        false => RelationComparisonResult::FAILED,
+                    };
+                    c.open_variances.order = None;
+                    result | c.reliability_flags
+                };
+                pairs.iter().map(compare).collect()
+            });
+            results = new.unwrap_or_default();
+            c.reliability_flags = flags;
+            c.variance_stack.pop();
+            true
+        });
+        self.open_variances.tests_low = tests_low;
+        results
     }
 
     /// Do the known variances and the known results for the type arguments say that
@@ -2249,10 +2354,11 @@ impl Checker {
             false => self.get(t.as_type_reference().resolved_type_arguments()),
         };
         let (sources, targets) = (arguments(source), arguments(target));
+        let markers = (self.marker_sub_type, self.marker_super_type);
         let mut is_related = |source, target| {
-            source == target || {
-                let result = self.known_pair(source, target).result;
-                result.intersects(RelationComparisonResult::SUCCEEDED)
+            source == target || (source, target) == markers || {
+                let pair = self.known_pair(source, target, IntersectionState::NONE);
+                pair.result.intersects(RelationComparisonResult::SUCCEEDED)
             }
         };
         let mut arguments = sources.iter().zip(&targets).zip(&variances);
@@ -2367,16 +2473,17 @@ impl Checker {
                 self.note_first_early((at, "table"), column);
             }
         }
+        let mut rows: Vec<_> = lists.iter().copied().flatten().collect();
+        rows.sort_unstable_by_key(|it| it.place_in_table());
+        rows.dedup_by_key(|it| it.place_in_table());
+        let results: Vec<FxHashMap<_, _>> = lists
+            .iter()
+            .map(|list| list.iter().map(|it| (it.key, it.result.0)).collect())
+            .collect();
         let mut table = vec![lists.len() as u32];
-        let mut seen = FxHashSet::default();
-        for it in lists.iter().copied().flatten() {
-            if seen.insert(it.key) {
-                table.extend([it.source.bits(), it.target.bits()]);
-                table.extend(lists.iter().map(|list| {
-                    let result = list.iter().find(|other| other.key == it.key);
-                    result.map_or(0, |other| other.result.0)
-                }));
-            }
+        for it in rows {
+            table.extend(it.place_in_table());
+            table.extend(results.iter().map(|list| list.get(&it.key).unwrap_or(&0)));
         }
         let _ = self.set(self.find_variance_links(at).pairs(), self.list(&table));
     }
@@ -2426,6 +2533,45 @@ impl Checker {
         }
     }
 
+    /// How many open reads this job has made, when a test of a circle runs
+    /// (`OpenVariances::open_reads`).
+    #[inline]
+    pub(super) fn reads_in_test(&self) -> Option<u32> {
+        (self.open_variances.test != VarianceTest::None).then_some(self.open_variances.open_reads)
+    }
+
+    /// What the running comparison has found is not what it finds later in each order.
+    #[inline]
+    pub(super) fn note_open_read(&mut self) {
+        self.open_variances.open_reads += 1;
+    }
+
+    /// A comparison of a test reads the known result for `key`.
+    #[cold]
+    pub(super) fn note_known_in_test(&mut self, key: RelationKey) {
+        if self.open_variances.compared_keys.contains(&key) {
+            self.note_open_read();
+        }
+    }
+
+    /// A comparison of a test has ended, and before it there were `open_reads`. Without a
+    /// new one it says what each later comparison says.
+    #[cold]
+    pub(super) fn note_compared(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        state: IntersectionState,
+        key: RelationKey,
+        open_reads: u32,
+    ) {
+        if self.open_variances.open_reads != open_reads
+            && self.open_variances.compared_keys.insert(key)
+        {
+            self.open_variances.compared.push((source, target, state));
+        }
+    }
+
     /// What Go knows of two marker types since it has computed the variances of
     /// their group (`set_table`).
     #[inline]
@@ -2433,33 +2579,37 @@ impl Checker {
         &mut self,
         source: TypeId,
         target: TypeId,
+        state: IntersectionState,
     ) -> RelationComparisonResult {
-        if self.open_variances.test != VarianceTest::None
-            && Self::generic_of(source, target).is_some()
-        {
-            self.open_variances.compared.push((source, target));
-        }
         if self.open_variances.tables.is_empty() {
             return RelationComparisonResult::NONE;
         }
-        self.find_in_tables(source, target)
+        self.find_in_tables(source, target, state)
     }
 
     #[inline(never)]
-    fn find_in_tables(&mut self, source: TypeId, target: TypeId) -> RelationComparisonResult {
+    fn find_in_tables(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        state: IntersectionState,
+    ) -> RelationComparisonResult {
         let Some(open) = self.variance_stack.last().map(|open| open.time) else {
             return RelationComparisonResult::NONE;
         };
-        let pair = [source.bits(), target.bits()];
+        let pair = [source.bits(), target.bits(), state.0];
         for i_asked in 0..self.open_variances.tables.len() {
             let asked = self.open_variances.tables[i_asked];
             let table = self.table_at(asked.at);
             let Some((&columns, rows)) = table.split_first() else {
                 continue;
             };
-            let mut rows = rows.chunks_exact(2 + columns as usize).zip(0..);
-            if let Some((row, i)) = rows.find(|(row, _)| row[..2] == pair) {
-                let result = RelationComparisonResult(row[2 + asked.column as usize]);
+            let len = IN_FRONT + columns as usize;
+            let row = |i: usize| &rows[i * len..(i + 1) * len];
+            let i = partition(rows.len() / len, |i| row(i)[..IN_FRONT] < pair[..]);
+            if i * len < rows.len() && row(i)[..IN_FRONT] == pair {
+                let result = RelationComparisonResult(row(i)[IN_FRONT + asked.column as usize]);
+                let i = i as u32;
                 // This job has asked for a second type of this group (`note_table`).
                 let mut later = self.open_variances.tables[i_asked + 1..].iter();
                 if result == RelationComparisonResult::NONE && later.any(|it| it.at == asked.at) {
@@ -2469,6 +2619,7 @@ impl Checker {
                 // the other columns (`test_columns`).
                 self.depends_on(open);
                 self.open_variances.table_reads += 1;
+                self.note_open_read();
                 let read = &mut self.open_variances.read_rows;
                 if !read.contains(&(asked, i)) {
                     read.push((asked, i));
@@ -2530,7 +2681,8 @@ impl Checker {
                     // The tests can read more rows.
                     let rows = self.open_variances.read_rows.iter();
                     let rows = rows.filter(|(it, _)| it.at == own.at).map(|&(_, row)| {
-                        let at = 1 + row * (2 + columns) + 2;
+                        let in_front = IN_FRONT as u32;
+                        let at = 1 + row * (in_front + columns) + in_front;
                         &table[at as usize..(at + columns) as usize]
                     });
                     let is_same =
@@ -2671,6 +2823,7 @@ impl Checker {
         let settled = self.open_variances.settled.len();
         let tested = std::mem::take(&mut self.open_variances.tested);
         let compared = std::mem::take(&mut self.open_variances.compared);
+        let compared_keys = std::mem::take(&mut self.open_variances.compared_keys);
         let counts = (self.instantiation_count, self.total_instantiation_count);
         let last_type = self.last_type_id();
         let frame = self.begin();
@@ -2689,6 +2842,7 @@ impl Checker {
         self.open_variances.settled.truncate(settled);
         self.open_variances.tested = tested;
         self.open_variances.compared = compared;
+        self.open_variances.compared_keys = compared_keys;
         self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
         self.unsettled = unsettled;

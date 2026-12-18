@@ -703,7 +703,7 @@ impl Checker {
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
             if entry == RelationComparisonResult::NONE && kind == RelationKind::Assignable {
-                entry = self.result_in_table(source, target);
+                entry = self.result_in_table(source, target, intersection_state);
             }
         } else if entry.intersects(RelationComparisonResult::FAILED)
             && !report_errors
@@ -722,7 +722,11 @@ impl Checker {
                 entry = self.known_failure(&mut rb, id, entry, failed_part(parts, is_by_others));
             }
         }
+        let open_reads = self.reads_in_test();
         if entry != RelationComparisonResult::NONE {
+            if open_reads.is_some() {
+                self.note_known_in_test(id);
+            }
             if report_errors
                 && entry.intersects(RelationComparisonResult::FAILED)
                 && !entry.intersects(RelationComparisonResult::OVERFLOW)
@@ -922,6 +926,7 @@ impl Checker {
                 );
             }
             self.depends_on(r.borrow().maybe_keys[0].1);
+            self.note_open_read();
             Ternary::MAYBE
         } else {
             _trace = self.tracer.map(|tr| {
@@ -1036,6 +1041,11 @@ impl Checker {
             rb.relation_count -= 1;
             drop(rb);
             self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, None);
+        }
+        if let Some(open_reads) = open_reads
+            && kind == RelationKind::Assignable
+        {
+            self.note_compared(source, target, intersection_state, id, open_reads);
         }
         self.end(frame);
         result

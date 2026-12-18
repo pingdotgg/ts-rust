@@ -1843,3 +1843,100 @@ fn inferred_types_are_those_of_go() {
         fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// Go keeps each result from the time when the variances of a circle of types were open,
+/// and the last one for two types counts: also for a union, an intersection or a function
+/// (`Checker::add_odd_results`, `Checker::settle_doubt`).
+#[test]
+fn a_circle_of_types_keeps_what_go_has_found_in_it() {
+    let config = r#"{ "compilerOptions": { "noEmit": true, "strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "types": [], "lib": ["es5"] }, "files": [FILES] }"#;
+    let programs: [(&str, &[(&str, &str)]); 3] = [
+        (
+            "use.ts(2,14): error TS2322",
+            &[
+                (
+                    "lib.ts",
+                    "export interface I0<T> { a: (x: T) => void; n0: I2<T> }
+export interface I1<T> { n0?: I0<T> }
+export interface I2<T> { n0: I1<T>; n1: I2<(x: T) => void> }
+export interface I3<T> { n1?: I0<T> }
+",
+                ),
+                (
+                    "use.ts",
+                    "import type { I3 } from \"./lib\";
+export const v1: I3<number> = null! as I3<unknown>;
+",
+                ),
+            ],
+        ),
+        (
+            "",
+            &[
+                (
+                    "lib.ts",
+                    "type Maybe<T> = T | undefined;
+export interface Repo<T> { tables: Table<Maybe<T>>; load: (from: Page<T | null>) => void }
+export interface Table<T> { rows: Partial<T>; page?: Page<Table<Maybe<T>>>; first: Page<T> }
+export declare class Page<V> { find: () => V; rows: Repo<V> }
+export interface Row<T> { value?: Page<T>; cells: { [P in keyof T]: T[P] } }
+",
+                ),
+                (
+                    "use.ts",
+                    "import type { Page, Row } from \"./lib\";
+export function a(from: Page<string>): Page<string | undefined> { return from; }
+export function b(from: Row<\"a\">): Row<string> { return from; }
+",
+                ),
+            ],
+        ),
+        (
+            "",
+            &[
+                (
+                    "box.ts",
+                    "import type { Both } from \"./both\";
+export declare class Box<T> { made: Both<(y: T) => string> }
+",
+                ),
+                (
+                    "both.ts",
+                    "import type { Box } from \"./box\";
+export type Both<T> = { b?: Box<T> & T };
+",
+                ),
+                (
+                    "use.ts",
+                    "import type { Both } from \"./both\";
+type One<T> = T & 1;
+export interface Empty<T> {}
+export type Use<T> = { b?: One<Both<T>> };
+declare function read(x: Use<Empty<string>>): string;
+export const k = read(null! as Use<string>);
+",
+                ),
+            ],
+        ),
+    ];
+    for (error, program) in programs {
+        let mut files: Vec<_> = (program.iter())
+            .map(|(name, text)| (name.to_string(), text.to_string()))
+            .collect();
+        let names: Vec<_> = files.iter().map(|(name, _)| format!("{name:?}")).collect();
+        files.push((
+            "tsconfig.json".into(),
+            config.replace("FILES", &names.join(", ")),
+        ));
+        let dir = scratch("circle_results", &files);
+        let want = stdout(&tsgo(&dir, &["--pretty", "false"], &[]));
+        assert_eq!(want.contains("error"), !error.is_empty(), "{want}");
+        assert!(want.starts_with(error), "{want}");
+        for threads in ["1", "4"] {
+            let vars = [("GOPORT_STORE_THREADS", threads)];
+            let output = tsgo(&dir, &["--fast", "--pretty", "false"], &vars);
+            assert_eq!(stdout(&output), want, "{threads} threads");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
