@@ -1239,8 +1239,7 @@ impl Checker {
     fn is_on_way_of_known(&mut self, t: TypeId) -> bool {
         // The chain of such a type is longer than the one of `t`.
         let depths = t.base_constraint_depth() + 1..TESTED_LEVEL as u8;
-        let can_have = |own: &ConstraintOfJob| !own.needs_order && depths.contains(&own.depth);
-        let mut next: Vec<TypeId> = self.job_order.constraints.types_with(&can_have).collect();
+        let mut next = (self.job_order.constraints).types_with_depth(depths.clone());
         if next.is_empty() {
             return false;
         }
@@ -1256,7 +1255,7 @@ impl Checker {
                 if on_way.find(t).is_some() {
                     return true;
                 }
-                next.extend(on_way.types_with(&can_have));
+                next.extend(on_way.types_with_depth(depths.clone()));
             }
             false
         });

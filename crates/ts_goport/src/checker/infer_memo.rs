@@ -48,8 +48,10 @@
 //!
 //! In a store the work stays for the next file, but not when it read a value
 //! with a cost (`costs`): each file must pay for that. And not when it asked
-//! for something that a job notes (`Checker::asks`): who takes the work asks
+//! for something that a job notes (`Checker::job_asks`): who takes the work asks
 //! for nothing. The job that did the work has the notes until it loses them.
+//! What a value says that it has asked for (`asks.rs`) stays with the work: who
+//! takes the work asks for the same.
 
 use crate::checker::infer_visits::{InferenceAction, InferenceKey, LastWalk, SecondWalk};
 use crate::prelude::*;
@@ -106,14 +108,14 @@ impl WalkCounts {
 /// `Checker::infer_memo`.
 #[derive(Default)]
 pub struct InferMemo {
-    /// The key of a walk to its job and the inferences after it
+    /// The key of a walk to its owner and the inferences after it
     /// (`push_inferences`). An empty list: it changed nothing.
-    walks: FxHashMap<Box<[u32]>, (u32, Box<[u32]>)>,
+    walks: FxHashMap<Box<[u32]>, (Owner, Box<[u32]>)>,
     /// The buffer of the last key of `walks`.
     key: Vec<u32>,
-    /// A call to its job and the calls that its action made: a range of
+    /// A call to its owner and the calls that its action made: a range of
     /// `calls`.
-    actions: ClearMap<ActionKey, (u32, u32, u32)>,
+    actions: ClearMap<ActionKey, (Owner, u32, u32)>,
     calls: Vec<ActionKey>,
     /// How many jobs this checker had before, and how many times a job has lost
     /// some of its notes.
@@ -146,6 +148,14 @@ pub struct InferMemo {
 
 /// The number of a job for work that each job can use. The first job has 1.
 const ALL_JOBS: u32 = 0;
+
+/// Who can use some work.
+#[derive(Clone, Copy, Default)]
+struct Owner {
+    job: u32,
+    /// What it has asked for (`asks.rs`), but for the calls of an action.
+    asks: u32,
+}
 
 /// The most calls of kept actions (8 MB). One walk of elysia has 3 million.
 const MANY_CALLS: usize = 1 << 19;
@@ -225,16 +235,17 @@ impl InferMemo {
 }
 
 impl Checker {
-    /// `lasting_effects`, with all that is made in the heap.
+    /// `lasting_effects`, with all that is made in the heap. It does not move for
+    /// `Owner::asks`.
     #[inline]
     fn infer_memo_mark(&self) -> u64 {
-        self.heap.place() + self.lasting_effects() + lazy::changes()
+        self.heap.place() + self.effects() + self.open_reads() + lazy::changes()
     }
 
     /// Moves when work is only for this job.
     #[inline]
     pub(super) fn work_for_job(&self) -> u64 {
-        self.cost_reads() + self.asks()
+        self.cost_reads() + self.job_asks()
     }
 
     /// The job of work that began with this `work_for_job`.
@@ -247,13 +258,20 @@ impl Checker {
         }
     }
 
-    /// Work of `job` runs again.
+    /// Can this job use the work of `owner`?
     #[inline]
-    fn repeat_work(&self, job: u32) {
-        if job != ALL_JOBS {
+    fn can_repeat(&self, owner: Owner) -> bool {
+        self.infer_memo.is_for(owner.job) && self.can_take_asks(owner.asks)
+    }
+
+    /// The work of `owner` runs again.
+    #[inline]
+    fn repeat_work(&self, owner: Owner) {
+        if owner.job != ALL_JOBS {
             self.repeat_cost_read();
             self.count_ask();
         }
+        self.take_asks(owner.asks);
     }
 
     /// Appends all that a walk reads and writes of `inferences`.
@@ -314,10 +332,10 @@ impl Checker {
             self.infer_memo.forget_changed();
             key = std::mem::take(&mut self.infer_memo.key);
             Self::set_blind_key(s, source, target, &mut key);
-            if let Some(&(job, _)) = self.infer_memo.walks.get(&key[..])
-                && self.infer_memo.is_for(job)
+            if let Some(&(owner, _)) = self.infer_memo.walks.get(&key[..])
+                && self.can_repeat(owner)
             {
-                self.repeat_work(job);
+                self.repeat_work(owner);
                 self.infer_memo.key = key;
                 return;
             }
@@ -329,10 +347,10 @@ impl Checker {
                 u32::from(s.contravariant),
             ]);
             Self::push_inferences(s.inferences, &mut key);
-            if let Some((job, after)) = self.infer_memo.walks.get(&key[..])
-                && self.infer_memo.is_for(*job)
+            if let Some((owner, after)) = self.infer_memo.walks.get(&key[..])
+                && self.can_repeat(*owner)
             {
-                self.repeat_work(*job);
+                self.repeat_work(*owner);
                 if !after.is_empty() {
                     self.set_inferences(s.inferences, &mut after.iter().copied());
                     self.clear_cached_inferences(s.inferences);
@@ -342,6 +360,7 @@ impl Checker {
             }
         }
         let for_job = self.work_for_job();
+        let part = self.begin_walk_asks(&mut s.asks);
         if is_kept && self.infer_memo.last.is_some() {
             self.start_second_walk(s, source, target);
         }
@@ -350,13 +369,15 @@ impl Checker {
         let flags = std::mem::take(&mut self.reliability_flags);
         self.infer_from_types(s, source, target);
         let second = s.second.take();
+        let asks = self.end_walk_asks(&mut s.asks, part);
+        let job = self.job_of_work(for_job);
         let steps = self.infer_memo.steps.wrapping_sub(steps);
         if steps >= MIN_STEPS || second.is_some() {
             target.put_long_inference(true, self.has_frames());
             let is_blind = self.infer_memo.found.get() == found;
             let is_clean = mark == self.infer_memo_mark()
                 && self.reliability_flags == RelationComparisonResult::NONE;
-            if is_clean && (is_blind || is_kept) {
+            if is_clean && (is_blind || is_kept) && self.can_keep_asks(asks, 0) {
                 self.infer_memo.forget_changed();
                 let mut after = Vec::new();
                 if is_blind {
@@ -367,11 +388,13 @@ impl Checker {
                         after.clear();
                     }
                 }
-                let job = self.job_of_work(for_job);
-                (self.infer_memo.walks).insert(key[..].into(), (job, after.into()));
+                let owner = Owner { job, asks };
+                (self.infer_memo.walks).insert(key[..].into(), (owner, after.into()));
             }
             if !(is_clean && is_blind) && !self.is_guess() {
-                self.keep_last_walk(s, source, target, second, steps, for_job);
+                // Another job must ask by itself.
+                let is_for_all = asks == 0 && job == ALL_JOBS;
+                self.keep_last_walk(s, source, target, second, steps, is_for_all);
             }
         }
         self.reliability_flags |= flags;
@@ -390,12 +413,11 @@ impl Checker {
         {
             return result;
         }
-        let mark = self.infer_memo_mark() + self.work_for_job();
+        let mark = |c: &Self| c.infer_memo_mark() + c.cost_reads() + c.asks();
+        let before = mark(self);
         let flags = std::mem::take(&mut self.reliability_flags);
         let result = self.get_intersection_type(&t.types());
-        if mark == self.infer_memo_mark() + self.work_for_job()
-            && self.reliability_flags == RelationComparisonResult::NONE
-        {
+        if before == mark(self) && self.reliability_flags == RelationComparisonResult::NONE {
             self.infer_memo.intersections.insert(t, (result, changes));
         }
         self.reliability_flags |= flags;
@@ -414,7 +436,10 @@ impl Checker {
             && self.infer_memo.is_for(last.job)
             && !self.is_guess()
         {
-            self.repeat_work(last.job);
+            self.repeat_work(Owner {
+                job: last.job,
+                asks: 0,
+            });
             s.questions.extend(&last.questions);
             s.second = Some(SecondWalk::new(last, s.priority));
         } else {
@@ -430,7 +455,7 @@ impl Checker {
         target: TypeId,
         second: Option<SecondWalk>,
         steps: u32,
-        for_job: u64,
+        is_for_all: bool,
     ) {
         let changes = lazy::changes();
         if let Some(second) = second {
@@ -443,7 +468,10 @@ impl Checker {
             last.set(&mut s.visited);
             last.questions.clone_from(&s.questions);
             (last.changes, last.priority) = (changes, s.priority);
-            last.job = self.job_of_work(for_job);
+            last.job = match is_for_all {
+                true => ALL_JOBS,
+                false => self.infer_memo.jobs + 1,
+            };
             last.contravariant = s.contravariant;
             self.infer_memo.last = Some(last);
         }
@@ -502,8 +530,9 @@ impl Checker {
         }
         let key = InferenceKey::new(source, target, n.priority, n.contravariant, n.bivariant);
         if let Some(second) = &mut n.second
-            && let Some(p) = second.answer(key, action)
+            && let Some((p, asks)) = second.answer(key, action)
         {
+            self.take_asks(asks);
             n.inference_priority = n.inference_priority.lower(p);
             return;
         }
@@ -515,6 +544,7 @@ impl Checker {
         let first = n.visited.open_len();
         let start = self.walk_counts();
         let caller = std::mem::take(&mut n.nested);
+        let caller_asks = self.begin_call_asks(&mut n.asks);
         let save_inference_priority = n.inference_priority;
         n.inference_priority = InferencePriority::MAX_VALUE;
         // We stop inferring and report a circularity if we encounter duplicate recursion identities on both
@@ -591,7 +621,9 @@ impl Checker {
             || start.effects == end.effects
                 && start.found == end.found
                 && self.reliability_flags == RelationComparisonResult::NONE;
-        n.visited.close(visit, first, n.inference_priority, is_same);
+        let asks = self.end_call_asks(&mut n.asks, caller_asks);
+        let same = is_same.then_some(asks);
+        n.visited.close(visit, first, n.inference_priority, same);
         n.inference_priority = n.inference_priority.lower(save_inference_priority);
         n.nested = end.minus(&start.minus(&caller));
     }
@@ -599,6 +631,9 @@ impl Checker {
     /// Go stops at this level of `n` because of the order in which this job has made
     /// the types. When it goes on in another order and an argument of `source` gives
     /// a new candidate there, that order decides about the inference.
+    ///
+    /// A check in the other order stops where the first one went on. The two tell if
+    /// that shows, so it is no sign.
     ///
     /// PERF: this does not look at the levels below. A walk through them took more
     /// than a minute for a config of Angular.
@@ -629,8 +664,10 @@ impl Checker {
                     && !is_known
             })
         };
+        let order = &self.job_order;
+        let is_tried = order.in_other_order && order.went_on.contains(&n.question);
         let mut pairs = arguments(source).into_iter().zip(arguments(target));
-        if pairs.any(is_new) {
+        if !is_tried && pairs.any(is_new) {
             self.own_order_decides();
         }
         self.never_final();
@@ -659,7 +696,7 @@ impl Checker {
             Self::push_inferences(n.inferences, &mut words);
             words
         };
-        let before = read(n);
+        let (before, asks) = (read(n), n.asks);
         let visits = n.visited.place();
         let second = n.second.as_ref().map(SecondWalk::place);
         n.is_guess = true;
@@ -667,12 +704,15 @@ impl Checker {
             c.infer_action(n, key, action, first, start);
             read(n)
         });
-        n.is_guess = false;
+        (n.is_guess, n.asks) = (false, asks);
         self.set_inferences(n.inferences, &mut before.iter().copied());
         self.clear_cached_inferences(n.inferences);
         match after {
             Some(after) if after == before => self.walk_counts(),
             Some(_) => {
+                if !self.is_guess() {
+                    self.job_order.went_on.insert(n.question);
+                }
                 n.visited.go_back(visits);
                 if let (Some(walk), Some(place)) = (&mut n.second, second) {
                     walk.go_back(place);
@@ -702,10 +742,10 @@ impl Checker {
         let action_key = ActionKey(key.without_return_type(), action);
         if key.target.kept_action() {
             self.infer_memo.forget_changed();
-            if let Some((job, start, end)) = self.infer_memo.actions.get(&action_key)
-                && self.infer_memo.is_for(job)
+            if let Some((owner, start, end)) = self.infer_memo.actions.get(&action_key)
+                && self.can_repeat(owner)
             {
-                self.repeat_work(job);
+                self.repeat_work(owner);
                 self.infer_memo.replays += 1;
                 let return_type = key.priority() & InferencePriority::RETURN_TYPE;
                 // What the kept action read does not change before the last call:
@@ -744,6 +784,7 @@ impl Checker {
             && n.second.is_none()
             && (own.steps as usize > n.visited.open_len() - first
                 || self.infer_memo.is_seen(&action_key))
+            && self.can_keep_action(n)
         {
             self.infer_memo.forget_changed();
             let memo = &mut self.infer_memo;
@@ -756,15 +797,29 @@ impl Checker {
             } else {
                 memo.jobs + 1
             };
+            let owner = Owner {
+                job,
+                asks: n.asks.own,
+            };
             let start = memo.calls.len() as u32;
             let calls = n.visited.open_calls(first);
             memo.calls
                 .extend(calls.map(|(key, action)| ActionKey(key.without_return_type(), action)));
             memo.actions
-                .insert(action_key, (job, start, memo.calls.len() as u32));
+                .insert(action_key, (owner, start, memo.calls.len() as u32));
             target.put_kept_action(true, self.has_frames());
         }
         end
+    }
+
+    /// `can_keep_asks` for the action that has ended.
+    #[inline]
+    fn can_keep_action(&mut self, n: &mut InferenceState) -> bool {
+        if !self.has_frames() {
+            return true;
+        }
+        self.add_own_asks(&mut n.asks);
+        self.can_keep_asks(n.asks.own, n.asks.calls)
     }
 }
 

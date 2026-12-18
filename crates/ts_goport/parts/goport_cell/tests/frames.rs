@@ -587,7 +587,15 @@ impl Thread<'_> {
                 is_broken: false,
             });
             let start = self.context;
-            let seen: Vec<_> = asks.iter().map(|&i| self.ask(i)).collect();
+            let mut seen = Vec::new();
+            for &i in asks {
+                seen.push(self.ask(i));
+                if self.random.below(4) == 0 {
+                    // A statement directly in this one, as in the body of a function.
+                    let inner = self.random.below(self.world.slots.len());
+                    self.statement(&[inner as u32]);
+                }
+            }
             let good = self.frames.end_quiet_statement(&statement) || {
                 let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
                 self.count.mixed += u32::from(mixed != usize::MAX);

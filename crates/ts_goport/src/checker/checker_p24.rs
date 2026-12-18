@@ -1839,6 +1839,7 @@ impl Checker {
         let index = self.find_active_mapper(m);
         // Only the cache of an active mapper gets the result.
         let mut cache_key: Option<(usize, Option<CacheHashKey>)> = None;
+        let mut noted = 0;
         if index == -1 {
             // A newly pushed mapper has an empty cache, and the result is not
             // cached below. So there is no key, and the alias symbol gets no
@@ -1865,11 +1866,17 @@ impl Checker {
             if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
                 lazy::touch();
-                if cache.low == FINAL || self.hears_mapper_cache(cache_index) {
+                let low = cache.low;
+                if low == FINAL {
+                    return cached_type;
+                }
+                if cache.asked == FINAL || self.hears_mapper_cache(cache_index) {
+                    self.depends_on(low);
                     return cached_type;
                 }
             }
             cache_key = Some((cache_index, alias_key));
+            noted = self.frames.values.asks_noted();
         }
         self.total_instantiation_count += 1;
         self.instantiation_count += 1;
@@ -1886,10 +1893,14 @@ impl Checker {
             None => self.pop_active_mapper(),
             Some((cache_index, alias_key)) => {
                 let low = self.low_for_cache();
-                if low != FINAL {
-                    self.lower_mapper_cache(cache_index, low);
-                }
                 let cache = &mut self.active_type_mappers_caches[cache_index];
+                if low != FINAL {
+                    let values = &self.frames.values;
+                    cache.low = cache.low.min(low);
+                    if values.asks_noted() != noted {
+                        cache.asked = cache.asked.min(values.now());
+                    }
+                }
                 match alias_key {
                     None => cache.plain.insert(t, result),
                     Some(key) => cache.aliased.insert(key, result),
@@ -1986,33 +1997,18 @@ impl Checker {
         }
     }
 
-    /// The cache of the active mapper at `index` gets a value with this
-    /// `low_for_cache`.
-    #[inline(never)]
-    fn lower_mapper_cache(&mut self, index: usize, low: Time) {
-        let asked = self.asks_until(low);
-        let cache = &mut self.active_type_mappers_caches[index];
-        cache.asked = if cache.low == FINAL {
-            asked
-        } else {
-            cache.asked.min(asked)
-        };
-        cache.low = cache.low.min(low);
-    }
-
     /// The running computation takes a value from the cache of the active mapper
-    /// at `index`. False when it began after a value there has asked for
-    /// something: its own value would not say that. Then the cache is empty now,
-    /// and it computes the value itself.
-    #[cold]
+    /// at `index`, where a value has asked for something. False when it began after
+    /// that: its own value would not say it. Then the cache is empty now, and it
+    /// computes the value itself.
     #[inline(never)]
     fn hears_mapper_cache(&mut self, index: usize) -> bool {
-        let cache = &self.active_type_mappers_caches[index];
-        if self.is_unheard(cache.asked) {
-            self.active_type_mappers_caches[index].clear();
+        let cache = &mut self.active_type_mappers_caches[index];
+        if self.frames.values.asks_start() > cache.asked {
+            cache.clear();
             return false;
         }
-        self.depends_on(cache.low);
+        self.frames.values.repeat_asks();
         true
     }
 

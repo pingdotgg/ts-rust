@@ -1,3 +1,4 @@
+use crate::checker::asks::ActionAsks;
 use crate::checker::infer_memo::WalkCounts;
 use crate::checker::infer_visits::{InferenceAction, SecondWalk, Visits};
 use crate::checker::inference_p2::NormalizedSlot;
@@ -63,22 +64,21 @@ impl Default for DefinitelyUnrelatedCache {
 }
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
-/// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
-/// is its handle, in the low 32 bits. A symbol or type goes in the high 32
-/// bits with zero low bits: a symbol as its handle, a type as its handle with
-/// bit 31 set. One that does not fit (nil, or a symbol or type handle of 2^31
-/// or more) has no key, and the entry is stored as an entry with unknown ids
-/// (`inference_stack_ids`).
+/// stacks store and compare ids with plain 8-byte moves. 0 is `None`, also for a
+/// nil node or symbol: such an entry is stored as one with unknown ids
+/// (`inference_stack_ids`). Else the low half is the handle, and the high half
+/// says of what.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecursionKey(u64);
 
 impl RecursionKey {
     pub const NONE: Self = Self(0);
-    const TYPE_BIT: u32 = 1 << 31;
+    const NODE: u32 = 1;
+    const SYMBOL: u32 = 2;
+    const TYPE: u32 = 3;
 
     /// One bit of 64 for the id, all bits for `NONE`.
-    // The multiplication mixes both halves into the high bits: node keys differ
-    // in the low half and symbol and type keys in the high half.
+    // The multiplication mixes both halves into the high bits.
     #[inline]
     fn bits(self) -> u64 {
         if self == Self::NONE {
@@ -95,33 +95,25 @@ impl RecursionKey {
     #[inline]
     #[must_use]
     pub fn new(id: Option<RecursionId>) -> Self {
-        match id {
-            Some(RecursionId::Node(n)) => Self(u64::from(n.bits())),
-            Some(RecursionId::Symbol(s)) if s.bits() != 0 && s.bits() < Self::TYPE_BIT => {
-                Self(u64::from(s.bits()) << 32)
-            }
-            Some(RecursionId::Type(t)) if t.bits() < Self::TYPE_BIT => {
-                Self(u64::from(t.bits() | Self::TYPE_BIT) << 32)
-            }
-            _ => Self::NONE,
-        }
+        let (kind, handle) = match id {
+            Some(RecursionId::Node(n)) if n.bits() != 0 => (Self::NODE, n.bits()),
+            Some(RecursionId::Symbol(s)) if s.bits() != 0 => (Self::SYMBOL, s.bits()),
+            Some(RecursionId::Type(t)) => (Self::TYPE, t.bits()),
+            _ => return Self::NONE,
+        };
+        Self(u64::from(kind) << 32 | u64::from(handle))
     }
 }
 
 impl From<RecursionKey> for Option<RecursionId> {
     #[inline]
     fn from(key: RecursionKey) -> Self {
-        let high = (key.0 >> 32) as u32;
-        if key.0 as u32 != 0 {
-            Some(RecursionId::Node(Node::of(key.0 as u32)))
-        } else if high == 0 {
-            None
-        } else if high & RecursionKey::TYPE_BIT != 0 {
-            Some(RecursionId::Type(TypeId::of(
-                high & !RecursionKey::TYPE_BIT,
-            )))
-        } else {
-            Some(RecursionId::Symbol(SymbolId::of(high)))
+        let handle = key.0 as u32;
+        match (key.0 >> 32) as u32 {
+            RecursionKey::NODE => Some(RecursionId::Node(Node::of(handle))),
+            RecursionKey::SYMBOL => Some(RecursionId::Symbol(SymbolId::of(handle))),
+            RecursionKey::TYPE => Some(RecursionId::Type(TypeId::of(handle))),
+            _ => None,
         }
     }
 }
@@ -337,6 +329,8 @@ pub struct InferenceState {
     // PORT: perf. Not in Go. The work in the calls that the open action of
     // `invoke_once` made.
     pub nested: WalkCounts,
+    // PORT: perf. Not in Go. What the open action has asked for.
+    pub asks: ActionAsks,
     // PORT: perf. Not in Go. The last walk, when it was from the same source
     // to the same target.
     pub second: Option<SecondWalk>,
@@ -418,6 +412,7 @@ impl Checker {
                 question,
                 questions,
                 nested: _,
+                asks: _,
                 second: _,
                 is_guess: _,
                 next,
@@ -2405,9 +2400,11 @@ export const y2: Y<{ v: 2 }> = y;
             RecursionId::Node(Node::of(0xffff_ffff)),
             RecursionId::Symbol(SymbolId::of(1)),
             RecursionId::Symbol(SymbolId::of(0x7fff_ffff)),
+            RecursionId::Symbol(SymbolId::of(0x8000_0000)),
             RecursionId::Type(TypeId::of(0)),
             RecursionId::Type(TypeId::of(1)),
             RecursionId::Type(TypeId::of(0x7fff_ffff)),
+            RecursionId::Type(TypeId::of(0x8000_0000)),
         ];
         for (i, &a) in ids.iter().enumerate() {
             let key = RecursionKey::new(Some(a));
@@ -2421,8 +2418,6 @@ export const y2: Y<{ v: 2 }> = y;
             None,
             Some(RecursionId::Node(Node::NIL)),
             Some(RecursionId::Symbol(SymbolId::of(0))),
-            Some(RecursionId::Symbol(SymbolId::of(0x8000_0000))),
-            Some(RecursionId::Type(TypeId::of(0x8000_0000))),
         ] {
             assert_eq!(RecursionKey::new(id), RecursionKey::NONE);
         }

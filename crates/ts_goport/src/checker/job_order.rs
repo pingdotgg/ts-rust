@@ -28,6 +28,7 @@
 
 use std::cell::{Cell, OnceCell};
 use std::hash::{BuildHasher, Hash};
+use std::ops::Range;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -35,6 +36,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
+use goport_cell::store_only::HAS_STORE;
 
 use crate::checker::asks::{CONSTRAINT, FORM, NEEDED, NO_CONSTRAINT};
 use crate::checker::shared_rules::{OtherCreator, WORK_OF_ONE};
@@ -65,7 +67,7 @@ pub struct JobOrder {
     aliases: Notes<()>,
     /// Rule `depth`: the base constraints that this job has asked for
     /// (`Checker::base_constraint_in_chain`).
-    pub constraints: Notes<ConstraintOfJob>,
+    pub constraints: ConstraintNotes,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
     /// Where a chain of base constraints came to the last level of Go
@@ -94,6 +96,10 @@ pub struct JobOrder {
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
+    /// How much work its guesses have done (`Checker::guess`).
+    pub guessed: u32,
+    /// The part of it that is for questions about other files.
+    work_for_others: u32,
     /// How much of `MORE_OF_JOB` its guesses have used.
     pub more_work: u32,
     /// The same for its types (`Checker::type_count`), or 0.
@@ -108,6 +114,10 @@ pub struct JobOrder {
     /// (`Checker::order_is_open`). Two checks have both answers only when there is
     /// one.
     pub open_questions: RefCell<FxHashSet<u64>>,
+    /// The questions about that order where this check went on with an inference
+    /// (`Checker::infer_in_doubt`). In the check with `in_other_order`: the ones of
+    /// the first check.
+    pub went_on: FxHashSet<u64>,
     /// The questions that `Checker::nested` has left open since somebody took this.
     pub asked: Cell<u64>,
     /// The imports in whose values the order decides
@@ -169,6 +179,13 @@ fn is_infer_type(t: TypeId) -> bool {
         && t.symbol().is_some()
         && t.symbol().declarations().into_iter().any(is_infer)
 }
+/// The most work of a job for its questions about other files
+/// (`Checker::find_for_others`). Without an answer it takes the careful way.
+// PERF: all paths into an object (`Paths<T, 10>`) as the type of a parameter took
+// 3,528 questions with 2,270,427 units of work, 7 s. The file of the 11 benchmark
+// projects with the most work needs 13,149.
+const MOST_FOR_OTHERS: u32 = 20_000;
+
 /// A question of `Checker::note_first` about a conditional type: did a file ask
 /// for it as a restrictive form before it asked for its distributive constraint?
 const FORM_FIRST: &str = "form first";
@@ -388,6 +405,56 @@ pub struct ConstraintOfJob {
     pub needs_order: bool,
 }
 
+impl ConstraintOfJob {
+    /// The bit of `ConstraintNotes::depths`.
+    fn depth_bit(self) -> u32 {
+        u32::from(!self.needs_order && self.depth < 32) << (self.depth % 32)
+    }
+}
+
+/// The notes with the base constraints of types.
+#[derive(Default)]
+pub struct ConstraintNotes {
+    notes: Notes<ConstraintOfJob>,
+    /// The depths of those without `needs_order`: a bit for each one below 32.
+    // PERF: a chain can leave thousands of notes, and none has a depth that
+    // `types_with_depth` looks for.
+    depths: u32,
+}
+
+impl ConstraintNotes {
+    pub fn find(&self, t: TypeId) -> Option<(usize, ConstraintOfJob)> {
+        self.notes.find(t)
+    }
+
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    pub fn insert(&mut self, t: TypeId, note: ConstraintOfJob, now: Time) {
+        self.depths |= note.depth_bit();
+        self.notes.insert(t, note, now);
+    }
+
+    /// The types whose note has one of `depths` and no `needs_order`.
+    pub fn types_with_depth(&self, depths: Range<u8>) -> Vec<TypeId> {
+        if !depths.clone().any(|depth| self.depths >> depth & 1 != 0) {
+            return Vec::new();
+        }
+        let is_one = |note: &ConstraintOfJob| !note.needs_order && depths.contains(&note.depth);
+        self.notes.types_with(is_one).collect()
+    }
+
+    fn lose(&mut self, start: Time) -> bool {
+        let has_lost = self.notes.lose(start);
+        if has_lost {
+            let bits = self.notes.0.values().map(|(note, _)| note.depth_bit());
+            self.depths = bits.fold(0, |all, bit| all | bit);
+        }
+        has_lost
+    }
+}
+
 impl JobOrder {
     fn goes_on_too_often(&self) -> bool {
         self.open_levels.update(|count| count + 1);
@@ -411,17 +478,17 @@ impl JobOrder {
 }
 
 /// What the job knows about types, in the order in which it noted them.
-pub struct Notes<T>(FxIndexMap<TypeId, (T, Time)>);
+pub struct Notes<T, K = TypeId>(FxIndexMap<K, (T, Time)>);
 
-impl<T> Default for Notes<T> {
+impl<T, K> Default for Notes<T, K> {
     fn default() -> Self {
         Notes(FxIndexMap::default())
     }
 }
 
-impl<T: Copy> Notes<T> {
+impl<T: Copy, K: Copy + Eq + Hash> Notes<T, K> {
     #[inline]
-    pub fn get(&self, t: TypeId) -> Option<T> {
+    pub fn get(&self, t: K) -> Option<T> {
         if self.0.is_empty() {
             return None;
         }
@@ -430,7 +497,7 @@ impl<T: Copy> Notes<T> {
 
     /// The note of `t`, and how many notes are older than it.
     #[inline]
-    pub fn find(&self, t: TypeId) -> Option<(usize, T)> {
+    pub fn find(&self, t: K) -> Option<(usize, T)> {
         if self.0.is_empty() {
             return None;
         }
@@ -444,24 +511,24 @@ impl<T: Copy> Notes<T> {
     }
 
     /// The types whose note is as `is_one` says.
-    pub fn types_with(&self, is_one: impl Fn(&T) -> bool) -> impl Iterator<Item = TypeId> {
+    pub fn types_with(&self, is_one: impl Fn(&T) -> bool) -> impl Iterator<Item = K> {
         let notes = self.0.iter();
         notes.filter_map(move |(&t, (note, _))| is_one(note).then_some(t))
     }
 
     /// `now`: `Checker::now`. False when `t` had a note.
-    pub fn insert(&mut self, t: TypeId, value: T, now: Time) -> bool {
+    pub fn insert(&mut self, t: K, value: T, now: Time) -> bool {
         self.0.insert(t, (value, now)).is_none()
     }
 
     /// The types that were noted since `start`.
-    fn since(&self, start: Time) -> impl Iterator<Item = TypeId> {
+    fn since(&self, start: Time) -> impl Iterator<Item = K> {
         let notes = self.0.iter().rev();
         let lost = notes.take_while(move |(_, (_, made))| *made >= start);
         lost.map(|(&t, _)| t)
     }
 
-    fn lose(&mut self, start: Time) -> bool {
+    pub(super) fn lose(&mut self, start: Time) -> bool {
         let lost = self.since(start).count();
         self.0.truncate(self.0.len() - lost);
         lost != 0
@@ -657,6 +724,7 @@ impl Checker {
             return;
         }
         *budget -= 1;
+        let own = self.job_order.file;
         let mut add = |declaration: Node| {
             let file = get_source_file_of_node(declaration);
             if file != *last
@@ -664,6 +732,11 @@ impl Checker {
                 && !skip_type_checking(file, false)
             {
                 *last = file;
+                // PERF: no import then. A tuple that grows with each step has walks
+                // through all of its elements.
+                if own.is_some() && self.compare_nodes(file, own) >= 0 {
+                    *budget = 0;
+                }
             }
         };
         for symbol in [t.symbol(), t.alias().symbol()] {
@@ -809,6 +882,12 @@ impl Checker {
     /// this did not move.
     #[inline]
     pub(crate) fn asks(&self) -> u64 {
+        self.job_asks() + self.frames.values.asks_noted()
+    }
+
+    /// As `asks`, but it does not move for what a value says (`asks.rs`).
+    #[inline]
+    pub(super) fn job_asks(&self) -> u64 {
         self.job_order.asks.get().into()
     }
 
@@ -826,7 +905,7 @@ impl Checker {
     #[inline(never)]
     #[track_caller]
     pub fn own_order_decides(&self) {
-        if self.has_files_before() && !self.fails_guess() {
+        if HAS_STORE && self.has_files_before() && !self.fails_guess() {
             self.job_order.own_order_decides.set(true);
             self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
@@ -1529,7 +1608,7 @@ impl Checker {
     /// Has this job asked for the constraint of `t` before it asked for `t` as a
     /// restrictive form?
     pub(super) fn has_asked_constraint(&self, t: TypeId) -> bool {
-        self.job_order.distributive.borrow().get(t) == Some(true)
+        HAS_STORE && self.job_order.distributive.borrow().get(t) == Some(true)
     }
 
     /// True when this job asks here for the first time about `t`.
@@ -1567,6 +1646,9 @@ impl Checker {
     /// `JobOrder::restrictive` of `form`.
     #[inline]
     fn asked_form(&self, form: TypeId) -> Option<bool> {
+        if !HAS_STORE {
+            return None;
+        }
         self.job_order.restrictive.borrow().get(form)
     }
 
@@ -1610,6 +1692,9 @@ impl Checker {
         } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::TEMPLATE_LITERAL) {
             can_all(&t.types())
         } else if flags.intersects(TypeFlags::CONDITIONAL) {
+            if let Some(&can) = self.frames.asks.get_mut().forms.get(&t) {
+                return can;
+            }
             // The type arguments decide if an instantiation is another type.
             let mapper = t.mapper();
             let mut parameters = t
@@ -1617,14 +1702,19 @@ impl Checker {
                 .root()
                 .outer_type_parameters()
                 .into_iter();
-            parameters.all(|parameter| {
+            let can = parameters.all(|parameter| {
                 let argument = if mapper.is_some() {
                     self.get_mapped_type(parameter, mapper)
                 } else {
                     parameter
                 };
                 self.can_be_form(argument, budget)
-            })
+            });
+            // At the end of the budget it is a guess.
+            if *budget > 0 {
+                self.frames.asks.get_mut().forms.insert(t, can);
+            }
+            can
         } else {
             true
         }
@@ -1744,15 +1834,22 @@ impl Checker {
     pub fn find_for_others<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
         // Each level of a chain asks again in a guess, so without a limit the work
         // doubles with each level.
-        if self.is_guess() && self.count_work(1) {
+        let is_inner = self.is_guess();
+        if is_inner && self.count_work(1)
+            || !is_inner && self.job_order.work_for_others >= MOST_FOR_OTHERS
+        {
             return None;
         }
         let looks = std::mem::replace(&mut self.job_order.looks_for_others, true);
+        let before = self.job_order.work;
         let result = self.guess(most, |c| {
             let result = run(c);
             (!c.has_read_unfinished()).then_some(result)
         });
         self.job_order.looks_for_others = looks;
+        if !is_inner {
+            self.job_order.work_for_others += self.job_order.work - before;
+        }
         result.flatten()
     }
 
@@ -1793,7 +1890,7 @@ impl Checker {
     /// where this checker compares `t` with itself.
     #[inline]
     pub fn read_alias(&self, t: TypeId) {
-        if self.job_order.aliases.get(t).is_some() {
+        if HAS_STORE && self.job_order.aliases.get(t).is_some() {
             self.first_decides();
         }
     }

@@ -171,11 +171,18 @@ impl<K: Key, V: Word> Shared<K, V> {
         self.get_with_cost(key, |_| {})
     }
 
+    /// The word of the value: 0 for none, and it can be the one of a cost.
+    #[inline]
+    #[must_use]
+    pub fn word(&self, key: K) -> u32 {
+        find(&self.entries, key.words())
+    }
+
     /// `get`. When the value has a cost, `read` gets it.
     #[inline]
     #[must_use]
     pub fn get_with_cost(&self, key: K, read: impl FnOnce(CostId)) -> Option<V> {
-        let mut value = find(&self.entries, key.words());
+        let mut value = self.word(key);
         if let Some(id) = CostId::of(value) {
             read(id);
             value = id.get().value;
@@ -495,6 +502,13 @@ impl<M: Map> Table<M> {
     #[must_use]
     pub fn is_shared(&self) -> bool {
         self.shared.is_some()
+    }
+
+    /// The one of a store.
+    #[inline]
+    #[must_use]
+    pub fn shared(&self) -> Option<&Shared<M::Key, M::Value>> {
+        self.shared.get()
     }
 
     /// The map of a checker that works alone. Empty in a store.
