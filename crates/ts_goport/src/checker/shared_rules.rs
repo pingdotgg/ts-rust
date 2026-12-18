@@ -845,13 +845,13 @@ impl Checker {
     // ── The other orders ──────────────────────────────────────────────
 
     /// Counts the work of the job: the pairs of types that it compares, and its
-    /// instantiations. True when nobody looks at what it finds from now on: the guess
-    /// that runs has no answer, or the pass ends (`Checker::end_long_job`).
+    /// instantiations. True when the guess that runs has no answer, so nobody looks at
+    /// what it finds from now on.
     #[inline]
     pub fn count_work(&mut self, work: u32) -> bool {
         self.job_order.work = self.job_order.work.saturating_add(work);
-        if self.is_long_job() && self.end_long_job() {
-            return true;
+        if self.is_long_job() {
+            self.end_long_job();
         }
         match self.job_order.guess.get() {
             None => false,

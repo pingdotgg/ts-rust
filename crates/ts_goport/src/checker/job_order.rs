@@ -975,28 +975,25 @@ impl Checker {
     }
 
     /// The first time a check of the whole program begins on the threads that have no
-    /// file. Later the pass ends, and who asks ends what it does (true). A comparison or
-    /// an instantiation in a store costs up to four times as much as in a checker of Go,
-    /// when no other job can use what it finds.
+    /// file. Later the pass ends, and the job, too: what it makes now is not whole. A
+    /// comparison or an instantiation in a store costs up to four times as much as in a
+    /// checker of Go, when no other job can use what it finds.
     #[cold]
     #[inline(never)]
-    pub(super) fn end_long_job(&mut self) -> bool {
+    pub(super) fn end_long_job(&mut self) {
         let limits = &mut self.job_order.limits;
         if self.is_stopped.is_none() {
             // The pass has ended, and somebody needs the types of this checker.
             limits.next = u32::MAX;
-            return false;
-        }
-        if limits.next < limits.work {
+        } else if limits.next < limits.work {
             limits.next = limits.work;
             if let Some(signs) = &self.early_signs {
                 signs.doubt(Doubt::Perhaps);
             }
-            return false;
+        } else {
+            self.stop_workers("one file costs more than a check of the program");
+            self.leave_job();
         }
-        self.stop_workers("one file costs more than a check of the program");
-        self.never_final();
-        true
     }
 
     /// Moves when the running computation asks for something that the job notes
