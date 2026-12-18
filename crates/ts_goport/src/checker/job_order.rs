@@ -472,7 +472,7 @@ impl ConstraintOfJob {
 /// The base constraints that a chain asks for.
 pub struct Way {
     pub notes: ConstraintNotes,
-    /// The last type of this checker in it, or 0.
+    /// The last type of this checker in it or at its begin, or 0.
     newest: u32,
 }
 
@@ -739,7 +739,9 @@ impl Checker {
             return;
         }
         let numbers = notes.notes.0.keys().map(|t| t.number());
-        let own = numbers.filter(|&id| self.type_ids.is_of_job(id));
+        let own = numbers
+            .chain([from.number()])
+            .filter(|&id| self.type_ids.is_of_job(id));
         let newest = own.max().unwrap_or(0);
         self.job_order.ways.insert(from, Way { notes, newest });
     }
