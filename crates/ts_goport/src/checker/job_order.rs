@@ -70,6 +70,9 @@ pub struct JobOrder {
     pub constraints: ConstraintNotes,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
+    /// PERF: the types on the chains that begin at these types
+    /// (`Checker::is_on_way_of_known`).
+    pub ways: FxHashMap<TypeId, Way>,
     /// Where a chain of base constraints came to the last level of Go
     /// (`Checker::has_passed_last_level`).
     pub last_levels: Vec<TypeId>,
@@ -466,6 +469,13 @@ impl ConstraintOfJob {
     }
 }
 
+/// The base constraints that a chain asks for.
+pub struct Way {
+    pub notes: ConstraintNotes,
+    /// The last type of this checker in it, or 0.
+    newest: u32,
+}
+
 /// The notes with the base constraints of types.
 #[derive(Default)]
 pub struct ConstraintNotes {
@@ -524,6 +534,8 @@ impl JobOrder {
     /// All computations since `start` are lost, and what they have noted, too.
     /// True when that was something.
     pub fn lose(&mut self, start: Time) -> bool {
+        // They can have types that are lost now.
+        self.ways.clear();
         self.restrictive.get_mut().lose(start)
             | self.distributive.get_mut().lose(start)
             | self.aliases.lose(start)
@@ -715,7 +727,21 @@ impl Checker {
             // The trials inside of this one.
             while tried.pop_if(|&mut (first, _)| first > before).is_some() {}
             tried.push((before + 1, last));
+            // The next one that needs these types makes them again.
+            self.job_order.ways.retain(|_, way| way.newest <= before);
         }
+    }
+
+    /// Keeps `notes`, which the chain from `from` has made.
+    pub fn keep_way(&mut self, from: TypeId, notes: ConstraintNotes) {
+        // It ended too early.
+        if self.job_order.guess.get() == Some(0) || self.job_order.trial_fails {
+            return;
+        }
+        let numbers = notes.notes.0.keys().map(|t| t.number());
+        let own = numbers.filter(|&id| self.type_ids.is_of_job(id));
+        let newest = own.max().unwrap_or(0);
+        self.job_order.ways.insert(from, Way { notes, newest });
     }
 
     #[inline]

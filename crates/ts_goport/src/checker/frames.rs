@@ -2121,7 +2121,10 @@ impl Checker {
         self.close_inference_contexts(start);
         let (mark, has_changed) = self.frames.values.end_trial(changes);
         self.undo_changes(mark);
+        // `note_tried` drops the ones with lost types.
+        let ways = std::mem::take(&mut self.job_order.ways);
         self.lose_memos(start);
+        self.job_order.ways = ways;
         self.set_back(older);
         self.note_tried(last_type);
         (result, has_changed)

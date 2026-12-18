@@ -1244,19 +1244,36 @@ impl Checker {
         if next.is_empty() {
             return false;
         }
+        let mut seen = FxHashSet::default();
+        let mut unknown = Vec::new();
+        while let Some(from) = next.pop() {
+            if !seen.insert(from) {
+                continue;
+            }
+            let Some(way) = self.job_order.ways.get(&from) else {
+                unknown.push(from);
+                continue;
+            };
+            if way.notes.find(t).is_some() {
+                return true;
+            }
+            next.extend(way.notes.types_with_depth(depths.clone()));
+        }
+        if unknown.is_empty() {
+            return false;
+        }
         let is_on_way = self.ask_more(|c| {
-            let mut seen = FxHashSet::default();
-            while let Some(from) = next.pop() {
-                if !seen.insert(from) {
-                    continue;
-                }
+            while let Some(from) = unknown.pop() {
                 let own = std::mem::take(&mut c.job_order.constraints);
                 c.base_constraint_from_next(from, &mut ConstraintChain::default());
                 let on_way = std::mem::replace(&mut c.job_order.constraints, own);
-                if on_way.find(t).is_some() {
+                let is_on_way = on_way.find(t).is_some();
+                let more = on_way.types_with_depth(depths.clone());
+                c.keep_way(from, on_way);
+                if is_on_way {
                     return true;
                 }
-                next.extend(on_way.types_with_depth(depths.clone()));
+                unknown.extend(more.into_iter().filter(|&from| seen.insert(from)));
             }
             false
         });
