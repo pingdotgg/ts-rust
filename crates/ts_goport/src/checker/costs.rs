@@ -236,10 +236,12 @@ impl Checker {
             self.note(TICK);
             self.test_count();
         }
+        // It can have millions of steps before it. And with the count at the limit it
+        // would make types with less members than Go trusts.
+        self.end_stopped_job();
         if self.count_work(PERIOD / 16) || self.is_canceled() {
             // Nobody needs the rest of a guess without an answer, or of this
-            // statement when the program is checked again. It can have millions
-            // of steps before it.
+            // statement when the check of the file begins again.
             self.instantiation_count = INSTANTIATION_LIMIT;
         }
     }

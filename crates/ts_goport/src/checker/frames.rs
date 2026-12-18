@@ -1434,10 +1434,16 @@ impl Checker {
     fn watch_job(&self) {
         if self.frames.values.start().is_multiple_of(64) {
             self.end_deep_job();
-            let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
-            if self.is_stopped.as_ref().is_some_and(is_stopped) {
-                self.leave_job();
-            }
+            self.end_stopped_job();
+        }
+    }
+
+    /// Ends the job of a worker when nobody needs it any more.
+    #[inline]
+    pub(super) fn end_stopped_job(&self) {
+        let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
+        if self.is_stopped.as_ref().is_some_and(is_stopped) {
+            self.leave_job();
         }
     }
 
