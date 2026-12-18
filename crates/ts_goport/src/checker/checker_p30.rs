@@ -59,7 +59,7 @@ struct ConstraintChain {
 }
 
 impl Checker {
-    // Go: checker/checker.go:27606 getPropertyTypeForIndexType
+    // Go: checker/checker.go:28052 getPropertyTypeForIndexType
     pub fn get_property_type_for_index_type(
         &mut self,
         original_object_type: TypeId,
@@ -520,7 +520,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:27820 typeHasStaticProperty
+    // Go: checker/checker.go:28266 typeHasStaticProperty
     pub fn type_has_static_property(&mut self, prop_name: &str, containing_type: TypeId) -> bool {
         let containing_symbol = containing_type.symbol();
         if containing_symbol.is_some() {
@@ -533,7 +533,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:27828 getSuggestionForNonexistentProperty
+    // Go: checker/checker.go:28274 getSuggestionForNonexistentProperty
     pub fn get_suggestion_for_nonexistent_property(
         &mut self,
         name: &str,
@@ -547,7 +547,7 @@ impl Checker {
         String::new()
     }
 
-    // Go: checker/checker.go:27836 getSuggestionForNonexistentIndexSignature
+    // Go: checker/checker.go:28282 getSuggestionForNonexistentIndexSignature
     pub fn get_suggestion_for_nonexistent_index_signature(
         &mut self,
         object_type: TypeId,
@@ -582,7 +582,7 @@ impl Checker {
         suggestion + "." + suggested_method
     }
 
-    // Go: checker/checker.go:27857 getSuggestedTypeForNonexistentStringLiteralType
+    // Go: checker/checker.go:28303 getSuggestedTypeForNonexistentStringLiteralType
     pub fn get_suggested_type_for_nonexistent_string_literal_type(
         &mut self,
         source: TypeId,
@@ -602,7 +602,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:27862 getIndexNodeForAccessExpression
+// Go: checker/checker.go:28308 getIndexNodeForAccessExpression
 pub fn get_index_node_for_access_expression(access_node: Node) -> Node {
     match access_node.kind() {
         SyntaxKind::ElementAccessExpression => return access_node.argument_expression(),
@@ -614,7 +614,7 @@ pub fn get_index_node_for_access_expression(access_node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:27874 errorIfWritingToReadonlyIndex
+    // Go: checker/checker.go:28320 errorIfWritingToReadonlyIndex
     pub fn error_if_writing_to_readonly_index(
         &mut self,
         index_info: IndexInfoId,
@@ -635,7 +635,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:27880 isSelfTypeAccess
+    // Go: checker/checker.go:28326 isSelfTypeAccess
     pub fn is_self_type_access(&mut self, name: Node, parent: SymbolId) -> bool {
         name.kind() == SyntaxKind::ThisKeyword
             || parent.is_some()
@@ -643,7 +643,7 @@ impl Checker {
                 && parent == self.get_resolved_symbol(get_first_identifier(name))
     }
 
-    // Go: checker/checker.go:27884 isAssignmentToReadonlyEntity
+    // Go: checker/checker.go:28330 isAssignmentToReadonlyEntity
     pub fn is_assignment_to_readonly_entity(
         &mut self,
         expr: Node,
@@ -715,7 +715,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:27933 isThisPropertyAccessInConstructor
+    // Go: checker/checker.go:28379 isThisPropertyAccessInConstructor
     // PERF: Go compares `GetThisContainer(node)`, which is never nil,
     // with the constructor. With no constructor the answer is false, so the
     // walk (it only reads the tree) is not made.
@@ -734,7 +734,7 @@ impl Checker {
             ) == constructor
     }
 
-    // Go: checker/checker.go:27943 isAutoTypedProperty
+    // Go: checker/checker.go:28389 isAutoTypedProperty
     pub fn is_auto_typed_property(&mut self, symbol: SymbolId) -> bool {
         // A property is auto-typed when its declaration has no type annotation or initializer and we're in
         // noImplicitAny mode or a .js file.
@@ -746,7 +746,7 @@ impl Checker {
             && self.no_implicit_any
     }
 
-    // Go: checker/checker.go:27950 getDeclaringConstructor
+    // Go: checker/checker.go:28396 getDeclaringConstructor
     pub fn get_declaring_constructor(&mut self, symbol: SymbolId) -> Node {
         let declarations = symbol.declarations();
         for declaration in declarations {
@@ -762,7 +762,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:27960 getPropertyNameFromIndex
+    // Go: checker/checker.go:28406 getPropertyNameFromIndex
     pub fn get_property_name_from_index(
         &mut self,
         index_type: TypeId,
@@ -813,7 +813,7 @@ impl Checker {
                     .all(|t| self.is_string_index_signature_only_type(t)))
     }
 
-    // Go: checker/checker.go:27975 shouldDeferIndexedAccessType
+    // Go: checker/checker.go:28421 shouldDeferIndexedAccessType
     pub fn should_defer_indexed_access_type(
         &mut self,
         object_type: TypeId,
@@ -837,7 +837,7 @@ impl Checker {
             || self.is_generic_reducible_type(object_type)
     }
 
-    // Go: checker/checker.go:27986 indexTypeLessThan
+    // Go: checker/checker.go:28432 indexTypeLessThan
     pub fn index_type_less_than(&mut self, index_type: TypeId, limit: i32) -> bool {
         self.every_type(index_type, &mut |c: &mut Checker, t: TypeId| {
             if t.flags().intersects(TypeFlags::STRING_OR_NUMBER_LITERAL) {
@@ -851,7 +851,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:27999 getNoInferType
+    // Go: checker/checker.go:28445 getNoInferType
     pub fn get_no_infer_type(&mut self, t: TypeId) -> TypeId {
         if self.is_no_infer_target_type(t) {
             let unknown_type = self.unknown_type;
@@ -860,7 +860,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:28006 isNoInferTargetType
+    // Go: checker/checker.go:28452 isNoInferTargetType
     pub fn is_no_infer_target_type(&mut self, t: TypeId) -> bool {
         // This is effectively a more conservative and predictable form of couldContainTypeVariables. We want to
         // preserve NoInfer<T> only for types that could contain type variables, but we don't want to exhaustively
@@ -877,7 +877,7 @@ impl Checker {
                 && !self.is_pattern_literal_type(t))
     }
 
-    // Go: checker/checker.go:28016 getSubstitutionType
+    // Go: checker/checker.go:28462 getSubstitutionType
     pub fn get_substitution_type(&mut self, base_type: TypeId, constraint: TypeId) -> TypeId {
         if constraint.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
             || constraint == base_type
@@ -888,7 +888,7 @@ impl Checker {
         self.get_or_create_substitution_type(base_type, constraint)
     }
 
-    // Go: checker/checker.go:28023 getOrCreateSubstitutionType
+    // Go: checker/checker.go:28469 getOrCreateSubstitutionType
     pub fn get_or_create_substitution_type(
         &mut self,
         base_type: TypeId,
@@ -907,7 +907,7 @@ impl Checker {
             .insert(&self.heap, key, result)
     }
 
-    // Go: checker/checker.go:28033 getBaseConstraintOrType
+    // Go: checker/checker.go:28479 getBaseConstraintOrType
     pub fn get_base_constraint_or_type(&mut self, t: TypeId) -> TypeId {
         let constraint = self.get_base_constraint_of_type(t);
         if constraint.is_some() {
@@ -916,7 +916,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:28041 getBaseConstraintOfType
+    // Go: checker/checker.go:28487 getBaseConstraintOfType
     // PERF: Inline: a resolved constraint is read here, as Go
     // `getResolvedBaseConstraint` returns it first, with no call. The rest is
     // `get_base_constraint_of_type_slow`.
@@ -981,7 +981,7 @@ impl Checker {
         constraint
     }
 
-    // Go: checker/checker.go:17475 hasNonCircularBaseConstraint
+    // Go: checker/checker.go:17569 hasNonCircularBaseConstraint
     pub fn has_non_circular_base_constraint(&mut self, t: TypeId) -> bool {
         let (constraint, needs_order) = self.base_constraint_of_start(t);
         let is_circular = constraint == self.circular_constraint_type;
@@ -1432,7 +1432,7 @@ impl Checker {
         constraint
     }
 
-    // Go: checker/checker.go:28095 computeBaseConstraint
+    // Go: checker/checker.go:28563 computeBaseConstraint
     fn compute_base_constraint(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
@@ -1574,7 +1574,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:28198 getNextBaseConstraint
+    // Go: checker/checker.go:28666 getNextBaseConstraint
     fn get_next_base_constraint(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         if t.is_nil() {
             return TypeId::NIL;
@@ -1585,7 +1585,7 @@ impl Checker {
 
     // Return true if type might be of the given kind. A union or intersection type might be of a given
     // kind if at least one constituent type is of the given kind.
-    // Go: checker/checker.go:28211 maybeTypeOfKind
+    // Go: checker/checker.go:28679 maybeTypeOfKind
     // PERF: Go's walk over the members of a union or
     // intersection (and into nested ones) is a test of the member mask that
     // the constructor stored (`member_mask`): the walk is true exactly
@@ -1596,7 +1596,7 @@ impl Checker {
             || t.kind().is_union_or_intersection() && t.member_mask().intersects(kind)
     }
 
-    // Go: checker/checker.go:28225 maybeTypeOfKindConsideringBaseConstraint
+    // Go: checker/checker.go:28693 maybeTypeOfKindConsideringBaseConstraint
     pub fn maybe_type_of_kind_considering_base_constraint(
         &mut self,
         t: TypeId,
@@ -1609,12 +1609,12 @@ impl Checker {
         base_constraint.is_some() && self.maybe_type_of_kind(base_constraint, kind)
     }
 
-    // Go: checker/checker.go:28233 allTypesAssignableToKind
+    // Go: checker/checker.go:28701 allTypesAssignableToKind
     pub fn all_types_assignable_to_kind(&mut self, source: TypeId, kind: TypeFlags) -> bool {
         self.all_types_assignable_to_kind_ex(source, kind, false)
     }
 
-    // Go: checker/checker.go:28237 allTypesAssignableToKindEx
+    // Go: checker/checker.go:28705 allTypesAssignableToKindEx
     pub fn all_types_assignable_to_kind_ex(
         &mut self,
         source: TypeId,
@@ -1630,12 +1630,12 @@ impl Checker {
         self.is_type_assignable_to_kind_ex(source, kind, strict)
     }
 
-    // Go: checker/checker.go:28246 isTypeAssignableToKind
+    // Go: checker/checker.go:28714 isTypeAssignableToKind
     pub fn is_type_assignable_to_kind(&mut self, source: TypeId, kind: TypeFlags) -> bool {
         self.is_type_assignable_to_kind_ex(source, kind, false)
     }
 
-    // Go: checker/checker.go:28250 isTypeAssignableToKindEx
+    // Go: checker/checker.go:28718 isTypeAssignableToKindEx
     pub fn is_type_assignable_to_kind_ex(
         &mut self,
         source: TypeId,
@@ -1689,19 +1689,19 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:28269 isConstEnumObjectType
+    // Go: checker/checker.go:28737 isConstEnumObjectType
     pub fn is_const_enum_object_type(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::ANONYMOUS)
             && t.symbol().is_some()
             && self.is_const_enum_symbol(t.symbol())
     }
 
-    // Go: checker/checker.go:28273 isConstEnumSymbol
+    // Go: checker/checker.go:28741 isConstEnumSymbol
     pub fn is_const_enum_symbol(&self, symbol: SymbolId) -> bool {
         symbol.flags().intersects(SymbolFlags::CONST_ENUM)
     }
 
-    // Go: checker/checker.go:28277 compareProperties
+    // Go: checker/checker.go:28745 compareProperties
     pub fn compare_properties(
         &mut self,
         source_prop: SymbolId,
@@ -1739,7 +1739,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:28304 compareTypesEqual
+// Go: checker/checker.go:28772 compareTypesEqual
 // PORT: a free function because it only compares handles. Pass it as
 // `&mut |_: &mut Checker, s, t| compare_types_equal(s, t)`.
 pub fn compare_types_equal(s: TypeId, t: TypeId) -> Ternary {
@@ -1750,7 +1750,7 @@ pub fn compare_types_equal(s: TypeId, t: TypeId) -> Ternary {
 }
 
 impl Checker {
-    // Go: checker/checker.go:28311 markPropertyAsReferenced
+    // Go: checker/checker.go:28779 markPropertyAsReferenced
     pub fn mark_property_as_referenced(
         &mut self,
         prop: SymbolId,
@@ -1798,18 +1798,18 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:28392 hasRestParameter
+// Go: checker/checker.go:28860 hasRestParameter
 pub fn has_rest_parameter(signature: Node) -> bool {
     let last = signature.parameters().last().unwrap_or(Node::NIL);
     last.is_some() && is_rest_parameter(last)
 }
 
-// Go: checker/checker.go:28397 isRestParameter
+// Go: checker/checker.go:28865 isRestParameter
 pub fn is_rest_parameter(param: Node) -> bool {
     param.dot_dot_dot_token().is_some()
 }
 
-// Go: checker/checker.go:28401 getNameFromIndexInfo
+// Go: checker/checker.go:28869 getNameFromIndexInfo
 pub fn get_name_from_index_info(info: IndexInfoId) -> String {
     let declaration = info.declaration();
     if declaration.is_some() {
@@ -1819,7 +1819,7 @@ pub fn get_name_from_index_info(info: IndexInfoId) -> String {
 }
 
 impl Checker {
-    // Go: checker/checker.go:28408 isUnknownLikeUnionType
+    // Go: checker/checker.go:28876 isUnknownLikeUnionType
     #[inline]
     pub fn is_unknown_like_union_type(&mut self, t: TypeId) -> bool {
         if !t.flags().intersects(TypeFlags::UNION) || !self.strict_null_checks {
@@ -1857,7 +1857,7 @@ impl Checker {
     // Return true the given type is a primitive union type where no two literal type constituents are
     // comparable. Specifically, that means (a) the union doesn't contain literals from different enum
     // types, and (b) the union doesn't contain both enum literals and string or number literals.
-    // Go: checker/checker.go:28425 isUniformUnionType
+    // Go: checker/checker.go:28893 isUniformUnionType
     pub fn is_uniform_union_type(&mut self, t: TypeId) -> bool {
         if t.object_flags().intersects(ObjectFlags::PRIMITIVE_UNION) {
             if !t
@@ -1877,7 +1877,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:28435 computeIsUniformUnionType
+    // Go: checker/checker.go:28903 computeIsUniformUnionType
     pub fn compute_is_uniform_union_type(&mut self, types: &[TypeId]) -> bool {
         let mut enum_symbol = SymbolId::NIL;
         let mut has_string_or_number_literal = false;
@@ -1903,7 +1903,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:28459 containsUndefinedType
+    // Go: checker/checker.go:28927 containsUndefinedType
     pub fn contains_undefined_type(&self, mut t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::UNION) {
             t = t.types()[0];
@@ -1911,7 +1911,7 @@ impl Checker {
         t.flags().intersects(TypeFlags::UNDEFINED)
     }
 
-    // Go: checker/checker.go:28466 typeHasCallOrConstructSignatures
+    // Go: checker/checker.go:28934 typeHasCallOrConstructSignatures
     pub fn type_has_call_or_construct_signatures(&mut self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::STRUCTURED_TYPE)
             && !self
@@ -1920,7 +1920,7 @@ impl Checker {
                 .is_empty()
     }
 
-    // Go: checker/checker.go:28470 getNormalizedType
+    // Go: checker/checker.go:28938 getNormalizedType
     // PERF: split in two. This part has no call for a type with one form.
     #[inline]
     pub fn get_normalized_type(&mut self, t: TypeId, writing: bool) -> TypeId {
@@ -1982,7 +1982,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:28507 getSimplifiedType
+    // Go: checker/checker.go:28975 getSimplifiedType
     pub fn get_simplified_type(&mut self, t: TypeId, writing: bool) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::INDEXED_ACCESS) {
@@ -1995,7 +1995,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:28519 getSimplifiedIndexType
+    // Go: checker/checker.go:28987 getSimplifiedIndexType
     pub fn get_simplified_index_type(&mut self, t: TypeId) -> TypeId {
         let target = t.as_index_type().target();
         if self.is_generic_mapped_type(target)
@@ -2010,7 +2010,7 @@ impl Checker {
     // Transform an indexed access to a simpler form, if possible. Return the simpler form, or return
     // the type itself if no transformation is possible. The writing flag indicates that the type is
     // the target of an assignment.
-    // Go: checker/checker.go:28530 getSimplifiedIndexedAccessType
+    // Go: checker/checker.go:28998 getSimplifiedIndexedAccessType
     pub fn get_simplified_indexed_access_type(&mut self, t: TypeId, writing: bool) -> TypeId {
         let slot = CachedType(CachedTypeKey {
             kind: if writing {
@@ -2038,7 +2038,7 @@ impl Checker {
         self.settle_part(frame, slot, result)
     }
 
-    // Go: checker/checker.go:28545 getSimplifiedIndexedAccessTypeWorker
+    // Go: checker/checker.go:29013 getSimplifiedIndexedAccessTypeWorker
     pub fn get_simplified_indexed_access_type_worker(
         &mut self,
         t: TypeId,

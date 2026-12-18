@@ -1615,7 +1615,7 @@ impl Checker {
         }
     }
 
-    /// Go `isDeeplyNestedType` (relater.go:766). It counts a type of `stack`
+    /// Go `isDeeplyNestedType` (relater.go:788). It counts a type of `stack`
     /// with the recursion identity of `t` when it is not older than the one
     /// before it.
     #[inline(never)]

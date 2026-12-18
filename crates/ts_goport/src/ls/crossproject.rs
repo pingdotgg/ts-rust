@@ -595,7 +595,7 @@ impl<'a> CrossProjectState<'a> {
     }
 
     /// Phase 1 of an item without a language service.
-    // Go: ls/crossproject.go:107 GetLanguageServiceForProjectWithFile
+    // Go: ls/crossproject.go:41 GetLanguageServiceForProjectWithFile
     fn open_item(&self, item: &ProjectAndTextDocumentPosition<'a>) -> Option<LanguageService> {
         let mut opened = self.opened.borrow_mut();
         if let Some((_, opened)) = opened.take_if(|(p, _)| Rc::ptr_eq(p, &item.project)) {
