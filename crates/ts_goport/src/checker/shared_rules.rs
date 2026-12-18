@@ -1162,8 +1162,9 @@ impl Checker {
                 let _ = self.set(slot, result);
             } else if is_fact || is_own {
                 // Another job can know a failure that needs no order: it has
-                // compared other types before.
-                if self.related(kind, key) == RelationComparisonResult::NONE {
+                // compared other types before. A result of this job is from a
+                // comparison inside of this one, and Go keeps the last one.
+                if self.related_in_store(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
             } else {
