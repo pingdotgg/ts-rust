@@ -258,7 +258,7 @@ fn iterate_error_baseline(
             ));
         }
 
-        for info in &diag.related_information {
+        for info in diag.related_information() {
             let mut location = String::new();
             if info.file.is_some() {
                 location = format!(" {}", format_location(info.file, info.pos, &format_opts()));

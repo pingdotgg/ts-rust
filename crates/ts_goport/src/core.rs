@@ -94,12 +94,25 @@ pub struct Diagnostic {
 /// The related information of a diagnostic. All levels of a message chain have the
 /// same list, as in Go, where they have the same slice: a chain can have thousands
 /// of levels and as many related diagnostics. A change makes a copy for its owner.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct RelatedDiagnostics(Option<std::sync::Arc<Vec<Diagnostic>>>);
 
 impl From<Vec<Diagnostic>> for RelatedDiagnostics {
     fn from(list: Vec<Diagnostic>) -> Self {
         RelatedDiagnostics((!list.is_empty()).then(|| list.into()))
+    }
+}
+
+// An empty list is the same as none.
+impl PartialEq for RelatedDiagnostics {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl std::fmt::Debug for RelatedDiagnostics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
     }
 }
 
