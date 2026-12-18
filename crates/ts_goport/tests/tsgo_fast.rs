@@ -885,6 +885,32 @@ if (found?.text) console.log(found.text.length);
     assert_eq!(text_in_each_order("literal", &files, &args, "4"), "");
 }
 
+/// The first comparison asks for the variances of all types in this circle, and only from
+/// then on are two of them markers. Else `store` gets an error.
+#[test]
+fn a_circle_of_generic_types_has_no_error() {
+    let files = [
+        (
+            "types.ts",
+            "type Maybe<T> = T | undefined;
+interface Repo<T> { all: (from: Table<Table<T>>) => void }
+interface Table<T> { page: Page<Repo<Maybe<T>>, Table<Row<T>>>; first: T }
+export interface Page<X, V> { find: X; get: Row<Store<X>> }
+export declare class Store<T> { load: (from: Repo<T>) => void }
+declare class Row<T> { table: Page<Repo<T>, Store<Maybe<T>>> }
+",
+        ),
+        (
+            "d.ts",
+            "import type { Page, Store } from './types';
+export function page(from: Page<string, string>): Page<unknown, unknown> { return from; }
+export function store(from: Store<number>): Store<unknown> { return from; }
+",
+        ),
+    ];
+    assert_eq!(text_in_each_order("markers", &files, &["d.ts"], "4"), "");
+}
+
 /// The variances of these types depend on the order in which a checker comes to them.
 /// A job must see that also when the question arises in a trial of another order.
 #[test]
@@ -960,29 +986,6 @@ export function c(from: Page<never, never, never>): Page<string, string, string>
     let text = text_in_each_order("pages", &files, &args, "4");
     assert!(!text.contains("c.ts"), "{text}");
     assert_eq!(text.matches("error TS").count(), 2, "{text}");
-
-    // No file has an error here. The first comparison asks for the variances of all types,
-    // and only from then on are two of them markers.
-    let files = [
-        (
-            "types.ts",
-            "type Maybe<T> = T | undefined;
-interface Repo<T> { all: (from: Table<Table<T>>) => void }
-interface Table<T> { page: Page<Repo<Maybe<T>>, Table<Row<T>>>; first: T }
-export interface Page<X, V> { find: X; get: Row<Store<X>> }
-export declare class Store<T> { load: (from: Repo<T>) => void }
-declare class Row<T> { table: Page<Repo<T>, Store<Maybe<T>>> }
-",
-        ),
-        (
-            "d.ts",
-            "import type { Page, Store } from './types';
-export function page(from: Page<string, string>): Page<unknown, unknown> { return from; }
-export function store(from: Store<number>): Store<unknown> { return from; }
-",
-        ),
-    ];
-    assert_eq!(text_in_each_order("markers", &files, &["d.ts"], "4"), "");
 
     // The test of this circle needs too many comparisons. What it has found by then must
     // not go out to other files.
