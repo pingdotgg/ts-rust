@@ -18,6 +18,44 @@ fn has_keyword_key(declaration: Node) -> bool {
 }
 
 impl Checker {
+    /// Is `t` the `T` of an `infer T` in `Foo<infer T>` without `extends`, and has the
+    /// parameter of `Foo` in its place no constraint, or `unknown`? Then `T` has in each order no
+    /// base constraint, `unknown`, or a circle (`get_inferred_type_parameter_constraint`).
+    /// None of them makes `T & P` a constrained type variable or another type.
+    // PERF: often `Foo` itself asks for `1 & T`, to see if `T` is `any`. That is
+    // a circle in each file, and each file kept all that it found with it.
+    fn stands_for_unconstrained(&self, t: TypeId) -> bool {
+        if !t.flags().intersects(TypeFlags::TYPE_PARAMETER) || t.symbol().is_nil() {
+            return false;
+        }
+        let declarations = t.symbol().declarations();
+        if t.as_type_parameter().target().is_some() || declarations.len() != 1 {
+            return false;
+        }
+        let infer = declarations[0].parent();
+        let reference = infer.parent();
+        if !is_infer_type_node(infer)
+            || !is_type_reference_node(reference)
+            || declarations[0].constraint().is_some()
+        {
+            return false;
+        }
+        // This only looks at what is public. So the job asks nothing that Go
+        // does not ask here.
+        let symbol = self.settled(NodeSymbol(reference));
+        let index = reference.type_arguments().iter().position(|n| n == infer);
+        let (true, Some(index)) = (symbol.is_some(), index) else {
+            return false;
+        };
+        let parameters = self.settled(self.find_type_alias_links(symbol).type_parameters());
+        let Some(parameter) = parameters.all().get(index).copied() else {
+            return false;
+        };
+        let slot = parameter.as_type_parameter().type_parameter_constraint();
+        let constraint = self.settled(slot);
+        constraint == self.no_constraint_type || constraint == self.unknown_type
+    }
+
     // Go: checker/checker.go:27028 intersectTypes
     pub fn intersect_types(&mut self, type1: TypeId, type2: TypeId) -> TypeId {
         if type1.is_nil() {
@@ -206,7 +244,7 @@ impl Checker {
             // in work, a circle.
             let is_open = self.open_reads() != reads && self.has_read_unfinished();
             let frame = self.begin_fact(slot);
-            if is_open {
+            if is_open && !type_set.iter().any(|&t| self.stands_for_unconstrained(t)) {
                 self.never_final();
             }
             if includes.intersects(TypeFlags::UNION) {
