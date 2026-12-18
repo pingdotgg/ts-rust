@@ -410,10 +410,6 @@ pub(super) const WORK_OF_UNION: u32 = 4 * WORK_OF_ONE;
 const MORE_FOR_ONE: u32 = 25_000;
 const MORE_OF_JOB: u32 = 8_000;
 const WORK_OF_VARIANCE: u32 = 5_500;
-/// The most work of all guesses of a file. Then it is checked a second time.
-// PERF: `nodes.ts` of @types/three made 100,486 units in 0.23 s, and its check takes
-// 0.01 s. The file of the 11 benchmark projects with the most work has 13,149.
-const MOST_GUESSED: u32 = 40_000;
 /// The most work of the run that looks below (`OpenEnd`). PERF: with as much as
 /// the first run typeorm took 1.7% more. Only small types need it so far.
 const WORK_BELOW: u32 = 100;
@@ -849,11 +845,14 @@ impl Checker {
     // ── The other orders ──────────────────────────────────────────────
 
     /// Counts the work of the job: the pairs of types that it compares, and its
-    /// instantiations. True when the guess that runs has no answer, so nobody
-    /// looks at what it finds from now on.
+    /// instantiations. True when nobody looks at what it finds from now on: the guess
+    /// that runs has no answer, or the pass ends (`Checker::end_long_job`).
     #[inline]
     pub fn count_work(&mut self, work: u32) -> bool {
         self.job_order.work = self.job_order.work.saturating_add(work);
+        if self.is_long_job() && self.end_long_job() {
+            return true;
+        }
         match self.job_order.guess.get() {
             None => false,
             Some(most)
@@ -883,7 +882,7 @@ impl Checker {
             return None;
         }
         let is_outer = !self.is_guess();
-        if is_outer && self.job_order.guessed >= MOST_GUESSED {
+        if is_outer && self.job_order.guessed >= self.job_order.limits.guessed {
             self.first_decides();
             return None;
         }
