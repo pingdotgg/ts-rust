@@ -164,7 +164,8 @@ Bun 1.5.0-canary.1+25b69b447. The medians are in [README.md](../../README.md#bui
 - T3 Code: the 5 configs without the Effect plugin, on one command line. They have no references. The tools
   write only the build info.
 - The 200 small projects: a script makes them. Each one has 6 files, `composite` and at most 4
-  references to others.
+  references to others. The table [Many small projects](../../README.md#many-small-projects) is of
+  another run, so its times are other ones.
 - Bun: `bun check -b --force --no-pretty --all --no-script`, with a config that names the same projects.
 - `tsc` 7 reports these errors: 751 in TanStack Query, 0 in Effect, 1 in T3 Code and 0 in 200 small
   projects. Bun reports 751 in TanStack Query, 0 in Effect, 1 in T3 Code and 0 in 200 small projects.

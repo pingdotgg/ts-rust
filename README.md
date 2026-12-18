@@ -76,6 +76,7 @@ Everything below this was written by my LLMs, not me.
 > - No value for `real.configs`, `real.projects`, `real.short`, `real.fast_short`, `real.compares`, `real.result`, `real.fast_compares`, `real.fast_result`, `real.known`, `real.known_info`, `real.known_other`, `real.skipped`: target/goal/int/reh1/real-a.tar.zst is missing (real-{a,b,c,d}.tar.zst (results.json of real.py), real-{a,b,c,d}.txt)
 > - No value for `fuzz.exact`, `fuzz.short`, `fuzz.result`: target/goal/int/reh1/fuzz.txt is missing (fuzz.txt)
 > - No value for `effect.table`, `effect.text`, `effect.diags`, `effect.v.effect-tsgo`, `effect.v.tsc7e`, `effect.method`, `top.table`, `effect.v.commit`: target/goal/int/reh1/bench-effect.json is missing (bench-effect.json, bench-effect.versions, bench-all.json)
+> - No value for `small.commit`, `small.date`: small-projects.txt has no commit and no date. Root fills them in lanes/docs/data/small-projects.txt (small-projects.txt)
 > - No value for `wasm.result`, `wasm.paths`: wasmcheck.txt has no line like: ^results: \S+results\.json (wasm.txt, wasmcheck.txt)
 > - No value for `walk.text`: target/goal/int/reh1/corpus-ex-walk.txt is missing (corpus-{ex,st16,st2}-walk.txt)
 
@@ -174,10 +175,10 @@ slower and larger, and their `--fast` works in another way.
   7.2.0-dev.20261208.1. This is so for the text, the exit code, the emitted files and the counts of
   `--extendedDiagnostics`. The language server and the API give Go's answers.
   [Conformance](#conformance) has the results, and [Known problems](#known-problems) has the exceptions.
-- **Faster.** On 11 projects and 16 vCPUs, the default mode is 4.0 times as fast as `tsc` 7,
-  and `--fast` is 8.9 times as fast (geometric mean). See
-  [the benchmark](#benchmark-real-world-apps). But `tsc -b` with many small projects is slower: see
-  [Known problems](#known-problems).
+- **Faster.** On 11 projects and 16 vCPUs, the default mode is 4.0 times as fast as `tsc` 7, and
+  `--fast` is 8.9 times as fast (geometric mean). See [the benchmark](#benchmark-real-world-apps). This
+  is not so for `tsc -b` with many small projects: with 200 of them `tsc` 7 is faster than `tsc-rs`, and
+  `tsrs` is faster than both. See [Many small projects](#many-small-projects).
 - **Less memory.** In the same runs, the peak memory of the default mode is 43% to 55% of the
   peak of `tsc` 7.
 - **Smaller.** `tsc` for Linux x64 has 12.1 MB. The one of `typescript@7.2.0-dev.20261208.1` has 26.7 MB.
@@ -376,7 +377,6 @@ Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 3, in seconds:
 | `-b`, [TanStack Query](https://github.com/TanStack/query/tree/6a85e7fcc91f1502a9180b47033bab60c2cc4559), 28 projects | 1.85 | 2.05 | 0.972 | 0.825 | 0.735 | **0.632** | 0.750 |
 | `-b`, [Effect](https://github.com/Effect-TS/effect/tree/6a4c7095b8fa6e34465b08fabd220cdad589c3c2), 53 projects | 12.74 | 7.18 | **3.01** | 3.70 | 3.98 | 4.17 | 3.79 |
 | `-b`, T3 Code, the 5 projects above | 20.29 | 9.22 | 3.85 | **2.29** | 6.01 | 5.71 | 3.68 |
-| `-b`, 200 small projects of 6 files, made by a script | 0.994 | 3.15 | 1.49 | 1.46 | 0.586 | **0.539** | 0.576 |
 | `-w`, T3 Code `apps/server`, a new export in a file that about 200 files import | 9.61 | 3.81 | **1.28** | **1.28** | 2.54 | 1.36 | no `-w` |
 | `-w`, the same file, a new comment | 0.135 | 0.147 | 0.058 | 0.069 | **0.033** | 0.470 | no `-w` |
 
@@ -392,12 +392,28 @@ Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 3, in seconds:
 
 [docs/benchmarks/results.md](docs/benchmarks/results.md#builds-and-watch-mode) tells how we measured this.
 
+### Many small projects
+
+`tsc -b --force` again, but each project is small. Commit `**[small.commit: not measured yet]**`,
+**[small.date: not measured yet]**, 16 vCPUs, median of 9 runs, in milliseconds:
+
+|  | `tsc` 7 | `tsc-rs` | `tsc-rs --fast` | `tsc-rs` 0.8.0 | `tsrs` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `-b`, 60 folders of 4 projects | 212 | 172 | 163 | 459 | **127** |
+| `-b`, 200 projects of 6 files | 696 | 819 | 825 | 2196 | **504** |
+| `-b`, 10 projects of 80 files | 244 | **129** | 141 | 222 | 142 |
+
+- **200 projects of 6 files:** `tsc` 7 is faster than `tsc-rs`, with and without `--fast`. `tsrs` is the
+  fastest.
+- **60 folders of 4 projects:** `tsc-rs` is faster than `tsc` 7, and `tsrs` is faster than `tsc-rs`.
+- **10 projects of 80 files:** `tsc-rs` is the fastest.
+
 ## Known problems
 
 With `--fast`:
 
 - **It can print a wrong error in rare programs, and it is slower in some projects.** A few recursive
-  types take 10 to 100 times as long. The default mode does not have these problems. [What is still
+  types take 10 times as long or more. The default mode does not have these problems. [What is still
   wrong](docs/fast-mode.md#what-is-still-wrong) has the cases that we know, and [Where it is
   slower](docs/fast-mode.md#where-it-is-slower) has the times.
 
@@ -412,9 +428,9 @@ With and without `--fast`:
   errors are the same, but after a file is deleted `tsc` 7 can print an old error that a run without
   build info does not have. The file is right for the next run of `tsc-rs` and of `tsc`.
   `GOPORT_DTS_WALK_FALLBACK=0` turns this off.
-- **`tsc -b` with 100 or more small projects takes longer than with `tsc` 7.** 200 projects of 6 files
-  take 1.49 s, and 0.994 s with `tsc` 7 (commit `e1c74cadb`, 2026-12-17, 16 vCPUs). One thread makes all
-  programs and writes their files. The output is the same.
+- **`tsc -b` with 200 small projects takes longer than with `tsc` 7**: 819 ms, and 696 ms with `tsc` 7.
+  `tsrs` takes 504 ms. See [Many small projects](#many-small-projects). One thread makes all programs
+  and writes their files.
 - **`tsc -b` without a project reference.** When one project imports the output of another project and
   has no reference to it, the two can build at the same time. Then the time decides if `tsc` reads the
   old or the new output, so its result changes between runs. `tsc-rs` writes the outputs of a project

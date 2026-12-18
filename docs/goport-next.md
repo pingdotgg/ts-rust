@@ -32,7 +32,7 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
   - Decided for this release: such a second check has the 4 checkers of Go's default. With 16 (branch `core2-stslow16`) it is 8% faster in sum. But then it prints another text than the default mode in 5 configurations, and it needs 20 to 70% more memory there.
   - xstate, zod and Prisma: too many values that only one job knows. The largest reason is a value that has read the variances of a circle of a checked file. First idea: the value stays public, and each reader gets its question as a note, as with the costs (`checker/costs.rs`).
 - An edit with old build state costs the time of the default mode, because Go prints declarations before it checks. First idea: find the errors that this order decides, and check only these files as Go does.
-- `tsc -b` with 100 or more small projects is slower than Go, in both modes ([the times](../README.md#builds-and-watch-mode)). 400 projects of 6 files: 6.9 s, Go 3.9 s; 50: 0.146 and 0.168 s (e1c74cadb, 16 vCPUs). `tsc-rs` needs a third to a half of the CPU time of Go. One thread makes, emits and releases all programs. Idea: whole projects on several threads.
+- `tsc -b` with 200 small projects is slower than Go, in both modes, and `tsrs` is faster than both ([the times](../README.md#many-small-projects)): 200 projects of 6 files take 819 ms, `--fast` 825, Go 696, `tsrs` 504. With 60 folders of 4 projects we are faster than Go (172 and 212 ms), but `tsrs` needs 127. One thread makes, emits and releases all programs. Idea: whole projects on several threads.
 - `tsc -b --fast --force`, 16 vCPUs, default and `--fast` (67bbc4ee7): TanStack Query 0.773 and 0.780 s, Effect 5.62 and 6.55 s, the five T3 Code projects with declarations 3.67 and 2.15 s. In Effect most projects are small, and the others lose time to second checks.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
 - `core2-relate` and `core2-relate-store`: a memo of the texts of errors. Excalidraw takes 5% less time with it in the default mode. It did not land before the release.
@@ -52,7 +52,6 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 
 - Peak memory: 8 commits on core2-census (`target/goal/research/heap-census.md`) give 21% less for 0.3 to 1.0% more instructions. Two of them are not safe with shared tables. Decide after the store.
 - core2-abort (ff2e3bac7): the native `tsc` 1.49 MB smaller (0.73 MB with gzip), because a panic unwinds no code. It adds our own `RefCell` and mutex. Not taken: risk of hangs.
-- `-Zpanic-in-drop=abort`: 0.38 MB smaller. Eight `Drop` implementations need a check.
 - The wasm module as a packed file with its own decoder: 847,103 bytes for a module of 2,933,643 bytes, which has 1,322,147 with gzip and 1,104,799 with brotli (measured on an older module). It starts 75 ms later and does not work on Cloudflare Workers without a build step (`target/goal/lanes/wasmpack`).
 - `lib.dom.d.ts` takes 6 ms in each project with `dom`. One large file parsed in pieces on several threads would save about 4 ms.
 - CI has no job that fails when the native or the wasm file grows.

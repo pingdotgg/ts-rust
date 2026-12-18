@@ -140,11 +140,27 @@ checks it in a loop. There, 20,000 terms of `+` work with `stackSizeMb: 1`.
 | Where | What works |
 | --- | --- |
 | Node | Each call runs in a worker thread with a stack of 256 MB. A chain of 20,000 method calls works |
-| Node, with `stackSizeMb: 1` | 400 method calls in a chain, and 400 functions, parentheses, arrays or objects inside each other. 900 terms or levels of the other kinds that we tried |
+| Node, with `stackSizeMb: 1` | See the next table |
 | Bun | A call runs on the calling thread, because Bun ignores the size of the stack |
 | A worker of Chromium 153, first run | 1,300 terms of `a + b + ...` with emit, and a chain of 650 method calls. The module uses JSPI there, which gives it more stack |
 | Safari | We have not run this module there. An older one failed at about 230 terms, or at a chain of 200 method calls, in a worker. On the main thread it failed at about 7,000 terms. Safari has no JSPI |
 
-The other kinds are blocks, `else if`, type arguments, `[a] = [b] = [c]`, `a = b = c`, `a ** b ** c`,
-`a ? 1 : b ? 2 : 3`, code after `false &&` or `return`, and any chain with emit. We tried the sizes with
-the module of commit `a04476180` on 2026-12-16, in Node 22.24, 24.13 and 26.15.
+We tried Chromium with the module of commit `a04476180` on 2026-12-16.
+
+With `stackSizeMb: 1`, these sizes work in Node 22, 24 and 26 (commit `b5ac2ac23`, 2026-12-17). A little
+more can fail:
+
+| Code | Size |
+| --- | ---: |
+| Functions inside each other | 580 |
+| A chain of method calls, as in `a.f().f().f()` | 650, and 560 with emit |
+| Objects inside each other, with emit | 560 (Node 22 and 24) |
+| Arrays inside each other, with emit | 700 |
+| Parentheses, as in `((a + b) + c) + d` | 750 |
+| Blocks inside each other, or `else if`, with emit | 950 |
+| Any chain, with emit | 1,150 |
+| `[a] = [b] = [c]` | 1,150 |
+| Type arguments, as in `A<A<A<number>>>` | 1,150 |
+| A chain after `return` or `false &&` | 1,300 |
+| `a ** b ** c`, or `a = b = c` | 1,400 |
+| `a ? 1 : b ? 2 : 3` | 1,500 |

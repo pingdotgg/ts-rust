@@ -140,8 +140,9 @@ faster, but it lost some errors.
 We measured both modes on 536 configurations of 25 real projects (commit `edf09fe08`, 2026-12-17, 16
 vCPUs). 220 of them use the shared store. The others are too small for it, so `--fast` is the default
 mode there. Of the 220, 73 take more than 10% longer with `--fast`, 21 more than 50%, and 6 more than
-two times as long. Most of the lost time is in prisma, xstate, type-fest, nest and material-ui. The sum
-of all is 75.1 s with `--fast` and 86.2 s without it.
+two times as long. The largest loss is `solid/signals.build`: 0.337 s with `--fast` and 0.095 s without
+it. Most of the lost time is in prisma, xstate, type-fest, nest and material-ui. The sum of all is 75.1
+s with `--fast` and 86.2 s without it.
 
 - **The whole program is checked again** in some projects (rule 7 [below](#how-it-works)). This is the
   usual reason. With 8 CPUs, this was so in 64 of 292 configurations (commit `d48b95c44`, 2026-12-17).
@@ -153,8 +154,8 @@ of all is 75.1 s with `--fast` and 86.2 s without it.
   saves there. Some projects are an exception: the five projects of T3 Code use many types of Effect,
   and took 22 to 32% less time with the store (commit `1c4a9634e`, 2026-12-17). For such a project, use
   `--fast --checkers 4`.
-- **A build of many small projects** takes the same time or longer: see
-  [Builds and watch mode](../README.md#builds-and-watch-mode).
+- **A build of many small projects** takes about the same time in both modes. With 200 projects of 6
+  files, both are slower than `tsc` 7: see [Many small projects](../README.md#many-small-projects).
 
 | CPUs | Configurations | With the store | Without it | More than 10% slower with it | Commit |
 | ---: | ---: | ---: | ---: | ---: | --- |
@@ -200,7 +201,8 @@ With one store and many threads the order changes from run to run. So `--fast` h
 3. If not, the file has a sign: its answer can depend on other files. Then a new checker that shares
    nothing checks the file again, as Go does. First it checks the files that one checker of Go has
    before this one. In a program of 100,000 syntax nodes or more (about 25,000 lines) these can be too
-   many. Then it checks only some of them. When the answer is another one then, rule 7 applies.
+   many. Then it checks only some of them. When the answer is another one then, rule 7 applies. These
+   tries have a limit of work for each file. After it, the file has the sign, too.
 4. A type that needs itself (a circle) can have another error where the check enters the circle. So a
    file with a circle is checked again from its last statement to its first. When that finds other
    errors, the order decides. Then the files with a circle in this part of the program are checked

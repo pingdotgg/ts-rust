@@ -1321,6 +1321,8 @@ first, does a walk of constraints repeat. In a store a type of another job has n
 - A run with other answers is a *guess* (`guess` in `shared_rules.rs`). A function that asks again inside of a guess counts
   this as work (`is_guess`, `count_work`) and gives no answer at the limit. Without this the work doubles with each level of a
   chain, and the check does not end.
+- All guesses of a file have a limit (`MOST_GUESSED`). After it, the file is checked again (`first_decides()`). Its questions
+  about other files have a smaller one (`MOST_FOR_OTHERS`). After it, `find_for_others` has no answer.
 
 Each new place where Go compares two ids needs one of these calls.
 
