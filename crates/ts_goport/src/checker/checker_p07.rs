@@ -998,41 +998,65 @@ impl Checker {
             no_cache = true;
         }
         let frame = self.begin_fact(slot);
-        let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node);
-        if no_cache {
+        let mut not_iterable = None;
+        let result =
+            self.get_iteration_types_of_iterable_worker(t, use_, error_node, &mut not_iterable);
+        let result = if no_cache {
             self.end(frame);
-            return result;
+            result
+        } else {
+            let types = [result.yield_type, result.return_type, result.next_type];
+            let types = self.list(&types);
+            of(self.finish(frame, slot, types)).expect("a list of three types")
+        };
+        // PORT: Go adds it in the worker. Here it comes after the end of the
+        // fact, and is a part of the caller: each one with an error node adds
+        // its own. As a part of the fact it is public at once, and it stays
+        // when the caller is lost. The next run then adds one more, for its
+        // own `t`.
+        if let Some(diags) = not_iterable
+            && !result.has_types()
+        {
+            // We defer the diagnostic because TypeToString may attempt to resolve symbols that are already being
+            // resolved, possibly causing circularities.
+            self.add_deferred_diagnostic(
+                error_node,
+                Rc::new(move |c: &mut Checker| {
+                    let diagnostic = c.report_type_not_iterable_error(
+                        error_node,
+                        t,
+                        use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
+                    );
+                    c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
+                }),
+            );
         }
-        let types = [result.yield_type, result.return_type, result.next_type];
-        let types = self.list(&types);
-        of(self.finish(frame, slot, types)).expect("a list of three types")
+        result
     }
 
     // Go: checker/checker.go:6511 getIterationTypesOfIterableWorker
-    pub fn get_iteration_types_of_iterable_worker(
+    // PORT: `not_iterable` gets a value when the caller must report that `t` is
+    // not iterable: the related information of that error.
+    fn get_iteration_types_of_iterable_worker(
         &mut self,
         t: TypeId,
         use_: IterationUse,
         error_node: Node,
+        not_iterable: &mut Option<Vec<Diagnostic>>,
     ) -> IterationTypes {
         if t.flags().intersects(TypeFlags::UNION) {
             let types = t.types();
             let mut all_iteration_types: Vec<IterationTypes> = Vec::with_capacity(types.len());
             for constituent in types {
-                let iteration_types =
-                    self.get_iteration_types_of_iterable_worker(constituent, use_, Node::NIL);
+                let iteration_types = self.get_iteration_types_of_iterable_worker(
+                    constituent,
+                    use_,
+                    Node::NIL,
+                    &mut None,
+                );
                 if !iteration_types.has_types() {
                     if error_node.is_some() {
-                        self.add_deferred_diagnostic(
-                            error_node,
-                            Rc::new(move |c: &mut Checker| {
-                                c.report_type_not_iterable_error(
-                                    error_node,
-                                    t,
-                                    use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                                );
-                            }),
-                        );
+                        *not_iterable = Some(Vec::new());
                     }
                     return IterationTypes::default();
                 }
@@ -1097,19 +1121,7 @@ impl Checker {
             }
         }
         if error_node.is_some() {
-            // We defer the diagnostic because TypeToString may attempt to resolve symbols that are already being
-            // resolved, possibly causing circularities.
-            self.add_deferred_diagnostic(
-                error_node,
-                Rc::new(move |c: &mut Checker| {
-                    let diagnostic = c.report_type_not_iterable_error(
-                        error_node,
-                        t,
-                        use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                    );
-                    c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
-                }),
-            );
+            *not_iterable = Some(diags);
         }
         IterationTypes::default()
     }

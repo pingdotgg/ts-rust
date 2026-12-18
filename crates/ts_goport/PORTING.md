@@ -1235,6 +1235,8 @@ if t.is_nil() {
 5. Report an error with `add_error`, and before `finish`. Each other change of the job goes through `FileJob` too:
    when the computation is lost, `FileJob::undo` takes the change back. A push to another list of the checker
    inside of a computation is a bug.
+   An error that Go gives each caller with an error node is no part of a fact whose key has no such node. So
+   add it after `finish` (`get_iteration_types_of_iterable`), or it stays when the caller is lost.
 6. A change of open state that is older than the computation (an inference in the context of an outer call) needs
    `changes_older(time)` before it.
 7. Where Go writes a field in several steps, a run inside of the computation changes the same field. Keep that.

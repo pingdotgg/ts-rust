@@ -1575,6 +1575,42 @@ fn a_comparison_that_fails_keeps_the_error_of_nested_types() {
     assert!(text.ends_with(deep), "{text}");
 }
 
+/// The text of the first error of each `a` file needs a type of its `b` file. When another
+/// job makes that type at the same time, the statement is lost and runs again, with a new type
+/// for the literal. The error about the literal of the lost run must go with it.
+#[test]
+fn a_type_that_is_not_iterable_has_one_error() {
+    let lib = "export interface Box<T> { map(f: (x: T) => string): string }
+export declare function box<T>(v: T): Box<T>;
+export declare function act(a: string): string;
+export declare function self(t: string, f: () => void): string;
+";
+    let mut files = vec![("lib.ts".to_string(), lib.to_string())];
+    for i in 0..24 {
+        let b = "export async function b() { return async (x) => 1; }\n";
+        let a = format!(
+            "import {{ act, box, self }} from \"./lib\";
+import {{ b }} from \"./b{i}\";
+export const s = self(act({{ p: (x) => b }}), function () {{
+  return box({{ b: function* () {{ yield this; }}, v: this.a }}).map(function* ([]) {{}});
+}});
+"
+        );
+        files.extend([(format!("a{i}.ts"), a), (format!("b{i}.ts"), b.into())]);
+    }
+    let config = r#"{ "compilerOptions": { "noEmit": true, "skipLibCheck": true, "types": [], "target": "esnext" } }"#;
+    files.push(("tsconfig.json".into(), config.into()));
+    let dir = scratch("not_iterable", &files);
+    let want = stdout(&tsgo(&dir, &["--singleThreaded"], &[]));
+    assert_eq!(want.matches("error TS2488").count(), 24, "{want}");
+    for threads in ["16", "4", "2", "16"] {
+        let vars = [("GOPORT_STORE_THREADS", threads)];
+        let output = tsgo(&dir, &["--fast"], &vars);
+        assert_eq!(stdout(&output), want, "{threads} threads");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The keys of an object as a tuple. A checker of other files can have another constraint at
 /// each level of this type. To look at both at each level would not end.
 #[test]
