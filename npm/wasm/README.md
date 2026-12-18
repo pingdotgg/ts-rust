@@ -96,16 +96,16 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   worker with `stackSizeMb: 1`, the Node main thread through `core.js`) checks 20,000 terms of
   such a chain with `noEmit`. Other shapes still recurse, as in Go. In a worker with
   `stackSizeMb: 1`, the stack ends at about (the lowest result of Node 22, 24 and 26):
+  - 580 functions inside each other
   - 600 calls of a method chain, as in `a.f().f().f()`
-  - 600 functions inside each other
   - 700 levels of arrays with emit on
-  - 760 levels of parentheses, as in `((a + b) + c) + d`
+  - 750 levels of parentheses, as in `((a + b) + c) + d`
   - 950 levels of blocks or `else if`, with emit on
   - 1,150 terms of any chain with emit on
   - 1,150 terms of a destructuring chain, as in `[a] = [b] = [c]`
-  - 1,250 levels of type arguments, as in `A<A<A<number>>>`
-  - 1,350 terms of a chain in unreachable code, or after `false &&`
-  - 1,450 terms of a `**` chain, as in `a ** b ** c`, or of `a = b = c`
+  - 1,150 levels of type arguments, as in `A<A<A<number>>>`
+  - 1,300 terms of a chain in unreachable code, or after `false &&`
+  - 1,400 terms of a `**` chain, as in `a ** b ** c`, or of `a = b = c`
   - 1,500 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
 
   Go recurses the same way, but its stacks grow. Issue #99 tracks these shapes. With the 256 MB

@@ -457,7 +457,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[must_use]
     pub fn has_asks(&self) -> bool {
         // PERF: mostly `low` says no.
-        self.low.get() <= ASKED && self.last_ask.get().0 >= self.asks_start()
+        HAS_STORE && self.low.get() <= ASKED && self.last_ask.get().0 >= self.asks_start()
     }
 
     /// Moves at `note_asks`.
@@ -949,7 +949,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     }
 
     /// The running computation ends, after `is_alone`.
-    #[inline(never)] // Each kind of slot has a caller.
+    #[inline(always)]
     pub fn end_alone(&mut self) {
         let running = self.pop();
         self.end_low(&running);
