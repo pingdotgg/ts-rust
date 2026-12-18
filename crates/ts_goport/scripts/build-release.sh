@@ -62,6 +62,8 @@ link() { printf ' -Clink-arg=%s' "$@"; }
 # The flags of both builds. LLVM adds the counters before its first inliner pass, so that each function has its own counts.
 # The prebuilt compiler_builtins has C parts that a std from source lacks.
 flags="$(llvm disable-preinline)$(link "$(echo "$std"/libcompiler_builtins-*.rlib)")"
+# A panic that leaves a drop ends the process at once, so no caller of a drop needs code for it (0.4 MB).
+flags+=" -Zpanic-in-drop=abort"
 flags+=" --remap-path-prefix=$sysroot/lib/rustlib/src/rust=/rust --remap-path-prefix=$(path "${CARGO_HOME:-$HOME/.cargo}")=/cargo"
 # The instrumented build. The counters are atomic where the training runs on more than one CPU. The path is in the tsc, so it
 # must not change (the training names the file of each run).

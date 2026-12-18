@@ -1693,7 +1693,7 @@ impl Server {
                 });
         }
 
-        let dispatch_result = self.dispatch_loop(&ctx);
+        let dispatch_result = with_defers(|defers| self.dispatch_loop(&ctx, defers));
         g.go(move || dispatch_result);
 
         if let Err(err) = g.wait() {
@@ -1977,16 +1977,14 @@ impl ServerShared {
 
 impl Server {
     // Go: server.go:1028 dispatchLoop
-    pub fn dispatch_loop(self: &Rc<Self>, ctx: &Context) -> Result<(), GoError> {
+    fn dispatch_loop(
+        self: &Rc<Self>,
+        ctx: &Context,
+        defers: &mut Defers<'_>,
+    ) -> Result<(), GoError> {
         let (ctx, lsp_exit) = context::with_cancel_cause(ctx);
-        // Go: defer lspExit(nil)
-        struct LspExitGuard(CancelCauseFunc);
-        impl Drop for LspExitGuard {
-            fn drop(&mut self) {
-                (self.0)(None);
-            }
-        }
-        let _lsp_exit_guard = LspExitGuard(lsp_exit.clone());
+        let exit = lsp_exit.clone();
+        defers.defer(move || exit(None));
 
         // PORT: the dispatch loop contract. A due `gostd::local` timer wakes
         // this loop through the request queue.
@@ -2011,7 +2009,7 @@ impl Server {
             }));
         }
         let result = loop {
-            if let Err(err) = self.dispatch_next(&ctx, &lsp_exit) {
+            if let Err(err) = raise_kept(|| self.dispatch_next(&ctx, &lsp_exit)) {
                 break Err(err);
             }
         };
@@ -3115,7 +3113,7 @@ impl Server {
                 &req,
                 || Ok(()),
                 || {
-                    let resp = f(&s, &ctx)?;
+                    let resp = raise_kept(|| f(&s, &ctx))?;
                     if let Some(err) = ctx.err() {
                         return Err(err);
                     }
@@ -5170,9 +5168,9 @@ impl ipc::Protocol for ApiConnProtocol {
                 return msg;
             }
             if let Some(req) = server.shared.wait_during_api_call(&ctx, &self.inbox) {
-                let served = catch_unwind(AssertUnwindSafe(|| {
+                let served = catch(|| {
                     server.dispatch_request(&ctx, &lsp_exit, &Rc::new(req));
-                }));
+                });
                 if let Err(payload) = served {
                     *server.lsp_panic.borrow_mut() = Some(payload);
                 }

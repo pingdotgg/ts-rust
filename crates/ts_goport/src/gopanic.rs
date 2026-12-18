@@ -279,7 +279,7 @@ thread_local! {
 // stderr. The `goport` dev bin prints it with its port site.
 pub fn go_recover<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
     GO_RECOVER_DEPTH.with(|depth| depth.set(depth.get() + 1));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let result = catch(f);
     GO_RECOVER_DEPTH.with(|depth| depth.set(depth.get() - 1));
     result
 }
@@ -301,6 +301,85 @@ pub fn go_work_group_task<R>(f: impl FnOnce() -> R) -> R {
     } else {
         go_wait_group_task(f)
     }
+}
+
+/// The functions that a Go function deferred (`with_defers`).
+pub struct Defers<'a>(Vec<Box<dyn FnOnce() + 'a>>);
+
+impl<'a> Defers<'a> {
+    /// Go `defer f()`.
+    pub fn defer(&mut self, f: impl FnOnce() + 'a) {
+        self.0.push(Box::new(f));
+    }
+
+    /// Runs the functions, the last one first.
+    fn run(&mut self) {
+        while let Some(f) = self.0.pop() {
+            f();
+        }
+    }
+}
+
+/// Only a panic leaves functions for the drop. One more panic then ends the
+/// process, in each build.
+impl Drop for Defers<'_> {
+    fn drop(&mut self) {
+        self.run();
+    }
+}
+
+/// Runs `f`, the body of a Go function, then the functions that it deferred,
+/// also when `f` panics.
+///
+/// Do not port a Go `defer` of code that can panic as a `Drop`: in the release
+/// build a panic that leaves a drop ends the process at once
+/// (`-Zpanic-in-drop=abort`, `build-release.sh`), with no `recover()` and no
+/// exit code of Go. A guard that must be a `Drop` uses `in_drop`.
+pub fn with_defers<'a, R>(f: impl FnOnce(&mut Defers<'a>) -> R) -> R {
+    let mut defers = Defers(Vec::new());
+    raise_kept(|| {
+        let result = f(&mut defers);
+        defers.run();
+        result
+    })
+}
+
+thread_local! {
+    /// `Some` while this thread is in a `catch`: the panic that `in_drop`
+    /// kept for it.
+    static KEPT_PANIC: std::cell::Cell<Option<Option<Box<dyn std::any::Any + Send>>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f`, the work of a `Drop` that can panic. The panic does not leave the
+/// drop: it goes on at the end of the `catch` that the drop is in.
+pub fn in_drop(f: impl FnOnce()) {
+    if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        if KEPT_PANIC.take().is_none() {
+            std::panic::resume_unwind(panic);
+        }
+        KEPT_PANIC.set(Some(Some(panic)));
+    }
+}
+
+/// `catch_unwind` that also returns a panic that a drop in `f` kept
+/// (`in_drop`).
+pub fn catch<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
+    // In the wasm module a panic ends the run.
+    if cfg!(not(panic = "unwind")) {
+        return Ok(f());
+    }
+    let outer = KEPT_PANIC.replace(Some(None));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    match KEPT_PANIC.replace(outer) {
+        Some(Some(panic)) => Err(panic),
+        _ => result,
+    }
+}
+
+/// Runs `f`. A panic that a drop in `f` kept (`in_drop`) goes on at its end.
+pub fn raise_kept<R>(f: impl FnOnce() -> R) -> R {
+    catch(f).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// The Go runtime when the OS refuses a new thread (runtime/os_linux.go
@@ -692,6 +771,25 @@ mod tests {
         let panic = payload.downcast_mut::<GoPanic>().expect("a GoPanic");
         panic.repanicked = true;
         go_panic_lines(panic)
+    }
+
+    #[test]
+    fn a_panic_in_a_drop_goes_on_at_the_end_of_the_catch() {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                in_drop(|| panic!("in a drop"));
+            }
+        }
+        let mut goes_on = false;
+        let result = catch(|| {
+            drop(Guard);
+            // Another catch does not take it.
+            goes_on = catch(|| ()).is_ok();
+        });
+        assert!(goes_on);
+        let payload = result.expect_err("the panic of the drop");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"in a drop"));
     }
 
     // The parts/ crates' sites print as before the crate split.

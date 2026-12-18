@@ -20,6 +20,7 @@ use crate::fswatch::prelude::*;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::core::{Defers, with_defers};
 use crate::frontend::vfs::osvfs::go_string_from_os;
 use crate::fswatch::unix;
 use crate::fswatch::walkdir_unix::walk_dir;
@@ -241,19 +242,6 @@ pub fn new_kqueue_backend() -> Arc<KqueueBackend> {
     })
 }
 
-// PORT: Go `defer func() { b.closeSubscriptions(); b.closeFDs();
-// close(b.endedSignal) }()` in start. The guard also runs when start
-// unwinds, as a Go defer does in a panic.
-struct KqueueStartDefer<'a>(&'a KqueueBackend);
-
-impl Drop for KqueueStartDefer<'_> {
-    fn drop(&mut self) {
-        self.0.close_subscriptions();
-        self.0.close_fds();
-        self.0.ended_signal.close();
-    }
-}
-
 fn watch_id(w: &Arc<DirWatch>) -> usize {
     Arc::as_ptr(w) as usize
 }
@@ -263,9 +251,9 @@ fn touch(touched: &mut Touched, w: &Arc<DirWatch>) {
     touched.insert(watch_id(w), w.clone());
 }
 
-impl WatcherImpl for KqueueBackend {
+impl KqueueBackend {
     // Go: kqueue.go:167 kqueueBackend.start
-    fn start(&self) -> Result<(), GoError> {
+    fn start_loop<'a>(&'a self, defers: &mut Defers<'a>) -> Result<(), GoError> {
         let kq = match unix::kqueue() {
             Ok(kq) => kq,
             Err(err) => {
@@ -276,7 +264,11 @@ impl WatcherImpl for KqueueBackend {
             }
         };
         self.kq.store(kq, Ordering::SeqCst);
-        let _defer = KqueueStartDefer(self);
+        defers.defer(|| {
+            self.close_subscriptions();
+            self.close_fds();
+            self.ended_signal.close();
+        });
 
         let mut pipe_fds = [-1, -1];
         if let Err(err) = unix::pipe(&mut pipe_fds) {
@@ -378,6 +370,12 @@ impl WatcherImpl for KqueueBackend {
         }
 
         Ok(())
+    }
+}
+
+impl WatcherImpl for KqueueBackend {
+    fn start(&self) -> Result<(), GoError> {
+        with_defers(|defers| self.start_loop(defers))
     }
 
     // Go: kqueue.go:285 kqueueBackend.shutdown

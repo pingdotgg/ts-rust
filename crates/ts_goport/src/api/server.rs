@@ -95,15 +95,18 @@ struct FreeAfterMessage {
 }
 
 impl FreeAfterMessage {
-    /// Counts one more running message until the guard drops, also on a
-    /// panic. The guard of the top-level message runs the frees.
-    fn enter(&self) -> Defer<impl FnMut() + '_> {
-        self.depth.set(self.depth.get() + 1);
-        Defer(move || {
-            self.depth.set(self.depth.get() - 1);
-            if self.depth.get() == 0 {
-                crate::gostd::local::drop_garbage(|| false);
-            }
+    /// Runs `message`, and after the top-level message the frees, also when
+    /// it panics.
+    fn run<R>(&self, message: impl FnOnce() -> R) -> R {
+        with_defers(|defers| {
+            self.depth.set(self.depth.get() + 1);
+            defers.defer(|| {
+                self.depth.set(self.depth.get() - 1);
+                if self.depth.get() == 0 {
+                    crate::gostd::local::drop_garbage(|| false);
+                }
+            });
+            message()
         })
     }
 }
@@ -115,8 +118,7 @@ impl Handler for FreeAfterMessage {
         method: &str,
         params: JsonValue,
     ) -> Result<Option<AnyValue>, GoError> {
-        let _message = self.enter();
-        self.inner.handle_request(ctx, method, params)
+        self.run(|| self.inner.handle_request(ctx, method, params))
     }
 
     fn handle_notification(
@@ -125,32 +127,21 @@ impl Handler for FreeAfterMessage {
         method: &str,
         params: JsonValue,
     ) -> Result<(), GoError> {
-        let _message = self.enter();
-        self.inner.handle_notification(ctx, method, params)
-    }
-}
-
-// Go `defer f()`: runs `f` when the guard leaves scope, on every return
-// path and during a panic.
-struct Defer<F: FnMut()>(F);
-
-impl<F: FnMut()> Drop for Defer<F> {
-    fn drop(&mut self) {
-        (self.0)();
+        self.run(|| self.inner.handle_notification(ctx, method, params))
     }
 }
 
 /// Go `defer c.Close(); stop := context.AfterFunc(ctx, func() { c.Close() });
-/// defer stop()`: `close` runs when `ctx` is done, and when the guard drops.
-fn close_at_end(ctx: &Context, close: Arc<dyn Fn() + Send + Sync>) -> Defer<impl FnMut() + use<>> {
+/// defer stop()`: `close` runs when `ctx` is done, and at the end.
+fn close_at_end(defers: &mut Defers<'_>, ctx: &Context, close: Arc<dyn Fn() + Send + Sync>) {
     let stop = context::after_func(ctx, {
         let close = close.clone();
         move || close()
     });
-    Defer(move || {
+    defers.defer(move || close());
+    defers.defer(move || {
         stop();
-        close();
-    })
+    });
 }
 
 impl StdioServer {
@@ -163,9 +154,13 @@ impl StdioServer {
     // Here the cancel ends the read (`StdioServerOptions::in_`; the close of
     // a socket), so no message crosses a thread.
     pub fn run(&mut self, ctx: &Context) -> Result<(), GoError> {
+        with_defers(|defers| self.serve(ctx, defers))
+    }
+
+    fn serve(&mut self, ctx: &Context, defers: &mut Defers<'_>) -> Result<(), GoError> {
         let (ctx, cancel) = context::with_cancel(ctx);
         let ctx = &ctx;
-        let _cancel = Defer(|| cancel());
+        defers.defer(move || cancel());
         // PORT: the stdio transport does not wait in Accept, and its Close
         // does nothing.
         let pipe = if self.options.pipe_path.is_empty() {
@@ -181,12 +176,12 @@ impl StdioServer {
                 }
             }
         };
-        let _close_transport = pipe.clone().map(|pipe| {
+        if let Some(pipe) = pipe.clone() {
             let close = move || {
                 let _ = pipe.close();
             };
-            close_at_end(ctx, Arc::new(close))
-        });
+            close_at_end(defers, ctx, Arc::new(close));
+        }
 
         let mut fs: Rc<dyn Fs> = bundled::wrap_fs_exported(vfs::osvfs_fs());
 
@@ -241,10 +236,8 @@ impl StdioServer {
                 use_binary_responses: !self.options.async_, // Only msgpack uses binary responses
             }),
         );
-        // defer session.Close()
-        let _close_session = Defer(|| {
-            session.close();
-        });
+        let closed = session.clone();
+        defers.defer(move || closed.close());
 
         // Accept connection from transport
         let accepted = match &pipe {
@@ -265,7 +258,7 @@ impl StdioServer {
         let close = move || {
             let _ = connection.close();
         };
-        let _close_connection = close_at_end(ctx, Arc::new(close));
+        close_at_end(defers, ctx, Arc::new(close));
 
         // Create protocol and connection based on async mode
         // PORT: the frees of a message wait until it ends (`FreeAfterMessage`).
@@ -367,14 +360,10 @@ mod server_tests {
             depth: Cell::new(0),
         };
         let freed = Rc::new(Cell::new(false));
-        {
-            let _outer = handler.enter();
-            {
-                let _nested = handler.enter();
-                crate::gostd::local::drop_later(Box::new(Freed(freed.clone())));
-            }
+        handler.run(|| {
+            handler.run(|| crate::gostd::local::drop_later(Box::new(Freed(freed.clone()))));
             assert!(!freed.get(), "a nested message keeps its frees");
-        }
+        });
         assert!(freed.get(), "the top-level message runs them at its end");
         let freed = Rc::new(Cell::new(false));
         crate::gostd::local::drop_later(Box::new(Freed(freed.clone())));

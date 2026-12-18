@@ -62,6 +62,10 @@ pub fn parse_lsp_flags(args: &[String]) -> Result<LSPFlags, GoError> {
 
 // Go: cmd/tsc/lsp.go:42 runLSP (ts#64836)
 pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
+    with_defers(|defers| serve_lsp(ctx, args, defers))
+}
+
+fn serve_lsp(ctx: &Context, args: &[String], defers: &mut Defers<'_>) -> i32 {
     let Ok(flags) = parse_lsp_flags(args) else {
         return 2;
     };
@@ -71,20 +75,16 @@ pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
         return 1;
     }
 
-    // Go: profileSession := pprof.BeginProfiling(*pprofDir, os.Stderr); defer profileSession.Stop()
-    // PORT: the session stops when it drops at the return of `run_lsp`,
-    // after `stop`, as the Go defers run (last in, first out).
-    let _profile_session = if flags.pprof_dir.is_empty() {
-        None
-    } else {
+    if !flags.pprof_dir.is_empty() {
         let _ = writeln!(
             stdio::Stderr,
             "pprof profiles will be written to: {}",
             flags.pprof_dir
         );
         let stderr: Writer = Rc::new(RefCell::new(stdio::Stderr));
-        Some(crate::pprof::begin_profiling(&flags.pprof_dir, stderr))
-    };
+        let profile_session = crate::pprof::begin_profiling(&flags.pprof_dir, stderr);
+        defers.defer(|| profile_session.stop());
+    }
 
     let fs = bundled::wrap_fs_exported(osvfs::osvfs_fs());
     let default_library_path = bundled::lib_path_exported();

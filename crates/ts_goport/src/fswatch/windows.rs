@@ -23,6 +23,7 @@ use std::fs::{File, OpenOptions};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::core::{Defers, with_defers};
 use crate::frontend::vfs::osvfs::{go_string_from_os, os_path};
 use crate::fswatch::syscall;
 use crate::gostd::errors;
@@ -146,7 +147,8 @@ impl WatcherImpl for WindowsBackend {
         // PORT: run() does it, and this waits for the answer.
         let (armed, first_read) = channel();
         let running = sub.clone();
-        crate::core::GoThread::new().spawn(move || running.run(armed));
+        crate::core::GoThread::new()
+            .spawn(move || with_defers(|defers| running.run(armed, defers)));
         first_read
             .recv()
             .unwrap_or_else(|_| Err(sub.error(ERR_READ_CHANGES.clone())))?;
@@ -277,17 +279,6 @@ pub fn new_windows_subscription(
     Ok(Arc::new(sub(Some(Arc::new(handle)))))
 }
 
-// PORT: Go `defer close(s.doneCh)` and, before it, the defer of run that
-// closes the handle.
-struct DoneGuard<'a>(&'a WindowsSubscription);
-
-impl Drop for DoneGuard<'_> {
-    fn drop(&mut self) {
-        self.0.mu.lock().unwrap().handle = None;
-        self.0.done_ch.close();
-    }
-}
-
 impl WindowsSubscription {
     /// PORT: Go `&dirWatchError{err: err, dirWatch: s.dirWatch}`.
     fn error(&self, err: GoError) -> GoError {
@@ -321,8 +312,9 @@ impl WindowsSubscription {
     /// GetOverlappedResult has returned before the handle becomes invalid.
     ///
     /// PORT: `armed` gets the result of the first beginRead.
-    fn run(&self, armed: Sender<Result<(), GoError>>) {
-        let _done = DoneGuard(self);
+    fn run<'a>(&'a self, armed: Sender<Result<(), GoError>>, defers: &mut Defers<'a>) {
+        defers.defer(|| self.done_ch.close());
+        defers.defer(|| self.mu.lock().unwrap().handle = None);
         let handle = self.mu.lock().unwrap().handle.clone();
         let Some(handle) = handle else {
             return;

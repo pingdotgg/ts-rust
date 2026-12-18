@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use ts_goport::core::EXIT_GO_PANIC;
 use ts_goport::execute::tsc::EXIT_UNPORTED;
 
 /// The longest wait for each step of a run.
@@ -33,7 +34,7 @@ const LIMIT: Duration = Duration::from_mins(1);
 fn a_printed_panic_with_no_stderr_reader_does_not_abort() {
     // Control: with a reader, the hook prints the panic and the run ends
     // with the unported exit code.
-    let (status, stderr) = run("control", Stdio::piped(), false);
+    let (status, stderr) = run("control", Stdio::piped(), false, "cwd");
     let stderr = String::from_utf8_lossy(&stderr);
     assert_eq!(
         status.code(),
@@ -48,12 +49,28 @@ fn a_printed_panic_with_no_stderr_reader_does_not_abort() {
     // backtrace write.
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let (status, _) = run("closed", Stdio::from(writer), true);
+    let (status, _) = run("closed", Stdio::from(writer), true, "cwd");
     assert_eq!(status.signal(), None, "closed stderr: {status}");
     assert_eq!(
         status.code(),
         Some(EXIT_UNPORTED),
         "closed stderr: {status}"
+    );
+}
+
+/// Go stops the profiles of `--pprofDir` in a deferred function, which panics
+/// when it cannot write one. It must not be the work of a drop: in the release
+/// build a panic that leaves a drop ends the process by SIGABRT
+/// (`core::with_defers`).
+#[test]
+fn a_panic_in_a_deferred_function_ends_as_in_go() {
+    let (status, stderr) = run("profiles", Stdio::piped(), false, "profiles");
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert_eq!(status.code(), Some(EXIT_GO_PANIC), "{status} {stderr}");
+    assert!(
+        stderr.starts_with("panic: open ")
+            && stderr.contains("-memprofile.pb.gz: no such file or directory\n"),
+        "{stderr}"
     );
 }
 
@@ -185,10 +202,10 @@ fn run_in_removed_cwd(case: &str, stderr: Stdio) -> (ExitStatus, Vec<u8>) {
     (status, out)
 }
 
-/// Runs `tsgo -p <FIFO>` in a directory that the test removes while tsgo
-/// waits on the config, and returns the exit status and the stderr (empty
-/// when `stderr` is not a pipe to this process).
-fn run(case: &str, stderr: Stdio, trace: bool) -> (ExitStatus, Vec<u8>) {
+/// Runs `tsgo -p <FIFO>`, removes a directory while tsgo waits on the config,
+/// and returns the exit status and the stderr (empty when `stderr` is not a
+/// pipe to this process). `removed`: `cwd`, or `profiles` for `--pprofDir`.
+fn run(case: &str, stderr: Stdio, trace: bool, removed: &str) -> (ExitStatus, Vec<u8>) {
     let dir = TempDir::new(
         std::env::temp_dir().join(format!("tsgo_panic_hook-{}-{case}", std::process::id())),
     );
@@ -209,6 +226,9 @@ fn run(case: &str, stderr: Stdio, trace: bool) -> (ExitStatus, Vec<u8>) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr);
+    if removed == "profiles" {
+        command.arg("--pprofDir").arg(dir.0.join(removed));
+    }
     if trace {
         command.env("GOPORT_TRACE", "1");
     } else {
@@ -216,7 +236,7 @@ fn run(case: &str, stderr: Stdio, trace: bool) -> (ExitStatus, Vec<u8>) {
     }
     let mut child = command.spawn().unwrap();
     let mut fifo = open_fifo_writer(&config, &mut child, case);
-    std::fs::remove_dir(&cwd).unwrap();
+    std::fs::remove_dir_all(dir.0.join(removed)).unwrap();
     fifo.write_all(br#"{"compilerOptions": {"noLib": true, "types": []}, "files": ["a.ts"]}"#)
         .unwrap();
     drop(fifo);

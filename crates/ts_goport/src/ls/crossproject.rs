@@ -51,7 +51,6 @@ use crate::lsp::lsproto;
 use crate::lsp::lsproto::{HasLocation, HasLocations, HasTextDocumentPosition, HasTextDocumentURI};
 use goport_cell::channel as chan;
 use std::collections::VecDeque;
-use std::panic::AssertUnwindSafe;
 
 // Go: ls/crossproject.go:17 Project
 // PORT: Go `GetProgram()` is nil for a project without a program (a
@@ -619,7 +618,7 @@ impl<'a> CrossProjectState<'a> {
             && item.ls.is_none()
             && self.ctx.err().is_none()
         {
-            let opened = std::panic::catch_unwind(AssertUnwindSafe(|| self.open_item(item)));
+            let opened = catch(|| self.open_item(item));
             *self.opened.borrow_mut() = Some((Rc::clone(&item.project), opened));
         }
     }
@@ -738,7 +737,7 @@ impl<'a> CrossProjectState<'a> {
             .search
             .expect("an item for a search thread has a search function");
         // Go: defer func() { if r := recover(); r != nil { ... } }()
-        let opened = std::panic::catch_unwind(AssertUnwindSafe(|| -> Option<LanguageService> {
+        let opened = catch(|| -> Option<LanguageService> {
             let ls = self.open_item(item)?;
             let search = search_thread::SearchItem {
                 ctx: self.ctx.clone(),
@@ -750,7 +749,7 @@ impl<'a> CrossProjectState<'a> {
             };
             search_thread::start_search(&ls, number, search, on_search_thread(), sender.clone());
             Some(ls)
-        }));
+        });
         match opened {
             Ok(Some(ls)) => SlotState::Running(ls),
             Ok(None) => SlotState::Done {
@@ -778,46 +777,44 @@ impl<'a> CrossProjectState<'a> {
         let mut item_ls: Option<ItemLs<'a>> = None;
         let mut locations: Vec<(lsproto::DocumentUri, lsproto::Position)> = Vec::new();
         // Go: defer func() { if r := recover(); r != nil { ... } }()
-        let searched =
-            std::panic::catch_unwind(AssertUnwindSafe(|| -> Option<Result<AnyValue, GoError>> {
-                // Process the item
-                let ls = match item.ls {
-                    Some(ls) => item_ls.insert(ItemLs::Caller(ls)),
-                    None => item_ls.insert(ItemLs::Owned(self.open_item(item)?)),
-                }
-                .get();
-                // PORT: other language services can be alive (the items that
-                // run on search threads); make this one's program current.
-                let _program = ls.enter_program();
-                search_item_with_data(
-                    ls,
-                    ctx,
-                    &item.uri,
-                    item.position,
-                    self.is_rename,
-                    self.implementations,
-                    self.options,
-                    item.symbol_data.clone(),
-                    self.symbol_and_entries_to_resp,
-                    &mut |entry| {
-                        // Find the default definition that can be in another project
-                        // Later we will use this load ancestor tree that references this location and expand search
-                        if is_default_project && self.default_definition.borrow().is_none() {
-                            // PORT: `NonLocalDefinition` borrows the language
-                            // service that made it. `results` keeps one item per
-                            // project id and the default project's item is
-                            // queued first with `defaultLs`, so it is `item.ls`.
-                            let default_ls = item.ls.expect(
-                                "the default project item carries the default language service",
-                            );
-                            let default_definition =
-                                default_ls.get_non_local_definition(ctx, entry);
-                            *self.default_definition.borrow_mut() = default_definition;
-                        }
-                    },
-                    &mut locations,
-                )
-            }));
+        let searched = catch(|| -> Option<Result<AnyValue, GoError>> {
+            // Process the item
+            let ls = match item.ls {
+                Some(ls) => item_ls.insert(ItemLs::Caller(ls)),
+                None => item_ls.insert(ItemLs::Owned(self.open_item(item)?)),
+            }
+            .get();
+            // PORT: other language services can be alive (the items that
+            // run on search threads); make this one's program current.
+            let _program = ls.enter_program();
+            search_item_with_data(
+                ls,
+                ctx,
+                &item.uri,
+                item.position,
+                self.is_rename,
+                self.implementations,
+                self.options,
+                item.symbol_data.clone(),
+                self.symbol_and_entries_to_resp,
+                &mut |entry| {
+                    // Find the default definition that can be in another project
+                    // Later we will use this load ancestor tree that references this location and expand search
+                    if is_default_project && self.default_definition.borrow().is_none() {
+                        // PORT: `NonLocalDefinition` borrows the language
+                        // service that made it. `results` keeps one item per
+                        // project id and the default project's item is
+                        // queued first with `defaultLs`, so it is `item.ls`.
+                        let default_ls = item.ls.expect(
+                            "the default project item carries the default language service",
+                        );
+                        let default_definition = default_ls.get_non_local_definition(ctx, entry);
+                        *self.default_definition.borrow_mut() = default_definition;
+                    }
+                },
+                &mut locations,
+            )
+        });
         let outcome = match searched {
             Ok(result) => search_thread::ItemOutcome {
                 locations,
@@ -856,7 +853,7 @@ impl<'a> CrossProjectState<'a> {
         // The item's program is current, as in Go's callback, which runs
         // inside the item's search.
         let _program = ls.as_ref().map(|ls| ls.get().enter_program());
-        let committed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let committed = catch(|| {
             for (uri, position) in locations {
                 // Get default configured project for this file
                 let def_projects = match self.orchestrator.get_projects_for_file(self.ctx, &uri) {
@@ -877,7 +874,7 @@ impl<'a> CrossProjectState<'a> {
                     }
                 }
             }
-        }));
+        });
         let panic_occurred = match committed {
             Err(payload) => Some(panic_occured_text(payload)),
             Ok(()) => panic,

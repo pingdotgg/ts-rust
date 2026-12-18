@@ -123,6 +123,18 @@ jobs:
           curl -sSfL "$url" | tar xz -C go-pin/node_modules/typescript --strip-components=1
           jq -r .version go-pin/node_modules/typescript/package.json
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      # In the shipped tsc a panic that leaves a drop ends the process (crates/ts_goport/scripts/build-release.sh). One runner
+      # builds the tests in that way, so that a test finds such a panic. The std needs the flag too.
+      - name: End at a panic that leaves a drop
+        if: matrix.runner == 'blacksmith-16vcpu-ubuntu-2404'
+        run: |
+          rustup component add rust-src
+          {
+            echo "RUSTC_BOOTSTRAP=1"
+            echo "CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu"
+            echo "CARGO_UNSTABLE_BUILD_STD=std,panic_unwind,test"
+            echo "RUSTFLAGS=$RUSTFLAGS -Zpanic-in-drop=abort"
+          } >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
