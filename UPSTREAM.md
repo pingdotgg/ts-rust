@@ -5,18 +5,29 @@ The port tracks the Go code of [`microsoft/TypeScript`](https://github.com/micro
 
 - Commit: [`37bcb0e907ba`](https://github.com/microsoft/TypeScript/commit/37bcb0e907ba5311a7f012e9d105a3fbe6da7922)
 - Commit date: 2026-12-08
-- Same commit as the npm build `typescript@7.2.0-dev.20261208.1` (its `gitHead`). T3 Code uses
-  this TypeScript, through `@effect/tsgo`.
+- Same commit as the npm build `typescript@7.2.0-dev.20261208.1` (its `gitHead`). That is 7.1.1-rc
+  (`752806420946`) and 17 more changes in `tsc/internal` and `tsc/cmd`.
+- T3 Code is behind this TypeScript (its `main` of 2026-12-16): it checks with 7.1.0-beta, and its editor
+  uses 7.1.1-rc. `@effect/tsgo` 0.76.2 has a build for this pin too, but T3 Code does not start it.
 - Version: `tsc-rs --version` and the build info print `7.2.0-dev.20261208.1`, as the npm build
   does. A `tsc` that you build from the commit prints `7.2.0-dev`: the npm build sets the rest.
 - Oracle: `tsc/cmd/tsc` built with Go 1.27.1 (`~/.local/bin/tsgo-oracle-37bcb0e907ba`), or `lib/tsc`
-  of the npm package `@typescript/typescript-linux-x64@7.2.0-dev.20261208.1`. `"target"` in
-  `UPSTREAM.json` names this pin.
+  of the npm package `@typescript/typescript-linux-x64@7.2.0-dev.20261208.1` (built with Go 1.27.4). The test
+  boxes have the first one. `scripts/upstream/pin.py add` makes it on another machine.
+  `"target"` in `UPSTREAM.json` names this pin.
+- Not ported: Go's `wasip1` platform and its API for wasm hosts (`internal/api/wasmreactor`,
+  microsoft/TypeScript#64174), which are the npm package `@typescript/typescript-wasip1-wasm`. Our wasm
+  module ([npm/wasm](npm/wasm/README.md)) has another design. The other parts that are not ported are in
+  [PORTING.md](crates/ts_goport/PORTING.md#not-ported).
+- The Effect rules are a port of another project, with a pin of its own:
+  [docs/effect-diagnostics.md](docs/effect-diagnostics.md).
 
 `tsc-rs` output is meant to be byte-equal to `tsc` at this commit. When you compare, use the
 pinned build, not `typescript@7.0.x` or `@typescript/native-preview` (its last build is from
 July). A difference that the pinned build also shows is upstream behavior: it changes when the
-port moves to a newer pin after upstream fixes it.
+port moves to a newer pin after upstream fixes it. Where our output is another one, the reason is in
+[Known problems](README.md#known-problems), or it is an input
+[where Go stops and the port goes on](crates/ts_goport/PORTING.md#where-go-stops-and-the-port-goes-on).
 
 ## Earlier pins
 
@@ -126,7 +137,7 @@ when the condition no longer holds.
   is not checked. Check: `grep -n 'resolvedSymbol = ' internal/checker/*.go`, the callers of
   `mergeSymbol` and `mergeSymbolTable`, and the walk itself. If a new writer of `resolvedSymbol` can reach a TypeReference node (or the first
   identifier of a `typeof` query), or the walk reads other state, drop the memo or clear it there.
-- `Type::member_mask` (`checker/types.rs`, memberflags1): a new union or intersection stores the OR
+- `TypeId::member_mask` (`checker/type_objects.rs`, memberflags1): a new union or intersection stores the OR
   of its members' flags and of nested members' masks, and `maybe_type_of_kind`
   (`checker/checker_p30.rs`) tests that mask in place of Go's walk (`maybeTypeOfKind`,
   checker.go:28679 at `37bcb0e907ba`). That is exact only while no type's flags and no member list
@@ -171,6 +182,22 @@ when the condition no longer holds.
   `grep -n 'ObjectFlagsInstantiationExpressionType, ' internal/checker/*.go` for a second place that
   makes such a type.
 
+- The other memos of the checker: `checker/infer_memo.rs`, `tag_memo.rs`, `managed_memo.rs`, `flow_skip.rs` and
+  `member_layout.rs`. The head of each file tells on which Go code it rests. Check: when Go changes one of the
+  functions that the head names, read the head again.
+- Three functions have a short way, and Go gives a symbol its id or asks for a constraint on the long one:
+  `generic_arguments` (`checker/checker_p19.rs`, Go `isTypeReferenceWithGenericArguments`),
+  `is_import_required_by_augmentation` (`checker/emit_resolver_p1.rs`, emitresolver.go:251) and
+  `get_unmatched_properties_worker` (`checker/relater_p2.rs`, relater.go:999). Check: a change of one of these functions in
+  Go that gives a new id or asks a new question.
+- `--fast` (`checker/shared_rules.rs`, `program/fast_check.rs`) has a rule for each place where an answer of Go depends
+  on what was checked before. A new place needs a rule, or the output of `--fast` changes from run to run. Look in
+  the diff of `internal/checker` for these new places. Then compare random programs with `--fast` against Go.
+  - A read of the id of a type or symbol.
+  - A question if a value is known already (`MembersResolved`, `links.x != nil`).
+  - A limit: a counter that is compared with a constant.
+  - A mark for a circle.
+
 ## Pins in microsoft/TypeScript
 
 `microsoft/typescript-go` is archived. From 2026-08-19 the Go code is in
@@ -189,10 +216,8 @@ the module path `github.com/microsoft/TypeScript/tsc`. Pin B (`16c25522e123`) is
   `record.py corpus` maps the old sample paths. `cmd/tsgo` is now `cmd/tsc`.
 - `record.py typesyms` rewrites the module path in its overlay main. `drift.py` reads the new repo
   with `--repo <clone> --subdir tsc`.
-- Not adapted yet: the fourslash trace recorder (goport-ls `scripts/goport/fourslash-record`),
-  `np-suite.sh` (the client moved to `packages/typescript` at the repo root) and the
-  `tests/go_baselines` submodule runner. Bump C ports them (see
-  `target/continuation-r97-goport/upstream/bumpC/plan.md`).
+- `np-suite.sh` and the `tests/go_baselines` harness read both layouts. Not adapted: the fourslash trace
+  recorder (`fourslash-record`, not in git).
 
 Some pin caches are inputs, not oracle outputs, because they come from the pin's Go tests or
 API: the API traces (`tests2/api/traces`, built by `scripts/goport/api_oracle.py build` under

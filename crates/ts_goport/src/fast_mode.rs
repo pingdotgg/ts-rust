@@ -10,11 +10,17 @@
 //!   they share out the files while they check (`program/fast_check.rs`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
-//! counts included, stays Go's. Fast mode changes the counts, but not the
-//! diagnostics. What a checker says about a file can depend on the files that
-//! it checked before, also in Go. `checker/shared_rules.rs` says what fast mode
-//! does then. Near a limit the program is checked again as Go does
+//! counts included, stays Go's. Fast mode changes the counts. The diagnostics
+//! must stay the same. What a checker says about a file can depend on the files
+//! that it checked before, also in Go. `checker/shared_rules.rs` says what fast
+//! mode does then. Near a limit the program is checked again as Go does
 //! (`check_as_go`). Such a run takes longer than one without fast mode.
+//!
+//! A small program is checked as without fast mode (`Size::pays_for_store`), and
+//! some others are, too (`program::has_files_to_share`,
+//! `effect::rulerunner::depends_on_split`, and `Orchestrator::note_busy_depths`
+//! for `tsc -b`). A test of the store on a small program needs one of the
+//! switches of `tests_store`.
 //!
 //! An incremental run after an edit is as one without fast mode, when Go prints
 //! the declarations of a changed file before its check (`program::leave_store`).

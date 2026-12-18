@@ -20,7 +20,7 @@ usage: real.py prepare [options] [PROJECT...]            clone, install, write t
   --modes A,B      run, record: only these modes
   --no-fast        run: without our flag --fast, for example with another Go tsc: --no-fast --bin old=PATH
   --no-golden      run Go now, and do not use or save its answers
-  --env NAME=TEXT  a variable for all tools, for example GOPORT_STORE=1. More than once
+  --env NAME=TEXT  a variable for all tools, for example GOPORT_STORE_THREADS=2. More than once
   --runs N         time: rounds (default 5)
   --force          time: also when the box is not idle. prepare: again from zero
 
