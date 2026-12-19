@@ -66,7 +66,9 @@
 //! both: `first_mixed` finds that, and the statement is lost. When a statement
 //! before it has made that value, all statements are (`Ended::AllLost`).
 //! A statement that is directly in another one looks only at the values that it
-//! has made. The one around it looks at the older ones, for both.
+//! has made. The one around it looks at the older ones, for both. With thousands
+//! of older values that look can wait (`let_looks_wait`): all statements are lost
+//! then, now or later.
 //!
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
@@ -115,6 +117,9 @@ const NOTED: Time = FINAL - 1;
 /// it a final value is in a cache. Who began after that must not take the value,
 /// or must ask for the same.
 pub const ASKED: Time = FINAL - 2;
+
+/// With more older values than that, the look at them can wait (`let_looks_wait`).
+const FEW_OLDER: usize = 1000;
 
 /// `first_mixed` has found no value.
 const NONE: usize = usize::MAX;
@@ -222,6 +227,11 @@ pub struct Frames<P> {
     /// The oldest unfinished state that the statements directly in the running
     /// one have read.
     inner_low: Time,
+    /// See `let_looks_wait`.
+    can_wait: bool,
+    has_waited: Cell<bool>,
+    /// When `first_mixed` has looked at thousands of older values.
+    looked: Cell<Time>,
     /// See `reads`.
     reads: Cell<u64>,
     /// How often `note_asks` has moved it.
@@ -302,6 +312,9 @@ impl<P: Copy + PartialEq> Frames<P> {
             read_loop: Cell::new(FINAL),
             first_low: FINAL,
             inner_low: FINAL,
+            can_wait: false,
+            has_waited: Cell::new(false),
+            looked: Cell::new(0),
             reads: Cell::new(0),
             asks_noted: Cell::new(0),
             has_circle: Cell::new(false),
@@ -1120,6 +1133,15 @@ impl<P: Copy + PartialEq> Frames<P> {
         statement
     }
 
+    /// `first_mixed` need not look at thousands of older values for each statement.
+    /// With `can_wait` = false that ends. When it is true then, a look is due: a
+    /// statement that depends on 0 does it.
+    #[must_use]
+    pub fn let_looks_wait(&mut self, can_wait: bool) -> bool {
+        self.can_wait = can_wait;
+        self.has_waited.take()
+    }
+
     /// The oldest private value of which the place has another value now that
     /// all threads see. The statement that ends can have read both. `known`
     /// gives the value of a place that all threads see, or 0. When a thread
@@ -1145,7 +1167,20 @@ impl<P: Copy + PartialEq> Frames<P> {
         let is_inner = self.is_directly_in_statement();
         let mut around = self.running.iter().rev();
         let around = around.find(|running| is_inner || running.start <= low);
-        let from = around.map_or(0, |running| running.older as usize);
+        let mut from = around.map_or(0, |running| running.older as usize);
+        // PERF: the body of each test in a test file is such a statement. A file of
+        // Hono with 44,000 values took three times as long with a look for each one.
+        // So there are not more looks than computations.
+        let older = self.running.last().map_or(0, |it| it.older as usize);
+        if from == 0 && older > FEW_OLDER {
+            let waits = self.can_wait && self.time - self.looked.get() < older as Time;
+            self.has_waited.set(waits);
+            if waits {
+                from = older;
+            } else {
+                self.looked.set(self.time);
+            }
+        }
         let mut numbers = from..self.privates.len();
         let found = numbers.find(|&at| {
             let Private { place, value, .. } = self.privates[at];

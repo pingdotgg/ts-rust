@@ -256,6 +256,7 @@ impl Checker {
             if !self.has_frames() {
                 self.job.renamed_binding_elements_in_types = Vec::new();
             }
+            self.let_looks_wait(true);
             self.check_source_elements(source_file.statements());
             self.check_deferred_nodes(source_file);
             if is_external_or_common_js_module(source_file) {
@@ -267,6 +268,8 @@ impl Checker {
             {
                 self.check_unused_renamed_binding_elements();
             }
+            // Before the callbacks: they run only once.
+            self.let_looks_wait(false);
             self.produce_deferred_diagnostics();
             self.job.reported_unreachable_nodes.clear();
             self.source_file_links(source_file).type_checked = true;

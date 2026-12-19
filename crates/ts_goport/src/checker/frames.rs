@@ -2385,6 +2385,15 @@ impl Checker {
         lost
     }
 
+    /// The statements of a file begin or end. A private value that does not fit to
+    /// the ones of other threads can be found later than by the next statement, but
+    /// before the file ends: then its check begins again.
+    pub(super) fn let_looks_wait(&mut self, can_wait: bool) {
+        if self.has_frames() && self.frames.values.let_looks_wait(can_wait) && !can_wait {
+            self.run_statement(|c| c.never_final());
+        }
+    }
+
     /// The outermost statement has ended: a time says nothing after it.
     fn settle_memos(&mut self) {
         self.flow_type_cache.settle();
