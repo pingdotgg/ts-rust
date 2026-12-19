@@ -59,6 +59,9 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 **Follow-ups, correctness:**
 
 - About 50 places still have `debug_assert!` for a Go `debug.Assert`.
+- `Frames::first_mixed` (goport_cell): a statement inside a fact can wait although it depends on no unfinished state. No fact that ends
+  with `finish_final` runs a statement today, so nothing is lost. When that changes, wait only when no statement is around it.
+- `the_paths_into_an_object_need_no_long_check` compares wall times, so it can fail on a very busy machine.
 - A language server that gets `exit` without `shutdown`: the exit code is a race, in main too.
 - 742 of 155,121 random programs differ from Go, 739 of them in main too: mostly one symbol or type fewer in the counts (`target/goal/lanes/OLD-DIFFS.md`).
 - A chain of 1,200 classes, each one extending the one before, takes 8.9 s and 2.6 GB (a04476180). Go takes 26 s and 5.5 GB. The time grows with the third power of the length. A chain of interfaces is fast.

@@ -4,7 +4,7 @@ The ts-rust TypeScript compiler (`crates/ts_goport`, a Rust port of typescript-g
 WebAssembly module. It type-checks and emits like the native `tsc-rs`, in Node, Deno, Bun and
 browsers. The package is not on npm: build it from this repository.
 
-The module has 2.2 MB, 1.02 MB with gzip and 0.88 MB with brotli. The one of Go
+The module has 2.3 MB, 0.99 MB with gzip and 0.86 MB with brotli. The one of Go
 (`@typescript/typescript-wasip1-wasm` 7.2.0-dev.20261208.1, upstream calls it experimental) has
 53.6 MB, 13.4 MB with gzip and 9.7 MB with brotli. It is for WASI hosts, and it also has
 the language server and the messages in 13 languages, which this module does not have.
@@ -102,20 +102,21 @@ on a very long expression: see [The stack](#the-stack).
   `error: out of memory` on stderr. A project that needs more than 2 GiB works in Node, Deno, Bun,
   Chrome, Firefox and WebKit (tested on 2026-12-15 with an older commit). A value gives its memory back
   when nothing uses it any more, but the memory of a wasm module does not shrink before the run ends.
-  The peak memory with the module of commit `a04476180`:
+  The peak memory with the module of commit `8165fdbc5`:
 
 | Input | Module in Node | Native `tsc-rs` |
 | --- | ---: | ---: |
-| Check of VS Code | 2,474 MB | 2,445 MB |
-| Check of Sentry | 1,745 MB | 1,692 MB |
-| Sentry with `.js`, `.d.ts` and maps | 1,071 MB | 1,046 MB |
-| The file with the union | 150 MB | 59 MB |
+| Check of VS Code | 2,471 MB | 2,446 MB |
+| Check of Sentry | 1,713 MB | 1,691 MB |
+| Sentry with `.js`, `.d.ts` and maps | 1,035 MB | 1,046 MB |
+| The file with the union | 142 MB | 63 MB |
 
   The last row is a file of 96 KB with a union of 1,300 types and one `if` for each
   type.
-- `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the
-  multiprog fixtures and more, and `scripts/wasm/corpus.mjs` on the TypeScript compiler test cases.
-  Exit codes, output and emitted files are the same, byte for byte.**[wasm.paths: not measured yet]**
+- `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the multiprog
+  fixtures and more, and `scripts/wasm/corpus.mjs` on the TypeScript compiler test cases. Exit codes,
+  output and emitted files are the same, byte for byte. 7 print another path for a lib file: the module
+  has these files inside.
 - wasm cannot unwind, and the module has no text for a Rust panic. A run that ends in one gives exit
   code 70, and stderr shows the memory in use and the wasm stack. A panic that Go has too keeps the text
   and the exit code 2 of tsgo.
@@ -148,5 +149,5 @@ checks it in a loop. There, 20,000 terms of `+` work with `stackSizeMb: 1`.
 We tried Chromium with the module of commit `a04476180` on 2026-12-16.
 
 The other kinds are blocks, `else if`, type arguments, `[a] = [b] = [c]`, `a = b = c`, `a ** b ** c`,
-`a ? 1 : b ? 2 : 3`, code after `false &&` or `return`, and any chain with emit. These sizes worked in new
-processes of Node 22, 24 and 26, with the module of commit `70c96438b` on 2026-12-18.
+`a ? 1 : b ? 2 : 3`, code after `false &&` or `return`, and any chain with emit. These sizes worked in
+new processes of Node 22, 24 and 26, with the module of commit `70c96438b` on 2026-12-18.

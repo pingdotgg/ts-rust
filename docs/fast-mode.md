@@ -19,22 +19,23 @@ npx tsc-rs -b --fast
 
 ## What we measured
 
-- **Real projects.** We ran `--fast` on 806 configurations of 46 real projects, 2 to 8 times each
-  (commit `d48b95c44`, 2026-12-17). Each run had the text and the exit code of the default mode.
+- **Real projects.** In the 1,372 configurations of real projects that we compare, it gave an answer of
+  `tsc` 7 in each run.
 - **The projects of [the benchmark](../README.md#benchmark-real-world-apps).** 220 of 220 runs had the
   errors of `tsc` 7.
-- **Small programs that were hard for an older build.** There are 2,616 of them, from our own tests and
-  from random generators (measured with commit `d5de2294b`). In many of them, types refer to each other
-  in circles over several files, or are very deep. Most are too small for the shared store, so in this
-  test a switch turns it on. `--fast` gives an answer that `tsc` 7 does not give in 62 of them, in some
-  or all of 12 runs each. One of these did not end in 30 s. The default mode does that in none. We left
-  out 67 more, because `tsc` 7 does not end in 30 s or crashes there.
+- **Small programs that were hard for an older build.** There are 2,692 of them, from our own tests and
+  from random generators. In many of them, types refer to each other in circles over several files, or
+  are very deep. Most are too small for the shared store, so in this test a switch turns it on. `--fast`
+  gives an answer that `tsc` 7 does not give in 84 of them, in some or all of 12 runs each. The default
+  mode does that in none. We left out 71 more, because `tsc` 7 does not end in 30 s or crashes there.
+- **Random programs.** We ran 107,545 random programs with `--fast`, each one time. `--fast` gave an
+  answer that `tsc` 7 never gives in 2 of them.
 
 ## What is still wrong
 
 Each wrong answer is rare. There can be more cases that we do not know.
 
-In code that a person could write, we know these in commit `d5de2294b` (2026-12-17):
+In code that a person could write, we know these in commit `8165fdbc5` (2026-12-18):
 
 - **The lines below a TS2322 or TS2345 of generic types that need each other.** The error is right, but
   these lines tell another reason, for example another property.
@@ -47,15 +48,9 @@ In code that a person could write, we know these in commit `d5de2294b` (2026-12-
   a `.d.ts` file. The types mean the same, but the lines below an error can name another member. One
   form is a generic function that copies a value of a union type and returns the copy, as in
   `const seen = { ...state, at: Date.now() }`.
-- **A type for all paths of an object with a depth**, `type Paths<T, D extends number = 10> = ..`, in a
-  generic function such as `function get<T>(value: T, path: Paths<T>)`. The check can take about 100
-  times as long as in the default mode. Our example takes 14 s.
-- **Libraries with recursive types, when `skipLibCheck` is off.** An example is the setter of a store in
-  `solid-js`. The check of such a declaration file can take about 10 times as long as in the default
-  mode. Our example takes 20 s.
-- **Code for which `tsc` 7 reports a TS2589 or TS2590** (a type is too deep or too large). An example is
-  a generic function around the types of `json-schema-to-ts`. The check can take about 10 times as long
-  as in the default mode. The slowest one takes 20 s.
+- **Functions without a written return type that return each other, in a program with `declaration`.**
+  The union in the `.d.ts` file can have fewer members. For example, `--fast` writes
+  `() => typeof finish` where `tsc` 7 writes `() => typeof wait | typeof finish`.
 
 In random programs and in programs that we made to break it, we know these:
 
@@ -71,12 +66,16 @@ In random programs and in programs that we made to break it, we know these:
 - **Random programs with very deep types, or with many types that need each other.** An error can be
   false or lost, and an output file can be different.
 - **A check that takes much longer.** Some random programs take more than 3 times as long as in the
-  default mode, in some or in all runs. One of them did not end in 30 s, and the test stopped there.
+  default mode, in some or in all runs. The slowest one takes 11 s.
 - **Very dense random programs**: generic types that need each other in circles over several files.
   About 1 of 3,000 to 6,000 of them got a false error (an older commit, 2026-12-16).
 - **A TS2589 for a very large type can be lost.** `tsc` 7 stops an expression after 5,000,000 type
   instantiations. With `--fast`, the work of another thread on the same types does not count. We know
   one such program, and we made it to test this limit (commit `7414ec694`, 2026-12-17).
+- **An assignment that is wrong only at a great depth.** When `tsc` 7 writes the text of an error, it
+  compares the types again. For very deep types it can then change a "no" into a "yes", and it does not
+  report later errors of these types. `--fast` reports them. We know this only from random programs
+  (commit `eaf397ac9`, 2026-12-18).
 - **An import that is not needed can stay in the output.** We know one such program: it has errors, and
   two of its modules import each other with `import * as` and `import type`, one with `export =`. In
   some runs its `.cjs` file has one more `require`.
@@ -88,7 +87,7 @@ files. Such a program has two or more answers of `tsc` 7.
 
 - There, `--fast` can print one answer in one run and another answer in the next run. We aim at one
   answer for all runs, but we do not always reach it.
-- The answer can be another one than the answer of the default mode. In 56 of the small programs above,
+- The answer can be another one than the answer of the default mode. In 57 of the small programs above,
   `--fast` printed an answer that `tsc` 7 gives only with another value of `--checkers`, or a mix of
   such answers. We do not count these as wrong.
 - The counts of `--extendedDiagnostics` are other ones with `--fast`, and they change from run to run.
@@ -107,6 +106,7 @@ In these cases the checkers of the default mode do the work, and `--fast` saves 
 - In `tsc -b`, a project of fewer than 200,000 syntax nodes (about 50,000 lines), when four or more
   projects can build at the same time.
 - Most runs after an edit: see the next section.
+- A program with a syntax error, or with an error in its options. `tsc` does not check the types there.
 - With the Effect rule `apiStabilityLeak`, or with the plugin option `skipDisabledOptimization`. Their
   results depend on what the same checker did before.
 
@@ -137,12 +137,13 @@ faster, but it lost some errors.
 
 ## Where it is slower
 
-We measured both modes on 536 configurations of 25 real projects (commit `edf09fe08`, 2026-12-17, 16
-vCPUs). 220 of them use the shared store. The others are too small for it, so `--fast` is the default
-mode there. Of the 220, 73 take more than 10% longer with `--fast`, 21 more than 50%, and 6 more than
-two times as long. The largest loss is `solid/signals.build`: 0.337 s with `--fast` and 0.095 s without
-it. Most of the lost time is in prisma, xstate, type-fest, nest and material-ui. The sum of all is 75.1
-s with `--fast` and 86.2 s without it.
+We measured both modes on 1,370 configurations of 78 real projects (commit `8165fdbc5`, 2026-12-18, 16
+vCPUs). 458 of them use the shared store. The others are too small for it, so `--fast` is the default
+mode there. Of the 458, 175 take more than 10% longer with `--fast`, 72 more than 50%, and 11 more than
+two times as long. The largest loss is `svelte/types`: 0.754 s with `--fast` and 0.188 s without it.
+Most of the lost time is in drizzle-orm, xstate, prisma, arktype and tanstack-router. The sum of all is
+141.8 s with `--fast` and 138.9 s without it. In 126 of them the whole program is checked again: 80.0 s
+with `--fast` and 61.6 s without it.
 
 - **The whole program is checked again** in some projects (rule 7 [below](#how-it-works)). This is the
   usual reason. With 8 CPUs, this was so in 64 of 292 configurations (commit `d48b95c44`, 2026-12-17).
@@ -165,8 +166,8 @@ s with `--fast` and 86.2 s without it.
 
 ## CPU time and memory
 
-These numbers are of the 11 projects of the benchmark, with 16 vCPUs. `--fast` needs 0.97 to 1.34 times
-the CPU time of the default mode. Its peak memory is 0.76 to 1.02 times the one of the default mode.
+These numbers are of the 11 projects of the benchmark, with 16 vCPUs. `--fast` needs 1.07 to 1.36 times
+the CPU time of the default mode. Its peak memory is 0.77 to 1.01 times the one of the default mode.
 
 ## Details
 
@@ -221,6 +222,12 @@ With one store and many threads the order changes from run to run. So `--fast` h
 
    This second check starts early when threads are free. All the same, such a run mostly takes longer
    than a run without `--fast`.
+
+8. In a program with more than 16 source files, `--fast` does not look for the order in three rare
+   cases: a type parameter whose constraints form a long chain, a constraint that a file needs before it
+   is known, and two types of which neither contains the other. A test of them would check many files of
+   large projects two times. So a wrong answer is possible there. We know no program that has one for
+   this reason.
 
 The aim of these rules is that the answer does not depend on which worker checks which file. The default
 mode does none of this: it keeps the 4 checkers and the order of Go. The rules for people who change the

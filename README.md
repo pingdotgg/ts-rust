@@ -63,23 +63,6 @@ Expensive, for sure, but not that bad considering how much work has gone into ty
 
 Everything below this was written by my LLMs, not me. 
 
-> **Draft.** This page describes commit `a04476180`. The final numbers are not there yet. In this draft:
->
-> - suite, barrel: of commit `d5de2294b`, not of commit a04476180
-> - bench-modes: of commit `e1c74cadb`, not of commit a04476180
-> - platforms.txt is missing: only Linux x64 has a size (native.txt)
-> - corpus-st16.txt: 19 new differences: FAIL: 48 new differences, 0 known, 0 known differences are gone. 104,431 runs (full), 534 s, tsc 3312d7a2c25b, results in /home/user/out
-> - corpus-st2.txt: 19 new differences: FAIL: 48 new differences, 0 known, 0 known differences are gone. 104,431 runs (full), 279 s, tsc 3312d7a2c25b, results in /home/user/out
-> - tests.txt: FAIL: retained 186778, recovered 0, lost 0, absent 2, unrun 0, removedByMap 216, new names 6014 (0 failed)
-> - by hand: realtime.text
-> - by hand: real.fast_wrong
-> - No value for `real.configs`, `real.projects`, `real.short`, `real.fast_short`, `real.compares`, `real.result`, `real.fast_compares`, `real.fast_result`, `real.known`, `real.known_info`, `real.known_other`, `real.skipped`: target/goal/int/reh1/real-a.tar.zst is missing (real-{a,b,c,d}.tar.zst (results.json of real.py), real-{a,b,c,d}.txt)
-> - No value for `fuzz.exact`, `fuzz.short`, `fuzz.result`: target/goal/int/reh1/fuzz.txt is missing (fuzz.txt)
-> - No value for `effect.table`, `effect.text`, `effect.diags`, `effect.v.effect-tsgo`, `effect.v.tsc7e`, `effect.method`, `top.table`, `effect.v.commit`: target/goal/int/reh1/bench-effect.json is missing (bench-effect.json, bench-effect.versions, bench-all.json)
-> - No value for `small.commit`, `small.date`: small-projects.txt has no commit and no date. Root fills them in lanes/docs/data/small-projects.txt (small-projects.txt)
-> - No value for `wasm.result`, `wasm.paths`: wasmcheck.txt has no line like: ^results: \S+results\.json (wasm.txt, wasmcheck.txt)
-> - No value for `walk.text`: target/goal/int/reh1/corpus-ex-walk.txt is missing (corpus-{ex,st16,st2}-walk.txt)
-
 ## What actually is this?
 
 ts-rust is a direct port of Microsoft's native TypeScript compiler, which is written in Go
@@ -169,19 +152,20 @@ difference that this build also shows is behavior of `tsc` 7. It goes away when 
 newer commit. [UPSTREAM.md](UPSTREAM.md) has the commits of this port and of the earlier releases.
 
 This page describes the source in this repository. The releases up to 0.8.0 have the old core: they are
-slower and larger, and their `--fast` works in another way.
+slower and larger, and their `--fast` works in another way. The tables below show 0.8.0 as a tool of its
+own.
 
 - **Same results.** On our test sets, the default mode of `tsc-rs` gives the same bytes as `tsc`
   7.2.0-dev.20261208.1. This is so for the text, the exit code, the emitted files and the counts of
   `--extendedDiagnostics`. The language server and the API give Go's answers.
   [Conformance](#conformance) has the results, and [Known problems](#known-problems) has the exceptions.
-- **Faster.** On 11 projects and 16 vCPUs, the default mode is 4.0 times as fast as `tsc` 7, and
-  `--fast` is 8.9 times as fast (geometric mean). See [the benchmark](#benchmark-real-world-apps). This
+- **Faster.** On 11 projects and 16 vCPUs, the default mode is 4.5 times as fast as `tsc` 7, and
+  `--fast` is 10.0 times as fast (geometric mean). See [the benchmark](#benchmark-real-world-apps). This
   is not so for `tsc -b` with many small projects: with 200 of them `tsc` 7 is faster than `tsc-rs`, and
   `tsrs` is faster than both. See [Many small projects](#many-small-projects).
-- **Less memory.** In the same runs, the peak memory of the default mode is 43% to 55% of the
+- **Less memory.** In the same runs, the peak memory of the default mode is 45% to 59% of the
   peak of `tsc` 7.
-- **Smaller.** `tsc` for Linux x64 has 12.1 MB. The one of `typescript@7.2.0-dev.20261208.1` has 26.7 MB.
+- **Smaller.** `tsc` for Linux x64 has 12.2 MB. The one of `typescript@7.2.0-dev.20261208.1` has 26.7 MB.
   See [Size](#size).
 
 ## The fast mode
@@ -193,8 +177,8 @@ npx tsc-rs -p tsconfig.json --fast
 npx tsc-rs -b --fast
 ```
 
-- **Use it for the full check of a large project.** With 16 vCPUs, VS Code needs 0.760 s with `--fast`
-  and 1.90 s without it.
+- **Use it for the full check of a large project.** With 16 vCPUs, VS Code needs 1.38 s with `--fast`
+  and 3.44 s without it.
 - **It saves no time with 4 or fewer CPUs, in a small project, and in most runs after an edit.** It
   works as the default mode there. With 4 CPUs, `--fast --checkers 4` turns the shared store on.
 - **The default mode is the reference.** `--fast` has one aim: the same errors and the same files. We
@@ -236,26 +220,26 @@ They are off by default, too.
 
 ## Size
 
-The size of the file `tsc` (`tsc.exe`) in the npm package of each platform, in bytes. All are release
-builds of commit `a04476180`.
+The size of the file `tsc` (`tsc.exe`) in the npm package of each platform, in bytes. Linux x64: commit
+`8165fdbc5`. macOS arm64, macOS x64, Linux arm64, Windows arm64 and Windows x64: commit `b96ce551d`.
 
 | Platform | `tsc` 7 (Go) | `tsc-rs` | Share |
 | --- | ---: | ---: | ---: |
-| Linux x64 | 26,718,368 | 12,147,488 | 45.5% |
-| Linux arm64 | 25,100,448 | not measured yet |  |
-| macOS arm64 | 26,222,930 | not measured yet |  |
-| macOS x64 | 27,692,288 | not measured yet |  |
-| Windows x64 | 27,131,192 | not measured yet |  |
-| Windows arm64 | 25,227,576 | not measured yet |  |
+| Linux x64 | 26,718,368 | 12,190,176 | 45.6% |
+| Linux arm64 | 25,100,448 | 11,331,480 | 45.1% |
+| macOS arm64 | 26,222,930 | 11,729,352 | 44.7% |
+| macOS x64 | 27,692,288 | 12,783,896 | 46.2% |
+| Windows x64 | 27,131,192 | 12,456,448 | 45.9% |
+| Windows arm64 | 25,227,576 | 11,766,784 | 46.6% |
 
 - The lib files (`lib.*.d.ts`) are not in these numbers. They are separate files in both packages.
 - Go's `tsc` has the messages of 13 languages inside. `tsc-rs` reads them from files next to it
-  (`loc`, 1,157,470 bytes). With these files, the share on Linux x64 is 49.8%.
-- On the disk, `tsc-rs` takes about 21 MB on Linux x64, and `typescript` 7 takes 35 MB. The lib files
+  (`loc`, 1,157,470 bytes). With these files, the share on Linux x64 is 50.0%.
+- On the disk, `tsc-rs` takes about 22 MB on Linux x64, and `typescript` 7 takes 35 MB. The lib files
   and the JS API are in both. `@tsc-rs/typescript` takes about 39 MB with npm, because npm makes two
   copies of its platform package. With pnpm and bun it takes the same as `tsc-rs`.
-- Packed with `gzip -9`, `tsc` for Linux x64 has 6,344,572 bytes, and Go's has 10,454,244 (60.7%).
-- The WebAssembly module has 2.2 MB, 1.02 MB with gzip and 0.88 MB with brotli. The one of
+- Packed with `gzip -9`, `tsc` for Linux x64 has 6,340,284 bytes, and Go's has 10,454,244 (60.6%).
+- The WebAssembly module has 2.3 MB, 0.99 MB with gzip and 0.86 MB with brotli. The one of
   Go, which upstream calls experimental, has 53.6 MB (13.4 and 9.7). It has the language server and
   the messages of all languages too, and ours does not. Our own module before the new core had
   5.1 MB (1.79 with brotli).
@@ -268,17 +252,17 @@ Why it is smaller than our old core:
 
 ## Conformance
 
-We compare commit `a04476180` with `typescript@7.2.0-dev.20261208.1`. "Same" means: the same text, the
+We compare commit `8165fdbc5` with `typescript@7.2.0-dev.20261208.1`. "Same" means: the same text, the
 same exit code and the same bytes in each written file.
 
 | What we compare | Default mode | `--fast` |
 | --- | --- | --- |
-| All test cases of TypeScript, builds, watch mode, 13 languages | 88,612 runs: 20 known differences, 0 others | 104,431 runs with 16 threads and again with 2: 29 and 29 known differences, 19 and 19 others |
-| **[real.configs: not measured yet]** configurations of **[real.projects: not measured yet]** open-source projects | **[real.short: not measured yet]** | **[real.fast_short: not measured yet]** |
+| All test cases of TypeScript, builds, watch mode, 13 languages | 88,612 runs: 20 known differences, 0 others | 104,431 runs with 16 threads and again with 2: 29 and 29 known differences, 0 and 0 others |
+| 1,370 configurations of 78 open-source projects | 15,370 comparisons: 341 known differences, 0 others | 4,104 comparisons: 0 known differences, 0 others |
 | The 11 projects of the benchmark | The counts of `--extendedDiagnostics`: same | 220 of 220 runs right |
-| Random programs | **[fuzz.exact: not measured yet]**: **[fuzz.short: not measured yet]** | not measured |
+| Random programs | 180,935 random programs: all the same | 107,545 random programs: 2 wrong |
 | Language server and API | 420,470 requests: 134 known differences, 1,186 not judged (Go has more than one answer), 0 others | they do not have it |
-| The tests of Go and our own tests | 192,792 pass, 0 fail | |
+| The tests of Go and our own tests | 192,830 pass, 0 fail | |
 
 [docs/conformance.md](docs/conformance.md) has each check, the known differences, and what these checks
 do not show. All of them ran on Linux x64.
@@ -293,32 +277,56 @@ length is in proportion to time.
 
 **With Effect diagnostics**
 
-**[effect.table: not measured yet]**
+| Checker | Time | Relative time | Speed vs `tsc` 7 |
+| --- | ---: | --- | ---: |
+| `tsc-rs --fast` | 3.23s | ▏ | 18.16× |
+| `tsc-rs` | 6.40s | ▍ | 9.15× |
+| `tsc-rs` 0.8.0 `--fast` | 11.40s | ▋ | 5.14× |
+| `tsc-rs` 0.8.0 | 16.17s | ▉ | 3.62× |
+| `tsc` 7 (Effect) | 58.58s | ███ | baseline |
+| `bun check` + `effect-tsgo` | 99.54s | █████▎ | 0.59× |
+| `tsc` 6 (Effect plugin) | 459.64s | ████████████████████████ | 0.13× |
 
-**[effect.text: not measured yet]**
+`tsc-rs --fast` is 18.2 times as fast as `tsc` 7 with the Effect patch, and the default mode 9.2 times.
+`bun check` has no Effect diagnostics, so `effect-tsgo diagnostics` runs after it. Its time is in the
+row.
 
 **Without Effect diagnostics**
 
 | Checker | Time | Relative time | Speed vs `tsc` 7 |
 | --- | ---: | --- | ---: |
-| `tsc-rs --fast` | 0.95s | ██ | 11.74× |
-| `bun check` | 2.10s | ████▌ | 5.32× |
-| `tsrs --fast` | 2.28s | ████▉ | 4.89× |
-| `tsc-rs` | 2.63s | █████▋ | 4.26× |
-| `tsrs` | 3.91s | ████████▍ | 2.86× |
-| `tsc` 7 | 11.18s | ████████████████████████ | baseline |
+| `tsc-rs --fast` | 1.46s | █▋ | 14.63× |
+| `bun check` | 3.31s | ███▊ | 6.43× |
+| `tsrs --fast` | 3.49s | ████ | 6.09× |
+| `tsc-rs` | 4.28s | ████▉ | 4.97× |
+| `tsrs` | 6.24s | ███████ | 3.41× |
+| `tsc-rs` 0.8.0 `--fast` | 9.82s | ███████████ | 2.17× |
+| `tsc-rs` 0.8.0 | 12.16s | █████████████▊ | 1.75× |
+| `tsc` 7 | 21.30s | ████████████████████████ | baseline |
 
 What the tools report with Effect diagnostics:
 
-**[effect.diags: not measured yet]**
+| Checker | Effect diagnostics | Other lines with a TypeScript code |
+| --- | ---: | ---: |
+| `tsc` 7 (Effect) | 4,823 | 26 |
+| `tsc-rs` 0.8.0 | 4,823 | 27 |
+| `tsc-rs` 0.8.0 `--fast` | 4,823 | 27 |
+| `tsc-rs` | 4,823 | 27 |
+| `tsc-rs --fast` | 4,823 | 27 |
+| `bun check` + `effect-tsgo` | 4,823 | 1 |
+| `tsc` 6 (Effect plugin) | 304 | 1 |
 
 - `tsc` 7 (Effect) and `tsc-rs` have the same Effect rules. The JavaScript plugin of `tsc` 6 has other ones.
 - `tsc-rs` has 27 other lines: 26 TS2790, and one TS2322 in `apps/server`.
   `typescript@7.2.0-dev.20261208.1` reports the TS2322 too. `tsc` 7 (Effect) does not: it is
-  `@effect/tsgo` **[effect.v.effect-tsgo: not measured yet]**, which is built on TypeScript
-  **[effect.v.tsc7e: not measured yet]**.
+  `@effect/tsgo` 0.51.1, which is built on TypeScript 7.0.2.
 
-Method: **[effect.method: not measured yet]**
+Method: `tsc-rs` is commit `8165fdbc5`. 2026-12-18, 16 vCPUs (AMD EPYC 9555P 64-Core Processor), 32 GB.
+Each tool runs in turn, and a time is the median of 5 runs (3 for `tsc` 6). The flags are
+`--noEmit --incremental false --composite false`, with default thread counts. `@effect/tsgo` 0.51.1
+gives the patched `tsc` 7 (TypeScript 7.0.2, not our pin). `tsc` 6 is 6.0.3 with
+`@effect/language-service` 0.87.4, on Node 26.13.1 with 16 GB of heap. Bun is 1.5.0-canary.1+086e1593d.
+The table without Effect is from the benchmark below, and its configs have no Effect plugin.
 
 The table at the top of this page is older. It is of tsc-rs 0.6.0, measured on 2026-10-13 on
 Blacksmith runners with 16 vCPUs:
@@ -333,26 +341,53 @@ repeat it.
 Full type check (`--noEmit`, not incremental) of six open-source apps and the five projects of T3
 Code. Median of 7 runs, in seconds. Lower is faster. The fastest tool of each row is bold.
 
-**16 vCPUs (AMD EPYC), 32 GB, a cloud machine** (`tsc-rs` is commit `a04476180`)
+**16 vCPUs (AMD EPYC), 32 GB, a cloud machine** (`tsc-rs` is commit `8165fdbc5`)
 
-| Project | `tsc` 7 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [VS Code](https://github.com/microsoft/vscode/tree/3f07e1aba32acacb8b08ae91bfdc954b580ad1fd) | 7.20 | 1.90 | **0.760** | 2.80 | 1.07 | 1.47 |
-| [Sentry (frontend)](https://github.com/getsentry/sentry/tree/8294650589dbd26f230c73f4ab26b62a68aede8f) | 6.85 | 1.63 | **0.611** | 2.97 | 1.06 | 2.97 |
-| [Playwright](https://github.com/microsoft/playwright/tree/d469960fdfc461e2d5795a3fa48a58a52a91ecaf) | 0.642 | 0.176 | **0.091** | 0.241 | 0.130 | 0.180 |
-| [TypeORM](https://github.com/typeorm/typeorm/tree/c64a1f052fc39f6688b6b73b83d065d7147ba8bb) | 0.505 | 0.129 | **0.064** | 0.202 | 0.114 | 0.116 |
-| [Excalidraw](https://github.com/excalidraw/excalidraw/tree/53973c3a423fbd75a4ce68107786b4fcb90e4968) | 0.740 | 0.187 | **0.066** | 0.274 | 0.137 | 0.211 |
-| [tRPC (server package)](https://github.com/trpc/trpc/tree/d756e591a5e37ef20b8d75ecd4d736c195497289) | 0.135 | 0.037 | **0.034** | 0.053 | 0.046 | 0.079 |
-| [T3 Code `apps/server`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/server) | 5.64 | 1.19 | **0.313** | 1.89 | 0.696 | 0.903 |
-| [T3 Code `apps/web`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/web) | 2.44 | 0.645 | **0.331** | 0.877 | 0.713 | 0.588 |
-| [T3 Code `apps/mobile`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/mobile) | 1.62 | 0.426 | **0.137** | 0.605 | 0.504 | 0.295 |
-| [T3 Code `client-runtime`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/client-runtime) | 0.941 | 0.243 | **0.099** | 0.332 | 0.260 | 0.198 |
-| [T3 Code `shared`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/shared) | 0.536 | 0.125 | **0.072** | 0.199 | 0.112 | 0.118 |
-| **Speed, `tsc` 7 = 1** (geometric mean) | **1.0×** | **4.0×** | **8.9×** | **2.7×** | **4.7×** | **3.9×** |
+| Project | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` 0.8.0 `--fast` | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [VS Code](https://github.com/microsoft/vscode/tree/3f07e1aba32acacb8b08ae91bfdc954b580ad1fd) | 16.10 | 10.72 | 4.96 | 3.44 | **1.38** | 5.31 | 1.73 | 2.93 |
+| [Sentry (frontend)](https://github.com/getsentry/sentry/tree/8294650589dbd26f230c73f4ab26b62a68aede8f) | 10.54 | 8.22 | 4.44 | 2.29 | **0.884** | 3.79 | 1.51 | 4.66 |
+| [Playwright](https://github.com/microsoft/playwright/tree/d469960fdfc461e2d5795a3fa48a58a52a91ecaf) | 1.36 | 0.795 | 0.524 | 0.305 | **0.164** | 0.435 | 0.251 | 0.372 |
+| [TypeORM](https://github.com/typeorm/typeorm/tree/c64a1f052fc39f6688b6b73b83d065d7147ba8bb) | 0.778 | 0.502 | 0.308 | 0.183 | **0.099** | 0.262 | 0.163 | 0.181 |
+| [Excalidraw](https://github.com/excalidraw/excalidraw/tree/53973c3a423fbd75a4ce68107786b4fcb90e4968) | 1.13 | 0.896 | 0.739 | 0.242 | **0.097** | 0.363 | 0.207 | 0.324 |
+| [tRPC (server package)](https://github.com/trpc/trpc/tree/d756e591a5e37ef20b8d75ecd4d736c195497289) | 0.214 | 0.123 | 0.118 | **0.053** | **0.053** | 0.078 | 0.067 | 0.129 |
+| [T3 Code `apps/server`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/server) | 13.20 | 7.02 | 4.98 | 2.36 | **0.696** | 3.39 | 1.22 | 1.47 |
+| [T3 Code `apps/web`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/web) | 4.09 | 2.66 | 2.30 | 0.971 | **0.389** | 1.47 | 1.09 | 0.957 |
+| [T3 Code `apps/mobile`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/mobile) | 2.13 | 1.28 | 1.45 | 0.535 | **0.186** | 0.754 | 0.723 | 0.450 |
+| [T3 Code `client-runtime`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/client-runtime) | 1.28 | 0.768 | 0.758 | 0.290 | **0.127** | 0.454 | 0.345 | 0.274 |
+| [T3 Code `shared`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/shared) | 0.594 | 0.424 | 0.332 | 0.122 | **0.058** | 0.176 | 0.120 | 0.157 |
+| **Speed, `tsc` 7 = 1** (geometric mean) | **1.0×** | **1.6×** | **2.1×** | **4.5×** | **10.0×** | **3.0×** | **5.1×** | **3.9×** |
+
+`tsc-rs --fast` is the fastest tool on 10 of the 11 projects. Faster there: `tsc-rs` on tRPC (server
+package). On average (geometric mean) it needs 0.51 of the time of `tsrs --fast`, 0.39 of the time of
+`bun check`, and 0.10 of the time of `tsc` 7. The default mode of `tsc-rs` needs 0.67 of the time of the
+default mode of `tsrs`.
+
+<details>
+<summary><strong>6 cores, 12 threads (AMD EPYC 4245P), a machine with no other work</strong></summary>
+
+`tsc-rs` is commit `8165fdbc5`.
+
+| Project | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` 0.8.0 `--fast` | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [VS Code](https://github.com/microsoft/vscode/tree/3f07e1aba32acacb8b08ae91bfdc954b580ad1fd) | 4.89 | 3.65 | 2.56 | 1.48 | **0.865** | 2.05 | 1.17 | 1.44 |
+| [Sentry (frontend)](https://github.com/getsentry/sentry/tree/8294650589dbd26f230c73f4ab26b62a68aede8f) | 5.00 | 4.10 | 2.90 | 1.27 | **0.638** | 2.03 | 1.13 | 2.80 |
+| [Playwright](https://github.com/microsoft/playwright/tree/d469960fdfc461e2d5795a3fa48a58a52a91ecaf) | 0.469 | 0.345 | 0.260 | 0.143 | **0.083** | 0.188 | 0.131 | 0.158 |
+| [TypeORM](https://github.com/typeorm/typeorm/tree/c64a1f052fc39f6688b6b73b83d065d7147ba8bb) | 0.385 | 0.274 | 0.205 | 0.107 | **0.070** | 0.166 | 0.113 | 0.115 |
+| [Excalidraw](https://github.com/excalidraw/excalidraw/tree/53973c3a423fbd75a4ce68107786b4fcb90e4968) | 0.582 | 0.560 | 0.566 | 0.157 | **0.079** | 0.229 | 0.143 | 0.193 |
+| [tRPC (server package)](https://github.com/trpc/trpc/tree/d756e591a5e37ef20b8d75ecd4d736c195497289) | 0.112 | 0.071 | 0.073 | 0.035 | **0.034** | 0.045 | 0.038 | 0.068 |
+| [T3 Code `apps/server`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/server) | 4.31 | 2.45 | 2.19 | 0.967 | **0.391** | 1.47 | 0.780 | 0.802 |
+| [T3 Code `apps/web`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/web) | 1.87 | 1.37 | 1.40 | 0.529 | **0.254** | 0.736 | 0.727 | 0.489 |
+| [T3 Code `apps/mobile`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/mobile) | 1.26 | 0.872 | 1.05 | 0.358 | **0.165** | 0.490 | 0.563 | 0.297 |
+| [T3 Code `client-runtime`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/client-runtime) | 0.781 | 0.518 | 0.641 | 0.212 | **0.105** | 0.293 | 0.323 | 0.214 |
+| [T3 Code `shared`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/shared) | 0.372 | 0.244 | 0.237 | 0.091 | **0.047** | 0.124 | 0.089 | 0.105 |
+| **Speed, `tsc` 7 = 1** (geometric mean) | **1.0×** | **1.4×** | **1.5×** | **3.7×** | **6.7×** | **2.6×** | **3.5×** | **3.2×** |
 
 `tsc-rs --fast` is the fastest tool on all 11 projects. On average (geometric mean) it needs 0.52 of the
-time of `tsrs --fast`, 0.44 of the time of `bun check`, and 0.11 of the time of `tsc` 7. The default
-mode of `tsc-rs` needs 0.67 of the time of the default mode of `tsrs`.
+time of `tsrs --fast`, 0.47 of the time of `bun check`, and 0.15 of the time of `tsc` 7. The default
+mode of `tsc-rs` needs 0.71 of the time of the default mode of `tsrs`.
+
+</details>
 
 `tsrs` is another port of TypeScript 7 to Rust ([oxc-project/tsrs](https://github.com/oxc-project/tsrs), the
 npm package `tsrs`). `bun check` is the type checker of [Bun](https://bun.sh).
@@ -360,9 +395,12 @@ npm package `tsrs`). `bun check` is the type checker of [Bun](https://bun.sh).
 The tools do not do the same work:
 
 - `tsc-rs`, `tsc-rs --fast`, `tsrs`, `tsrs --fast` and `bun check` report the errors of `tsc` 7: 1 in
-  Sentry (frontend) and 1 in T3 Code `apps/server`, and none in the other projects.
-- `tsrs` 7.1.0-rc.5 and Bun follow TypeScript 7.1.1-rc (`tsrs --version` and `process.versions` of Bun tell
+  Sentry (frontend) and 1 in T3 Code `apps/server`, and none in the other projects. `tsc-rs` 0.8.0 and
+  `tsc-rs` 0.8.0 `--fast` report other errors. In VS Code they report 10, and `tsc` 7 reports 0. In
+  Sentry (frontend) they report 2, and `tsc` 7 reports 1.
+- `tsrs` 7.1.0 and Bun follow TypeScript 7.1.1-rc (`tsrs --version` and `process.versions` of Bun tell
   it). That is an older version than the pin of `tsc-rs`, so the work is not exactly the same.
+- `tsc-rs` 0.8.0 has the old core and the pin of 2026-10-08.
 
 [docs/benchmarks/results.md](docs/benchmarks/results.md) has the CPU time and the peak memory of each
 tool, the versions, the changes that we made to the configs, and the commands.
@@ -370,18 +408,18 @@ tool, the versions, the changes that we made to the configs, and the commands.
 ### Builds and watch mode
 
 `tsc -b --force` builds each project again. With `tsc -w`, the time is from an edit to the next result.
-Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 3, in seconds:
+Commit `8165fdbc5`, 2026-12-18, 16 vCPUs, median of 7, in seconds:
 
 |  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `-b`, [TanStack Query](https://github.com/TanStack/query/tree/6a85e7fcc91f1502a9180b47033bab60c2cc4559), 28 projects | 1.85 | 2.05 | 0.972 | 0.825 | 0.735 | **0.632** | 0.750 |
-| `-b`, [Effect](https://github.com/Effect-TS/effect/tree/6a4c7095b8fa6e34465b08fabd220cdad589c3c2), 53 projects | 12.74 | 7.18 | **3.01** | 3.70 | 3.98 | 4.17 | 3.79 |
-| `-b`, T3 Code, the 5 projects above | 20.29 | 9.22 | 3.85 | **2.29** | 6.01 | 5.71 | 3.68 |
-| `-w`, T3 Code `apps/server`, a new export in a file that about 200 files import | 9.61 | 3.81 | **1.28** | **1.28** | 2.54 | 1.36 | no `-w` |
-| `-w`, the same file, a new comment | 0.135 | 0.147 | 0.058 | 0.069 | **0.033** | 0.470 | no `-w` |
+| `-b`, [TanStack Query](https://github.com/TanStack/query/tree/6a85e7fcc91f1502a9180b47033bab60c2cc4559), 28 projects | 1.70 | 1.99 | 0.771 | 0.696 | 0.722 | **0.618** | 0.683 |
+| `-b`, [Effect](https://github.com/Effect-TS/effect/tree/6a4c7095b8fa6e34465b08fabd220cdad589c3c2), 53 projects | 11.54 | 7.96 | **3.51** | 4.10 | 4.43 | 4.75 | 4.05 |
+| `-b`, T3 Code, the 5 projects above | 12.88 | 7.67 | 2.50 | **1.29** | 3.98 | 3.45 | 2.15 |
+| `-w`, T3 Code `apps/server`, a new export in a file that about 200 files import | 8.81 | 4.06 | **1.68** | 1.77 | 3.40 | 1.93 | no `-w` |
+| `-w`, the same file, a new comment | 0.133 | 0.122 | 0.066 | 0.073 | **0.039** | 0.612 | no `-w` |
 
-- The builds with `--fast`, against the default mode: 15% less time in TanStack Query, 23% more time in
-  Effect, 41% less time in T3 Code and about the same time in 200 small projects.
+- The builds with `--fast`, against the default mode: 10% less time in TanStack Query, 17% more time in
+  Effect, 49% less time in T3 Code and about the same time in 200 small projects.
 - In these builds `tsc-rs` gives the text, the exit code and each written file of `tsc` 7, byte for
   byte, with `--fast` too. The number of files is 1,638 in TanStack Query, 6,021 in Effect, 5 in T3 Code
   and 5,000 in 200 small projects.
@@ -394,8 +432,8 @@ Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 3, in seconds:
 
 ### Many small projects
 
-`tsc -b --force` again, but each project is small. Commit `**[small.commit: not measured yet]**`,
-**[small.date: not measured yet]**, 16 vCPUs, median of 9 runs, in milliseconds:
+`tsc -b --force` again, but each project is small. Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 9
+runs, in milliseconds:
 
 |  | `tsc` 7 | `tsc-rs` | `tsc-rs --fast` | `tsc-rs` 0.8.0 | `tsrs` |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -412,10 +450,9 @@ Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 3, in seconds:
 
 With `--fast`:
 
-- **It can print a wrong error in rare programs, and it is slower in some projects.** A few recursive
-  types take 10 times as long or more. The default mode does not have these problems. [What is still
-  wrong](docs/fast-mode.md#what-is-still-wrong) has the cases that we know, and [Where it is
-  slower](docs/fast-mode.md#where-it-is-slower) has the times.
+- **It can print a wrong error in rare programs, and it is slower in some projects.** The default mode
+  does not have these problems. [What is still wrong](docs/fast-mode.md#what-is-still-wrong) has the
+  cases that we know, and [Where it is slower](docs/fast-mode.md#where-it-is-slower) has the times.
 
 With and without `--fast`:
 
@@ -461,10 +498,13 @@ With and without `--fast`:
   work.
 - **`tsc-rs --version` prints the TypeScript version** that it ports (7.2.0-dev.20261208.1), not the npm
   version. The compiler matches `typesVersions` against it.
+- **In the editor, a type that never ends can block the language server for minutes.** `tsc` 7 stops
+  with a stack overflow after about 14 seconds for our test program. `tsc-rs` took more than 240 seconds
+  until its stack overflow, because its stack holds more levels.
 - **In the editor, the memory grows a little in a long session.** In sessions of 1,000 edits on Query
-  core and Hono, the language server grew by 1 to 7 MiB between edit 200 and the end. It then had 116
-  and 118 MiB on Query core (Go: 219 and 221) and 163 and 164 MiB on Hono (Go: 331 and 333). We have not
-  run longer sessions with this core.
+  core and Hono, the language server grew by 1 to 7 MiB between edit 200 and the end. It then had 115
+  MiB on Query core (Go: 204 and 221) and 158 and 161 MiB on Hono (Go: 287 and 299). We have not run
+  longer sessions with this core.
 
 ## Development
 

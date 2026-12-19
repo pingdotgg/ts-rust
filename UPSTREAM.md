@@ -7,8 +7,9 @@ The port tracks the Go code of [`microsoft/TypeScript`](https://github.com/micro
 - Commit date: 2026-12-08
 - Same commit as the npm build `typescript@7.2.0-dev.20261208.1` (its `gitHead`). That is 7.1.1-rc
   (`752806420946`) and 17 more changes in `tsc/internal` and `tsc/cmd`.
-- T3 Code is behind this TypeScript (its `main` of 2026-12-16): it checks with 7.1.0-beta, and its editor
-  uses 7.1.1-rc. `@effect/tsgo` 0.76.2 has a build for this pin too, but T3 Code does not start it.
+- T3 Code is behind this TypeScript (its `main` of 2026-12-18): it checks with 7.1.0-beta, and its editor
+  uses 7.1.1-rc. It uses `@effect/tsgo` 0.76.2, which has more than one build of TypeScript in it. T3 Code
+  starts the one for 7.1.0-beta, not the one for this pin.
 - Version: `tsc-rs --version` and the build info print `7.2.0-dev.20261208.1`, as the npm build
   does. A `tsc` that you build from the commit prints `7.2.0-dev`: the npm build sets the rest.
 - Oracle: `tsc/cmd/tsc` built with Go 1.27.1 (`~/.local/bin/tsgo-oracle-37bcb0e907ba`), or `lib/tsc`
