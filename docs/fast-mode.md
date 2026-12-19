@@ -19,7 +19,7 @@ npx tsc-rs -b --fast
 
 ## What we measured
 
-- **Real projects.** In the 1,372 configurations of real projects that we compare, it gave an answer of
+- **Real projects.** In the 1,370 configurations of real projects that we compare, it gave an answer of
   `tsc` 7 in each run.
 - **The projects of [the benchmark](../README.md#benchmark-real-world-apps).** 220 of 220 runs had the
   errors of `tsc` 7.
@@ -138,12 +138,13 @@ faster, but it lost some errors.
 ## Where it is slower
 
 We measured both modes on 1,370 configurations of 78 real projects (commit `8165fdbc5`, 2026-12-18, 16
-vCPUs). 458 of them use the shared store. The others are too small for it, so `--fast` is the default
-mode there. Of the 458, 175 take more than 10% longer with `--fast`, 72 more than 50%, and 11 more than
-two times as long. The largest loss is `svelte/types`: 0.754 s with `--fast` and 0.188 s without it.
-Most of the lost time is in drizzle-orm, xstate, prisma, arktype and tanstack-router. The sum of all is
-141.8 s with `--fast` and 138.9 s without it. In 126 of them the whole program is checked again: 80.0 s
-with `--fast` and 61.6 s without it.
+vCPUs). A time is the fastest of 3 runs. 458 of them use the shared store. The others are too small for
+it, so `--fast` is the default mode there. Of the 458, 172 take more than 10% longer with `--fast`, 75
+more than 50%, and 10 more than two times as long. The largest ratio is the one of
+`tanstack-table/core.decl`: 0.294 s with `--fast` and 0.111 s without it. The projects that lose the
+most time are drizzle-orm, xstate, prisma, arktype and apollo-client. The sum of all is 129.7 s with
+`--fast` and 126.8 s without it. In 126 of them the whole program is checked again: 74.2 s with `--fast`
+and 56.4 s without it.
 
 - **The whole program is checked again** in some projects (rule 7 [below](#how-it-works)). This is the
   usual reason. With 8 CPUs, this was so in 64 of 292 configurations (commit `d48b95c44`, 2026-12-17).

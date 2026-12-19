@@ -16,7 +16,7 @@ This page has the results of commit `8165fdbc5` against Go at the pin `37bcb0e90
 | Real projects with `--fast` | The same configurations, 4,104 comparisons: check, strict and `.d.ts`, several runs each | 4,104 same, 0 one of Go's answers, 0 others |
 | Benchmark projects with `--fast` | The errors of 11 projects, 20 runs each | 220 of 220 runs right |
 | Counts | The files, symbols, types and instantiations of `--extendedDiagnostics` on the same projects, with 1, 4 and 16 checkers | Same. In `typeorm` the number of symbols of `tsc` 7 itself changes from run to run (372,912 or 372,914). Ours was the one of 27 of 30 runs |
-| Random programs | Test cases with random changes, random code and small random projects, in the default mode and with other numbers of checkers: 180,935 random programs | All the same as Go |
+| Random programs | Test cases with random changes, random code and small random projects, in the default mode and with other numbers of checkers: 180,935 random programs. In 1,876 of all 288,480 programs there was nothing to compare: `tsc` 7 crashed, did not end, needed too much memory, or had more than one answer | No difference |
 | Random programs with `--fast` | The same generators, other programs: 107,545 random programs: 2 wrong | 2 differ |
 | Small programs that were hard for an older build | 2,692 programs: the default mode once, and `--fast` with 1, 2, 4 and 16 threads, 3 runs each | The default mode is wrong in 0, and `--fast` in 84 |
 | Test suite | Go's tests and baselines (ported), and our own tests | 192,830 pass, 0 fail |
@@ -41,10 +41,9 @@ This page has the results of commit `8165fdbc5` against Go at the pin `37bcb0e90
   `--extendedDiagnostics` and `--diagnostics` are other ones. In 3 runs of the test case
   `clonedTypeParameterUnionOrder.ts` the answer of Go depends on the number of checkers or on the order
   of the files. There, `--fast` gives an answer that Go gives with another number or order.
-- **Real projects.** 341 comparisons have a known difference. 341 of them are the build info after an
-  edit. The other 0 are a count of `--extendedDiagnostics`, a line about a file, or lines of a trace. 31
-  comparisons did not run. In 21 of them Go needs more than 27 GB of memory, and in 10 the configuration
-  has no source file to edit.
+- **Real projects.** 341 comparisons have a known difference. All of them are in the build info, nearly
+  all after an edit. 31 comparisons did not run. In 21 of them Go needs more than 27 GB of memory, and
+  in 10 the configuration has no source file to edit.
 - **Language server.** The 130 known differences are the Effect rules and refactors, which Go does not have.
 - **API.** `tsc-rs` asks the file system of the client for a few files more than Go.
 - **Requests that we did not send.** The recordings have 17,539 more requests for the language server

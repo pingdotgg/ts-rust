@@ -159,12 +159,14 @@ own.
   7.2.0-dev.20261208.1. This is so for the text, the exit code, the emitted files and the counts of
   `--extendedDiagnostics`. The language server and the API give Go's answers.
   [Conformance](#conformance) has the results, and [Known problems](#known-problems) has the exceptions.
-- **Faster.** On 11 projects and 16 vCPUs, the default mode is 4.5 times as fast as `tsc` 7, and
-  `--fast` is 10.0 times as fast (geometric mean). See [the benchmark](#benchmark-real-world-apps). This
-  is not so for `tsc -b` with many small projects: with 200 of them `tsc` 7 is faster than `tsc-rs`, and
-  `tsrs` is faster than both. See [Many small projects](#many-small-projects).
-- **Less memory.** In the same runs, the peak memory of the default mode is 45% to 59% of the
-  peak of `tsc` 7.
+- **Faster.** On 11 projects and a quiet machine with 6 cores, the default mode is 3.7 times as fast as
+  `tsc` 7, and `--fast` is 6.7 times as fast (geometric mean). On a cloud machine with 16 vCPUs,
+  `--fast` was 8.8, 9.6 and 10.0 times as fast in three runs of commit `8165fdbc5`: the times change
+  much there. See [the benchmark](#benchmark-real-world-apps). This is not so for `tsc -b` with many
+  small projects: with 200 of them `tsc` 7 is faster than `tsc-rs`, and `tsrs` is faster than both. See
+  [Many small projects](#many-small-projects).
+- **Less memory.** On these projects, with 16 vCPUs, the peak memory of the default mode is 45% to 59%
+  of the peak of `tsc` 7.
 - **Smaller.** `tsc` for Linux x64 has 12.2 MB. The one of `typescript@7.2.0-dev.20261208.1` has 26.7 MB.
   See [Size](#size).
 
@@ -260,7 +262,7 @@ same exit code and the same bytes in each written file.
 | All test cases of TypeScript, builds, watch mode, 13 languages | 88,612 runs: 20 known differences, 0 others | 104,431 runs with 16 threads and again with 2: 29 and 29 known differences, 0 and 0 others |
 | 1,370 configurations of 78 open-source projects | 15,370 comparisons: 341 known differences, 0 others | 4,104 comparisons: 0 known differences, 0 others |
 | The 11 projects of the benchmark | The counts of `--extendedDiagnostics`: same | 220 of 220 runs right |
-| Random programs | 180,935 random programs: all the same | 107,545 random programs: 2 wrong |
+| Random programs | 180,935 random programs: no difference | 107,545 random programs: 2 wrong |
 | Language server and API | 420,470 requests: 134 known differences, 1,186 not judged (Go has more than one answer), 0 others | they do not have it |
 | The tests of Go and our own tests | 192,830 pass, 0 fail | |
 
@@ -432,19 +434,21 @@ Commit `8165fdbc5`, 2026-12-18, 16 vCPUs, median of 7, in seconds:
 
 ### Many small projects
 
-`tsc -b --force` again, but each project is small. Commit `e1c74cadb`, 2026-12-17, 16 vCPUs, median of 9
-runs, in milliseconds:
+`tsc -b` after `tsc -b --clean`, and each project is small. Commit `8165fdbc5`, 2026-12-18, 16 vCPUs,
+median of 9 runs, in milliseconds:
 
-|  | `tsc` 7 | `tsc-rs` | `tsc-rs --fast` | `tsc-rs` 0.8.0 | `tsrs` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `-b`, 60 folders of 4 projects | 212 | 172 | 163 | 459 | **127** |
-| `-b`, 200 projects of 6 files | 696 | 819 | 825 | 2196 | **504** |
-| `-b`, 10 projects of 80 files | 244 | **129** | 141 | 222 | 142 |
+|  | `tsc` 7 | `tsc-rs` | `tsc-rs --fast` | `tsc-rs` 0.8.0 | `tsrs` | `bun check` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, 60 folders of 4 projects | 211 | 256 | 266 | 599 | **144** | 302 |
+| `-b`, 200 projects of 6 files | 971 | 1794 | 1691 | 3231 | 649 | **535** |
+| `-b`, 10 projects of 80 files | 282 | 153 | 167 | 306 | 200 | **125** |
 
-- **200 projects of 6 files:** `tsc` 7 is faster than `tsc-rs`, with and without `--fast`. `tsrs` is the
-  fastest.
-- **60 folders of 4 projects:** `tsc-rs` is faster than `tsc` 7, and `tsrs` is faster than `tsc-rs`.
-- **10 projects of 80 files:** `tsc-rs` is the fastest.
+- **200 projects of 6 files:** `tsc` 7 is faster than `tsc-rs`, with and without `--fast`, and `tsrs` is
+  faster than both.
+- **60 folders of 4 projects:** `tsrs` is the fastest that writes files, then `tsc` 7, then `tsc-rs`.
+- **10 projects of 80 files:** `tsc-rs` is the fastest that writes files.
+- `bun check -b` only checks and writes no files. The times change by 20% and more from run to run: most
+  of the work is on the disk.
 
 ## Known problems
 
@@ -465,9 +469,9 @@ With and without `--fast`:
   errors are the same, but after a file is deleted `tsc` 7 can print an old error that a run without
   build info does not have. The file is right for the next run of `tsc-rs` and of `tsc`.
   `GOPORT_DTS_WALK_FALLBACK=0` turns this off.
-- **`tsc -b` with 200 small projects takes longer than with `tsc` 7**: 819 ms, and 696 ms with `tsc` 7.
-  `tsrs` takes 504 ms. See [Many small projects](#many-small-projects). One thread makes all programs
-  and writes their files.
+- **`tsc -b` with many small projects takes longer than with `tsc` 7**: with 200 projects 1794 ms, and
+  971 ms with `tsc` 7. `tsrs` takes 649 ms. See [Many small projects](#many-small-projects). One thread
+  makes all programs and writes their files.
 - **`tsc -b` without a project reference.** When one project imports the output of another project and
   has no reference to it, the two can build at the same time. Then the time decides if `tsc` reads the
   old or the new output, so its result changes between runs. `tsc-rs` writes the outputs of a project
