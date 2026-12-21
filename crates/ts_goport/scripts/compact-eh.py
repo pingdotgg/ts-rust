@@ -79,9 +79,10 @@ def run(code, state, caf, rows, loc=0, init=None):
             r, i = uleb(code, i)
             saved[r], i = uleb(code, i)
         elif op == 0x0A:
-            stack.append((reg, off, dict(saved)))
+            stack.append((reg, off, dict(saved), args))
         elif op == 0x0B:
-            reg, off, saved = stack.pop()
+            # The args size too: the unwinder of the static musl binary (LLVM libunwind) has it in the state.
+            reg, off, saved, args = stack.pop()
         elif op == 0x0C:
             reg, i = uleb(code, i)
             off, i = uleb(code, i)
@@ -108,10 +109,7 @@ def cfa(a, b):
     for r, o in b[2]:
         if old.pop(r, None) != o:
             out += bytes([0x80 | r]) + enc(o) if r < 64 else b"\x05" + enc(r) + enc(o)
-    for r in old:
-        if r >= 64:
-            raise Unknown
-        out += bytes([0xC0 | r])
+    assert not old
     if a[3] != b[3]:
         out += bytes([DW_CFA_ARGS_SIZE]) + enc(b[3])
     return out
@@ -206,6 +204,9 @@ def compact(objdump, src):
                     keep = []
                     for s in sites:
                         row = rows[bisect.bisect_right(at, s - start) - 1][1]
+                        # DW_CFA_restore gives the rule of the CIE, and the new CIE can have one for the register.
+                        if keep and dict(keep[-1][1][2]).keys() - dict(row[2]).keys():
+                            raise Unknown
                         if not keep or keep[-1][1] != row:
                             keep.append((s - start, row))
                 except Unknown:

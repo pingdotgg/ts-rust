@@ -486,7 +486,8 @@ impl<T: Word> HandleSet<T> {
     }
 
     /// The entry for which `same` is true, or nil. It finds each entry that
-    /// was inserted before the call.
+    /// was inserted before the call. In a private set `same` must not add to
+    /// the set: the set clears its old array when it grows.
     // PERF: the slot has all bits of the hash, so `same` nearly always runs
     // once. The loop is small, so it is inlined with it.
     #[inline]

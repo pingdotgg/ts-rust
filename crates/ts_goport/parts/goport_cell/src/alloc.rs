@@ -1567,7 +1567,7 @@ mod sys {
 
     pub fn map(_: usize, n: usize) -> Option<usize> {
         let old = core::arch::wasm32::memory_grow(0, n / ALIGN);
-        (old != usize::MAX).then_some(old * ALIGN)
+        (old != usize::MAX).then(|| old * ALIGN)
     }
 
     pub unsafe fn purge(_: std::ops::Range<usize>) {}

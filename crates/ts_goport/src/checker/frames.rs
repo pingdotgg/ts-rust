@@ -2239,6 +2239,7 @@ impl Checker {
         let lookups = lookup_count();
         let found = self.job.found();
         let older = self.private_values();
+        let costs = self.frames.costs.get_mut().found();
         for round in 0.. {
             // A fault: the values of the other threads must fit together. It
             // ends with values that can be a mix.
@@ -2277,7 +2278,7 @@ impl Checker {
             self.drop_lost_resolutions(resolutions);
             self.forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
-            self.frames.costs.get_mut().forget();
+            self.frames.costs.get_mut().forget_since(costs);
             self.frames.rounds += 1;
         }
     }
@@ -2801,7 +2802,11 @@ impl Checker {
                 }
                 let depth = match self.frames.values.place(slot.code()) {
                     Some(Place::Instantiation(slot)) => slot.1,
-                    _ => 0,
+                    // Another thread has published it since the first look.
+                    _ => {
+                        let known = self.frames.instantiations.get(key, |_| ());
+                        known.map_or(0, |known| known.1)
+                    }
                 };
                 (t, depth)
             }

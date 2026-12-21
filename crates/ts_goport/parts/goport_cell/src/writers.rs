@@ -141,6 +141,17 @@ mod on {
         }
     }
 
+    /// The objects in the units `from..to` are gone, so a new object there is
+    /// not public.
+    pub(crate) fn forget(from: u32, to: u32) {
+        if IS_ON.load(Relaxed) {
+            for h in from..to {
+                let (block, at) = place(h);
+                block.public[at / 32].fetch_and(!(1 << (at % 32)), Relaxed);
+            }
+        }
+    }
+
     /// Before a plain write to the object `h`.
     #[inline(always)]
     #[track_caller]
@@ -233,6 +244,8 @@ mod on {
     #[inline(always)]
     pub(crate) fn note(_h: u32) {}
     #[inline(always)]
+    pub(crate) fn forget(_from: u32, _to: u32) {}
+    #[inline(always)]
     pub(crate) fn check(_h: u32) {}
 
     impl Shared {
@@ -244,7 +257,7 @@ mod on {
 }
 
 pub use on::{begin, end, is_worker, stop};
-pub(crate) use on::{check, give, note, take};
+pub(crate) use on::{check, forget, give, note, take};
 
 #[cfg(all(test, debug_assertions, target_pointer_width = "64"))]
 #[allow(unsafe_code)] // `heap_struct!`
@@ -274,6 +287,24 @@ mod tests {
             assert!(catch_unwind(|| other.set_number(2)).is_err());
             allow(|| other.set_number(2));
             assert_eq!((thing.number(), other.number()), (1, 2));
+        };
+        std::thread::spawn(worker).join().unwrap();
+    }
+
+    #[test]
+    fn a_new_object_in_the_place_of_a_public_one_is_not_public() {
+        let _one = crate::heap::ONE_TEST.lock();
+        let worker = || {
+            begin();
+            let heap = Bump::new();
+            let holder = Thing::alloc(&heap);
+            let mark = heap.mark();
+            let old = Thing::alloc(&heap);
+            assert_eq!(holder.fact().publish(old), old);
+            heap.rewind(mark);
+            let new = Thing::alloc(&heap);
+            assert_eq!(new, old);
+            new.set_number(1);
         };
         std::thread::spawn(worker).join().unwrap();
     }

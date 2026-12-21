@@ -219,9 +219,12 @@ pub(crate) mod region {
     /// Maps `len` bytes of zeros at `at`, or with `later`, a number of steps
     /// after it when something else is there. Returns the address.
     pub fn map(at: usize, len: usize, later: bool) -> Option<usize> {
-        let end = if later { usize::MAX } else { at + len };
+        // Not `SIZE`: the largest handles are numbers of costs, and `len` is
+        // more than the caller needs.
+        let last = BASE + super::LAST as usize * super::PAGE;
+        let end = if later { last } else { last.min(at + len) };
         let step = super::STEP as usize * super::PAGE;
-        sys::map(at, len, step, end.min(BASE + SIZE))
+        sys::map(at, len, step, end)
     }
 
     /// The first use of `len` bytes at `at` comes soon.
@@ -683,6 +686,17 @@ pub(crate) fn trim(busy: &dyn Fn() -> bool) -> bool {
 /// memory in use.
 #[cfg(target_pointer_width = "64")]
 const STEP: u32 = if cfg!(windows) { RUN } else { 16 * RUN };
+/// The region has pages below this one. The largest handles are numbers of
+/// costs.
+#[cfg(target_pointer_width = "64")]
+const LAST: u32 = {
+    let costs = crate::cost::FIRST / units(PAGE);
+    if costs < region::PAGES {
+        costs
+    } else {
+        region::PAGES
+    }
+};
 /// The pages (64 KiB) after the last one that a thread took are mapped too.
 /// So an object can be read as a larger kind, which gives a wrong value.
 #[cfg(target_pointer_width = "64")]
@@ -708,9 +722,7 @@ fn region_pages(n: u32) -> u32 {
 impl Region {
     /// Maps at least `n` more pages.
     fn grow(&mut self, n: u32) {
-        // The largest handles are numbers of costs.
-        let pages = region::PAGES.min(crate::cost::FIRST / units(PAGE));
-        if n > pages - self.mapped {
+        if n > LAST - self.mapped {
             fail(&"the program needs more than 32 GiB of compiler heap");
         }
         // Near a memory limit, and when something else is in the way, only
@@ -1133,6 +1145,7 @@ pub const FREED: u64 = u64::from_ne_bytes([0xdd; 8]);
 fn wipe(from: u32, to: u32) {
     let fill = cfg!(debug_assertions) || reuse::mode() != Reuse::Default;
     write_all(from, to, if fill { FREED } else { 0 });
+    crate::writers::forget(from, to);
 }
 
 /// The memory of an owner that allocates no more (`Bump::freeze`). Threads
@@ -1301,6 +1314,7 @@ impl Bump {
             let (chunk, pages) = match reuse::chunk(self.owner, pages) {
                 Some((page, pages)) => {
                     write_all(page * PAGE_UNITS, (page + pages) * PAGE_UNITS, 0);
+                    LIVE_PAGES.fetch_add(pages, Ordering::Relaxed);
                     (page * PAGE_UNITS, pages)
                 }
                 None => (take_pages(pages), pages),

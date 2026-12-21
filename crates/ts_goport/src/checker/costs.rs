@@ -172,11 +172,22 @@ impl Default for Costs {
 impl Costs {
     /// All costs are new again, for the check of another file.
     pub(super) fn forget(&mut self) {
+        self.forget_since(0);
+        self.keepers = 0;
+    }
+
+    /// `forget`, for a statement that runs again and that began when `finds` had
+    /// this length. A `begin_for_memo` around it still runs.
+    pub(super) fn forget_since(&mut self, finds: usize) {
         self.known.clear();
         self.met.clear();
-        self.finds.clear();
-        self.keepers = 0;
+        self.finds.truncate(finds);
         self.recent = [0; RECENT];
+    }
+
+    /// For `forget_since`.
+    pub(super) fn found(&self) -> usize {
+        self.finds.len()
     }
 
     fn recent(&mut self, id: CostId) -> &mut u32 {

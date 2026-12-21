@@ -104,7 +104,7 @@ pub(crate) fn start() -> bool {
     GROWN.store(0, Relaxed);
     crate::heap::started();
     crate::alloc::started();
-    unguarded || selected(enabled) != Some("never") && free >= LIMIT
+    selected(enabled) != Some("never") && (unguarded || free >= LIMIT)
 }
 
 /// Called with each new part of the memory before its first use.

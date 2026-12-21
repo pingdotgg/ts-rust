@@ -78,7 +78,7 @@ pub fn can_unmap_after_exit() -> bool {
 /// what it asked for.
 #[must_use]
 pub fn orphans_are_reaped() -> bool {
-    const REAPERS: [&str; 9] = [
+    const REAPERS: [&str; 8] = [
         "systemd",
         "docker-init",
         "tini",
@@ -87,7 +87,6 @@ pub fn orphans_are_reaped() -> bool {
         "pause",
         "bash",
         "sh",
-        "busybox",
     ];
     // WSL adds the name of the distribution to `init`.
     std::fs::read_to_string("/proc/1/comm").is_ok_and(|name| {
