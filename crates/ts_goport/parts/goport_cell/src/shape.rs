@@ -495,7 +495,7 @@ unsafe impl<F: Format, T: Shaped<F>> Shaped<F> for Option<T> {
                     set: if size_of::<Option<T>>() == size_of::<T>() {
                         option_none::<T>
                     } else {
-                        option_set::<T>
+                        option_set::<F, T>
                     },
                 },
             )
@@ -546,12 +546,22 @@ unsafe fn option_none<T>(p: Raw, _some: bool) {
     unsafe { p.cast::<Option<T>>().write(None) }
 }
 #[allow(unsafe_code)]
-unsafe fn option_set<T>(p: Raw, some: bool) {
-    // SAFETY: as `option_none`. A `T` with no niche has no invalid value, so
-    // zero bytes are a `T` (`zeroed` checks it). `init` then makes the value.
+unsafe fn option_set<F: Format, T: Shaped<F>>(p: Raw, some: bool) {
+    if !some {
+        // SAFETY: as `option_none`.
+        return unsafe { option_none::<T>(p, false) };
+    }
+    // Not zero bytes: a `Cell` hides that its value has invalid ones.
+    let mut value = MaybeUninit::<T>::uninit();
+    // SAFETY: as `option_none`. `init_at` makes a whole `T`. The caller makes
+    // its value there, so this one ends.
     unsafe {
-        p.cast::<Option<T>>()
-            .write(if some { Some(std::mem::zeroed()) } else { None });
+        T::SHAPE.get().init_at(NonNull::from(&mut value).cast());
+        let p = p.cast::<Option<T>>();
+        p.write(Some(value.assume_init()));
+        if let Some(value) = (*p.as_ptr()).as_mut() {
+            std::ptr::from_mut(value).drop_in_place();
+        }
     }
 }
 #[allow(unsafe_code)]

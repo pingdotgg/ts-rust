@@ -1714,6 +1714,17 @@ mod tests {
             .collect()
     }
 
+    /// The size of a step goes over the end of the region, also where the
+    /// system keeps all of it for us (macOS).
+    #[cfg(all(target_pointer_width = "64", not(miri)))]
+    #[test]
+    fn the_region_ends_before_the_numbers_of_costs() {
+        let last = page_address(LAST - 1);
+        for later in [false, true] {
+            assert_eq!(region::map(last, 2 * PAGE, later), None);
+        }
+    }
+
     #[test]
     fn rewind_gives_the_same_zeroed_memory_again() {
         let heap = Bump::with_owner(7);

@@ -107,7 +107,7 @@ mod os {
     /// multiple of `step` bytes later, but before `end`. Returns the address.
     /// `None` when there is no memory.
     pub fn map(mut at: usize, len: usize, step: usize, end: usize) -> Option<usize> {
-        if is_reserved(at, len) {
+        if at + len <= end && is_reserved(at, len) {
             return Some(at);
         }
         while at + len <= end {
