@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares the real-world app benchmark in the README (Linux x64 or macOS arm64): the compilers, Bun canary and
+# Prepares the real-world app benchmark in the README (Linux x64 or macOS arm64): the compilers, Bun 1.5.0 and
 # the apps at their measured commits, with dependencies installed without install scripts.
 # usage: scripts/bench-apps/setup.sh <work-dir>
 # Use a work dir whose name ends in .noindex, so Spotlight does not index the repos.
@@ -11,14 +11,14 @@ mkdir -p repos logs
 
 # Compilers. TypeScript 6 and 7 both name their bin tsc, so run.sh calls each one by path.
 [[ -f package.json ]] || echo '{ "private": true }' >package.json
-npm i -q --no-audit --no-fund tsc-rs@0.6.0 typescript@7.1.0-dev.20261008.1 ts6@npm:typescript@6.0.3
-# Save the archive hash and revision: the canary download URL moves.
+npm i -q --no-audit --no-fund tsc-rs@0.6.0 typescript@7.2.0-dev.20261208.1 ts6@npm:typescript@6.0.3
+# A release, not the canary: the canary download URL moves, so its checksum fails later.
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) bun_platform=linux-x64 ;;
   Darwin/arm64) bun_platform=darwin-aarch64 ;;
   *) echo "unsupported benchmark platform" >&2; exit 1 ;;
 esac
-curl -fsSL -o bun.zip "https://github.com/oven-sh/bun/releases/download/canary/bun-$bun_platform.zip"
+curl -fsSL -o bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-$bun_platform.zip"
 if [[ -n ${BUN_SHA256:-} ]]; then
   echo "$BUN_SHA256  bun.zip" | shasum -a 256 -c -
 fi
