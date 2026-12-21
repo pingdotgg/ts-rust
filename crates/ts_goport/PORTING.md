@@ -1090,7 +1090,7 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   files of the client (`can_emit_on_threads` in `api/session_p2.rs`). It runs on one thread, with the checkers of the project,
   when the client has callbacks or a full file system, or when its layer has links, removed paths or a package.json. For
   TypeORM that takes 1.7 to 1.9 s (Go: 1.0 to 1.2 s), and 0.37 to 0.43 s with threads (Go: 0.82 to 1.07 s; commit
-  `8af8b0b57`).
+  `1e55d084c`).
 - The content mapper host is dispatch-thread state (`contentmapper`
   module docs). Each mapper connection (`contentmapper::muxconn::MuxConn`)
   reads on its own thread, as Go's `AsyncConn.Run` goroutine does, and

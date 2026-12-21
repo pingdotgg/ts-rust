@@ -11,7 +11,7 @@ table: the machines are not the same.
 | Machine | 16 vCPUs (AMD EPYC), 32 GB, a cloud machine | 6 cores, 12 threads (AMD EPYC 4245P), a machine with no other work |
 | Date | 2026-12-18 | 2026-12-18 |
 | Timed runs of each tool | 7 | 9 |
-| `tsc-rs` | commit `8165fdbc5` | commit `8165fdbc5` |
+| `tsc-rs` | commit `4d6c5b57f` | commit `4d6c5b57f` |
 | `tsc` 7 | 7.2.0-dev.20261208.1 | 7.2.0-dev.20261208.1 |
 | `tsc-rs` from npm | 0.8.0 | 0.8.0 |
 | `tsrs` | 7.1.0 | 7.1.0 |
@@ -120,7 +120,7 @@ changed some inputs, for all tools in the same way:
 
 ## Quiet machine
 
-`tsc-rs` is commit `8165fdbc5`.
+`tsc-rs` is commit `4d6c5b57f`.
 
 ### Time in seconds
 
@@ -190,7 +190,7 @@ changed some inputs, for all tools in the same way:
 ## Builds and watch mode
 
 16 vCPUs (AMD EPYC 9575F 64-Core Processor, family 26 model 2), 32 GB, 2026-12-18, `tsc-rs` commit
-`8165fdbc5`, `tsrs` 7.1.0, Bun 1.5.0-canary.1+086e1593d. The medians are in
+`4d6c5b57f`, `tsrs` 7.1.0, Bun 1.5.0-canary.1+086e1593d. The medians are in
 [README.md](../../README.md#builds-and-watch-mode).
 
 ### Fastest and slowest run in seconds

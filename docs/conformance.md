@@ -1,6 +1,6 @@
 # Conformance
 
-This page has the results of commit `8165fdbc5` against Go at the pin `37bcb0e907ba`
+This page has the results of commit `4d6c5b57f` against Go at the pin `37bcb0e907ba`
 (`typescript@7.2.0-dev.20261208.1`).
 
 - "Same" is: the same text, the same exit code and the same bytes in each written file.

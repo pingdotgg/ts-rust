@@ -161,7 +161,7 @@ own.
   [Conformance](#conformance) has the results, and [Known problems](#known-problems) has the exceptions.
 - **Faster.** On 11 projects and a quiet machine with 6 cores, the default mode is 3.7 times as fast as
   `tsc` 7, and `--fast` is 6.7 times as fast (geometric mean). On a cloud machine with 16 vCPUs,
-  `--fast` was 8.8, 9.6 and 10.0 times as fast in three runs of commit `8165fdbc5`: the times change
+  `--fast` was 8.8, 9.6 and 10.0 times as fast in three runs of commit `4d6c5b57f`: the times change
   much there. See [the benchmark](#benchmark-real-world-apps). This is not so for `tsc -b` with many
   small projects: with 200 of them `tsc` 7 is faster than `tsc-rs`, and `tsrs` is faster than both. See
   [Many small projects](#many-small-projects).
@@ -223,7 +223,7 @@ They are off by default, too.
 ## Size
 
 The size of the file `tsc` (`tsc.exe`) in the npm package of each platform, in bytes. Linux x64: commit
-`8165fdbc5`. macOS arm64, macOS x64, Linux arm64, Windows arm64 and Windows x64: commit `b96ce551d`.
+`4d6c5b57f`. macOS arm64, macOS x64, Linux arm64, Windows arm64 and Windows x64: commit `b96ce551d`.
 
 | Platform | `tsc` 7 (Go) | `tsc-rs` | Share |
 | --- | ---: | ---: | ---: |
@@ -254,7 +254,7 @@ Why it is smaller than our old core:
 
 ## Conformance
 
-We compare commit `8165fdbc5` with `typescript@7.2.0-dev.20261208.1`. "Same" means: the same text, the
+We compare commit `4d6c5b57f` with `typescript@7.2.0-dev.20261208.1`. "Same" means: the same text, the
 same exit code and the same bytes in each written file.
 
 | What we compare | Default mode | `--fast` |
@@ -323,7 +323,7 @@ What the tools report with Effect diagnostics:
   `typescript@7.2.0-dev.20261208.1` reports the TS2322 too. `tsc` 7 (Effect) does not: it is
   `@effect/tsgo` 0.51.1, which is built on TypeScript 7.0.2.
 
-Method: `tsc-rs` is commit `8165fdbc5`. 2026-12-18, 16 vCPUs (AMD EPYC 9555P 64-Core Processor), 32 GB.
+Method: `tsc-rs` is commit `4d6c5b57f`. 2026-12-18, 16 vCPUs (AMD EPYC 9555P 64-Core Processor), 32 GB.
 Each tool runs in turn, and a time is the median of 5 runs (3 for `tsc` 6). The flags are
 `--noEmit --incremental false --composite false`, with default thread counts. `@effect/tsgo` 0.51.1
 gives the patched `tsc` 7 (TypeScript 7.0.2, not our pin). `tsc` 6 is 6.0.3 with
@@ -343,7 +343,7 @@ repeat it.
 Full type check (`--noEmit`, not incremental) of six open-source apps and the five projects of T3
 Code. Median of 7 runs, in seconds. Lower is faster. The fastest tool of each row is bold.
 
-**16 vCPUs (AMD EPYC), 32 GB, a cloud machine** (`tsc-rs` is commit `8165fdbc5`)
+**16 vCPUs (AMD EPYC), 32 GB, a cloud machine** (`tsc-rs` is commit `4d6c5b57f`)
 
 | Project | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` 0.8.0 `--fast` | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -368,7 +368,7 @@ default mode of `tsrs`.
 <details>
 <summary><strong>6 cores, 12 threads (AMD EPYC 4245P), a machine with no other work</strong></summary>
 
-`tsc-rs` is commit `8165fdbc5`.
+`tsc-rs` is commit `4d6c5b57f`.
 
 | Project | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` 0.8.0 `--fast` | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -410,7 +410,7 @@ tool, the versions, the changes that we made to the configs, and the commands.
 ### Builds and watch mode
 
 `tsc -b --force` builds each project again. With `tsc -w`, the time is from an edit to the next result.
-Commit `8165fdbc5`, 2026-12-18, 16 vCPUs, median of 7, in seconds:
+Commit `4d6c5b57f`, 2026-12-18, 16 vCPUs, median of 7, in seconds:
 
 |  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -434,7 +434,7 @@ Commit `8165fdbc5`, 2026-12-18, 16 vCPUs, median of 7, in seconds:
 
 ### Many small projects
 
-`tsc -b` after `tsc -b --clean`, and each project is small. Commit `8165fdbc5`, 2026-12-18, 16 vCPUs,
+`tsc -b` after `tsc -b --clean`, and each project is small. Commit `4d6c5b57f`, 2026-12-18, 16 vCPUs,
 median of 9 runs, in milliseconds:
 
 |  | `tsc` 7 | `tsc-rs` | `tsc-rs --fast` | `tsc-rs` 0.8.0 | `tsrs` | `bun check` |

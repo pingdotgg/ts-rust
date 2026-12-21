@@ -35,7 +35,7 @@ npx tsc-rs -b --fast
 
 Each wrong answer is rare. There can be more cases that we do not know.
 
-In code that a person could write, we know these in commit `8165fdbc5` (2026-12-18):
+In code that a person could write, we know these in commit `4d6c5b57f` (2026-12-18):
 
 - **The lines below a TS2322 or TS2345 of generic types that need each other.** The error is right, but
   these lines tell another reason, for example another property.
@@ -71,11 +71,11 @@ In random programs and in programs that we made to break it, we know these:
   About 1 of 3,000 to 6,000 of them got a false error (an older commit, 2026-12-16).
 - **A TS2589 for a very large type can be lost.** `tsc` 7 stops an expression after 5,000,000 type
   instantiations. With `--fast`, the work of another thread on the same types does not count. We know
-  one such program, and we made it to test this limit (commit `7414ec694`, 2026-12-17).
+  one such program, and we made it to test this limit (commit `a2878b5a9`, 2026-12-17).
 - **An assignment that is wrong only at a great depth.** When `tsc` 7 writes the text of an error, it
   compares the types again. For very deep types it can then change a "no" into a "yes", and it does not
   report later errors of these types. `--fast` reports them. We know this only from random programs
-  (commit `eaf397ac9`, 2026-12-18).
+  (commit `464d9a5a4`, 2026-12-18).
 - **An import that is not needed can stay in the output.** We know one such program: it has errors, and
   two of its modules import each other with `import * as` and `import type`, one with `export =`. In
   some runs its `.cjs` file has one more `require`.
@@ -118,7 +118,7 @@ With `--incremental`, `composite`, `tsc -b` or `--watch`, `tsc` 7 often prints t
 changed file before it checks the other files. This order decides which errors it finds. So the checkers
 of the default mode do this work, also with `--fast`.
 
-We measured one edit in a file that many files import, with 16 vCPUs and an older commit (`98a1802e4`,
+We measured one edit in a file that many files import, with 16 vCPUs and an older commit (`1a0d5c6d7`,
 2026-12-16, TypeScript 7.1.0-beta). The last column shows why we do not use the store there: it is
 faster, but it lost some errors.
 
@@ -137,7 +137,7 @@ faster, but it lost some errors.
 
 ## Where it is slower
 
-We measured both modes on 1,370 configurations of 78 real projects (commit `8165fdbc5`, 2026-12-18, 16
+We measured both modes on 1,370 configurations of 78 real projects (commit `4d6c5b57f`, 2026-12-18, 16
 vCPUs). A time is the fastest of 3 runs. 458 of them use the shared store. The others are too small for
 it, so `--fast` is the default mode there. Of the 458, 172 take more than 10% longer with `--fast`, 75
 more than 50%, and 10 more than two times as long. The largest ratio is the one of
@@ -147,23 +147,23 @@ most time are drizzle-orm, xstate, prisma, arktype and apollo-client. The sum of
 and 56.4 s without it.
 
 - **The whole program is checked again** in some projects (rule 7 [below](#how-it-works)). This is the
-  usual reason. With 8 CPUs, this was so in 64 of 292 configurations (commit `d48b95c44`, 2026-12-17).
+  usual reason. With 8 CPUs, this was so in 64 of 292 configurations (commit `b3d4e8dd3`, 2026-12-17).
   They took 54.1 s with `--fast` and 40.8 s without it. The other 228 took 74.6 s and 94.0 s.
 - **With fewer CPUs, `--fast` saves less.** The table has the sums for real projects that are large
   enough for the store, on 2026-12-17. A time is the fastest run of a mode. Compare only inside a row:
   the configurations are not the same ones.
 - **With 4 or fewer CPUs, `--fast` works as the default mode,** because the store costs more than it
   saves there. Some projects are an exception: the five projects of T3 Code use many types of Effect,
-  and took 22 to 32% less time with the store (commit `1c4a9634e`, 2026-12-17). For such a project, use
+  and took 22 to 32% less time with the store (commit `30ef31e4c`, 2026-12-17). For such a project, use
   `--fast --checkers 4`.
 - **A build of many small projects** takes about the same time in both modes. With 200 projects of 6
   files, both are slower than `tsc` 7: see [Many small projects](../README.md#many-small-projects).
 
 | CPUs | Configurations | With the store | Without it | More than 10% slower with it | Commit |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 8 | 292 | 128.7 s | 134.8 s | 102 | `d48b95c44` |
-| 6 | 240 | 73.1 s | 65.1 s | 80 | `d48b95c44` |
-| 4 | 314 | 138.8 s | 110.5 s | 124 | `edf09fe08`, `fcf106167` |
+| 8 | 292 | 128.7 s | 134.8 s | 102 | `b3d4e8dd3` |
+| 6 | 240 | 73.1 s | 65.1 s | 80 | `b3d4e8dd3` |
+| 4 | 314 | 138.8 s | 110.5 s | 124 | `2974e9654`, `60ff94133` |
 
 ## CPU time and memory
 

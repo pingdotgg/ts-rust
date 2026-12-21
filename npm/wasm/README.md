@@ -102,7 +102,7 @@ on a very long expression: see [The stack](#the-stack).
   `error: out of memory` on stderr. A project that needs more than 2 GiB works in Node, Deno, Bun,
   Chrome, Firefox and WebKit (tested on 2026-12-15 with an older commit). A value gives its memory back
   when nothing uses it any more, but the memory of a wasm module does not shrink before the run ends.
-  The peak memory with the module of commit `8165fdbc5`:
+  The peak memory with the module of commit `4d6c5b57f`:
 
 | Input | Module in Node | Native `tsc-rs` |
 | --- | ---: | ---: |
@@ -146,8 +146,8 @@ checks it in a loop. There, 20,000 terms of `+` work with `stackSizeMb: 1`.
 | A worker of Chromium 153, first run | 1,300 terms of `a + b + ...` with emit, and a chain of 650 method calls. The module uses JSPI there, which gives it more stack |
 | Safari | We have not run this module there. An older one failed at about 230 terms, or at a chain of 200 method calls, in a worker. On the main thread it failed at about 7,000 terms. Safari has no JSPI |
 
-We tried Chromium with the module of commit `a04476180` on 2026-12-16.
+We tried Chromium with the module of commit `e999edaa3` on 2026-12-16.
 
 The other kinds are blocks, `else if`, type arguments, `[a] = [b] = [c]`, `a = b = c`, `a ** b ** c`,
 `a ? 1 : b ? 2 : 3`, code after `false &&` or `return`, and any chain with emit. These sizes worked in
-new processes of Node 22, 24 and 26, with the module of commit `70c96438b` on 2026-12-18.
+new processes of Node 22, 24 and 26, with the module of commit `1a7ea149f` on 2026-12-18.

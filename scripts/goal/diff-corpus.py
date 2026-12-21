@@ -64,7 +64,7 @@ Areas and run IDs (<area>/<name>#<mode>):
 A difference that a second try does not show is `flaky`, and it is also a new difference. One flake is known, only in
 main 91f3d021c: exit code -11 with the right output, about once in 500,000 runs. It is a bug of that build, not of this
 tool: pthread_detach of glibc reads the stack of a thread that has just ended (glibc bug 19951; `dmesg` says
-libc.so.6[9dd70). core2 at 3c1740906 does not have it, so an exit code -11 of a later build is a new bug.
+libc.so.6[9dd70). core2 at eed1fd17d does not have it, so an exit code -11 of a later build is a new bug.
 IDs whose Go output changes from run to run keep every Go output that `oracle` saw. The result must be one of them, or have the same
 stdout lines in another order (`reordered`). A --traceResolution run with threads also counts as `reordered` when only
 the "earlier cached lookups" words differ: in Go they depend on the thread order. The single-threaded trace runs are

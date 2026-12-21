@@ -17,7 +17,7 @@
 //    entries, exports) get the indexes below 128, so each use is a 1-byte
 //    LEB128 instead of 2 bytes.
 // 2. Then always the function that gains most from the 32 KB before it.
-// At 938f21432 this saves 67 KB gzip and 21 KB brotli against lld's order, and
+// At 04b7850f0 this saves 67 KB gzip and 21 KB brotli against lld's order, and
 // 29 KB gzip and 5 KB brotli against an order by the path in the name.
 //
 // The script writes the module itself. After another read and write by

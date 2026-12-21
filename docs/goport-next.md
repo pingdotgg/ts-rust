@@ -22,21 +22,21 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 - The synthetic nodes of the dispatch thread.
 - The parsed and bound copies of the lib files (`lib_parse.bin`, `lib_bind.bin`). `scripts/goport/lib-blobs.sh` has nothing to do any more.
 - The memory of `export *` chains, of defaults of type parameters, and of chains of spreads.
-- The editor growth: 0.01 MiB or less for each edit, between edit 200 and edit 1,000 of a session (a04476180). The defect `editor-long-growth` is still open in the saved state. Root closes it with the evidence of the accepted revision.
+- The editor growth: 0.01 MiB or less for each edit, between edit 200 and edit 1,000 of a session (e999edaa3). The defect `editor-long-growth` is still open in the saved state. Root closes it with the evidence of the accepted revision.
 
 **Follow-ups, `--fast`:**
 
 - Is `--fast` the default? A question for Theo. It needs some weeks of use first, and random programs with 0 wrong answers.
 - Wrong answers. [The fast mode](fast-mode.md#what-is-still-wrong) has the kinds that are open, with the build that we tested. Each wrong program shows a place that breaks a rule of [the store](../crates/ts_goport/PORTING.md#the-store-of---fast). 2,683 small programs and their runner are not in git yet (`target/goal/suite72`: `collect.py`, `judge.py`, `known.txt`; packed they have 2.8 MB). A CI job must run them. The list of the open kinds is `target/goal/lanes/docs/fast-open.md`: it names the programs of each kind.
-- Slow projects. About 1 of 3 configurations of the real projects that use the store takes more than 10% longer than in the default mode: 102 of 292 with 8 CPUs, 80 of 240 with 6 (d48b95c44). With 8 CPUs the whole program is checked again in 64 of them: 54.1 s with `--fast`, 40.8 s without it. The other 228 take 74.6 and 94.0 s ([the table](fast-mode.md#where-it-is-slower)).
+- Slow projects. About 1 of 3 configurations of the real projects that use the store takes more than 10% longer than in the default mode: 102 of 292 with 8 CPUs, 80 of 240 with 6 (b3d4e8dd3). With 8 CPUs the whole program is checked again in 64 of them: 54.1 s with `--fast`, 40.8 s without it. The other 228 take 74.6 and 94.0 s ([the table](fast-mode.md#where-it-is-slower)).
   - Decided for this release: such a second check has the 4 checkers of Go's default. With 16 (branch `core2-stslow16`) it is 8% faster in sum. But then it prints another text than the default mode in 5 configurations, and it needs 20 to 70% more memory there.
   - xstate, zod and Prisma: too many values that only one job knows. The largest reason is a value that has read the variances of a circle of a checked file. First idea: the value stays public, and each reader gets its question as a note, as with the costs (`checker/costs.rs`).
 - An edit with old build state costs the time of the default mode, because Go prints declarations before it checks. First idea: find the errors that this order decides, and check only these files as Go does.
 - `tsc -b` with 200 small projects is slower than Go, in both modes, and `tsrs` is faster than both ([the times](../README.md#many-small-projects)): 200 projects of 6 files take 819 ms, `--fast` 825, Go 696, `tsrs` 504. With 60 folders of 4 projects we are faster than Go (172 and 212 ms), but `tsrs` needs 127. One thread makes, emits and releases all programs. Idea: whole projects on several threads.
-- `tsc -b --fast --force`, 16 vCPUs, default and `--fast` (67bbc4ee7): TanStack Query 0.773 and 0.780 s, Effect 5.62 and 6.55 s, the five T3 Code projects with declarations 3.67 and 2.15 s. In Effect most projects are small, and the others lose time to second checks.
+- `tsc -b --fast --force`, 16 vCPUs, default and `--fast` (19e342bfa): TanStack Query 0.773 and 0.780 s, Effect 5.62 and 6.55 s, the five T3 Code projects with declarations 3.67 and 2.15 s. In Effect most projects are small, and the others lose time to second checks.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
 - `core2-relate` and `core2-relate-store`: a memo of the texts of errors. Excalidraw takes 5% less time with it in the default mode. It did not land before the release.
-- With the store, a generic type with 1,600 type parameters that have defaults, and 400 references to it, needs 8.2 GB. The default mode needs 49 MB (a04476180) and Go 151 MB. `fill_missing_type_arguments` copies the list for each default, and in the store the copies stay.
+- With the store, a generic type with 1,600 type parameters that have defaults, and 400 references to it, needs 8.2 GB. The default mode needs 49 MB (e999edaa3) and Go 151 MB. `fill_missing_type_arguments` copies the list for each default, and in the store the copies stay.
 - The language server and the API do not use the store. Its owners (`checker/worker.rs`) end with the program. A design is needed first.
 - The default mode pays for the store in `recursive_type_related_to`: 0.3 to 0.4% of its instructions. `target/goal/lanes/store/area6/exact-copy.patch` makes two functions from it, one of them without the tests of the store. It waits for the end of the order rules, because they change the same lines.
 
@@ -64,8 +64,8 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 - `the_paths_into_an_object_need_no_long_check` compares wall times, so it can fail on a very busy machine.
 - A language server that gets `exit` without `shutdown`: the exit code is a race, in main too.
 - 742 of 155,121 random programs differ from Go, 739 of them in main too: mostly one symbol or type fewer in the counts (`target/goal/lanes/OLD-DIFFS.md`).
-- A chain of 1,200 classes, each one extending the one before, takes 8.9 s and 2.6 GB (a04476180). Go takes 26 s and 5.5 GB. The time grows with the third power of the length. A chain of interfaces is fast.
-- `transpileModule` of the API takes about 3 times as long as in Go: 1,000 calls 0.67 s, Go 0.22 s (d48b95c44). Probably a thread starts and ends for each call.
+- A chain of 1,200 classes, each one extending the one before, takes 8.9 s and 2.6 GB (e999edaa3). Go takes 26 s and 5.5 GB. The time grows with the third power of the length. A chain of interfaces is fast.
+- `transpileModule` of the API takes about 3 times as long as in Go: 1,000 calls 0.67 s, Go 0.22 s (b3d4e8dd3). Probably a thread starts and ends for each call.
 - After a pin bump run the parser fuzzer against Go (`target/goal/lanes/parser/gofuzz`).
 
 ## Now (2026-10-24, after R236)
