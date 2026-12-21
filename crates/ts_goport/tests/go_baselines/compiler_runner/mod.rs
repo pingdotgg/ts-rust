@@ -21,6 +21,8 @@
 //! - `test_case_parser.rs`: test_case_parser.go and its test.
 //! - `harness.rs`: the harnessutil parts that `support::harnessutil` does
 //!   not have (`CompileFiles`, options, configurations) and recorderfs.go.
+//! - `check_order.rs`: the queries of the harness option `checkOrder`
+//!   (checkorderfuzz.go, checkorderfuzz_ls.go).
 //! - `sourcemap_recorder.rs`: sourcemap_recorder.go and
 //!   `GetSourceMapRecord`.
 //! - `tsbaseline.rs`: testutil/tsbaseline (error, content mapper, js emit,
@@ -40,6 +42,7 @@
 //! At the merged layout `TestLocal` has every case (about 12,700 files),
 //! so run it in shards the same way.
 
+mod check_order;
 mod child;
 mod go_regex;
 mod harness;
@@ -49,7 +52,7 @@ mod test_case_parser;
 mod transpile_runner;
 mod tsbaseline;
 
-// Go: compiler_runner_test.go:14 TestLocal
+// Go: compiler_runner_test.go:12 TestLocal
 // Runs the new compiler tests and produces baselines (e.g. `test1.symbols`).
 #[test]
 fn test_local() {

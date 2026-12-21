@@ -12,7 +12,8 @@ use ts_goport::api::{
     CreateSnapshotProgramParams, GetCurrentLanguageServerSnapshotParams, GetSourceFileNamesParams,
     LanguageServerSnapshotChanges, ModuleResolutionEntry, ModuleResolutionFallback,
     ModuleResolutionSpec, ModuleResolverID, ModuleResolverRegistration, PackageId, ResolutionMode,
-    ResolveModuleNameParams, SnapshotRequestChangesParams, StaticModuleResolution,
+    ResolveModuleNameParams, ResolveTypeReferenceDirectiveParams, SnapshotID,
+    SnapshotRequestChangesParams, StaticModuleResolution,
 };
 use ts_goport::flags::{ModuleKind, ModuleResolutionKind};
 use ts_goport::frontend::json_ext::{AnyValue, JsonValue};
@@ -21,8 +22,9 @@ use ts_goport::frontend::vfs;
 use ts_goport::gostd::{Context, GoError, context, errors};
 use ts_goport::ipc;
 use ts_goport::options::{CompilerOptions, Tristate};
+use ts_goport::project;
 
-use super::api_util::{doc, error_contains, nil_error};
+use super::api_util::{created_program, doc, error_contains, nil_error};
 use super::projecttestutil::{self, files};
 use super::util::bg;
 
@@ -44,19 +46,19 @@ impl ipc::Conn for FailingModuleResolutionConn {
         &self,
         ctx: &Context,
         _method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         self.calls.set(self.calls.get() + 1);
         self.contexts.borrow_mut().push(ctx.clone());
-        Err(errors::new("callback error"))
+        Err(ctx.err().unwrap_or_else(|| errors::new("callback error")))
     }
 
-    // Go: session_module_resolution_test.go:31 failingModuleResolutionConn.Notify
+    // Go: session_module_resolution_test.go:34 failingModuleResolutionConn.Notify
     fn notify(
         &self,
         _ctx: &Context,
         _method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         Ok(())
     }
@@ -89,7 +91,7 @@ fn no_lib_node_next() -> CompilerOptions {
     }
 }
 
-// Go: session_module_resolution_test.go:35 TestModuleResolverUsesSnapshotFileSystem
+// Go: session_module_resolution_test.go:38 TestModuleResolverUsesSnapshotFileSystem
 child_test! {
     fn module_resolver_uses_snapshot_file_system() {
         let (project_session, _) = projecttestutil::setup(files(&[
@@ -141,7 +143,163 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:69 TestStaticModuleResolutionSpecificityAndLifetime
+// Go: session_module_resolution_test.go:72 TestResolveTypeReferenceDirectiveRejectsInvalidRequests (ts#65591)
+child_test! {
+    fn resolve_type_reference_directive_rejects_invalid_requests() {
+        let (project_session, _) = projecttestutil::setup(files(&[]));
+        let session = api::new_lsp_session(project_session.clone(), None);
+        let resolver = nil_error(session.handle_create_module_resolver(&Default::default()));
+        let valid = || ResolveTypeReferenceDirectiveParams {
+            resolver,
+            type_reference_directive_name: "pkg".to_string(),
+            containing_file: doc("/src/index.ts"),
+            ..Default::default()
+        };
+        for (params, want) in [
+            (
+                ResolveTypeReferenceDirectiveParams {
+                    type_reference_directive_name: String::new(),
+                    ..valid()
+                },
+                "typeReferenceDirectiveName is empty",
+            ),
+            (
+                ResolveTypeReferenceDirectiveParams {
+                    containing_file: Default::default(),
+                    ..valid()
+                },
+                "containingFile is empty",
+            ),
+            (
+                ResolveTypeReferenceDirectiveParams {
+                    resolution_mode: Some(ResolutionMode(ModuleKind::AMD.0)),
+                    ..valid()
+                },
+                "invalid resolutionMode",
+            ),
+            (
+                ResolveTypeReferenceDirectiveParams {
+                    resolver: ModuleResolverID(resolver.0 + 1),
+                    ..valid()
+                },
+                "module resolver",
+            ),
+            (
+                ResolveTypeReferenceDirectiveParams {
+                    snapshot: SnapshotID(999),
+                    ..valid()
+                },
+                "snapshot",
+            ),
+            (
+                ResolveTypeReferenceDirectiveParams {
+                    in_progress_snapshot: 999,
+                    ..valid()
+                },
+                "in-progress snapshot",
+            ),
+            (
+                ResolveTypeReferenceDirectiveParams {
+                    snapshot: SnapshotID(999),
+                    in_progress_snapshot: 999,
+                    ..valid()
+                },
+                "mutually exclusive",
+            ),
+        ] {
+            error_contains(
+                session.handle_resolve_type_reference_directive(&bg(), &params),
+                want,
+            );
+        }
+        session.close();
+        project_session.close();
+    }
+}
+
+// Go: session_module_resolution_test.go:109 TestContentMapperModuleResolverProjectContext (ts#65047, ts#65737)
+child_test! {
+    fn content_mapper_module_resolver_project_context() {
+        const A: &str = "/a/tsconfig.json";
+        const B: &str = "/b/tsconfig.json";
+        let (init, _) = projecttestutil::get_session_init_options(
+            files(&[
+                (
+                    A,
+                    r#"{
+                        "files": ["a.ts"], "compilerOptions": {"noLib": true},
+                        "contentMappers": [{"package": "mapper", "extensions": [".blob.toml"], "include": ["../b"]}]
+                    }"#,
+                ),
+                (
+                    B,
+                    r#"{
+                        "files": ["b.ts"], "compilerOptions": {"noLib": true},
+                        "contentMappers": [{"package": "mapper", "extensions": [".toml"]}]
+                    }"#,
+                ),
+                ("/a/a.ts", "export {};"),
+                ("/b/b.ts", "export {};"),
+                ("/b/x.blob.toml", ""),
+                ("/c/x.blob.toml", ""),
+                ("/c/x.d.blob.toml.ts", "export {};"),
+                (
+                    "/node_modules/mapper/package.json",
+                    r#"{ "name": "mapper", "typescript": {"contentMapper": {"exec": ["run"]}} }"#,
+                ),
+            ]),
+            Some(project::SessionOptions {
+                run_external_code: true,
+                ..projecttestutil::default_session_options()
+            }),
+            Default::default(),
+        );
+        let session = api::new_standalone_session(&init, None);
+        let snapshot = nil_error(session.handle_create_snapshot(
+            &bg(),
+            &CreateSnapshotParams {
+                snapshot_request_changes_params: SnapshotRequestChangesParams {
+                    open_projects: vec![doc(A), doc(B)],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ));
+        for (config_path, directory, extension, expected) in [
+            (A, "/b", ".blob.toml", "/b/x.blob.toml"),
+            (A, "/c", ".d.blob.toml.ts", "/c/x.d.blob.toml.ts"),
+            (B, "/b", ".toml", "/b/x.blob.toml"),
+            ("", "/c", ".blob.toml", "/c/x.blob.toml"),
+        ] {
+            let resolver =
+                nil_error(session.handle_create_module_resolver(&CreateModuleResolverParams {
+                    compiler_options: CompilerOptions {
+                        config_file_path: config_path.to_string(),
+                        module: ModuleKind::PRESERVE,
+                        module_resolution: ModuleResolutionKind::BUNDLER,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }));
+            let result = nil_error(session.handle_resolve_module_name(
+                &bg(),
+                &ResolveModuleNameParams {
+                    snapshot: snapshot.snapshot,
+                    resolver,
+                    module_name: "./x.blob.toml".to_string(),
+                    containing_directory: doc(directory),
+                    ..Default::default()
+                },
+            ));
+            let resolved = result.resolved_module.as_ref().expect("a module");
+            assert_eq!(resolved.extension, extension, "{config_path} {directory}");
+            assert_eq!(resolved.resolved_file_name, expected);
+        }
+        session.close();
+    }
+}
+
+// Go: session_module_resolution_test.go:164 TestStaticModuleResolutionSpecificityAndLifetime
 child_test! {
     fn static_module_resolution_specificity_and_lifetime() {
         let (project_session, _) = projecttestutil::setup(files(&[
@@ -230,7 +388,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:132 TestCreateProgramUsesStaticModuleResolutions
+// Go: session_module_resolution_test.go:227 TestCreateProgramUsesStaticModuleResolutions
 child_test! {
     fn create_program_uses_static_module_resolutions() {
         const ROOT: &str = "/home/projects/p/src/index.ts";
@@ -267,13 +425,12 @@ child_test! {
                 ..Default::default()
             },
         ));
-        let project_id =
-            response.operation.as_ref().unwrap().created_programs.as_ref().unwrap()[0].as_id();
+        let project_handle = created_program(&session, &response);
         let file_names = nil_error(session.handle_get_source_file_names(
             &bg(),
             &GetSourceFileNamesParams {
                 snapshot: response.snapshot,
-                project: project_id,
+                project: project_handle,
             },
         ));
         assert_eq!(file_names, vec![PROVIDED, ROOT]);
@@ -297,7 +454,7 @@ impl ipc::Conn for FixedResponseConn {
         &self,
         _ctx: &Context,
         method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         let response = self
             .responses
@@ -311,13 +468,13 @@ impl ipc::Conn for FixedResponseConn {
         &self,
         _ctx: &Context,
         _method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         Ok(())
     }
 }
 
-// Go: session_module_resolution_test.go:184 TestCustomModuleResolutionsSkipUnsafeRewriteDiagnostic (ts#64638)
+// Go: session_module_resolution_test.go:279 TestCustomModuleResolutionsSkipUnsafeRewriteDiagnostic (ts#64638)
 child_test! {
     fn custom_module_resolutions_skip_unsafe_rewrite_diagnostic() {
         const ROOT: &str = "/home/projects/p/src/a.ts";
@@ -377,8 +534,7 @@ child_test! {
             &bg(),
             &api::GetDiagnosticsParams {
                 snapshot: response.snapshot,
-                project: response.operation.as_ref().unwrap().created_programs.as_ref().unwrap()[0]
-                    .as_id(),
+                project: created_program(&session, &response),
                 files: Some(vec![doc(ROOT)]),
             },
         ));
@@ -393,7 +549,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:243 TestStaticModuleResolutionPreservesStaticIdentity
+// Go: session_module_resolution_test.go:338 TestStaticModuleResolutionPreservesStaticIdentity
 child_test! {
     fn static_module_resolution_preserves_static_identity() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -445,7 +601,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:287 TestModuleResolutionCallbackErrorsAreReturned
+// Go: session_module_resolution_test.go:382 TestModuleResolutionCallbackErrorsAreReturned
 // PORT: the Go test builds the unexported `moduleResolverFactory` with its
 // fields. The port's factory fields are private; the test registers the
 // same registration (id 1) and connection on the session and takes the
@@ -462,7 +618,7 @@ child_test! {
         });
         let registration = Rc::new(ModuleResolverRegistration {
             id: ModuleResolverID(1),
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: std::sync::Arc::new(CompilerOptions::default()),
             resolutions: None,
             resolve_module_name_callback: "resolveModuleName/1".to_string(),
         });
@@ -484,7 +640,7 @@ child_test! {
                 fs: session.fs(),
                 current_directory: session.get_current_directory(),
             })),
-            compiler_options: Some(Rc::new(CompilerOptions::default())),
+            compiler_options: Some(std::sync::Arc::new(CompilerOptions::default())),
             ..Default::default()
         });
         for _ in 0..2 {
@@ -501,7 +657,7 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:319 TestModuleResolutionFactoryUsesCurrentContext (ts#64519)
+// Go: session_module_resolution_test.go:414 TestModuleResolutionFactoryUsesCurrentContext (ts#64519)
 // PORT: the factory comes from the session as in
 // `module_resolution_callback_errors_are_returned`. Go compares the context
 // values; here their Done channels (each `with_cancel` context has its own).
@@ -516,7 +672,7 @@ child_test! {
         });
         let registration = Rc::new(ModuleResolverRegistration {
             id: ModuleResolverID(1),
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: std::sync::Arc::new(CompilerOptions::default()),
             resolutions: None,
             resolve_module_name_callback: "resolveModuleName/1".to_string(),
         });
@@ -540,7 +696,7 @@ child_test! {
                         fs: session.fs(),
                         current_directory: session.get_current_directory(),
                     })),
-                    compiler_options: Some(Rc::new(CompilerOptions::default())),
+                    compiler_options: Some(std::sync::Arc::new(CompilerOptions::default())),
                     ..Default::default()
                 },
             );
@@ -559,25 +715,32 @@ child_test! {
     }
 }
 
-// Go: session_module_resolution_test.go:348 TestModuleResolutionCallbackErrorRejectsLanguageServerUpdate
+// Go: session_module_resolution_test.go:443 TestModuleResolutionCallbackErrorRejectsLanguageServerUpdate
 child_test! {
     fn module_resolution_callback_error_rejects_language_server_update() {
-        let (project_session, _) = projecttestutil::setup(files(&[("/src/index.ts", r#"import "pkg";"#)]));
-        let session = api::new_lsp_session(project_session.clone(), None);
-        *session.conn.borrow_mut() = Some(Rc::new(FailingModuleResolutionConn {
-            calls: Cell::new(0),
-            contexts: RefCell::new(Vec::new()),
-        }));
-        let resolver = nil_error(session.handle_create_module_resolver(&CreateModuleResolverParams {
-            compiler_options: no_lib_node_next(),
-            resolve_module_name_callback: "resolveModuleName/1".to_string(),
-            ..Default::default()
-        }));
-        let base_snapshot = project_session.snapshot();
+        for cancelled in [false, true] {
+            let (project_session, _) =
+                projecttestutil::setup(files(&[("/src/index.ts", r#"import "pkg";"#)]));
+            let session = api::new_lsp_session(project_session.clone(), None);
+            let conn = Rc::new(FailingModuleResolutionConn {
+                calls: Cell::new(0),
+                contexts: RefCell::new(Vec::new()),
+            });
+            *session.conn.borrow_mut() = Some(conn.clone());
+            let resolver =
+                nil_error(session.handle_create_module_resolver(&CreateModuleResolverParams {
+                    compiler_options: no_lib_node_next(),
+                    resolve_module_name_callback: "resolveModuleName/1".to_string(),
+                    ..Default::default()
+                }));
+            let base_snapshot = project_session.snapshot();
+            let (ctx, cancel) = context::with_cancel(&bg());
+            if cancelled {
+                cancel();
+            }
 
-        error_contains(
-            session.handle_get_current_language_server_snapshot(
-                &bg(),
+            let result = session.handle_get_current_language_server_snapshot(
+                &ctx,
                 &GetCurrentLanguageServerSnapshotParams {
                     changes: Some(LanguageServerSnapshotChanges {
                         snapshot_request_changes_params: SnapshotRequestChangesParams {
@@ -595,26 +758,27 @@ child_test! {
                     }),
                     ..Default::default()
                 },
-            ),
-            "callback error",
-        );
-        // ts#64519
-        assert_eq!(session.program_resolution_contexts.contexts.borrow().len(), 0);
-        assert!(Rc::ptr_eq(&project_session.snapshot(), &base_snapshot));
-        assert_eq!(
-            project_session
-                .snapshot()
-                .project_collection
-                .synthetic_projects()
-                .len(),
-            0
-        );
-        session.close();
-        project_session.close();
+            );
+            if cancelled {
+                let err = result.err().expect("an error");
+                assert!(errors::is(&err, &context::CANCELED), "{}", err.error());
+            } else {
+                error_contains(result, "callback error");
+            }
+            assert_eq!(conn.calls.get(), 1);
+            // ts#64519
+            assert_eq!(session.program_resolution_contexts.contexts.borrow().len(), 0);
+            assert!(Rc::ptr_eq(&project_session.snapshot(), &base_snapshot));
+            let snapshot = project_session.snapshot();
+            assert_eq!(snapshot.project_collection.synthetic_projects().len(), 0);
+            cancel();
+            session.close();
+            project_session.close();
+        }
     }
 }
 
-// Go: session_module_resolution_test.go:388 staticResolutionEntry
+// Go: session_module_resolution_test.go:498 staticResolutionEntry
 fn static_resolution_entry(
     module_name: &str,
     directory: &str,

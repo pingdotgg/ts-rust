@@ -11,14 +11,16 @@
 //!   error. The resolver stores such a file with `Parseable == false` and
 //!   empty fields, so an invalid file acts like a file with no fields.
 //! - Go `any` in `JSONValue.Value` is the `JsonAny` enum.
-//! - Go `*collections.OrderedMap` is `Rc<IndexMap>`. Go slices and pointers
-//!   share their data on copy, so `Rc` keeps that.
+//! - Go `*collections.OrderedMap` is `Arc<IndexMap>`. Go slices and pointers
+//!   share their data on copy, so `Arc` keeps that.
 
 use crate::diagnostics::Message;
-use crate::frontend::json_ext::unmarshal_struct_fields;
+use crate::frontend::json_shape::{Custom, Json};
+use crate::frontend::module::cache::{SharedMap, key_hash};
 use crate::frontend::prelude::*;
-use std::cell::OnceCell;
-use std::sync::LazyLock;
+use crate::switch::OfThreads;
+use goport_cell::once::{LazyLock, OnceLock};
+use goport_util::json_struct;
 
 // ---------------------------------------------------------------------------
 // jsonvalue.go
@@ -72,10 +74,10 @@ pub enum JsonAny {
     String(String),
     Number(f64),
     Bool(bool),
-    Array(Rc<Vec<JSONValue>>),
-    Object(Rc<IndexMap<String, JSONValue>>),
-    ExportsArray(Rc<Vec<ExportsOrImports>>),
-    ExportsObject(Rc<IndexMap<String, ExportsOrImports>>),
+    Array(Arc<Vec<JSONValue>>),
+    Object(Arc<IndexMap<String, JSONValue>>),
+    ExportsArray(Arc<Vec<ExportsOrImports>>),
+    ExportsObject(Arc<IndexMap<String, ExportsOrImports>>),
 }
 
 // Go: jsonvalue.go:41 JSONValue
@@ -98,9 +100,8 @@ impl JSONValue {
         match self.type_ {
             JSONValueType::NOT_PRESENT | JSONValueType::NULL => true,
             JSONValueType::STRING => matches!(&self.value, JsonAny::String(s) if s.is_empty()),
-            // PORT: Go `v.Value == 0` compares `any(float64)` with `any(int)`.
-            // The dynamic types differ, so a number is never falsy in Go.
-            JSONValueType::NUMBER => false,
+            // ts#65474: Go compares with `float64(0)`, so -0 is falsy too.
+            JSONValueType::NUMBER => matches!(self.value, JsonAny::Number(number) if number == 0.0),
             JSONValueType::BOOLEAN => match &self.value {
                 JsonAny::Bool(b) => !b,
                 _ => panic!("interface conversion: interface {{}} is not bool"),
@@ -147,43 +148,36 @@ impl JSONValue {
 }
 
 // Go: jsonvalue.go:88 UnmarshalJSONFrom
-impl UnmarshalerFrom for JSONValue {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.unmarshal_json_value_from::<JSONValue>(dec)
-    }
-}
+impl Custom<Json> for JSONValue {
+    const NAME: &'static str = "packagejson.JSONValue";
 
-/// Element types of `unmarshalJSONValueFrom[T]`.
-/// PORT: stands in for storing `[]T` and `*OrderedMap[string, T]` in `any`.
-pub trait JsonValueElement: UnmarshalerFrom + Default + Sized {
-    fn wrap_array(elements: Vec<Self>) -> JsonAny;
-    fn wrap_object(object: IndexMap<String, Self>) -> JsonAny;
-}
+    fn write(&self, _enc: &mut String) -> Result<(), JsonError> {
+        unreachable!("package.json is only read")
+    }
 
-impl JsonValueElement for JSONValue {
-    fn wrap_array(elements: Vec<Self>) -> JsonAny {
-        JsonAny::Array(Rc::new(elements))
-    }
-    fn wrap_object(object: IndexMap<String, Self>) -> JsonAny {
-        JsonAny::Object(Rc::new(object))
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        self.unmarshal_json_value_from(dec, false)
     }
 }
-
-impl JsonValueElement for ExportsOrImports {
-    fn wrap_array(elements: Vec<Self>) -> JsonAny {
-        JsonAny::ExportsArray(Rc::new(elements))
-    }
-    fn wrap_object(object: IndexMap<String, Self>) -> JsonAny {
-        JsonAny::ExportsObject(Rc::new(object))
-    }
-}
+goport_cell::shape_custom!(Json, JSONValue);
 
 impl JSONValue {
     // Go: jsonvalue.go:92 (*JSONValue).unmarshalJSONValueFrom (ts#63902)
-    fn unmarshal_json_value_from<T: JsonValueElement>(
+    // PORT: Go has a type parameter for the elements: `ExportsOrImports` when
+    // `exports` is set, else `JSONValue`.
+    fn unmarshal_json_value_from(
         &mut self,
         dec: &mut JsonDecoder<'_>,
+        exports: bool,
     ) -> Result<(), JsonError> {
+        fn read<T: UnmarshalerFrom + Default>(
+            dec: &mut JsonDecoder<'_>,
+            wrap: fn(Arc<T>) -> JsonAny,
+        ) -> Result<JsonAny, JsonError> {
+            let mut v = T::default();
+            json_unmarshal_decode(dec, &mut v)?;
+            Ok(wrap(Arc::new(v)))
+        }
         let v = self;
         match dec.peek_kind() {
             b'n' => {
@@ -191,29 +185,26 @@ impl JSONValue {
                 dec.read_token()?;
                 v.value = JsonAny::Nil;
                 v.type_ = JSONValueType::NULL;
-                return Ok(());
             }
             b'"' => {
                 v.type_ = JSONValueType::STRING;
                 unmarshal_any(dec, &mut v.value)?;
             }
             b'[' => {
-                dec.read_token()?;
-                let mut elements: Vec<T> = Vec::new();
-                while dec.peek_kind() != b']' {
-                    let mut element = T::default();
-                    json_unmarshal_decode(dec, &mut element)?;
-                    elements.push(element);
-                }
-                dec.read_token()?;
+                let value = match exports {
+                    true => read(dec, JsonAny::ExportsArray),
+                    false => read(dec, JsonAny::Array),
+                };
+                v.value = value?;
                 v.type_ = JSONValueType::ARRAY;
-                v.value = T::wrap_array(elements);
             }
             b'{' => {
-                let mut object: IndexMap<String, T> = IndexMap::new();
-                json_unmarshal_decode(dec, &mut object)?;
+                let value = match exports {
+                    true => read(dec, JsonAny::ExportsObject),
+                    false => read(dec, JsonAny::Object),
+                };
+                v.value = value?;
                 v.type_ = JSONValueType::OBJECT;
-                v.value = T::wrap_object(object);
             }
             b't' | b'f' => {
                 // json.True.Kind(), json.False.Kind()
@@ -264,9 +255,7 @@ fn unmarshal_any(dec: &mut JsonDecoder<'_>, value: &mut JsonAny) -> Result<(), J
             _ => {
                 // An invalid kind: ReadValue reports the syntax error.
                 dec.read_value()?;
-                Err(JsonError {
-                    message: "invalid JSON value".to_string(),
-                })
+                Err(JsonError::new("invalid JSON value"))
             }
         },
         JsonAny::String(s) => s.unmarshal_json_from(dec),
@@ -279,9 +268,9 @@ fn unmarshal_any(dec: &mut JsonDecoder<'_>, value: &mut JsonAny) -> Result<(), J
             // The slice arshaler and `OrderedMap.UnmarshalJSONFrom` both
             // reject a scalar after they consume it.
             dec.skip_value()?;
-            Err(JsonError {
-                message: "cannot unmarshal JSON scalar into existing array or object".to_string(),
-            })
+            Err(JsonError::new(
+                "cannot unmarshal JSON scalar into existing array or object",
+            ))
         }
     }
 }
@@ -393,13 +382,20 @@ impl<T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone> Expected<T> {
 
 // PORT: JSON v2 calls a v1 `UnmarshalJSON` method with the raw bytes of the
 // next value.
-impl<T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone> UnmarshalerFrom for Expected<T> {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+impl<T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone> Custom<Json> for Expected<T> {
+    const NAME: &'static str = "packagejson.Expected";
+
+    fn write(&self, _enc: &mut String) -> Result<(), JsonError> {
+        unreachable!("package.json is only read")
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data);
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, {T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone} Expected<T>);
 
 // Go: expected.go:73 ExpectedOf
 #[must_use]
@@ -443,12 +439,18 @@ impl std::ops::Deref for ExportsOrImports {
 }
 
 // Go: exportsorimports.go:25 UnmarshalJSONFrom
-impl UnmarshalerFrom for ExportsOrImports {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.json_value
-            .unmarshal_json_value_from::<ExportsOrImports>(dec)
+impl Custom<Json> for ExportsOrImports {
+    const NAME: &'static str = "packagejson.ExportsOrImports";
+
+    fn write(&self, _enc: &mut String) -> Result<(), JsonError> {
+        unreachable!("package.json is only read")
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        self.json_value.unmarshal_json_value_from(dec, true)
     }
 }
+goport_cell::shape_custom!(Json, ExportsOrImports);
 
 impl ExportsOrImports {
     // Go: exportsorimports.go:29 AsObject
@@ -676,42 +678,29 @@ pub struct Fields {
 // Go: packagejson.go:117 ContentMapperFields (tsgo#4712, ts#64581)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContentMapperFields {
+    pub extensions: Expected<Vec<String>>,
     pub exec: Expected<Vec<String>>,
     pub compiler_options: Expected<Vec<String>>,
     pub dynamic_config: Expected<bool>,
     pub output_extensions: Expected<FxHashMap<String, String>>,
 }
 
-// PORT: the JSON v2 struct arshaler for `ContentMapperFields` (tags `exec`,
-// `compilerOptions`, `dynamicConfig`, `outputExtensions`).
-impl UnmarshalerFrom for ContentMapperFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "packagejson.ContentMapperFields", |name, dec| {
-                match name {
-                    "exec" => json_unmarshal_decode(dec, &mut self.exec)?,
-                    "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options)?,
-                    "dynamicConfig" => json_unmarshal_decode(dec, &mut self.dynamic_config)?,
-                    "outputExtensions" => {
-                        json_unmarshal_decode(dec, &mut self.output_extensions)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = ContentMapperFields::default();
-        }
-        Ok(())
-    }
-}
+// PORT: the JSON v2 struct arshaler for `ContentMapperFields` (tags
+// `extensions`, `exec`, `compilerOptions`, `dynamicConfig`, `outputExtensions`).
+json_struct!("packagejson" ContentMapperFields {
+    extensions: "extensions" plain,
+    exec: "exec" plain,
+    compiler_options: "compilerOptions" plain,
+    dynamic_config: "dynamicConfig" plain,
+    output_extensions: "outputExtensions" plain,
+});
 
 // Go `reflect.Struct` falls to the "unknown" default.
 impl ExpectedJsonKind for ContentMapperFields {
     const JSON_TYPE: &'static str = "unknown";
 }
 
-// Go: packagejson.go:124 typeScriptFields (tsgo#4712)
+// Go: packagejson.go:125 typeScriptFields (tsgo#4712)
 #[derive(Clone, Debug, Default)]
 struct TypeScriptFields {
     content_mapper: Expected<ContentMapperFields>,
@@ -719,22 +708,9 @@ struct TypeScriptFields {
 
 // PORT: the JSON v2 struct arshaler for `typeScriptFields` (tag
 // `contentMapper`).
-impl UnmarshalerFrom for TypeScriptFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "packagejson.typeScriptFields", |name, dec| {
-                if name != "contentMapper" {
-                    return Ok(false);
-                }
-                json_unmarshal_decode(dec, &mut self.content_mapper)?;
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = TypeScriptFields::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("packagejson" "typeScriptFields" TypeScriptFields {
+    content_mapper: "contentMapper" plain,
+});
 
 // Go `reflect.Struct` falls to the "unknown" default.
 impl ExpectedJsonKind for TypeScriptFields {
@@ -758,102 +734,39 @@ impl Fields {
     pub fn get_runtime_dependency_names(&self) -> FxHashSet<String> {
         self.dependency_fields.get_runtime_dependency_names()
     }
-
-    /// Decodes the member `name` of the embedded field groups; false for a
-    /// name that is not one of their `json:"..."` tags.
-    fn unmarshal_member(
-        &mut self,
-        name: &str,
-        dec: &mut JsonDecoder<'_>,
-    ) -> Result<bool, JsonError> {
-        match name {
-            "name" => json_unmarshal_decode(dec, &mut self.header_fields.name)?,
-            "version" => json_unmarshal_decode(dec, &mut self.header_fields.version)?,
-            "type" => json_unmarshal_decode(dec, &mut self.header_fields.type_)?,
-            "tsconfig" => json_unmarshal_decode(dec, &mut self.path_fields.ts_config)?,
-            "main" => json_unmarshal_decode(dec, &mut self.path_fields.main)?,
-            "types" => json_unmarshal_decode(dec, &mut self.path_fields.types)?,
-            "typings" => json_unmarshal_decode(dec, &mut self.path_fields.typings)?,
-            "typesVersions" => json_unmarshal_decode(dec, &mut self.path_fields.types_versions)?,
-            "imports" => json_unmarshal_decode(dec, &mut self.path_fields.imports)?,
-            "exports" => json_unmarshal_decode(dec, &mut self.path_fields.exports)?,
-            "dependencies" => json_unmarshal_decode(dec, &mut self.dependency_fields.dependencies)?,
-            "devDependencies" => {
-                json_unmarshal_decode(dec, &mut self.dependency_fields.dev_dependencies)?
-            }
-            "peerDependencies" => {
-                json_unmarshal_decode(dec, &mut self.dependency_fields.peer_dependencies)?
-            }
-            "optionalDependencies" => {
-                json_unmarshal_decode(dec, &mut self.dependency_fields.optional_dependencies)?
-            }
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
 }
 
-/// The JSON v2 struct arshaler loop shared by `Fields` and the `parse`
-/// target: null sets the zero value, names match case-sensitively, unknown
-/// members are skipped (`member` returns false), and duplicate names are
-/// errors unless `AllowDuplicateNames` is set (then the field is decoded
-/// again into the same value).
-fn unmarshal_fields_object<T: Default>(
-    target: &mut T,
-    dec: &mut JsonDecoder<'_>,
-    go_type: &str,
-    member: impl Fn(&mut T, &str, &mut JsonDecoder<'_>) -> Result<bool, JsonError>,
-) -> Result<(), JsonError> {
-    match dec.peek_kind() {
-        b'n' => {
-            dec.read_token()?;
-            *target = T::default();
-            Ok(())
-        }
-        b'{' => {
-            dec.read_token()?;
-            dec.disable_namespace();
-            let mut seen: Option<FxHashSet<String>> = if dec.options.allow_duplicate_names {
-                None
-            } else {
-                Some(FxHashSet::default())
-            };
-            while dec.peek_kind() != b'}' {
-                let JsonToken::String(name) = dec.read_token()? else {
-                    unreachable!("the decoder only reads strings as object names")
-                };
-                if let Some(seen) = &mut seen
-                    && !seen.insert(name.clone())
-                {
-                    return Err(JsonError {
-                        message: format!("duplicate object member name {name:?}"),
-                    });
-                }
-                if !member(target, &name, dec)? {
-                    dec.skip_value()?;
-                }
-            }
-            dec.read_token()?;
-            Ok(())
-        }
-        _ => {
-            dec.skip_value()?;
-            Err(JsonError {
-                message: format!("cannot unmarshal JSON value into Go {go_type}"),
-            })
-        }
-    }
-}
+// Go v2 default struct arshalers. `Fields` embeds its first three fields.
+json_struct!("packagejson" Fields {
+    header_fields: "" inline,
+    path_fields: "" inline,
+    dependency_fields: "" inline,
+} skip { content_mapper });
 
-// PORT: the JSON v2 struct arshaler for `Fields` with its `json:"..."` tags.
-// `ContentMapper` is `json:"-"`, so "contentMapper" is an unknown member.
-impl UnmarshalerFrom for Fields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_fields_object(self, dec, "packagejson.Fields", Fields::unmarshal_member)
-    }
-}
+json_struct!("packagejson" HeaderFields {
+    name: "name" plain,
+    version: "version" plain,
+    type_: "type" plain,
+});
 
-// Go: packagejson.go:128 Parse
+json_struct!("packagejson" PathFields {
+    ts_config: "tsconfig" plain,
+    main: "main" plain,
+    types: "types" plain,
+    typings: "typings" plain,
+    types_versions: "typesVersions" plain,
+    imports: "imports" plain,
+    exports: "exports" plain,
+});
+
+json_struct!("packagejson" DependencyFields {
+    dependencies: "dependencies" plain,
+    dev_dependencies: "devDependencies" plain,
+    peer_dependencies: "peerDependencies" plain,
+    optional_dependencies: "optionalDependencies" plain,
+});
+
+// Go: packagejson.go:129 Parse
 // PORT: Go returns `(Fields{}, err)` on error. The `Result` carries the same
 // information; callers use `unwrap_or_default()` for the zero `Fields`.
 // tsgo#4712: Go decodes into an anonymous struct that embeds the three field
@@ -876,34 +789,27 @@ struct ParsedFields {
     type_script: Expected<TypeScriptFields>,
 }
 
-impl UnmarshalerFrom for ParsedFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_fields_object(self, dec, "struct", |this, name, dec| {
-            if name == "typescript" {
-                json_unmarshal_decode(dec, &mut this.type_script)?;
-                return Ok(true);
-            }
-            this.fields.unmarshal_member(name, dec)
-        })
-    }
-}
+json_struct!(struct ParsedFields {
+    fields: "" inline,
+    type_script: "typescript" plain,
+});
 
 // ---------------------------------------------------------------------------
 // cache.go
 // ---------------------------------------------------------------------------
 
-// Go: cache.go:13 typeScriptVersion
+// Go: cache.go:14 typeScriptVersion
 static TYPE_SCRIPT_VERSION: LazyLock<Version> =
     LazyLock::new(|| must_parse_version(crate::core::version()));
 
-// Go: cache.go:15 PackageJson
+// Go: cache.go:16 PackageJson
 // PORT: Go `sync.Once` plus the `versionPaths` and `versionTraces` fields is
-// one `OnceCell`. Go embeds `Fields`; `Deref` promotes it.
+// one `OnceLock`. Go embeds `Fields`; `Deref` promotes it.
 #[derive(Clone, Debug, Default)]
 pub struct PackageJson {
     pub fields: Fields,
     pub parseable: bool,
-    pub version_paths: OnceCell<(VersionPaths, Vec<DiagnosticAndArgs>)>,
+    pub version_paths: OnceLock<(VersionPaths, Vec<DiagnosticAndArgs>)>,
 }
 
 impl std::ops::Deref for PackageJson {
@@ -913,7 +819,7 @@ impl std::ops::Deref for PackageJson {
     }
 }
 
-// Go: cache.go:23 diagnosticAndArgs
+// Go: cache.go:24 diagnosticAndArgs
 // PORT: Go `[]any` args are already strings here (`args!`).
 #[derive(Clone, Debug)]
 pub struct DiagnosticAndArgs {
@@ -922,7 +828,7 @@ pub struct DiagnosticAndArgs {
 }
 
 impl PackageJson {
-    // Go: cache.go:28 GetVersionPaths
+    // Go: cache.go:29 GetVersionPaths
     // PORT: Go `trace func(m, args ...any)` is an optional boxed closure.
     pub fn get_version_paths(
         &self,
@@ -991,7 +897,7 @@ impl PackageJson {
                 let version_paths = VersionPaths {
                     version: key.clone(),
                     paths_json: Some(paths_json.clone()),
-                    paths: OnceCell::new(),
+                    paths: OnceLock::new(),
                 };
                 return (version_paths, version_traces);
             }
@@ -1006,24 +912,24 @@ impl PackageJson {
     }
 }
 
-// Go: cache.go:88 VersionPaths
+// Go: cache.go:89 VersionPaths
 // PORT: Go caches `paths` through a pointer field. Copies made before the
-// first `GetPaths` call do not share the cache; `OnceCell` clones the same.
+// first `GetPaths` call do not share the cache; `OnceLock` clones the same.
 #[derive(Clone, Debug, Default)]
 pub struct VersionPaths {
     pub version: String,
-    paths_json: Option<Rc<IndexMap<String, JSONValue>>>,
-    paths: OnceCell<IndexMap<String, Option<Vec<String>>>>,
+    paths_json: Option<Arc<IndexMap<String, JSONValue>>>,
+    paths: OnceLock<IndexMap<String, Option<Vec<String>>>>,
 }
 
 impl VersionPaths {
-    // Go: cache.go:94 Exists
+    // Go: cache.go:95 Exists
     #[must_use]
     pub fn exists(&self) -> bool {
         !self.version.is_empty() && self.paths_json.is_some()
     }
 
-    // Go: cache.go:98 GetPaths
+    // Go: cache.go:99 GetPaths
     #[must_use]
     pub fn get_paths(&self) -> Option<&IndexMap<String, Option<Vec<String>>>> {
         if !self.exists() {
@@ -1051,26 +957,26 @@ impl VersionPaths {
     }
 }
 
-// Go: cache.go:182 InfoCacheEntry
-// PORT: Go `*InfoCacheEntry` is `Rc<InfoCacheEntry>`; a nil entry is `None`
+// Go: cache.go:183 InfoCacheEntry
+// PORT: Go `*InfoCacheEntry` is `Arc<InfoCacheEntry>`; a nil entry is `None`
 // at the call site, so the nil-receiver checks are gone.
 #[derive(Clone, Debug, Default)]
 pub struct InfoCacheEntry {
     pub package_directory: String,
     pub directory_exists: bool,
-    pub contents: Option<Rc<PackageJson>>,
+    pub contents: Option<Arc<PackageJson>>,
 }
 
 impl InfoCacheEntry {
-    // Go: cache.go:188 Exists
+    // Go: cache.go:189 Exists
     #[must_use]
     pub fn exists(&self) -> bool {
         self.contents.is_some()
     }
 
-    // Go: cache.go:192 GetContents
+    // Go: cache.go:193 GetContents
     #[must_use]
-    pub fn get_contents(&self) -> Option<&Rc<PackageJson>> {
+    pub fn get_contents(&self) -> Option<&Arc<PackageJson>> {
         self.contents.as_ref()
     }
 
@@ -1080,7 +986,7 @@ impl InfoCacheEntry {
         &self.package_directory
     }
 
-    // Go: cache.go:208 WithPackageDirectory
+    // Go: cache.go:209 WithPackageDirectory
     // WithPackageDirectory returns an entry whose PackageDirectory matches the
     // caller's value. The package.json info cache is keyed by the canonical
     // path of the package.json file, but multiple callers may look up the same
@@ -1093,11 +999,14 @@ impl InfoCacheEntry {
     // shallow copy when they diverge.
     // See https://github.com/microsoft/TypeScript/pull/50740.
     #[must_use]
-    pub fn with_package_directory(self: &Rc<Self>, package_directory: &str) -> Rc<InfoCacheEntry> {
+    pub fn with_package_directory(
+        self: &Arc<Self>,
+        package_directory: &str,
+    ) -> Arc<InfoCacheEntry> {
         if self.package_directory == package_directory {
             return self.clone();
         }
-        Rc::new(InfoCacheEntry {
+        Arc::new(InfoCacheEntry {
             package_directory: package_directory.to_string(),
             directory_exists: self.directory_exists,
             contents: self.contents.clone(),
@@ -1105,75 +1014,76 @@ impl InfoCacheEntry {
     }
 }
 
-/// A package.json read that a parse worker made first in the program load,
-/// before the loader's cache has an entry for it (`InfoCache::add_pending`).
-// PORT: not in Go. Go's parse tasks share the resolver's one cache, so the
-// first read of a load is the cache entry. A worker's entry has `Rc`
-// contents on the worker's thread, so the loader keeps the text and parses
-// it only when a lookup asks for the entry (`InfoCache::get`).
-#[derive(Clone, Debug)]
-pub struct PendingInfo {
-    pub package_directory: String,
-    pub directory_exists: bool,
-    /// The text of the package.json. `None`: it does not exist.
-    pub text: Option<Box<str>>,
-}
-
-impl PendingInfo {
-    /// The cache entry of the read, with the text parsed as Go
-    /// `getPackageJsonInfo` parses it (module/resolver.go:1776).
-    fn into_entry(self) -> Rc<InfoCacheEntry> {
-        let contents = self.text.map(|text| {
-            let parsed = parse(&go_string_bytes(&text));
-            let parseable = parsed.is_ok();
-            Rc::new(PackageJson {
-                fields: parsed.unwrap_or_default(),
-                parseable,
-                ..Default::default()
-            })
-        });
-        Rc::new(InfoCacheEntry {
-            package_directory: self.package_directory,
-            directory_exists: self.directory_exists,
-            contents,
-        })
-    }
-}
-
-// Go: cache.go:219 InfoCache
+// Go: cache.go:224 InfoCache
 // PORT: Go `collections.SyncMap` is a `RefCell` map. The cache is shared as
-// `Rc<InfoCache>`, so its methods take `&self`.
-#[derive(Debug, Default)]
+// `Rc<InfoCache>`, so its methods take `&self`. The parse tasks of a Go load
+// share one cache. Here each thread of a load has its own, and what one reads
+// goes into `shared` too (`share`), so the load parses each package.json once.
+#[derive(Default)]
 pub struct InfoCache {
-    cache: RefCell<FxHashMap<Path, Rc<InfoCacheEntry>>>,
-    /// PORT: not in Go. The reads of the parse workers that no lookup has
-    /// asked for yet (`add_pending`). They are not entries: `get` makes the
-    /// entry, and `range` and `contains_key` do not see them.
-    pending: RefCell<FxHashMap<Path, PendingInfo>>,
+    /// The entries that this cache shares with its clones. A key is here or in
+    /// `added`.
+    base: RefCell<Rc<InfoMap>>,
+    added: RefCell<InfoMap>,
+    /// The entries of all threads of the load that runs now.
+    shared: RefCell<Option<OfThreads<SharedInfoCache>>>,
+    /// What only the parse workers of an earlier load read (`end_load`). `range`
+    /// and `contains_key` do not see it, nor `shared`: `get` makes the entry of
+    /// this cache.
+    pending: RefCell<InfoMap>,
     current_directory: String,
     use_case_sensitive_file_names: bool,
 }
 
-// Go: cache.go:224 NewInfoCache
+type InfoMap = FxHashMap<Path, Arc<InfoCacheEntry>>;
+
+// Go: cache.go:230 NewInfoCache
 #[must_use]
 pub fn new_info_cache(current_directory: &str, use_case_sensitive_file_names: bool) -> InfoCache {
     InfoCache {
-        cache: RefCell::new(FxHashMap::default()),
-        pending: RefCell::new(FxHashMap::default()),
         current_directory: current_directory.to_string(),
         use_case_sensitive_file_names,
+        ..Default::default()
     }
 }
 
-// Go: packagejson/cache.go:230 (*InfoCache).Clone (ts#64519)
+/// The package.json entries of the threads of one load, by path (`InfoCache`).
+#[derive(Default)]
+pub struct SharedInfoCache(SharedMap<Path, Arc<InfoCacheEntry>>);
+
+impl SharedInfoCache {
+    fn get(&self, key: &Path) -> Option<Arc<InfoCacheEntry>> {
+        self.0.shard(key_hash(key)).get(key).cloned()
+    }
+
+    /// `InfoCache::set`: the first stored entry wins and is returned.
+    fn set(&self, key: &Path, info: Arc<InfoCacheEntry>) -> Arc<InfoCacheEntry> {
+        self.0
+            .shard(key_hash(key))
+            .entry(key.clone())
+            .or_insert(info)
+            .clone()
+    }
+}
+
+// Go: packagejson/cache.go:236 (*InfoCache).Clone (ts#64519)
 /// A new cache table with the entries of this one. The entries are shared;
 /// later entries of either cache are not in the other.
-// PORT: the pending reads of the parse workers (`add_pending`) are copied
-// too: Go's cache already holds them as entries.
+// PORT: the pending entries are copied too: Go's cache already holds them.
+// PERF: each edit makes a clone. Go copies all entries. Here the two caches
+// share the base, and only the entries that are not in it are copied. They go
+// to the base when no other clone has it, or when they are many.
 impl Clone for InfoCache {
     fn clone(&self) -> Self {
+        let mut base = self.base.borrow_mut();
+        let mut added = self.added.borrow_mut();
+        if Rc::strong_count(&base) == 1 || added.len() > base.len() / 8 {
+            Rc::make_mut(&mut base).extend(added.drain());
+        }
         InfoCache {
-            cache: RefCell::new(self.cache.borrow().clone()),
+            base: RefCell::new(Rc::clone(&base)),
+            added: RefCell::new(added.clone()),
+            shared: RefCell::default(),
             pending: RefCell::new(self.pending.borrow().clone()),
             current_directory: self.current_directory.clone(),
             use_case_sensitive_file_names: self.use_case_sensitive_file_names,
@@ -1182,45 +1092,74 @@ impl Clone for InfoCache {
 }
 
 impl InfoCache {
-    // Go: cache.go:247 Get
-    // PORT: a pending read of the key (`add_pending`) becomes its entry
-    // here, as Go's cache holds the first read of the load.
+    /// Starts the part of this thread in a load whose threads share `shared`.
+    // PORT: not in Go.
+    pub fn share(&self, shared: OfThreads<SharedInfoCache>) {
+        *self.shared.borrow_mut() = Some(shared);
+    }
+
+    /// Ends the load, on the loading thread. A later lookup (Go
+    /// `Program.GetPackageJsonInfo`) still finds what a worker read.
+    // PORT: not in Go.
+    pub fn end_load(&self) {
+        let Some(shared) = self.shared.take() else {
+            return;
+        };
+        let mut pending = self.pending.borrow_mut();
+        for (key, entry) in shared.0.take() {
+            if !self.contains_key(&key) {
+                pending.entry(key).or_insert(entry);
+            }
+        }
+    }
+
+    /// Adds the lookup of a resolve-ahead worker for `key`, when this cache has
+    /// none: the loader took an answer that has it, so in Go the lookup is in
+    /// this cache.
+    // PORT: not in Go.
+    pub fn add_ahead(&self, key: &Path, entry: &Arc<InfoCacheEntry>) {
+        if !self.contains_key(key) {
+            self.added.borrow_mut().insert(key.clone(), entry.clone());
+        }
+    }
+
+    /// The entry of `key` that this cache does not have itself.
+    fn find_shared(&self, key: &Path) -> Option<Arc<InfoCacheEntry>> {
+        let mut pending = self.pending.borrow_mut();
+        let entry = if pending.is_empty() {
+            None
+        } else {
+            pending.remove(key)
+        };
+        let entry = entry.or_else(|| self.shared.borrow().as_ref()?.get(key));
+        #[cfg(test)]
+        FOUND_SHARED.with(|count| count.set(count.get() + usize::from(entry.is_some())));
+        entry
+    }
+
+    // Go: cache.go:259 Get
     // PERF (modpath1): the lookup uses the key text, which is
     // `package_json_path` itself for a rooted normal name on a
     // case-sensitive file system (`to_path_cow`, Go `PathKey`), so a hit
-    // copies nothing. The `Path` is made only for a pending read.
+    // copies nothing.
     #[must_use]
-    pub fn get(&self, package_json_path: &str) -> Option<Rc<InfoCacheEntry>> {
-        let key = to_path_cow(
+    pub fn get(&self, package_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
+        let key = Path::find(&to_path_cow(
             package_json_path,
             &self.current_directory,
             self.use_case_sensitive_file_names,
-        );
-        if let Some(entry) = self.cache.borrow().get(&*key) {
-            return Some(entry.clone());
+        ))?;
+        if let Some(entry) = self.find(&key) {
+            return Some(entry);
         }
-        if self.pending.borrow().is_empty() {
-            return None;
-        }
-        let pending = self.pending.borrow_mut().remove(&*key)?;
-        let entry = pending.into_entry();
-        Some(
-            self.cache
-                .borrow_mut()
-                .entry(Path(key.into_owned()))
-                .or_insert(entry)
-                .clone(),
-        )
+        let entry = self.find_shared(&key)?;
+        Some(self.added.borrow_mut().entry(key).or_insert(entry).clone())
     }
 
-    /// PORT: not in Go. Keeps `read`, a parse worker's first read of
-    /// `package_json_path` in the program load, for `get`, unless the cache
-    /// has an entry or a pending read for the key: Go `Set` keeps the first.
-    pub fn add_pending(&self, package_json_path: &str, read: PendingInfo) {
-        let key = self.key(package_json_path);
-        if !self.cache.borrow().contains_key(&key) {
-            self.pending.borrow_mut().entry(key).or_insert(read);
-        }
+    /// The entry of `key` that this cache has itself.
+    fn find(&self, key: &Path) -> Option<Arc<InfoCacheEntry>> {
+        let entry = self.base.borrow().get(key).cloned();
+        entry.or_else(|| self.added.borrow().get(key).cloned())
     }
 
     /// PORT: not in Go. The key of `package_json_path` (the `toPath` of
@@ -1237,46 +1176,35 @@ impl InfoCache {
     /// PORT: not in Go. True when the cache has an entry for `key`.
     #[must_use]
     pub fn contains_key(&self, key: &Path) -> bool {
-        self.cache.borrow().contains_key(key)
+        self.base.borrow().contains_key(key) || self.added.borrow().contains_key(key)
     }
 
-    // Go: cache.go:254 Set
-    // PORT: Go `LoadOrStore`: the first stored entry wins and is returned.
-    // A pending read of the key (`add_pending`) is a parse worker's read
-    // from earlier in the load, which Go's shared cache stored first, so it
-    // becomes the entry and `info` is dropped. The one caller
-    // (`get_package_json_info`, module/resolver.go:1985) calls `get` first,
-    // which takes the pending read, and adds no pending read between its
-    // `get` and `set`, so it never meets one here.
-    pub fn set(&self, package_json_path: &str, info: Rc<InfoCacheEntry>) -> Rc<InfoCacheEntry> {
-        let key = to_path(
-            package_json_path,
-            &self.current_directory,
-            self.use_case_sensitive_file_names,
-        );
-        let pending = if self.pending.borrow().is_empty() {
-            None
-        } else {
-            self.pending.borrow_mut().remove(&key)
+    // Go: cache.go:268 Set
+    // PORT: Go `LoadOrStore`: the first stored entry wins and is returned, also
+    // when another thread of the load stored it.
+    pub fn set(&self, package_json_path: &str, info: Arc<InfoCacheEntry>) -> Arc<InfoCacheEntry> {
+        let key = self.key(package_json_path);
+        let info = match (self.find_shared(&key), &*self.shared.borrow()) {
+            (Some(first), _) => first,
+            (None, Some(shared)) => shared.set(&key, info),
+            (None, None) => info,
         };
-        let mut cache = self.cache.borrow_mut();
-        let entry = cache.entry(key);
-        match pending {
-            Some(pending) => entry.or_insert_with(|| pending.into_entry()),
-            None => entry.or_insert(info),
+        if let Some(first) = self.base.borrow().get(&key) {
+            return first.clone();
         }
-        .clone()
+        self.added.borrow_mut().entry(key).or_insert(info).clone()
     }
 
-    // Go: cache.go:259 Range
+    // Go: cache.go:277 Range
     // PORT: Go `SyncMap.Range` allows writes to the map from `f`. The entries
     // are copied first, so `f` can call `set` without a `RefCell` panic. The
     // order is not defined, as in Go. The cache holds no nil entry.
-    pub fn range(&self, mut f: impl FnMut(&Path, &Rc<InfoCacheEntry>) -> bool) {
-        let entries: Vec<(Path, Rc<InfoCacheEntry>)> = self
-            .cache
+    pub fn range(&self, mut f: impl FnMut(&Path, &Arc<InfoCacheEntry>) -> bool) {
+        let entries: Vec<(Path, Arc<InfoCacheEntry>)> = self
+            .base
             .borrow()
             .iter()
+            .chain(self.added.borrow().iter())
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         for (key, value) in &entries {
@@ -1289,25 +1217,41 @@ impl InfoCache {
     /// Drops every entry (`module::Caches::release`).
     // PORT: not in Go. Go's GC frees the cache with its last resolver.
     pub fn clear(&self) {
-        let entries = std::mem::take(&mut *self.cache.borrow_mut());
-        let pending = std::mem::take(&mut *self.pending.borrow_mut());
-        drop(entries);
-        drop(pending);
+        let entries = (self.base.take(), self.added.take());
+        let pending = self.pending.take();
+        let shared = self.shared.take();
+        drop((entries, pending, shared));
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The entries that the caches on this thread took from other threads.
+    static FOUND_SHARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The entries that the caches on this thread took from other threads so far.
+#[cfg(test)]
+pub(crate) fn found_shared() -> usize {
+    FOUND_SHARED.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
 mod info_cache_tests {
     use super::*;
 
-    /// A parse worker's read of the package.json `{ "name": name }` in
-    /// `/p/<dir>` (`InfoCache::add_pending`).
-    fn read(dir: &str, name: &str) -> PendingInfo {
-        PendingInfo {
+    /// The entry of the package.json `{ "name": name }` in `/p/<dir>`.
+    fn read(dir: &str, name: &str) -> Arc<InfoCacheEntry> {
+        let fields = parse(format!(r#"{{ "name": "{name}" }}"#).as_bytes()).unwrap();
+        Arc::new(InfoCacheEntry {
             package_directory: format!("/p/{dir}"),
             directory_exists: true,
-            text: Some(format!(r#"{{ "name": "{name}" }}"#).into()),
-        }
+            contents: Some(Arc::new(PackageJson {
+                fields,
+                parseable: true,
+                ..Default::default()
+            })),
+        })
     }
 
     /// The `name` field of the package.json of `entry`.
@@ -1318,27 +1262,35 @@ mod info_cache_tests {
 
     // followups32: Go `InfoCache.Set` (packagejson/cache.go:190
     // `LoadOrStore`) keeps the first stored entry, and Go's parse tasks
-    // store their reads in that one cache. A pending read is a parse
-    // worker's read from earlier in the load, so a later `set` of its key
-    // gets the worker's entry and drops its own, and the pending read goes.
-    // With no pending read, `set` stores its entry, and a later pending
-    // read of the key is not kept. A `get` takes a pending read first.
+    // store their reads in that one cache. A pending entry is a parse
+    // worker's read of an earlier load (`end_load`), so a later `set` of its
+    // key gets the worker's entry and drops its own, and the pending entry
+    // goes. With no pending entry, `set` stores its entry, and a worker's later
+    // read of the key is not kept. A `get` takes a pending entry first.
     #[test]
     fn set_keeps_a_pending_read_as_the_first_entry() {
         let cache = new_info_cache("/p", true);
-        cache.add_pending("/p/a/package.json", read("a", "a-worker"));
-        let stored = cache.set("/p/a/package.json", read("a", "a-set").into_entry());
+        let load = |file_name: &str, entry: Arc<InfoCacheEntry>| {
+            let shared = OfThreads::new(SharedInfoCache::default());
+            cache.share(shared.clone());
+            let worker = new_info_cache("/p", true);
+            worker.share(shared);
+            worker.set(file_name, entry);
+            cache.end_load();
+        };
+        load("/p/a/package.json", read("a", "a-worker"));
+        let stored = cache.set("/p/a/package.json", read("a", "a-set"));
         assert_eq!(name(&stored).as_deref(), Some("a-worker"));
         let got = cache.get("/p/a/package.json").expect("the entry of a");
-        assert!(Rc::ptr_eq(&got, &stored), "set stores the pending read");
+        assert!(Arc::ptr_eq(&got, &stored), "set stores the pending read");
         assert!(
             cache.pending.borrow().is_empty(),
             "set takes the pending read"
         );
 
-        let stored = cache.set("/p/b/package.json", read("b", "b-set").into_entry());
+        let stored = cache.set("/p/b/package.json", read("b", "b-set"));
         assert_eq!(name(&stored).as_deref(), Some("b-set"));
-        cache.add_pending("/p/b/package.json", read("b", "b-worker"));
+        load("/p/b/package.json", read("b", "b-worker"));
         assert!(
             cache.pending.borrow().is_empty(),
             "the entry of b came first"
@@ -1346,10 +1298,10 @@ mod info_cache_tests {
         let got = cache.get("/p/b/package.json").expect("the entry of b");
         assert_eq!(name(&got).as_deref(), Some("b-set"));
 
-        cache.add_pending("/p/c/package.json", read("c", "c-worker"));
+        load("/p/c/package.json", read("c", "c-worker"));
         let got = cache.get("/p/c/package.json").expect("the entry of c");
-        let stored = cache.set("/p/c/package.json", read("c", "c-set").into_entry());
-        assert!(Rc::ptr_eq(&got, &stored), "get stored the pending read");
+        let stored = cache.set("/p/c/package.json", read("c", "c-set"));
+        assert!(Arc::ptr_eq(&got, &stored), "get stored the pending read");
         assert_eq!(name(&stored).as_deref(), Some("c-worker"));
 
         let mut entries = 0;
@@ -1358,34 +1310,5 @@ mod info_cache_tests {
             true
         });
         assert_eq!(entries, 3);
-    }
-}
-
-// PORT: Go decodes `packagejson.DependencyFields` by reflection with the
-// JSON v2 default struct rules (PORTING "JSON"). Only this file decodes that
-// struct on its own (project/ata/discovertypings.rs). The impl is here, with the
-// type: project is in the upper crate (orphan rule). The four fields
-// are `packagejson.Expected`, which never fails.
-impl UnmarshalerFrom for DependencyFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "packagejson.DependencyFields", |name, dec| {
-                match name {
-                    "dependencies" => json_unmarshal_decode(dec, &mut self.dependencies)?,
-                    "devDependencies" => json_unmarshal_decode(dec, &mut self.dev_dependencies)?,
-                    "peerDependencies" => {
-                        json_unmarshal_decode(dec, &mut self.peer_dependencies)?;
-                    }
-                    "optionalDependencies" => {
-                        json_unmarshal_decode(dec, &mut self.optional_dependencies)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = DependencyFields::default();
-        }
-        Ok(())
     }
 }

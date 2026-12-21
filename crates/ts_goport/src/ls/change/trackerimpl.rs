@@ -318,7 +318,12 @@ impl Tracker {
         pos: i32,
         options: &NodeOptions,
     ) -> String {
-        let (text, source_file_like) = self.get_nonformatted_text(node_in, target_source_file);
+        let (text, node_out) = self.get_nonformatted_text(node_in, target_source_file);
+        let format_file = create_synthetic_source_file(
+            self.node_factory(),
+            &text,
+            source_file_info(target_source_file).parse_options(),
+        );
         // !!! if (validate) validate(node, text);
         let format_options =
             get_format_code_settings_for_writing(self.format_settings.clone(), target_source_file);
@@ -350,8 +355,8 @@ impl Tracker {
 
         let changes = format::format_node_given_indentation(
             &self.ctx,
-            source_file_like,
-            source_file_like,
+            node_out,
+            format_file,
             source_file_info(target_source_file).language_variant,
             initial_indentation,
             delta,
@@ -360,7 +365,7 @@ impl Tracker {
     }
 }
 
-// Go: ls/change/trackerimpl.go:253 GetFormatCodeSettingsForWriting
+// Go: ls/change/trackerimpl.go:254 GetFormatCodeSettingsForWriting
 pub fn get_format_code_settings_for_writing(
     options: lsutil::FormatCodeSettings,
     source_file: Node,
@@ -379,29 +384,19 @@ pub fn get_format_code_settings_for_writing(
 }
 
 impl Tracker {
-    // Go: ls/change/trackerimpl.go:263 getNonformattedText
+    // Go: ls/change/trackerimpl.go:264 getNonformattedText
     fn get_nonformatted_text(&self, node: Node, source_file: Node) -> (String, Node) {
-        let (text, node_out) = print_and_position_node(
+        print_and_position_node(
             self.node_factory(),
             node,
             source_file,
             &self.new_line,
             self.format_settings.editor_settings.indent_size,
             Some(Rc::clone(&self.emit_context)),
-        );
-        // PORT: Go passes `ast.SourceFileParseOptions{FileName, Path}`; the
-        // Rust function takes the file name and path (see its PORT note).
-        let source_file_like = create_synthetic_source_file(
-            self.node_factory(),
-            node_out,
-            &text,
-            source_file_file_name(source_file),
-            &source_file_info(source_file).path,
-        );
-        (text, source_file_like)
+        )
     }
 
-    // Go: ls/change/trackerimpl.go:276 GetAdjustedRange
+    // Go: ls/change/trackerimpl.go:270 GetAdjustedRange
     // method on the changeTracker because use of converters
     /// GetAdjustedRange computes the adjusted range for a node in a source file, accounting for trivia.
     pub fn get_adjusted_range(
@@ -418,7 +413,7 @@ impl Tracker {
         )
     }
 
-    // Go: ls/change/trackerimpl.go:284 getAdjustedStartPosition
+    // Go: ls/change/trackerimpl.go:278 getAdjustedStartPosition
     // method on the changeTracker because use of converters
     pub fn get_adjusted_start_position(
         &self,
@@ -512,7 +507,7 @@ impl Tracker {
         line_starts[compute_line_of_position(line_starts, adjusted_start_position) as usize]
     }
 
-    // Go: ls/change/trackerimpl.go:349 getEndPositionOfMultilineTrailingComment
+    // Go: ls/change/trackerimpl.go:343 getEndPositionOfMultilineTrailingComment
     // method on the changeTracker because of converters
     // Return the end position of a multiline comment of it is on another line; otherwise returns `undefined`;
     fn get_end_position_of_multiline_trailing_comment(
@@ -557,7 +552,7 @@ impl Tracker {
         0
     }
 
-    // Go: ls/change/trackerimpl.go:375 getAdjustedEndPosition
+    // Go: ls/change/trackerimpl.go:369 getAdjustedEndPosition
     // method on the changeTracker because of converters
     pub fn get_adjusted_end_position(
         &self,
@@ -615,7 +610,7 @@ impl Tracker {
 
 // ============= utilities =============
 
-// Go: ls/change/trackerimpl.go:405 hasCommentsBeforeLineBreak
+// Go: ls/change/trackerimpl.go:399 hasCommentsBeforeLineBreak
 pub fn has_comments_before_line_break(text: &str, start: i32) -> bool {
     // PORT: Go `[]rune(text[start:])` decodes runes from byte `start`
     // (invalid bytes become U+FFFD). Go `text[start:]` panics past the end.
@@ -637,7 +632,7 @@ pub fn has_comments_before_line_break(text: &str, start: i32) -> bool {
     false
 }
 
-// Go: ls/change/trackerimpl.go:414 needSemicolonBetween
+// Go: ls/change/trackerimpl.go:408 needSemicolonBetween
 pub fn need_semicolon_between(a: Node, b: Node) -> bool {
     (is_property_signature_declaration(a) || is_property_declaration(a))
         && is_class_or_type_element(b)
@@ -646,7 +641,7 @@ pub fn need_semicolon_between(a: Node, b: Node) -> bool {
 }
 
 impl Tracker {
-    // Go: ls/change/trackerimpl.go:422 getInsertionPositionAtSourceFileTop
+    // Go: ls/change/trackerimpl.go:416 getInsertionPositionAtSourceFileTop
     pub fn get_insertion_position_at_source_file_top(&self, source_file: Node) -> i32 {
         let mut last_prologue = Node::NIL;
         for node in source_file.statements() {

@@ -26,46 +26,25 @@ use std::rc::Weak;
 //   signature (Go exported name in snake case; `_exported` suffix when an
 //   unexported Go method has the same snake name), and the trait impl calls
 //   them.
-// - The link stores are on the checker (`emit_resolver_links`, ts#64649).
-//   The resolver is shared as `Rc<EmitResolver>`.
+// - Go `EmitResolverLinks` (emitresolver.go:33, ts#64649) is with the other
+//   links of the checker (`links.rs`), so every resolver of one checker
+//   shares them. The resolver is shared as `Rc<EmitResolver>`.
 
-// Go: checker/emitresolver.go:20 JSXLinks
-// Links for jsx
-#[derive(Clone, Copy, Default)]
-pub struct JSXLinks {
-    pub import_ref: Node,
+goport_cell::heap_struct! {
+    // Go: checker/emitresolver.go:19 JSXLinks
+    /// Links for jsx.
+    pub struct JSXLinks: (12) {
+        import_ref, set_import_ref: Node = 8;
+    }
 }
 
-// Go: checker/emitresolver.go:26 DeclarationLinks
-// Links for declarations
-#[derive(Clone, Copy, Default)]
-pub struct DeclarationLinks {
-    pub is_visible: Tristate, // if declaration is depended upon by exported declarations
-}
-
-// Go: checker/emitresolver.go:30 DeclarationFileLinks
-#[derive(Clone, Copy, Default)]
-pub struct DeclarationFileLinks {
-    pub aliases_marked: bool, // if file has had alias visibility marked
-}
-
-// Go: checker/emitresolver.go:34 EmitResolverLinks (ts#64649)
-// The emit resolver links live on the checker, so every resolver of one
-// checker shares them.
-#[derive(Default)]
-pub struct EmitResolverLinks {
-    pub jsx_links: LinkStore<Node, JSXLinks>,
-    pub declaration_links: LinkStore<Node, DeclarationLinks>,
-    pub declaration_file_links: LinkStore<Node, DeclarationFileLinks>,
-}
-
-// Go: checker/emitresolver.go:40 EmitResolver
+// Go: checker/emitresolver.go:39 EmitResolver
 // PORT: `checker` and `checkerMu` are `checker_index`, or `shared_checker`
 // for a language-service checker (see the file comment).
 // PORT: Go `isValueAliasDeclaration` and `aliasMarkingVisitor` are method
 // values cached to avoid closure allocation. Here they are plain calls to
 // `is_value_alias_declaration_worker` and `alias_marking_visitor_worker`.
-// PORT: Go caches referenceResolver binder.ReferenceResolver; part 2 builds one per call in get_reference_resolver (it has no state when all hooks are set).
+// PORT: Go caches a `referenceResolver`. Here the checker is one (`binder::reference_resolver`).
 pub struct EmitResolver {
     /// Index of the owning checker in the program checker pool.
     pub checker_index: usize,
@@ -77,7 +56,7 @@ pub struct EmitResolver {
     request_node_builder: OnceCell<Rc<RefCell<NodeBuilder>>>,
 }
 
-// Go: checker/emitresolver.go:50 newEmitResolver (ts#64649 adds the emit context)
+// Go: checker/emitresolver.go:49 newEmitResolver (ts#64649 adds the emit context)
 // PORT: Go `checker.id` is `checker_index + 1` (see `Checker::new`). Go
 // panics on a nil emit context; here the type has no nil.
 pub fn new_emit_resolver(checker: &Checker, emit_context: Rc<EmitContext>) -> EmitResolver {
@@ -90,7 +69,7 @@ pub fn new_emit_resolver(checker: &Checker, emit_context: Rc<EmitContext>) -> Em
 }
 
 impl Checker {
-    // Go: checker/checker.go:32811 NewEmitResolver (ts#64649)
+    // Go: checker/checker.go:33294 NewEmitResolver (ts#64649)
     pub fn new_emit_resolver(&self, emit_context: Rc<EmitContext>) -> Rc<EmitResolver> {
         Rc::new(new_emit_resolver(self, emit_context))
     }
@@ -110,7 +89,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:32811 NewEmitResolver (ts#64649), for a checker that
+// Go: checker/checker.go:33294 NewEmitResolver (ts#64649), for a checker that
 // a language-service pool shares as `Rc<RefCell<Checker>>`.
 pub fn new_emit_resolver_of_shared_checker(
     checker: &Rc<RefCell<Checker>>,
@@ -128,21 +107,29 @@ impl EmitResolver {
     /// of `r.checker`: borrows the owning checker for `f`, through the
     /// shared checker link when it is set, otherwise from the compile pool.
     pub(crate) fn with_checker<R>(&self, f: impl FnOnce(&mut Checker) -> R) -> R {
+        let (mut f, mut result) = (Some(f), None);
+        self.use_checker(&mut |checker| result = f.take().map(|f| f(checker)));
+        result.expect("the function ran")
+    }
+
+    /// `with_checker`, one copy for all functions.
+    #[inline(never)]
+    fn use_checker(&self, f: &mut dyn FnMut(&mut Checker)) {
         if let Some(checker) = self.shared_checker.get() {
             let checker = checker
                 .upgrade()
                 .expect("the checker of an emit resolver was dropped");
-            return f(&mut *checker.borrow_mut());
+            return f(&mut checker.borrow_mut());
         }
-        with_checker_at(self.checker_index, f)
+        with_checker_at(self.checker_index, f);
     }
 
-    // Go: checker/emitresolver.go:61 EmitResolver.EmitContext (ts#64649)
+    // Go: checker/emitresolver.go:60 EmitResolver.EmitContext (ts#64649)
     pub fn emit_context(&self) -> &Rc<EmitContext> {
         &self.emit_context
     }
 
-    // Go: checker/emitresolver.go:65 EmitResolver.nodeBuilder (ts#64649)
+    // Go: checker/emitresolver.go:64 EmitResolver.nodeBuilder (ts#64649)
     // One node builder per resolver, so its caches (module specifiers among
     // them) are shared by the requests of one emit.
     pub(crate) fn node_builder(&self, c: &Checker) -> Rc<RefCell<NodeBuilder>> {
@@ -151,43 +138,22 @@ impl EmitResolver {
             .clone()
     }
 
-    // Go: checker/emitresolver.go:123 EmitResolver.IsDeclarationVisible
+    // Go: checker/emitresolver.go:122 EmitResolver.IsDeclarationVisible
     // (findallreferences.go:562 calls it). PORT: the checker comes as `c`, as
     // in the other resolver methods; Go locks `checkerMu` here.
     pub fn is_declaration_visible(&self, c: &mut Checker, node: Node) -> bool {
         c.is_declaration_visible(node)
     }
 
-    // Go: checker/emitresolver.go:154 EmitResolver.aliasMarkingVisitorWorker
-    // PORT: `paths` (aliaswalk1): when set, the walk enters only the
-    // children on them (`AliasWalkPaths`). Go enters every child.
-    fn alias_marking_visitor_worker(
-        &self,
-        c: &mut Checker,
-        node: Node,
-        paths: Option<&AliasWalkPaths>,
-    ) -> bool {
+    // Go: checker/emitresolver.go:153 EmitResolver.aliasMarkingVisitorWorker
+    fn alias_marking_visitor_worker(&self, c: &mut Checker, node: Node) -> bool {
         if let Some(target) = alias_marking_target(node) {
             self.mark_linked_aliases(c, target);
         }
-        self.alias_marking_visit_children(c, node, paths)
+        node.for_each_child(|child| self.alias_marking_visitor_worker(c, child))
     }
 
-    // Go: `node.ForEachChild(r.aliasMarkingVisitor)`, with the children that
-    // are not on `paths` left out.
-    fn alias_marking_visit_children(
-        &self,
-        c: &mut Checker,
-        node: Node,
-        paths: Option<&AliasWalkPaths>,
-    ) -> bool {
-        node.for_each_child(|child| {
-            paths.is_none_or(|paths| paths.enters(child))
-                && self.alias_marking_visitor_worker(c, child, paths)
-        })
-    }
-
-    // Go: checker/emitresolver.go:172 EmitResolver.markLinkedAliases
+    // Go: checker/emitresolver.go:171 EmitResolver.markLinkedAliases
     // Sets the isVisible link on statements the Identifier or ExportName node points at
     // Follows chains of import d = a.b.c
     fn mark_linked_aliases(&self, c: &mut Checker, node: Node) {
@@ -198,7 +164,7 @@ impl EmitResolver {
         {
             export_symbol = c.resolve_name(
                 node,
-                node.text(),
+                node.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE
@@ -222,18 +188,14 @@ impl EmitResolver {
         // The Go call gives the symbol its global id, so it is made too (`get_symbol_id`).
         let mut visited: FxHashSet<SymbolId> = FxHashSet::default(); // guard against circular imports
         while export_symbol.is_some() {
-            get_symbol_id(&c.symbols, export_symbol);
+            get_symbol_id(export_symbol);
             if !visited.insert(export_symbol) {
                 break;
             }
 
             let mut next_symbol = SymbolId::NIL;
-            let declarations = c.sym(export_symbol).declarations.clone();
-            for declaration in declarations {
-                c.emit_resolver_links
-                    .declaration_links
-                    .get(declaration)
-                    .is_visible = Tristate::True;
+            for declaration in export_symbol.declarations() {
+                c.make_visible(declaration);
 
                 if is_internal_module_import_equals_declaration(declaration) {
                     // Add the referenced top container visible
@@ -241,7 +203,7 @@ impl EmitResolver {
                     let first_identifier = get_first_identifier(internal_module_reference);
                     let import_symbol = c.resolve_name(
                         declaration,
-                        first_identifier.text(),
+                        first_identifier.text_name(),
                         SymbolFlags::VALUE
                             | SymbolFlags::TYPE
                             | SymbolFlags::NAMESPACE
@@ -258,7 +220,7 @@ impl EmitResolver {
         }
     }
 
-    // Go: checker/emitresolver.go:321 EmitResolver.RequiresAddingImplicitUndefinedUnsafe
+    // Go: checker/emitresolver.go:320 EmitResolver.RequiresAddingImplicitUndefinedUnsafe
     // PORT: body of Go `RequiresAddingImplicitUndefinedUnsafe` with the
     // checker passed in, for callers inside a node builder call.
     pub fn requires_adding_implicit_undefined_unsafe_worker(
@@ -289,27 +251,60 @@ impl Checker {
             return false;
         }
 
-        let is_visible = self
-            .emit_resolver_links
-            .declaration_links
-            .get(node)
-            .is_visible;
-        if is_visible == Tristate::Unknown {
-            let value = if self.determine_if_declaration_is_visible(node) {
+        if self.has_frames() {
+            if let Some(&visible) = self.job.outputs().visible.nodes.get(&node) {
+                return visible;
+            }
+            let visible = self.determine_if_declaration_is_visible(node);
+            self.job.outputs().visible.nodes.insert(node, visible);
+            if !visible && self.can_be_marked_by_its_file(node) {
+                self.first_decides();
+            }
+            return visible;
+        }
+        let links = self.node_links(node);
+        if links.is_visible() == Tristate::Unknown {
+            links.set_is_visible(if self.determine_if_declaration_is_visible(node) {
                 Tristate::True
             } else {
                 Tristate::False
-            };
-            self.emit_resolver_links
-                .declaration_links
-                .get(node)
-                .is_visible = value;
+            });
         }
-        self.emit_resolver_links
-            .declaration_links
-            .get(node)
-            .is_visible
-            == Tristate::True
+        links.is_visible() == Tristate::True
+    }
+
+    /// Do the outputs of another file mark some of its declarations as visible
+    /// (`mark_linked_aliases`)? In Go all later files of the checker see that.
+    fn can_be_marked_by_its_file(&self, node: Node) -> bool {
+        let file = get_source_file_of_node(node);
+        file != self.job_order.file
+            && !with_source_file_info(file, |info| info.is_declaration_file)
+            && file
+                .statements()
+                .iter()
+                .any(|statement| match statement.kind() {
+                    SyntaxKind::ExportDeclaration => statement.module_specifier().is_nil(),
+                    SyntaxKind::ExpressionStatement => {
+                        alias_marking_target(statement.expression()).is_some()
+                    }
+                    _ => alias_marking_target(statement).is_some(),
+                })
+    }
+
+    /// Go `declarationLinks.Get(node).isVisible = core.TSTrue`.
+    // In a store the mark is for the file of the job only: in Go it is for the
+    // files of one checker, so it depends on the split if another file sees it.
+    fn make_visible(&mut self, node: Node) {
+        if self.has_frames() {
+            self.job.outputs().visible.nodes.insert(node, true);
+        } else {
+            self.node_links(node).set_is_visible(Tristate::True);
+        }
+    }
+
+    /// A transform of this job has marked the declarations of its file.
+    pub(crate) fn has_visible_marks(&mut self) -> bool {
+        self.job.outputs().visible.aliases_marked
     }
 
     // Go: checker/emitsupport.go:31 determineIfDeclarationIsVisible (ts#64649 moved it from the emit resolver)
@@ -438,7 +433,7 @@ impl Checker {
 
         let symbol = self.resolve_name(
             enclosing_declaration,
-            first_identifier.text(),
+            first_identifier.text_name(),
             meaning,
             None,
             false,
@@ -446,10 +441,7 @@ impl Checker {
         );
 
         if symbol.is_some()
-            && self
-                .sym(symbol)
-                .flags
-                .intersects(SymbolFlags::TYPE_PARAMETER)
+            && symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER)
             && meaning.intersects(SymbolFlags::TYPE)
         {
             return SymbolAccessibilityResult {
@@ -512,17 +504,12 @@ impl Checker {
         let mut add_visible_alias =
             |c: &mut Checker, declaration: Node, aliasing_statement: Node| {
                 if should_compute_alias_to_make_visible {
-                    c.emit_resolver_links
-                        .declaration_links
-                        .get(declaration)
-                        .is_visible = Tristate::True;
+                    c.make_visible(declaration);
                     aliases_to_make_visible_set.insert(declaration, aliasing_statement);
                 }
             };
 
-        let symbol_flags = self.sym(symbol).flags;
-        let declarations = self.sym(symbol).declarations.clone();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if is_identifier(declaration) {
                 continue;
             }
@@ -553,7 +540,7 @@ impl Checker {
                     continue;
                 }
                 if is_binding_element(declaration) {
-                    if symbol_flags.intersects(SymbolFlags::ALIAS)
+                    if symbol.flags().intersects(SymbolFlags::ALIAS)
                         && is_in_js_file(declaration)
                         && declaration.parent().is_some()
                         && declaration.parent().parent().is_some() // exported import-like top-level JS require statement
@@ -571,7 +558,10 @@ impl Checker {
                         );
                         continue;
                     }
-                    if symbol_flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE) {
+                    if symbol
+                        .flags()
+                        .intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
+                    {
                         let root_declaration = walk_up_binding_elements_and_patterns(declaration);
                         if is_parameter_declaration(root_declaration) {
                             return None;
@@ -622,16 +612,13 @@ impl Checker {
                     symbol = self.get_symbol_of_declaration(declaration);
                 }
                 let t = self.get_type_of_symbol(symbol);
-                let _ = self.mapped_symbol_links.has(symbol);
-                let flags = self.sym(symbol).flags;
+                let flags = symbol.flags();
                 flags.intersects(SymbolFlags::PROPERTY)
                     && flags.intersects(SymbolFlags::OPTIONAL)
                     && is_optional_declaration(declaration)
-                    && self.reverse_mapped_symbol_links.has(symbol)
                     && self
-                        .reverse_mapped_symbol_links
-                        .get(symbol)
-                        .mapped_type
+                        .find_reverse_mapped_symbol_links(symbol)
+                        .mapped_type()
                         .is_some()
                     && self.contains_non_missing_undefined_type(t)
             }
@@ -643,15 +630,14 @@ impl Checker {
     }
 }
 
-// Go: checker/emitresolver.go:143 isCommonJSModuleExports
+// Go: checker/emitresolver.go:142 isCommonJSModuleExports
 pub(super) fn is_common_js_module_exports(node: Node) -> bool {
     if is_binary_expression(node)
         && is_expression_statement(node.parent())
         && is_source_file(node.parent().parent())
-        && with_source_file_info(node.parent().parent(), |info| {
-            info.common_js_module_indicator
-        })
-        .is_some()
+        && source_file(node.parent().parent())
+            .common_js_module_indicator()
+            .is_some()
     {
         let kind = get_assignment_declaration_kind(node);
         if kind == JSDeclarationKind::MODULE_EXPORTS || kind == JSDeclarationKind::EXPORTS_PROPERTY
@@ -662,30 +648,25 @@ pub(super) fn is_common_js_module_exports(node: Node) -> bool {
     false
 }
 
-/// The nodes that the alias marking walk (`alias_marking_visitor_worker`)
-/// must enter in a published, alias-free store with local parents: each
-/// node of the store that the walk can act on (an ExportAssignment, an
-/// ExportSpecifier, and in a CommonJS file a BinaryExpression that is the
-/// expression of a source file statement, see `is_common_js_module_exports`)
-/// and its ancestors. One bit per slot.
-// PERF: aliaswalk1. Go walks every node of the file. The port did the
-// same, and in an edited file each node data read is a scoped read: on an
-// effect Option.ts edit the walk took 133 us against 56 us in Go (stable
-// build, mini-743d, bpftrace). A scan of the kind column (no node data
-// read) finds the nodes that the walk can act on, and their parent chains
-// give the paths to them: 17 us.
-// The Go parser sets the parent of each child of a node when it finishes
-// the node (`overrideParentInImmediateChildren`, `set_parent_in_store_children`
-// here), so the parent chain of a node of the tree is the path of
-// `ForEachChild` calls that reaches it. The walk then enters the nodes on
-// those paths in Go order and leaves out only subtrees with no node to act
-// on: it marks the same aliases in the same order. A node that is not in
-// the tree (JSDoc, a discarded speculative parse) can add a path that the
-// walk never reaches.
-struct AliasWalkPaths {
-    /// The store id.
-    file: usize,
-    bits: Vec<u64>,
+/// Adds the export statements of a file or a namespace, and of the namespaces
+/// in it, in the order of the text.
+fn push_export_statements(body: Node, exports: &mut Vec<Node>) {
+    for statement in body.statement_list().nodes() {
+        match statement.kind() {
+            SyntaxKind::ExportDeclaration | SyntaxKind::ExportAssignment => exports.push(statement),
+            SyntaxKind::ModuleDeclaration => {
+                let mut body = statement.body();
+                // `namespace a.b {}`
+                while body.kind() == SyntaxKind::ModuleDeclaration {
+                    body = body.body();
+                }
+                if body.is_some() {
+                    push_export_statements(body, exports);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The node that the alias marking walk passes to `mark_linked_aliases` at
@@ -704,94 +685,14 @@ fn alias_marking_target(node: Node) -> Option<Node> {
     }
 }
 
-/// The `alias_marking_target`s of the walk under `node`, in walk order. It
-/// leaves out the children that are not on `paths`; `None` enters every
-/// child, as Go does. The debug check of `AliasWalkPaths` compares the two
-/// lists. It reads only syntax, so it changes nothing.
-fn alias_marking_targets(node: Node, paths: Option<&AliasWalkPaths>, targets: &mut Vec<Node>) {
-    node.for_each_child(|child| {
-        if paths.is_none_or(|paths| paths.enters(child)) {
-            targets.extend(alias_marking_target(child));
-            alias_marking_targets(child, paths, targets);
-        }
-        false
-    });
-}
-
-impl AliasWalkPaths {
-    /// The paths of source file `file`, a node of a published, alias-free
-    /// store with local parents. `common_js` is true when the file has a
-    /// `common_js_module_indicator`.
-    fn new(file: Node, common_js: bool) -> Self {
-        let store = file.file_index();
-        let slots = file_store_slot_count(store);
-        let mut paths = Self {
-            file: store,
-            bits: vec![0; slots.div_ceil(64)],
-        };
-        // Slot 0 is nil. Every other slot of an alias-free store is a node,
-        // whose `Node::new` is the slot handle (`core::Node`).
-        // PERF: the handle with no `Node::new`, so a slot costs one store
-        // lookup (the kind read), not two.
-        let base = (store as u64) << 32;
-        for index in 1..slots {
-            let node = Node(base | (index as u64 + 1));
-            debug_assert_eq!(
-                node,
-                Node::new(store, crate::astdata::NodeId::new(index as u32)),
-                "the slot handle of an alias-free store is its node"
-            );
-            let acts = match node.kind() {
-                SyntaxKind::ExportAssignment | SyntaxKind::ExportSpecifier => true,
-                // The tests of `is_common_js_module_exports` before the one
-                // of the assignment kind. A node that is not in the tree can
-                // have a nil parent, which those tests do not read.
-                SyntaxKind::BinaryExpression => {
-                    common_js && {
-                        let statement = node.parent();
-                        statement.is_some()
-                            && is_expression_statement(statement)
-                            && statement.parent().is_some()
-                            && is_source_file(statement.parent())
-                    }
-                }
-                _ => false,
-            };
-            if acts {
-                paths.add_path(node);
-            }
-        }
-        paths
-    }
-
-    /// Adds `node` and its ancestors, up to the first one that is on a path.
-    fn add_path(&mut self, mut node: Node) {
-        while node.is_some() && node.file_index() == self.file {
-            let index = node.node_id().index();
-            let (word, bit) = (index / 64, 1u64 << (index % 64));
-            if self.bits[word] & bit != 0 {
-                return;
-            }
-            self.bits[word] |= bit;
-            node = node.parent();
-        }
-    }
-
-    /// False when the walk can leave `node` out: a node of the store that is
-    /// on no path. A node of another store is entered.
-    fn enters(&self, node: Node) -> bool {
-        if node.file_index() != self.file {
-            return true;
-        }
-        let index = node.node_id().index();
-        self.bits[index / 64] & (1u64 << (index % 64)) != 0
-    }
-}
-
 // Go: checker/emitsupport.go:136 getMeaningOfEntityNameReference (ts#64649 moved it from emitresolver.go)
 // The emit resolver and node_copy.rs (Go nodecopy.go) both call it.
 pub(super) fn get_meaning_of_entity_name_reference(entity_name: Node) -> SymbolFlags {
     let parent = entity_name.parent();
+    if parent.is_nil() {
+        // Go stops: the copy of a node has no parent.
+        crate::core::go_nil_dereference_at(0x0);
+    }
     // get symbol of the first identifier of the entityName
     if parent.kind() == SyntaxKind::TypeQuery
         || parent.kind() == SyntaxKind::ExpressionWithTypeArguments && !is_part_of_type_node(parent)
@@ -819,92 +720,76 @@ pub(super) fn get_meaning_of_entity_name_reference(entity_name: Node) -> SymbolF
     SymbolFlags::TYPE
 }
 
-// Go: checker/emitresolver.go:17 `var _ printer.EmitResolver = (*EmitResolver)(nil)`
+// Go: checker/emitresolver.go:16 `var _ printer.EmitResolver = (*EmitResolver)(nil)`
 // PORT: Go exported methods. Methods from emitresolver.go lines 1 to 600 are
 // ported here in full. The others call the part 2 inherent methods.
 impl crate::printer::EmitResolver for EmitResolver {
-    // Go: checker/emitresolver.go:61 EmitResolver.EmitContext (ts#64649)
+    // Go: checker/emitresolver.go:60 EmitResolver.EmitContext (ts#64649)
     fn emit_context(&self) -> &Rc<EmitContext> {
         EmitResolver::emit_context(self)
     }
 
-    // PORT: not in Go (Go `make(ast.SymbolTable)` in the declaration transformer).
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable {
-        self.with_checker(|c| {
-            let table = c.symbols.new_table();
-            for &(name, symbol) in entries {
-                c.symbols.set(table, name, symbol);
-            }
-            table
-        })
-    }
-
-    // Go: checker/emitresolver.go:548 EmitResolver.GetReferencedExportContainer
+    // Go: checker/emitresolver.go:547 EmitResolver.GetReferencedExportContainer
     fn get_referenced_export_container(&self, node: Node, prefix_locals: bool) -> Node {
         EmitResolver::get_referenced_export_container(self, node, prefix_locals)
     }
 
-    // Go: checker/emitresolver.go:565 EmitResolver.GetReferencedImportDeclaration
+    // Go: checker/emitresolver.go:564 EmitResolver.GetReferencedImportDeclaration
     fn get_referenced_import_declaration(&self, node: Node) -> Node {
         EmitResolver::get_referenced_import_declaration(self, node)
     }
 
-    // Go: checker/emitresolver.go:594 EmitResolver.GetReferencedValueDeclarations
+    // Go: checker/emitresolver.go:593 EmitResolver.GetReferencedValueDeclarations
     fn get_referenced_value_declarations(&self, node: Node) -> Vec<Node> {
         EmitResolver::get_referenced_value_declarations(self, node)
     }
 
-    // Go: checker/emitresolver.go:579 EmitResolver.GetReferencedValueDeclaration
+    // Go: checker/emitresolver.go:578 EmitResolver.GetReferencedValueDeclaration
     fn get_referenced_value_declaration(&self, node: Node) -> Node {
         EmitResolver::get_referenced_value_declaration(self, node)
     }
 
-    // Go: checker/emitresolver.go:614 EmitResolver.GetElementAccessExpressionName
+    // Go: checker/emitresolver.go:613 EmitResolver.GetElementAccessExpressionName
     fn get_element_access_expression_name(&self, expression: Node) -> String {
         EmitResolver::get_element_access_expression_name(self, expression)
     }
 
-    // Go: checker/emitresolver.go:625 EmitResolver.GetReferencedMemberValueDeclaration
+    // Go: checker/emitresolver.go:624 EmitResolver.GetReferencedMemberValueDeclaration
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node {
         EmitResolver::get_referenced_member_value_declaration(self, node)
     }
 
-    // PORT: not in Go (Go reads `symbol.ValueDeclaration` directly).
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        self.with_checker(|c| c.sym(symbol).value_declaration)
-    }
-
-    // Go: checker/emitresolver.go:387 EmitResolver.IsReferencedAliasDeclaration
+    // Go: checker/emitresolver.go:386 EmitResolver.IsReferencedAliasDeclaration
     fn is_referenced_alias_declaration(&self, node: Node) -> bool {
         EmitResolver::is_referenced_alias_declaration(self, node)
     }
 
-    // Go: checker/emitresolver.go:413 EmitResolver.IsValueAliasDeclaration
+    // Go: checker/emitresolver.go:412 EmitResolver.IsValueAliasDeclaration
     fn is_value_alias_declaration(&self, node: Node) -> bool {
         EmitResolver::is_value_alias_declaration(self, node)
     }
 
-    // Go: checker/emitresolver.go:479 EmitResolver.IsTopLevelValueImportEqualsWithEntityName
+    // Go: checker/emitresolver.go:478 EmitResolver.IsTopLevelValueImportEqualsWithEntityName
     fn is_top_level_value_import_equals_with_entity_name(&self, node: Node) -> bool {
         EmitResolver::is_top_level_value_import_equals_with_entity_name(self, node)
     }
 
-    // Go: checker/emitresolver.go:498 EmitResolver.MarkLinkedReferencesRecursively
+    // Go: checker/emitresolver.go:497 EmitResolver.MarkLinkedReferencesRecursively
     fn mark_linked_references_recursively(&self, file: Node) {
         EmitResolver::mark_linked_references_recursively(self, file)
     }
 
-    // Go: checker/emitresolver.go:522 EmitResolver.GetExternalModuleFileFromDeclaration
+    // Go: checker/emitresolver.go:521 EmitResolver.GetExternalModuleFileFromDeclaration
     fn get_external_module_file_from_declaration(&self, node: Node) -> Node {
         EmitResolver::get_external_module_file_from_declaration(self, node)
     }
 
-    // Go: checker/emitresolver.go:836 EmitResolver.GetEffectiveDeclarationFlags
+    // Go: checker/emitresolver.go:835 EmitResolver.GetEffectiveDeclarationFlags
     fn get_effective_declaration_flags(&self, node: Node, flags: ModifierFlags) -> ModifierFlags {
         EmitResolver::get_effective_declaration_flags(self, node, flags)
     }
 
-    // Go: checker/emitresolver.go:850 EmitResolver.GetTypeReferenceSerializationKind
+    // Go: checker/emitresolver.go:849 EmitResolver.GetTypeReferenceSerializationKind
     fn get_type_reference_serialization_kind(
         &self,
         name: Node,
@@ -913,88 +798,58 @@ impl crate::printer::EmitResolver for EmitResolver {
         EmitResolver::get_type_reference_serialization_kind(self, name, serial_scope)
     }
 
-    // Go: checker/emitresolver.go:843 EmitResolver.GetConstantValue
+    // Go: checker/emitresolver.go:842 EmitResolver.GetConstantValue
     fn get_constant_value(&self, node: Node) -> Option<LiteralValue> {
         EmitResolver::get_constant_value(self, node)
     }
 
-    // Go: checker/emitresolver.go:72 EmitResolver.GetJsxFactoryEntity
+    // Go: checker/emitresolver.go:71 EmitResolver.GetJsxFactoryEntity
     fn get_jsx_factory_entity(&self, location: Node) -> Node {
         self.with_checker(|c| c.get_jsx_factory_entity(location))
     }
 
-    // Go: checker/emitresolver.go:78 EmitResolver.GetJsxFragmentFactoryEntity
+    // Go: checker/emitresolver.go:77 EmitResolver.GetJsxFragmentFactoryEntity
     fn get_jsx_fragment_factory_entity(&self, location: Node) -> Node {
         self.with_checker(|c| c.get_jsx_fragment_factory_entity(location))
     }
 
-    // Go: checker/emitresolver.go:559 EmitResolver.SetReferencedImportDeclaration
+    // Go: checker/emitresolver.go:558 EmitResolver.SetReferencedImportDeclaration
     fn set_referenced_import_declaration(&self, node: Node, ref_: Node) {
         EmitResolver::set_referenced_import_declaration(self, node, ref_)
     }
 
-    // Go: checker/emitresolver.go:130 EmitResolver.PrecalculateDeclarationEmitVisibility
+    // Go: checker/emitresolver.go:129 EmitResolver.PrecalculateDeclarationEmitVisibility
     fn precalculate_declaration_emit_visibility(&self, file: Node) {
         self.with_checker(|c| {
-            if c.emit_resolver_links
-                .declaration_file_links
-                .get(file)
-                .aliases_marked
-            {
+            let marked = if c.has_frames() {
+                &mut c.job.outputs().visible.aliases_marked
+            } else {
+                &mut c.source_file_links(file).aliases_marked
+            };
+            if std::mem::replace(marked, true) {
                 return;
-            }
-            c.emit_resolver_links
-                .declaration_file_links
-                .get(file)
-                .aliases_marked = true;
-            // PERF: hono P7-C2, query Q7-1. The walk acts only on an
-            // ExportAssignment, an ExportSpecifier or a BinaryExpression
-            // that `is_common_js_module_exports` accepts, which needs the
-            // file's `common_js_module_indicator`. In an alias-free store the
-            // walk visits only nodes of this store, and with local parents
-            // the source file that test reads is this file. So when the
-            // store has neither kind and the file has no indicator, the walk
-            // does nothing. Synthetic files have no store facts and walk.
-            // aliaswalk1: otherwise it enters only the paths to the nodes
-            // it can act on (`AliasWalkPaths`).
-            let mut paths = None;
-            if let Some(facts) = frozen_node_store_facts(file)
-                && facts.alias_free
-                && facts.parents_local
-            {
-                let common_js =
-                    with_source_file_info(file, |info| info.common_js_module_indicator).is_some();
-                if !facts.has_export_alias_kind && !common_js {
-                    return;
-                }
-                paths = Some(AliasWalkPaths::new(file, common_js));
             }
             // TODO: Does this even *have* to be an upfront walk? If it's not possible for a
             // import a = a.b.c statement to chain into exposing a statement in a sibling scope,
             // it could at least be pushed into scope entry -  then it wouldn't need to be recursive.
-            if let Some(paths) = paths.as_ref() {
-                // The pruned walk marks the aliases of the full walk, in
-                // the same order (debug builds only).
-                debug_assert_eq!(
-                    {
-                        let mut targets = Vec::new();
-                        alias_marking_targets(file, Some(paths), &mut targets);
-                        targets
-                    },
-                    {
-                        let mut targets = Vec::new();
-                        alias_marking_targets(file, None, &mut targets);
-                        targets
-                    },
-                    "the alias walk paths of {} leave out a target",
-                    source_file_file_name(file)
-                );
+            // PERF: Go walks all nodes of the file. In a TypeScript file only
+            // the export statements have a target.
+            let (is_js, count) =
+                with_source_file_info(file, |info| (info.is_js(), info.export_statements));
+            let mut exports = Vec::with_capacity(count);
+            push_export_statements(file, &mut exports);
+            if is_js || exports.len() != count {
+                // `module.exports = x`, or an export in a function (an error).
+                file.for_each_child(|child| self.alias_marking_visitor_worker(c, child));
+            } else {
+                for statement in exports {
+                    self.alias_marking_visitor_worker(c, statement);
+                }
             }
-            self.alias_marking_visit_children(c, file, paths.as_ref());
         })
     }
 
-    // Go: checker/emitresolver.go:375 EmitResolver.IsSymbolAccessible
+    // Go: checker/emitresolver.go:374 EmitResolver.IsSymbolAccessible
     fn is_symbol_accessible(
         &self,
         symbol: SymbolId,
@@ -1011,7 +866,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         )
     }
 
-    // Go: checker/emitresolver.go:205 EmitResolver.IsEntityNameVisible
+    // Go: checker/emitresolver.go:204 EmitResolver.IsEntityNameVisible
     fn is_entity_name_visible(
         &self,
         entity_name: Node,
@@ -1020,22 +875,22 @@ impl crate::printer::EmitResolver for EmitResolver {
         self.with_checker(|c| c.is_entity_name_visible(entity_name, enclosing_declaration, true))
     }
 
-    // Go: checker/emitresolver.go:365 EmitResolver.IsExpandoFunctionDeclaration
+    // Go: checker/emitresolver.go:364 EmitResolver.IsExpandoFunctionDeclaration
     fn is_expando_function_declaration(&self, node: Node) -> bool {
         EmitResolver::is_expando_function_declaration(self, node)
     }
 
-    // Go: checker/emitresolver.go:350 EmitResolver.IsExpandoFunctionDeclarationUnsafe
+    // Go: checker/emitresolver.go:349 EmitResolver.IsExpandoFunctionDeclarationUnsafe
     fn is_expando_function_declaration_unsafe(&self, node: Node) -> bool {
         EmitResolver::is_expando_function_declaration_unsafe(self, node)
     }
 
-    // Go: checker/emitresolver.go:333 EmitResolver.IsLiteralConstDeclaration
+    // Go: checker/emitresolver.go:332 EmitResolver.IsLiteralConstDeclaration
     fn is_literal_const_declaration(&self, node: Node) -> bool {
         EmitResolver::is_literal_const_declaration(self, node)
     }
 
-    // Go: checker/emitresolver.go:312 EmitResolver.RequiresAddingImplicitUndefined
+    // Go: checker/emitresolver.go:311 EmitResolver.RequiresAddingImplicitUndefined
     fn requires_adding_implicit_undefined(
         &self,
         node: Node,
@@ -1050,18 +905,18 @@ impl crate::printer::EmitResolver for EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:123 EmitResolver.IsDeclarationVisible
+    // Go: checker/emitresolver.go:122 EmitResolver.IsDeclarationVisible
     fn is_declaration_visible(&self, node: Node) -> bool {
         // Only lock on external API func to prevent deadlocks
         self.with_checker(|c| c.is_declaration_visible(node))
     }
 
-    // Go: checker/emitresolver.go:606 EmitResolver.IsNameResolvable
+    // Go: checker/emitresolver.go:605 EmitResolver.IsNameResolvable
     fn is_name_resolvable(&self, location: Node, name: &str) -> bool {
         EmitResolver::is_name_resolvable(self, location, name)
     }
 
-    // Go: checker/emitresolver.go:252 EmitResolver.IsImportRequiredByAugmentation
+    // Go: checker/emitresolver.go:251 EmitResolver.IsImportRequiredByAugmentation
     fn is_import_required_by_augmentation(&self, decl: Node) -> bool {
         // node = r.emitContext.ParseNode(node)
         if !is_parse_tree_node(decl) {
@@ -1073,6 +928,18 @@ impl crate::printer::EmitResolver for EmitResolver {
             // script file
             return false;
         }
+        // PERF: Go finds the file of the import first. Few files have an export
+        // that was merged. Go gives ids on the way: the check of the file gave
+        // one to the module, and the first import of a file goes the long way,
+        // because the exports have none.
+        let is_known = |c: &mut Checker| {
+            let links = c.find_source_file_links(file);
+            (links.is_some_and(|links| links.type_checked) || c.has_frames())
+                && c.has_only_unmerged_exports(file_symbol)
+        };
+        if get_import_attributes(decl).is_nil() && self.with_checker(is_known) {
+            return false;
+        }
         let import_target =
             crate::printer::EmitResolver::get_external_module_file_from_declaration(self, decl);
         if import_target.is_nil() {
@@ -1082,26 +949,22 @@ impl crate::printer::EmitResolver for EmitResolver {
             return false;
         }
         self.with_checker(|c| {
-            let exports = c.get_exports_of_module(file_symbol);
-            for s in c.symbols.values(exports) {
+            for s in c.get_exports_of_module(file_symbol).values() {
                 let merged = c.get_merged_symbol(s);
-                if merged != s {
-                    let merged_declarations = c.sym(merged).declarations.clone();
-                    if !merged_declarations.is_empty() {
-                        for d in merged_declarations {
-                            let decl_file = get_source_file_of_node(d);
-                            if decl_file == import_target {
-                                return true;
-                            }
-                        }
-                    }
+                if merged != s
+                    && merged
+                        .declarations()
+                        .iter()
+                        .any(|&d| get_source_file_of_node(d) == import_target)
+                {
+                    return true;
                 }
             }
             false
         })
     }
 
-    // Go: checker/emitresolver.go:288 EmitResolver.IsDefinitelyReferenceToGlobalSymbolObject
+    // Go: checker/emitresolver.go:287 EmitResolver.IsDefinitelyReferenceToGlobalSymbolObject
     fn is_definitely_reference_to_global_symbol_object(&self, node: Node) -> bool {
         if !is_property_access_expression(node)
             || !is_identifier(node.name())
@@ -1137,7 +1000,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:211 EmitResolver.IsImplementationOfOverload
+    // Go: checker/emitresolver.go:210 EmitResolver.IsImplementationOfOverload
     fn is_implementation_of_overload(&self, node: Node) -> bool {
         // node = r.emitContext.ParseNode(node)
         if !is_parse_tree_node(node) {
@@ -1169,7 +1032,7 @@ impl crate::printer::EmitResolver for EmitResolver {
                     if signature == c.get_signature_of_full_signature_type(node) {
                         return false;
                     }
-                    let declaration = c.sig(signature).declaration;
+                    let declaration = signature.declaration();
                     if declaration != node && !declaration.flags().intersects(NodeFlags::JS_DOC) {
                         return true;
                     }
@@ -1180,7 +1043,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         false
     }
 
-    // Go: checker/emitresolver.go:108 EmitResolver.GetEnumMemberValue
+    // Go: checker/emitresolver.go:107 EmitResolver.GetEnumMemberValue
     fn get_enum_member_value(&self, node: Node) -> EvaluatorResult {
         // node = r.emitContext.ParseNode(node)
         if !is_parse_tree_node(node) {
@@ -1188,14 +1051,11 @@ impl crate::printer::EmitResolver for EmitResolver {
         }
         self.with_checker(|c| {
             c.compute_enum_member_values(node.parent());
-            if !c.enum_member_links.has(node) {
-                return new_result(None, false, false, false);
-            }
-            c.enum_member_links.get(node).value.clone()
+            c.enum_member_value(node)
         })
     }
 
-    // Go: checker/emitresolver.go:90 EmitResolver.IsLateBound
+    // Go: checker/emitresolver.go:89 EmitResolver.IsLateBound
     fn is_late_bound(&self, node: Node) -> bool {
         // TODO: Require an emitContext to construct an EmitResolver, remove all emitContext arguments
         // node = r.emitContext.ParseNode(node)
@@ -1210,26 +1070,26 @@ impl crate::printer::EmitResolver for EmitResolver {
             if symbol.is_nil() {
                 return false;
             }
-            c.sym(symbol).check_flags.intersects(CheckFlags::LATE)
+            symbol.check_flags().intersects(CheckFlags::LATE)
         })
     }
 
-    // Go: checker/emitresolver.go:84 EmitResolver.IsOptionalParameter
+    // Go: checker/emitresolver.go:83 EmitResolver.IsOptionalParameter
     fn is_optional_parameter(&self, node: Node) -> bool {
         self.with_checker(|c| self.is_optional_parameter(c, node))
     }
 
-    // Go: checker/emitresolver.go:976 EmitResolver.IsThisPropertyAssignmentDeclarationRedundant
+    // Go: checker/emitresolver.go:975 EmitResolver.IsThisPropertyAssignmentDeclarationRedundant
     fn is_this_property_assignment_declaration_redundant(&self, node: Node) -> bool {
         EmitResolver::is_this_property_assignment_declaration_redundant(self, node)
     }
 
-    // Go: checker/emitresolver.go:942 EmitResolver.GetPropertiesOfContainerFunction
+    // Go: checker/emitresolver.go:941 EmitResolver.GetPropertiesOfContainerFunction
     fn get_properties_of_container_function(&self, node: Node) -> Vec<SymbolId> {
         EmitResolver::get_properties_of_container_function(self, node)
     }
 
-    // Go: checker/emitresolver.go:321 EmitResolver.RequiresAddingImplicitUndefinedUnsafe
+    // Go: checker/emitresolver.go:320 EmitResolver.RequiresAddingImplicitUndefinedUnsafe
     // PORT: Go takes no lock because its callers already hold it. The trait
     // method has no checker argument, so it borrows the checker from the pool.
     // It must not be called while a checker is lent out. Callers that hold
@@ -1250,14 +1110,14 @@ impl crate::printer::EmitResolver for EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:590 EmitResolver.GetReferencedValueDeclarationUnsafe
+    // Go: checker/emitresolver.go:589 EmitResolver.GetReferencedValueDeclarationUnsafe
     // PORT: see `requires_adding_implicit_undefined_unsafe`. Callers that
-    // hold the checker use `get_referenced_value_declaration_unsafe_worker`.
+    // hold the checker ask it.
     fn get_referenced_value_declaration_unsafe(&self, node: Node) -> Node {
         EmitResolver::get_referenced_value_declaration_unsafe(self, node)
     }
 
-    // Go: checker/emitresolver.go:662 EmitResolver.CreateTypeOfDeclaration
+    // Go: checker/emitresolver.go:661 EmitResolver.CreateTypeOfDeclaration
     fn create_type_of_declaration(
         &self,
         declaration: Node,
@@ -1276,7 +1136,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         )
     }
 
-    // Go: checker/emitresolver.go:640 EmitResolver.CreateReturnTypeOfSignatureDeclaration
+    // Go: checker/emitresolver.go:639 EmitResolver.CreateReturnTypeOfSignatureDeclaration
     fn create_return_type_of_signature_declaration(
         &self,
         signature_declaration: Node,
@@ -1295,7 +1155,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         )
     }
 
-    // Go: checker/emitresolver.go:651 EmitResolver.CreateTypeParametersOfSignatureDeclaration
+    // Go: checker/emitresolver.go:650 EmitResolver.CreateTypeParametersOfSignatureDeclaration
     fn create_type_parameters_of_signature_declaration(
         &self,
         signature_declaration: Node,
@@ -1314,12 +1174,12 @@ impl crate::printer::EmitResolver for EmitResolver {
         )
     }
 
-    // Go: checker/emitresolver.go:675 EmitResolver.CreateLiteralConstValue
+    // Go: checker/emitresolver.go:674 EmitResolver.CreateLiteralConstValue
     fn create_literal_const_value(&self, node: Node, tracker: EmitSymbolTracker) -> Node {
         EmitResolver::create_literal_const_value(self, node, tracker)
     }
 
-    // Go: checker/emitresolver.go:735 EmitResolver.CreateTypeOfExpression
+    // Go: checker/emitresolver.go:734 EmitResolver.CreateTypeOfExpression
     fn create_type_of_expression(
         &self,
         expression: Node,
@@ -1338,7 +1198,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         )
     }
 
-    // Go: checker/emitresolver.go:746 EmitResolver.CreateLateBoundIndexSignatures
+    // Go: checker/emitresolver.go:745 EmitResolver.CreateLateBoundIndexSignatures
     fn create_late_bound_index_signatures(
         &self,
         container: Node,
@@ -1357,7 +1217,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         )
     }
 
-    // Go: checker/emitresolver.go:957 EmitResolver.TryJSTypeNodeToTypeNode
+    // Go: checker/emitresolver.go:956 EmitResolver.TryJSTypeNodeToTypeNode
     fn try_js_type_node_to_type_node(
         &self,
         type_node: Node,

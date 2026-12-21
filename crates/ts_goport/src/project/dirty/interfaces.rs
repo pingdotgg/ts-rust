@@ -10,8 +10,7 @@
 //!    fields, `Cell` or `RefCell`. `collections.SyncMap` / `SyncSet` become
 //!    `RefCell<FxHashMap>` / `RefCell<FxHashSet>` (`IndexMap` where Go
 //!    iteration order reaches output). `core.WorkGroup`
-//!    (`frontend::core_workgroup::new_work_group`, always the
-//!    single-threaded group) and `core.BreadthFirstSearchParallelEx`
+//!    (`frontend::core_workgroup`) and `core.BreadthFirstSearchParallelEx`
 //!    (`frontend::core_bfs`) run serially in queue order. The BFS follows
 //!    Go's common schedule: it visits every job of a level (each Go
 //!    goroutine passes its start check, `core/bfs.go:102`, before a slow
@@ -66,8 +65,6 @@
 //!    `Option`. Log arguments are preformatted (PORT: Go `...any` and
 //!    `fmt.Sprint`): Go `Log(a, b)` is `log(&format!(..))` and `Logf(f, a)`
 //!    is `logf(&format!(..))`.
-
-use crate::project::dirty::prelude::*;
 
 // Go: project/dirty/interfaces.go:3 Cloneable
 // PORT: Go `Clone()`. The Rust name `clone_` keeps it apart from

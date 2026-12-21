@@ -4,13 +4,16 @@
 
 use crate::prelude::*;
 
+use crate::frontend::packagejson::{self, InfoCacheEntry, PackageJson};
 use crate::frontend::vfs::osvfs_fs;
+use crate::scanner_util::go_string_bytes;
 
 use super::deps::OutputPathsHost;
-use super::packagejson::{self, InfoCacheEntry, PackageJson};
 use super::symlinks::KnownSymlinks;
 use super::tspath;
 use super::types::ModuleSpecifierGenerationHost;
+use crate::switch::OfThreads;
+use goport_cell::store_only::HAS_STORE;
 use std::sync::{Arc, PoisonError, RwLock};
 
 /// The current program (`prog()`) as a `ModuleSpecifierGenerationHost`.
@@ -37,20 +40,78 @@ pub(crate) struct HostFsCache {
     /// (`get_package_json_info_for_directory`), by the `Path` of the
     /// package.json (Go `InfoCache.Get`).
     package_json_info: RwLock<FxHashMap<tspath::Path, Arc<InfoCacheEntry>>>,
-    /// The copies of the package.json files that module specifier
-    /// generation found in the frontend resolver's cache on the loading
-    /// thread (`frontend_package_json_entry`), by the `Path` of the
-    /// package.json. That cache keeps the first entry of each path, and the
-    /// versions that share this cache share that resolver
-    /// (`VersionTables::package_json_cache`), so a copy stays valid.
-    frontend_package_jsons: RwLock<FxHashMap<tspath::Path, Arc<PackageJson>>>,
+    /// The keys of `package_json_info` that only work whose result nobody has
+    /// used has asked for (`with_lookups`).
+    unused_package_jsons: RwLock<FxHashSet<tspath::Path>>,
+}
+
+/// PORT: not in Go. The package.json files that some work has looked up, by
+/// their keys.
+// The build info has a list of all lookups. A program with a store does some
+// work before it is known if Go does it, and other work twice.
+pub(crate) type Lookups = Option<OfThreads<FxIndexSet<tspath::Path>>>;
+
+thread_local! {
+    /// The lookups of the running `with_lookups` of this thread.
+    static LOOKUPS: RefCell<Option<FxIndexSet<tspath::Path>>> = const { RefCell::new(None) };
+}
+
+/// Runs `work`. Its lookups count only after `use_lookups`.
+pub(crate) fn with_lookups<R>(work: impl FnOnce() -> R) -> (R, Lookups) {
+    if !HAS_STORE {
+        return (work(), None);
+    }
+    /// The lookups around the work. They come back also when it ends with a
+    /// panic.
+    struct Outer(Option<FxIndexSet<tspath::Path>>);
+    impl Drop for Outer {
+        fn drop(&mut self) {
+            LOOKUPS.set(self.0.take());
+        }
+    }
+    let _outer = Outer(LOOKUPS.replace(Some(FxIndexSet::default())));
+    let result = work();
+    let lookups = LOOKUPS.take().filter(|lookups| !lookups.is_empty());
+    (result, lookups.map(OfThreads::new))
+}
+
+/// How many lookups the running `with_lookups` of this thread has.
+pub(crate) fn lookup_count() -> usize {
+    LOOKUPS.with_borrow(|lookups| lookups.as_ref().map_or(0, FxIndexSet::len))
+}
+
+/// Nobody uses the result of the work since `lookup_count` was `count`.
+pub(crate) fn forget_lookups(count: usize) {
+    LOOKUPS.with_borrow_mut(|lookups| {
+        if let Some(lookups) = lookups {
+            lookups.truncate(count);
+        }
+    });
+}
+
+/// This thread uses the result of the work that made `lookups`.
+pub(crate) fn use_lookups(lookups: &Lookups) {
+    let Some(lookups) = lookups else {
+        return;
+    };
+    let is_in_work = LOOKUPS.with_borrow_mut(|outer| {
+        let outer = outer.as_mut();
+        outer
+            .map(|outer| outer.extend(lookups.iter().cloned()))
+            .is_some()
+    });
+    if !is_in_work {
+        crate::program::with_host_fs_cache(|cache| {
+            write(&cache.unused_package_jsons).retain(|key| !lookups.contains(key));
+        });
+    }
 }
 
 impl HostFsCache {
     // Go: vfs/cachedvfs/cachedvfs.go:65 FileExists
     /// The cached answer for `path`, or the answer of `probe`, which is then
     /// cached.
-    pub(crate) fn file_exists(&self, path: &str, probe: impl FnOnce() -> bool) -> bool {
+    pub(crate) fn file_exists(&self, path: &str, probe: &dyn Fn() -> bool) -> bool {
         if let Some(&ret) = read(&self.file_exists).get(path) {
             return ret;
         }
@@ -59,35 +120,42 @@ impl HostFsCache {
         ret
     }
 
-    // Go: packagejson/cache.go:247 Get
+    // Go: packagejson/cache.go:259 Get
     fn get_package_json_info(&self, key: &tspath::Path) -> Option<Arc<InfoCacheEntry>> {
-        read(&self.package_json_info).get(key).cloned()
-    }
-
-    /// The copy of `package_json` for `key` (`frontend_package_jsons`):
-    /// the stored one, or a new one, which is then stored.
-    fn frontend_package_json(
-        &self,
-        key: tspath::Path,
-        package_json: &crate::frontend::packagejson::PackageJson,
-    ) -> Arc<PackageJson> {
-        if let Some(copy) = read(&self.frontend_package_jsons).get(&key) {
-            return copy.clone();
+        let entry = read(&self.package_json_info).get(key).cloned();
+        if entry.is_some() {
+            self.note_lookup(key, false);
         }
-        let copy = Arc::new(PackageJson::of_frontend(package_json));
-        write(&self.frontend_package_jsons)
-            .entry(key)
-            .or_insert(copy)
-            .clone()
+        entry
     }
 
-    // Go: packagejson/cache.go:254 Set (the first stored value stays)
+    /// This thread asks for `key`. `is_new`: it has no entry yet.
+    fn note_lookup(&self, key: &tspath::Path, is_new: bool) {
+        if !HAS_STORE {
+            return;
+        }
+        let is_in_work = LOOKUPS.with_borrow_mut(|lookups| {
+            let lookups = lookups.as_mut();
+            lookups.map(|lookups| lookups.insert(key.clone())).is_some()
+        });
+        if is_in_work {
+            if is_new {
+                write(&self.unused_package_jsons).insert(key.clone());
+            }
+        } else if !is_new && !read(&self.unused_package_jsons).is_empty() {
+            write(&self.unused_package_jsons).remove(key);
+        }
+    }
+
+    // Go: packagejson/cache.go:268 Set (the first stored value stays)
     fn set_package_json_info(
         &self,
         key: tspath::Path,
         entry: InfoCacheEntry,
     ) -> Arc<InfoCacheEntry> {
-        write(&self.package_json_info)
+        let mut entries = write(&self.package_json_info);
+        self.note_lookup(&key, !entries.contains_key(&key));
+        entries
             .entry(key)
             .or_insert_with(|| Arc::new(entry))
             .clone()
@@ -101,7 +169,11 @@ impl HostFsCache {
         &self,
         mut f: impl FnMut(&tspath::Path, &str, bool, bool) -> bool,
     ) {
-        for (key, entry) in read(&self.package_json_info).iter() {
+        let entries = read(&self.package_json_info);
+        let unused = HAS_STORE.then(|| read(&self.unused_package_jsons));
+        let is_unused =
+            |key: &tspath::Path| unused.as_ref().is_some_and(|unused| unused.contains(key));
+        for (key, entry) in entries.iter().filter(|(key, _)| !is_unused(key)) {
             if !f(
                 key,
                 &entry.package_directory,
@@ -122,81 +194,7 @@ fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The caches that Go keeps on one program.
-#[derive(Default)]
-struct ProgramCaches {
-    /// Go: compiler/program.go knownSymlinks (a lazily computed value).
-    known_symlinks: Option<Rc<KnownSymlinks>>,
-    /// Go: compiler/program.go opts.TypingsLocation, which is also the
-    /// `typingsLocation` of the program's resolver. See `typings_location`.
-    typings_location: Option<Rc<str>>,
-}
-
-/// The most programs whose caches a thread keeps. A checker worker serves
-/// one program. A thread that serves several (the language server's) keeps
-/// the most recently used ones; a program found again after it was dropped
-/// fills its caches again, with the same values.
-const CACHED_PROGRAMS: usize = 8;
-
-thread_local! {
-    /// The caches of the programs that used this thread, by `GoProgram::id`
-    /// (0 without a program), most recently used first.
-    static CACHES: RefCell<Vec<(u32, ProgramCaches)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Runs `f` on this thread's caches of the current program. `f` must not
-/// reach the caches again.
-fn with_program_caches<R>(f: impl FnOnce(&mut ProgramCaches) -> R) -> R {
-    let program = try_prog().map_or(0, |program| program.id);
-    CACHES.with(|caches| {
-        let mut caches = caches.borrow_mut();
-        match caches.iter().position(|(id, _)| *id == program) {
-            Some(0) => {}
-            Some(position) => {
-                let entry = caches.remove(position);
-                caches.insert(0, entry);
-            }
-            None => {
-                caches.truncate(CACHED_PROGRAMS - 1);
-                caches.insert(0, (program, ProgramCaches::default()));
-            }
-        }
-        f(&mut caches[0].1)
-    })
-}
-
-/// The typings location of the current program (Go `p.opts.TypingsLocation`).
-// PORT: the frontend program holds it, and only the thread that loaded the
-// program can read the frontend program (`program::go_frontend_program`).
-// Only a language server program with type acquisition has a typings
-// location (Go project/project.go:391). The language server loads its
-// programs on the dispatch thread, and its language service and checkers
-// run there, so the location is read there. The probe for that thread is
-// `ls_program::parsed_source_file`: it finds only the programs that
-// `ls_program` made on this thread. Other threads get "": a compile checker
-// worker, a one-program process, and a language server search thread
-// (`ls/search_thread.rs`). Go gives "" for the first two. On a search
-// thread of a program with type acquisition, Go gives the location.
-fn typings_location() -> Rc<str> {
-    if let Some(location) = with_program_caches(|c| c.typings_location.clone()) {
-        return location;
-    }
-    let made_on_this_thread = try_prog()
-        .and_then(|program| program.source_files().next())
-        .is_some_and(|file| crate::program::ls_program::parsed_source_file(file.root).is_some());
-    let location: Rc<str> = if made_on_this_thread {
-        crate::program::go_frontend_program()
-            .map(|program| program.get_global_typings_cache_location())
-            .unwrap_or_default()
-            .into()
-    } else {
-        Rc::from("")
-    };
-    with_program_caches(|c| c.typings_location = Some(location.clone()));
-    location
-}
-
-// Go: module/resolver.go:1985 getPackageJsonInfo
+// Go: module/resolver.go:2051 getPackageJsonInfo
 // PORT: off the loading thread only (see `ProgramHost`). Tracing is not
 // ported. The entries are in the program's `HostFsCache`, not in the
 // frontend resolver's cache; the build info reads both
@@ -232,15 +230,17 @@ fn get_package_json_info_for_directory(package_directory: &str) -> Option<Arc<In
     if directory_exists && fs.file_exists(&package_json_path) {
         // Ignore error
         let (contents, _) = fs.read_file(&package_json_path);
-        let parsed = packagejson::parse(&crate::scanner_util::go_string_bytes(&contents));
+        let parsed = packagejson::parse(&go_string_bytes(&contents));
         let parseable = parsed.is_ok();
+        let contents = PackageJson {
+            fields: parsed.unwrap_or_default(),
+            parseable,
+            ..Default::default()
+        };
         let result = InfoCacheEntry {
             package_directory: package_directory.to_string(),
             directory_exists: true,
-            contents: Some(Arc::new(PackageJson::new(
-                parsed.unwrap_or_default(),
-                parseable,
-            ))),
+            contents: Some(Arc::new(contents)),
         };
         let result =
             crate::program::with_host_fs_cache(|cache| cache.set_package_json_info(key, result));
@@ -259,30 +259,10 @@ fn get_package_json_info_for_directory(package_directory: &str) -> Option<Arc<In
     None
 }
 
-/// The module specifier form of `entry`, a package.json entry of the
-/// frontend resolver.
-fn frontend_package_json_entry(
-    entry: &crate::frontend::packagejson::InfoCacheEntry,
-) -> Arc<InfoCacheEntry> {
-    let contents = entry.contents.as_ref().map(|package_json| {
-        let key = tspath::to_path(
-            &tspath::combine_paths(&entry.package_directory, &["package.json"]),
-            crate::program::get_current_directory(),
-            crate::program::use_case_sensitive_file_names(),
-        );
-        crate::program::with_host_fs_cache(|cache| cache.frontend_package_json(key, package_json))
-    });
-    Arc::new(InfoCacheEntry {
-        package_directory: entry.package_directory.clone(),
-        directory_exists: entry.directory_exists,
-        contents,
-    })
-}
-
-// Go: module/resolver.go:707 getPackageScopeForPath
+// Go: module/resolver.go:735 getPackageScopeForPath
 fn get_package_scope_for_path(directory: &str) -> Option<Arc<InfoCacheEntry>> {
     tspath::for_each_ancestor_directory_stopping_at_global_cache(
-        &typings_location(),
+        &crate::program::get_global_typings_cache_location(),
         directory,
         |directory| {
             if let Some(result) = get_package_json_info_for_directory(directory) {
@@ -306,46 +286,40 @@ impl OutputPathsHost for ProgramHost {
         crate::program::use_case_sensitive_file_names()
     }
 
-    // tsgo#4712: Go `Program.ContentMapperExtensions` (program.go:550).
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        crate::program::content_mapper_extensions()
+    // Go: compiler/program.go:609 ContentMapperExtensionForFileName (tsgo#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        crate::program::content_mapper_extension_for_file_name(file_name)
     }
 
-    // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
+    // Go: compiler/program.go:613 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite> {
         crate::program::content_mapper_extension_rewrites()
     }
 }
 
 impl ModuleSpecifierGenerationHost for ProgramHost {
-    // Go: compiler/program.go:2343 GetSymlinkCache
-    fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>> {
-        if let Some(cached) = with_program_caches(|c| c.known_symlinks.clone()) {
-            return Some(cached);
-        }
-        let go = crate::program::get_go_symlink_cache()?;
-        let known_symlinks = Rc::new((*go).clone());
-        with_program_caches(|c| c.known_symlinks = Some(known_symlinks.clone()));
-        Some(known_symlinks)
+    // Go: compiler/program.go:2616 GetSymlinkCache
+    fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>> {
+        Some(crate::program::get_symlink_cache())
     }
 
     fn common_source_directory(&self) -> String {
         crate::program::common_source_directory().to_string()
     }
 
-    // Go: compiler/program.go:550 ContentMapperExtensions (tsgo#4712)
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        crate::program::content_mapper_extensions()
+    // Go: compiler/program.go:609 ContentMapperExtensionForFileName (tsgo#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        crate::program::content_mapper_extension_for_file_name(file_name)
     }
 
-    // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
+    // Go: compiler/program.go:613 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite> {
         crate::program::content_mapper_extension_rewrites()
     }
 
-    // Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
+    // Go: compiler/program.go:170 GetGlobalTypingsCacheLocation
     fn get_global_typings_cache_location(&self) -> String {
-        typings_location().to_string()
+        crate::program::get_global_typings_cache_location()
     }
 
     fn use_case_sensitive_file_names(&self) -> bool {
@@ -356,7 +330,7 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         crate::program::get_current_directory().to_string()
     }
 
-    // Go: compiler/program.go:215 GetProjectReferenceFromSource
+    // Go: compiler/program.go:221 GetProjectReferenceFromSource
     fn get_project_reference_from_source(
         &self,
         path: &tspath::Path,
@@ -364,12 +338,12 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         crate::program::get_project_reference_from_source(path)
     }
 
-    // Go: compiler/program.go:199 GetRedirectTargets
+    // Go: compiler/program.go:205 GetRedirectTargets
     fn get_redirect_targets(&self, path: &tspath::Path) -> Vec<String> {
         crate::program::get_redirect_targets(path)
     }
 
-    // Go: compiler/program.go:207 GetSourceOfProjectReferenceIfOutputIncluded
+    // Go: compiler/program.go:213 GetSourceOfProjectReferenceIfOutputIncluded
     fn get_source_of_project_reference_if_output_included(&self, file: Node) -> String {
         crate::program::get_source_of_project_reference_if_output_included(file)
     }
@@ -378,7 +352,7 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         crate::program::file_exists(path)
     }
 
-    // Go: compiler/program.go:169 GetNearestAncestorDirectoryWithPackageJson
+    // Go: compiler/program.go:175 GetNearestAncestorDirectoryWithPackageJson
     // PORT: on the loading thread, the frontend program asks its resolver,
     // as Go does: its cache holds the package.json files of the program
     // load, and it reads the program host's file system (in the language
@@ -395,13 +369,11 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
         }
     }
 
-    // Go: compiler/program.go:178 GetPackageJsonInfo
+    // Go: compiler/program.go:184 GetPackageJsonInfo
     // PORT: see `get_nearest_ancestor_directory_with_package_json`.
     fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         if let Some(frontend) = crate::program::loading_thread_frontend() {
-            return frontend
-                .get_package_json_info(pkg_json_path)
-                .map(|entry| frontend_package_json_entry(&entry));
+            return frontend.get_package_json_info(pkg_json_path);
         }
         let directory = tspath::get_directory_path(pkg_json_path);
         match get_package_scope_for_path(&directory) {
@@ -438,7 +410,7 @@ mod tests {
     use super::*;
 
     // specstat1 skeptic: Go getPackageJsonInfo gives the cached entry the
-    // caller's directory (packagejson/cache.go:158 WithPackageDirectory).
+    // caller's directory (packagejson/cache.go:209 WithPackageDirectory).
     // Two spellings of one directory have one cache key: here a trailing
     // separator, on a case-insensitive file system also another case. The
     // port gave the first spelling's entry as is, so GetPackageJsonInfo
@@ -531,7 +503,7 @@ mod tests {
         let has_imports = |entry: Option<Arc<InfoCacheEntry>>| {
             entry
                 .and_then(|entry| entry.contents.clone())
-                .map(|contents| contents.fields.imports.is_present())
+                .map(|contents| contents.path_fields.imports.is_present())
         };
         let loading = (
             ProgramHost.get_nearest_ancestor_directory_with_package_json(&format!("{dir}/src")),

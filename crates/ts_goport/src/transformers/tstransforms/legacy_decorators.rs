@@ -1,20 +1,19 @@
 //! Port of `transformers/tstransforms/legacydecorators.go`.
 
-use super::TxVisit;
 use crate::prelude::*;
 use crate::printer::factory::{
     AssignedNameOptions, NameOptions, NodeFactory as PrinterNodeFactory,
 };
 use crate::transformers::transformer::{
-    TransformOptions, TransformReferenceResolver, Transformer, TransformerBox, TransformerVisit,
+    TransformOptions, TransformReferenceResolver, TransformerBox, impl_transformer,
 };
 use crate::transformers::utilities::{
     is_generated_identifier, is_simple_inlineable_expression, move_range_past_modifiers,
 };
 
 // Go: transformers/tstransforms/legacydecorators.go:12 LegacyDecoratorsTransformer
-pub struct LegacyDecoratorsTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct LegacyDecoratorsTransformer<'a> {
+    emit_context: &'a EmitContext,
     language_version: ScriptTarget,
     reference_resolver: Rc<dyn TransformReferenceResolver>,
 
@@ -28,9 +27,11 @@ pub struct LegacyDecoratorsTransformer {
 // Go: transformers/tstransforms/legacydecorators.go:25 NewLegacyDecoratorsTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_legacy_decorators_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_legacy_decorators_transformer<'a>(
+    opt: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     let tx = LegacyDecoratorsTransformer {
-        emit_context: opt.context.clone(),
+        emit_context: opt.context,
         language_version: opt.compiler_options.get_emit_script_target(),
         reference_resolver: opt.resolver.clone(),
         class_aliases: None,
@@ -39,21 +40,9 @@ pub fn new_legacy_decorators_transformer(opt: &TransformOptions) -> Option<Trans
     Some(Box::new(tx))
 }
 
-impl Transformer for LegacyDecoratorsTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(LegacyDecoratorsTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for LegacyDecoratorsTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl LegacyDecoratorsTransformer<'_> {
     // Go: transformers/tstransforms/legacydecorators.go:30 LegacyDecoratorsTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         // we have to visit all identifiers in classes, just in case they require substitution
@@ -71,18 +60,21 @@ impl TransformerVisit for LegacyDecoratorsTransformer {
             // Decorators are elided. They will be emitted as part of `visitClassDeclaration`.
             SyntaxKind::Decorator => Node::NIL,
             SyntaxKind::ClassDeclaration => self.visit_class_declaration(node),
-            SyntaxKind::ClassExpression => self.visit_class_expression(node),
-            SyntaxKind::Constructor => self.visit_constructor_declaration(node),
-            SyntaxKind::MethodDeclaration => self.visit_method_declaration(node),
-            SyntaxKind::SetAccessor => self.visit_set_accessor_declaration(node),
-            SyntaxKind::GetAccessor => self.visit_get_accessor_declaration(node),
+            // Legacy decorators were not supported on class expressions
+            // Go: transformers/tstransforms/legacydecorators.go:250 LegacyDecoratorsTransformer.visitClassExpression
+            SyntaxKind::ClassExpression => self.visit_fields(node, None, Some(node.name()), false),
+            // Go: transformers/tstransforms/legacydecorators.go:238 LegacyDecoratorsTransformer.visitConstructorDeclaration
+            SyntaxKind::Constructor => self.visit_fields(node, None, None, false),
+            SyntaxKind::MethodDeclaration | SyntaxKind::SetAccessor | SyntaxKind::GetAccessor => {
+                self.visit_named_class_element(node)
+            }
             SyntaxKind::PropertyDeclaration => self.visit_property_declaration(node),
             SyntaxKind::Parameter => self.visit_paramer_declaration(node),
             SyntaxKind::SourceFile => {
                 self.class_aliases = Some(FxHashMap::default());
                 self.enclosing_classes = Vec::new();
                 let result = self.visit_each_child(node);
-                let ec = self.emit_context.clone();
+                let ec = self.emit_context;
                 ec.add_emit_helper(result, &ec.read_emit_helpers());
                 self.class_aliases = None;
                 self.enclosing_classes = Vec::new();
@@ -93,7 +85,7 @@ impl TransformerVisit for LegacyDecoratorsTransformer {
     }
 }
 
-impl LegacyDecoratorsTransformer {
+impl LegacyDecoratorsTransformer<'_> {
     /// Go `tx.classAliases[node]` (a nil map reads as empty).
     fn class_alias_of(&self, node: Node) -> Option<Node> {
         self.class_aliases
@@ -104,7 +96,7 @@ impl LegacyDecoratorsTransformer {
     // Go: transformers/tstransforms/legacydecorators.go:73 LegacyDecoratorsTransformer.visitIdentifier
     fn visit_identifier(&mut self, node: Node) -> Node {
         // takes the place of `substituteIdentifier` in the strada transform
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         for &d in &self.enclosing_classes {
             if let Some(alias) = self.class_alias_of(d) {
                 if self
@@ -154,7 +146,7 @@ impl LegacyDecoratorsTransformer {
 
     // Go: transformers/tstransforms/legacydecorators.go:128 LegacyDecoratorsTransformer.visitParamerDeclaration
     fn visit_paramer_declaration(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let modifiers = elide_modifiers(f, node.modifiers());
         let name = self.visit_node(node.name());
@@ -190,7 +182,7 @@ impl LegacyDecoratorsTransformer {
             let expression = self.visit_node(name.expression());
             let inner_expression = skip_partially_emitted_expressions(expression);
             if !is_simple_inlineable_expression(inner_expression) {
-                let ec = self.emit_context.clone();
+                let ec = self.emit_context;
                 let f = ec.factory();
                 let generated_name = f.new_generated_name_for_node(name);
                 ec.add_variable_declaration(generated_name);
@@ -211,110 +203,18 @@ impl LegacyDecoratorsTransformer {
         if has_syntactic_modifier(node, ModifierFlags::AMBIENT | ModifierFlags::ABSTRACT) {
             return Node::NIL;
         }
-
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_property_name_of_class_element(node);
-        let initializer = self.visit_node(node.initializer());
-        let updated = self.emit_context.factory().update_property_declaration(
-            node,
-            modifiers,
-            name,
-            Node::NIL,
-            Node::NIL,
-            initializer,
-        );
-        self.finish_class_element(updated, node)
+        self.visit_named_class_element(node)
     }
 
     // Go: transformers/tstransforms/legacydecorators.go:188 LegacyDecoratorsTransformer.visitGetAccessorDeclaration
-    fn visit_get_accessor_declaration(&mut self, node: Node) -> Node {
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_property_name_of_class_element(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        let updated = self.emit_context.factory().update_get_accessor_declaration(
-            node,
-            modifiers,
-            name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.finish_class_element(updated, node)
-    }
-
     // Go: transformers/tstransforms/legacydecorators.go:204 LegacyDecoratorsTransformer.visitSetAccessorDeclaration
-    fn visit_set_accessor_declaration(&mut self, node: Node) -> Node {
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_property_name_of_class_element(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        let updated = self.emit_context.factory().update_set_accessor_declaration(
-            node,
-            modifiers,
-            name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.finish_class_element(updated, node)
-    }
-
     // Go: transformers/tstransforms/legacydecorators.go:220 LegacyDecoratorsTransformer.visitMethodDeclaration
-    fn visit_method_declaration(&mut self, node: Node) -> Node {
+    // Go: the end of visitPropertyDeclaration
+    fn visit_named_class_element(&mut self, node: Node) -> Node {
         let modifiers = self.visit_modifiers(node.modifiers());
         let name = self.visit_property_name_of_class_element(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        let updated = self.emit_context.factory().update_method_declaration(
-            node,
-            modifiers,
-            node.asterisk_token(),
-            name,
-            Node::NIL,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
+        let updated = self.visit_fields(node, Some(modifiers), Some(name), false);
         self.finish_class_element(updated, node)
-    }
-
-    // Go: transformers/tstransforms/legacydecorators.go:238 LegacyDecoratorsTransformer.visitConstructorDeclaration
-    fn visit_constructor_declaration(&mut self, node: Node) -> Node {
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        self.emit_context.factory().update_constructor_declaration(
-            node,
-            modifiers,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        )
-    }
-
-    // Go: transformers/tstransforms/legacydecorators.go:250 LegacyDecoratorsTransformer.visitClassExpression
-    fn visit_class_expression(&mut self, node: Node) -> Node {
-        // Legacy decorators were not supported on class expressions
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let heritage_clauses = self.visit_nodes(node.heritage_clauses());
-        let members = self.visit_nodes(node.member_list());
-        self.emit_context.factory().update_class_expression(
-            node,
-            modifiers,
-            node.name(),
-            NodeList::NIL,
-            heritage_clauses,
-            members,
-        )
     }
 
     // Go: transformers/tstransforms/legacydecorators.go:262 LegacyDecoratorsTransformer.visitClassDeclaration
@@ -349,7 +249,7 @@ impl LegacyDecoratorsTransformer {
         let (members, decoration_statements) =
             self.transform_decorators_of_class_elements(node, initial_members);
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut name = name;
         if name.is_nil() && !decoration_statements.is_empty() {
@@ -368,8 +268,8 @@ impl LegacyDecoratorsTransformer {
         if decoration_statements.is_empty() {
             return updated;
         }
-        let mut statements = vec![updated];
-        statements.extend(decoration_statements);
+        let mut statements = Nodes::of(f, &[updated]);
+        statements.extend(f, &decoration_statements);
         f.new_syntax_list(&statements)
     }
 
@@ -477,18 +377,17 @@ impl LegacyDecoratorsTransformer {
         //  ---------------------------------------------------------------------
         //
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let is_export = has_syntactic_modifier(node, ModifierFlags::EXPORT);
         let is_default = has_syntactic_modifier(node, ModifierFlags::DEFAULT);
         let mut modifiers = ModifierList::NIL;
         if node.modifiers().is_some() && !node.modifiers().nodes().is_empty() {
-            let modifier_nodes: Vec<Node> = node
-                .modifiers()
-                .nodes()
-                .iter()
-                .filter(|&m| is_not_export_or_default_or_decorator(m))
-                .collect();
+            let modifier_nodes = Nodes::filter(
+                f,
+                &node.modifiers().nodes(),
+                &mut is_not_export_or_default_or_decorator,
+            );
             if modifier_nodes.len() != node.modifiers().nodes().len() {
                 modifiers = f.new_modifier_list_with_loc(
                     &modifier_nodes,
@@ -535,7 +434,7 @@ impl LegacyDecoratorsTransformer {
         location: TextRange,
         class_alias: Node,
     ) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         // When we used to transform to ES5/3 this would be moved inside an IIFE and should reference the name
@@ -570,23 +469,26 @@ impl LegacyDecoratorsTransformer {
                 .iter()
                 .any(is_class_static_block_declaration_or_static_property);
         if assign_class_alias_in_static_block {
-            let mut member_list: Vec<Node> = Vec::new();
-            member_list.push(f.new_class_static_block_declaration(
-                ModifierList::NIL,
-                f.new_block(
-                    f.new_node_list(&[f.new_expression_statement(f.new_assignment_expression(
-                        class_alias,
-                        f.new_keyword_expression(SyntaxKind::ThisKeyword),
-                    ))]),
-                    false,
+            let mut member_list = Nodes::new();
+            member_list.push(
+                f,
+                f.new_class_static_block_declaration(
+                    ModifierList::NIL,
+                    f.new_block_of(
+                        &[f.new_expression_statement(f.new_assignment_expression(
+                            class_alias,
+                            f.new_keyword_expression(SyntaxKind::ThisKeyword),
+                        ))],
+                        false,
+                    ),
                 ),
-            ));
-            member_list.extend(members.nodes().iter());
+            );
+            member_list.extend(f, &members.nodes());
             members = f.new_node_list_with_loc(&member_list, members.loc());
         }
 
         let mut expr_name = name;
-        if name.is_some() && is_generated_identifier(&ec, name) {
+        if name.is_some() && is_generated_identifier(ec, name) {
             expr_name = Node::NIL;
         }
         let class_expression = f.new_class_expression(
@@ -606,7 +508,7 @@ impl LegacyDecoratorsTransformer {
         if class_alias.is_some() && !assign_class_alias_in_static_block {
             var_initializer = f.new_assignment_expression(class_alias, class_expression);
         }
-        let var_decl = f.new_variable_declaration(decl_name, Node::NIL, Node::NIL, var_initializer);
+        let var_decl = f.new_plain_variable(decl_name, var_initializer);
         ec.set_original(var_decl, node);
 
         let var_decl_list =
@@ -616,10 +518,10 @@ impl LegacyDecoratorsTransformer {
         set_node_loc(var_statement, location);
         ec.set_comment_range(var_statement, node.loc());
 
-        let mut statements = vec![var_statement];
-        statements.extend(decoration_statements);
+        let mut statements = Nodes::of(f, &[var_statement]);
+        statements.extend(f, &decoration_statements);
         // PORT: Go appends the result even when it is nil.
-        statements.push(self.get_constructor_decoration_statement(node));
+        statements.push(f, self.get_constructor_decoration_statement(node));
 
         if is_export {
             let export_statement = if is_default {
@@ -627,7 +529,7 @@ impl LegacyDecoratorsTransformer {
             } else {
                 f.new_external_module_export(f.get_declaration_name(node))
             };
-            statements.push(export_statement);
+            statements.push(f, export_statement);
         }
 
         if statements.len() == 1 {
@@ -638,7 +540,7 @@ impl LegacyDecoratorsTransformer {
 
     // Go: transformers/tstransforms/legacydecorators.go:512 LegacyDecoratorsTransformer.hasInternalStaticReference
     fn has_internal_static_reference(&self, node: Node) -> bool {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let resolver = &*self.reference_resolver;
         let class_node = ec.most_original(node);
         for member in node.members().iter() {
@@ -659,9 +561,9 @@ impl LegacyDecoratorsTransformer {
         if !self.has_internal_static_reference(node) {
             return Node::NIL;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let mut name_text = "default";
-        if node.name().is_some() && !is_generated_identifier(&ec, node.name()) {
+        if node.name().is_some() && !is_generated_identifier(ec, node.name()) {
             name_text = node.name().text();
         }
 
@@ -717,7 +619,7 @@ impl LegacyDecoratorsTransformer {
 
         let class_alias = self.class_alias_of(node).unwrap_or(Node::NIL);
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         // When we used to transform to ES5/3 this would be moved inside an IIFE and should reference the name
         // without any block-scoped variable collision handling - but we don't support that anymore, so we always
@@ -746,23 +648,26 @@ impl LegacyDecoratorsTransformer {
         &mut self,
         node: Node,
         members: NodeList,
-    ) -> (NodeList, Vec<Node>) {
-        let mut decoration_statements: Vec<Node> = Vec::new();
-        decoration_statements.extend(self.get_class_element_decoration_statements(node, false));
-        decoration_statements.extend(self.get_class_element_decoration_statements(node, true));
+    ) -> (NodeList, Nodes) {
+        let f = self.emit_context.factory();
+        let mut decoration_statements = Nodes::new();
+        decoration_statements.extend(
+            f,
+            &self.get_class_element_decoration_statements(node, false),
+        );
+        decoration_statements.extend(f, &self.get_class_element_decoration_statements(node, true));
         let mut members = members;
         if has_class_element_with_decorator_containing_private_identifier_in_expression(node) {
-            let f = self.emit_context.factory();
-            let mut member_nodes: Vec<Node> = Vec::new();
-            if members.is_some() && !members.nodes().is_empty() {
-                member_nodes = members.nodes().to_vec();
-            }
-            member_nodes.push(f.new_class_static_block_declaration(
-                ModifierList::NIL,
-                f.new_block(f.new_node_list(&decoration_statements), true),
-            ));
+            let mut member_nodes = Nodes::of(f, &members.nodes());
+            member_nodes.push(
+                f,
+                f.new_class_static_block_declaration(
+                    ModifierList::NIL,
+                    f.new_block_of(&decoration_statements, true),
+                ),
+            );
             members = f.new_node_list(&member_nodes);
-            decoration_statements = Vec::new();
+            decoration_statements = Nodes::new();
         }
 
         (members, decoration_statements)
@@ -775,16 +680,12 @@ impl LegacyDecoratorsTransformer {
     /// @param node The class node.
     /// @param isStatic A value indicating whether to generate statements for static or
     ///                 instance members.
-    fn get_class_element_decoration_statements(
-        &mut self,
-        node: Node,
-        is_static: bool,
-    ) -> Vec<Node> {
+    fn get_class_element_decoration_statements(&mut self, node: Node, is_static: bool) -> Nodes {
         let exprs = self.generate_class_element_decoration_expressions(node, is_static);
         let f = self.emit_context.factory();
-        let mut statements = Vec::new();
+        let mut statements = Nodes::new();
         for e in exprs {
-            statements.push(f.new_expression_statement(e));
+            statements.push(f, f.new_expression_statement(e));
         }
         statements
     }
@@ -800,13 +701,14 @@ impl LegacyDecoratorsTransformer {
         &mut self,
         node: Node,
         is_static: bool,
-    ) -> Vec<Node> {
-        let members = get_decorated_class_elements(node, is_static);
-        let mut expressions = Vec::new();
+    ) -> Nodes {
+        let f = self.emit_context.factory();
+        let members = get_decorated_class_elements(f, node, is_static);
+        let mut expressions = Nodes::new();
         for member in members {
             let expr = self.generate_class_element_decoration_expression(node, member);
             if expr.is_some() {
-                expressions.push(expr);
+                expressions.push(f, expr);
             }
         }
         expressions
@@ -855,7 +757,7 @@ impl LegacyDecoratorsTransformer {
         //   ], C.prototype, "prop");
         //
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let prefix = self.get_class_member_prefix(node, member);
         let member_name = self.get_expression_for_property_name(
@@ -892,31 +794,32 @@ impl LegacyDecoratorsTransformer {
     fn transform_all_decorators_of_declaration(
         &mut self,
         all_decorators: &Option<AllDecorators>,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let Some(all_decorators) = all_decorators else {
-            return Vec::new();
+            return Nodes::new();
         };
 
         // ensure that metadata decorators are last
-        let (metadata, decorators): (Vec<Node>, Vec<Node>) = all_decorators
-            .decorators
-            .iter()
-            .copied()
-            .partition(|&d| self.is_synthetic_metadata_decorator(d));
+        let f = self.emit_context.factory();
+        let decorators = &all_decorators.decorators;
+        let is_metadata = |d| self.is_synthetic_metadata_decorator(d);
+        let metadata = Nodes::filter(f, decorators, &mut |d| is_metadata(d));
+        let decorators = Nodes::filter(f, decorators, &mut |d| !is_metadata(d));
 
-        let mut decorator_expressions = Vec::new();
-        decorator_expressions.extend(self.transform_decorators(&decorators));
-        decorator_expressions
-            .extend(self.transform_decorators_of_parameters(&all_decorators.parameters));
-        decorator_expressions.extend(self.transform_decorators(&metadata));
+        let mut decorator_expressions = self.transform_decorators(&decorators);
+        decorator_expressions.extend(
+            f,
+            &self.transform_decorators_of_parameters(&all_decorators.parameters),
+        );
+        decorator_expressions.extend(f, &self.transform_decorators(&metadata));
         decorator_expressions
     }
 
     // Go: transformers/tstransforms/legacydecorators.go:977 LegacyDecoratorsTransformer.transformDecoratorsOfParameters
-    fn transform_decorators_of_parameters(&mut self, parameters: &[Vec<Node>]) -> Vec<Node> {
-        let ec = self.emit_context.clone();
+    fn transform_decorators_of_parameters(&mut self, parameters: &[Vec<Node>]) -> Nodes {
+        let ec = self.emit_context;
         let f = ec.factory();
-        let mut results = Vec::new();
+        let mut results = Nodes::new();
         for (i, decorators) in parameters.iter().enumerate() {
             if !decorators.is_empty() {
                 for &decorator in decorators {
@@ -924,7 +827,7 @@ impl LegacyDecoratorsTransformer {
                     let helper =
                         f.new_param_helper(expression, i as i32, decorator.expression().loc());
                     ec.set_emit_flags(helper, EmitFlags::NO_COMMENTS);
-                    results.push(helper);
+                    results.push(f, helper);
                 }
             }
         }
@@ -935,10 +838,10 @@ impl LegacyDecoratorsTransformer {
     /// Transforms a list of decorators into an expression.
     ///
     /// @param decorator The decorator node.
-    fn transform_decorators(&mut self, decorators: &[Node]) -> Vec<Node> {
-        let mut results = Vec::new();
+    fn transform_decorators(&mut self, decorators: &[Node]) -> Nodes {
+        let mut results = Nodes::new();
         for &d in decorators {
-            results.push(self.visit_node(d.expression()));
+            results.push(self.emit_context.factory(), self.visit_node(d.expression()));
         }
         results
     }
@@ -954,12 +857,7 @@ impl LegacyDecoratorsTransformer {
     // Go: transformers/tstransforms/legacydecorators.go:1015 LegacyDecoratorsTransformer.getClassPrototype
     fn get_class_prototype(&self, node: Node) -> Node {
         let f = self.emit_context.factory();
-        f.new_property_access_expression(
-            f.get_declaration_name(node),
-            Node::NIL,
-            f.new_identifier("prototype"),
-            NodeFlags::NONE,
-        )
+        f.new_property_access(f.get_declaration_name(node), "prototype")
     }
 
     // Go: transformers/tstransforms/legacydecorators.go:1024 LegacyDecoratorsTransformer.getExpressionForPropertyName
@@ -985,17 +883,6 @@ impl LegacyDecoratorsTransformer {
             f.deep_clone_node(name)
         }
     }
-}
-
-// Go: transformers/tstransforms/legacydecorators.go:94 elideNodes
-fn elide_nodes(f: &PrinterNodeFactory, nodes: NodeList) -> NodeList {
-    if nodes.is_nil() {
-        return NodeList::NIL;
-    }
-    if nodes.nodes().is_empty() {
-        return nodes;
-    }
-    f.new_node_list_with_loc(&[], nodes.loc())
 }
 
 // Go: transformers/tstransforms/legacydecorators.go:106 elideModifiers
@@ -1105,7 +992,7 @@ pub(super) struct AllDecorators {
 ///
 /// @internal
 fn get_all_decorators_of_class(node: Node, use_legacy_decorators: bool) -> Option<AllDecorators> {
-    let decorators = node.decorators().to_vec();
+    let decorators = node.decorators();
     let mut parameters = Vec::new();
     if use_legacy_decorators {
         parameters = get_decorators_of_parameters(get_first_constructor_with_body(node));
@@ -1159,7 +1046,7 @@ fn get_all_decorators_of_accessors(
     if accessor.body().is_nil() {
         return None;
     }
-    let decls = get_all_accessor_declarations(&parent.members().to_vec(), accessor);
+    let decls = get_all_accessor_declarations(&parent.members(), accessor);
     let mut first_accessor_with_decorators = Node::NIL;
     if has_decorators(decls.first_accessor) {
         first_accessor_with_decorators = decls.first_accessor;
@@ -1171,7 +1058,7 @@ fn get_all_decorators_of_accessors(
         return None;
     }
 
-    let decorators = first_accessor_with_decorators.decorators().to_vec();
+    let decorators = first_accessor_with_decorators.decorators();
     let mut parameters = Vec::new();
     if use_legacy_decorators && decls.set_accessor.is_some() {
         parameters = get_decorators_of_parameters(decls.set_accessor);
@@ -1189,7 +1076,7 @@ fn get_all_decorators_of_accessors(
 
 // Go: transformers/tstransforms/legacydecorators.go:739 getAllDecoratorsOfProperty
 fn get_all_decorators_of_property(property: Node) -> Option<AllDecorators> {
-    let decorators = property.decorators().to_vec();
+    let decorators = property.decorators();
     if decorators.is_empty() {
         return None;
     }
@@ -1207,7 +1094,7 @@ fn get_all_decorators_of_method(
     if method.body().is_nil() {
         return None;
     }
-    let decorators = method.decorators().to_vec();
+    let decorators = method.decorators();
     let mut parameters = Vec::new();
     if use_legacy_decorators {
         parameters = get_decorators_of_parameters(method);
@@ -1244,7 +1131,7 @@ pub(super) fn get_decorators_of_parameters(node: Node) -> Vec<Vec<Node>> {
                 if decorators.is_empty() {
                     decorators = vec![Vec::new(); num_parameters];
                 }
-                decorators[i] = p.decorators().to_vec();
+                decorators[i] = p.decorators();
             }
         }
     }
@@ -1264,19 +1151,8 @@ fn is_decorated_class_element(member: Node, is_static_element: bool, parent: Nod
 // Go: transformers/tstransforms/legacydecorators.go:849 getDecoratedClassElements
 /// Gets either the static or instance members of a class that are decorated, or have
 /// parameters that are decorated.
-///
-/// @param node The class containing the member.
-/// @param isStatic A value indicating whether to retrieve static or instance members of
-///                 the class.
-fn get_decorated_class_elements(node: Node, is_static: bool) -> Vec<Node> {
-    if node.member_list().is_nil() || node.member_list().nodes().is_empty() {
-        return Vec::new();
-    }
-    let mut members = Vec::new();
-    for member in node.members().iter() {
-        if is_decorated_class_element(member, is_static, node) {
-            members.push(member);
-        }
-    }
-    members
+fn get_decorated_class_elements(f: &NodeFactory, node: Node, is_static: bool) -> Nodes {
+    Nodes::filter(f, &node.members(), &mut |member| {
+        is_decorated_class_element(member, is_static, node)
+    })
 }

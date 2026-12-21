@@ -8,8 +8,8 @@
 //! `goport` and `goport_emit` pass their own `TscCompilationHooks`.
 //! `goport_build` runs `tsc_build_compilation`.
 //!
-//! PORT: Go `ctx` reaches watch mode (execute/watcher.rs) and the build
-//! orchestrator. Go `testing` is `TscCompilationHooks::testing` (`None`
+//! PORT: Go passes `ctx` to each call of the program. Here the program holds
+//! it (`GoProgram::run_context`). Go `testing` is `TscCompilationHooks::testing` (`None`
 //! outside tests, see compile.rs).
 //!
 //! PORT: a plain `tsc` run has one program for the process, so Go
@@ -28,12 +28,13 @@ use crate::contentmapper::{
     Host as ContentMapperHost, Project as ContentMapperProject,
     ProjectSpec as ContentMapperProjectSpec,
 };
-use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData};
+use crate::core::{Defers, with_defers};
+use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData, plan_program_emit};
 use crate::execute::build::command_line::parse_build_command_line;
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::build::orchestrator::{Options as OrchestratorOptions, new_orchestrator};
 use crate::execute::incremental::emit_files::fs_error_text;
-use crate::execute::incremental::incremental::{create_host, new_build_info_reader};
+use crate::execute::incremental::incremental::new_build_info_reader;
 use crate::execute::incremental::program::{
     NestedEmitNow, Program as IncrementalProgram, new_program as new_incremental_program,
     read_build_info_program,
@@ -49,7 +50,7 @@ use crate::execute::tsc::{
 use crate::execute::watcher::create_watcher;
 use crate::frontend::json::json_marshal_indent_write;
 use crate::frontend::tsoptions::convert_to_ts_config;
-use crate::gostd::Context;
+use crate::gostd::{Context, GoError};
 // PORT: testing
 use crate::execute::tsc::CommandLineTesting;
 
@@ -178,12 +179,11 @@ fn stop_tracing(sys: &dyn System) {
 /// True when `arg`, the first command-line argument, starts build mode:
 /// `-b`, `--b`, `-build` or `--build` in any case.
 // Go: execute/tsc.go:55 `switch strings.ToLower(commandLineArgs[0]) { case "-b", "--b", "-build", "--build":`
-// PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`, so
 // `-buİld` (U+0130) is build mode, and the build parser finds the option
-// (tsoptions `NameMap`). Rust `str::to_lowercase` maps U+0130 to two chars.
+// (tsoptions `NameMap`).
 #[must_use]
 pub fn is_build_flag(arg: &str) -> bool {
-    let lower = crate::frontend::tsoptions::decls::strings_to_lower(arg);
+    let lower = crate::gostd::strings::to_lower(arg);
     matches!(lower.as_str(), "-b" | "--b" | "-build" | "--build")
 }
 
@@ -198,6 +198,9 @@ pub fn command_line(
     command_line_args: &[String],
     hooks: &dyn TscCompilationHooks,
 ) -> CommandLineResult {
+    if ctx.err().is_some() {
+        return result(ExitStatus::Cancelled);
+    }
     // Effect-TS/tsgo patch 009: Effect rules know they run under tsc.
     let _effect_cli_mode = crate::effect::etscore::enter_command_line_mode();
     if let Some(first) = command_line_args.first() {
@@ -214,14 +217,14 @@ pub fn command_line(
 
     let mut parsed = parse_command_line(command_line_args, &SystemParseConfigHost(&*sys));
     hooks.command_line_parsed(&mut parsed);
-    tsc_compilation(ctx, sys, parsed, hooks)
+    with_defers(|defers| tsc_compilation(ctx, sys, parsed, hooks, defers))
 }
 
-// Go: execute/tsc.go:66 fmtMain
+// Go: execute/tsc.go:69 fmtMain
 // PORT: not ported. Its only call (the `-f` case in `CommandLine`) is
 // commented out in Go, so it is dead code, and the formatter is not ported.
 
-// Go: execute/tsc.go:92 tscBuildCompilation
+// Go: execute/tsc.go:95 tscBuildCompilation
 // PORT: Go `CommandLine` parses the build command line and passes it in;
 // here it is the first step, which runs in the same order.
 // `command_line_args` is the full command line (Go `commandLineArgs`).
@@ -232,6 +235,16 @@ pub fn tsc_build_compilation(
     sys: Rc<dyn System>,
     command_line_args: &[String],
     testing: Option<Rc<dyn CommandLineTesting>>,
+) -> CommandLineResult {
+    with_defers(|defers| build_compilation(ctx, sys, command_line_args, testing, defers))
+}
+
+fn build_compilation(
+    ctx: &Context,
+    sys: Rc<dyn System>,
+    command_line_args: &[String],
+    testing: Option<Rc<dyn CommandLineTesting>>,
+    #[cfg_attr(target_family = "wasm", allow(unused_variables))] defers: &mut Defers<'_>,
 ) -> CommandLineResult {
     let build_command = parse_build_command_line(command_line_args, &SystemParseConfigHost(&*sys));
     let locale = build_command.locale();
@@ -263,18 +276,13 @@ pub fn tsc_build_compilation(
         return wasm_unsupported("--pprofDir");
     }
 
-    // PORT: Go `defer profileSession.Stop()`. The session stops when it
-    // drops at the end of this function (see `crate::pprof`).
     #[cfg(not(target_family = "wasm"))]
-    let _profile_session = if build_command.compiler_options.pprof_dir.is_empty() {
-        None
-    } else {
+    if !build_command.compiler_options.pprof_dir.is_empty() {
         // !!! stderr?
-        Some(crate::pprof::begin_profiling(
-            &build_command.compiler_options.pprof_dir,
-            sys.writer(),
-        ))
-    };
+        let profile_session =
+            crate::pprof::begin_profiling(&build_command.compiler_options.pprof_dir, sys.writer());
+        defers.defer(|| profile_session.stop());
+    }
 
     if build_command.compiler_options.help.is_true() {
         print_version(&*sys, &locale);
@@ -282,10 +290,6 @@ pub fn tsc_build_compilation(
         return result(ExitStatus::Success);
     }
 
-    // PORT: Go's symbol id counters are per process, so each project counts
-    // on from the ids of the last (`program::CheckerPool::carry_symbol_ids`).
-    // A watch build sets it again for each cycle (`Orchestrator::do_cycle`).
-    let _carry_ids = crate::program::carry_symbol_ids_of_every_pool();
     let orchestrator = Box::new(new_orchestrator(OrchestratorOptions {
         sys,
         command: Rc::new(build_command),
@@ -294,13 +298,15 @@ pub fn tsc_build_compilation(
     orchestrator.start_exported(ctx)
 }
 
-// Go: execute/tsc.go:123 tscCompilation
+// Go: execute/tsc.go:126 tscCompilation
 // PORT: `hooks.prepare_compilation` is the bin's step (not in Go).
+// PORT: the caller, which only returns the result, runs `defers`.
 pub fn tsc_compilation(
     ctx: &Context,
     sys: Rc<dyn System>,
     command_line: ParsedCommandLine,
     hooks: &dyn TscCompilationHooks,
+    defers: &mut Defers<'_>,
 ) -> CommandLineResult {
     // PORT: testing. Go `testing` parameter.
     let testing = hooks.testing();
@@ -330,18 +336,13 @@ pub fn tsc_compilation(
         return wasm_unsupported("--pprofDir");
     }
 
-    // PORT: Go `defer profileSession.Stop()`. The session stops when it
-    // drops at the end of this function (see `crate::pprof`).
     #[cfg(not(target_family = "wasm"))]
-    let _profile_session = if command_line.compiler_options().pprof_dir.is_empty() {
-        None
-    } else {
+    if !command_line.compiler_options().pprof_dir.is_empty() {
         // !!! stderr?
-        Some(crate::pprof::begin_profiling(
-            &command_line.compiler_options().pprof_dir,
-            sys.writer(),
-        ))
-    };
+        let profile_session =
+            crate::pprof::begin_profiling(&command_line.compiler_options().pprof_dir, sys.writer());
+        defers.defer(|| profile_session.stop());
+    }
 
     if command_line.compiler_options().init.is_true() {
         // Go: `commandLine.Raw.(*collections.OrderedMap[string, any])`, a
@@ -491,6 +492,13 @@ pub fn tsc_compilation(
         Some(&**config_for_compilation.compiler_options()),
     );
     if compiler_options_from_command_line.show_config.is_true() {
+        // ts#65732
+        if !config_for_compilation.errors.is_empty() {
+            for e in &config_for_compilation.errors {
+                report_diagnostic(e);
+            }
+            return result(ExitStatus::DiagnosticsPresentOutputsSkipped);
+        }
         show_config(&*sys, &config_for_compilation, &config_file_name);
         return result(ExitStatus::Success);
     }
@@ -512,11 +520,6 @@ pub fn tsc_compilation(
         return wasm_unsupported("--watch");
         #[cfg(not(target_family = "wasm"))]
         {
-            // PORT: Go's symbol id counters are per process, so each build
-            // counts on from the ids of the last
-            // (`program::CheckerPool::carry_symbol_ids`). A test drives the
-            // later cycles, which set it again (`Watcher::do_cycle`).
-            let _carry_ids = crate::program::carry_symbol_ids_of_every_pool();
             let mut watcher = create_watcher(
                 sys,
                 Rc::new(config_for_compilation),
@@ -528,22 +531,14 @@ pub fn tsc_compilation(
             );
             watcher.start(ctx);
             return CommandLineResult {
-                status: ExitStatus::Success,
+                status: if ctx.err().is_some() {
+                    ExitStatus::Cancelled
+                } else {
+                    ExitStatus::Success
+                },
                 watcher: Some(Box::new(watcher)),
             };
         }
-    } else if config_for_compilation.compiler_options().is_incremental() {
-        return perform_incremental_compilation(
-            ctx,
-            &sys,
-            config_for_compilation,
-            report_diagnostic,
-            report_error_summary,
-            extended_config_cache,
-            compile_times,
-            testing,
-            hooks,
-        );
     }
     perform_compilation(
         ctx,
@@ -555,10 +550,11 @@ pub fn tsc_compilation(
         compile_times,
         testing,
         hooks,
+        defers,
     )
 }
 
-// Go: execute/tsc.go:274 findConfigFile
+// Go: execute/tsc.go:286 findConfigFile
 fn find_config_file(
     search_path: &str,
     file_exists: impl Fn(&str) -> bool,
@@ -577,7 +573,7 @@ fn find_config_file(
     result
 }
 
-// Go: execute/tsc.go:288 getTraceFromSys
+// Go: execute/tsc.go:300 getTraceFromSys
 pub(crate) fn get_trace_from_sys(
     sys: &dyn System,
     locale: crate::locale::Locale,
@@ -586,31 +582,38 @@ pub(crate) fn get_trace_from_sys(
     get_trace_with_writer_from_sys(sys.writer(), locale, testing)
 }
 
-/// Go `compiler.NewProgram(compiler.ProgramOptions{Config, Host, Tracing})`.
+/// Go `compiler.NewProgram(ctx, compiler.ProgramOptions{Config, Host, Tracing})`.
+/// False when the run is cancelled (Go returns the error of the context).
 // PORT: the new program is installed for the process (see the module
-// comment). Go `NewProgram` cannot fail; the Rust install fails only when
-// the current directory cannot be read, and that ends the run.
-pub(crate) fn install_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) {
-    if let Err(message) = crate::program::install_new_program(program_options(host, config)) {
-        panic!("cannot load program: {message}");
+// comment). The Rust install fails only when the current directory cannot be
+// read, and that ends the run.
+fn install_program(
+    ctx: &Context,
+    host: Rc<dyn CompilerHost>,
+    config: Rc<ParsedCommandLine>,
+) -> bool {
+    let options = program_options(host, config);
+    match crate::program::install_new_program(ctx, options) {
+        Ok(program) => program.is_some(),
+        Err(message) => std::panic!("cannot load program: {message}"),
     }
 }
 
 /// Go `compiler.NewProgram(compiler.ProgramOptions{Config, Host})` in a
 /// process that makes a new program for each build (watch mode, `tsc -b`):
-/// the frontend program. The caller marks its new parses freeable
-/// (`program::mark_freeable_parses`) and makes its program version
+/// the frontend program. The caller makes its program version
 /// (`program::new_program_version`), which is not current, and which the
-/// caller releases (`program::release_program`).
+/// caller releases (`program::release_program`). When the run is cancelled, it
+/// gives the error of the context.
 pub(crate) fn new_frontend_program(
+    ctx: &Context,
     host: Rc<dyn CompilerHost>,
     config: Rc<ParsedCommandLine>,
-) -> Rc<NewProgram> {
+) -> Result<Rc<NewProgram>, GoError> {
     // The frontend parses with no current program, like the first load.
     let _scope = crate::core::enter_program(None);
-    Rc::new(crate::frontend::compiler::new_program(program_options(
-        host, config,
-    )))
+    let options = program_options(host, config);
+    crate::frontend::compiler::new_program_with_context(ctx, options).map(Rc::new)
 }
 
 /// The Go `compiler.ProgramOptions` of a tsc program.
@@ -629,7 +632,10 @@ fn program_options(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) ->
     }
 }
 
-// Go: execute/tsc.go:292 performIncrementalCompilation
+// Go: execute/tsc.go:304 performIncrementalCompilation, :372 performCompilation
+// PORT: one function. The incremental compile of Go has the same steps as
+// the other, and three more: it reads the build info, makes the incremental
+// program, and gives that one to `EmitAndReportStatistics`.
 // PORT: the incremental program reads back the installed program. A bin
 // that replaces the program (`TscCompilationHooks::program_like`) skips
 // `incremental.ReadBuildInfoProgram` and `incremental.NewProgram`: `goport`
@@ -649,7 +655,7 @@ fn program_options(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) ->
 // PORT: `sys_rc` is the `Rc` so that the incremental program can keep
 // `sys.Now` (Go passes the method value) and the content mapper host can
 // keep `sys` as its spawner. The body uses `sys: &dyn System`.
-fn perform_incremental_compilation(
+fn perform_compilation(
     ctx: &Context,
     sys_rc: &Rc<dyn System>,
     config: ParsedCommandLine,
@@ -659,12 +665,17 @@ fn perform_incremental_compilation(
     compile_times: Rc<RefCell<CompileTimes>>,
     testing: Option<Rc<dyn CommandLineTesting>>,
     hooks: &dyn TscCompilationHooks,
+    defers: &mut Defers<'_>,
 ) -> CommandLineResult {
     let sys: &dyn System = &**sys_rc;
     start_lib_prefetch(sys, &config, testing.is_some(), true);
     let content_mapper_host = new_content_mapper_host(ctx, sys_rc, config.compiler_options());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), &config);
-    let _close_content_mapper_project = CloseContentMapperProject(content_mapper_project.clone());
+    if let Some(project) = content_mapper_project.clone() {
+        defers.defer(move || {
+            let _ = project.close();
+        });
+    }
     let host = new_cached_fs_compiler_host(
         &sys.get_current_directory(),
         sys.fs(),
@@ -674,35 +685,41 @@ fn perform_incremental_compilation(
         content_mapper_project,
     );
     let config = Rc::new(config);
+    let incremental = config.compiler_options().is_incremental();
     let replacement = hooks.program_like();
-    let build_info_read_start = sys.now();
-    let old_program = match replacement {
-        Some(_) => None,
-        None => read_build_info_program(&config, &*new_build_info_reader(host.clone()), &*host),
-    };
-    compile_times.borrow_mut().build_info_read_time = since(sys, build_info_read_start);
+    let mut old_program = None;
+    if incremental {
+        let build_info_read_start = sys.now();
+        if replacement.is_none() {
+            old_program =
+                read_build_info_program(&config, &*new_build_info_reader(host.clone()), &*host);
+        }
+        compile_times.borrow_mut().build_info_read_time = since(sys, build_info_read_start);
+    }
 
     start_tracing_if_needed(sys, &config, testing.is_some());
 
     let parse_start = sys.now();
-    install_program(host.clone(), config.clone());
+    if !install_program(ctx, host, config.clone()) {
+        stop_tracing(sys);
+        return result(ExitStatus::Cancelled);
+    }
     compile_times.borrow_mut().parse_time = since(sys, parse_start);
-    let changes_compute_start = sys.now();
-    // Go: sys.Now
-    let nested_emit_now: NestedEmitNow = {
-        let sys = sys_rc.clone();
-        Rc::new(move || sys.now())
-    };
-    let incremental_program = match replacement {
-        Some(_) => None,
-        None => Some(new_incremental_program(
-            old_program.as_ref(),
-            create_host(host),
-            Some(nested_emit_now),
-            testing.is_some(),
-        )),
-    };
-    compile_times.borrow_mut().changes_compute_time = since(sys, changes_compute_start);
+    let mut incremental_program = None;
+    if incremental {
+        let changes_compute_start = sys.now();
+        if replacement.is_none() {
+            // Go: sys.Now
+            let sys = sys_rc.clone();
+            let nested_emit_now: NestedEmitNow = Rc::new(move || sys.now());
+            incremental_program = Some(new_incremental_program(
+                old_program.as_ref(),
+                Some(nested_emit_now),
+                testing.is_some(),
+            ));
+        }
+        compile_times.borrow_mut().changes_compute_time = since(sys, changes_compute_start);
+    }
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.borrow_mut().content_mapper_times = content_mapper_host.timings();
     }
@@ -712,29 +729,38 @@ fn perform_incremental_compilation(
         return result(status);
     }
     let write_file = hooks.write_file();
-    if let Some(incremental_program) = &incremental_program {
+    match &incremental_program {
         // The options of the emit call in `EmitFilesAndReportErrors`.
-        incremental_program.start_check_and_emit(EmitOptions {
+        Some(incremental_program) => incremental_program.start_check_and_emit(EmitOptions {
             write_file: write_file.clone(),
             ..EmitOptions::default()
-        });
+        }),
+        None => plan_program_emit(),
     }
     let program_like: &dyn ProgramLike = match &incremental_program {
         Some(incremental_program) => incremental_program,
-        None => replacement.expect("a bin without an incremental program replaces it"),
+        None => replacement.unwrap_or(&CompilerProgram),
     };
-    let (emit_result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program_like,
-        config: Some(&*config),
-        report_diagnostic,
-        report_error_summary,
-        writer: sys.writer(),
-        write_file,
-        compile_times,
-        testing: testing.clone(),
-        testing_m_times_cache: None,
-    });
+    let (emit_result, _) = emit_and_report_statistics(
+        ctx,
+        &EmitInput {
+            sys,
+            program_like,
+            config: Some(&*config),
+            report_diagnostic,
+            report_error_summary,
+            writer: sys.writer(),
+            write_file,
+            compile_times,
+            testing: testing.clone(),
+            testing_m_times_cache: None,
+        },
+    );
+    if ctx.err().is_some()
+        && let Some(incremental_program) = &incremental_program
+    {
+        incremental_program.end_started_work();
+    }
     debug_assert!(
         incremental_program
             .as_ref()
@@ -751,72 +777,13 @@ fn perform_incremental_compilation(
     result(emit_result.status)
 }
 
-// Go: execute/tsc.go:356 performCompilation
-// PORT: `sys_rc` is the `Rc` so that the content mapper host can keep
-// `sys` as its spawner. The body uses `sys: &dyn System`.
-fn perform_compilation(
-    ctx: &Context,
-    sys_rc: &Rc<dyn System>,
-    config: ParsedCommandLine,
-    report_diagnostic: DiagnosticReporter,
-    report_error_summary: DiagnosticsReporter,
-    extended_config_cache: Rc<TscExtendedConfigCache>,
-    compile_times: Rc<RefCell<CompileTimes>>,
-    testing: Option<Rc<dyn CommandLineTesting>>,
-    hooks: &dyn TscCompilationHooks,
-) -> CommandLineResult {
-    let sys: &dyn System = &**sys_rc;
-    start_lib_prefetch(sys, &config, testing.is_some(), true);
-    let content_mapper_host = new_content_mapper_host(ctx, sys_rc, config.compiler_options());
-    let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), &config);
-    let _close_content_mapper_project = CloseContentMapperProject(content_mapper_project.clone());
-    let host = new_cached_fs_compiler_host(
-        &sys.get_current_directory(),
-        sys.fs(),
-        &sys.default_library_path(),
-        Some(extended_config_cache as Rc<dyn ExtendedConfigCache>),
-        Some(get_trace_from_sys(sys, config.locale(), testing.clone())),
-        content_mapper_project,
-    );
-    let config = Rc::new(config);
-
-    start_tracing_if_needed(sys, &config, testing.is_some());
-
-    let parse_start = sys.now();
-    install_program(host, config.clone());
-    compile_times.borrow_mut().parse_time = since(sys, parse_start);
-    if let Some(content_mapper_host) = &content_mapper_host {
-        compile_times.borrow_mut().content_mapper_times = content_mapper_host.timings();
-    }
-    // PORT: the bin check after NewProgram (see `TscCompilationHooks`).
-    if let Err(status) = hooks.program_created() {
-        stop_tracing(sys);
-        return result(status);
-    }
-    let (emit_result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program_like: hooks.program_like().unwrap_or(&CompilerProgram),
-        config: Some(&*config),
-        report_diagnostic,
-        report_error_summary,
-        writer: sys.writer(),
-        write_file: hooks.write_file(),
-        compile_times,
-        testing,
-        testing_m_times_cache: None,
-    });
-
-    stop_tracing(sys);
-
-    result(emit_result.status)
-}
-
 /// Starts the parse of the default lib files of `config` on the parse
 /// workers, before the compiler host, the build info read and the loader
-/// setup (`start_default_lib_prefetch`), and with `roots` the parse of its
-/// root files. The program loaded next on this thread takes the parses; its
-/// loader checks each one. `tsc -b` calls it too, without `roots`: its host
-/// has a stat cache (`BuildTask::compile_and_emit_start`).
+/// setup (`start_default_lib_prefetch`), and with `roots`, for a process with
+/// one program, the parse of its root files. The program loaded next on this
+/// thread takes the parses; its loader checks each one. `tsc -b` calls it too,
+/// without `roots`: its host has a stat cache
+/// (`BuildTask::compile_and_emit_start`).
 // PORT: not in Go (see `start_default_lib_prefetch`). A test run
 // (`testing`) keeps the Go order.
 pub(crate) fn start_lib_prefetch(
@@ -825,8 +792,12 @@ pub(crate) fn start_lib_prefetch(
     testing: bool,
     roots: bool,
 ) {
-    if testing {
+    // wasm has one thread, so nothing can parse ahead.
+    if testing || cfg!(target_family = "wasm") {
         return;
+    }
+    if roots {
+        crate::program::start_bind_after_parse(config.compiler_options());
     }
     start_default_lib_prefetch(
         config,
@@ -837,19 +808,7 @@ pub(crate) fn start_lib_prefetch(
     );
 }
 
-/// Go `defer contentMapperProject.Close()`: closes the project when the
-/// compile function returns.
-struct CloseContentMapperProject(Option<Rc<dyn ContentMapperProject>>);
-
-impl Drop for CloseContentMapperProject {
-    fn drop(&mut self) {
-        if let Some(project) = &self.0 {
-            let _ = project.close();
-        }
-    }
-}
-
-// Go: execute/tsc.go:411 getContentMapperProject (tsgo#4712)
+// Go: execute/tsc.go:431 getContentMapperProject (tsgo#4712)
 fn get_content_mapper_project(
     host: Option<&Rc<dyn ContentMapperHost>>,
     config: &ParsedCommandLine,
@@ -865,7 +824,7 @@ fn get_content_mapper_project(
     })
 }
 
-// Go: execute/tsc.go:422 showConfig
+// Go: execute/tsc.go:442 showConfig
 fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &str) {
     let ts_config = convert_to_ts_config(config, config_file_name);
     let writer = sys.writer();

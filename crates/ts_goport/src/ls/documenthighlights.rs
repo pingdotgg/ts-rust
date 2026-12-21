@@ -21,8 +21,10 @@ impl LanguageService {
         // Extract highlights for the current file only.
         let mut document_highlights: Vec<lsproto::DocumentHighlight> = Vec::new();
         if let Some(multi_document_highlights) = &result.multi_document_highlights {
+            let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
+            let document_path = document_uri.path(use_case_sensitive_file_names);
             for mh in multi_document_highlights {
-                if mh.uri == *document_uri {
+                if mh.uri.path(use_case_sensitive_file_names) == document_path {
                     document_highlights.extend(mh.highlights.iter().copied());
                 }
             }
@@ -32,7 +34,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/documenthighlights.go:38 ProvideMultiDocumentHighlights
+    // Go: ls/documenthighlights.go:40 ProvideMultiDocumentHighlights
     pub fn provide_multi_document_highlights(
         &self,
         ctx: &Context,
@@ -48,7 +50,7 @@ impl LanguageService {
         )
     }
 
-    // Go: ls/documenthighlights.go:42 provideDocumentHighlightsWorker
+    // Go: ls/documenthighlights.go:44 provideDocumentHighlightsWorker
     pub fn provide_document_highlights_worker(
         &self,
         ctx: &Context,
@@ -80,7 +82,7 @@ impl LanguageService {
         Ok(combine_multi_document_highlights(results))
     }
 
-    // Go: ls/documenthighlights.go:54 provideDocumentHighlightsAtPosition
+    // Go: ls/documenthighlights.go:56 provideDocumentHighlightsAtPosition
     pub fn provide_document_highlights_at_position(
         &self,
         ctx: &Context,
@@ -178,7 +180,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/documenthighlights.go:113 combineMultiDocumentHighlights
+// Go: ls/documenthighlights.go:115 combineMultiDocumentHighlights
 // PORT: Go keeps pointers to the combined documents in `byURI` and appends
 // through them; here `by_uri` holds the index into `combined_documents`.
 // Go map order is not used for output.
@@ -218,7 +220,7 @@ pub fn combine_multi_document_highlights(
 }
 
 impl LanguageService {
-    // Go: ls/documenthighlights.go:140 getSemanticDocumentHighlights
+    // Go: ls/documenthighlights.go:142 getSemanticDocumentHighlights
     pub fn get_semantic_document_highlights(
         &self,
         ctx: &Context,
@@ -275,7 +277,7 @@ impl LanguageService {
         result
     }
 
-    // Go: ls/documenthighlights.go:172 toDocumentHighlight
+    // Go: ls/documenthighlights.go:174 toDocumentHighlight
     // PORT: Go returns `*lsproto.DocumentHighlight`; nil is `None`.
     pub fn to_document_highlight(
         &self,
@@ -318,7 +320,7 @@ impl LanguageService {
         (file_name, Some(dh))
     }
 
-    // Go: ls/documenthighlights.go:201 getSyntacticDocumentHighlights
+    // Go: ls/documenthighlights.go:203 getSyntacticDocumentHighlights
     pub fn get_syntactic_document_highlights(
         &self,
         node: Node,
@@ -426,7 +428,7 @@ impl LanguageService {
         }
     }
 
-    // Go: ls/documenthighlights.go:253 useParent
+    // Go: ls/documenthighlights.go:255 useParent
     pub fn use_parent(
         &self,
         node: Node,
@@ -440,7 +442,7 @@ impl LanguageService {
         Vec::new()
     }
 
-    // Go: ls/documenthighlights.go:260 highlightSpans
+    // Go: ls/documenthighlights.go:262 highlightSpans
     pub fn highlight_spans(
         &self,
         nodes: &[Node],
@@ -469,7 +471,7 @@ impl LanguageService {
         highlights
     }
 
-    // Go: ls/documenthighlights.go:276 getFromAllDeclarations
+    // Go: ls/documenthighlights.go:278 getFromAllDeclarations
     pub fn get_from_all_declarations(
         &self,
         node_test: &dyn Fn(Node) -> bool,
@@ -485,12 +487,7 @@ impl LanguageService {
                 if can_have_symbol(decl) {
                     let symbol = decl.symbol();
                     if symbol.is_some() {
-                        // PORT: Go reads the binder symbol through its pointer,
-                        // without a checker. The binder symbols of the
-                        // current program are `program::bound_symbols`.
-                        let symbols = crate::program::bound_symbols();
-                        let declarations: Vec<Node> = symbols.sym(symbol).declarations.to_vec();
-                        for d in declarations {
+                        for d in symbol.declarations() {
                             if node_test(d) {
                                 'outer: for c in get_children_from_non_js_doc_node(d, source_file) {
                                     for &k in keywords {
@@ -510,7 +507,7 @@ impl LanguageService {
         )
     }
 
-    // Go: ls/documenthighlights.go:300 getIfElseOccurrences
+    // Go: ls/documenthighlights.go:302 getIfElseOccurrences
     // PORT: Go takes `*ast.IfStatement`; here the IfStatement node.
     pub fn get_if_else_occurrences(
         &self,
@@ -581,7 +578,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/documenthighlights.go:341 getIfElseKeywords
+// Go: ls/documenthighlights.go:343 getIfElseKeywords
 // PORT: Go takes `*ast.IfStatement`; here the IfStatement node.
 pub fn get_if_else_keywords(if_statement: Node, source_file: Node) -> Vec<Node> {
     let mut if_statement = if_statement;
@@ -627,7 +624,7 @@ pub fn get_if_else_keywords(if_statement: Node, source_file: Node) -> Vec<Node> 
     keywords
 }
 
-// Go: ls/documenthighlights.go:384 getReturnOccurrences
+// Go: ls/documenthighlights.go:386 getReturnOccurrences
 pub fn get_return_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     let func_node = find_ancestor(node.parent(), is_function_like);
     if func_node.is_nil() {
@@ -657,17 +654,16 @@ pub fn get_return_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     keywords
 }
 
-// Go: ls/documenthighlights.go:413 aggregateOwnedThrowStatements
+// Go: ls/documenthighlights.go:415 aggregateOwnedThrowStatements
 pub fn aggregate_owned_throw_statements(node: Node, source_file: Node) -> Vec<Node> {
     if is_throw_statement(node) {
         return vec![node];
     }
     if is_try_statement(node) {
         // Exceptions thrown within a try block lacking a catch clause are "owned" in the current context.
-        let statement = node;
-        let try_block = statement.try_block();
-        let catch_clause = statement.catch_clause();
-        let finally_block = statement.finally_block();
+        let try_block = node.try_block();
+        let catch_clause = node.catch_clause();
+        let finally_block = node.finally_block();
 
         let mut result: Vec<Node> = Vec::new();
         if catch_clause.is_some() {
@@ -687,7 +683,7 @@ pub fn aggregate_owned_throw_statements(node: Node, source_file: Node) -> Vec<No
     flat_map_children(node, source_file, &aggregate_owned_throw_statements)
 }
 
-// Go: ls/documenthighlights.go:442 flatMapChildren
+// Go: ls/documenthighlights.go:444 flatMapChildren
 pub fn flat_map_children<T>(
     node: Node,
     source_file: Node,
@@ -703,7 +699,7 @@ pub fn flat_map_children<T>(
     result
 }
 
-// Go: ls/documenthighlights.go:455 getThrowOccurrences
+// Go: ls/documenthighlights.go:457 getThrowOccurrences
 pub fn get_throw_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     let owner = get_throw_statement_owner(node);
     if owner.is_nil() {
@@ -736,7 +732,7 @@ pub fn get_throw_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     keywords
 }
 
-// Go: ls/documenthighlights.go:490 getThrowStatementOwner
+// Go: ls/documenthighlights.go:492 getThrowStatementOwner
 // For lack of a better name, this function takes a throw statement and returns the
 // nearest ancestor that is a try-block (whose try statement has a catch clause),
 // function-block, or source file.
@@ -752,8 +748,7 @@ pub fn get_throw_statement_owner(throw_statement: Node) -> Node {
         // A throw-statement is only owned by a try-statement if the try-statement has
         // a catch clause, and if the throw-statement occurs within the try block.
         if is_try_statement(parent) {
-            let try_statement = parent;
-            if try_statement.try_block() == child && try_statement.catch_clause().is_some() {
+            if parent.try_block() == child && parent.catch_clause().is_some() {
                 return child;
             }
         }
@@ -763,24 +758,22 @@ pub fn get_throw_statement_owner(throw_statement: Node) -> Node {
     Node::NIL
 }
 
-// Go: ls/documenthighlights.go:513 getTryCatchFinallyOccurrences
+// Go: ls/documenthighlights.go:515 getTryCatchFinallyOccurrences
 pub fn get_try_catch_finally_occurrences(node: Node, source_file: Node) -> Vec<Node> {
-    let try_statement = node;
-
     let mut keywords: Vec<Node> = Vec::new();
     let token = lsutil::get_first_token(node, source_file);
     if token.is_some() && token.kind() == SyntaxKind::TryKeyword {
         keywords.push(token);
     }
 
-    if try_statement.catch_clause().is_some() {
+    if node.catch_clause().is_some() {
         let catch_token = astnav::find_child_of_kind(node, SyntaxKind::CatchKeyword, source_file);
         if catch_token.is_some() {
             keywords.push(catch_token);
         }
     }
 
-    if try_statement.finally_block().is_some() {
+    if node.finally_block().is_some() {
         let finally_keyword =
             astnav::find_child_of_kind(node, SyntaxKind::FinallyKeyword, source_file);
         if finally_keyword.is_some() {
@@ -791,17 +784,15 @@ pub fn get_try_catch_finally_occurrences(node: Node, source_file: Node) -> Vec<N
     keywords
 }
 
-// Go: ls/documenthighlights.go:537 getSwitchCaseDefaultOccurrences
+// Go: ls/documenthighlights.go:539 getSwitchCaseDefaultOccurrences
 pub fn get_switch_case_default_occurrences(node: Node, source_file: Node) -> Vec<Node> {
-    let switch_statement = node;
-
     let mut keywords: Vec<Node> = Vec::new();
     let token = lsutil::get_first_token(node, source_file);
     if token.kind() == SyntaxKind::SwitchKeyword {
         keywords.push(token);
     }
 
-    let clauses = switch_statement.case_block().clauses();
+    let clauses = node.case_block().clauses();
     for clause in clauses.nodes() {
         let clause_token = lsutil::get_first_token(clause, source_file);
         if clause_token.kind() == SyntaxKind::CaseKeyword
@@ -814,7 +805,7 @@ pub fn get_switch_case_default_occurrences(node: Node, source_file: Node) -> Vec
             aggregate_all_break_and_continue_statements(clause, source_file);
         for statement in break_and_continue_statements {
             if statement.kind() == SyntaxKind::BreakStatement
-                && owns_break_or_continue_statement(switch_statement, statement)
+                && owns_break_or_continue_statement(node, statement)
             {
                 keywords.push(lsutil::get_first_token(statement, source_file));
             }
@@ -824,7 +815,7 @@ pub fn get_switch_case_default_occurrences(node: Node, source_file: Node) -> Vec
     keywords
 }
 
-// Go: ls/documenthighlights.go:564 aggregateAllBreakAndContinueStatements
+// Go: ls/documenthighlights.go:566 aggregateAllBreakAndContinueStatements
 pub fn aggregate_all_break_and_continue_statements(node: Node, source_file: Node) -> Vec<Node> {
     if is_break_or_continue_statement(node) {
         return vec![node];
@@ -839,7 +830,7 @@ pub fn aggregate_all_break_and_continue_statements(node: Node, source_file: Node
     )
 }
 
-// Go: ls/documenthighlights.go:574 ownsBreakOrContinueStatement
+// Go: ls/documenthighlights.go:576 ownsBreakOrContinueStatement
 pub fn owns_break_or_continue_statement(owner: Node, statement: Node) -> bool {
     let actual_owner = get_break_or_continue_owner(statement);
     if actual_owner.is_nil() {
@@ -848,7 +839,7 @@ pub fn owns_break_or_continue_statement(owner: Node, statement: Node) -> bool {
     actual_owner == owner
 }
 
-// Go: ls/documenthighlights.go:582 getBreakOrContinueOwner
+// Go: ls/documenthighlights.go:584 getBreakOrContinueOwner
 pub fn get_break_or_continue_owner(statement: Node) -> Node {
     find_ancestor_or_quit(statement, |node| match node.kind() {
         SyntaxKind::SwitchStatement
@@ -880,7 +871,7 @@ pub fn get_break_or_continue_owner(statement: Node) -> Node {
     })
 }
 
-// Go: ls/documenthighlights.go:612 isLabeledBy
+// Go: ls/documenthighlights.go:614 isLabeledBy
 // Whether or not a 'node' is preceded by a label of the given string.
 // Note: 'node' cannot be a SourceFile.
 pub fn is_labeled_by(node: Node, label_name: &str) -> bool {
@@ -896,7 +887,7 @@ pub fn is_labeled_by(node: Node, label_name: &str) -> bool {
     .is_some()
 }
 
-// Go: ls/documenthighlights.go:624 getBreakOrContinueStatementOccurrences
+// Go: ls/documenthighlights.go:626 getBreakOrContinueStatementOccurrences
 pub fn get_break_or_continue_statement_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     let owner = get_break_or_continue_owner(node);
     if owner.is_some() {
@@ -917,7 +908,7 @@ pub fn get_break_or_continue_statement_occurrences(node: Node, source_file: Node
     Vec::new()
 }
 
-// Go: ls/documenthighlights.go:636 getLoopBreakContinueOccurrences
+// Go: ls/documenthighlights.go:638 getLoopBreakContinueOccurrences
 pub fn get_loop_break_continue_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     let mut keywords: Vec<Node> = Vec::new();
 
@@ -953,7 +944,7 @@ pub fn get_loop_break_continue_occurrences(node: Node, source_file: Node) -> Vec
     keywords
 }
 
-// Go: ls/documenthighlights.go:664 getAsyncAndAwaitOccurrences
+// Go: ls/documenthighlights.go:666 getAsyncAndAwaitOccurrences
 pub fn get_async_and_await_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     let fun = get_containing_function(node);
     if fun.is_nil() {
@@ -983,7 +974,7 @@ pub fn get_async_and_await_occurrences(node: Node, source_file: Node) -> Vec<Nod
     keywords
 }
 
-// Go: ls/documenthighlights.go:693 getYieldOccurrences
+// Go: ls/documenthighlights.go:695 getYieldOccurrences
 pub fn get_yield_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     let parent_func = find_ancestor(node.parent(), is_function_like);
     if parent_func.is_nil() {
@@ -1007,7 +998,7 @@ pub fn get_yield_occurrences(node: Node, source_file: Node) -> Vec<Node> {
     keywords
 }
 
-// Go: ls/documenthighlights.go:716 traverseWithoutCrossingFunction
+// Go: ls/documenthighlights.go:718 traverseWithoutCrossingFunction
 pub fn traverse_without_crossing_function(node: Node, source_file: Node, cb: &mut dyn FnMut(Node)) {
     cb(node);
     if !is_function_like(node)
@@ -1024,7 +1015,7 @@ pub fn traverse_without_crossing_function(node: Node, source_file: Node, cb: &mu
     }
 }
 
-// Go: ls/documenthighlights.go:726 getModifierOccurrences
+// Go: ls/documenthighlights.go:728 getModifierOccurrences
 pub fn get_modifier_occurrences(kind: SyntaxKind, node: Node, source_file: Node) -> Vec<Node> {
     let mut result: Vec<Node> = Vec::new();
 
@@ -1038,7 +1029,7 @@ pub fn get_modifier_occurrences(kind: SyntaxKind, node: Node, source_file: Node)
     result
 }
 
-// Go: ls/documenthighlights.go:739 getNodesToSearchForModifier
+// Go: ls/documenthighlights.go:741 getNodesToSearchForModifier
 pub fn get_nodes_to_search_for_modifier(
     declaration: Node,
     modifier_flag: ModifierFlags,
@@ -1113,7 +1104,7 @@ pub fn get_nodes_to_search_for_modifier(
     }
 }
 
-// Go: ls/documenthighlights.go:790 findModifier
+// Go: ls/documenthighlights.go:792 findModifier
 pub fn find_modifier(node: Node, kind: SyntaxKind) -> Node {
     for modifier in node.modifier_nodes() {
         if modifier.kind() == kind {

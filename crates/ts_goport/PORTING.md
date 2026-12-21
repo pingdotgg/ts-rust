@@ -1,41 +1,36 @@
-# ts_goport porting contract
+# ts_goport: rules for the port
 
-This crate is a line-by-line port of pinned typescript-go
-`dc37b5249ab60e2bbce936f71b883e6c8136167e`
-(`~/.explore/repos/microsoft__typescript-go/internal`). About 70 agents port
-separate Go ranges at the same time. Nobody can see the other files while
-writing. The rules below make every file agree on names and types without
-coordination. Follow them exactly. When a rule does not cover a case, choose
-the most literal port and add a `// PORT:` comment that explains the choice.
+This crate is a port of TypeScript-Go, function by function. [UPSTREAM.md](../../UPSTREAM.md) names the
+revision (the pin). Read this page before you write or change code in the crate.
 
-## Ownership
+- [Rules](#rules), [Names](#names) and [Types](#types): how Go code becomes Rust code.
+- [The heap](#the-heap): the objects of the compiler and their handles.
+- [Checker data](#checker-data-checkertype_objectsrs), [AST](#ast-owned-by-ast), [Program](#program-owned-by-programrs)
+  and [Threads](#threads): who owns what.
+- [The store of `--fast`](#the-store-of---fast): what new checker code must do, because threads share types.
 
-- You own exactly one new file (two for the program unit). Write only that file.
-- Do not edit `lib.rs`, `core.rs`, `prelude.rs`, `flags*.rs`, `diag.rs`,
-  any `mod.rs`, `Cargo.toml`, or any other crate.
-- Do not run `cargo`. Root runs builds and sends compile errors back later.
-- Start every file with `use crate::prelude::*;`. Everything in the crate is
-  glob-exported through the prelude.
-- Port every Go function in your range, in Go order, with the Go logic intact.
-  Keep Go comments that explain behavior. Do not simplify, merge, or "improve".
-  Behavior must match Go exactly, including diagnostic order and type creation
-  order (type ids decide union order).
-- If you cannot port something (a missing dependency such as the node builder,
-  printer, or node factory), call `unported!("goFunctionName")` at that point.
-  Never return a guessed value.
-- Skip Go code only for: tracing, language-service-only exported APIs
-  (`GetXxx` wrappers used only by `ls`/`services`), and concurrency (mutexes,
-  `sync.Once` become plain code).
+When a rule does not cover a case, choose the form that is nearest to Go. Add a `// PORT:` comment that tells
+what you chose and why.
+
+## Rules
+
+- Start each file with `use crate::prelude::*;`. The prelude has everything in the crate.
+- Port the whole Go function, in the order of the Go file, with its logic. Keep the comments of Go that explain
+  behavior. Do not simplify, merge or "improve". The behavior must be Go's. This includes the order of the
+  diagnostics. It also includes the order in which types are made: their ids decide the order of a union.
+- If you cannot port something, call `unported!("goFunctionName")` at that point. Never return a guessed value.
+- Three comments have a fixed start:
+  - `// Go: file.go:LINE funcName` stands above each ported function.
+  - `// PORT:` tells a difference from Go, and why no output changes.
+  - `// PERF:` tells about a form that is only for speed or size.
 - Port a Go `debug.*` call (`debug.Assert`, `debug.Fail`, `debug.AssertNever`,
   `debug.FailBadSyntaxKind`) with `gostd/debug.rs` (`go_assert!` and
   `debug::*`): the check stays on in release builds and fails with Go's
   "panic: Debug failure. ..." text and exit 2. A check that only the port
-  has stays `debug_assert!`. Older ports keep `debug_assert!` at some Go
-  `debug.Assert` sites (47 checker, 15 ls, 3 compiler, 5 parser
-  (`parser_p3.rs`, `parser_p4.rs`) and 2 class fields transform
-  (`class_fields.rs`, `class_fields_p2.rs`, Go `debug.AssertNever`) sites,
-  state notes `sweepN3-go-assert-2026-10-01` and
-  `portgaps1-decisions-2026-10-04`).
+  has stays `debug_assert!`. About 50 older sites still have `debug_assert!` for a Go
+  `debug.Assert`: change them when you touch the function.
+- Do not edit a generated file by hand. Its first lines name the generator (`ast/ast_generated.rs`,
+  `astdata/syntax_kind.rs`, `diagnostics/catalog.rs`, `diag.rs`, the protocol types and others).
 
 ## Names
 
@@ -68,9 +63,8 @@ the most literal port and add a `// PORT:` comment that explains the choice.
   `&'static diagnostics::Message`).
 - Go package-level functions in `checker` -> `impl Checker` methods when they
   touch type, symbol, signature, mapper or checker data, else free `pub fn`.
-  Package-level functions in `ast`, `scanner`, `binder` that take a symbol
-  get `symbols: &SymbolArena` as the first parameter; all other `ast`
-  functions are free `pub fn`s with the Go snake name.
+  Package-level functions in `ast`, `scanner` and `binder` are free `pub fn`s
+  with the Go snake name.
 - Go methods on `*Checker` -> `impl Checker` methods (`&mut self`; `&self`
   only when Go clearly only reads). Go methods on other structs -> methods on
   the Rust struct.
@@ -91,10 +85,10 @@ the most literal port and add a `// PORT:` comment that explains the choice.
 | `*TypePredicate` | `TypePredicateId` |
 | `*TypeMapper` | `MapperId` |
 | `*InferenceContext` | `InferenceContextId` |
-| `*InferenceInfo` | `usize` index into `inference_contexts[ctx].inferences` (pass the context id too) |
+| `*InferenceInfo` ; `[]*InferenceInfo` | `InferenceInfo` ; `Inferences` |
 | `*diagnostics.Message` | `&'static Message` (`diagnostics::Message`) |
 | `*ast.Diagnostic` | `Diagnostic` (owned, `core::Diagnostic`) |
-| `[]*T` param | `&[T]` ; `[]*T` field or return | `Vec<T>` |
+| `[]*T` param | `&[T]` ; `[]*T` field | `List<T>`, of nodes `NodeSlice` (Copy handle, `NIL` = nil) ; a new list as a return | `Vec<T>` |
 | `string` param | `&str` ; field or return | `String` |
 | `int` | `i32` ; `int64` | `i64` ; `uint32` | `u32` ; `jsnum.Number` | `jsnum::Number` |
 | `bool` | `bool` |
@@ -104,7 +98,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
 | `func(*Type) *Type` param | `&mut dyn FnMut(&mut Checker, TypeId) -> TypeId` |
 | stored func fields | `Rc<dyn Fn(&mut Checker, ...) -> ...>` |
 | other `*Struct` shared/mutated across calls | `Rc<RefCell<Struct>>` |
-| `map[K]V` | `FxHashMap<K, V>`; use `IndexMap` when Go iterates and order matters for output |
+| `map[K]V` | `FxHashMap<K, V>`; use `goport_cell::index_map::IndexMap` when Go iterates and order matters for output, `goport_cell::sorted_map::SortedMap` for `std::collections::BTreeMap`. These have one copy of the code for all types. A hot cache of the checker is a `FlatMap` or a table of `goport_cell::map` |
 | `collections.Set[T]` / `OrderedSet` | `FxHashSet<T>` / `IndexSet<T>` |
 | `(T, bool)` / multiple returns | tuple |
 | `...any` diagnostic args | `Vec<String>`, built with `args![a, b]` |
@@ -113,430 +107,257 @@ Handles are nil when zero. Go `x == nil` -> `x.is_nil()`, `x != nil` ->
 `x.is_some()`. Do not use `Option<Handle>`. Pointer equality -> `==` on
 handles.
 
-Borrowing: arenas live in `Checker`. Copy what you need out of an arena entry
-before calling another `&mut self` method. Clone `Vec`s you iterate while
-calling `&mut self` methods. After a call, re-fetch links
-(`self.value_symbol_links.get_by_id(&self.symbols, s)`) instead of holding a
-reference across it.
+Borrowing: types, symbols, signatures, nodes, their links and their lists are
+objects of the compiler heap. Their handles are `Copy`, and a read or a write
+of a field borrows nothing, so a loop over a list can call `&mut self`
+methods. Do not copy a list to a `Vec` for it. Only the caches of `Checker`
+are borrowed: do not hold a reference into one across a call.
 
-### Go `int` past the int32 range
+## The heap
 
-Go `int` is 64 bits, and the port holds it as `i32` (the table above). This
-is safe for real sizes and positions. Values from a `.tsbuildinfo` are not
-safe: a diagnostic `pos`, `end` or `start+length` can be near ±2^31 (the i32
-wrap class). Where Go adds or compares such values as `int`, do it in `i64`
-and give Go's panic text (`write_code_snippet`,
-`scanner_util::panic_past_text`).
+AST nodes, symbols, types, signatures, mappers, links, lists and names are objects in one heap of
+the process (`parts/goport_cell/src/heap.rs`; its head tells why it is correct). The heap is a range of
+32 GiB of addresses at a fixed start. A handle is a `u32`: the distance from this start in units of
+8 bytes. So it is half the size of a pointer, and a read of a field is one instruction. On wasm a handle
+counts bytes.
 
-The identifier count is not safe in `i32`: the speculative JSDoc tag parses
-of one file can make more than 2^31 identifiers (idcount64). So it is `i64`
-(`Parser::identifier_count`, `SourceFile::identifier_count`,
-`program::identifier_count` and the `Identifiers` row of the statistics). Go's
-`int` wraps past 2^63, so its adds use `wrapping_add`: a debug build gives the
-release result and does not panic.
+- **Nil** is handle 0. It reads as zeros: no flags, nil handles, empty lists. A write through it ends
+  the process with Go's nil dereference.
+- **Owners.** A `Bump` is one owner of memory in the heap: a parsed file, a checker, an emit. An object
+  lives as long as its `Bump`. Its memory is then used again. A handle that lives longer does not panic: it
+  reads zeros or another object. So nothing may keep a handle longer than the owner lives.
+- **Defining an object.** `heap_struct!` (`list.rs`) makes the handle type and its fields:
 
-PORT limit: in a text with bytes that are not valid UTF-8, the port form is
-longer than Go's bytes (marker units, `gostring::go_byte_offset`). Past the
-units, a port offset is `extra` more than its Go offset. A Go offset within
-`extra` of `i32::MAX` has no `i32` port offset, so it wraps to a negative
-one. Go panics `slice bounds out of range [:N]`. The port panics `index out
-of range [-1]`, or with `--pretty` gives the text of the negative Go `end`
-that has the same port offset, or writes the negative value to a
-`.tsbuildinfo`. Do not keep such an offset in `i32`: that only moves the
-error to the `extra` Go offsets below it (followups25 round b, 158 runs lost
-against R172). The full fix needs i64 diagnostic offsets in core.rs.
+  ```rust
+  heap_struct! {
+      /// Go `*ast.FlowNode`.
+      pub struct FlowNode: (16) {
+          flags, set_flags: FlowFlags = 0;
+          node, set_node: Node = 4;
+          antecedent, set_antecedent: FlowNode = 8;
+      }
+  }
+  ```
 
-## Checker data (owned by checker_p01 and types)
+  The number after the name is the size in bytes, and the number after a field is its offset. The compiler
+  checks that a field is inside of the object and on its alignment. It does not check that two fields are apart.
+- **Who can write a field, and when.** An object is complete before another thread can find it. After that only
+  these fields change:
+  - a *fact*: a field in brackets before the braces (`[ name, publish_name: Type = 16; ]`). It is nil until a
+    thread publishes a value (`fact.rs`);
+  - a word of bits: the word `bits` after the offset, or `heap_bits!`;
+  - a field with the word `shared` after its offset (`depth, set_depth: u32 = 12, shared;`): each thread can write
+    it, and each value is right. It gives no order, so it cannot say that another field is ready.
 
-`checker/types.rs` defines (Go names, snake fields):
-`Type { flags: TypeFlags, object_flags: ObjectFlags, id: TypeId, symbol: SymbolId, alias: Option<Rc<TypeAlias>>, data: TypeData }`,
-`enum TypeData { Intrinsic(IntrinsicType), Literal(LiteralType), UniqueESSymbol(UniqueESSymbolType), TypeParameter(TypeParameter), Index(IndexType), IndexedAccess(IndexedAccessType), TemplateLiteral(TemplateLiteralType), StringMapping(StringMappingType), Substitution(SubstitutionType), Conditional(ConditionalType), Object(ObjectType), TypeReference(TypeReference), Interface(InterfaceType), Tuple(TupleType), InstantiationExpression(InstantiationExpressionType), Mapped(MappedType), ReverseMapped(ReverseMappedType), EvolvingArray(EvolvingArrayType), Union(UnionType), Intersection(IntersectionType) }`.
-Go embedding becomes nesting: `TupleType { interface: InterfaceType, .. }`,
-`InterfaceType { reference: TypeReference, .. }`, `TypeReference { object: ObjectType, .. }`,
-`ObjectType { structured: StructuredType, .. }`, `StructuredType { constrained: ConstrainedType, .. }`,
-`UnionType { union_or_intersection: UnionOrIntersectionType, .. }`, and so on
-exactly as in Go. Every Go `AsX()` accessor on `*Type` is a method on `Type`:
-`as_x(&self) -> &X` and `as_x_mut(&mut self) -> &mut X`, working for every
-variant that embeds `X` (panic otherwise). Every other Go method on `*Type`
-(`Target()`, `Types()`, `TargetTupleType()`, `Distributive()`, ...) is a
-`Type` method with the snake name, returning handles by value and slices as
-`&[T]`. Same for `Signature`, `IndexInfo`, `TypePredicate`, `TypeAlias`,
-`ConditionalRoot`, and all `*Links` structs (all `Default`).
+  All other fields are plain numbers for the compiler. Two threads that write one of them are a data race, also
+  when both write the same value. A debug build stops at such a write when the checkers share a store. The
+  default mode has no such check: use the thread sanitizer there (the head of `heap.rs` tells how).
+- **Fields of some kinds.** All kinds of a type share `TypeId`, and the size of the object depends on the kind.
+  `kind_fields!` and `kind_facts!` (`checker/type_objects.rs`) make such fields. The last part says which kinds
+  have the field: `long_text, set_long_text: Str = 36, |k| k == K::Literal;`. Two kinds can use one offset.
+  A debug build stops when the kind does not have the field. A release build then reads the value of another
+  field, so test the kind first.
+- **Small values in a field.** Numbers, flags and handles work as they are. For a `u8` enum use `scalar_enum!`:
+  - `scalar_enum!(Kind: A B; C)` for a field that is written before the handle is known and never again. The
+    variants are in the order of their numbers, and the last one is after the `;`.
+  - `scalar_enum!(Kind, [A, B, C])` for a field that can change.
 
-`checker/checker_p01.rs` defines `pub struct Checker` with every Go
-`Checker` field (snake), and these arenas and accessors:
-- `symbols: SymbolArena` (starts as a clone of the program's binder
-  symbols, `program::bound_symbols()`).
-  Access: `self.symbols.sym(s)`, `self.symbols.sym_mut(s)`; shorthand
-  methods `self.sym(s) -> &Symbol` and `self.sym_mut(s)`.
-- `types: ChunkedArena<Type>` -> `self.ty(t) -> &Type`, `self.ty_mut(t) -> &mut Type`.
-- `signatures: Vec<Signature>` -> `self.sig(s)`, `self.sig_mut(s)`.
-- `index_infos: Vec<IndexInfo>` -> `self.index_info(i)`, `self.index_info_mut(i)`.
-- `type_predicates: Vec<TypePredicate>` -> `self.pred(p)`, `self.pred_mut(p)`.
-- `mappers: ChunkedArena<TypeMapper>` -> `self.mapper(m)`, `self.mapper_mut(m)`.
-- `inference_contexts: ChunkedArena<InferenceContext>` -> `self.inference_context(c)`, `self.inference_context_mut(c)`.
-A `ChunkedArena` (`checker/types.rs`) keeps its entries in chunks of
-8,192, so it does not copy every entry when it grows, as a doubling `Vec`
-does (infermem1: the `inference_contexts` `Vec` kept buffers of 512 and
-256 MiB on typebox).
-Each arena has a dummy entry at index 0. New entries are pushed; ids are
-`TypeId(len as u32)` etc. Go `c.newType`, `c.newSignature`,
-`newIndexInfo`, `newTypePredicate`, mapper constructors push into these.
-Go `t.id` equals the arena index, so Go's per-checker `TypeId` counter order
-is kept. Link stores: `mapped_symbol_links: LinkStore<SymbolId, MappedSymbolLinks>`
-etc. with the Go field names (`value_symbol_links` is a
-`ValueSymbolLinkStore`, whose reads give symbol ids; see Threads). A store
-keeps its values in 64-key pages. A `LinkStore` page holds a value for each
-key, used or not, so a value over 32 bytes (a compile-time check in
-`LinkStore`) goes in a `Box`. A `SparseLinkStore` page holds only the
-values that its keys have, of any size, so a store whose values few keys
-have uses it (lspage1: `type_node_links: SparseLinkStore<Node,
-TypeNodeLinks>`).
+  `scalar_newtype!` is for a struct with one such field.
+- **Lists and texts.** `List<T>` is a Go slice that nobody changes: one handle. `Str` is a text, and `Name` is an
+  interned text: two equal names have the same handle. The value of a string literal type is a `Name`, but a long
+  one is a `Str` until the first read. So read it with `literal_text()`.
+- **Tables.** Rust makes a copy of the table code for each type of a map. So use a table that has one copy:
+  - `FxHashMap` and `FxHashSet` are the normal maps. They run one copy of a changed `hashbrown`
+    ([crates/vendor](../vendor/README.md)). Do not use the maps of `std`.
+  - `FlatMap` and `ClearMap` (`checker/flat_map.rs`) are for the hot caches of a checker.
+  - `goport_cell::table::NameMap` maps a name to a handle, in the heap. It is Go's `SymbolTable`.
+  - `goport_cell::record::RecordTable` has a value for each number of a dense index.
+  - `goport_cell::map::{HMap, HSet, PairMap}` have a handle or a number as the key, for one thread.
+  - `goport_cell::shared::{HandleSet, PairMap}` are for many threads: a read takes no lock.
+  - `goport_cell::index_map::{IndexMap, IndexSet}` keep the order of insertion: for output.
+  - `goport_cell::sorted_map::SortedMap` is a small map in the order of its keys.
+  - The heap of a checker frees nothing before its end. So a temporary `NameMap` or symbol table ends with
+    `clear(heap)` (Go `clear(m)`): the next map that grows takes its memory.
+- **Memory outside of the heap** (`Vec`, `String`, `Box`, `Rc`) comes from the allocator in `alloc.rs`.
+- **The wasm module** has a changed standard library (`scripts/wasm/std.patch`), because its code is smaller. Memory
+  goes back at each drop, as in the native build, so no value needs a call of its own for that. Two things are different:
+  - A drop gives the allocator only the pointer. So the global allocator must be the one of `alloc.rs` (`Alloc`).
+  - `RefMut::map_split` is not there, and a thread local has no destructor.
+- `unsafe` is only in `goport_cell`. The other crates of the port (`ts_goport` and `parts`) forbid it in
+  `Cargo.toml`. Outside of the port, `crates/ts_wasm` and `crates/vendor/hashbrown` have some, too.
 
-`checker/mapper.rs` defines `TypeMapper` (an enum over the Go mapper kinds)
-and its constructors. Go `m.Map(t)` -> `self.mapper_map(m, t)`,
-`m.Kind()` -> `self.mapper(m).kind()`, `m.MapsThisOnly()` ->
-`self.mapper(m).maps_this_only()`.
+## Checker data (`checker/type_objects.rs`)
 
-The port keeps every mapper and inference context of a run (typebox: 21.4M
-mappers, about 3.9M contexts), so these types are small (infermem1). A
-compile-time assert holds each size on 64-bit targets. Keep the asserts: a
-new field that few values set goes in the box.
-- `TypeMapper` is 16 bytes. The `Array`, `ArrayToSingle`, `Deferred` and
-  `Function` payloads are boxed. The `Array` bool (the cached Go
-  `MapsThisOnly`) is outside its box, so the box is 48 bytes. Mapper ids
-  and their order do not change.
-- `InferenceContext` is 56 bytes. The fields that only signature inference
-  sets (the return mappers, the inferred type parameters and their origin,
-  the intra-expression inference sites) are in `rare`, a box made on the
-  first write (`rare_mut`). Their accessors (`return_mapper()` and the
-  others) give Go's zero values while it is absent. `inferences` is a boxed
-  slice: its length never changes.
-- `InferenceInfo` is 32 bytes. Its first candidate is inline
-  (`first_candidate`), and the second moves both into one box of the two
-  candidate lists (`candidate_lists`). `candidates()` and
-  `contra_candidates()` give Go's lists from either, and Go's nil lists
-  while there is no candidate.
+`checker/type_objects.rs` has the Go structs `Type` with its kinds,
+`Signature`, `CompositeSignature`, `TypePredicate`, `IndexInfo`, `TypeAlias`,
+`TupleElementInfo` and `ConditionalRoot`. Each is an object of the compiler
+heap (`goport_cell::heap`), and `TypeId`, `SignatureId`, ... are 4-byte
+handles that work as the Go pointers. Every thread and every checker can read
+every object.
 
-## AST (owned by ast/node.rs, ast/fields.rs, ast/misc.rs, ast/utilities_*)
+- Fields: `t.flags()` is Go `t.flags`, and `t.set_flags(f)` is
+  `t.flags = f`. A read of nil gives zero, nil or an empty list. Go panics
+  there: when Go's panic is expected output, test for nil first
+  (`core::go_nil_dereference_at`).
+- Kinds: all kinds of `Type` share `TypeId`. A field has one place in every
+  kind that has it, so `t.as_union_type().origin()` and `t.origin()` are the
+  same read. A cast (`as_union_type`) checks the kind also in a release build,
+  and ends with Go's "Invalid type cast" (exit 2). A read of a field does not:
+  see "The heap".
+- Lists: `List<T>` is a Go slice: a handle of an immutable shared list.
+  `Span<T>` is a part of one. `self.list(&vec)` makes one. `a.same(b)`
+  compares the identity (Go `core.Same`), `*a == *b` the elements.
+- Symbols (`core/symbols.rs`): `SymbolId` is Go `*ast.Symbol`. `SymbolTable`
+  is Go `*ast.SymbolMap` (ts#64979): a walk has the insertion order, a symbol
+  that replaces another one keeps its place, and `delete` leaves no gap. It
+  stores the names, so it needs no name proxy. Members of classes, interfaces
+  and references have this order (ts#65093). `get_named_members` sorts those of
+  other types. `Name` is an interned text, so a compare of two names compares
+  handles. `Known::new("then")` is the constant name of a text that is in
+  `known_names.in`.
+- Memory: the heap of the checker (`self.heap`) owns what the checker makes,
+  and frees it with the checker.
+- Order: `t.id()` and `sig.id()` are the Go ids (creation order in the
+  checker), and `get_symbol_id(s)` is Go `ast.GetSymbolId`. `x.bits()` is the
+  handle. It is a good key of a map, but it depends on the memory: an order,
+  a text or output never uses it.
+- Mappers (`checker/mapper.rs`): Go `*TypeMapper` is a `MapperId`, and
+  `m.Map(t)` is `self.mapper_map(m, t)`. A type can keep its mapper, and every
+  thread can read the type, so a mapper has no closure and nothing that only
+  one checker knows. Where Go passes a function, the mapper has the kind of
+  the function and its data.
+- Inference contexts (`checker/inference_context.rs`): a context, its two
+  mappers and its inferences are one object of the heap. The candidates grow
+  in lists of `self.inference_heap` (`add_candidate`), and nobody else holds
+  such a list. The comparer is a `TypeComparer`, not a function. With frames
+  a context is open until the computation that made it ends. Then it is
+  closed: nothing in it changes any more, a fixing read fixes nothing, and an
+  inferred type that is still missing is a fact.
+- Links (`checker/links.rs`): `self.alias_symbol_links(s)` is Go
+  `c.aliasSymbolLinks.Get(s)`. It gives the handle of the struct, and makes
+  the struct when there is none. Hold the handle, as Go holds the pointer.
+  `self.find_alias_symbol_links(s)` makes none and gives nil, which reads as
+  zeros. The symbol, type and signature of a node have their own methods
+  (`linked_symbol(n)`, `link_symbol(n, s)`). `value_symbol_links(s)` gives the
+  symbol an id (see Threads).
 
-Go reads the AST without a context. So do we: `crate::core::prog()` returns
-the current `&'static GoProgram` of the thread (see Threads). `Node`
-methods reach the AST through it.
-- `node.Kind` -> `n.kind() -> SyntaxKind`; `node.Flags` -> `n.flags() -> NodeFlags`
-  (Go flags: parser flags plus binder-added flags); `node.Parent` ->
-  `n.parent() -> Node`; `node.Pos()`/`End()`/`Loc` -> `n.pos() -> i32`,
-  `n.end() -> i32`, `n.loc() -> TextRange` (Go `core.TextRange`, defined in
-  node.rs with `pos()`/`end()`/`len()`).
-- `ast.GetSourceFileOfNode(n)` -> `get_source_file_of_node(n) -> Node`.
-  File data: `n.go_file() -> FileRef<GoFile>` (any node);
-  `file.AsSourceFile().X` for Go SourceFile fields -> `source_file_info(file).x`
-  (parser/program fields, `program::SourceFileInfo`) or
-  `file_bind_data(file).x` (binder fields, `core::FileBindData`). Text:
-  `file.Text()` -> `source_file_text(file) -> &'static str`,
-  `file.FileName()` -> `source_file_file_name(file) -> &'static str`.
-- File data guards (lsshells M3b): a published file is static (never
-  freed) or a freeable file version (`ast/file_version.rs`), so the file
-  data accessors return a `FileRef<T>` guard, not a `&'static T`:
-  `ast::go_file`, `try_go_file`, `source_file_info`, `file_bind_data`,
-  `FlowNodeId::get_flow`, `source_file_diagnostics`,
-  `source_file_js_diagnostics`, `source_file_jsdoc_diagnostics`,
-  `source_file_bind_diagnostics`,
-  `source_file_ecma_line_map`, `get_ecma_line_starts`,
-  `source_file_get_name_table`, `source_file_get_position_map`,
-  `source_file_get_declaration_map`, `get_pragma_from_source_file`. It
-  derefs to the data; `as_static()` gives the `&'static` borrow of a static
-  file. A guard keeps its file version alive, so read the fields you need
-  and let it go; copy or clone to keep a value. Hot readers use a closure
-  (`ast::with_go_file(id, |g| ..)`, `with_published_store` in `ast/store.rs`),
-  which pins the version for the read only. A slice of a freeable file's
-  data is a handle that reads at each use (`NodeSlice::from_file_imports`,
-  `from_file_js_doc`). A read of a dead file version panics ("file version
-  N is released"); it never reads another file.
-- Binder data (Go fields set by the binder on nodes): `n.symbol()`,
-  `n.local_symbol()`, `n.locals()`, `n.flow_node_data().flow_node`... use
-  `n.bind() -> NodeBindData` (a copy) and its fields; Go `node.Symbol()` ->
-  `n.symbol()`, `node.Locals()` -> `n.locals()`, `node.LocalSymbol()` ->
-  `n.local_symbol()`, `node.FlowNodeData().FlowNode` -> `n.flow_node()`,
-  `EndFlowNode`/`ReturnFlowNode` -> `n.end_flow_node()`/`n.return_flow_node()`.
-  Flow data: `f.get_flow() -> FileRef<FlowNode>`.
-- Go field access through `As*()`: `node.AsBinaryExpression().OperatorToken`
-  -> `n.operator_token()`. One accessor per Go field name, generated in
-  `ast/fields.rs`, that works for every kind that has that field (panics on
-  other kinds). Return types: node field -> `Node`; `*NodeList` ->
-  `NodeList`; `*ModifierList` -> `ModifierList`; `string` -> `&'static str`;
-  `Kind` -> `SyntaxKind`; flags -> their flag type; bool -> bool.
-  Name clashes with Go `Node` methods of the same name (`Name()`, `Body()`,
-  `Type()`, `Expression()`, `Initializer()`, `Text()`, `Arguments()`,
-  `Parameters()`, `Members()`, `Statements()`, `TypeArguments()`,
-  `TypeParameters()`, `Elements()`, `Properties()`, `ModuleSpecifier()`,
-  `ImportClause()`, `Label()`, `QuestionToken()`, `PostfixToken()`, ...):
-  the Go method wins (in node.rs; returns nil instead of panicking on kinds
-  without it); fields.rs does not generate a clashing name. Go methods that
-  return `[]*Node` (`Arguments()`, `Parameters()`, `Members()`,
-  `Statements()`, `Elements()`, `Properties()`, `TypeArguments()`,
-  `TypeParameters()`, `ModifierNodes()`, ...) return `NodeSlice` (Copy;
-  `len()`, `is_empty()`, `get(i) -> Node`, `iter()`, `first()`, `last()`,
-  `to_vec()`; empty when nil). `NodeList` has `.nodes() -> NodeSlice`,
-  `pos()`, `end()`, `loc()`, `has_trailing_comma()`, `is_nil()`.
-  `ModifierList` has `.nodes()`, `.modifier_flags()`, `is_nil()`.
-- `NodeList`, `ModifierList` and `NodeSlice` are Copy handles defined in
-  `ast/node.rs`. Node data holds a list field as a 4-byte index into the
-  list table of its owner (`astdata::NodeList`, astshrink1); read it with
-  `list_of!` or `data_list`, not in place. A list of a static store points
-  at its `StaticList` (it lives for the process); the parser's list and the
-  same list read from node data are one list, like the Go pointer. A list
-  of synthetic data is an index into the thread's synthetic arena
-  (`SyntheticList`), so it is valid only on the thread that made it, like a
-  synthetic `Node`. A list of a store that owns its nodes (a freeable
-  parse, lsshells M3c) is a `StoreList` handle (file and list table entry),
-  read at each use; it is valid on any thread while its file version lives,
-  and its `list_ptr` address can repeat after the version is freed, so keep
-  that address only for keys of one request. Equality is Go pointer
-  equality.
-- Node factory (`c.factory.NewX`) is unported for now: `unported!("NewX")`.
-- Go `ast.IsX(node)` predicates -> `is_x(n)` free functions.
-- Node data reads are scoped, because a thread owns its synthetic nodes
-  and frees them when its program is released (`ast/synthetic.rs`). Read
-  a field with `by_data!`, `with_data!` or `with_ast_data(n, |d| ...)`,
-  and a list field with `list_of!` or `modifiers_of!` (`list_by_data!` in
-  `node.rs`). Nothing returns a reference into node data. Only the data of
-  a static parse is `&'static` (`static_ast_node`); a node that a freeable
-  parse owns (lsshells M3c) is read in a scope like a synthetic node
-  (`with_scoped_ast_node` holds it, `read_scoped_ast_node` reads a field;
-  the body of `with_data!` must not make or change nodes of the store of
-  the node). The binder, which binds parsed nodes only, loads the data
-  once with `parsed_node_data` for the `_in` reads (`data_accessor!`); it
-  gives `LoadedData`, `None` for an owned node, and then an `_in` read reads
-  the node again. `Node::bind()` returns the binder data by value, and the
-  text of a synthetic node or an owned node is interned (`Name`; an owned
-  node of a published file keeps it per thread in `JOINED_TEXT`).
-- Synthetic node owners (`ast/synthetic.rs`): on the language server
-  dispatch thread, each program version owns the synthetic nodes, lists
-  and data writes made while it is current, and its release frees them
-  (`open_synthetic_owner`, `free_synthetic_owner`). A freed handle panics
-  on read and is never given to another node. Code whose synthetic nodes
-  a cache keeps across program versions (token cache, lazy JSDoc, parses,
-  files published outside a program) opens `enter_base_synthetic_owner()`
-  so they belong to the thread. `GOPORT_SYNTHETIC_OWNERS=0` turns owners
-  off.
-- Print scopes (n1free): Go `getNodeBuilder` returns `release`
-  (`Factory.ReleaseArenas`), which the to-string entries of
-  `checker/printer.go` defer. Here those entries open a `PrintScope`
-  (`checker/printer_impl.rs`): the checker's to-string factory
-  (`NodeFactory::set_print_owned`) puts its nodes and lists in the print
-  owner of the thread, and the end of the outermost scope frees them in
-  place (a later read panics), with their emit records, idToSymbol
-  entries, fake scope records and the nil-key serialized types. A store
-  in the serialized type cache under an enclosing declaration pins the
-  call: its nodes go to the current owner. `GOPORT_N1=0` turns print
-  scopes off. Go N' also releases the arenas of the emitter's per-file
-  emit context and of the hover and signature help display builders; the
-  port keeps those nodes with their thread or program version (PORT notes
-  at each site).
-- Store columns and the other registry tables of a published file are read
-  through one file lookup, `file_block` in `ast/store.rs` (AST node records
-  step 3). Each published file id has one block (`FileBlock`: kinds,
-  records, kids and a `BlockFile` with the node column, facts, root,
-  foreign parents, links, and the store and `GoFile` of a static
-  publish), in a
-  static array for ids below 2^16 (`FILE_BLOCKS`, one cache line per
-  entry) and in chunks made on demand above (`HIGH_BLOCKS`, read in a cold
-  block that calls the empty `high_block_path`). So the first program, a
-  later program (`tsc -b`, watch, an edited file) and the node shell of a
-  freeable version read the same way: a hot node read is two dependent
-  loads, and has no call. The block of a freeable version is its node
-  shell (records and kids in a pooled block, step 4; kinds and foreign
-  parents leaked; no node column when its store owns its nodes; no link
-  column), so its header and child reads are block reads, and its node
-  data reads read the pinned version (`static_store_node`,
-  `with_scoped_store_node`). A read of the store or the `GoFile` of a
-  node shell reads the pinned version out of line
-  (`with_published_store`, `try_with_go_file`); `static_go_file` gives
-  `None` there. A new per-slot column goes into a record or kids word (the
-  kind column is the one exception, see "Node records"); a new per-file
-  table goes into `BlockFile`. Keep the fast paths free of
-  calls: a call there made `Node::parent` go out of line (AST node records
-  step 2b). A node shell has no link column, so `frozen_store_children`
-  gives `None` and the caller reads the node data.
-- Node records (AST node records plan steps 1 to 4 and astmem1 P3,
-  `ast/store.rs`).
-  Each store slot has one 24-byte `NodeRecord` (`flags`, `bind`, `loc`
-  and `up`), a `SyntaxKind` in the kind column (`FileStore::kinds`)
-  and one 16-byte `NodeKids` (the U4 and C2 child ids,
-  and a word with the U1 name of an identifier or the U1 (b) modifier
-  bits of any other slot). They replace the header, kind, name, modifier
-  bit, child and resolved columns. `up` of a node slot holds the parent
-  code (0 nil, slot + 1 for a parent in the store, the top bit and an
-  index into the store's foreign parent table for any other parent) and
-  the Go symbol; `up` of the nil slot or an alias slot holds its target.
-  `bind` is 32 bits: the low half of the flow node (always in the same
-  file), or with `BIND_EXTRA` (bit 31) the index + 1 of the node's
-  `NodeBindExtra` (flow node, local symbol, locals, next container, end
-  and return flow nodes) in `GoFile::node_bind`. About 6% of the slots
-  have extras (locals containers, exported declarations, function-like
-  nodes), so the flow read of every other node is one load. The record
-  flags are the parser flags, and after the bind also the binder-added
-  bits (`BINDER_ADDED_FLAGS`), so `parser_flags(mask)` stays exact for a
-  mask without them, and the parser flags of a published file are the
-  ones in its `GoFile`. The record bits (`SOURCE_FILE_ROOT`,
-  `TEXT_IS_KEYWORD`, `NO_NODE`) are bits 29 to 31 of `flags`: Go
-  `NodeFlags` ends at bit 28. `NodeRecord::flags` masks them, and a parse
-  flags write checks that no Go flag is in them (`checked_flags`). The
-  node column (`FileStore::nodes`, `BlockFile`) holds a `NodeData<'static>`
-  for each node slot, not a whole `astdata::Node` (astmem1 P1): the kind
-  is in the kind column and the header in the record, so no read needs
-  the rest. `NodeData<'a>` is a tag and a reference (16 bytes), as Go's
-  `nodeData` interface word; a static parse moves the data struct into the
-  AST arena (`alloc_store_slot`, astchunks2), as Go's typed arenas. Owned
-  versions and synthetic nodes keep the boxed form, `BoxedData` (same
-  tags and layout, so `BoxedData::view` is a copy). The node reads
-  (`static_ast_node`, `frozen_store_ast_node`) give `NodeData<'static>`.
-  The words are atomics that the reads load
-  with `Relaxed`. The parse writes them through `get_mut`; after the
-  publish only the bind writes a record (symbol, added flags, `bind`),
-  through a shared ref, before any other thread reads its binder fields.
-  It ORs its bits into `flags`, which `NodeRecord::header` reads, and
-  writes the high half of `up`, whose low half `header` reads; `header`
-  reads each word once, so it never mixes the halves of one word. A live
-  bind writes the records while it binds, as Go writes the node
-  (`binder::NodeBindRecords`, `ast::BindRecords`, bindonce2), and keeps the
-  other fields in extras entries that the install moves into the
-  `GoFile`. A bind into a file arena writes its arena's symbol ids, and
-  `BoundFile::remap` moves the records that got a symbol. A bind that is
-  not installed (a panic, or a parallel bind that is dropped) sets the
-  records back on drop (`BindRecords::reset`), so a serial bind of the
-  file finds them as the parse left them. A lib bind snapshot load hands
-  the compact form (`NodeBindParts`), which the lib bind blob keeps, and
-  its install writes the records (`bind_store_records`).
-  The kind is a plain `SyntaxKind` column, not a record word (step 4): a
-  pooled block takes another file's records through a shared ref, so a
-  record word must be an atomic, and safe Rust has no cheap `u16` to
-  `SyntaxKind`. An `AtomicU16` kind read through a 512-entry table cost
-  `goport -p` +1.3% to +2.1% instructions against step 7, and a
-  `transmute` of the atomic load (not allowed here) still +0.6% to
-  +1.1%; `SyntaxKind::try_from` is a 351-case switch until late in LLVM's
-  pipeline, so the inliner left it or `frozen_store_kind` out of line at
-  thousands of call sites (+3% to +7.6%). The column costs 2 bytes per
-  slot. A node shell has a plain column too, which it leaks
-  (`plain_kinds`): shells with equal kinds share one, and each file gets
-  one. A later version with new kinds gets one only while those of later
-  versions stay in 4 MiB (`LATER_KINDS_BUDGET`, edleak1); past that, its
-  kinds go in an atomic column of its pooled block
-  (`BlockFile::shell_kinds`), read through one cold call
-  (`FileBlock::kind`). Before the budget a long editor session leaked
-  about 0.4 columns per edit; with every shell pooled, a 400-edit
-  query-core session cost +4.2% instructions. A new per-slot field of the hot reads goes into a record or kids
-  word, not a new column. Debug builds check the records and kids against
-  the node data at freeze (`debug_check_kids`), and each parent write
-  against its stored form.
-- Pooled node blocks and the owner check (AST node records step 4,
-  `BlockPool` in `ast/store.rs`). The node shell of a freeable version
-  copies its records and kids into a pooled block (a leaked block of
-  records and kids, 40 bytes per slot, with room for about 1/8 more slots
-  and 64 more). The version gives the block back when it dies; it waits
-  in a quarantine until 2 more pin releases (`pin_epoch`: program
-  releases, and lease releases that free a parse, below), then a
-  later node shell of a size it fits (`len` to `2 * len + 64` slots) takes
-  it. In a language server with no lease release between the edits, the
-  version that dies in the release of edit N gives its block to the
-  version of edit N + 3. `bind` of the nil slot
-  holds the owner (the file id), written at the publish. A read that
-  finds another owner panics with "file version N is released", as a read
-  of a dead version's store does. With debug assertions every
-  `file_block` read checks it. A release build checks it
-  (`check_block_owner`) in the binder field reads (`frozen_owned_record`:
-  the symbol, the flags, the `bind` word with the flow node and the
-  extras index, `frozen_store_bind_and_file`, `frozen_store_any_symbol`)
-  and in the bind (`bind_records`, `bind_store_records`), the one writer
-  of a published record.
-  The check is one load of the nil slot record, a compare and a branch:
-  `goport -p` 0.0% to +0.2% instructions, the editor long sessions +0.06%
-  to +0.15% (ownercheck1, R147 reviewer option 2; the flags read is about
-  two thirds of it). The hot header and kids reads (kind, parent, loc, child ids,
-  name, modifier flags) are not checked in a release build (they are
-  about 6 instructions). So a stale read of those gives the values of
-  that node while its block waits, and the new owner's data after a
-  reuse, never undefined behavior. A plain kind column is never reused,
-  so a stale kind read gives the old kind. A node shell with no leaked
-  node column and no foreign parents takes the `BlockFile` of its pooled
-  block (edleak1 part 2), and each shell that takes the block sets its
-  facts and root (`node_shell`). So after a reuse a stale read of the
-  pooled kinds (past the budget), of the facts (`block_resolve_slot`,
-  `frozen_store_facts`) or of the root (`frozen_source_file_of_node`)
-  gives the new owner's value too. Reads of the version's store,
-  `GoFile`, extras, flow, node data and lists panic. Every holder of a node of a version
-  holds the version, so a correct reader never sees a reuse. No standing
-  run has debug assertions: the protected tests run `--release`
-  (`build-goport-tests.sh`), and the corpus, editor and oracle runs use
-  release bins. So those runs find a missed holder only through the
-  release checks (the binder field reads above and the reads that
-  panic). A debug test build (`cargo test` without `--release`) also
-  checks each header and kids read. This is the owner check that the R141
-  reviewer asked for before any step that reuses records: it replaces step
-  2's tripwire (`freeable_version_owns_its_lists_and_a_stale_read_panics`
-  reads the old values inside the quarantine), and
-  `edited_file_blocks_wait_two_releases_then_get_reused` and
-  `pooled_node_blocks_wait_two_releases_and_check_their_owner` check the
-  panic after a reuse, in both builds for the binder field reads. The
-  extras and flow nodes of a node shell stay in its `GoFile` (step 6
-  moves them into pooled blocks).
+## AST (owned by ast/)
+
+Go reads the syntax tree with plain field reads. So do we. A `Node` is a
+4-byte handle of an object in the compiler heap (`goport_cell::heap`), and
+a field read is one load. It needs no context, no guard and no lock, and
+all threads can read all nodes. `ast/mod.rs` lists the modules. The comment
+at the top of each module has the details.
+
+- The object is a header (kind, flags, parent, pos, end, id) and one 4-byte
+  slot for each field of the kind. A parsed node and a node of a factory
+  have this one form. `tools/ts_ast_codegen` makes the layouts, the
+  accessors, and the `new_*` and `update_*` functions
+  (`ast/ast_generated.rs`). Do not edit that file by hand.
+- Names: `node.Kind` -> `n.kind()`, `node.Flags` -> `n.flags()`,
+  `node.Parent` -> `n.parent()`, `node.Pos()`, `End()`, `Loc` -> `n.pos()`,
+  `n.end()`, `n.loc()`. `node.AsBinaryExpression().OperatorToken` ->
+  `n.operator_token()`: one accessor for each Go field name, for all kinds
+  that have the field. `ast.IsX(node)` -> `is_x(n)`. When a Go `Node`
+  method and a field have the same name (`Name()`, `Body()`, `Type()`), the
+  accessor is the method.
+- Nil: `Node::NIL` is 0. A read of a nil node, or of a field that the kind
+  does not have, gives zero, nil or an empty list. Go panics there. When
+  Go's panic is expected output, test the kind first and call
+  `go_node_as_panic(n, "Block")`. A write of a field that the kind does not
+  have panics.
+- Lists: `NodeList`, `ModifierList` and `NodeSlice` are `Copy` handles too,
+  and deref to `[Node]`. A loop over a list borrows nothing, so do not copy
+  a list to a `Vec` for it. A nil list is not the same as an empty list
+  (`is_nil()`), as in Go. Two handles are equal when they are the same list
+  (Go pointer equality).
+- Text: `n.text()` gives a `&'static str`. The text of an identifier is an
+  interned `Name`. To compare it, use `n.text_is(&name)` or two
+  `n.text_name()`: this compares handles and reads no text.
+  `known!("prototype")` is the constant name of a text that is in
+  `known_names.in`.
+- Binder fields: `n.symbol()`, `n.local_symbol()`, `n.locals()`,
+  `n.next_container()`, `n.flow_node()`, `n.end_flow_node()`,
+  `n.return_flow_node()`. The binder writes them into the node
+  (`n.set_symbol(..)`), as in Go. A setter is for the parser, the binder
+  and the few places where Go writes a field of a finished node. Every
+  other change makes a new node (`update_*`).
+- Flow nodes (`ast/flow.rs`): `FlowNodeId` is a handle with `flags()`,
+  `node()`, `antecedent()` and `antecedents()`. A flow node has only the
+  words of its kind.
+- File data: `get_source_file_of_node(n)` gives the SourceFile node.
+  `source_file(file)` gives its data (Go `*ast.SourceFile`),
+  `source_file_info(file)` what the parser set, and `file_bind_data(file)`
+  what the binder set. They give a guard (`FileRef`) that keeps the file.
+  For a small read, `with_source_file(file, |f| ..)` is faster. A parsed
+  file has data only after `ParsedFile::register`. A diagnostic reads the
+  name of its file when it is made. So before the registration, make it with
+  a nil file, and give it the file later (`Diagnostic::set_file`).
+- Keys of maps: when the memory of a node is freed, a new node can get its
+  handle. So a map that can live longer than its nodes has `n.id()` as the
+  key. The process gives an id only once. The links of nodes do this.
+- Order: handles and ids depend on the timing of the threads, so `Node` has
+  no `Ord`. A sort or a hash loop that reaches output uses positions, paths
+  or an index, never a handle or an id.
+- Memory: a parsed file owns its nodes, its binder data and its caches (see
+  "Program"). Every other node belongs to the memory that was current when
+  the factory made it: an emit, a to-string call of the checker, a scope, a
+  program version of the language server, or the thread (`ast/heaps.rs`).
+  **A table that lives longer than such a memory must not keep one of its
+  nodes.** A freed handle does not panic: it reads zeros or another node. In
+  a debug build (`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` for the release
+  tests) `kind()` of a freed node panics until the memory is used again.
+- To-string calls: Go `getNodeBuilder` returns `release`, and its callers
+  defer it. Here the entries of `checker/printer_impl.rs` open a print scope
+  (`enter_print_scope`), and the end of the outermost scope frees the nodes
+  of the call. A call that puts one of its nodes in a cache, or returns one,
+  keeps them all with `pin_print_scope()`.
+- Walks: `n.for_each_child(|c| ..)` and `n.iter_children()` give the
+  children in Go's order. `NodeVisitor` (`ast/visitor.rs`) is Go's visitor.
 
 ## Program (owned by program.rs)
 
-`core::GoProgram` and `core::GoFile` are fixed. **Pending Theo's approval
-(A1, multi-program plan):** this model replaces one program per process.
-The batch that adds it is not accepted until Theo approves.
+`core::GoProgram` is fixed. **Pending Theo's approval (A1, multi-program
+plan):** this model replaces one program per process. The batch that adds
+it is not accepted until Theo approves.
 
 - `GoProgram` is one program version (Go makes a new `Program` for each
-  edit). It has an `id` (`core::next_program_id`), the file ids in Go order
-  (`source_file_order`), options, binder symbols and its program state. It
-  has no file list.
-- `GoFile` is one file version. The file registry (`ast/store.rs`) owns it
-  from `publish_file_stores` on, or its `FileVersion` for a freeable file
-  version; read it with `ast::go_file(id)` (a `FileRef` guard) or
-  `ast::with_go_file(id, |g| ..)`. Program versions share the file
-  versions they have in common, as Go shares unchanged `SourceFile`
-  objects.
-- The per-version program tables (files by path, file metadata,
-  diagnostics, checker file associations, the declaration diagnostic cache
-  and the Go frontend copies in `GoSharedState`) are in
-  `program::VersionTables`, behind an `Arc` in the leaked `ProgramState`.
-  Read them with `with_tables(|tables| ..)`, which caches the current
-  version's `Arc` in a thread-local, so a hit costs no atomic operation.
-  A closure must not enter another program. An accessor that returned a
-  `&'static` borrow of the tables returns an `Arc` clone
-  (`get_redirect_for_resolution`, `get_project_reference_from_source`,
-  `get_go_symlink_cache`, ...). The program of a one-program process
-  leaks its tables and reads them with no lock or thread-local.
+  edit). It has an `id` (`core::next_program_id`), the options and its
+  program state.
+- `ast::SourceFile` is one parsed file (Go `*ast.SourceFile`). It is in an
+  `Arc`, and every thread can read it and its nodes. The loader, the parse
+  caches and the program versions share the `Arc`, as Go shares the
+  pointer. The file registry (`ast/file_version.rs`) finds the file of a
+  node: `ast::source_file(node)`, `ast::go_file(node.file_index())`.
+- What all threads read of a program version is in
+  `program::VersionTables`, behind an `Arc` in the leaked `ProgramState`:
+  the program files, the checker of each file, the declaration diagnostic
+  cache, and in `GoSharedState` the maps of the frontend program. These are
+  the maps that the loader made (`ProcessedFiles`), shared by `Arc`. No
+  table is made again for a version, and a version from Go's
+  `UpdateProgram` shares every map that the edit did not change.
+  Read the tables with `with_tables(|tables| ..)`, which keeps the `Arc` of
+  the current version in a thread-local, so a hit costs no atomic
+  operation. A closure must not enter another program. The program of a
+  one-program process leaks its tables and reads them with no lock or
+  thread-local.
 - `program::release_program` frees the checker pool, the emit pool, the
   frontend and the tables of a version. The frontend `NewProgram` goes
-  with its last `Rc` holder. Its parses stay: the publish that gives a
-  file its `GoFile` keeps that file's parse, because the `GoFile` borrows
-  it (a freeable file version, below, is the exception). `GoSharedState`
-  owns its copies of the frontend data. The module resolutions are not
-  copied: the frontend keeps them in an `Arc` map of `Arc<ResolvedModule>`,
-  and `GoSharedState` shares that map (a lookup borrows the name through
-  `module::ModeAwareKey`). Each checker worker frees its
-  checker and the synthetic nodes it made (`free_synthetic_nodes`), and
-  each emit thread frees its synthetic nodes. A worker, bind, emit or
-  search thread gets a copy of the tables `Arc` in its `WorkerSeed` and
-  keeps it until it ends, so a thread can finish its work after the
-  release, as a Go goroutine that holds the program does. A read of a
-  released version's tables on a thread with no copy panics ("program
-  version N is released"). `GOPORT_KEEP_VERSION_TABLES=1` keeps them (A/B
-  runs and a field fallback). The `GoProgram` shell and the static file
-  versions (the first version of each file, but a leased one, below) stay
-  leaked for now. A
-  one-program process forgets its checkers and the
-  synthetic nodes of both pools at the end, like Go. Watch mode uses
+  with its last `Rc` holder. Each checker worker frees its checker and the
+  nodes that it made (`free_synthetic_nodes`), and each emit thread frees
+  the nodes that it made. A worker, bind, emit or search thread gets a
+  copy of the tables `Arc` in its `WorkerSeed` and keeps it until it ends,
+  so a thread can finish its work after the release, as a Go goroutine
+  that holds the program does. A read of a released version's tables on a
+  thread with no copy panics ("program version N is released").
+  `GOPORT_KEEP_VERSION_TABLES=1` keeps them (A/B runs and a field
+  fallback). The `GoProgram` shell and the static files (below) stay
+  leaked. A one-program process forgets its checkers and the nodes of both
+  pools at the end, like Go. Watch mode uses
   `program::release_program_in_background`: the old checker pool stops
   without a wait, and the old checkers are freed on the pool threads while
   the new build runs. A full build keeps the old frontend program until
-  after the status report, so its free is not in the rebuild time. From
-  its second build on, `tsc --watch` makes the new parses of published
-  paths freeable file versions (below, watchfree1), so a rebuild frees the
-  versions it replaced, as Go's GC does.
+  after the status report, so its free is not in the rebuild time.
 - The parse tasks of a load go with the loader. Go's garbage collector
   frees them. Here the `sub_tasks` and `loaded_task` links make an `Rc`
   cycle when files import each other, so the `FilesParser` drop takes
@@ -549,131 +370,82 @@ The batch that adds it is not accepted until Theo approves.
   and the parse tasks of a load. The dispatch loop drops them after each
   message, while no message waits (`drop_garbage`); more than 16 are
   dropped even when messages wait. Other threads drop them at once.
-- Freeable file versions (lsshells M3a to M3d, `ast/file_version.rs`). In
-  a language server or API process (`project::new_session`), a parse cache
-  parse of a path that a publish on this thread published before gets a
-  `FileVersion`. An API source file lease (`acquire_source_file`, apimem1)
-  notes its path before its parse, so its parse gets one even as the first
-  version of the path, and the release of its last lease frees it, as Go's
-  GC frees the leased `*ast.SourceFile` (`project::drop_released_lease`).
-  In a `tsc --watch` process (`Watcher::start`,
-  `ast::set_watch_process`; watchfree1) each build does the same for its
-  new parses (`program::mark_freeable_parses`), and parses ahead
-  (prefetch) only in a build with an empty source file cache: the first
-  build, and a build after an overflow or a config change. A parse
-  worker's parse of a published path is then a freeable parse too
-  (`CompilerHost::freeable_worker_parses`, watchcfg1 round c): its detached
-  store owns its nodes and its text is shared, so the file version frees
-  it, and a worker parse that the loader does not take is freed with the
-  pool after the load. Go parses every file again after a config change. Here the build after it keeps the parse of a file whose
-  text is the same and that has no diagnostics in the last snapshot
-  (`WatchCompilerHost::reuse_parse`, watchcfg1; Go's error summary groups
-  errors by file object, and a copied diagnostic keeps the old one), when
-  its parse options are the same or differ only in module indicator
-  options that its parse did not read (a file with an import or export):
-  then it keeps a copy with the new options (`parser::parse_with_options`,
-  the parse worker rule of `read_module_indicator_options`). The parse
-  workers skip these parses (`cached_source_file_refs`, each for the module
-  indicator options that it read, `FileRefs::of_kept_parse`) and parse the
-  other files, as Go does on goroutines. The watch file system is not the
-  plain OS file system, so a changed lib is a live parse, not a
-  `lib_parse.bin` load. A diagnostic that a watch build copies from the
-  last build (Go `repopulateDiagnosticsOfFile`) points at the file
-  versions of the build that made it, and Go prints it from them: the new
-  snapshot holds them (`Snapshot::held_file_versions`). `tsc -b --watch`
-  (`Orchestrator::start`) does the same for the program of each task. Go
-  parses every file of each project that it builds again in each cycle
-  (`resetCaches`); here a file keeps its parse while its modification time
-  does not change, no watch event names it and no build wrote it since the
-  parse (`BuildHost::watch_source_file`, as Go `tsc --watch` keeps its
-  files; the end of each build drops the kept parses of the files that it
-  wrote, `BuildHost::drop_written_watch_sources`), so a cycle parses only
-  the changed files, on the loading thread.
+- Static and freeable files (`ast/file_version.rs`). A static file lives
+  until the process ends. All files of a one-program process are static.
+  In a language server, API or watch process a later parse of a path is
+  freeable (`ast::freeable_path`; `tsc --watch` and `tsc -b --watch` set
+  `ast::set_watch_process`). In a language server or API process that
+  released a program, the first parse of a path is freeable too, except for
+  a lib (`ast::frees_first_parse`), so a session that opens and closes new
+  files or projects does not grow. Before that release nothing can be given
+  back, and the main project is faster with static files: they need no pin.
+  A freeable file dies with its last `Arc`, as Go's GC frees a file. The
+  holders are the parse caches, the frontend program, the `VersionTables` of
+  each program version that has the file, an API lease, and what keeps
+  diagnostics (below). An API lease (`acquire_source_file`) notes its path
+  before the parse, so its file is always freeable.
+  A file owns the memory of its parse, its bind and its caches (lazy JSDoc,
+  tokens, API and language service data: `SourceFile::caches`), so all of
+  it goes with the file. A read of a node does not ask the registry, so a
+  thread reads the nodes of a freeable file only while a holder lives. Two
+  guards help: a thread that reads a freeable file pins it, and the memory of
+  a dead file stays until the second pin release after its death
+  (`end_pin_epoch`: when a `ReleasedProgram` drops, and after the answer when
+  a lease or a parse for auto-import ends). A pin release drops only the pins
+  of the files that are in no live program (`Pin::is_old`), so an edit in one
+  project does not make the next one pin its files again. A read of a dead
+  file by its id panics ("file version N is released"). File ids are never
+  used again.
+  The nodes of a freeable file get their ids from the file (`node.rs`
+  `FileIds`), in runs of 64, on first use as in a static file. The nodes of a
+  new version of an open file get them at once. The runs come back with the
+  memory of the file.
+  `GOPORT_FREE_FILE_VERSIONS=0` makes all files static, and `=1` makes
+  later parses freeable in any process (`goport_multiprog`).
+- Parses that watch mode keeps (not in Go, for time). Go `tsc --watch`
+  parses every file again after a config change. Here that build keeps the
+  parse of a file whose text is the same and that has no diagnostics in
+  the last snapshot (`WatchCompilerHost::reuse_parse`; Go's error summary
+  groups errors by file object, and a copied diagnostic keeps the old
+  one). Its parse options must be the same, or differ only in the module
+  indicator options while the parse did not read them
+  (`SourceFileInfo::is_parse_with`). The parse workers skip the parses
+  that the host keeps (`CompilerHost::cached_source_files`) and parse the
+  other files, as Go does on goroutines. A diagnostic that a watch build
+  copies from the last build (Go `repopulateDiagnosticsOfFile`) points at
+  the files of the build that made it, and Go prints it from them: the new
+  snapshot holds them (`Snapshot::held_file_versions`).
+  `tsc -b --watch`: Go parses every file of each project that it builds
+  again in each cycle (`resetCaches`). Here a file keeps its parse while
+  its modification time does not change, no watch event names it and no
+  build wrote it since the parse (`BuildHost::watch_source_file`,
+  `BuildHost::drop_written_watch_sources`), so a cycle parses only the
+  changed files, on the loading thread.
   A `.d.ts` or `.json` file still comes through `source_files` (Go
   `sourceFiles`) first, which keeps the first parse of a cycle until the
   cycle ends, as in Go: a project that builds beside an upstream project
   (no reference) can read the upstream `.d.ts` before that build writes
   it, and a downstream project of the same cycle then gets the old parse
   (bwsig1, `build_watch_keeps_the_first_dts_parse_of_a_cycle`).
-  A config change keeps the parses too: their key holds the parse options,
-  and a parse with other module indicator options that it did not read is
-  kept as a copy, as in `tsc --watch`
-  (`BuildHost::keep_watch_sources_for_config_change`). A config change
-  that gives a project other module indicator inputs
-  (`ModuleIndicatorInputs`) drops the kept parses of that project's files
-  that read their options when the file's options under the new inputs
-  are not those of the parse
-  (`BuildHost::drop_kept_parses_whose_module_indicator_options_change`);
-  the parses of the other projects stay. An overflow drops all. Parse
-  workers parse ahead in the first build and in the cycles with a config
-  change or an overflow (`BuildHost::prefetch`); they skip the kept
-  parses, as in `tsc --watch`.
-  A task keeps the versions that its errors point at until its next build
-  or a reset of its status (`BuildTask::held_file_versions`). A file
-  version's parse holds it (`ParsedSourceFile::version`), and so do the
-  `VersionTables` of each program version that has the file, so a
-  seeded thread keeps it too. A thread that reads it pins it until the
-  next pin release (`release_file_version_pins`: run when a
-  `ReleasedProgram` drops, and after the answer when a lease release lets
-  go of the last holder of a freeable parse,
-  `release_file_version_pins_later`) or its end, and a `FileRef` guard
-  holds it. The
-  registry keeps a `Weak`. At publish the version takes its `FileStore`
-  and its `GoFile` (M3b). Its node records and kids (`NodeRecord`,
-  `NodeKids`; 40 bytes per node, and 2 in the kind column) are in its node shell, the registry
-  block of its id (a pooled block, AST node records step 4), so a header or child
-  read of the edited file stays inline (a pinned read per node read made
-  edits 3 to 4 ms slower); the child link column is dropped, and the
-  binder's child walk reads the node data. With owned nodes (M3c; on by
-  default in a language server or API process since M3g,
-  `GOPORT_OWNED_NODES=0` turns them off) its parse was a freeable parse
-  (`enter_freeable_parse`, opened by the parse cache), so its store owns
-  its astdata nodes, list table, JSDoc cache and parse diagnostics
-  (`OwnedAst`), and they are freed with its store, when the version dies
-  or after it on a free thread (`FileVersion::take_data`); its node data
-  reads are pinned reads, and its lists are `StoreList` handles. Only with
-  them do 1000-edit sessions pass memory. Their cost against R139 (M3g, pin B):
-  session instructions +6.40% on effect and +4.68% on query-core (+2.2%
-  with owned nodes off); edit median +0.5 to +2.1 ms on effect and +0.8 to
-  +1.7 ms on query-core in 200-edit sessions, +0.9 ms (query-core) and
-  +1.0 to +1.2 ms (effect) in 1000-edit sessions. The CLI costs
-  (instructions: query +1.38%, hono +0.48%, zod +0.18%, effect +0.19%)
-  come from the M3 merge, not from owned nodes. The planned fix of the
-  read cost is the AST node records plan
-  (`target/continuation-r97-goport/ast-design/study.md`). A prefetched parse keeps its
-  nodes leaked (its node column is in the shell), and so does every parse
-  with owned nodes off, as before M3c. Its
-  `SourceFileInfo` owns copies of
-  the parse lists (`KeptData::Owned`), so the publish keeps no parse, and
-  its name table, position map, declaration map and identifier set are
-  fields of the version, as in Go. When its last holder lets go, the store
-  and the `GoFile` are freed, a later read of the id panics, and each
-  per-file
-  thread-local map (`PerFileMap`: `SOURCE_FILE_DATA`, `TOKEN_CACHES`,
-  `TOKEN_FACTORIES`, `NODE_IDS`, `SUBTREE_FACTS`, `JOINED_TEXT`,
-  `DECORATORS`) forgets the entries of the file at its next write. Its
-  symbols and tables in the binder lineage are whole chunks of its own
-  (M3d); after it dies, the next bind frees them, and a read of one of its
-  symbol or table ids panics (index out of bounds). Its pooled block goes
-  back to the pool (see "Pooled node blocks" above); its small `BlockFile`,
-  its foreign parents and its text stay leaked for now. The first publish, the
-  first version of each file (but a leased one, above) and every CLI
-  publish except `tsc --watch` and `tsc -b --watch` never get one.
-  `GOPORT_FREE_FILE_VERSIONS=0` turns this off, `=1` turns it on in any
-  process; there `update_program_version` (`goport_multiprog`) also gives
-  each new parse of a published path a version, so a leak record can
-  measure it.
+  A config change keeps the parses too
+  (`BuildHost::keep_watch_sources_for_config_change`). When it gives a
+  project other module indicator inputs (`ModuleIndicatorInputs`), the
+  kept parses of that project's files that read their options go, unless
+  the new inputs give the same options
+  (`BuildHost::drop_kept_parses_whose_module_indicator_options_change`).
+  An overflow drops all. The parse workers parse ahead in the first build
+  and in the cycles with a config change or an overflow
+  (`BuildHost::prefetch`).
+  A task keeps the files that its errors point at until its next build or
+  a reset of its status (`BuildTask::held_file_versions`).
 - A `tsc -b` build (`goport_build`, `tsgo -b`) is a multi-program process,
   like Go: each project's program is a version made with `new_program` and
   `program::new_program_version`, and it is released when its task
   reports. The build host shares its parsed `.d.ts` and `.json` files
   between the programs, and the parse workers of a later program do not
-  parse them again (`CompilerHost::cached_source_file_names`, not in Go).
-  A file that one program parsed and left out (a deduplicated package)
-  can be a program file of a later one, so the build
-  host notes each parse that it keeps (`program::note_parsed_source_file`)
-  and a publish gives it its complete `GoFile`. The publish asserts that
-  every program file is a source file. The programs are made on one
+  parse them again (`CompilerHost::cached_source_files`, not in Go). A file
+  that one program parsed and left out (a deduplicated package) can be a
+  program file of a later one. The programs are made on one
   thread, but each program's check starts on its own checker pool when
   the program is made (`incremental::Program::start_check`), and a
   released pool frees its checkers in the background
@@ -702,13 +474,11 @@ The batch that adds it is not accepted until Theo approves.
   codes). A task finishes
   when its check and its early emit (when it has one) have ended (the
   barrier jobs behind them also
-  wait for the d.ts twins and the emit pool,
-  `program::send_checker_barrier`), in the order they end, or in build
+  wait for the emit pool, `program::send_checker_barrier`), in the order they end, or in build
   order when the outputs of the tasks overlap. A project's emit
-  runs on its own checker threads and its own emit pool
-  (see Threads): the emit resolver needs the file's checker, which lives
-  on its worker thread, and synthetic nodes are thread-local
-  (`ast/synthetic.rs`).
+  runs on its own checker threads and its own emit pool (see Threads):
+  the emit resolver needs the file's checker, which lives on its worker
+  thread.
 
   Known gaps (README "Known problems", K2). Go loads the programs of the
   started tasks at the same time; here they load one at a time on one
@@ -755,8 +525,8 @@ The batch that adds it is not accepted until Theo approves.
     then runs one task at a time (execute/build/orchestrator.go:919
     `rangeTasks`).
   - C1 rate shift (int56; state note `int56-decision-2026-10-09`). C1
-    makes a task with early emit finish when its emit pool jobs and d.ts
-    twins end (`program::send_checker_barrier`), as Go's task finishes
+    makes a task with early emit finish when its emit pool jobs end
+    (`program::send_checker_barrier`), as Go's task finishes
     when its emit ends. In probes `c1_fan_imp_b2` and `c1_fan_nc_k600_b2x`
     a small project k (one big file) and a big emit project w build
     together, and readers read w's output without a reference. On loaded
@@ -786,8 +556,9 @@ The batch that adds it is not accepted until Theo approves.
 - An incremental `noEmit` program of more than 32 files skips Go's d.ts
   walk (t3inc1, not in Go; `incremental/affected_files.rs`
   `skips_dts_walk`). When a changed file gets a new d.ts signature, Go's
-  `getFilesAffectedBy` emits the d.ts of each importer, one at a time, to
-  see if its signature changed too. After a fresh build every stored
+  `collectFilesAffectedBy` emits the d.ts of each importer to
+  see if its signature changed too (on its threads since ts#64659, one at a
+  time when this was measured). After a fresh build every stored
   signature is a version, so the walk goes through the whole importer
   closure. On T3 Code apps/server one edit made 675 serial d.ts emits, and
   the incremental run took 1.6x the cold run (Go at the pin: 1.4x). A small
@@ -854,7 +625,8 @@ The batch that adds it is not accepted until Theo approves.
   signature (Go's global path): on T3 Code apps/web, after an export change
   of a utils.ts that skips the walk (2.40 s; Go's walk 4.70 s), the next
   body edit of a file with `declare global` took 4.74 s (Go's walk 0.29 s).
-  The diagnostics stay Go's. When an emitting build without declarations
+  The diagnostics stay Go's, but Go can keep an old error after a file is
+  deleted, and ours does not. When an emitting build without declarations
   came in between (one with declarations stores the d.ts hashes again), that
   later run takes Go's walk from the versions, so `affectedFilesPendingEmit`
   also holds the files that import the changed file, and the next emitting
@@ -863,7 +635,9 @@ The batch that adds it is not accepted until Theo approves.
   emitting builds on 91 files (EMIT7 to EMIT9: body edits next to a file
   that affects the global scope), the emitting builds write the same files
   as with Go's walk (`GOPORT_DTS_WALK_FALLBACK=0`) in 43 of 45 cells, and
-  never fewer files in any cell. The other 2 have no declarations (with and
+  never fewer files in any cell. (In 1,250 random projects with edits, 19
+  runs wrote another set of files, one of them fewer files. No old file
+  stayed on the disk.) The other 2 have no declarations (with and
   without `sourceMap`) and run a fresh `--noEmit` build, a `--noEmit` change
   of `Shape` that skips the walk, an emitting build, and a `--noEmit` body
   edit of b5.ts (it imports a.ts). The next emitting build then writes c5.js
@@ -881,7 +655,7 @@ The batch that adds it is not accepted until Theo approves.
   main and with the fallback (`t3-incremental-bench.sh -c web-global`, wall
   medians of 5 runs: 2.40 -> 4.97 s on main, 2.42 -> 5.18 s with it).
 
-`program.rs` defines `SourceFileInfo`, `load`, `bind_all`, the Go
+`program.rs` defines `load`, `bind_all`, the Go
 `Program` methods as free functions with Go snake names (`get_resolved_module(file, name, mode)` ->
 `*module.ResolvedModule` port as `Option<ResolvedModule>` struct with Go
 fields, `get_source_file_for_resolved_module(name) -> Node`, ...), the
@@ -892,16 +666,31 @@ checker pool, and diagnostic sorting. `options.rs` defines Go-shaped
 
 `tsgo`, `goport`, `goport_emit` and `goport_build` compile and report
 through the shared `execute::execute_tsc` (Go execute/tsc.go) and
-`execute::tsc` modules, as Go `tsc` does. `tsgo` returns the Go status.
+`execute::tsc` modules, as Go `tsc` does. `tsgo` returns the Go status, or
+SIGINT or SIGTERM ends it ("Process start").
 `goport` and `goport_emit` return the tsc status (Go
 execute/tsc/emit.go:65): 0 success, 1 diagnostics with emit skipped, 2
 diagnostics with emit not skipped. Under
 noEmit, a program with no emittable file (no inputs, or only `.d.ts`
 files) exits 2. `goport_build` returns the Go build status, which can also
-be 3 or 4. Unported code, any other panic and a worker-thread failure
-exit `execute::tsc::EXIT_UNPORTED` (70, `EX_SOFTWARE`). Go uses 0 to 5 (3
-in cmd/tsc/sys.go:128, 4 in build mode, 5 NotImplemented), so a harness
-must treat a goport exit of 70 as a crash, never as a tsgo status.
+be 3 or 4. Unported code, a failed check of the port (`assert!`,
+`expect`, `std::panic!`) and a worker-thread failure
+exit `execute::tsc::EXIT_UNPORTED` (70, `EX_SOFTWARE`). Go uses 0 to 6 (3
+in cmd/tsc/sys.go:128, 4 in build mode, 5 NotImplemented, 6 cancelled), so a
+harness must treat a goport exit of 70 as a crash, never as a tsgo status.
+
+Two ends have no Rust panic:
+
+- Out of memory: the text `error: out of memory`, and the limit when there is one (`ulimit -v`, `ulimit -d`). Then exit
+  code 2, as Go. The heap has a limit of its own, 32 GiB, which Go does not have (`goport_cell/src/heap.rs`).
+- A full stack: Rust prints `thread .. has overflowed its stack` and aborts, so a shell shows 134. Go exits 2. The frames
+  of the port are smaller, so it needs deeper code for that (`gostd/stack.rs`).
+
+`panic!` in the crates of the port is a macro of `gopanic.rs`: Go
+`panic(text)` for a state that Go does not expect either. The guards treat
+it as a port gap, so a server goes on, but a run of `tsgo` that it ends
+gets the end of Go: `panic: <text>` (without the suffix below) and exit
+code 2.
 
 A site where the pinned Go panics on the same input uses
 `core::go_panic(message)`, not `panic!`. It is not a port gap: the guards
@@ -929,6 +718,10 @@ exit 2, as Go does. With `--singleThreaded` Go emits on the caller's
 goroutine: no suffix, and the API answers the request with the panic.
 `tsc -b` also adds the suffix for its builder goroutine
 (`BuildTask::keep_go_panic`).
+The checkers of a program also run on work groups
+(compiler/checkerpool.go:370, :453, :480), so a Go panic in a check gets the
+suffix where the loading thread waits for the checkers
+(`program::resume_work_group_panic`).
 
 A Go nil dereference is a SIGSEGV that the runtime turns into a panic,
 so Go prints a second line, `[signal SIGSEGV: segmentation violation
@@ -962,23 +755,23 @@ recovered a nil dereference keeps the line (`core::go_after_recover`).
 In that panic case Go's other emit goroutines go on until the process
 ends, so which of their outputs exist varies by timing (a file can also be
 cut to 0 bytes). The port's written files are one of the sets that Go N'
-gave in repeated runs (gopanicout1 `go-model.md`): in the CLI modes, and
-in the API build without the `writeFile` callback or single-threaded,
-every other file in full (the flush leaves out only the panicking d.ts).
+gave in repeated runs. In the CLI modes, and in the API build without the
+`writeFile` callback or single-threaded, this is every other file in full.
+Only the panicking d.ts is not there: the flush leaves it out.
 In the API build with the callback each write waits for a client answer,
 so the panic mostly wins. Both the client's calls and the written files
-are one of Go's results (gopanicout2 `go-model.md`). After the failed
-write, `flush_client_writes` makes the other outputs before the
-declarations and, for a failed declaration output, the rest of its round,
-and no other declaration (`--async`). With sync msgpack, whose calls go
+are one of Go's results. After the failed write, `flush_client_writes`
+makes the other outputs before the declarations and, for a failed
+declaration output, the rest of its round, and no other declaration
+(`--async`). With sync msgpack, whose calls go
 one at a time, every file's first output is called; a failure there
 writes the next file's first output too, and a later failure calls and
 writes the next file's output of its round, and the round's earlier
 writes are lost (`flush_serialized_client_writes`). A failed OS write
 after a `useOS` answer dooms its file one round later, because Go tries
-that write again after it makes the directory: in the next round the
-file's output is called and written, and the next file's output is called
-without its write (gopanicout3 `go-model.md`).
+that write again after it makes the directory. In the next round the
+file's output is called and written. The next file's output is called
+without its write.
 
 The LSP request recover (`Server::recover_guard`) and the API session
 recover are `core::go_recover`: a Go `recover()` sees only its own
@@ -987,6 +780,37 @@ process. The recover logs the port site of a Go panic in place of Go's
 `debug.Stack()` text (`core::go_recovered_stack`), and so does the
 recover of a cross-project queued function
 (`ls::crossproject::panic_occured_text`).
+
+## Where Go stops and the port goes on
+
+For a few rare inputs the pinned Go ends with a panic. Most of these places stop the port in the same way, with
+`core::go_panic` or `core::go_nil_dereference_at`. In the places below the port has an answer, and we keep it. We know
+these. The lines are the ones of `37bcb0e907ba`.
+
+`tsc`, where Go exits 2 with the text of the panic:
+
+| Go | Input | The port |
+|---|---|---|
+| `checker/checker.go:3775` | `export as namespace foo` in a `.d.ts` file that comes first, and a global function `foo` with an overload in a second file and its body in a third one | TS2394, or no error |
+| `checker/checker.go:12012` | a script with `class C { static b = globalThis.a; }` and then `var a = 1;`, when `useDefineForClassFields` is off (the default before ES2022) | TS2729 |
+| `checker/checker.go:19169` | without `strictNullChecks`: `class C { static x; static { this.x = 1; } static y = this.x; }` | no error |
+| `checker/relater.go:1007` | a value without a name of `export type *`, assigned to the type of this module | TS2739 |
+| `checker.go`, `resolveAlias` | `class B { b = { ...n } }` and `new B().b.x`, where `n` is `import * as n` of a module with `export = SomeClass`, and `SomeClass` has a static member `x` or its namespace has an `x`. Without this `x` both stop | no error |
+| `tspath/rooted_path.go:34` | an import such as `"./a https://example.com/?x/y"` | TS2307, or TS2882 for an import without names |
+| `modulespecifiers/util.go:348` | a `.d.ts` file that names a type in a folder `^` of a linked package | `import("pkg/^/x")` |
+| `incremental/buildInfo.go:493` | a build info with `null` in one of its lists | goes on |
+| `build/buildtask.go:118` | `tsc -b -w` with a project that has no config file, and then an edit in another project | builds |
+| `tsoptions/tsconfigparsing.go:1812` | an error about an option of a content mapper, with a negative index | the place of the option |
+
+The language server and the API, where Go answers with an error:
+
+| Go | Request | The port |
+|---|---|---|
+| `checker/services.go:1024` | `getPropertySymbolOfDestructuringAssignment` for a node without a grandparent | `null` |
+| `checker/emitresolver.go:243` | `isImplementationOfOverload` for a function declaration, after `getContextualTypeForArgument` for the same node | `true` |
+| `transpile/fs.go:24`, `:39` | `transpileDeclaration` and `transpileModule`, when the compiler looks for another file or folder | the text |
+| `ls/codeactions_fixmissingtypeannotation.go:332` | a code action with an old TS9011 that fits no node | no action, or another one |
+| `checker/jsx.go:744` | completions in the JSX of an `@example` | a list |
 
 ## Process start
 
@@ -1002,20 +826,24 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   ignored SIGCHLD (the kernel reaps the children of a process that
   ignores it). SIGQUIT, SIGSTKFLT and SIGSYS print the Go name (`SIGQUIT:
   quit`) and exit 2, also when they were ignored at start (PORT: Go then
-  prints the goroutines). SIGINT and SIGTERM go to `notify_context`.
+  prints the goroutines).
   SIGHUP ends the process by SIGHUP, as Go's `dieFromSignal`, unless it
-  was ignored at start (the `SigIgn` line of /proc/self/status; Go then
+  was ignored at start (`goport_cell::signal::is_ignored`; Go then
   keeps it ignored, so a process that tsgo starts gets it ignored too).
   PORT: SIGABRT and SIGTRAP keep their default actions. Other systems keep
-  the default actions.
-- A failed exec of `set_malloc_tunables` (a binary that is gone, for
-  example) leaves SIGPIPE with its default action (std `Command` sets it
-  for the new image). tsgo then gives SIGPIPE a handler that does nothing,
-  so a write to a closed pipe or socket gets EPIPE again, as after std's
-  start and as in Go (a write to fd 1 or 2 still ends the run,
-  execute/tsc/stdio.rs `sigpipe`). Before, a second SIGINT or SIGTERM
-  ended such a run by SIGPIPE: `notify_context` writes to its closed
-  self-pipe.
+  the default actions of all these signals.
+- SIGINT and SIGTERM (all Unix systems, Go cmd/tsc/main.go
+  `runWithSignals`, ts#64085). The first one cancels the context of the run
+  in each mode. The run stops at its next step (`GoProgram::is_cancelled`),
+  so it writes no more files and no statistics, then writes its profiles and
+  ends its content mappers. Then the process ends by the signal, and the
+  status of the run is lost. A second one ends the process at once. When
+  SIGINT was ignored at start (a script that runs `tsc &`), the process exits
+  130 in place of the end by SIGINT. Go waits 1 s before that, the port does
+  not. The main thread waits for these signals and for those above on one
+  pipe (bin/tsgo.rs `wait_signals`). Windows has Ctrl+C, Ctrl+Break and the
+  end of the window or of the session in their place, and the process exits
+  1 (`goport_cell::windows::on_end`).
 - The pid 1 of a PID namespace (`docker run` without `--init`, `unshare
   -pf`, `bwrap --as-pid-1`): the kernel drops each signal with the default
   action that such a process gets from its namespace or sends itself. Go
@@ -1062,31 +890,36 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - PORT: `GOTRACEBACK` does nothing. With `GOTRACEBACK=crash`, Go ends a
   thrown signal or a fatal panic with SIGABRT (`crash`, a core dump) after
   the goroutines; the port exits 2 as with the default setting.
-- The launcher (`launch`) drops the same signals and sends SIGINT,
+- The launcher (`launch`) runs the work in a second process. It exits when
+  the output is written. So nobody waits until the kernel has unmapped the
+  memory. By default it starts only on Linux before 5.9. On a newer kernel
+  `goport_cell::exit` does the same with a child that shares the memory.
+- The launcher drops the same signals and sends SIGINT,
   SIGTERM, SIGHUP and the thrown signals on to its worker. It takes
-  SIGHUP only after the worker has started, so the worker gets the
-  caller's action for it (an exec keeps an ignored signal and gives a
-  caught one its default action). When a signal ends the worker, the
+  them before the worker starts, but not a SIGHUP or SIGINT that the
+  caller ignored, so the worker gets the caller's action for these (an
+  exec keeps an ignored signal and gives a caught one its default
+  action). When a signal ends the worker, the
   launcher ends by the same signal (a pid 1 exits 128 + N). The worker
   gets no environment variable and no file descriptor from the launcher,
   so its children get none: its `arg0` names the launcher, and at exit it
   opens the launcher's end of the pipe through /proc (first with
   `O_PATH`, so the type, device and inode check opens no file of another
   process).
+  - A Ctrl+C reaches the launcher and the worker, and the launcher sends
+    its copy on. The worker counts the signals of its launcher and the
+    others apart. The larger number is how many came.
   - A forwarded signal waits until the worker catches it (its `SigCgt` in
     /proc), so a signal that comes before the worker's handlers does what
-    it does in Go after the start: a plain compile goes on after SIGINT
-    and SIGTERM, and SIGQUIT prints its name and exits 2. The wait ends
+    it does in Go after the start: SIGINT and SIGTERM cancel the run, and
+    SIGQUIT prints its name and exits 2. The wait ends
     2 s after the worker starts (`HOLD_LIMIT`); a later signal goes on at
     once. Each signal waits on its own, so one that waits does not hold a
-    later one: a SIGQUIT that comes after a SIGINT that came before the
-    worker's `notify_context` goes on once the worker catches SIGQUIT.
+    later one.
     PORT: signal-hook sets the handler (the bit) a moment before it
     publishes the action that the handler runs, so a signal sent on in
     between does nothing. Followups9 round b also waited for the worker's
-    threads that started after the registration (then `go-signals`, which
-    startexit1 removed: the main thread now waits for those signals,
-    `wait_go_signals`; and `signal.NotifyContext`). A thread gets its name
+    threads that started after the registration. A thread gets its name
     only when it first runs, so that wait held signals longer: with a
     launcher, an up-to-date `tsgo -b` under CPU load (zbook) lost 110 and
     134 of 1000 SIGQUIT and SIGHUP that came in its first 9 or 19 ms, where
@@ -1107,7 +940,7 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
     launcher takes the code from the worker's exit, which waits for the
     worker's memory to unmap.
   - When the worker cannot start, the launcher runs the work itself.
-    SIGINT, SIGTERM, SIGQUIT and SIGSYS get their default actions back
+    SIGINT, SIGTERM, SIGHUP, SIGQUIT and SIGSYS get their default actions back
     until the run sets its own handlers, as in a run that never was a
     launcher. PORT: SIGSTKFLT does nothing there (signal-hook has no
     default action for it). In a pid 1 they do nothing there, as their
@@ -1152,217 +985,112 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   panics on a thread with no current program.
 - Programs and the program state are read only after load, so they hold
   only thread-safe data (`Arc`, `OnceLock`, `Mutex`).
-- Files bind in parallel, each into its own arena, and join the binder
-  lineage in file order (`program::bind_all`). The ids equal a serial bind.
-  A file version binds once (Go `BindOnce`): a later program version binds
-  only its new file versions and adds them to the same lineage. The
-  program's binder symbols (`program::bound_symbols()`, a `BoundSymbols`
-  guard) are a copy of the lineage in its `VersionTables`, so a release
-  frees them (lsshells M2c). A freeable file version starts and ends on a
-  chunk start (`SymbolArena::end_chunk`), so its ids and the ids after it
-  skip to that start, and its chunks are freed when it dies (M3d). Ids are
-  never used again.
-- Each program has its own checker pool. Each checker is made on its own
-  worker thread and stays there (Go `checkerPool`: 4 checkers, file `i`
-  goes to checker `i % 4`). The loading thread sends jobs and merges the
-  results in file order. `program::release_program` joins the workers of
+- Files bind in parallel (`program::bind_all`). A bind writes only the
+  memory of its file: the symbols, the flow nodes and the bind fields of
+  the nodes. A file binds once (Go `BindOnce`), so a later program version
+  binds only its new files.
+- Each program has its own checker pool. Without `--fast` each checker is
+  made on its own worker thread and stays there (Go `checkerPool`: 4
+  checkers). The weight of a file and its imports decide which checker gets it
+  (Go `getCheckerAssociationsInOrder`, here `ls_program::GoSplit`). With
+  `--fast` the checkers are workers of one store of types and take the files
+  from one queue: see
+  [The store of `--fast`](#the-store-of---fast). The loading thread sends jobs
+  and merges the results in file order. `program::release_program` joins the workers of
   the pool; the released program must not be current on the calling thread.
-- Thread-local state (synthetic nodes, node and symbol ids, lazy JSDoc,
-  caches) is per thread. A worker starts from a copy of the loading
-  thread's state (`WorkerSeed`), so each checker's results depend only on
-  its own files, not on thread timing.
-- Symbol ids: Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
-  `symbolLinkStore`) gives a symbol that has no id a block id: 2^48 + n,
-  from a block of 256 ids that the store's generator takes from the block
-  counter (`ast::SymbolIdGenerator` in `ValueSymbolLinkStore`). An explicit
-  `ast.GetSymbolId` call (node builder, symbol accessibility, key builder,
-  enum relation key, emit resolver, `compareSymbols`, private names, LS,
-  API) gives a global id. A symbol keeps its first id, of either kind. The
-  port gives each kind where Go does. The store is a type of its own, so a
-  read that gives no id does not compile; the 2 reads of a pushed type
-  resolution (`get_noted`) and the parameter memo (`try_get_without_id`)
-  are the named exceptions. Ids reach output: a late-bound name holds an id
-  (`__@k@<id>`), the node builder counts its length toward truncation, and
-  `compareSymbols` compares names as text before ids (the member order of a
-  mapped type over unique symbols). So the block offset is Go's (15
-  digits). Go's node link stores also give block node ids; the port gives
-  none, as no node id reaches output. Each thread keeps both counters
-  (`ast::id_seed`): a lineage cell can hold a block id, so a thread must
-  not count blocks from 0 again. Go's checkers share the counters: a worker
-  skips the global ids that the other checkers' `NewChecker` gave to their
-  own symbols (`program::new_pool_checker`; none at the pin, as
-  `initializeChecker` reads links). It does not skip block ids: only their
-  order and length reach output. It does not skip the ids of binder
-  symbols that `NewChecker` gave (merge error texts): Go gives each of
-  those once in the pool. Go also gives each class with private names an
-  id at bind time (binder.go:375). The port's binds give no ids: the
-  binder notes the class (`FileBindData::private_name_classes`), and
-  `program::bind_all` gives the ids on the loading thread after the binds,
-  before the checkers copy its ids, in Go's `--singleThreaded` bind order
-  (last file first; Go's parallel bind races). The names hold a class key,
-  and the node builder and the API print Go's id (`go_symbol_name`). The 4
-  check-time private name sites give an id to the symbol that they look
-  in, as Go does: the class, or the symbol of the type that the site looks
-  in (`Checker::private_identifier_symbol_name`).
-
-  What is equal to Go and what is not:
-  - One checker (`--singleThreaded`, `--checkers 1`): each id comes where
-    Go's does, and the output of the gate projects is equal. The number of
-    blocks is not always equal: on Effect the port takes about 7% more
-    blocks than Go (linkids1 skeptic trace: Go 4,187, port 4,501; the first
-    difference is early). Only the order and length of block ids reach
-    output, so that output stays equal.
-  - More checkers in one program: each checker has its own id cells, and
-    does not see the ids that the other checkers gave. In Go the id is on
-    the symbol, so a checker sees them. Known gap: the idcarry1 case
-    b4only (a local `unique symbol` `hasInstance` and a mapped type over it
-    and `SymbolConstructor["hasInstance"]`) prints `2; 1` on Go with every
-    checker count (80 of 80 runs), and `1; 2` here with 3 and 4 checkers.
-    The fix is Go's model (one id per symbol for all threads, process
-    counters), which also makes the port's output race where Go's does.
-  - Ids that Go's checkers give at the same time race in Go (a lost
-    compare-and-swap burns an id, `ast/utilities.go:40`); the port burns
-    none.
-- Several programs in one process: Go's counters run on from one program
-  to the next, and a bound file keeps the ids of its symbols. Each checker
-  pool here hands the ids of its checkers back to the loading thread
-  (`program::CheckerPool::carry_symbol_ids`, `ast::carry_symbol_ids`), so
-  the next program's checkers start from them:
-  - `tsc -b` and watch mode (`program::carry_symbol_ids_of_every_pool`,
-    set while a build or a watch cycle runs): every pool made then, when its
-    task is built or before watch mode makes the next program
-    (`program::carry_symbol_ids_of`), or else when its program is
-    released. Each worker logs the global ids that it gave. The merge
-    keeps an id that the loading thread has. Else
-    the worker that gave the symbol an id first wins, by a clock (the ids
-    that the worker gave before it, of both kinds), as the first id wins in
-    Go. Only a pool of more than one worker counts its block ids for the
-    clock (`ast::record_symbol_ids`): each one then takes the other path of
-    `SymbolIdGenerator::next_id` (`at_last`). One worker's log order is
-    its clock order, so a one-checker pool, a `--singleThreaded` program
-    and a `tsc -p` without watch pay nothing per block id. A worker has one
-    generator and only it moves its block counter, so the log does not
-    list the blocks: block k starts k blocks after the counter at
-    `record_symbol_ids`. On a worker that counts its block ids, k * 256
-    block ids come before block k. A worker that does not count them (the
-    one worker of its pool) logs 0 there, as no clock is read. The global
-    counter counts on by the winning global ids and the
-    global ids of the workers' own symbols, in clock order; the block
-    counter counts on by every block, whole blocks in clock order of the
-    takes. The ids are new numbers, so two workers' ids do not collide.
-    With one worker and no id on the loading thread since the pool was
-    made, every id stays. This gives Go's output on the idcarry1 cases
-    build-def (default `#37 #38`, `--checkers 1` and `2` `#38 #39`), w1
-    (watch: default `#39`, `#40`, `--checkers 1` and `2` `#40`, `#41`) and
-    the main Go variant of b2 and build3def. The clock is a model of time:
-    with 4 checkers Go gives `SharedArrayBuffer` a block id before another
-    checker names it, and with 2 checkers the name comes first; the clock
-    picks both.
-  - A pool hands its ids on once, and only when it has no job, so the
-    loading thread does not wait for a check. Projects that Go's builders
-    build at the same time race in Go; here a task that is not built yet
-    when another starts hands its ids on later (idcarry1 privb-def: the
-    port prints `#1 #2 #3 #4`, one of Go's 4 variants; with `--builders 1`
-    both print `#1 #2 #5 #6`). Which tasks are built when another starts
-    depends on timing outside tests, as in Go; a test builds each task to
-    the end before the next one starts.
-  - wasm makes each checker of a pool at its first job. Before a pool
-    that carries hands its ids on (when its task is built or watch mode
-    makes the next program, when its program is released, and before the
-    next `--singleThreaded` pool takes them), it makes each checker that
-    had no job (`program::make_unmade_checkers`), with the pool's program
-    current and outside the `POOLS` borrow. Go makes every checker of a
-    pool at once
-    (checkerpool.go:367), and a native worker makes its checker when it
-    starts, so the ids of each `NewChecker` count. A checker has no job
-    when a syntax error stops the check (program.go:2066) and it owns no
-    emitted file.
-  - A one-checker pool of a `--singleThreaded` program (on the command
-    line or in the project tsconfig, `program::single_threaded`) also
-    hands its ids on when the next such pool is made or the next such
-    program binds, after its jobs. With more `tsc -b` builders the pool of
-    each such project first waits for the check and emit of the last one
-    (`symbol_id_carry_start`), so their checks run one after the other,
-    where Go's builders run them at once. This is a speed cost only.
-  - The API `emitProgram` of a project whose tsconfig has
-    `"singleThreaded": true`. Its one-checker compile pool is on the
-    dispatch thread. When the pool stops or the next such pool is made, and
-    the dispatch thread gave no ids after the pool was made, the dispatch
-    thread counts on from the ids of the emit. Such a pool, outside `tsc -b`
-    and watch mode (`program::IdCarry::only_from`), keeps no log: its
-    worker's ids keep their numbers, and its counters become the dispatch
-    thread's. So the API symbol handles
-    (symbol ids) that come after are larger. The handles that the client
-    already has do not change. Go emits with the project's checkers, which
-    share the one counter with the other requests, so its later handles
-    also count on after an emit, but not by the same number.
-
-  Other API pools and the language server's programs and search threads
-  do not carry ids: each program's checkers count from the loading
-  thread's ids. This includes the API build orchestrator (`handleBuild`,
-  ts#64158): it builds `tsc -b` tasks but does not call
-  `carry_symbol_ids_of_every_pool`, so only its one-checker
-  `--singleThreaded` pools carry, as above. Go's builds there share the
-  process counters with the other requests, so a later build counts on
-  from the ids before it. Known gap; no test covers it.
+- Every thread can read the nodes of every parsed file, and of a synthetic
+  tree while its owner lives (`ast/heaps.rs` has the owners). A worker
+  starts with the current program and its tables (`WorkerSeed`).
+- Symbol ids: as in Go, the id is on the symbol (`SymbolId::go_id`), and the
+  first id stays. Go has two kinds (ts#64711). A read of `valueSymbolLinks` or
+  `mergedSymbols` (ts#64869, each a Go `symbolLinkStore`) gives a symbol that
+  has no id a block id: 2^48 + n, from a block of 256 ids that the store takes
+  (`ast::SymbolIdGenerator`). An explicit `ast.GetSymbolId` call (node builder,
+  symbol accessibility, key builder, enum relation key, emit resolver,
+  `compareSymbols`, private names, LS, API) gives a global id. The port gives
+  each kind where Go does: `Checker::value_symbol_links` and
+  `Checker::get_merged_symbol` give the block ids. So most global ids are those
+  of the classes with private names, from the bind. The `_without_id` forms are
+  for a read that Go does not make, or makes after another one of the same
+  symbol (a pushed type resolution).
+  - Go's id has 64 bits, the port's has 32, and a language server gives
+    559,616 for one edit of a large file. So the key of a symbol is its place
+    in memory (`get_symbol_id`), and the id is only for what Go shows
+    (`symbol_number`, and `symbol_handle_number` for the API). The ids are
+    Go's for the first 2^29 of a process. Then only the symbols of files take
+    ids from the counter of all checkers. Each checker counts its own symbols
+    alone, after those of files. In Go the time decides: `compareSymbols` came
+    to the ids of two symbols in 16 of 102,532 corpus runs and never in the
+    LSP and API batteries, and each time the symbol of the file was first.
+  - Ids reach output. A late-bound name holds an id (`__@k@<id>`), the node
+    builder counts its length toward truncation, and `compareSymbols`
+    compares names as text before ids (the member order of a mapped type over
+    unique symbols). So the block offset is Go's (15 digits).
+  - Go's node link stores also give block node ids. The port gives none, as
+    no node id reaches output.
+  - Go gives each class with private names an id at bind time
+    (binder.go:375). A bind here gives no ids: the binder notes the class
+    (`FileBindData::private_name_classes`), and `program::bind_all` gives the
+    ids on the loading thread after the binds, in Go's `--singleThreaded`
+    bind order (last file first; Go's parallel bind races). The names in our
+    symbol tables hold a class key. So each text of `symbol.Name` that
+    somebody can see, and each order of names, uses `Checker::go_name`. A
+    property that is made from a literal type has such a name and no
+    declaration, so `go_symbol_name` (code without a checker) is only for the
+    symbols of files. The 4 check-time private name sites give an id to the
+    symbol that they look in, as Go does
+    (`Checker::private_identifier_symbol_name`).
+  - With one checker each id comes where Go's does. With more checkers, or
+    with more builders of `tsc -b`, the ids depend on the timing of the
+    threads, as in Go.
 - One thread can hold checkers of several programs (the language server's
   dispatch thread). Make a checker's program current while the checker runs
   (`core::enter_program`): the `program.rs` functions that checker code
-  calls read `prog()`. The ids of the symbols that a checker adds are kept
-  per checker arena (`SymbolArena::for_checker`, `ast::get_symbol_id`), and
-  the module specifier caches per program (`modulespecifiers/host.rs`), so
-  checkers of different programs do not share them.
+  calls read `prog()`. Each program has its own module specifier caches
+  (`modulespecifiers/host.rs`).
 - The Go frontend program is not thread-safe. Only the loading thread reads
-  it (one frontend per program version); checker code reads the copies in
-  `program::go_frontend::GoSharedState`.
+  it (one frontend per program version); checker code reads the maps that
+  it shares with `program::go_frontend::GoSharedState`.
 - Emit (`emitter/`, `transformers/`, `printer/`, `bin/goport_emit.rs`)
-  runs each file on its checker's thread with no checker borrowed
+  transforms each file on its checker's thread with no checker borrowed
   (`program::run_on_checker_threads_for_files`); the emit resolver borrows
-  the checker itself.
-- Each program also has an emit pool (not in Go; `program::send_emit_pool_jobs`):
+  the checker itself. The files of one checker go in reverse file order, as
+  in Go (ts#64922), JS transforms first, so each checker gets the same calls
+  in the same order with and without the emit pool. Each file has one emit context, which
+  owns the memory of its nodes (`ast::heaps::NodeMemory`). A file that is
+  done clears its memory and gives it to the next file
+  (`program_emit::SpareMemory`).
+- Each program also has an emit pool (not in Go; `program::emit_pool_sender`):
   up to 32 threads with no checker, one per core, made on the first emit
   that uses it. There is no pool when the cores are not more than the
   checkers: then it has no spare core and only slows the checker threads.
-  The JS part of a file goes there when its transforms make no checker
-  call (`emitter::emitter::js_emit_needs_checker`: Go's binder
+  The pool prints and writes each file after its transforms
+  (`program_emit::FilePrint`), so the checker goes on with its next file.
+  Any thread can read the nodes, so a print job takes the tree as it is.
+  The outputs of a file are written in Go's order (map, JS, declaration
+  map, d.ts).
+- The whole JS part of a file runs on the pool when its transforms make no
+  checker call (`emitter::emitter::js_emit_needs_checker`: Go's binder
   reference resolver case of `getScriptTransformers`, and no enum in the
-  file). The d.ts part, and a JS part that needs the checker, stay on the
-  checker thread, so each checker gets the same calls in the same order.
-  The pool's emit resolver panics on every call
+  file). The emit host and the emit resolver of the pool have no checker
   (`emitter::no_checker`), so a wrong rule ends the run (exit 70) and
   cannot change an output. The binder reference resolver reads the
   program's binder symbols (`transformers::reference_resolver::BinderSymbols`),
-  on every thread. A d.ts part waits for its file's JS part before it
-  writes, so a file's outputs are written in Go's order. It also waits for
-  the JS transforms before its own transforms, and imports what they wrote
-  on parse-tree nodes (ts#64649: Go runs both parts of a file in one emit
-  context; `printer::emit_context::ParseEmitNodes`). A file whose two
-  parts run on its checker (the twins below) does the same. The pool is off
-  with `--singleThreaded`, `--generateTrace`, an emit called on a checker
-  thread and `GOPORT_EMIT_THREADS=0` (the variable sets the thread count,
-  also when no core is spare).
-  With `noEmit` or `emitDeclarationOnly` no JS part moves. An emit that
-  moves no JS part runs as with the pool off and makes no pool. The
-  language server does not emit through `program_emit`.
-- While the emit pool is on, each checker thread also has a twin (not in
-  Go; `program::send_dts_twin_job`): a thread with no checker that prints
-  and writes the parts whose transforms ran on the checker, so the
-  checker goes on with its next file. The d.ts part of a split file prints
-  there. So do both parts of a file whose JS transforms call the checker
-  (jstwin1, `program_emit::emit_on_twin`): the checker runs the JS
-  transforms, then the declaration transforms, as before, and the twin
-  prints and writes the JS part, then the d.ts part, in Go's order (map,
-  JS, declaration map, d.ts). Each job brings the transformed tree, a copy
-  of the synthetic nodes that it reaches (`PrintPack`) and the side
-  tables of its emit context. The twin's emit host has no checker, so a
-  checker call in a print ends the run (exit 70). A panic in the
-  declaration transforms goes on after the twin wrote the JS part, as in
-  Go. A panic in the JS print on the twin comes after the checker ran the
-  declaration transforms, which Go does not run then (`emit_on_twin` says
-  what differs). A forced emit and a builder signature emit stay on the
-  checker. `GOPORT_DTS_TWIN=0` turns the twins off.
-  `GOPORT_DTS_TWIN_CHECK=1` also prints each part on the checker, and the
-  twin panics when its writes differ.
+  on every thread. The d.ts transforms of such a file wait for its JS
+  transforms, and import what they wrote on parse-tree nodes (ts#64649: Go
+  runs both parts of a file in one emit context;
+  `printer::emit_context::ParseEmitNodes`). Its d.ts print waits for the
+  JS part.
+- After a panic in the transforms of a file, Go writes no output of it.
+  Here a JS part that ran alone on the pool is written.
+- The pool is off with `--singleThreaded`, `--generateTrace`, an emit
+  called on a checker thread and `GOPORT_EMIT_THREADS=0` (the variable
+  sets the thread count, also when no core is spare). The language server
+  does not emit through `program_emit`. An emit of the API does, with checkers of its own, when its threads can know the
+  files of the client (`can_emit_on_threads` in `api/session_p2.rs`). It runs on one thread, with the checkers of the project,
+  when the client has callbacks or a full file system, or when its layer has links, removed paths or a package.json. For
+  TypeORM that takes 1.7 to 1.9 s (Go: 1.0 to 1.2 s), and 0.37 to 0.43 s with threads (Go: 0.82 to 1.07 s; commit
+  `1e55d084c`).
 - The content mapper host is dispatch-thread state (`contentmapper`
   module docs). Each mapper connection (`contentmapper::muxconn::MuxConn`)
   reads on its own thread, as Go's `AsyncConn.Run` goroutine does, and
@@ -1385,8 +1113,7 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   gets the stack size of `gostd::stack::max_stack_size`: 1 GiB, the Go
   maximum goroutine stack. A Rust stack does not grow, so it is reserved
   at the start. Under an address space or data limit (`ulimit -v`,
-  `ulimit -d`), the size is 1/64 of the limit and glibc malloc gets one
-  arena (`ThreadBudget::glibc_tunables`), so the threads start and the
+  `ulimit -d`), the size is 1/64 of the limit, so the threads start and the
   heap keeps room. The 1/64 share does not count the threads, so with many
   checkers a run under a low limit can still fail where Go runs (see
   `gostd/stack.rs`).
@@ -1424,11 +1151,210 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   iterates a set in random order). On T3 Code apps/web after a contracts
   change (327,661 references), the loading thread's own work in the change
   loop went from about 29 ms to about 16 ms.
-- Transformers return factory (synthetic) SourceFiles. `source_file_info`
-  and the printer's identifier set map one to the parsed file with the same
-  path (Go `copyFrom`). `get_ecma_line_starts` caches its line map by node,
-  because all synthetic nodes share one file index. Read fields that the
-  transforms set with `source_file_parser_fields`.
+- Transformers return factory SourceFiles. A SourceFile that a factory
+  makes from another one shares its `SourceFileInfo` (Go `copyFrom`), so
+  every `source_file_*` function works for both. A transform writes to the
+  fields with `update_source_file_info`. A read of a factory SourceFile
+  takes a global lock, so do not do it for each node.
+
+## The store of `--fast`
+
+With `--fast` the checkers of a program are *workers*: they share one store of types (`checker/worker.rs`). A
+type, a relation or a signature that one worker has made is there for all of them. They take the files from one
+queue, and each file is a *job* (`checker/file_job.rs`, `program/fast_check.rs`). The answer for a file must not
+depend on the worker, on the other files, or on time.
+
+The code of the checker is the same in both modes. Without `--fast` (*exact mode*) each checker shares nothing,
+and each value goes to its field at once, as in Go. So new checker code always follows the rules below. To test
+the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs in exact mode.
+
+**`--fast` is exact mode for a small program**, and in some other cases. Six places decide:
+
+- `Size::pays_for_store` (`fast_mode.rs`): how large is the program, and how large is its largest file.
+- `has_cores_for_store` (`fast_mode.rs`): a process with 4 or fewer CPUs has no store. The affinity mask and the limit of
+  the cgroup count. `--checkers N` with N over 1 has one all the same.
+- `has_files_to_share` (`program.rs`): the options `--singleThreaded`, `--checkers 1` and `--generateTrace`, and a
+  process that has used more than half of its table of costs (a long `--watch`).
+- `depends_on_split` (`effect/rulerunner.rs`): the Effect rule `apiStabilityLeak`, and the option `skipDisabledOptimization`.
+- `note_busy_depths` (`execute/build/orchestrator.rs`) with `Size::pays_beside_others`: in `tsc -b`, a project that is not
+  large, when it runs beside three others.
+- `leave_store` (`program.rs`): the program leaves the store later, for example after an edit with old build state, or
+  when a syntax error or an option error means that no file is checked.
+
+A small test program with `--fast` shows nothing about the store, and on a small machine no program does. Set
+`GOPORT_STORE_THREADS` in each test of the store: this and two other switches below turn it on for each size and each machine.
+The training of the release build (`scripts/goport/pgo-train.sh`) sets it too, because it runs on one CPU. Without it the code
+of the store has no profile, and the build makes it small and slow. So look there when you change one of these places.
+
+Four words:
+
+- A **fact** is a value that the checker computes at the first read and then keeps. Examples are the type of a
+  symbol, the members of a type and the result of a comparison. Its place is a **slot**.
+- **Unfinished state** is a thing that is still being computed. It can be a mark "in work", or a type on the
+  resolution stack. It can also be the contextual type of an outer expression, or a comparison that is assumed to
+  be true.
+- A fact is **final** when it does not depend on unfinished state. Only final facts go to the other workers. The
+  others stay **private** until the outer computation ends.
+- A computation is **lost** when another worker was faster. It leaves nothing, and its caller goes on with the
+  value of the other worker.
+
+So a worker waits for no other worker, with one exception: the variances of types that refer to each other
+(`checker/variances_in_work.rs`). They can take 100 ms, so a second worker waits for them and helps.
+
+`checker/frames.rs` and `goport_cell/src/frames.rs` have the details in their heads.
+
+### A fact
+
+```rust
+let mut t = self.get(slot);
+if t.is_nil() {
+    let frame = self.begin_fact(slot);
+    let value = self.compute(..);
+    t = self.finish(frame, slot, value);   // from here on use `t`, never `value`
+}
+```
+
+| The fact | Calls |
+|---|---|
+| can read unfinished state | `begin_fact(slot)` before the first mark or read, `finish(frame, slot, value)`, or `end(frame)` where there is no value. Each way out ends the frame, also an early `return` |
+| has a mark in Go ("in work") | `begin()`, `set_unfinished(slot, mark)`, then `settle(frame, slot, value)`, not `finish` |
+| has a mark, and who reads it gets another answer (a circle) | the same with `set_unfinished_cycle(slot, mark)` |
+| makes an identity: a declared type, a type parameter, a type reference | `finish_final(frame, slot, value)`, or `set_final(slot, value)` without a frame |
+| reads only syntax, its key and final facts | no frame, `set_final(slot, value)`. This is the cheapest form |
+| makes no mark, no error and no stack entry | `begin_light()`, `set(slot, value)`, `end_light(light)` |
+| is mostly nil | read it with `get_optional(slot)` |
+
+### Rules
+
+1. Go on with the value that the call gives back. It can be the one of another worker.
+2. Code that reads something open (a mark, a stack, a context) calls `sees_unfinished(time)` with the time of that
+   thing.
+3. An object has all its fields before its handle goes into a slot or a table. After that nobody writes to it, but
+   to its slots. A list or a table that others can see never gets a new entry: make a new one and publish it.
+4. An object that is found by its content has nothing that its key does not decide.
+5. Report an error with `add_error`, and before `finish`. Each other change of the job goes through `FileJob` too:
+   when the computation is lost, `FileJob::undo` takes the change back. A push to another list of the checker
+   inside of a computation is a bug.
+   An error that Go gives each caller with an error node is no part of a fact whose key has no such node. So
+   add it after `finish` (`get_iteration_types_of_iterable`), or it stays when the caller is lost.
+6. A change of open state that is older than the computation (an inference in the context of an outer call) needs
+   `changes_older(time)` before it.
+7. Where Go writes a field in several steps, a run inside of the computation changes the same field. Keep that.
+8. Nothing is ordered by `id()` or by a handle (`bits()`), and no text shows one. This is so for the key of a table too,
+   when its order decides something. Where Go orders by id, see `shared_rules.rs`. For two types that this job made,
+   `number()` is their order.
+9. An error that Go gives one time for each name goes through `report_once`. Whether a circle is an error is
+   `reports_circles()`, not `no_implicit_any`.
+10. A run that replaces a value which somebody can have read calls `lazy::change()` before and after it, as
+   `run_with_inference_blocked_from_source_node` does. An object that keeps a mapper counts in `mapper_owners`.
+11. Ask the checker with a node of the parse tree (`emit_context.most_original(node)`) when it keeps the answer. A node
+   of an emit tree dies with the emit.
+12. A cache that is not a fact is one of two kinds:
+   - It ends with the computation: it keeps `low_for_cache()` with its value, gives it to `depends_on` at each
+     hit, and is in `clear_unfinished_caches`.
+   - It lives longer: it keeps a value only when `unfinished_reads()` and `asks()` did not move while the value was
+     computed. (`asks()` counts what a job notes about its own order.) `infer_memo`, `union_calls` and
+     `applicable_index_infos` are of this kind.
+13. A cache that gives back an instantiation must count it (`checker/costs.rs`), or TS2589 gets lost.
+14. An early answer that comes from a counter or from a depth of this job looks at no type. So it calls `never_final()`, or
+   another job takes it for a fact.
+15. A note such as "I have asked this before" is right for another job only when the value of the question is public. So
+   look at the slot of the value (`ready()`), not at the note. In the same way, a short way of the store can leave out a
+   question of Go only when the value that Go asks for is public. Else it can hide a circle, and its error is lost.
+
+### When the answer can depend on other files
+
+A second check costs time. So first try to settle the question where it is. When both answers end in the same
+result, there is no question. `settle_doubt` does this for a comparison, and `try_out` runs a computation and takes it
+back. When the results differ:
+
+| Case | Call | What happens |
+|---|---|---|
+| A limit of Go, or an error that only the first asker gets | `reach_limit()` | all workers stop, and the whole program is checked again as in exact mode |
+| A limit where Go reports no error | `reach_silent_limit()` | this file is checked again by a new checker |
+| Which file asked first, or made an object first, decides | `first_decides()` | the same |
+| The same, but no error and no limit shows it | `note_first(question, answer)`, from **each** file that asks, also when its value stays private | when the files got two answers, new checkers ask in the order of Go |
+| A value needs itself | `cycle_decides()` | the file is checked again from the end, see `fast_check.rs` |
+| Only who reads a value finds an error, for example while it makes a text | `report_to_reader(compute)` | each reader finds it. For another file it is a doubt |
+| Go drops an error that it finds inside of another error | `hide_error(error)` | a doubt about the file of the error |
+| The result is right only for this job | `never_final()` | nobody else gets it |
+
+Three questions of this kind are easy to forget, because Go does not show them in one place:
+
+- Go asks for the restrictive form of a conditional type when it makes an outer conditional type. A job that *finds* the
+  outer type has not asked. So a comparison that uses the constraint of the inner type is a sign
+  (`need_distributive_constraint`, `note_who_asks_first` in `job_order.rs`). Each value says what its computation has asked
+  for (`asks.rs`). A value with more than 1,000 questions stays in its file.
+- The first file decides where a chain of constraints is cut (`base_constraint_of_start`).
+- Go gives the names of a parameter pattern the type of the parameter, when this checker has asked for it before, and the
+  type of the default value if not. In a store another job can have asked (`has_type_of_initializer`).
+
+A *doubt* (`FileDoubt`) is about another file. This job has found an error or a use there, and the check of that file can
+find something else. When the job of that file does not settle it, the file is checked again.
+
+The checks after a sign or a doubt are in `program/fast_check.rs`:
+
+- `check_alone`: a new checker first checks the files that one checker of Go has before this one, then the file. It shares
+  nothing. When these are too many, it takes only a few of them (`files_to_check_before`). Then its answer only tells if the
+  order shows: when it is another one, the whole program is checked again.
+- `check_in_lines`: the same for all files with a circle in one part of the program, and for a file with a doubt.
+- `most_work` is the budget of these checks. It counts types, symbols and instantiations, not time, so it is the same in
+  each run. When it is used up, or when an output depends on the order, the whole program is checked in exact mode
+  (`program/second_check.rs`), with the 4 checkers of Go or with `--checkers N`.
+
+### The order of two types
+
+Go compares the ids of two types in some places: is a type nested too deep, which type of an identity comparison comes
+first, does a walk of constraints repeat. In a store a type of another job has no order for this job. The rules are in
+`job_order.rs` and `shared_rules.rs`:
+
+- `is_newer` answers when each order of the files gives the same answer. The types of the start are the oldest. A type
+  that contains the other one is newer. The three marker types of a generic type have a fixed order. For two types that
+  this job made, the order of this job decides, and the result is `never_final()`.
+- Else the question is open. A comparison (`settle_doubt`) or an inference (`infer_in_doubt`) runs again with the other
+  answers. When it ends in the same way, nothing is left. When it does not, or takes too long, that is `first_decides()`.
+- An open question in other code goes to `order_is_open`. Then the job checks the whole file again with the other answers
+  (`check_in_other_order`).
+- A chain of types that grows, such as `Box<Box<Box<..>>>`, is nested when enough of its levels stand in the order in
+  which this checker made them (`levels_in_seen_order`). Go counts in this order, too.
+- A test of the variances of a circle of types begins with no open results (`try_variances`). Two lists of variances say
+  the same when they differ only at a parameter that relates each type (`say_the_same`). Go keeps each failure of such a
+  test, also one from the time when a type of the circle had another result: `add_odd_failures` adds these.
+- A run with other answers is a *guess* (`guess` in `shared_rules.rs`). A function that asks again inside of a guess counts
+  this as work (`is_guess`, `count_work`) and gives no answer at the limit. Without this the work doubles with each level of a
+  chain, and the check does not end.
+- All guesses of a file have a limit (`MOST_GUESSED`). After it, the file is checked again (`first_decides()`). Its questions
+  about other files have a smaller one (`MOST_FOR_OTHERS`). After it, `find_for_others` has no answer.
+
+Each new place where Go compares two ids needs one of these calls.
+
+### Find a wrong fact
+
+All switches are for tests. Use the small program that fails, `--fast`, and a build with debug assertions
+(`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`). Such a build stops at a frame that nobody ends, and at a write to
+an object that others can see.
+
+1. `GOPORT_STORE_THREADS=1`, then also `GOPORT_STORE_ORDER=rev` or `=<seed>` (another order of the files). A fault
+   here is a missing call, not a race.
+2. `GOPORT_STORE_THREADS=1 GOPORT_STORE_WORKERS=2`: two workers take turns in one thread, so each run is the same.
+3. `GOPORT_STORE_THREADS=16`, at least 20 runs. A fault only here is a race. With `--features stress`,
+   `GOPORT_STORE_PAUSE=<seed>` stops the threads at random places, `GOPORT_STORE_LOSE=<n>` loses one of `n`
+   statements, and `GOPORT_STORE_REDO=1` checks each program a second time, as after a limit.
+4. `GOPORT_STORE_PRIVATE=<kind>,<kind>` keeps the values of these kinds in each worker. Take half of the kinds,
+   then half of that, until you have the kind that is wrong. The kinds are the names of `Place` in `frames.rs`.
+5. `GOPORT_RECHECK=<part>:<seed>` computes one of `part` final facts again at the end and compares it.
+6. `GOPORT_STORE_ASK=<seed>:<count>` (a debug build) asks random questions before each file, as another thread does. The
+   output must be the same as without it.
+7. `GOPORT_STORE_STATS=1` prints the lost computations, the private values, and why a file or the program was
+   checked again. `GOPORT_SHARED_RULES=<names>` turns on only these rules of `shared_rules.rs`.
+
+The real projects of the benchmark are not enough to test a change here. Random programs with circles of types over
+several files found faults that no project showed. So also run all test cases of TypeScript with
+`GOPORT_STORE_THREADS=16` and `=2`, and random programs against Go. A wrong answer is one that Go gives with no number
+of checkers. Go's own answer can change with `--checkers` or with the order of the files.
+
+A change of code that exact mode runs too must not change its counts: compare `--extendedDiagnostics` with Go for 1, 4
+and 16 checkers.
 
 ## Release builds
 
@@ -1440,77 +1366,27 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   It inherits `release` and adds `lto = "fat"` and `codegen-units = 1`.
   Other crates keep the default release settings. The binaries land in
   `<target>/goport/`, not `<target>/release/`.
-- Allocator: glibc malloc is the default. `bin/goport.rs`
-  `set_malloc_tunables` re-execs once with `GLIBC_TUNABLES` set; `tsgo` and
-  `goport_build` have copies. `top_pad=67108864` makes each thread heap
-  read-write in full when glibc makes it, so THP `always` maps it with
-  2 MiB pages. Without it, glibc before 2.44 (cup2, alvin) grows the heaps
-  in 4 KiB steps and every new page faults. On cup2 the settings cut
-  `tsgo` wall time by 26% to 42% (perf9 round 1). `arena_max` and the
-  parse and bind thread caps come from one budget (`program::ThreadBudget`),
-  which each binary installs at start. `goport` and `tsgo`
-  (`ThreadBudget::one_program`) have one arena for each thread that is
-  alive while the checkers run: 6 in `goport`, 7 in `tsgo` (its signal
-  thread). The parse mallocs most, so it runs at most 5 threads (4 workers
-  and the loading thread), which fit these arenas; with 8 parse threads at
-  16 cores the parse threads shared arena locks. A large program (128 or
-  more root tasks, `program::note_program_load`: hono, zod, effect,
-  elysia) adds up to 3 parse workers at 8 or more cores, and the budget
-  has one spare arena for each (9 in `goport`, 10 in `tsgo`). The bind
-  mallocs little: a large program binds on 8 threads, which share arenas.
-  When the process may run on 16 or more physical cores (the CPUs of
-  `Cpus_allowed_list` with SMT siblings counted once), a large program
-  parses on 16 threads (15 workers) and binds on 16 threads; the arenas do
-  not change.
-  A program that is not large (query) binds on 4 threads when there are
-  spare arenas, so its bind threads take the arenas of the ended parse
-  workers and it makes no more arenas than with 6 or 7 (query at 16
-  threads with 8 bind threads: 10 arenas, +4 MB). `goport_build` (about 20
-  threads per program) and bins that install no budget keep
-  `ThreadBudget::WIDE`: 8 parse and 8 bind threads, 16 arenas in
-  `goport_build`. Each arena in use raises peak RSS. Keep query peak RSS
-  under 1.15 times Go tsgo (119 MB, so 137 MB): at 16 cores `tsgo` has 129
-  to 132 MB (7 parse threads with 10 arenas: 143 MB). jemalloc and
-  mimalloc have the same speed as these settings on cup2 but more RSS
-  (jemalloc query 143 to 153 MB), so the `jemalloc` feature stays off.
-- PGO: `scripts/build-pgo.sh [out-dir]` does an instrumented build
-  (`-Cprofile-generate`), trains on query, hono, zod, effect, elysia and
-  about 200 corpus cases (plus `tsgo --noEmit` on the five projects and
-  `goport_emit` on query and hono), merges with `llvm-profdata` and builds
-  with `-Cprofile-use`. Output must stay byte-identical to the plain
-  `goport` build; verify the PGO binary like any other. The gate does not
-  run `tsgo`, so check it separately. The binaries (with `tsgo`) land in
-  `<out-dir>/target-use/goport/`.
-  Round 5 (1.95): 9% faster on query and 12 to 15% on hono, zod, effect and
-  elysia, with the same peak RSS.
-  Retrain when the allocator or hot code changes.
-- PGO toolchain: the script sets `RUSTUP_TOOLCHAIN=1.95.0` unless it is
-  already set. The system `llvm-profdata` is LLVM 22, which matches rustc
-  1.95 (LLVM 22). rustc 1.93 (LLVM 21) cannot read the indexed format 13
-  that LLVM 22 writes, and it only warns and builds without the profile.
-  The script checks that `llvm-profdata` is not newer than rustc's LLVM and
-  stops on a mismatch. For another toolchain, use
-  `rustup component add llvm-tools` or set `LLVM_PROFDATA`.
-- BOLT: `scripts/build-bolt.sh <bin-dir> [out-dir]` makes BOLT copies of
-  `tsgo` and `goport`, normally of the PGO bins. It runs on zbook (perf
-  LBR samples; perf cannot profile on cup2 or alvin): it records the five
-  projects at 4 cores and 16 threads, then runs `perf2bolt`, `merge-fdata`
-  and `llvm-bolt`. BOLT uses relocation mode (it also orders functions)
-  when the bin has `.rela.text`; the PGO use build links with
-  `--emit-relocs` for this. The script writes the BOLT bins only when their
-  stdout, stderr and exit code equal the input bins on every run. BOLT
-  rewrites machine code, so run the gate, the language-server batteries and
-  the `tsgo` stdout check against Go tsgo on the BOLT bins. `build-pgo.sh`
-  `PGO_LINK=nopie` or `static` links a non-PIE bin, like Go tsgo; BOLT
-  refuses static bins. Round 3 on cup2 (PGO with `PGO_LINK=nopie`, then
-  BOLT, against the plain `goport` build of the same source): query 15 to
-  20% faster, hono 13 to 20%, zod 13 to 18%, effect 21 to 24%. BOLT alone
-  (against the PGO bins) gave 0 to 9%.
+- Allocator: `parts/goport_cell/src/alloc.rs` is the global allocator of the
+  binaries and of the wasm module (see its header). `thp.rs` beside it
+  decides about huge pages on Linux. Each binary calls `alloc::start` first
+  in `main`. The parse and bind threads come from `program::ThreadBudget`,
+  which each binary installs at start: one thread for each core, at most 8
+  to bind and 8 to parse, or 12 to parse in `goport` and `tsgo` (the loading
+  thread included). In those two a large program (128
+  or more root tasks, `program::note_program_load`: hono, zod, effect,
+  elysia) parses and binds on 16 threads when the process may run on 16 or
+  more physical cores (the CPUs of `Cpus_allowed_list` with SMT siblings
+  counted once).
+- Release build: `scripts/build-release.sh <out-dir>` (its header has the steps, its comments the reason of
+  each flag). It trains on the set of `scripts/goport/pgo-train.sh`. Output must stay
+  byte-identical to the plain `goport` build; verify the release tsc like any other.
+  It uses the llvm-tools of its own toolchain: an `llvm-profdata` of a newer LLVM
+  writes a profile that rustc cannot read, and rustc then only warns.
 
 ### Panic frames of a stripped tsc
 
-release.yml strips the Linux and macOS tsc and keeps the unstripped tsc as
-the `unstripped-tsc-<platform>` artifact (90 days). The tsc has no DWARF, so
+release.yml strips the tsc and keeps the unstripped tsc as the
+`unstripped-tsc-<platform>` artifact (90 days). The tsc has no DWARF, so
 its frame names come only from the symbol table.
 
 The API and IPC panic answers (`panic: <value>`, then the stack), the LSP log
@@ -1549,21 +1425,22 @@ grep -oE '0x[0-9a-f]+ - <unknown>' trace.txt | while read -r a _; do printf '%#x
 functions, but LLVM does not demangle the legacy Rust names of a stable
 build (`$u7b$`, `::h<hash>`). `addr2line` (binutils) does.
 
+On Windows use the unstripped tsc.exe of the same release: the trace has no id.
+`llvm-nm -C tsc.exe` gives the address in the file, and
+`llvm-symbolizer --obj=tsc.exe` names each address minus the offset minus 1.
+The build has DWARF names and no PDB file, so WinDbg and Visual Studio show
+addresses only.
+
 Not tested:
 
 - macOS: check the id with `dwarfdump --uuid tsc`. Then use the same lookup
   with `llvm-nm -C` and `llvm-symbolizer`, or `atos -o tsc -l <0x100000000 +
   offset>`.
-- Windows: the names are in `tsc.pdb`, and release.yml does not keep it. To
-  name Windows frames, the release must keep the PDB, and the trace must
-  print its id (the CodeView GUID and age), which the port does not read.
 
 ## Style
 
-- No `unsafe`. No new dependencies beyond these: `bumpalo` (the AST arena
-  in `ast/store.rs`) and the optional `tikv-jemallocator` (feature
-  `jemalloc`). Lints are relaxed crate-wide; still write clean Rust.
-- Keep a `// Go: file.go:LINE funcName` comment above each ported function.
+- No `unsafe` outside `parts/goport_cell` (the kernel). No new
+  dependencies. Lints are relaxed crate-wide; still write clean Rust.
 - Use `#[allow]` sparingly; do not add crate attributes.
 
 ## Language service
@@ -1571,28 +1448,12 @@ Not tested:
 These rules add to the rules above for the language-service port: Go
 `internal/{ls,lsp,project,format,astnav,api,fswatch,jsonrpc}`,
 `cmd/tsc` (`cmd/tsgo` before pin N), and the small parts of other packages
-they need. The wave plan is `target/continuation-r97-goport/ls-port/plan.md`
-in the main checkout. Where this section and a rule above differ, this
-section wins for these files.
+they need. Where this section and a rule above differ, this section wins
+for these files. The work plans of this part of the port are not in git.
 
-The shared-shape sections of the area maps in the same directory are also
-binding, except where this section says otherwise: `map-lsproto.md` section
-3, `map-ls-completions.md` section 2, `map-ls-navigation.md` section 2,
-`map-ls-edits.md` section 3, `map-project.md` section 4 and the U1 contract
-in `map-watch-api.md`.
-
-### Ownership
-
-- A unit owns the files the plan lists for it. Some units own several new
-  files. A few also own one existing file for one wave. Write nothing else.
-- Root (the integrator) owns `lib.rs`, every `mod.rs`, the `mod` lines of
-  the module-root file `program.rs`, `Cargo.toml` and `Cargo.lock`. Root
-  also writes each package `prelude` (inside that package `mod.rs`).
-- Nobody edits `src/prelude.rs` or `src/frontend/prelude.rs` for this
-  port. Language-service packages are never glob-exported into them.
-- Do not run cargo.
-- The rule "skip language-service-only exported APIs" above no longer
-  applies. `checker/exports.go` and `checker/services.go` are ported now.
+- Never glob-export a language-service package into `src/prelude.rs` or
+  `src/frontend/prelude.rs`.
+- `checker/exports.go` and `checker/services.go` are ported: use them.
 
 ### Modules, files and imports
 
@@ -1604,7 +1465,7 @@ in `map-watch-api.md`.
 - A Go file becomes one Rust file with the Go base name in snake case
   (`importTracker.go` -> `import_tracker.rs`, `box.go` -> `box_.rs`). A Go
   file split by line ranges uses `_p1`, `_p2`, ... in Go order.
-- Small parts of other Go packages go in the files the plan names:
+- Small parts of other Go packages are in these files:
   `src/frontend/core_*.rs` (Go `internal/core`),
   `src/frontend/stringutil_ls.rs`, `src/frontend/scanner/scanner_ls.rs`,
   `src/ast/source_file_ls.rs`, `src/program/ls_program.rs`.
@@ -1699,30 +1560,34 @@ program version:
 | `io.EOF`, `context.Canceled`, `context.DeadlineExceeded` | `errors::EOF`, `context::CANCELED`, `context::DEADLINE_EXCEEDED` |
 | `err.Error()` | `err.error()` |
 | `go f()` that touches dispatch-thread state | `gostd::local::go(Box::new(f))`: FIFO on the dispatch thread, run by `local::run_pending()` |
-| `go f()` over `Send` data only | `std::thread::spawn` |
+| `go f()` over `Send` data only | `std::thread::spawn(core::thread_main(f))`: the box keeps one copy of the start code |
 | `go f()` that waits for other-thread work (a child process, a channel), then touches dispatch-thread state | the wait on a `std::thread::spawn` thread that calls `post()` on the handle of `gostd::local::post_later(Box::new(rest))` when it ends; `rest` then runs in `local::run_pending()`, with no poll before (ATA npm) |
 | `sync.WaitGroup`, `wg.Go`, `core.WorkGroup`, `errgroup` over dispatch-thread state | serial, in Go start order, like Go's single-threaded `WorkGroup`; keep the `ctx.err()` checks (the cross-project search is the one exception, see "Threads") |
 | `errgroup.WithContext` over `Send` loops | `gostd::errgroup` (real threads) |
-| `chan T` with capacity n / unbuffered | `std::sync::mpsc::sync_channel(n)` / `sync_channel(0)`; `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
+| `chan T` with capacity n | `goport_cell::channel::sync_channel(n)` (the API of `std::sync::mpsc`, but one queue for all types; n is 1 or more); `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
 | `sync.Mutex`, `RWMutex`, `atomic.*` on dispatch-thread data | a plain field, `Cell` or `RefCell` (drop the lock) |
 | the same on cross-thread data | `std::sync::{Mutex, RwLock, atomic}` |
-| `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock`, `LazyLock`, or a `Cell<bool>` guard |
+| `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock` and `LazyLock` of `goport_cell::once`, or a `Cell<bool>` guard |
 | `time.AfterFunc(d, f)` that touches dispatch-thread state | `gostd::local::after_func(d, Box::new(f)) -> LocalTimer` (`stop() -> bool`, `reset(d)`); `f` runs on the dispatch thread |
 | `time.Timer`, `Ticker`, `AfterFunc` over `Send` data | `gostd::timer::{Timer, Ticker, after_func}` |
 | `time.Now`, `time.Since`, `time.Duration` | `std::time::{Instant, SystemTime, Duration}` |
-| `defer f()` | a guard, or an explicit call on every return path |
-| `recover()` | `std::panic::catch_unwind(AssertUnwindSafe(..))`; `unported!` panics are recovered like Go panics |
+| `defer f()` | an explicit call on every return path, or `core::with_defers`. A guard (a `Drop`) only when its drop cannot panic: in the release build a panic that leaves a drop ends the process (`-Zpanic-in-drop=abort`) |
+| `recover()` | `core::catch(..)`; `unported!` panics are recovered like Go panics |
 | `panic(x)` | `panic!` with the Go text |
 | `slices.SortFunc`, `sort.Sort`, `sort.Slice` (not stable) | `gostd::slices::sort_func(&mut v, cmp)`, `gostd::slices::sort_slice(&mut v, less)` (Go pdqsort: equal elements end where Go puts them) |
 | `slices.SortStableFunc`, `sort.Stable`, `sort.SliceStable` | `gostd::slices::sort_stable_func(&mut v, cmp)` |
-| `slices.Sort`, `sort.Strings` (ordered values) | std `v.sort()` (equal values are the same value) |
-| any sort with a comparator | never std `sort_by`, `sort_by_key` or `sort_unstable_by`: they can panic when the comparator is not a total order, and Go's sorts do not. The `gostd::slices` sorts give Go's order for any comparator. A port-only sort on an `Ord` key can use std. |
+| `slices.Sort`, `sort.Strings` (ordered values) | `gostd::slices::stable_sort_by(&mut v, Ord::cmp)`, or `stable_sort_by_u32` for a long list with a key of 32 bits (equal values are the same value) |
+| any sort with a comparator | never std `sort_by`, `sort_by_key` or `sort_unstable_by`: they can panic when the comparator is not a total order, and Go's sorts do not. The `gostd::slices` sorts give Go's order for any comparator. A port-only sort on an `Ord` key uses `stable_sort_by`. The sorts of std are for tests: each type gets 4 KB of code. |
 | `slices.BinarySearchFunc` | `gostd::slices::binary_search_func(&v, target, cmp) -> (usize, bool)` |
 | `strconv.Quote`, `%q` | `gostd::strconv::quote(s)` |
 | `net/url` (`Parse`, `PathEscape`, `QueryEscape`, `PathUnescape`), `net/netip.ParseAddr` | `gostd::url::{parse, path_escape, query_escape, path_unescape}`, `gostd::netip` |
-| `regexp` with `\p{..}` classes, `unicode` range tables | `gostd::regexp`, `gostd::unicode_tables` (go1.27.1, Unicode 17.0.0, generated by `scripts/goport/gen/unicode/gen.sh`) |
+| `regexp` with `\p{..}` classes, `unicode` range tables | `gostd::regexp`, `gostd::unicode` (go1.27.1, Unicode 17.0.0; the tables are `gostd/unicode_tables.rs`, generated by `scripts/goport/gen/unicode/gen.sh`, which `parts/goport_util/build.rs` packs) |
+| `strings.ToLower`, `ToUpper`, `EqualFold`, `unicode.ToLower` | `gostd::strings`, `gostd::unicode`; never std `to_lowercase` or `to_uppercase` on text that can be non-ASCII: they are other mappings, and their tables are 27 KB in the binary |
+| `compress/gzip`, `compress/zlib` | `gostd::compress` |
+| `time.Local` | `gostd::local_time` |
+| a table that most runs do not read | a pack: `parts/goport_util/build.rs` writes it, `packed::unpack_bytes` reads it on the first use |
 | x/text `collate`, `unicode/norm` (organize imports) | `gostd::collate`, `gostd::norm` (x/text v0.42.0; tables in `gostd/data/`, generated: norm by `scripts/goport/gen/unicode/gen.sh`); `language.Compose`, `Parent`, `TypeForKey`, compact tags in `locale.rs` |
-| `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)` | `cmd::tsgo::main::notify_context` (`signal-hook`) |
+| `signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)` (cmd/tsc/platform.go) | bin/tsgo.rs `go_runtime_start`, `wait_signals` (`signal-hook`) |
 | `panic(x)` that the pinned Go reaches on the same input and nothing recovers | `core::go_panic(text)`: the bins print `panic: <text>` and exit 2 |
 | `%v`, `%+v`, `%T` in log text | `format!("{:?}", x)` with a PORT note (log text is not compared) |
 | Go map iteration that reaches output | `IndexMap` in insertion order and `// PORT: Go map order is random`; the oracle compares that output without order |
@@ -1794,23 +1659,19 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   more, and only when the client has not sent its next edit yet (no
   notification waits) and nothing from an earlier message waits
   (`gostd::local::drop_after_pause`). So only the releases of one message
-  wait, and the check after a pause holds the old checkers too (hono HWM
-  +31 to +39 MiB in paced typing and errfix rounds, up to about +71 MiB in
-  paced mix and long rounds). On an API connection they are the releases
-  of a pipelined burst, which wait until its inbox is empty
-  (`ApiConnProtocol`). Every other release frees them at once, because
-  the next check then reuses their memory (freecheck1, freecheck2). A
-  synthetic entry leaves its table at the release in both cases, so a read
-  of it panics at once. Other threads free at once.
+  wait, and the check after a pause holds the old checkers too. Every other
+  release frees them at once, because the next check then reuses their memory
+  (freecheck1, freecheck2). Other threads free at once. Do not use a synthetic
+  node of a released version in either case.
 - Parse workers (`CompilerHost::prefetch_parses`, not in Go) run only for
   the first program load of a project. A later load gets its files from
   the parse cache.
 - Go `*ast.SourceFile` is `Node` (the file root). An `Rc<ParsedSourceFile>`
   from a `NewProgram` method becomes `file.root`.
-- Go `p.X(..)` on a program: call `NewProgram::x` when it exists; else
-  `ls_program::x(p, ..)` when the plan lists it (checker and diagnostics
-  methods); else the `program::x` free function (it reads the current
-  program); else `unported!("Program.X")`.
+- Go `p.X(..)` on a program is the first of these that exists:
+  `NewProgram::x`, `ls_program::x(p, ..)` (checker and diagnostics methods),
+  the free function `program::x` (it reads the current program). When none
+  exists, it is `unported!("Program.X")`.
 - `c, done := p.GetTypeCheckerForFile(ctx, file); defer done()` becomes
   `let (checker, done) = ls_program::get_type_checker_for_file(p, ctx, file);`
   and `let c = &mut *checker.borrow_mut();`. Keep `done` (a `Release`
@@ -1832,19 +1693,12 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   and read the filled map back from `nb.impl_.borrow().id_to_symbol`. For
   a printer, move the map into `Printer.id_to_symbol`. Add a PORT note.
 - A file that the language server parses outside a program load (the
-  parse cache, `getOrParseSourceFile` in sourcedefinition.go) is recorded
-  with `program::note_parsed_source_file`, so the next publish gives it
-  its parser fields. To read it before a program includes it, publish it
-  with `program::publish_parsed_files` and bind it with
-  `program::bind_file_outside_program` (Go `BindSourceFile`).
+  parse cache, `getOrParseSourceFile` in sourcedefinition.go) can be read at
+  once. `program::bind_file_outside_program` binds it (Go `BindSourceFile`).
 - The autoimport `aliasResolver` (a checker over node_modules files that no
   program holds) makes its own program version
-  (`program::new_alias_resolver_program`). Before it makes the checker, it
-  reads every file that a string module name in its files can resolve to
-  (imports, exports, `require`, import types, JSDoc imports, relative names
-  inside `declare module "x" {}`), so the checker arena holds them. It can
-  read more files than Go; it never reads fewer. A file that this walk
-  misses reaches `unported!("aliasResolver.GetSourceFile after NewChecker")`.
+  (`program::new_alias_resolver_program`). As in Go, it reads and binds
+  another file only when its checker asks for it.
 
 ### Scanning
 
@@ -1862,29 +1716,26 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   `src/lsp/lsproto/_generate/generate.mts` (a port of Go's generator) from
   the pinned `metaModel.json`. Never edit the output by hand. Change the
   generator, then run `node --experimental-strip-types generate.mts`.
-- Names and shapes follow `map-lsproto.md` section 3. Short form: type
-  names keep the Go spelling (`HoverParams`, `URI`, `DocumentUri`); fields
-  are snake case (`text_document`, `type_`); `*T` is `Option<T>`
-  (`Option<Box<T>>` only on a type cycle); `*[]T` is `Option<Vec<T>>`;
-  `[]T` and `[]*T` are `Vec<T>`, except that `[]*T` (also as a map value,
-  `WorkspaceEdit.changes`) is `Vec<Option<T>>`
-  in a type that the server decodes (client-to-server params,
-  server-to-client results, and the types they hold), so a JSON null
-  element is Go's nil element and a nil element encodes as null (the
-  generator's `decodedTypes`). Code that builds such a list wraps each
-  element in `Some`; `map[K]V` is `IndexMap<K, V>`, and in such a type a
-  `map[K]*V` is `IndexMap<K, Option<V>>` (`WorkspaceEdit.changeAnnotations`:
-  a null value is Go's nil); LSPAny is
-  `LspAny`; a string enum is `pub struct MarkupKind(pub Cow<'static, str>)`
-  with consts such as `MarkupKind::PLAIN_TEXT`; an int enum is
-  `pub struct CompletionItemKind(pub i32)` with consts; method consts are
-  `Method::TEXT_DOCUMENT_HOVER`; `TextDocumentHoverInfo` is
-  `TEXT_DOCUMENT_HOVER_INFO: RequestInfo<HoverParams, TextDocumentHoverResponse>`;
-  a union is a struct of `Option` fields (all `None` is null); a literal is
-  a unit struct; `*Response` aliases are `pub type`; `(v *X) resolve()` is
-  `X::resolve(v: Option<&X>)`.
+- Names and shapes:
+  - Type names keep the Go spelling (`HoverParams`, `URI`, `DocumentUri`). Fields are snake case
+    (`text_document`, `type_`).
+  - `*T` is `Option<T>`, and `Option<Box<T>>` only on a type cycle. `*[]T` is `Option<Vec<T>>`.
+  - `[]T` and `[]*T` are `Vec<T>`. `map[K]V` is `IndexMap<K, V>`.
+  - Another rule holds in a type that the server decodes. These are the params and the results from the client, and
+    the types that they hold (`decodedTypes` of the generator). There `[]*T` is `Vec<Option<T>>`, also as the
+    value of a map (`WorkspaceEdit.changes`), and `map[K]*V` is `IndexMap<K, Option<V>>`
+    (`WorkspaceEdit.changeAnnotations`). A JSON null is Go's nil there, and nil encodes as null. Code that builds
+    such a list wraps each element in `Some`.
+  - LSPAny is `LspAny`.
+  - A string enum is `pub struct MarkupKind(pub Cow<'static, str>)` with consts such as `MarkupKind::PLAIN_TEXT`. An
+    int enum is `pub struct CompletionItemKind(pub i32)` with consts.
+  - Method consts are `Method::TEXT_DOCUMENT_HOVER`. `TextDocumentHoverInfo` is
+    `TEXT_DOCUMENT_HOVER_INFO: RequestInfo<HoverParams, HoverResponse>`.
+  - A union is a struct of `Option` fields (all `None` is null). A literal is a unit struct. `*Response` aliases are
+    `pub type`. `(v *X) resolve()` is `X::resolve(v: Option<&X>)`.
 - Go `any` in `RequestMessage.Params` and `ResponseMessage.Result` is
-  `Box<dyn AnyValue>`. Read it with `downcast_ref::<HoverParams>()`.
+  `AnyValue`: a box that knows the shape of its type. Make it with
+  `AnyValue::new(v)`, read it with `downcast_ref::<HoverParams>()`.
 - Client capabilities in a context:
   `lsproto::with_client_capabilities(&ctx, caps) -> Context` and
   `lsproto::get_client_capabilities(&ctx) -> Arc<ResolvedClientCapabilities>`.
@@ -1894,18 +1745,24 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
 
 ### JSON
 
-- All JSON uses `frontend/json.rs` (`MarshalerTo`, `UnmarshalerFrom`,
-  `JsonDecoder`) and `frontend/json_ext.rs` (the Go JSON v2 default
-  arshalers for integers, floats, `Option`, `Box`, `Vec`, `[u32; 2]`,
-  `IndexMap`, `LspAny`, `JsonValue`, one-line field helpers, and
-  `marshal_indent`). No serde.
-- A hand-written Go struct with `json:"..."` tags (Go marshals it by
-  reflection) gets a hand-written `MarshalerTo` and `UnmarshalerFrom` with
-  the v2 default rules: fields in declaration order; `omitzero` skips the
-  zero value; `omitempty` skips `null`, `""`, `[]` and `{}`; a non-omit
-  `None` writes `null`; a non-omit nil slice or map writes `[]` or `{}`;
-  input names match exactly and unknown names are skipped; `null` input
-  sets the zero value.
+- Each type with a JSON form has a table, its `Shape`
+  (`goport_cell::shape`): the kind of the type, and the offset, JSON name
+  and flags of each field. One engine reads and writes all of them, so a
+  new type adds data and no code: `frontend/json_shape.rs` (the Go JSON v2
+  default arshalers and the generated LSP methods), `json_map.rs` (maps),
+  `json_union.rs` (LSP unions), `json_ext.rs` (`LspAny`, `JsonValue`,
+  numbers and error texts) and `json.rs` (decoder and quote).
+  `MarshalerTo` and `UnmarshalerFrom` exist for every type with a shape. Do
+  not implement them by hand. No serde.
+- A Go struct with `json:"..."` tags gets a `json_struct!` table with the
+  fields in declaration order. A Go named string or number gets
+  `shape_newtype!`. A Go type with its own JSON methods gets `Custom<Json>`
+  and `shape_custom!`. Give each table the Go name of the type, also for a
+  private type (`"packagejson" "typeScriptFields"`): error texts show it.
+- The rules of the engine for a struct: `omitzero` skips the zero value;
+  `omitempty` skips `null`, `""`, `[]` and `{}`; a non-omit `None` writes
+  `null`; a non-omit nil slice or map writes `[]` or `{}`; input names match
+  exactly and unknown names are skipped; `null` input sets the zero value.
 - Go `json.Value` is `JsonValue(Vec<u8>)`. Go `map[string]any` is
   `IndexMap<String, LspAny>`.
 - A `float64` field writes the ES6 number text (as v2). An integer field
@@ -1923,25 +1780,40 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   unless unported code ran; then it prints the unported report on stderr
   and exits 70 (`EXIT_UNPORTED`).
 
-### Not ported (plan level)
+### Not ported
 
-- Go's FSEvents FFI (macOS). The file watchers are ported with safe crates
-  (D-W1, no `libc`, no `unsafe`): inotify and fanotify
-  (`src/fswatch/{inotify,fanotify}_linux.rs` on the `unix.rs` shim:
-  `nix::sys::fanotify`, `name-to-handle-at`, `rustix`, `std`), kqueue
-  (`kqueue.rs` on `unix_bsd.rs`), FSEvents (`fsevents_darwin.rs` on the
-  `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on the
-  `notify` crate). `fsevents_darwin.rs` lists what `notify` changes: its
-  stream flags and latency, no event IDs (the event list's own sequence),
-  one event per flag (every remove and rename checks with lstat) and no
-  stream for a root that is gone. The server makes the in-process LSP
-  watcher (`lsp/lspwatcher`) only when the default watcher has a fast
-  recursive backend: on macOS and Windows, never on Linux (as in Go).
+- Go's `wasip1` platform and its API for wasm hosts (`internal/api/wasmreactor`, ts#64174). Our module
+  (`crates/ts_wasm`) runs the command line, and the JavaScript host gives it the files.
+- Go's FSEvents FFI (macOS). The file watchers are ported with safe crates (D-W1, no `libc`, no `unsafe`):
+  inotify and fanotify (`src/fswatch/{inotify,fanotify}_linux.rs` on the `unix.rs` shim: `nix::sys::fanotify`,
+  `name-to-handle-at`, `rustix`, `std`), kqueue (`kqueue.rs` on `unix_bsd.rs`), FSEvents (`fsevents_darwin.rs`
+  on the `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on `goport_cell::windows::FolderChanges`,
+  because `notify` does not tell when Windows drops changes). `fsevents_darwin.rs` lists what `notify` changes:
+  its stream flags and latency, no event IDs (the event list's own sequence), one event per flag (every remove
+  and rename checks with lstat) and no stream for a root that is gone. This watcher has two known faults, and Go
+  is right in both. A root whose name has another case than on the disk gets no events. A root that goes away
+  just when another watch starts or ends can get no delete event. The server makes the in-process LSP watcher
+  (`lsp/lspwatcher`) only when the default watcher has a fast recursive backend: on macOS and Windows, never on
+  Linux (as in Go).
 - Native path folding in fswatch (ts#64210, `pathcompare.rs`). Go ignores
   case only for fsevents and kqueue watches on a darwin volume that
   `pathconf` reports as case-insensitive, and folds with CoreFoundation.
   The port has no safe `pathconf` and no CoreFoundation, so its path
   comparer compares bytes on every target, as Go does on Linux.
+- On Windows, a file or folder that is marked for deletion is gone in Go. In
+  `frontend/vfs/osvfs.rs` it is still there until its last handle closes. The
+  watcher knows it (`fswatch/windows.rs`, `is_directory`).
+- The error for a file name with a NUL byte, for example in `outDir`, has the
+  text of Rust (`file name contained an unexpected NUL byte`). Go's text is
+  `invalid argument`.
+- Small differences of the API:
+  - An error text about a field with a path has the type `string`, where Go
+    has `tspath.RootedFilePath`.
+  - `symbolToParameterDeclaration` of a private member shows the key that our
+    symbol tables have for it, not Go's name with a number.
+  - A package.json that changes on the disk after the program was made, and
+    before the first emit: Go names modules with the old text, the port with
+    the new one.
 - One dispatch thread (see "Threads"): the server answers requests in
   arrival order, where Go runs the async part of a request on a goroutine
   and answers in finish order. Timers and background tasks run at message
@@ -1952,8 +1824,8 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   of stdin ends the context while the dispatch thread runs work that Go
   runs on a goroutine (the async part of a request, an API session), Go's
   `Run` (`lsp/server.go:895`) returns without that work and the process
-  ends at once. The port waits until that work ends, then ends with Go's
-  exit code and message. A request that the end cancels can also log
+  ends at once. The port waits until that work ends, then ends by the signal
+  or with Go's exit code and message. A request that the end cancels can also log
   "error handling method" on stderr. Go and the port both wait for the
   sync part of a handler (`lsp/server.go:1049`).
   - A fix ends the run from a watcher thread while the dispatch thread is
@@ -1961,19 +1833,19 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     goroutine: in `requestQueue.Get`, in the sync part of a handler, or in
     goroutine work.
   - Every dispatch level must set the phase of its own turn, and give the
-    outer phase back when it returns. This includes the inner
-    `dispatch_next` that an API connection's read runs while it waits, and
-    the `dispatch_request` that it runs while an API request waits for a
-    client call (`ApiConnProtocol::read_message`).
+    outer phase back when it returns. This includes the `dispatch_request`
+    that runs while a request waits for a call to an API client
+    (`ApiConnProtocol::read_message`).
   - The apisig1 lane (branch `goport-apisig1`, `lsp/run_end.rs`) set the
     phase only at the outermost level. With an API session connection
     open, the sync part of an LSP message ran in `Work`, so a signal or
     the end of stdin ended the run at once, where Go waits.
 - API sessions of the LSP server (`custom/initializeAPISession`) are
-  served on the dispatch thread too (`lsp/server.rs` `ApiConnProtocol`).
-  LSP messages and API requests do not run at the same time. These
-  limits are more than order and timing:
-  - While an API request waits for a client callback, the server serves
+  served on the dispatch thread too: each message of an API connection is
+  an item of the request queue (`lsp/server.rs` `serve_api_message`). LSP
+  messages and the requests of all API sessions do not run at the same
+  time. These limits are more than order and timing:
+  - While a request waits for a callback of an API client, the server serves
     `didChange`, `didClose`, `didSave` and `$/setTrace` in arrival order.
     Other LSP messages, and all messages after the first of them, wait
     until the client answers. `shutdown` and `exit` are served wherever
@@ -1981,11 +1853,9 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     waits behind them is answered later, or not at all after `exit`. Go
     answers the waiting messages, except those that need the snapshot
     that an API request builds for the session.
-  - A second connected API session holds the first until it closes. A
-    client that waits for the first before it closes the second
-    deadlocks.
-  - A client callback from an LSP message served while an API connection
-    waits returns an error. Go makes the call.
+  - The messages of the other API sessions wait for that callback too. A
+    client that needs an answer of a second session before it answers the
+    callback deadlocks.
   - `--api --async` and the API sessions run requests one at a time
     (`ipc/conn_async.rs`). A pipelined request sees the result of the one
     before it. Go runs them at the same time.
@@ -1996,98 +1866,52 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     cancels it, so a long check answers early with what it has. The port
     answers in full and then ends, with Go's exit code. `--api --async`
     reads on a thread of its own (`read_on_thread`) and cancels it as Go.
-  - SIGINT and SIGTERM in `--api --async` end the run as in Go (lane
-    apisig4, tests in `tests/tsgo_stdio_end.rs`). The read thread checks
-    the context before each read (`ipc/conn_async.go:83`), and a `call`
-    waits on the inbox and the context, as Go's `select` (`:289-303`).
-    Equal to Go:
-    - Phase A, until the next client message: a callback that waits
-      returns `context canceled` at once, and a later one writes its
-      request and returns it too. So a request answers at the signal
-      (readFile, fileExists, getAccessibleEntries, realpath,
-      resolveModuleName, writeFile, removeFile), and a callback that
-      panics on a worker goroutine (directoryExists, readFile of a source
-      file) ends the process with exit code 2 at the signal.
-    - Exactly 1 message is read after the signal, also after a request
-      that makes no callback.
-    - Phase B: that message runs after Go's deferred `closePendingCalls`
-      (a Go race that the deferred function wins in practice), so its
-      callbacks write nothing and fail with `ipc: connection closed` and
-      `context canceled`. The run ends with exit code 0.
-    - The end of the input after the signal; a second signal does
-      nothing.
-    - A request that the port holds keeps Go's phase for each callback,
-      except in the window under "Still different". The port holds a
-      request that waits in a callback while a nested request runs
-      (until that one returns), and a request read while another one
-      runs (until that one returns). Go's goroutines go on at once. So
-      each request has a Go clock: the port time less the time that the
-      port held it (`ipc/conn_async.rs`, file header). A callback that
-      Go made before the read loop ended writes its request and returns
-      Go's error (`context canceled` after a signal, else
-      `ipc: connection closed`), also when the port makes it after the
-      end. A callback that Go made after the end writes nothing (Phase
-      B). A reply that the port read before the end goes to its call,
-      also when a nested request holds that call at the end (Go's `Run`
-      gives each reply to its call when it reads it).
+  - SIGINT and SIGTERM in `--api` (ts#64085, tests in
+    `tests/tsgo_stdio_end.rs`): the signal ends each read of a client message
+    and closes the connection. So a server that waits, also in a callback,
+    ends at once, and no answer goes out. A request that runs ends first. A
+    callback on a worker goroutine that panics then ends the process with
+    exit code 2. Else the process ends by the signal.
+  - The end of stdin in `--api --async`. The port holds a request that waits
+    in a callback while a nested request runs (until that one returns), and a
+    request read while another one runs (until that one returns). Go's
+    goroutines go on at once. So each request has a Go clock: the port time
+    less the time that the port held it (`ipc/conn_async.rs`, file header). A
+    callback that Go made before the read loop ended writes its request and
+    returns Go's error (`ipc: connection closed`), also when the port makes
+    it after the end. A callback that Go made after the end writes nothing. A
+    reply that the port read before the end goes to its call, also when a
+    nested request holds that call at the end (Go's `Run` gives each reply to
+    its call when it reads it).
   - Still different in `--api --async` (the requests run one at a time):
     - A held request answers, writes its later callback requests and
       crashes (a worker callback) only after the request that held it
-      answers. Go does it at once: at the signal, or at the reply to its
-      callback. So:
+      answers. Go does it at once, at the reply to its callback. So:
       - The answers come in another order (Go answers request 2 of a
         pipelined pair first, and a held request before the nested one).
-      - When Go's held worker callback panics (at the signal, or at the
-        end of the read loop), Go ends at once with exit code 2, and the
-        nested request never goes on. The port runs the nested request to
-        its answer (with its callbacks), then the worker panics and the
-        port ends with exit code 2.
+      - When Go's held worker callback panics at the end of the read loop,
+        Go ends at once with exit code 2, and the nested request never goes
+        on. The port runs the nested request to its answer (with its
+        callbacks), then the worker panics and the port ends with exit
+        code 2.
       - A callback request that the port writes after the end of the
         read loop gets no reply (the read loop has ended). Go wrote it
         earlier, and its client could answer it before the end.
-    - Go's races give more outcomes than the port: a reply that comes
-      just before the signal, and a signal less than about 0.5 ms before
-      the end of the read loop. There the port mostly gives one of Go's
-      outcomes. Not for a held cleanBuild with SIGINT and EOF 0.25 ms
-      apart (mini-743d): Go wrote only the removeFile of a.js (10 of 10
-      runs), the port also that of b.js (9 of 10; R188 10 of 10).
-    - A held build in a window of about 0.25 to 1.5 ms gives an outcome
-      that Go and R188 mostly do not give. The build waits in its first
-      writeFile, a nested request holds it, and SIGINT or SIGTERM and
-      then the end of the read loop (EOF or a read error) come 0.25 to
-      1.5 ms apart. Go and R188 fail both writes with `context canceled`.
-      The port fails them with `ipc: connection closed`: Go wrote the
-      later writeFile requests before the signal, from concurrent emit
-      workers, but the port's held worker hands over its writes one at a
-      time after the hold, and the Go clock adds that work, so the later
-      writes come after the end (Phase B). Runs outside Go's outcomes of
-      10 per cell (the apisig4 skeptics' `heldbuild.py` and
-      `heldwin.py`): SIGINT and EOF: 0.5 ms: 10 on alvin, 10 on cup2, 4
-      to 5 on mini-743d; 0.75 ms: 10 on alvin, 5 on cup2, 0 on
-      mini-743d; 1 ms: 2 to 3 on alvin, 0 on mini-743d; 1.5 ms: 1 on
-      cup2. SIGINT and a read error (mini-743d): 0.25 ms: 10; 0.5 ms: 3.
-      SIGTERM and EOF (mini-743d), 0.5 ms: 4. Go itself gave
-      `ipc: connection closed` in a few cup2 runs (2 of 10 at 1 ms, 1 of
-      10 at 2 ms), and in 2 runs the port gave a mixed outcome that Go
-      did not give (b.js `context canceled`, a.js
-      `ipc: connection closed`). At 0.25 ms (SIGINT and EOF) Go gives
-      both outcomes and the port only `ipc: connection closed`.
+    - A clean that waits in a callback when stdin ends goes on and answers
+      with all its files. Go cancels it, and it answers with status 6 and the
+      files so far (`handle_clean_build`).
     - A worker makes one callback at a time, so fewer directoryExists or
-      writeFile requests are out at the signal (Go: 2 or more). The
+      writeFile requests are out at the end (Go: 2 or more). The
       answers are the same. The apisig4 probes K14 and K17 found a build
       that wrote its outputs again after a failed write (with no signal
       too, and in R188); since emitretry1 the build makes each write
       once (see the flush in the build emit notes).
     - On wasm, which has no threads, the reads stay on the dispatch
-      thread: a waiting callback wakes only at the next message, and
-      there is no Phase B.
+      thread: a waiting callback wakes only at the next message.
 - Go runtime profiles (pprof) have no samples: the port writes Go's file
   names, errors and log lines and valid empty profiles. `runtime.GC` is a
   no-op. `runtime/metrics` reads as `KindBad`, so the Go runtime fields of
   performance telemetry are 0.
-- API handles across checkers: a type, signature or checker-made symbol of
-  one project sent with another project of the same snapshot stays
-  `unported!` (a Rust id indexes one checker's arena).
 - Windows named pipes (`--api --pipe` on Windows) use miow's safe
   `NamedPipe` (D-W1), not winio's overlapped I/O: `Close` does not end an
   `Accept` that waits on another thread (see `ipc/transport.rs`).

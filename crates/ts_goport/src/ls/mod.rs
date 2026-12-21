@@ -15,7 +15,6 @@ pub mod completions_p1;
 pub mod completions_p2;
 pub mod completions_p3;
 pub mod completions_p4;
-pub mod constants;
 pub mod crossproject;
 pub mod definition;
 pub mod diagnostics;
@@ -63,7 +62,6 @@ pub use completions_p1::*;
 pub use completions_p2::*;
 pub use completions_p3::*;
 pub use completions_p4::*;
-pub use constants::*;
 pub use crossproject::*;
 pub use definition::*;
 pub use diagnostics::*;
@@ -103,12 +101,12 @@ pub mod prelude {
         codeactions_fixclassincorrectlyimplementsinterface::*,
         codeactions_fixmissingtypeannotation::*, codeactions_importfixes::*,
         codeactions_missingmemberfixer::*, codelens::*, completions_p1::*, completions_p2::*,
-        completions_p3::*, completions_p4::*, constants::*, crossproject::*, definition::*,
-        diagnostics::*, displaypartswriter::*, documenthighlights::*, file_rename::*,
-        findallreferences_p1::*, findallreferences_p2::*, folding::*, format::*, host::*, hover::*,
-        hovericon::*, import_tracker::*, inlay_hints::*, jsdoc::*, jsdoc_snippet::*,
-        languageservice::*, linkedediting::*, organizeimports::*, program_view::*, rename::*,
-        search_thread::*, selectionranges::*, semantictokens::*, signaturehelp::*, source_map::*,
+        completions_p3::*, completions_p4::*, crossproject::*, definition::*, diagnostics::*,
+        displaypartswriter::*, documenthighlights::*, file_rename::*, findallreferences_p1::*,
+        findallreferences_p2::*, folding::*, format::*, host::*, hover::*, hovericon::*,
+        import_tracker::*, inlay_hints::*, jsdoc::*, jsdoc_snippet::*, languageservice::*,
+        linkedediting::*, organizeimports::*, program_view::*, rename::*, search_thread::*,
+        selectionranges::*, semantictokens::*, signaturehelp::*, source_map::*,
         sourcedefinition::*, string_completions::*, symbols::*, utilities::*,
     };
     pub use crate::astnav;
@@ -127,10 +125,7 @@ pub mod prelude {
 
     // Names that the crate prelude also exports. The package item wins.
     pub use super::callhierarchy::is_variable_like;
-    pub use super::findallreferences_p2::{
-        get_possible_symbol_reference_nodes, get_possible_symbol_reference_positions,
-        is_method_or_accessor,
-    };
+    pub use super::findallreferences_p2::is_method_or_accessor;
     pub use super::utilities::{
         get_meaning_from_declaration, is_export_specifier_alias, is_jump_statement_target,
         is_label_of_labeled_statement, is_no_substitution_template_literal,

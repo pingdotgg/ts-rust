@@ -175,7 +175,7 @@ impl dirty::Cloneable for Rc<RefCell<CachedFile>> {
     }
 }
 
-// Go: project/overlayfs.go:96 `var _ FileHandle = (*cachedFile)(nil)`
+// Go: project/overlayfs.go:94 `var _ FileHandle = (*cachedFile)(nil)`
 // PORT: the methods of `fileBase` are promoted through the embedding.
 impl FileContent for RefCell<CachedFile> {
     fn shared_content(&self) -> Arc<str> {
@@ -277,7 +277,7 @@ impl Overlay {
     }
 }
 
-// Go: project/overlayfs.go:116 `var _ FileHandle = (*Overlay)(nil)`
+// Go: project/overlayfs.go:121 `var _ FileHandle = (*Overlay)(nil)`
 // PORT: the methods of `fileBase` are promoted through the embedding.
 impl FileContent for Overlay {
     fn shared_content(&self) -> Arc<str> {
@@ -560,7 +560,7 @@ impl FileHandleSource for OverlayFS {
     }
 }
 
-// Go: project/overlayfs.go:219 `_ LayeredFileSystem = (*overlayFS)(nil)`
+// Go: project/overlayfs.go:217 `_ LayeredFileSystem = (*overlayFS)(nil)`
 impl LayeredFileSystem for OverlayFS {
     fn overlays(&self) -> Rc<IndexMap<tspath::Path, Rc<Overlay>>> {
         OverlayFS::overlays(self)
@@ -647,18 +647,16 @@ impl vfs::Fs for OverlayFS {
         if file {
             return vfs::Entries::default();
         }
-        let host_entries = self.host.get_accessible_entries(directory_name);
-        let mut entries = vfs::Entries {
-            files: host_entries.files.clone(),
-            directories: host_entries.directories.clone(),
-            symlinks: host_entries.symlinks,
+        let mut entries = self.host.get_accessible_entries(directory_name);
+        let Some(directory) = directory else {
+            return entries; // ts#64877
         };
         let use_case_sensitive_file_names = vfs::Fs::use_case_sensitive_file_names(self);
         let equal_name = |left: &str, right: &str| -> bool {
             tspath::get_canonical_file_name(left, use_case_sensitive_file_names)
                 == tspath::get_canonical_file_name(right, use_case_sensitive_file_names)
         };
-        for (child_path, child_name) in directory.iter().flatten() {
+        for (child_path, child_name) in &directory {
             entries.files.retain(|name| !equal_name(name, child_name));
             entries
                 .directories
@@ -675,7 +673,7 @@ impl vfs::Fs for OverlayFS {
         entries
     }
 
-    // Go: project/overlayfs.go:347 overlayFS.Stat
+    // Go: project/overlayfs.go:350 overlayFS.Stat
     fn stat(&self, path: &str) -> Option<vfs::FileInfo> {
         let canonical_path = (self.to_path)(path);
         let overlay = self.overlays.borrow().get(&canonical_path).cloned();
@@ -692,7 +690,7 @@ impl vfs::Fs for OverlayFS {
         self.host.stat(path)
     }
 
-    // Go: project/overlayfs.go:362 overlayFS.Realpath
+    // Go: project/overlayfs.go:365 overlayFS.Realpath
     fn realpath(&self, path: &str) -> String {
         self.host.realpath(path)
     }
@@ -703,7 +701,7 @@ impl vfs::Fs for OverlayFS {
     }
 }
 
-// Go: project/overlayfs.go:366 overlayFileInfo (ts#64291)
+// Go: project/overlayfs.go:369 overlayFileInfo (ts#64291)
 // PORT: Go `vfs.FileInfo` is the `vfs::FileInfo` value of the Go methods:
 // Name, Size, Mode 0o444, zero ModTime.
 pub fn overlay_file_info(overlay: &Overlay) -> vfs::FileInfo {
@@ -715,7 +713,7 @@ pub fn overlay_file_info(overlay: &Overlay) -> vfs::FileInfo {
     }
 }
 
-// Go: project/overlayfs.go:377 overlayDirectoryInfo (ts#64291)
+// Go: project/overlayfs.go:380 overlayDirectoryInfo (ts#64291)
 // PORT: Mode is `ModeDir | 0o555`, zero ModTime.
 pub fn overlay_directory_info(name: String) -> vfs::FileInfo {
     vfs::FileInfo {
@@ -726,7 +724,7 @@ pub fn overlay_directory_info(name: String) -> vfs::FileInfo {
     }
 }
 
-// Go: project/overlayfs.go:388 createOverlayDirectories (ts#64291)
+// Go: project/overlayfs.go:391 createOverlayDirectories (ts#64291)
 // PORT: Go ranges over the overlay map (random order); the IndexMap order
 // here. It is the insertion order of each directory map
 // (`OverlayDirectories`), so a directory lists its open files in the order
@@ -759,7 +757,7 @@ pub fn create_overlay_directories(
 }
 
 impl OverlayFS {
-    // Go: project/overlayfs.go:411 overlayFS.processChanges
+    // Go: project/overlayfs.go:414 overlayFS.processChanges
     // PORT: Go takes the slice; here a borrowed slice. The per-file events
     // keep references into it where Go keeps pointers to copies. Go ranges
     // over `fileEventMap` (random order); the port keeps the order in which
@@ -780,8 +778,10 @@ impl OverlayFS {
             watch_changed: bool,
             changes: Vec<&'a FileChange>,
             saved: bool,
+            save_observed: bool,
             created: bool,
             deleted: bool,
+            watch_observed: bool,
         }
 
         let mut file_event_map: IndexMap<lsproto::DocumentUri, FileEvents<'_>> = IndexMap::new();
@@ -798,6 +798,7 @@ impl OverlayFS {
             let events = file_event_map
                 .get_mut(uri)
                 .expect("events were stored above");
+            events.watch_observed |= change.kind.is_watch_kind();
 
             if !result.includes_watch_change_outside_node_modules
                 && change.kind.is_watch_kind()
@@ -834,6 +835,7 @@ impl OverlayFS {
                 }
                 FileChangeKind::SAVE => {
                     events.saved = true;
+                    events.save_observed = true;
                 }
                 FileChangeKind::WATCH_CREATE => {
                     if events.deleted {
@@ -868,6 +870,14 @@ impl OverlayFS {
         for (uri, events) in &file_event_map {
             let path = uri.path(self.host.use_case_sensitive_file_names());
             let mut o: Option<Rc<Overlay>> = new_overlays.get(&path).cloned();
+
+            // ts#65446
+            if events.save_observed
+                || events.watch_changed
+                || (o.is_some() || events.open_change.is_some()) && events.watch_observed
+            {
+                result.disk_changed.insert(uri.clone());
+            }
 
             if let Some(open_change) = events.open_change {
                 if !result.opened.0.is_empty() || !result.reopened.0.is_empty() {
@@ -909,26 +919,8 @@ impl OverlayFS {
                 o = None;
             }
 
-            if events.watch_changed {
-                if let Some(cur) = o.clone() {
-                    if !events.saved {
-                        let (matches_disk_text, _) = cur.compute_matches_disk_text(&*self.host);
-                        if matches_disk_text != cur.matches_disk_text.get() {
-                            let next = new_overlay(
-                                &cur.file_base.file_name,
-                                Arc::clone(&cur.file_base.content),
-                                cur.version.get(),
-                                cur.kind,
-                            );
-                            next.matches_disk_text.set(matches_disk_text);
-                            let next = Rc::new(next);
-                            new_overlays.insert(path.clone(), next.clone());
-                            o = Some(next);
-                        }
-                    }
-                } else {
-                    result.changed.insert(uri.clone());
-                }
+            if events.watch_changed && o.is_none() {
+                result.changed.insert(uri.clone());
             }
 
             if !events.changes.is_empty() && o.is_some() {
@@ -1004,29 +996,32 @@ impl OverlayFS {
                 o = o_cell.borrow().clone();
             }
 
-            if events.saved {
-                if let Some(cur) = o.clone() {
-                    let next = new_overlay(
-                        &cur.file_base.file_name,
-                        Arc::clone(&cur.file_base.content),
-                        cur.version.get(),
-                        cur.kind,
-                    );
-                    next.matches_disk_text.set(true);
-                    let next = Rc::new(next);
-                    new_overlays.insert(path.clone(), next.clone());
-                    o = Some(next);
-                } else if !events.watch_changed {
-                    // File was saved but never opened via didOpen; treat as a disk change.
-                    result.changed.insert(uri.clone());
+            if let Some(cur) = &o {
+                if events.watch_observed || events.save_observed {
+                    let (matches_disk_text, _) = cur.compute_matches_disk_text(&*self.host);
+                    if matches_disk_text != cur.matches_disk_text.get() {
+                        let next = new_overlay(
+                            &cur.file_base.file_name,
+                            Arc::clone(&cur.file_base.content),
+                            cur.version.get(),
+                            cur.kind,
+                        );
+                        next.matches_disk_text.set(matches_disk_text);
+                        new_overlays.insert(path, Rc::new(next));
+                    }
                 }
+                continue;
+            }
+            if events.saved && !events.watch_changed {
+                // File was saved but never opened via didOpen; treat as a disk change.
+                result.changed.insert(uri.clone());
             }
 
-            if events.created && o.is_none() {
+            if events.created {
                 result.created.insert(uri.clone());
             }
 
-            if events.deleted && o.is_none() {
+            if events.deleted {
                 result.deleted.insert(uri.clone());
             }
         }

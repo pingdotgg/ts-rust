@@ -9,22 +9,25 @@ use crate::execute::incremental::emit_files::ClientWrites;
 use crate::frontend::bundled;
 use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::frontend::vfs::{self, Fs};
-use crate::gostd::{Context, GoError, errors};
+use crate::gostd::{Context, GoError, context, errors};
 use crate::ipc::{
-    Conn, Handler, Transport, new_async_conn_with_protocol, new_jsonrpc_protocol,
-    new_pipe_transport, new_stdio_transport, new_sync_conn,
+    Conn, Handler, new_async_conn_with_protocol, new_jsonrpc_protocol, new_pipe_transport,
+    new_stdio_transport, new_sync_conn,
 };
 use crate::lsp::lsproto;
 use crate::project;
 use std::cell::Cell;
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
-// Go: server.go:18 StdioServerOptions (ts#64818)
+// Go: server.go:19 StdioServerOptions (ts#64818)
 // StdioServerOptions configures the STDIO-based API server.
 // PORT: Go `io.ReadCloser` / `io.WriteCloser` / `io.Writer` are boxed
 // `Read` / `Write` values; a nil one is `None`. `In` and `Async` are Rust
-// keywords, so the fields are `in_` and `async_`. The Go
+// keywords, so the fields are `in_` and `async_`. A read of `in_` that waits
+// must end when the context of `run` is done (`stdio::CancelStdin`). `FS`
+// and `Tuples` are not here: only Go's `wasmreactor` sets them. The Go
 // `contentmapper.Spawner` interface is `Rc<dyn contentmapper::Spawner>`,
 // and a nil one is `None` (tsgo#4712).
 #[derive(Default)]
@@ -57,7 +60,7 @@ pub struct StdioServerOptions {
     pub content_mapper_spawner: Option<Rc<dyn contentmapper::Spawner>>,
 }
 
-// Go: server.go:49 StdioServer
+// Go: server.go:56 StdioServer
 // StdioServer runs an API session over STDIO using MessagePack protocol.
 // This is the entry point for the synchronous STDIO-based API used by
 // native TypeScript tooling integration.
@@ -65,7 +68,7 @@ pub struct StdioServer {
     options: StdioServerOptions,
 }
 
-// Go: server.go:54 NewStdioServer
+// Go: server.go:61 NewStdioServer
 // NewStdioServer creates a new STDIO-based API server.
 // PORT: Go keeps the `*StdioServerOptions` pointer; the server owns the
 // options here (they hold the stdin and stdout handles).
@@ -92,15 +95,18 @@ struct FreeAfterMessage {
 }
 
 impl FreeAfterMessage {
-    /// Counts one more running message until the guard drops, also on a
-    /// panic. The guard of the top-level message runs the frees.
-    fn enter(&self) -> Defer<impl FnMut() + '_> {
-        self.depth.set(self.depth.get() + 1);
-        Defer(move || {
-            self.depth.set(self.depth.get() - 1);
-            if self.depth.get() == 0 {
-                crate::gostd::local::drop_garbage(|| false);
-            }
+    /// Runs `message`, and after the top-level message the frees, also when
+    /// it panics.
+    fn run<R>(&self, message: impl FnOnce() -> R) -> R {
+        with_defers(|defers| {
+            self.depth.set(self.depth.get() + 1);
+            defers.defer(|| {
+                self.depth.set(self.depth.get() - 1);
+                if self.depth.get() == 0 {
+                    crate::gostd::local::drop_garbage(|| false);
+                }
+            });
+            message()
         })
     }
 }
@@ -111,9 +117,8 @@ impl Handler for FreeAfterMessage {
         ctx: &Context,
         method: &str,
         params: JsonValue,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-        let _message = self.enter();
-        self.inner.handle_request(ctx, method, params)
+    ) -> Result<Option<AnyValue>, GoError> {
+        self.run(|| self.inner.handle_request(ctx, method, params))
     }
 
     fn handle_notification(
@@ -122,47 +127,61 @@ impl Handler for FreeAfterMessage {
         method: &str,
         params: JsonValue,
     ) -> Result<(), GoError> {
-        let _message = self.enter();
-        self.inner.handle_notification(ctx, method, params)
+        self.run(|| self.inner.handle_notification(ctx, method, params))
     }
 }
 
-// Go `defer f()`: runs `f` when the guard leaves scope, on every return
-// path and during a panic.
-struct Defer<F: FnMut()>(F);
-
-impl<F: FnMut()> Drop for Defer<F> {
-    fn drop(&mut self) {
-        (self.0)();
-    }
+/// Go `defer c.Close(); stop := context.AfterFunc(ctx, func() { c.Close() });
+/// defer stop()`: `close` runs when `ctx` is done, and at the end.
+fn close_at_end(defers: &mut Defers<'_>, ctx: &Context, close: Arc<dyn Fn() + Send + Sync>) {
+    let stop = context::after_func(ctx, {
+        let close = close.clone();
+        move || close()
+    });
+    defers.defer(move || close());
+    defers.defer(move || {
+        stop();
+    });
 }
 
 impl StdioServer {
-    // Go: server.go:65 Run
-    // Run starts the server and blocks until the connection closes.
+    // Go: server.go:72 Run (ts#64085)
+    // Run starts the server and blocks until the connection closes or ctx is cancelled.
     // PORT: `&mut self` because Accept moves the stdin and stdout handles
     // out of the options.
+    // PORT: Go wraps each protocol in a `cancellableProtocol`. It reads on a
+    // goroutine of its own, because a cancel does not end a read of stdin.
+    // Here the cancel ends the read (`StdioServerOptions::in_`; the close of
+    // a socket), so no message crosses a thread.
     pub fn run(&mut self, ctx: &Context) -> Result<(), GoError> {
-        let transport: Box<dyn Transport> = if !self.options.pipe_path.is_empty() {
-            let t = match new_pipe_transport(&self.options.pipe_path) {
-                Ok(t) => t,
+        with_defers(|defers| self.serve(ctx, defers))
+    }
+
+    fn serve(&mut self, ctx: &Context, defers: &mut Defers<'_>) -> Result<(), GoError> {
+        let (ctx, cancel) = context::with_cancel(ctx);
+        let ctx = &ctx;
+        defers.defer(move || cancel());
+        // PORT: the stdio transport does not wait in Accept, and its Close
+        // does nothing.
+        let pipe = if self.options.pipe_path.is_empty() {
+            None
+        } else {
+            match new_pipe_transport(&self.options.pipe_path) {
+                Ok(t) => Some(Arc::new(t)),
                 Err(err) => {
                     return Err(errors::errorf(
                         format!("failed to create pipe transport: {}", err.error()),
                         vec![err],
                     ));
                 }
-            };
-            Box::new(t)
-        } else {
-            let t = new_stdio_transport(self.options.in_.take(), self.options.out.take());
-            Box::new(t)
+            }
         };
-        // defer t.Close()
-        let transport = RefCell::new(transport);
-        let _close_transport = Defer(|| {
-            let _ = transport.borrow_mut().close();
-        });
+        if let Some(pipe) = pipe.clone() {
+            let close = move || {
+                let _ = pipe.close();
+            };
+            close_at_end(defers, ctx, Arc::new(close));
+        }
 
         let mut fs: Rc<dyn Fs> = bundled::wrap_fs_exported(vfs::osvfs_fs());
 
@@ -197,6 +216,8 @@ impl StdioServer {
                 watch_enabled: false,
                 telemetry_enabled: false,
                 push_diagnostics_enabled: false,
+                initial_workspace_roots: None,
+                initial_workspace_folders: Vec::new(),
                 debounce_delay: Duration::ZERO,
                 checker_pool_options: project::CheckerPoolOptions::default(),
             }),
@@ -215,31 +236,33 @@ impl StdioServer {
                 use_binary_responses: !self.options.async_, // Only msgpack uses binary responses
             }),
         );
-        // defer session.Close()
-        let _close_session = Defer(|| {
-            session.close();
-        });
+        let closed = session.clone();
+        defers.defer(move || closed.close());
 
         // Accept connection from transport
-        let accepted = transport.borrow_mut().accept();
+        let accepted = match &pipe {
+            Some(pipe) => pipe.accept(),
+            None => new_stdio_transport(self.options.in_.take(), self.options.out.take()).accept(),
+        };
         let rwc = match accepted {
             Ok(rwc) => rwc,
             Err(err) => {
-                return Err(errors::errorf(
+                let err = errors::errorf(
                     format!("failed to accept connection: {}", err.error()),
                     vec![err],
-                ));
+                );
+                return server_run_error(ctx, Err(err));
             }
         };
+        let connection = rwc.clone();
+        let close = move || {
+            let _ = connection.close();
+        };
+        close_at_end(defers, ctx, Arc::new(close));
 
         // Create protocol and connection based on async mode
         // PORT: the frees of a message wait until it ends (`FreeAfterMessage`).
-        // A source file version that a lease release frees dies in the
-        // release. Only the data of a version of 10,000 or more nodes goes
-        // to the free thread (`free_released_versions_in_background`; perf,
-        // apiperf1 and followups30).
         crate::gostd::local::keep_garbage();
-        crate::ast::free_released_versions_in_background();
         let handler: Rc<dyn Handler> = Rc::new(FreeAfterMessage {
             inner: session.clone(),
             depth: Cell::new(0),
@@ -262,6 +285,8 @@ impl StdioServer {
         // If callbacks are enabled, set the connection on the FS
         if let Some(callback_fs) = &callback_fs {
             callback_fs.set_connection(ctx, conn.clone());
+            let has_callbacks = !self.options.callbacks.is_empty();
+            session.has_callbacks.set(has_callbacks);
         }
         // ts#64299
         session.set_connection(conn.clone());
@@ -285,7 +310,7 @@ impl StdioServer {
     }
 }
 
-// Go: server.go serverRunError (ts#64276)
+// Go: server.go:220 serverRunError (ts#64276)
 fn server_run_error(ctx: &Context, err: Result<(), GoError>) -> Result<(), GoError> {
     if ctx.err().is_some() {
         return Ok(());
@@ -311,7 +336,7 @@ mod server_tests {
                 _ctx: &Context,
                 _method: &str,
                 _params: JsonValue,
-            ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+            ) -> Result<Option<AnyValue>, GoError> {
                 Ok(None)
             }
             fn handle_notification(
@@ -335,14 +360,10 @@ mod server_tests {
             depth: Cell::new(0),
         };
         let freed = Rc::new(Cell::new(false));
-        {
-            let _outer = handler.enter();
-            {
-                let _nested = handler.enter();
-                crate::gostd::local::drop_later(Box::new(Freed(freed.clone())));
-            }
+        handler.run(|| {
+            handler.run(|| crate::gostd::local::drop_later(Box::new(Freed(freed.clone()))));
             assert!(!freed.get(), "a nested message keeps its frees");
-        }
+        });
         assert!(freed.get(), "the top-level message runs them at its end");
         let freed = Rc::new(Cell::new(false));
         crate::gostd::local::drop_later(Box::new(Freed(freed.clone())));
@@ -354,13 +375,13 @@ mod server_tests {
         assert!(freed.get(), "a message runs the frees that wait");
     }
 
-    // Go: api/server_test.go:14 TestServerRunError/EOF
+    // Go: api/server_test.go:90 TestServerRunError/EOF
     #[test]
     fn test_server_run_error_eof() {
         assert!(server_run_error(&context::background(), Ok(())).is_ok());
     }
 
-    // Go: api/server_test.go:19 TestServerRunError/context cancellation
+    // Go: api/server_test.go:90 TestServerRunError/context cancellation
     #[test]
     fn test_server_run_error_context_cancellation() {
         let (ctx, cancel) = context::with_cancel(&context::background());
@@ -368,7 +389,7 @@ mod server_tests {
         assert!(server_run_error(&ctx, Err(context::CANCELED.clone())).is_ok());
     }
 
-    // Go: api/server_test.go:26 TestServerRunError/unrelated cancellation
+    // Go: api/server_test.go:90 TestServerRunError/unrelated cancellation
     #[test]
     fn test_server_run_error_unrelated_cancellation() {
         let err = context::CANCELED.clone();
@@ -376,7 +397,7 @@ mod server_tests {
         assert!(result.is_err_and(|result| errors::is(&result, &err)));
     }
 
-    // Go: api/server_test.go:32 TestServerRunError/context cancellation supersedes server error
+    // Go: api/server_test.go:90 TestServerRunError/context cancellation supersedes server error
     #[test]
     fn test_server_run_error_context_cancellation_supersedes_server_error() {
         let (ctx, cancel) = context::with_cancel(&context::background());

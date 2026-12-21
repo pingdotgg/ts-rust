@@ -78,135 +78,6 @@ static ASCII_IDENT_PART: [bool; 256] = {
     table
 };
 
-/// The bytes that start an ASCII identifier on Go's fast path: letters, `_`,
-/// `$`.
-static ASCII_IDENT_START: [bool; 256] = {
-    let mut table = [false; 256];
-    let mut i = 0;
-    while i < 128 {
-        let b = i as u8;
-        table[i] = b.is_ascii_alphabetic() || b == b'_' || b == b'$';
-        i += 1;
-    }
-    table
-};
-
-/// The bytes that `Scanner::scan_ascii_identifier` reads in one window.
-const IDENT_WINDOW: usize = 16;
-
-/// Go `GetIdentifierToken` of the ASCII identifier of `len` bytes at the
-/// start of `window` (`len` is at least 1, and more than 16 only when the
-/// name runs past the window).
-// PERF: scanintern1 C2. One probe of `KEYWORD_SLOTS` with the name's bytes
-// as two zero-padded words, in place of the `text_to_keyword` compare chain
-// (26 instructions per call on the VS Code load).
-#[inline(always)]
-fn window_identifier_token(window: &[u8; IDENT_WINDOW], len: usize) -> SyntaxKind {
-    // Go: `len(str) >= 2 && len(str) <= 12 && str[0] >= 'a' && str[0] <= 'z'`,
-    // then `textToKeyword[str]`.
-    if !(2..=12).contains(&len) || !window[0].is_ascii_lowercase() {
-        return SyntaxKind::Identifier;
-    }
-    let (lo_mask, hi_mask) = KEYWORD_WORD_MASKS[len];
-    let word = u128::from_le_bytes(*window);
-    let lo = word as u64 & lo_mask;
-    let hi = (word >> 64) as u64 & hi_mask;
-    let slot = &KEYWORD_SLOTS[keyword_slot(lo)];
-    // A name has no zero byte, so equal padded words mean an equal text.
-    if slot.lo == lo && slot.hi == hi {
-        slot.kind
-    } else {
-        SyntaxKind::Identifier
-    }
-}
-
-/// A `KEYWORD_SLOTS` entry: the keyword's bytes as two zero-padded
-/// little-endian words (bytes 0 to 7, bytes 8 to 15) and its kind. An empty
-/// slot has `lo` 0, which no name of 2 or more bytes has.
-#[derive(Clone, Copy)]
-struct KeywordSlot {
-    lo: u64,
-    hi: u64,
-    kind: SyntaxKind,
-}
-
-/// `log2` of the `KEYWORD_SLOTS` length.
-const KEYWORD_SLOT_BITS: u32 = 8;
-
-/// The multiplier of `keyword_slot`. A search found that it gives each of
-/// the 86 keywords its own slot. The build of `KEYWORD_SLOTS` checks this,
-/// so a new keyword that shares a slot stops the compile (search again).
-const KEYWORD_SLOT_MUL: u64 = 0x686a_c588_6dd9_fa39;
-
-/// The `KEYWORD_SLOTS` index of the padded first word `lo` of a text.
-#[inline(always)]
-const fn keyword_slot(lo: u64) -> usize {
-    (lo.wrapping_mul(KEYWORD_SLOT_MUL) >> (64 - KEYWORD_SLOT_BITS)) as usize
-}
-
-/// The two padded words of `text` (`KeywordSlot`), at most 16 bytes.
-const fn keyword_words(text: &[u8]) -> (u64, u64) {
-    let (mut lo, mut hi) = (0u64, 0u64);
-    let mut i = 0;
-    while i < text.len() {
-        if i < 8 {
-            lo |= (text[i] as u64) << (8 * i);
-        } else {
-            hi |= (text[i] as u64) << (8 * (i - 8));
-        }
-        i += 1;
-    }
-    (lo, hi)
-}
-
-/// Go `textToKeyword` as a table with one slot per keyword
-/// (`keyword_slot`).
-static KEYWORD_SLOTS: [KeywordSlot; 1 << KEYWORD_SLOT_BITS] = {
-    let empty = KeywordSlot {
-        lo: 0,
-        hi: 0,
-        kind: SyntaxKind::Identifier,
-    };
-    let mut slots = [empty; 1 << KEYWORD_SLOT_BITS];
-    let mut i = 0;
-    while i < TEXT_TO_KEYWORD.len() {
-        let (text, kind) = TEXT_TO_KEYWORD[i];
-        let bytes = text.as_bytes();
-        // `window_identifier_token` looks up names of 2 to 12 bytes that
-        // start with a lowercase letter.
-        assert!(bytes.len() >= 2 && bytes.len() <= 12 && bytes[0].is_ascii_lowercase());
-        let (lo, hi) = keyword_words(bytes);
-        let slot = keyword_slot(lo);
-        assert!(
-            slots[slot].lo == 0,
-            "two keywords share a KEYWORD_SLOTS slot"
-        );
-        slots[slot] = KeywordSlot { lo, hi, kind };
-        i += 1;
-    }
-    slots
-};
-
-/// The masks that keep the first `len` bytes of the two window words, by
-/// `len` (0 to 16).
-static KEYWORD_WORD_MASKS: [(u64, u64); IDENT_WINDOW + 1] = {
-    let mut masks = [(0u64, 0u64); IDENT_WINDOW + 1];
-    let mut len = 1;
-    while len <= IDENT_WINDOW {
-        masks[len] = if len < 8 {
-            ((1u64 << (8 * len)) - 1, 0)
-        } else if len == 8 {
-            (u64::MAX, 0)
-        } else if len < 16 {
-            (u64::MAX, (1u64 << (8 * (len - 8))) - 1)
-        } else {
-            (u64::MAX, u64::MAX)
-        };
-        len += 1;
-    }
-    masks
-};
-
 /// A numeric fragment from `scan_number_fragment`: `prefix` followed by
 /// `text[start..end]`. `prefix` holds the digits before the last separator
 /// and stays empty (no allocation) when there is no separator.
@@ -229,7 +100,7 @@ impl NumberFragment {
 }
 
 impl<'a> Scanner<'a> {
-    // Go: scanner/scanner.go:1221 ReScanJsxToken
+    // Go: scanner/scanner.go:1274 ReScanJsxToken
     pub fn re_scan_jsx_token(&mut self, allow_multiline_jsx_text: bool) -> SyntaxKind {
         self.scanner_state.pos = self.scanner_state.full_start_pos;
         self.scanner_state.token_start = self.scanner_state.full_start_pos;
@@ -237,7 +108,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1228 ReScanHashToken
+    // Go: scanner/scanner.go:1281 ReScanHashToken
     pub fn re_scan_hash_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token == SyntaxKind::PrivateIdentifier {
             self.scanner_state.pos = self.scanner_state.token_start + 1;
@@ -246,7 +117,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1236 ReScanQuestionToken
+    // Go: scanner/scanner.go:1289 ReScanQuestionToken
     pub fn re_scan_question_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token != SyntaxKind::QuestionQuestionToken {
             panic!("'reScanQuestionToken' should only be called on a '??'");
@@ -256,12 +127,12 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1245 ScanJsxToken
+    // Go: scanner/scanner.go:1298 ScanJsxToken
     pub fn scan_jsx_token(&mut self) -> SyntaxKind {
         self.scan_jsx_token_ex(true /*allowMultilineJsxText*/)
     }
 
-    // Go: scanner/scanner.go:1249 ScanJsxTokenEx
+    // Go: scanner/scanner.go:1302 ScanJsxTokenEx
     pub fn scan_jsx_token_ex(&mut self, allow_multiline_jsx_text: bool) -> SyntaxKind {
         self.scanner_state.full_start_pos = self.scanner_state.pos;
         self.scanner_state.token_start = self.scanner_state.pos;
@@ -331,10 +202,10 @@ impl<'a> Scanner<'a> {
                 }
                 self.scanner_state.pos += size;
             }
-            self.scanner_state.token_value = self.text_token_value(
+            self.put_token_value(self.text_token_value(
                 self.scanner_state.full_start_pos as usize,
                 self.scanner_state.pos as usize,
-            );
+            ));
             self.scanner_state.token = SyntaxKind::JsxText;
             if first_non_whitespace == -1 {
                 self.scanner_state.token = SyntaxKind::JsxTextAllWhiteSpaces;
@@ -343,27 +214,34 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1317 ScanJsxIdentifier
+    // Go: scanner/scanner.go:1370 ScanJsxIdentifier
     // Scans a JSX identifier; these differ from normal identifiers in that they allow dashes
     pub fn scan_jsx_identifier(&mut self) -> SyntaxKind {
         // PORT: Go `tokenIsIdentifierOrKeyword` from scanner/utilities.go is
         // private there; this uses the same pub function from the prelude
         // (checker/utilities_p1.rs).
-        if token_is_identifier_or_keyword(self.scanner_state.token) {
+        // '#' is not a valid JSX identifier character, so a private identifier is left for the parser to report.
+        if self.scanner_state.token != SyntaxKind::PrivateIdentifier
+            && token_is_identifier_or_keyword(self.scanner_state.token)
+        {
             // An identifier or keyword has already been parsed - check for a `-` or a single instance of `:` and then append it and
             // everything after it to the token
             // Do note that this means that `scanJsxIdentifier` effectively _mutates_ the visible token without advancing to a new token
             // Any caller should be expecting this behavior and should only read the pos or token value after calling it.
             // Here scanIdentifierParts is reused to ensure Unicode escapes are handled.
+            let value = self.token_value();
             let parts = self.scan_identifier_parts(IdentifierVariant::JSX);
-            let value = format!("{}{}", self.scanner_state.token_value, parts);
-            self.set_token_value(&value);
-            self.scanner_state.token = get_identifier_token(self.scanner_state.token_value);
+            // PERF: Go does this for every name. When no text is added, it
+            // changes nothing.
+            if !parts.is_empty() {
+                self.set_token_value(&format!("{value}{parts}"));
+                self.scanner_state.token = get_identifier_token(self.token_value());
+            }
         }
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1330 ScanJsxAttributeValue
+    // Go: scanner/scanner.go:1384 ScanJsxAttributeValue
     pub fn scan_jsx_attribute_value(&mut self) -> SyntaxKind {
         self.scanner_state.full_start_pos = self.scanner_state.pos;
         // Skip whitespace between '=' and the value so tokenStart lands on the
@@ -376,7 +254,8 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token_start = self.scanner_state.pos;
         let c = self.char();
         if c == '"' as i32 || c == '\'' as i32 {
-            self.scanner_state.token_value = self.scan_string(true /*jsxAttributeString*/);
+            let value = self.scan_string(true /*jsxAttributeString*/);
+            self.put_token_value(value);
             self.scanner_state.token = SyntaxKind::StringLiteral;
             self.scanner_state.token
         } else {
@@ -385,14 +264,14 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:1349 ReScanJsxAttributeValue
+    // Go: scanner/scanner.go:1403 ReScanJsxAttributeValue
     pub fn re_scan_jsx_attribute_value(&mut self) -> SyntaxKind {
         self.scanner_state.pos = self.scanner_state.full_start_pos;
         self.scanner_state.token_start = self.scanner_state.full_start_pos;
         self.scan_jsx_attribute_value()
     }
 
-    // Go: scanner/scanner.go:1356 ScanJSDocCommentTextToken
+    // Go: scanner/scanner.go:1410 ScanJSDocCommentTextToken
     /** In addition to the usual JSDoc ast.Kinds, can also return ast.KindJSDocCommentTextToken */
     pub fn scan_js_doc_comment_text_token(&mut self, in_backticks: bool) -> SyntaxKind {
         self.scanner_state.full_start_pos = self.scanner_state.pos;
@@ -402,6 +281,9 @@ impl<'a> Scanner<'a> {
             return self.scanner_state.token;
         }
         self.scanner_state.token_start = self.scanner_state.pos;
+        // PERF: the loop below stops at none of the bytes before `skip`.
+        let skip = |s: &Self| s.find_byte_or_non_ascii(s.scanner_state.pos, *b"\n\r`{@");
+        self.scanner_state.pos = skip(self);
         let (mut ch, mut size) = self.char_and_size();
         while self.scanner_state.pos < self.text.len() as i32
             && !is_line_break(rune_to_char(ch))
@@ -428,20 +310,21 @@ impl<'a> Scanner<'a> {
                 }
             }
             self.scanner_state.pos += size;
+            self.scanner_state.pos = skip(self);
             (ch, size) = self.char_and_size();
         }
         if self.scanner_state.pos == self.scanner_state.token_start {
             return self.scan_js_doc_token();
         }
-        self.scanner_state.token_value = self.text_token_value(
+        self.put_token_value(self.text_token_value(
             self.scanner_state.token_start as usize,
             self.scanner_state.pos as usize,
-        );
+        ));
         self.scanner_state.token = SyntaxKind::JsDocCommentTextToken;
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1392 CanFollowJSDocAt
+    // Go: scanner/scanner.go:1446 CanFollowJSDocAt
     // Peek at the character at the current scanner position (expected to be right after '@')
     // and return true if a JSDoc tag can follow. Identifier starts indicate a tag name.
     // Whitespace, newlines, and EOF are also accepted to support incomplete tags for code completion.
@@ -454,7 +337,7 @@ impl<'a> Scanner<'a> {
         is_identifier_start(ch) || is_white_space_single_line(ch) || is_line_break(ch)
     }
 
-    // Go: scanner/scanner.go:1400 ScanJSDocToken
+    // Go: scanner/scanner.go:1454 ScanJSDocToken
     pub fn scan_js_doc_token(&mut self) -> SyntaxKind {
         self.scanner_state.full_start_pos = self.scanner_state.pos;
         self.scanner_state.token_flags = TokenFlags::NONE;
@@ -464,6 +347,9 @@ impl<'a> Scanner<'a> {
         }
 
         self.scanner_state.token_start = self.scanner_state.pos;
+        if let Some(token) = self.scan_js_doc_name() {
+            return token;
+        }
         let (ch, size) = self.char_and_size();
         let ch = rune_to_char(ch);
         self.scanner_state.pos += size;
@@ -551,7 +437,7 @@ impl<'a> Scanner<'a> {
 
         self.scanner_state.pos = self.scanner_state.token_start;
         if self.scan_identifier(0, IdentifierVariant::JSX) {
-            self.scanner_state.token = get_identifier_token(self.scanner_state.token_value);
+            self.scanner_state.token = get_identifier_token(self.token_value());
             return self.scanner_state.token;
         }
         self.scanner_state.pos = self.scanner_state.token_start + size;
@@ -559,53 +445,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    /// Go `scanIdentifier(0, identifierVariantStandard)` when it takes its
-    /// ASCII fast path, then Go `GetIdentifierToken` of the token value: the
-    /// token kind, with `pos` and the token value set as Go sets them.
-    /// `None`, with nothing changed, when the fast path does not apply (the
-    /// first byte is no ASCII letter, `_` or `$`, the name ends at a
-    /// non-ASCII byte or `\`) or when fewer than 16 bytes are left before
-    /// `end`. The caller then calls `scan_identifier`.
-    // PERF: scanintern1 C1. `scan` inlines this. The first 16 bytes come from
-    // one window with no end test per byte, and the work needs no saved
-    // registers. Out of line, `scan_identifier` paid 92 instructions per call
-    // besides its loop (VS Code load: 9.6 M calls).
-    #[inline(always)]
-    pub(crate) fn scan_ascii_identifier(&mut self) -> Option<SyntaxKind> {
-        let start = usize::try_from(self.scanner_state.pos).ok()?;
-        let end = usize::try_from(self.end).ok()?;
-        let bytes = self.text.as_bytes().get(..end)?;
-        let window: &[u8; IDENT_WINDOW] = bytes.get(start..)?.first_chunk()?;
-        if !ASCII_IDENT_START[usize::from(window[0])] {
-            return None;
-        }
-        let mut len = window[1..]
-            .iter()
-            .position(|&b| !ASCII_IDENT_PART[usize::from(b)])
-            .map_or(IDENT_WINDOW, |i| i + 1);
-        // Go `s.char()` after the run: the byte there, or -1 at `end`.
-        let next = if len < IDENT_WINDOW {
-            Some(window[len])
-        } else {
-            let rest = &bytes[start + IDENT_WINDOW..];
-            let more = rest
-                .iter()
-                .position(|&b| !ASCII_IDENT_PART[usize::from(b)])
-                .unwrap_or(rest.len());
-            len += more;
-            rest.get(more).copied()
-        };
-        // Go: `ch < utf8.RuneSelf && ch != '\\'`.
-        if next.is_some_and(|b| b >= 0x80 || b == b'\\') {
-            return None;
-        }
-        let value = self.text_token_value(start, start + len);
-        self.scanner_state.pos += len as i32;
-        self.scanner_state.token_value = value;
-        Some(window_identifier_token(window, len))
-    }
-
-    // Go: scanner/scanner.go:1484 scanIdentifier
+    // Go: scanner/scanner.go:1538 scanIdentifier
     pub(crate) fn scan_identifier(
         &mut self,
         prefix_length: i32,
@@ -616,9 +456,8 @@ impl<'a> Scanner<'a> {
         let identifier_start = self.scanner_state.pos;
         let ch = self.char();
         // Fast path for simple ASCII identifiers
-        if variant != IdentifierVariant::JSX
-            && (is_ascii_letter(rune_to_char(ch)) || ch == '_' as i32 || ch == '$' as i32)
-        {
+        // PORT: Go has it for no JSX variant. There a name can have a `-`.
+        if is_ascii_letter(rune_to_char(ch)) || ch == '_' as i32 || ch == '$' as i32 {
             self.scanner_state.pos += 1;
             let rest = &self.text.as_bytes()[self.scanner_state.pos as usize..self.end as usize];
             let len = rest
@@ -627,9 +466,11 @@ impl<'a> Scanner<'a> {
                 .unwrap_or(rest.len());
             self.scanner_state.pos += len as i32;
             let ch = self.char();
-            if ch < RUNE_SELF && ch != '\\' as i32 {
-                self.scanner_state.token_value =
-                    self.text_token_value(start as usize, self.scanner_state.pos as usize);
+            let goes_on = variant == IdentifierVariant::JSX && ch == '-' as i32;
+            if ch < RUNE_SELF && ch != '\\' as i32 && !goes_on {
+                self.put_token_value(
+                    self.text_token_value(start as usize, self.scanner_state.pos as usize),
+                );
                 return true;
             }
             self.scanner_state.pos = identifier_start;
@@ -647,12 +488,13 @@ impl<'a> Scanner<'a> {
                     break;
                 }
             }
-            let mut value = self.text[start as usize..self.scanner_state.pos as usize].to_string();
+            let value = self.text_token_value(start as usize, self.scanner_state.pos as usize);
             if ch == '\\' as i32 {
                 let parts = self.scan_identifier_parts(variant);
-                value.push_str(&parts);
+                self.set_token_value(&format!("{value}{parts}"));
+            } else {
+                self.put_token_value(value);
             }
-            self.set_token_value(&value);
             return true;
         }
         if ch == '\\' as i32
@@ -671,7 +513,7 @@ impl<'a> Scanner<'a> {
         false
     }
 
-    // Go: scanner/scanner.go:1530 scanIdentifierParts
+    // Go: scanner/scanner.go:1584 scanIdentifierParts
     pub(crate) fn scan_identifier_parts(&mut self, variant: IdentifierVariant) -> String {
         let mut sb = String::new();
         let mut start = self.scanner_state.pos;
@@ -703,7 +545,7 @@ impl<'a> Scanner<'a> {
         sb
     }
 
-    // Go: scanner/scanner.go:1560 scanIdentifierEscape (ts#63996)
+    // Go: scanner/scanner.go:1614 scanIdentifierEscape (ts#63996)
     // PORT: `(rune, bool)` returns `Option<i32>`.
     fn scan_identifier_escape(
         &mut self,
@@ -738,7 +580,7 @@ impl<'a> Scanner<'a> {
         None
     }
 
-    // Go: scanner/scanner.go:1585 scanString
+    // Go: scanner/scanner.go:1639 scanString
     // PORT: returns the token value. A plain string is a slice of the source
     // text (see `text_token_value`), so it needs no copy or intern. The
     // source text is in the port form (see `scanner_util::GO_STRING_MARKER`),
@@ -754,24 +596,22 @@ impl<'a> Scanner<'a> {
         self.scanner_state.pos += 1;
         // Fast path for simple strings without escape sequences.
         // `quote` is `"` or `'` here, so it fits in a byte.
-        let str_len: i32 = memchr::memchr(
-            quote as u8,
-            &self.text.as_bytes()[self.scanner_state.pos as usize..],
-        )
-        .map_or(-1, |i| i as i32);
-        if str_len == 0 {
-            self.scanner_state.pos += 1;
-            return "";
+        let from = self.scanner_state.pos;
+        let stops = if jsx_attribute_string {
+            [quote as u8; 4]
+        } else {
+            [quote as u8, b'\\', b'\r', b'\n']
+        };
+        // PERF: most strings are ASCII, and those have no surrogate.
+        let to = self.find_byte_or_non_ascii(from, stops);
+        if self.char_at(to - from) == quote {
+            self.scanner_state.pos = to + 1;
+            return self.text_token_value(from as usize, to as usize);
         }
-        if str_len > 0 {
-            let from = self.scanner_state.pos as usize;
-            let to = from + str_len as usize;
-            if jsx_attribute_string
-                || memchr::memchr3(b'\\', b'\r', b'\n', &self.text.as_bytes()[from..to]).is_none()
-            {
-                self.scanner_state.pos += str_len + 1;
-                return self.string_token_value(from, to);
-            }
+        let to = self.find_byte(to, stops);
+        if self.char_at(to - from) == quote {
+            self.scanner_state.pos = to + 1;
+            return self.string_token_value(from as usize, to as usize);
         }
         let mut sb = String::new();
         let mut start = self.scanner_state.pos;
@@ -814,7 +654,8 @@ impl<'a> Scanner<'a> {
     /// `scanner_util::go_value`).
     // PORT: Go uses the slice as is. It holds the same Go bytes.
     fn string_token_value(&self, from: usize, to: usize) -> &'a str {
-        if self.text_has_no_go_string_marker {
+        // PERF: a surrogate is not ASCII.
+        if self.text.as_bytes()[from..to].is_ascii() {
             return self.text_token_value(from, to);
         }
         match go_value(&self.text[from..to]) {
@@ -823,7 +664,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:1637 scanTemplateAndSetTokenValue
+    // Go: scanner/scanner.go:1691 scanTemplateAndSetTokenValue
     pub(crate) fn scan_template_and_set_token_value(
         &mut self,
         should_emit_invalid_escape_error: bool,
@@ -838,7 +679,7 @@ impl<'a> Scanner<'a> {
         let value_end;
         let token;
         loop {
-            self.scan_ascii_while(|b: u8| b != b'`' && b != b'$' && b != b'\\' && b != b'\r');
+            self.scanner_state.pos = self.find_byte(self.scanner_state.pos, *b"`$\\\r");
             let ch = self.char();
             if ch < 0 || ch == '`' as i32 {
                 value_end = self.scanner_state.pos;
@@ -892,8 +733,7 @@ impl<'a> Scanner<'a> {
             self.scanner_state.pos += 1;
         }
         if sb.is_empty() {
-            self.scanner_state.token_value =
-                self.string_token_value(start as usize, value_end as usize);
+            self.put_token_value(self.string_token_value(start as usize, value_end as usize));
         } else {
             sb.push_str(&self.text[start as usize..value_end as usize]);
             self.set_token_value(&go_value(&sb));
@@ -901,7 +741,7 @@ impl<'a> Scanner<'a> {
         token
     }
 
-    // Go: scanner/scanner.go:1689 scanEscapeSequence
+    // Go: scanner/scanner.go:1743 scanEscapeSequence
     // PORT: the `String` form of `scan_escape_sequence_into`, for regexp.rs.
     // The string and template scanners call `scan_escape_sequence_into`.
     pub(crate) fn scan_escape_sequence(&mut self, flags: EscapeSequenceScanningFlags) -> String {
@@ -910,7 +750,7 @@ impl<'a> Scanner<'a> {
         out
     }
 
-    // Go: scanner/scanner.go:1689 scanEscapeSequence
+    // Go: scanner/scanner.go:1743 scanEscapeSequence
     // PORT: Go returns strings that can hold a CESU-8 lone surrogate
     // (`EncodeJSStringRune`). A Rust `String` cannot; `push_js_string_rune`
     // writes a valid-UTF-8 escape form instead (see
@@ -1153,7 +993,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:1854 scanUnicodeEscape
+    // Go: scanner/scanner.go:1908 scanUnicodeEscape
     // Known to be at \u
     pub(crate) fn scan_unicode_escape(&mut self, should_emit_invalid_escape_error: bool) -> i32 {
         self.scanner_state.pos += 2;
@@ -1210,7 +1050,7 @@ impl<'a> Scanner<'a> {
         hex_value as i32
     }
 
-    // Go: scanner/scanner.go:1911 scanLowSurrogateEscape
+    // Go: scanner/scanner.go:1965 scanLowSurrogateEscape
     // scanLowSurrogateEscape attempts to consume a low-surrogate Unicode escape
     // (either '\uLow' or '\u{Low}') immediately following an already-scanned high
     // surrogate and combine them into a single supplementary code point. This
@@ -1237,7 +1077,7 @@ impl<'a> Scanner<'a> {
         None
     }
 
-    // Go: scanner/scanner.go:1931 peekUnicodeEscape
+    // Go: scanner/scanner.go:1985 peekUnicodeEscape
     // Current character is known to be a backslash. Check for Unicode escape of the form '\uXXXX'
     // or '\u{XXXXXX}' and return code point value if valid Unicode escape is found. Otherwise return -1.
     pub(crate) fn peek_unicode_escape(&mut self) -> i32 {
@@ -1252,7 +1092,7 @@ impl<'a> Scanner<'a> {
         -1
     }
 
-    // Go: scanner/scanner.go:1943 scanNumber
+    // Go: scanner/scanner.go:1997 scanNumber
     pub(crate) fn scan_number(&mut self) -> SyntaxKind {
         let mut start = self.scanner_state.pos;
         let fixed_part;
@@ -1348,7 +1188,7 @@ impl<'a> Scanner<'a> {
             }
             self.set_token_value(&value);
         } else {
-            self.scanner_state.token_value = self.text_token_value(start as usize, end as usize);
+            self.put_token_value(self.text_token_value(start as usize, end as usize));
         }
         if self
             .scanner_state
@@ -1361,14 +1201,14 @@ impl<'a> Scanner<'a> {
                 self.scanner_state.pos - start,
                 Vec::new(),
             );
-            self.set_token_value(&js_number_string(self.scanner_state.token_value));
+            self.set_token_value(&js_number_string(self.token_value()));
             return SyntaxKind::NumericLiteral;
         }
         let result;
         if fixed_part_end == self.scanner_state.pos {
             result = self.scan_big_int_suffix();
         } else {
-            self.set_token_value(&js_number_string(self.scanner_state.token_value));
+            self.set_token_value(&js_number_string(self.token_value()));
             result = SyntaxKind::NumericLiteral;
         }
         let (ch, _) = self.char_and_size();
@@ -1413,7 +1253,29 @@ impl<'a> Scanner<'a> {
         result
     }
 
-    // Go: scanner/scanner.go:2043 scanNumberFragment
+    /// The scan of a decimal integer of at most 15 digits, with no leading
+    /// zero and nothing after it that is part of a number or a name.
+    // PERF: it covers most numbers. False: Go's scan reads the number.
+    pub(super) fn scan_short_number(&mut self) -> bool {
+        let start = self.scanner_state.pos as usize;
+        let rest = &self.text.as_bytes()[start..];
+        let len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        let next = rest.get(len).copied().unwrap_or(b' ');
+        if len > 15
+            || (len > 1 && rest[0] == b'0')
+            || next >= 0x80
+            || next.is_ascii_alphabetic()
+            || matches!(next, b'.' | b'_' | b'$' | b'\\')
+        {
+            return false;
+        }
+        self.scanner_state.pos += len as i32;
+        self.put_token_value(self.text_token_value(start, start + len));
+        self.scanner_state.token = SyntaxKind::NumericLiteral;
+        true
+    }
+
+    // Go: scanner/scanner.go:2097 scanNumberFragment
     // PORT: returns a `NumberFragment` so a fragment without separators
     // needs no `String`.
     pub(crate) fn scan_number_fragment(&mut self) -> NumberFragment {
@@ -1475,7 +1337,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:2089 scanDigits
+    // Go: scanner/scanner.go:2143 scanDigits
     // PORT: returns an owned `String` (Go returns a substring of the text).
     pub(crate) fn scan_digits(&mut self) -> (String, bool) {
         let start = self.scanner_state.pos;
@@ -1492,7 +1354,7 @@ impl<'a> Scanner<'a> {
         )
     }
 
-    // Go: scanner/scanner.go:2101 scanHexDigits
+    // Go: scanner/scanner.go:2155 scanHexDigits
     pub(crate) fn scan_hex_digits(
         &mut self,
         min_count: i32,
@@ -1567,7 +1429,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:2150 scanBinaryOrOctalDigits
+    // Go: scanner/scanner.go:2204 scanBinaryOrOctalDigits
     pub(crate) fn scan_binary_or_octal_digits(&mut self, base: i32) -> String {
         let mut sb = String::new();
         let mut allow_separator = false;
@@ -1614,10 +1476,10 @@ impl<'a> Scanner<'a> {
         sb
     }
 
-    // Go: scanner/scanner.go:2181 scanBigIntSuffix
+    // Go: scanner/scanner.go:2235 scanBigIntSuffix
     pub(crate) fn scan_big_int_suffix(&mut self) -> SyntaxKind {
         if self.char() == 'n' as i32 {
-            let mut value = format!("{}n", self.scanner_state.token_value);
+            let mut value = format!("{}n", self.token_value());
             if self
                 .scanner_state
                 .token_flags
@@ -1633,25 +1495,25 @@ impl<'a> Scanner<'a> {
         }
         // PORT: a canonical integer keeps its token value, as Go's
         // `jsnum` round trip would give the same text.
-        let token_value = self.scanner_state.token_value;
+        let token_value = self.token_value();
         if is_canonical_js_integer(token_value) {
             return SyntaxKind::NumericLiteral;
         }
         // PORT: Go allocates `numberCache` on first use; the Rust map is
         // always allocated.
         if let Some(&cached) = self.number_cache.get(token_value) {
-            self.scanner_state.token_value = cached;
+            self.put_token_value(cached);
         } else {
             // Go: `if tokenValue == s.tokenValue { tokenValue = s.tokenValue }`
             // only shares the string memory; the value is the same.
             let value = intern_token_value(&js_number_string(token_value));
             self.number_cache.insert(token_value, value);
-            self.scanner_state.token_value = value;
+            self.put_token_value(value);
         }
         SyntaxKind::NumericLiteral
     }
 
-    // Go: scanner/scanner.go:2206 scanInvalidCharacter
+    // Go: scanner/scanner.go:2260 scanInvalidCharacter
     pub(crate) fn scan_invalid_character(&mut self) {
         let (_, size) = self.char_and_size();
         self.error_at(
@@ -1668,15 +1530,14 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 mod tests {
     use super::{is_canonical_js_integer, js_number_string};
-    use crate::frontend::scanner::scanner_p1::{IdentifierVariant, new_scanner};
-    use crate::scanner_util::get_identifier_token;
+    use crate::astdata::SyntaxKind;
+    use crate::frontend::scanner::names::NameCache;
+    use crate::frontend::scanner::scanner_p1::new_scanner;
 
-    /// scanintern1: where `scan_ascii_identifier` takes a name, it gives what
-    /// `scan_identifier` and `get_identifier_token` give from the same state
-    /// (kind, end and token value). Names of 1 to 40 bytes (keywords too),
-    /// each byte kind before each kind of stop, at offsets that put the name
-    /// across the 16-byte window, with the scan end at, after and before the
-    /// name's end.
+    /// `Scanner::scan` with a `NameCache` gives what it gives without one
+    /// (kind, positions, flags and token value). Names of 1 to 40 bytes
+    /// (keywords too), each byte kind before each kind of stop, at offsets
+    /// that put the name across the 16-byte window.
     #[test]
     fn ascii_identifier_fast_path_matches_scan_identifier() {
         let mut names: Vec<String> = ["as", "if", "of", "type", "async", "constructor", "x"]
@@ -1692,13 +1553,13 @@ mod tests {
             names.push(name);
         }
         // Every keyword and its near misses (longer, shorter, other case,
-        // other last byte, 12 bytes): `window_identifier_token`.
+        // other last byte, 12 bytes).
         for &(keyword, _) in crate::frontend::scanner::scanner_p1::TEXT_TO_KEYWORD {
             let last = keyword.len() - 1;
             names.push(keyword.to_string());
             names.push(format!("{keyword}s"));
             names.push(keyword[..last].to_string());
-            names.push(keyword.to_uppercase());
+            names.push(keyword.to_ascii_uppercase());
             names.push(format!("{}z", &keyword[..last]));
             names.push(format!("{keyword:a<12}"));
         }
@@ -1706,45 +1567,53 @@ mod tests {
         names.push("\u{e9}t\u{e9}".to_string());
         names.push("9lives".to_string());
         let stops = ["", " ", "(", "\\u0061", "\u{e9}", "\u{2028}", "-x", "#"];
-        let mut taken = 0;
+        let blanks = [
+            "",
+            " ",
+            "  ",
+            "\n",
+            "\r\n\t",
+            "\n\n                 ",
+            " // x\n",
+            "\u{a0}",
+        ];
+        let mut names_seen = 0;
+        let mut cache = Some(NameCache::take());
         for name in &names {
             for stop in stops {
-                for pad in 0..18 {
-                    let text = format!("{}{name}{stop} tail of the text", " ".repeat(pad));
-                    let name_end = (pad + name.len()) as i32;
-                    for end in [text.len() as i32, name_end + 1, name_end, name_end - 1] {
-                        if end < pad as i32 {
-                            continue;
-                        }
+                for blank in blanks {
+                    for tail in [" tail of the text", ""] {
+                        let text = format!("{blank}{name}{stop}{tail}");
                         let mut fast = new_scanner();
-                        fast.set_text(&text);
-                        fast.end = end;
-                        fast.scanner_state.pos = pad as i32;
-                        let Some(kind) = fast.scan_ascii_identifier() else {
-                            assert_eq!(fast.scanner_state.pos, pad as i32, "{text:?} {end}");
-                            continue;
-                        };
-                        taken += 1;
                         let mut slow = new_scanner();
+                        fast.names = cache.take();
+                        fast.set_text(&text);
                         slow.set_text(&text);
-                        slow.end = end;
-                        slow.scanner_state.pos = pad as i32;
-                        assert!(slow.scan_identifier(0, IdentifierVariant::STANDARD));
-                        let want = get_identifier_token(slow.scanner_state.token_value);
-                        assert_eq!(kind, want, "{text:?} {end}");
-                        assert_eq!(
-                            fast.scanner_state.pos, slow.scanner_state.pos,
-                            "{text:?} {end}"
-                        );
-                        assert_eq!(
-                            fast.scanner_state.token_value, slow.scanner_state.token_value,
-                            "{text:?} {end}"
-                        );
+                        loop {
+                            let kind = slow.scan();
+                            assert_eq!(fast.scan(), kind, "{text:?}");
+                            let states = [&fast, &slow].map(|s| {
+                                (
+                                    s.token_full_start(),
+                                    s.token_range(),
+                                    s.token_flags(),
+                                    s.token(),
+                                )
+                            });
+                            assert_eq!(states[0], states[1], "{text:?}");
+                            assert_eq!(fast.token_value(), slow.token_value(), "{text:?}");
+                            assert_eq!(fast.token_value_name().as_str(), slow.token_value());
+                            names_seen += usize::from(!fast.scanner_state.token_name.is_empty());
+                            if kind == SyntaxKind::EndOfFile {
+                                break;
+                            }
+                        }
+                        cache = fast.names.take();
                     }
                 }
             }
         }
-        assert!(taken > 1000, "{taken}");
+        assert!(names_seen > 1000, "{names_seen}");
     }
 
     #[test]

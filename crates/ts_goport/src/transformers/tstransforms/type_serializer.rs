@@ -6,11 +6,11 @@ use crate::transformers::utilities::is_generated_identifier;
 // Go: transformers/tstransforms/typeserializer.go:11 metadataSerializer
 // PORT: Go keeps both the factory and the emit context; the factory is
 // `ec.factory()` here.
-pub(super) struct MetadataSerializer {
+pub(super) struct MetadataSerializer<'a> {
     resolver: Rc<dyn EmitResolver>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-    ec: Rc<EmitContext>,
+    ec: &'a EmitContext,
     c: MetadataSerializerContext,
 }
 
@@ -23,12 +23,12 @@ pub(super) struct MetadataSerializerContext {
 }
 
 // Go: transformers/tstransforms/typeserializer.go:26 newMetadataSerializer
-pub(super) fn new_metadata_serializer(
+pub(super) fn new_metadata_serializer<'a>(
     resolver: Rc<dyn EmitResolver>,
-    ec: Rc<EmitContext>,
+    ec: &'a EmitContext,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-) -> MetadataSerializer {
+) -> MetadataSerializer<'a> {
     MetadataSerializer {
         resolver,
         language_version,
@@ -38,7 +38,7 @@ pub(super) fn new_metadata_serializer(
     }
 }
 
-impl MetadataSerializer {
+impl MetadataSerializer<'_> {
     // Go: transformers/tstransforms/typeserializer.go:30 metadataSerializer.setContext
     fn set_context(&mut self, ctx: MetadataSerializerContext) {
         self.c = ctx;
@@ -90,7 +90,7 @@ impl MetadataSerializer {
         self.ec.factory()
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:93 metadataSerializer.serializeTypeOfNode
+    // Go: transformers/tstransforms/typeserializer.go:94 metadataSerializer.serializeTypeOfNode
     /// Serializes the type of a node for use with decorator type metadata.
     /// @param node The node that should have its type serialized.
     fn serialize_type_of_node(&mut self, node: Node, container: Node) -> Node {
@@ -108,7 +108,7 @@ impl MetadataSerializer {
         }
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:110 metadataSerializer.serializeParameterTypesOfNode
+    // Go: transformers/tstransforms/typeserializer.go:111 metadataSerializer.serializeParameterTypesOfNode
     /// Serializes the type of a node for use with decorator type metadata.
     /// @param node The node that should have its type serialized.
     fn serialize_parameter_types_of_node(&mut self, node: Node, container: Node) -> Node {
@@ -121,10 +121,11 @@ impl MetadataSerializer {
 
         if value_declaration.is_nil() {
             let f = self.f();
-            return f.new_array_literal_expression(f.new_node_list(&[]), false);
+            return f.new_array_of(&[], false);
         }
 
-        let mut expressions: Vec<Node> = Vec::new();
+        let f = self.ec.factory();
+        let mut expressions = Nodes::new();
         let parameters = get_parameters_of_decorated_declaration(value_declaration, container);
         for (i, parameter) in parameters.nodes().iter().enumerate() {
             if i == 0 && is_identifier(parameter.name()) && parameter.name().text() == "this" {
@@ -132,17 +133,17 @@ impl MetadataSerializer {
             }
             if parameter.dot_dot_dot_token().is_some() {
                 expressions.push(
+                    f,
                     self.serialize_type_node(get_rest_parameter_element_type(parameter.type_())),
                 );
             } else {
-                expressions.push(self.serialize_type_of_node(parameter, container));
+                expressions.push(f, self.serialize_type_of_node(parameter, container));
             }
         }
-        let f = self.f();
-        f.new_array_literal_expression(f.new_node_list(&expressions), false)
+        f.new_array_of(&expressions, false)
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:151 metadataSerializer.serializeReturnTypeOfNode
+    // Go: transformers/tstransforms/typeserializer.go:152 metadataSerializer.serializeReturnTypeOfNode
     /// Serializes the return type of a node for use with decorator type metadata.
     /// @param node The node that should have its return type serialized.
     fn serialize_return_type_of_node(&mut self, node: Node) -> Node {
@@ -154,7 +155,7 @@ impl MetadataSerializer {
         self.f().new_void_zero_expression()
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:178 metadataSerializer.serializeTypeNode
+    // Go: transformers/tstransforms/typeserializer.go:179 metadataSerializer.serializeTypeNode
     /// Serializes a type node for use with decorator type metadata.
     ///
     /// Types are serialized in the following fashion:
@@ -207,12 +208,12 @@ impl MetadataSerializer {
             SyntaxKind::SymbolKeyword => return self.f().new_identifier("Symbol"),
             SyntaxKind::TypeReference => return self.serialize_type_reference_node(node),
             SyntaxKind::IntersectionType => {
-                let types = node.types().nodes().to_vec();
-                return self.serialize_union_or_intersection_constituents(&types, true);
+                return self
+                    .serialize_union_or_intersection_constituents(&node.types().nodes(), true);
             }
             SyntaxKind::UnionType => {
-                let types = node.types().nodes().to_vec();
-                return self.serialize_union_or_intersection_constituents(&types, false);
+                return self
+                    .serialize_union_or_intersection_constituents(&node.types().nodes(), false);
             }
             SyntaxKind::ConditionalType => {
                 let old_state = self.c.serializing_conditional_type_branch;
@@ -256,7 +257,7 @@ impl MetadataSerializer {
         self.f().new_identifier("Object")
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:242 metadataSerializer.serializeUnionOrIntersectionConstituents
+    // Go: transformers/tstransforms/typeserializer.go:243 metadataSerializer.serializeUnionOrIntersectionConstituents
     fn serialize_union_or_intersection_constituents(
         &mut self,
         types: &[Node],
@@ -318,7 +319,7 @@ impl MetadataSerializer {
         self.f().new_void_zero_expression() // Fallback is only hit if all union constituents are null/undefined/never
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:295 metadataSerializer.serializeLiteralOfLiteralTypeNode
+    // Go: transformers/tstransforms/typeserializer.go:296 metadataSerializer.serializeLiteralOfLiteralTypeNode
     fn serialize_literal_of_literal_type_node(&mut self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::StringLiteral | SyntaxKind::NoSubstitutionTemplateLiteral => {
@@ -343,7 +344,7 @@ impl MetadataSerializer {
         }
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:326 metadataSerializer.serializeTypeReferenceNode
+    // Go: transformers/tstransforms/typeserializer.go:327 metadataSerializer.serializeTypeReferenceNode
     /// Serializes a TypeReferenceNode to an appropriate JS constructor value for use with decorator type metadata.
     /// @param node The type reference node.
     fn serialize_type_reference_node(&mut self, node: Node) -> Node {
@@ -413,7 +414,7 @@ impl MetadataSerializer {
         }
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:388 metadataSerializer.serializeBigIntConstructor
+    // Go: transformers/tstransforms/typeserializer.go:389 metadataSerializer.serializeBigIntConstructor
     fn serialize_big_int_constructor(&self) -> Node {
         let f = self.f();
         if self.language_version >= ScriptTarget::ES2020 {
@@ -428,7 +429,7 @@ impl MetadataSerializer {
         )
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:405 metadataSerializer.serializeEntityNameAsExpression
+    // Go: transformers/tstransforms/typeserializer.go:406 metadataSerializer.serializeEntityNameAsExpression
     /// Serializes an entity name as an expression for decorator type metadata.
     /// @param node The entity name to serialize.
     fn serialize_entity_name_as_expression(&self, node: Node) -> Node {
@@ -448,7 +449,7 @@ impl MetadataSerializer {
         }
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:425 metadataSerializer.serializeQualifiedNameAsExpression
+    // Go: transformers/tstransforms/typeserializer.go:426 metadataSerializer.serializeQualifiedNameAsExpression
     /// Serializes an qualified name as an expression for decorator type metadata.
     /// @param node The qualified name to serialize.
     fn serialize_qualified_name_as_expression(&self, node: Node) -> Node {
@@ -460,7 +461,7 @@ impl MetadataSerializer {
         )
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:433 metadataSerializer.serializeEntityNameAsExpressionFallback
+    // Go: transformers/tstransforms/typeserializer.go:434 metadataSerializer.serializeEntityNameAsExpressionFallback
     /// Serializes an entity name which may not exist at runtime, but whose access shouldn't throw
     /// @param node The entity name to serialize.
     fn serialize_entity_name_as_expression_fallback(&self, node: Node) -> Node {
@@ -493,7 +494,7 @@ impl MetadataSerializer {
         )
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:467 metadataSerializer.createCheckedValue
+    // Go: transformers/tstransforms/typeserializer.go:468 metadataSerializer.createCheckedValue
     /// Produces an expression that results in `right` if `left` is not undefined at runtime:
     ///
     /// ```text
@@ -514,7 +515,7 @@ impl MetadataSerializer {
         )
     }
 
-    // Go: transformers/tstransforms/typeserializer.go:474 metadataSerializer.equateSerializedTypeNodes
+    // Go: transformers/tstransforms/typeserializer.go:475 metadataSerializer.equateSerializedTypeNodes
     fn equate_serialized_type_nodes(&self, left: Node, right: Node) -> bool {
         // temp vars used in fallback
         if is_generated_identifier(&self.ec, left) {
@@ -595,9 +596,10 @@ fn get_set_accessor_type_annotation_node(node: Node) -> Node {
 
 // Go: transformers/tstransforms/typeserializer.go:78 getAccessorTypeNode
 fn get_accessor_type_node(node: Node, container: Node) -> Node {
-    let accessors = get_all_accessor_declarations(&container.members().to_vec(), node);
-    if accessors.set_accessor.is_some() {
-        return get_set_accessor_type_annotation_node(accessors.set_accessor);
+    let accessors = get_all_accessor_declarations(&container.members(), node);
+    let type_node = get_set_accessor_type_annotation_node(accessors.set_accessor);
+    if type_node.is_some() {
+        return type_node;
     }
     if accessors.get_accessor.is_some() {
         return accessors.get_accessor.type_();
@@ -605,10 +607,10 @@ fn get_accessor_type_node(node: Node, container: Node) -> Node {
     Node::NIL
 }
 
-// Go: transformers/tstransforms/typeserializer.go:137 getParametersOfDecoratedDeclaration
+// Go: transformers/tstransforms/typeserializer.go:138 getParametersOfDecoratedDeclaration
 fn get_parameters_of_decorated_declaration(node: Node, container: Node) -> NodeList {
     if container.is_some() && node.kind() == SyntaxKind::GetAccessor {
-        let acc = get_all_accessor_declarations(&container.members().to_vec(), node);
+        let acc = get_all_accessor_declarations(&container.members(), node);
         if acc.set_accessor.is_some() {
             return acc.set_accessor.parameter_list();
         }

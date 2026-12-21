@@ -2,9 +2,8 @@
 //! parse workers of the port's program loads parse queued files ahead of
 //! the loader. A project that a snapshot clone makes again gets its files
 //! from the parse cache, so its load starts no worker parse
-//! (`CompilerHost::cached_source_file_refs`): the loader would not take
-//! them, and their nodes would stay in the workers' AST arenas
-//! (projsearch1b, hono's tsconfig.spec.json).
+//! (`CompilerHost::cached_source_files`): the loader would not take
+//! them (projsearch1b, hono's tsconfig.spec.json).
 //!
 //! The workers read the OS file system, so each test writes a project to a
 //! temp directory and runs with no OS override (not `child_test!`).
@@ -18,7 +17,7 @@
 use ts_goport::frontend::compiler::{PrefetchCounts, prefetch_counts};
 use ts_goport::lsp::lsproto;
 
-use super::resolveahead_test::{os_session, write};
+use super::resolveahead_test::{delete_old_file, os_session, write};
 use super::util::{edit, open, open_kind};
 
 /// The `file:` URI of `name` in `root`. A Windows root (`C:/a/b`) has no
@@ -49,6 +48,7 @@ macro_rules! os_child_test {
 const MAIN: &str = "export const foo = 1;\n";
 const HELPER: &str = "export const bar = 2;\n";
 const TEST: &str = "import { foo } from './main';\nimport { bar } from './helper';\nfoo + bar;\n";
+const OLD: &str = "export const old = 0;\n";
 
 /// A solution with a build and a spec project over one `src`, as in hono.
 /// The spec project has another jsx option, so its parse cache keys differ
@@ -68,6 +68,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     ("src/main.ts", MAIN),
     ("src/helper.ts", HELPER),
+    ("src/old.ts", OLD),
     ("src/main.test.ts", TEST),
 ];
 
@@ -117,8 +118,10 @@ os_child_test! {
             "build and spec parse ahead: {first:?}"
         );
 
-        // The search makes the spec project again. The cache has every file
-        // of it with its options, so its load starts no worker.
+        // The search makes the spec project again, because the build project
+        // is not clean. The cache has every file of it with its options, so
+        // its load starts no worker.
+        delete_old_file(&session, &root, &file_uri(&root, "src/old.ts"));
         let before = prefetch_counts();
         open(&session, &helper, HELPER);
         let second = since(before);
@@ -153,7 +156,9 @@ os_child_test! {
 
 /// Writes `files` to a new temp directory named for `name`, opens each of
 /// `opens` (file, text, language) in turn, and returns the change of the
-/// counts at each open and over all of them.
+/// counts at each open and over all of them. Before the second open it
+/// removes `src/old.ts` (`delete_old_file`), so the search makes the
+/// deleted project again.
 fn counts_of_opens(
     name: &str,
     files: &[(&str, &str)],
@@ -175,7 +180,11 @@ fn counts_of_opens(
     let start = prefetch_counts();
     let each = opens
         .iter()
-        .map(|(file, text, kind)| {
+        .enumerate()
+        .map(|(i, (file, text, kind))| {
+            if i == 1 {
+                delete_old_file(&session, &root, &file_uri(&root, "src/old.ts"));
+            }
             let before = prefetch_counts();
             open_kind(&session, &file_uri(&root, file), text, kind.clone());
             since(before)
@@ -271,6 +280,7 @@ os_child_test! {
             ),
             ("src/main.ts", MAIN),
             ("src/helper.ts", HELPER),
+            ("src/old.ts", OLD),
         ];
         let (each, all) = counts_of_opens(
             "esm",

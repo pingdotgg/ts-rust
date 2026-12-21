@@ -1,5 +1,6 @@
 use crate::ls::prelude::*;
 
+use crate::effect::rulerunner::enabled_options;
 use crate::spanmap::Feature;
 
 // Port of Go `ls/codeactions.go`.
@@ -61,7 +62,7 @@ pub struct CodeAction {
 }
 
 impl CodeAction {
-    // Go: ls/codeactions.go:48 (*CodeAction).Compare
+    // Go: ls/codeactions.go:49 (*CodeAction).Compare
     // Compare defines a total ordering for CodeAction values, comparing description
     // then text edits lexicographically. Used with slices.BinarySearchFunc.
     // PORT: Go `strings.Compare` is a byte-wise comparison, like `str::cmp`.
@@ -255,7 +256,9 @@ impl LanguageService {
 
         // Effect-TS/tsgo patch 011: the refactor loop.
         // Run refactor providers when the request includes refactor.* kinds or no filter
-        if should_run_refactors(params) {
+        // PORT: and when the project has the plugin. TypeScript does not read
+        // `params.Range`, so a range outside the file is not an error.
+        if should_run_refactors(params) && enabled_options(program.options()).is_some() {
             for mapped in lsconv::from_lsp_range_for_source_file(
                 &self.converters,
                 file,

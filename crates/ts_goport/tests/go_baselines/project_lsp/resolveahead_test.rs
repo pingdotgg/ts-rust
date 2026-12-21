@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use ts_goport::flags::ModuleKind;
 use ts_goport::frontend::bundled;
+use ts_goport::frontend::compiler::NewProgram;
 use ts_goport::frontend::compiler::resolve_ahead::{self, LoadStats, Mode};
 use ts_goport::frontend::tspath;
 use ts_goport::frontend::vfs::osvfs_fs;
@@ -23,7 +24,9 @@ use ts_goport::lsp::lsproto;
 use ts_goport::project::{self, Session, SessionInit, SessionOptions};
 
 use super::projecttestutil;
-use super::util::{CHANGED, DELETED, bg, close, edit, generate_file_events, open, program, uri};
+use super::util::{
+    CHANGED, DELETED, bg, close, edit, generate_file_events, open, program, uri, watch,
+};
 
 /// A test in a child process with no OS override, with the environment
 /// variables `$env` set (after `with_a_worker`). It is skipped, with a
@@ -149,6 +152,15 @@ pub(super) fn write(root: &str, name: &str, text: &str) {
 
 pub(super) fn file_uri(root: &str, name: &str) -> String {
     format!("file://{root}/{name}")
+}
+
+/// Removes the root file `src/old.ts` and tells the session. A loaded
+/// project that has it is not clean then, so the search of the next open
+/// does not stop at that project (Go projectcollectionbuilder.go:1244,
+/// ts#64936): it makes the other projects of the level again.
+pub(super) fn delete_old_file(session: &Rc<Session>, root: &str, old_uri: &str) {
+    std::fs::remove_file(format!("{root}/src/old.ts")).unwrap();
+    watch(session, &[(DELETED, old_uri)]);
 }
 
 /// A session on the OS file system in `root`, with no client, watch or
@@ -411,10 +423,8 @@ os_child_test! {
 }
 
 os_child_test! {
-    /// A load keeps the module names and their usages of each parse for the
-    /// next loads (compiler/file_loader.rs `import_names`): an import edit
-    /// in another file resolves the names of `src/modes.ts` with the modes
-    /// of a load that reads the nodes (a serial load keeps none).
+    /// An import edit in another file resolves the names of `src/modes.ts`,
+    /// whose parse stays, with the modes of a serial load.
     fn keeps_the_module_names_and_modes_of_an_unchanged_file() {
         same_with_and_without("modes", &|session, root| {
             write(
@@ -968,7 +978,8 @@ const SPEC_TEST: &str =
 
 /// A solution with a build and a spec project over one `src`, as in hono:
 /// the project search of a file open in the build project makes the spec
-/// project, loads it and deletes it.
+/// project, loads it and deletes it, when the build project is not loaded
+/// or not clean (`delete_old_file`).
 const SPEC_FILES: &[(&str, &str)] = &[
     (
         "tsconfig.json",
@@ -983,6 +994,7 @@ const SPEC_FILES: &[(&str, &str)] = &[
         r#"{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "noLib": true, "types": [], "jsx": "react-jsx" }, "include": ["src/**/*.ts"] }"#,
     ),
     ("src/main.ts", SPEC_MAIN),
+    ("src/old.ts", "export const old = 0;\n"),
     ("src/helper.ts", SPEC_HELPER),
     ("src/main.test.ts", SPEC_TEST),
     (
@@ -1032,6 +1044,7 @@ os_child_test! {
         // The clone of the next open makes the spec project again, and its
         // load takes every answer. The clone deletes it again.
         resolve_ahead::wait_for_frees();
+        delete_old_file(&session, &root, &file_uri(&root, "src/old.ts"));
         open(&session, &file_uri(&root, "src/helper.ts"), SPEC_HELPER);
         assert!(!spec_is_open(), "the second open keeps the spec project");
         let stats = last_stats();
@@ -1097,6 +1110,7 @@ os_child_test! {
             // files of tpkg, which the stash keeps for the next job.
             open(&session, &file_uri(&root, "src/main.ts"), SPEC_MAIN);
             resolve_ahead::wait_for_frees();
+            delete_old_file(&session, &root, &file_uri(&root, "src/old.ts"));
             open(&session, &file_uri(&root, "src/helper.ts"), SPEC_HELPER);
             resolve_ahead::wait_for_frees();
 
@@ -1257,17 +1271,17 @@ os_child_test! {
 }
 
 os_child_test! {
-    /// A load takes the answers of the workers, and the workers' parses of
-    /// the package.json files stay on the workers. A later lookup of the
+    /// A load takes the answers of the workers. A later lookup of the
     /// program's resolver (`Program::get_package_json_info`, as auto-imports
     /// make) must find the package.json lookups of the taken answers, as Go's
     /// one cache of the load's resolutions has them. Here the disk changed
-    /// after the load and the snapshot's lookup cache is empty, so only the
-    /// load job's lookups (`AheadLookupLayer`) give the taken answers; a disk
-    /// call would find the new disk. `broken` has a
-    /// package.json but no types file, and `not-installed` has no directory;
-    /// no file of the program is in them, so the loader did not look them up
-    /// itself.
+    /// after the load, no event came for it, and the snapshot's lookup cache
+    /// is empty: a disk call would find the new disk. An edit of a body makes
+    /// a program without a load, on a new snapshot. It has a copy of the cache
+    /// (Go: program.go:443), so it is asked before the program of the load.
+    /// `broken` has a package.json but no types file, and `not-installed` has
+    /// no directory; no file of the program is in them, so the loader did not
+    /// look them up itself.
     fn a_later_package_json_lookup_uses_the_taken_answers() {
         let root = make_project("pjlookup");
         write(
@@ -1298,8 +1312,8 @@ os_child_test! {
             .expect("the default resolver");
         for name in [&broken, &not_installed] {
             assert!(
-                resolver.package_json_info_cache.get(name).is_none(),
-                "the loader looked up {name} itself"
+                resolver.package_json_info_cache.get(name).is_some(),
+                "the cache of the load lacks {name}"
             );
         }
         std::fs::remove_dir_all(format!("{root}/node_modules/broken")).unwrap();
@@ -1329,21 +1343,38 @@ os_child_test! {
             .expect("the snapshot's lookup cache")
             .fs
             .clear_cache();
-        let info = program
-            .get_package_json_info(&broken)
-            .expect("the package.json of broken");
-        let (name, _) = info
-            .get_contents()
-            .expect("contents")
-            .header_fields
-            .name
-            .get_value();
-        assert_eq!(name, "broken");
-        assert!(
-            program.get_package_json_info(&not_installed).is_none(),
-            "a package.json in a directory that the load found missing"
+        let check = |program: &NewProgram| {
+            let info = program
+                .get_package_json_info(&broken)
+                .expect("the package.json of broken");
+            let (name, _) = info
+                .get_contents()
+                .expect("contents")
+                .header_fields
+                .name
+                .get_value();
+            assert_eq!(name, "broken");
+            assert!(
+                program.get_package_json_info(&not_installed).is_none(),
+                "a package.json in a directory that the load found missing"
+            );
+        };
+        edit(&session, &uri, 3, (0, 0), (0, 0), "/* a comment */ ");
+        let updated = self::program(&session, &uri);
+        let snapshot = session.snapshot();
+        let project = snapshot
+            .project_collection
+            .configured_project(&config)
+            .expect("configured project");
+        assert_eq!(
+            project.borrow().program_update_kind,
+            project::ProgramUpdateKind::CLONED,
+            "the edit loads nothing"
         );
+        check(&updated);
+        check(&program);
         resolve_ahead::set_mode(None);
+        drop(updated);
         drop(program);
         drop(project);
         drop(snapshot);

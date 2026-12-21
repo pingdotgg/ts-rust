@@ -8,6 +8,7 @@ use crate::project::dirty::prelude::*;
 // it in `MapEntry` and `SyncMapEntry`; Rust holds it in their `map_entry`
 // field. `original` and `value` are `None` where Go holds the zero value
 // (nil).
+#[derive(Clone)]
 pub struct MapEntryImpl<K, V> {
     pub key: K,
     pub original: Option<V>,

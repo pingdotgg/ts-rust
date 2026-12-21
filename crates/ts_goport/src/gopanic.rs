@@ -5,33 +5,16 @@
 //! re-exports them.
 
 /// Unported hits of every thread, by Go name.
-static UNPORTED_NAMES: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-thread_local! {
-    /// Set on a thread whose unported hits do not count
-    /// (`skip_unported_hits`).
-    static SKIP_HITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// From now on, the unported hits of this thread do not count. An early
-/// bind thread sets it (`program::start_early_bind`): a hit fails its bind,
-/// and the file binds again in `bind_all`, which counts the hit, or the
-/// program never binds and Go makes no hit.
-pub fn skip_unported_hits() {
-    SKIP_HITS.set(true);
-}
+static UNPORTED_NAMES: std::sync::Mutex<goport_cell::sorted_map::SortedMap<&'static str, u64>> =
+    std::sync::Mutex::new(goport_cell::sorted_map::SortedMap::new());
 
 /// Records one hit of unported Go code. The runner reports every name.
 /// A run with any hit is not a match.
 pub fn record_unported(go_name: &'static str) {
-    if SKIP_HITS.get() {
-        return;
-    }
     let mut names = UNPORTED_NAMES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *names.entry(go_name).or_default() += 1;
+    *names.or_default(go_name) += 1;
 }
 
 /// All unported names hit so far on any thread, with hit counts.
@@ -43,23 +26,49 @@ pub fn unported_report() -> Vec<(&'static str, u64)> {
     names.iter().map(|(k, v)| (*k, *v)).collect()
 }
 
-/// Puts back the unported hits that `unported_report` returned. Work that
-/// is thrown away and redone uses it, so the hits are not counted twice.
-pub fn restore_unported(report: &[(&'static str, u64)]) {
-    let mut names = UNPORTED_NAMES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *names = report.iter().copied().collect();
-}
-
 /// Marks unported Go code. It records the hit, then panics so the gap is
 /// loud. Use only where a port is missing, never as a fallback.
 #[macro_export]
 macro_rules! unported {
     ($go_name:expr) => {{
         $crate::core::record_unported($go_name);
-        panic!("unported Go code: {}", $go_name)
+        ::std::panic!("unported Go code: {}", $go_name)
     }};
+}
+
+/// `panic!` in the crates of the port: Go `panic(text)`, for a state that Go
+/// does not expect either. In `tsgo` it is a `go_panic` (`TEXT_IS_GO_PANIC`),
+/// so the run ends as Go's: `panic: <text>` and `EXIT_GO_PANIC`. Elsewhere the
+/// payload is that of `std::panic!`. A check that Go does not have is
+/// `std::panic!` or `assert!`: `EXIT_UNPORTED`.
+// SIZE: the wasm module has no text of a panic.
+#[macro_export]
+macro_rules! panic {
+    ($($text:tt)*) => {{
+        #[cfg(not(target_family = "wasm"))]
+        $crate::core::go_text_panic(format_args!($($text)*));
+        #[cfg(target_family = "wasm")]
+        ::std::panic!($($text)*)
+    }};
+}
+
+/// Set by `tsgo` (`install_panic_hook`): a `panic!` of the port is a
+/// `go_panic`. The tests read its text (`#[should_panic(expected)]`).
+pub static TEXT_IS_GO_PANIC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The `panic!` of the port.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn go_text_panic(text: std::fmt::Arguments<'_>) -> ! {
+    if TEXT_IS_GO_PANIC.load(std::sync::atomic::Ordering::Relaxed) {
+        go_panic(text.to_string());
+    }
+    match text.as_str() {
+        Some(text) => std::panic::panic_any(text),
+        None => std::panic::panic_any(text.to_string()),
+    }
 }
 
 /// The panic payload of `go_panic`.
@@ -67,10 +76,6 @@ pub struct GoPanic {
     /// The Go panic value as the Go runtime prints it (port form). It is
     /// also the Go `%v` of the value that `recover()` returns.
     pub message: String,
-    /// The Go type of a value whose type is a named string type, such as
-    /// `lsproto.DocumentUri` (`go_panic_typed`). The runtime prints it as
-    /// `<type>("<message>")`. `None` for a plain string or an error.
-    pub go_type: Option<&'static str>,
     /// A Go `recover()` raised the value again with `panic(r)`
     /// (`go_repanic`). The runtime adds ` [recovered, repanicked]`.
     pub repanicked: bool,
@@ -91,17 +96,29 @@ pub struct GoPanic {
 }
 
 impl GoPanic {
-    /// The value as Go `printpanicval` prints it: a typed value is
-    /// `<type>("<message>")`, and each newline in the message is followed
-    /// by a tab (Go `printindented`).
+    /// The value as Go `printpanicval` prints it: each newline in the
+    /// message is followed by a tab (Go `printindented`).
     #[must_use]
     pub fn value_text(&self) -> String {
-        let message = self.message.replace('\n', "\n\t");
-        match self.go_type {
-            Some(go_type) => format!("{go_type}(\"{message}\")"),
-            None => message,
-        }
+        self.message.replace('\n', "\n\t")
     }
+}
+
+/// wasm: ends the run for a Go panic. `ts_wasm` sets it. Nothing can catch a
+/// panic there, and the module is built with `panic=immediate-abort`, which
+/// runs no panic hook, so `raise` calls this.
+#[cfg(target_family = "wasm")]
+pub static END_RUN: goport_cell::once::OnceLock<fn(&GoPanic) -> !> =
+    goport_cell::once::OnceLock::new();
+
+/// Starts the panic `panic`.
+#[cold]
+fn raise(panic: GoPanic) -> ! {
+    #[cfg(target_family = "wasm")]
+    if let Some(end) = END_RUN.get() {
+        end(&panic);
+    }
+    std::panic::panic_any(panic)
 }
 
 /// Go `panic(message)` at a site where the pinned Go panics on the same
@@ -112,9 +129,8 @@ impl GoPanic {
 /// (`execute::tsc::EXIT_UNPORTED`).
 #[track_caller]
 pub fn go_panic(message: String) -> ! {
-    std::panic::panic_any(GoPanic {
+    raise(GoPanic {
         message,
-        go_type: None,
         repanicked: false,
         recovered_before: Vec::new(),
         fault_address: None,
@@ -122,20 +138,46 @@ pub fn go_panic(message: String) -> ! {
     })
 }
 
-/// `go_panic` with a value of the named Go string type `go_type`, for
-/// example `panic("overlay not found: " + uri)` where `uri` is a
-/// `lsproto.DocumentUri`. `recover()` gives the same text, but the runtime
-/// prints `panic: <go_type>("<message>")`.
+/// `go_panic` with the arguments of `panic!`, for a Go `panic("...")` that no
+/// known program reaches. A site that a program reaches calls `go_panic_fmt`:
+/// on wasm this macro is a plain `panic!` (a trap), so that the module does
+/// not have these texts.
+#[cfg(not(target_family = "wasm"))]
+#[macro_export]
+macro_rules! go_panic {
+    ($($arg:tt)+) => {
+        $crate::core::go_panic_fmt(format_args!($($arg)+))
+    };
+}
+#[cfg(target_family = "wasm")]
+#[macro_export]
+macro_rules! go_panic {
+    ($($arg:tt)+) => {
+        panic!($($arg)+)
+    };
+}
+
+/// `go_panic` with `format_args!`: the text is made only when the site panics,
+/// and not in the code of the caller.
+#[cold]
+#[inline(never)]
 #[track_caller]
-pub fn go_panic_typed(go_type: &'static str, message: String) -> ! {
-    std::panic::panic_any(GoPanic {
-        message,
-        go_type: Some(go_type),
-        repanicked: false,
-        recovered_before: Vec::new(),
-        fault_address: None,
-        location: std::panic::Location::caller(),
-    })
+pub fn go_panic_fmt(message: std::fmt::Arguments<'_>) -> ! {
+    go_panic(message.to_string())
+}
+
+/// Go `s[i]` where a user can give an index that is out of range: a request, or
+/// a bad `.tsbuildinfo`. It panics with the text of the Go runtime.
+#[track_caller]
+pub fn go_index<T>(s: &[T], i: i64) -> &T {
+    match usize::try_from(i).ok().and_then(|at| s.get(at)) {
+        Some(item) => item,
+        None if i < 0 => go_panic(format!("runtime error: index out of range [{i}]")),
+        None => go_panic(format!(
+            "runtime error: index out of range [{i}] with length {}",
+            s.len()
+        )),
+    }
 }
 
 /// Go `if r := recover(); r != nil { ...; panic(r) }`: raises a caught
@@ -237,7 +279,7 @@ thread_local! {
 // stderr. The `goport` dev bin prints it with its port site.
 pub fn go_recover<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
     GO_RECOVER_DEPTH.with(|depth| depth.set(depth.get() + 1));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let result = catch(f);
     GO_RECOVER_DEPTH.with(|depth| depth.set(depth.get() - 1));
     result
 }
@@ -259,6 +301,85 @@ pub fn go_work_group_task<R>(f: impl FnOnce() -> R) -> R {
     } else {
         go_wait_group_task(f)
     }
+}
+
+/// The functions that a Go function deferred (`with_defers`).
+pub struct Defers<'a>(Vec<Box<dyn FnOnce() + 'a>>);
+
+impl<'a> Defers<'a> {
+    /// Go `defer f()`.
+    pub fn defer(&mut self, f: impl FnOnce() + 'a) {
+        self.0.push(Box::new(f));
+    }
+
+    /// Runs the functions, the last one first.
+    fn run(&mut self) {
+        while let Some(f) = self.0.pop() {
+            f();
+        }
+    }
+}
+
+/// Only a panic leaves functions for the drop. One more panic then ends the
+/// process, in each build.
+impl Drop for Defers<'_> {
+    fn drop(&mut self) {
+        self.run();
+    }
+}
+
+/// Runs `f`, the body of a Go function, then the functions that it deferred,
+/// also when `f` panics.
+///
+/// Do not port a Go `defer` of code that can panic as a `Drop`: in the release
+/// build a panic that leaves a drop ends the process at once
+/// (`-Zpanic-in-drop=abort`, `build-release.sh`), with no `recover()` and no
+/// exit code of Go. A guard that must be a `Drop` uses `in_drop`.
+pub fn with_defers<'a, R>(f: impl FnOnce(&mut Defers<'a>) -> R) -> R {
+    let mut defers = Defers(Vec::new());
+    raise_kept(|| {
+        let result = f(&mut defers);
+        defers.run();
+        result
+    })
+}
+
+thread_local! {
+    /// `Some` while this thread is in a `catch`: the panic that `in_drop`
+    /// kept for it.
+    static KEPT_PANIC: std::cell::Cell<Option<Option<Box<dyn std::any::Any + Send>>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f`, the work of a `Drop` that can panic. The panic does not leave the
+/// drop: it goes on at the end of the `catch` that the drop is in.
+pub fn in_drop(f: impl FnOnce()) {
+    if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        if KEPT_PANIC.take().is_none() {
+            std::panic::resume_unwind(panic);
+        }
+        KEPT_PANIC.set(Some(Some(panic)));
+    }
+}
+
+/// `catch_unwind` that also returns a panic that a drop in `f` kept
+/// (`in_drop`).
+pub fn catch<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
+    // In the wasm module a panic ends the run.
+    if cfg!(not(panic = "unwind")) {
+        return Ok(f());
+    }
+    let outer = KEPT_PANIC.replace(Some(None));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    match KEPT_PANIC.replace(outer) {
+        Some(Some(panic)) => Err(panic),
+        _ => result,
+    }
+}
+
+/// Runs `f`. A panic that a drop in `f` kept (`in_drop`) goes on at its end.
+pub fn raise_kept<R>(f: impl FnOnce() -> R) -> R {
+    catch(f).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// The Go runtime when the OS refuses a new thread (runtime/os_linux.go
@@ -283,12 +404,8 @@ pub fn go_fatal_newosproc(err: &std::io::Error) -> ! {
     if err.kind() == std::io::ErrorKind::WouldBlock {
         text.push_str("runtime: may need to increase max user processes (ulimit -u)\n");
     }
-    let location = std::panic::Location::caller();
-    text.push_str(&format!(
-        "fatal error: newosproc\n\n\t{}:{}\n",
-        go_site_file(location.file()),
-        location.line()
-    ));
+    text.push_str("fatal error: newosproc\n\n");
+    text.push_str(&go_site_line(std::panic::Location::caller()));
     use std::io::Write;
     let _ = std::io::stderr().write_all(text.as_bytes());
     std::process::exit(EXIT_GO_PANIC)
@@ -334,7 +451,7 @@ impl GoThread {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        self.start(f, std::thread::Builder::spawn, std::thread::sleep)
+        self.start(Box::new(f), std::thread::Builder::spawn, std::thread::sleep)
     }
 
     /// `std::thread::Builder::spawn_scoped`, with Go's retry and fatal
@@ -350,7 +467,7 @@ impl GoThread {
         T: Send + 'scope,
     {
         self.start(
-            f,
+            Box::new(f),
             |builder, run| builder.spawn_scoped(scope, run),
             std::thread::sleep,
         )
@@ -359,20 +476,18 @@ impl GoThread {
     /// Starts a thread that runs `f`: `clone` is `Builder::spawn` or
     /// `spawn_scoped`, and `sleep` is `std::thread::sleep`. The tests pass
     /// a `clone` that fails and a `sleep` that records.
+    // SIZE: `f` is in a box, so all threads with one result type share this
+    // code and the thread start of std (about 1 KB).
     #[cfg(not(target_family = "wasm"))]
     #[track_caller]
-    fn start<'a, F, T, H>(
+    fn start<'a, T: 'a, H>(
         &self,
-        f: F,
+        f: ThreadMain<'a, T>,
         mut clone: impl FnMut(std::thread::Builder, ThreadMain<'a, T>) -> std::io::Result<H>,
         sleep: impl FnMut(std::time::Duration),
-    ) -> H
-    where
-        F: FnOnce() -> T + Send + 'a,
-        T: 'a,
-    {
+    ) -> H {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(f)));
-        match retry_on_eagain(|| clone(self.builder(), Box::new(take_once(&slot))), sleep) {
+        match retry_on_eagain(|| clone(self.builder(), take_once(&slot)), sleep) {
             Ok(handle) => handle,
             Err(err) => go_fatal_newosproc(&err),
         }
@@ -385,16 +500,12 @@ impl GoThread {
     // PORT: not in Go.
     #[cfg(target_family = "wasm")]
     #[track_caller]
-    fn start<'a, F, T, H>(
+    fn start<'a, T: 'a, H>(
         &self,
-        _f: F,
+        _f: ThreadMain<'a, T>,
         _clone: impl FnMut(std::thread::Builder, ThreadMain<'a, T>) -> std::io::Result<H>,
         _sleep: impl FnMut(std::time::Duration),
-    ) -> H
-    where
-        F: FnOnce() -> T + Send + 'a,
-        T: 'a,
-    {
+    ) -> H {
         go_fatal_newosproc(&std::io::ErrorKind::Unsupported.into())
     }
 
@@ -410,23 +521,29 @@ impl GoThread {
     }
 }
 
-/// The function of one try to start a thread (`GoThread::start`).
-type ThreadMain<'a, T> = Box<dyn FnOnce() -> T + Send + 'a>;
+/// The function of a thread.
+pub type ThreadMain<'a, T> = Box<dyn FnOnce() -> T + Send + 'a>;
+
+/// Puts the function of a thread in a box. `std::thread::Builder::spawn` then
+/// has one machine code copy for each result type, not one for each function.
+pub fn thread_main<'a, T>(f: impl FnOnce() -> T + Send + 'a) -> ThreadMain<'a, T> {
+    Box::new(f)
+}
 
 /// The function of one try to start a thread. `Builder::spawn` drops the
 /// function of a thread that it could not start, so each try takes `f`
 /// from a shared slot, and only the started thread takes it.
-fn take_once<F: FnOnce() -> T, T>(
-    slot: &std::sync::Arc<std::sync::Mutex<Option<F>>>,
-) -> impl FnOnce() -> T + use<F, T> {
+fn take_once<'a, T: 'a>(
+    slot: &std::sync::Arc<std::sync::Mutex<Option<ThreadMain<'a, T>>>>,
+) -> ThreadMain<'a, T> {
     let slot = std::sync::Arc::clone(slot);
-    move || {
+    Box::new(move || {
         let f = slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         f.expect("only the started thread takes its function")()
-    }
+    })
 }
 
 // Go: runtime/retry.go:14 retryOnEAGAIN (go1.27.1)
@@ -481,9 +598,8 @@ pub fn go_nil_dereference() -> ! {
 #[inline(never)]
 #[track_caller]
 pub fn go_nil_dereference_at(address: u64) -> ! {
-    std::panic::panic_any(GoPanic {
+    raise(GoPanic {
         message: NIL_DEREFERENCE.to_string(),
-        go_type: None,
         repanicked: false,
         recovered_before: Vec::new(),
         fault_address: Some(address),
@@ -493,6 +609,24 @@ pub fn go_nil_dereference_at(address: u64) -> ! {
 
 /// The Go `runtime.Error` text of a nil pointer dereference.
 const NIL_DEREFERENCE: &str = "runtime error: invalid memory address or nil pointer dereference";
+
+/// Ends a walk that calls itself without an end in Go: the stack overflows.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn go_stack_overflow() -> ! {
+    go_panic(STACK_OVERFLOW.to_string())
+}
+
+const STACK_OVERFLOW: &str = "stack overflow";
+
+/// True for a panic that ends the process of Go before its other goroutines
+/// end. It is false after `go_stack_overflow`: Go needs seconds to fill a
+/// stack.
+pub fn ends_other_goroutines(payload: &(dyn std::any::Any + Send)) -> bool {
+    let panic = payload.downcast_ref::<GoPanic>();
+    panic.is_some_and(|panic| panic.message != STACK_OVERFLOW)
+}
 
 /// The Go runtime exit code after a panic that nothing recovers.
 pub const EXIT_GO_PANIC: i32 = 2;
@@ -532,6 +666,16 @@ pub fn go_site_file(file: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(pieces.concat())
 }
 
+/// The line of a port site in a panic text (`\t<file>:<line>`). Empty in a
+/// build without locations (`-Zlocation-detail=none`: the wasm module of
+/// scripts/wasm/build.sh), where each site is `<redacted>:0`.
+fn go_site_line(location: &std::panic::Location<'_>) -> String {
+    match location.line() {
+        0 => String::new(),
+        line => format!("\t{}:{line}\n", go_site_file(location.file())),
+    }
+}
+
 /// Prints a caught `go_panic` to stderr and returns true. The first lines
 /// are the Go runtime ones (Go `printpanics`): `panic: <value> [recovered]`
 /// for each earlier panic in `recovered_before`, each next line after a
@@ -546,10 +690,9 @@ pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
     };
     let signal = panic.fault_address.map(go_signal_line).unwrap_or_default();
     let text = format!(
-        "{}\n{signal}\n\t{}:{}\n",
+        "{}\n{signal}\n{}",
         go_panic_lines(panic),
-        go_site_file(panic.location.file()),
-        panic.location.line()
+        go_site_line(panic.location)
     );
     use std::io::Write;
     let _ = std::io::stderr().write_all(&crate::scanner_util::go_string_bytes(&text));
@@ -558,7 +701,7 @@ pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
 
 /// The port's text for Go `debug.Stack()` after a `recover()` of `r`: the
 /// port site of a Go panic, which takes the place of the goroutine trace as
-/// in `print_go_panic` (`\t<file>:<line>` and a newline). For any other
+/// in `print_go_panic` (`go_site_line`). For any other
 /// payload, the Rust backtrace when `RUST_BACKTRACE` enables it
 /// (`gostd::backtrace::text`), else "".
 // PORT: a Rust backtrace names each function by its crate. Since crate
@@ -566,11 +709,7 @@ pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
 // not `ts_goport::...`.
 pub fn go_recovered_stack(r: &(dyn std::any::Any + Send)) -> String {
     if let Some(panic) = r.downcast_ref::<GoPanic>() {
-        return format!(
-            "\t{}:{}\n",
-            go_site_file(panic.location.file()),
-            panic.location.line()
-        );
+        return go_site_line(panic.location);
     }
     let backtrace = std::backtrace::Backtrace::capture();
     if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
@@ -634,6 +773,25 @@ mod tests {
         go_panic_lines(panic)
     }
 
+    #[test]
+    fn a_panic_in_a_drop_goes_on_at_the_end_of_the_catch() {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                in_drop(|| panic!("in a drop"));
+            }
+        }
+        let mut goes_on = false;
+        let result = catch(|| {
+            drop(Guard);
+            // Another catch does not take it.
+            goes_on = catch(|| ()).is_ok();
+        });
+        assert!(goes_on);
+        let payload = result.expect_err("the panic of the drop");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"in a drop"));
+    }
+
     // The parts/ crates' sites print as before the crate split.
     #[test]
     fn go_site_file_drops_dir_dot_dot_pairs() {
@@ -653,8 +811,7 @@ mod tests {
     // Go `printpanics` (go1.27.1 runtime/panic.go:734) for a panic in the
     // deferred function that recovered another one, raised again by
     // `WaitGroup.Go`. The texts are Go's stderr for ipc `AsyncConn` with a
-    // handler that panics and a panic answer that panics (followups39
-    // `go test -overlay`), with a handler value of one and of two lines.
+    // handler that panics and a panic answer that panics, with a handler value of one and of two lines.
     #[test]
     fn go_after_recover_prints_the_recovered_panic_first() {
         let write_panic = || {
@@ -764,10 +921,10 @@ mod tests {
         let mut tries = 0;
         let mut sleeps = Vec::new();
         let handle = GoThread::new().name("retry-test".to_string()).start(
-            move || {
+            Box::new(move || {
                 counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 std::thread::current().name().map(str::to_string)
-            },
+            }),
             |builder, run| {
                 tries += 1;
                 if tries <= 5 {
@@ -791,10 +948,10 @@ mod tests {
         let mut sleeps = Vec::new();
         std::thread::scope(|scope| {
             let handle = GoThread::new().start(
-                || {
+                Box::new(|| {
                     value += 1;
                     value
-                },
+                }),
                 |builder, run| {
                     tries += 1;
                     if tries <= 19 {
@@ -830,7 +987,7 @@ mod tests {
     }
 
     // Go `printpanics` prints the oldest panic first. The text is Go's
-    // stderr (go1.27.1, followups41) for a deferred function that recovers
+    // stderr (go1.27.1) for a deferred function that recovers
     // "first" and calls a function whose deferred function recovers
     // "second" and panics again.
     #[test]

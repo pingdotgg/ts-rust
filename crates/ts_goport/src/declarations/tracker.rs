@@ -2,11 +2,11 @@
 
 use std::cell::Cell;
 
-use super::DeclarationEmitHost;
 use super::diagnostics::{
-    GetIsolatedDeclarationError, GetSymbolAccessibilityDiagnostic, create_diagnostic_for_node,
+    DiagnosticContext, GetIsolatedDeclarationError, create_diagnostic_for_node,
     create_get_isolated_declaration_errors,
 };
+use crate::binder::reference_resolver::ReferenceResolver;
 use crate::checker::Checker;
 use crate::checker::nodebuilder_types::SymbolTracker;
 use crate::prelude::*;
@@ -19,8 +19,6 @@ use crate::printer::{EmitResolver, SymbolAccessibility, SymbolAccessibilityResul
 pub struct SymbolTrackerImpl {
     resolver: Rc<dyn EmitResolver>,
     pub(crate) state: Rc<RefCell<SymbolTrackerSharedState>>,
-    #[allow(dead_code)] // Go stores the host but no tracker method reads it.
-    host: Rc<dyn DeclarationEmitHost>,
     fallback_stack: RefCell<Vec<Node>>,
 
     // For detecting class expression self-references during member serialization.
@@ -49,13 +47,8 @@ impl SymbolTrackerImpl {
             return; // Nested error on a declaration in another file - ignore, will be reemitted if file is in the output file set
         }
         if self.resolver.is_expando_function_declaration_unsafe(node) {
-            let resolver = self.resolver.clone();
-            SymbolTrackerSharedState::report_expando_function_errors(&self.state, node, &mut |n| {
-                let props = resolver.get_properties_of_container_function(n);
-                props
-                    .into_iter()
-                    .map(|p| resolver.symbol_value_declaration(p))
-                    .collect()
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
+                self.resolver.get_properties_of_container_function(node)
             });
         }
         if !self.is_child_of_bound_expando(None, node) {
@@ -81,7 +74,7 @@ impl SymbolTrackerImpl {
         match c {
             Some(c) => {
                 let resolver = c.get_emit_resolver();
-                let r#ref = resolver.get_referenced_value_declaration_unsafe_worker(c, ns);
+                let r#ref = c.get_referenced_value_declaration(ns);
                 if r#ref.is_nil() {
                     return false;
                 }
@@ -187,14 +180,8 @@ impl SymbolTrackerImpl {
             // The checker should issue errors on unresolvable names, skip the declaration emit error for using a private/unreachable name for those
         } else if symbol_accessibility_result.accessibility != SymbolAccessibility::NOT_RESOLVED {
             // Report error
-            // PORT: clone the func value out so the state is not borrowed while it runs.
-            let get_diagnostic = self
-                .state
-                .borrow()
-                .get_symbol_accessibility_diagnostic
-                .clone()
-                .expect("nil getSymbolAccessibilityDiagnostic");
-            if let Some(info) = get_diagnostic(&symbol_accessibility_result) {
+            let context = self.state.borrow().diagnostic_context;
+            if let Some(info) = context.get_diagnostic(&symbol_accessibility_result) {
                 let mut diag_node = symbol_accessibility_result.error_node;
                 if diag_node.is_nil() {
                     diag_node = info.error_node;
@@ -293,14 +280,9 @@ impl SymbolTracker for SymbolTrackerImpl {
             .is_expando_function_declaration_unsafe_worker(c, node)
         {
             // within a node builder call that should already lock the checker, use the unsafe call
-            SymbolTrackerSharedState::report_expando_function_errors(&self.state, node, &mut |n| {
-                let props = c
-                    .get_emit_resolver()
-                    .get_properties_of_container_function_worker(c, n);
-                props
-                    .into_iter()
-                    .map(|p| c.sym(p).value_declaration)
-                    .collect()
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
+                c.get_emit_resolver()
+                    .get_properties_of_container_function_worker(c, node)
             });
         }
         if !self.is_child_of_bound_expando(Some(&mut *c), node) {
@@ -349,27 +331,22 @@ impl SymbolTracker for SymbolTrackerImpl {
     // Go: transformers/declarations/tracker.go:123 SymbolTrackerImpl.ReportNonlocalAugmentation
     fn report_nonlocal_augmentation(
         &self,
-        c: &mut Checker,
+        _c: &mut Checker,
         containing_file: Node,
         parent_symbol: SymbolId,
         augmenting_symbol: SymbolId,
     ) {
-        let primary_declaration = c
-            .sym(parent_symbol)
-            .declarations
+        let primary_declaration = parent_symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&d| get_source_file_of_node(d) == containing_file)
             .unwrap_or(Node::NIL);
-        let augmenting_declarations: Vec<Node> = c
-            .sym(augmenting_symbol)
-            .declarations
-            .iter()
-            .copied()
-            .filter(|&d| get_source_file_of_node(d) != containing_file)
-            .collect();
-        if primary_declaration.is_some() && !augmenting_declarations.is_empty() {
-            for augmentations in augmenting_declarations {
+        if primary_declaration.is_some() {
+            for &augmentations in augmenting_symbol.declarations().iter() {
+                if get_source_file_of_node(augmentations) == containing_file {
+                    continue;
+                }
                 let mut diag = create_diagnostic_for_node(
                     augmentations,
                     diag::Declaration_augments_declaration_in_another_file_This_cannot_be_serialized,
@@ -427,7 +404,11 @@ impl SymbolTracker for SymbolTrackerImpl {
         enclosing_declaration: Node,
         meaning: SymbolFlags,
     ) -> bool {
-        if c.sym(symbol).flags.intersects(SymbolFlags::TYPE_PARAMETER) {
+        if symbol.is_nil() {
+            // Go reads `symbol.flags`.
+            crate::core::go_nil_dereference_at(0x0);
+        }
+        if symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
             return false;
         }
         // When watching for a class expression symbol, record its usage without
@@ -454,13 +435,11 @@ impl SymbolTracker for SymbolTrackerImpl {
 pub struct SymbolTrackerSharedState {
     pub(crate) late_marked_statements: Vec<Node>,
     pub(crate) diagnostics: Vec<Diagnostic>,
-    /// `None` is Go nil.
-    pub(crate) get_symbol_accessibility_diagnostic: Option<GetSymbolAccessibilityDiagnostic>,
+    pub(crate) diagnostic_context: DiagnosticContext,
     pub(crate) error_name_node: Node,
     pub(crate) isolated_declarations: bool,
     pub(crate) strip_internal: bool,
     pub(crate) current_source_file: Node,
-    pub(crate) resolver: Rc<dyn EmitResolver>,
     // PORT: Go field `reportExpandoFunctionErrors func(node)` is set by
     // NewDeclarationTransformer. It only reads this state and the resolver, so
     // it is the associated fn `report_expando_function_errors` below.
@@ -473,23 +452,20 @@ impl SymbolTrackerSharedState {
     }
 
     // Go: transformers/declarations/transform.go:116 NewDeclarationTransformer.func1 (reportExpandoFunctionErrors)
-    // PORT: Go calls `resolver.GetPropertiesOfContainerFunction(node)` (not
-    // locked) and reads `p.ValueDeclaration` of each result. The symbols live
-    // in the checker arena, and the tracker path already holds the checker,
-    // so the caller supplies `prop_value_declarations`, which returns
-    // `p.ValueDeclaration` for each property in order.
+    // PORT: `properties` is Go `resolver.GetPropertiesOfContainerFunction(node)`
+    // (not locked): a caller in the node builder has the checker borrowed, so
+    // it asks that checker.
     pub(crate) fn report_expando_function_errors(
-        state: &Rc<RefCell<SymbolTrackerSharedState>>,
-        node: Node,
-        prop_value_declarations: &mut dyn FnMut(Node) -> Vec<Node>,
+        state: &RefCell<SymbolTrackerSharedState>,
+        properties: &mut dyn FnMut() -> Vec<SymbolId>,
     ) {
         let isolated_declarations = state.borrow().isolated_declarations;
         if !isolated_declarations {
             return;
         }
-        for p_value_declaration in prop_value_declarations(node) {
-            if is_expando_property_declaration(p_value_declaration) {
-                let mut error_target = p_value_declaration;
+        for p in properties() {
+            if is_expando_property_declaration(p.value_declaration()) {
+                let mut error_target = p.value_declaration();
                 if is_binary_expression(error_target) {
                     error_target = error_target.left();
                 }
@@ -505,12 +481,10 @@ impl SymbolTrackerSharedState {
 
 // Go: transformers/declarations/tracker.go:255 NewSymbolTracker
 pub fn new_symbol_tracker(
-    host: Rc<dyn DeclarationEmitHost>,
     resolver: Rc<dyn EmitResolver>,
     state: Rc<RefCell<SymbolTrackerSharedState>>,
 ) -> SymbolTrackerImpl {
     SymbolTrackerImpl {
-        host,
         get_isolated_declaration_error: create_get_isolated_declaration_errors(resolver.clone()),
         resolver,
         state,

@@ -22,9 +22,14 @@
     non_snake_case
 )]
 
-pub mod astdata;
+/// The object heap. The flag macros name it as `$crate::goport_cell`.
+pub use goport_cell;
+
+// First: the modules after it have its `panic!`.
+#[macro_use]
 #[path = "gopanic.rs"]
 pub mod core;
+pub mod astdata;
 pub mod diag;
 pub mod diagnostics;
 mod flags_macros;
@@ -33,10 +38,12 @@ pub mod gostd;
 pub mod jsnum;
 pub mod jsonrpc;
 pub mod locale;
+pub mod packed;
 #[path = "util_prelude.rs"]
 pub mod prelude;
 #[path = "gostring.rs"]
 pub mod scanner_util;
+pub mod switch;
 
 /// The util part of `crate::frontend`. `ts_goport`'s `frontend/mod.rs`
 /// re-exports each module.
@@ -49,7 +56,9 @@ pub mod frontend {
     pub mod core_workgroup;
     pub mod json;
     pub mod json_ext;
-    pub mod json_indexmap;
+    pub mod json_map;
+    pub mod json_shape;
+    pub mod json_union;
     pub mod nativepath;
     pub mod osutil;
     #[path = "util_prelude.rs"]

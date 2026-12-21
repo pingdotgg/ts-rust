@@ -3,7 +3,8 @@
 use crate::prelude::*;
 
 #[cfg(not(target_family = "wasm"))]
-use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use goport_cell::once::LazyLock;
+use std::sync::{Arc, PoisonError, RwLock};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::gostd::regexp;
@@ -445,7 +446,7 @@ pub fn get_node_modules_package_name(
     preferences: &UserPreferences,
     options: ModuleSpecifierOptions,
 ) -> String {
-    let info = get_info(&importing_source_file.file_name(), host);
+    let info = get_info(source_file_file_name(importing_source_file), host);
     let module_paths = get_all_module_paths(
         &info,
         node_modules_file_name,
@@ -474,7 +475,7 @@ pub fn get_node_modules_package_name(
 
 // Go: modulespecifiers/util.go:371 allKeysStartWithDot
 pub(crate) fn all_keys_start_with_dot(
-    obj: &IndexMap<String, super::packagejson::ExportsOrImports>,
+    obj: &IndexMap<String, crate::frontend::packagejson::ExportsOrImports>,
 ) -> bool {
     obj.keys().all(|k| k.starts_with('.'))
 }

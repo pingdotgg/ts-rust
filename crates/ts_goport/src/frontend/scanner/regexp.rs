@@ -81,7 +81,7 @@ impl<'a> Scanner<'a> {
                     diag::This_regular_expression_flag_is_only_available_when_targeting_0_or_later,
                     pos,
                     size,
-                    args![available_from.string().to_lowercase()],
+                    args![available_from.string().to_ascii_lowercase()],
                 );
             }
         }
@@ -410,7 +410,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                                         diag::Regular_expression_pattern_modifiers_are_only_available_when_targeting_0_or_later,
                                         flags_start,
                                         len,
-                                        args![ScriptTarget::ES2025.string().to_lowercase()],
+                                        args![ScriptTarget::ES2025.string().to_ascii_lowercase()],
                                     );
                                 }
                                 self.scan_expected_char(':' as i32);
@@ -779,7 +779,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                     diag::Duplicate_named_capturing_groups_are_only_available_when_targeting_0_or_later,
                     token_start,
                     len,
-                    args![ScriptTarget::ES2025.string().to_lowercase()],
+                    args![ScriptTarget::ES2025.string().to_ascii_lowercase()],
                 );
             }
             let name = self.scanner.token_value().to_string();
@@ -1483,8 +1483,11 @@ impl<'a, 't> RegExpParser<'a, 't> {
                                 self.may_contain_strings = true;
                             }
                         } else if !GENERAL_CATEGORY_VALUES
+                            .texts()
                             .contains(&property_name_or_value.as_str())
-                            && !BINARY_UNICODE_PROPERTIES.contains(&property_name_or_value.as_str())
+                            && !BINARY_UNICODE_PROPERTIES
+                                .texts()
+                                .contains(&property_name_or_value.as_str())
                         {
                             self.error(
                                 diag::Unknown_Unicode_property_name_or_value,
@@ -1561,8 +1564,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
         get_spelling_suggestion_for_strings(
             name,
             GENERAL_CATEGORY_VALUES
+                .texts()
                 .iter()
-                .chain(BINARY_UNICODE_PROPERTIES.iter())
+                .chain(BINARY_UNICODE_PROPERTIES.texts())
                 .chain(BINARY_UNICODE_PROPERTIES_OF_STRINGS.iter())
                 .map(|v| v.to_string()),
         )
@@ -1573,7 +1577,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
         let start = self.pos();
         while self.pos() < self.end {
             let ch = self.char();
-            // Go: scanner/scanner.go:2236 isWordCharacter
+            // Go: scanner/scanner.go:2287 isWordCharacter
             // PORT: inlined; the scanner_util.rs copy is private and takes `char`.
             if !rune(ch).is_some_and(|c| is_ascii_letter(c) || is_digit(c) || c == '_') {
                 break;
@@ -1600,21 +1604,20 @@ impl<'a, 't> RegExpParser<'a, 't> {
                 return encode_js_string_rune_bytes(low);
             }
             let (ch, size) = self.decode_rune_at_pos();
-            if ch == RUNE_ERROR || size == 0 {
+            // PORT: Go tells an invalid byte (RuneError with size 1) from a
+            // real U+FFFD (size 3). Here an invalid byte is one unit of the
+            // port form (see `scanner_util::GO_STRING_MARKER`), and it is
+            // longer than 3 bytes.
+            if size == 0 {
+                return Vec::new();
+            }
+            if ch == RUNE_ERROR && size > 3 {
                 // Not a valid rune; consume one raw byte.
-                // PORT: an invalid byte is one unit of the port form (see
-                // `scanner_util::GO_STRING_MARKER`) that holds the Go byte.
-                if size > 3 {
-                    if let (GoUnit::InvalidByte(byte), unit_size) =
-                        go_unit_at(self.text(), self.pos() as usize)
-                    {
-                        self.inc_pos(unit_size as i32);
-                        return rune_to_bytes(i32::from(byte));
-                    }
-                }
-                self.inc_pos(1);
-                let byte = self.text().as_bytes()[self.pos() as usize - 1];
-                return rune_to_bytes(i32::from(byte));
+                self.inc_pos(size);
+                return match go_unit_at(self.text(), (self.pos() - size) as usize) {
+                    (GoUnit::InvalidByte(byte), _) => rune_to_bytes(i32::from(byte)),
+                    _ => Vec::new(),
+                };
             }
             // Go: utf16.RuneLen(ch) == 2
             if (0x10000..=0x10FFFF).contains(&ch) {
@@ -1631,16 +1634,15 @@ impl<'a, 't> RegExpParser<'a, 't> {
         if size == 0 {
             return Vec::new();
         }
-        if ch == RUNE_ERROR {
+        self.inc_pos(size);
+        if ch == RUNE_ERROR && size > 3 {
             // Invalid UTF-8; consume the byte to avoid infinite loops.
-            self.inc_pos(size);
             return Vec::new();
         }
-        self.inc_pos(size);
         rune_to_bytes(ch)
     }
 
-    // Go: scanner/regexp.go:1059 scanExpectedChar
+    // Go: scanner/regexp.go:1064 scanExpectedChar
     fn scan_expected_char(&mut self, ch: i32) {
         if self.char() == ch {
             self.inc_pos(1);
@@ -1650,7 +1652,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
         }
     }
 
-    // Go: scanner/regexp.go:1067 scanDigits
+    // Go: scanner/regexp.go:1072 scanDigits
     fn scan_digits(&mut self) {
         let start = self.pos();
         while self.pos() < self.end && rune(self.char()).is_some_and(is_digit) {
@@ -1660,7 +1662,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
         self.scanner.set_token_value(&value);
     }
 
-    // Go: scanner/regexp.go:1075 run
+    // Go: scanner/regexp.go:1080 run
     pub fn run(&mut self) {
         // Regular expressions are checked more strictly when either in 'u' or 'v' mode, or
         // when not using the looser interpretation of the syntax from ECMA-262 Annex B.
@@ -1680,7 +1682,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                     diag::There_is_no_capturing_group_named_0_in_this_regular_expression,
                     reference.pos,
                     reference.end - reference.pos,
-                    args![reference.name],
+                    args![&reference.name],
                 );
                 if !self.group_specifiers.is_empty() {
                     // PORT: Go iterates the map keys in random order. The
@@ -1771,7 +1773,7 @@ fn code_point_to_surrogate_pair_i32(ch: i32) -> (i32, i32) {
     (0xD800 + ((r >> 10) & 0x3FF), 0xDC00 + (r & 0x3FF))
 }
 
-// Go: stringutil/util.go:323 EncodeJSStringRune
+// Go: stringutil/util.go:325 EncodeJSStringRune
 // PORT: byte form of `scanner_util::encode_js_string_rune`. A lone surrogate
 // becomes the same port form unit (see `scanner_util::GO_STRING_MARKER`), so
 // these bytes match what `scan_escape_sequence` returns. Other runes are their
@@ -1785,7 +1787,7 @@ fn encode_js_string_rune_bytes(ch: i32) -> Vec<u8> {
     }
 }
 
-// Go: stringutil/util.go:334 DecodeJSStringRune
+// Go: stringutil/util.go:336 DecodeJSStringRune
 // PORT: byte form of `scanner_util::decode_js_string_rune`. It reads one
 // port form unit (see `scanner_util::GO_STRING_MARKER`) from the valid
 // UTF-8 prefix, and keeps the Go `utf8.DecodeRuneInString` results for

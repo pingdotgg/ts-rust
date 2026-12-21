@@ -25,12 +25,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rustc_hash::FxHashMap;
 use ts_goport::api::requestfilesystem::{
     Kind, RequestDirectoryEntries, RequestFileSystem, RequestFileSystemImpl, RequestSymlink,
-    get_request_file_system, new_for_update,
+    get_request_file_system, new_for_update, rebase,
 };
 use ts_goport::frontend::tspath;
 use ts_goport::frontend::vfs::{self, Fs, trackingvfs};
 use ts_goport::gostd::GoError;
-use ts_goport::project;
+use ts_goport::project::{self, FileChangeExpander};
 
 use super::projecttestutil::{self, files as project_files};
 use super::util::*;
@@ -266,7 +266,7 @@ impl project::FileHandleSource for CountingLayeredFileSystem {
 }
 
 impl project::LayeredFileSystem for CountingLayeredFileSystem {
-    fn overlays(&self) -> Rc<indexmap::IndexMap<tspath::Path, Rc<project::Overlay>>> {
+    fn overlays(&self) -> Rc<goport_cell::index_map::IndexMap<tspath::Path, Rc<project::Overlay>>> {
         self.layered().overlays()
     }
 }
@@ -320,7 +320,7 @@ fn verify_compaction<T: PartialEq + Debug>(
     }
 }
 
-// Go: requestfilesystem_test.go:48 verifyCompactionWithoutHostReads
+// Go: requestfilesystem_test.go:69 verifyCompactionWithoutHostReads
 pub(crate) fn verify_compaction_without_host_reads(
     layer: &Rc<dyn Fs>,
     host: &trackingvfs::FS,
@@ -363,7 +363,7 @@ pub(crate) fn verify_compaction_without_host_reads(
     });
 }
 
-// Go: requestfilesystem_test.go:98 TestInitializeForUpdate/filesystem layers eagerly compact a request filesystem base
+// Go: requestfilesystem_test.go:124 TestInitializeForUpdate/filesystem layers eagerly compact a request filesystem base
 #[test]
 fn filesystem_layers_eagerly_compact_a_request_filesystem_base() {
     let host = from_map(&[], true);
@@ -400,7 +400,7 @@ fn filesystem_layers_eagerly_compact_a_request_filesystem_base() {
     assert!(layered.file_exists("/layered.ts"));
 }
 
-// Go: requestfilesystem_test.go:121 TestInitializeForUpdate/filesystem layers over a host-backed snapshot
+// Go: requestfilesystem_test.go:124 TestInitializeForUpdate/filesystem layers over a host-backed snapshot
 #[test]
 fn filesystem_layers_over_a_host_backed_snapshot() {
     let host = tracking(from_map(&[("/dir/host.ts", "host")], true));
@@ -426,7 +426,7 @@ fn filesystem_layers_over_a_host_backed_snapshot() {
     assert!(!seen(&host, "/dir"));
 }
 
-// Go: requestfilesystem_test.go:142 TestInitializeForUpdate/memory starts a new chain
+// Go: requestfilesystem_test.go:124 TestInitializeForUpdate/memory starts a new chain
 #[test]
 fn memory_starts_a_new_chain() {
     let host = from_map(&[("/host.ts", "host")], true);
@@ -456,7 +456,7 @@ fn memory_starts_a_new_chain() {
     assert!(get_request_file_system(&*request_file_system.base).is_none());
 }
 
-// Go: requestfilesystem_test.go:165 TestRequestFileSystemCompleteDirectoryListingsFullExplicitReplacement
+// Go: requestfilesystem_test.go:195 TestRequestFileSystemCompleteDirectoryListingsFullExplicitReplacement
 #[test]
 fn request_file_system_complete_directory_listings_full_explicit_replacement() {
     test_complete_directory_listing(
@@ -466,7 +466,7 @@ fn request_file_system_complete_directory_listings_full_explicit_replacement() {
     );
 }
 
-// Go: requestfilesystem_test.go:170 TestRequestFileSystemPreservesExplicitDirectoryOrder
+// Go: requestfilesystem_test.go:200 TestRequestFileSystemPreservesExplicitDirectoryOrder
 #[test]
 fn request_file_system_preserves_explicit_directory_order() {
     let host = from_map(&[], true);
@@ -486,7 +486,7 @@ fn request_file_system_preserves_explicit_directory_order() {
     );
 }
 
-// Go: requestfilesystem_test.go:187 TestRequestFileSystemDerivesDirectoryListingsWithHostCaseSensitivity
+// Go: requestfilesystem_test.go:217 TestRequestFileSystemDerivesDirectoryListingsWithHostCaseSensitivity
 #[test]
 fn request_file_system_derives_directory_listings_with_host_case_sensitivity() {
     let params = RequestFileSystem {
@@ -527,7 +527,7 @@ fn request_file_system_derives_directory_listings_with_host_case_sensitivity() {
 }
 
 child_test! {
-    // Go: requestfilesystem_test.go:211 TestRequestFileSystemOverlaysDoesNotReadFileHandles
+    // Go: requestfilesystem_test.go:241 TestRequestFileSystemOverlaysDoesNotReadFileHandles
     fn request_file_system_overlays_does_not_read_file_handles() {
         let (session, _) = projecttestutil::setup(project_files(&[("/index.ts", "host")]));
         session.did_open_file(
@@ -568,13 +568,13 @@ child_test! {
     }
 }
 
-// Go: requestfilesystem_test.go:229 TestRequestFileSystemCompleteDirectoryListingsFullExplicitEmpty
+// Go: requestfilesystem_test.go:259 TestRequestFileSystemCompleteDirectoryListingsFullExplicitEmpty
 #[test]
 fn request_file_system_complete_directory_listings_full_explicit_empty() {
     test_complete_directory_listing(Kind::FULL, true, listing(&[], &[]));
 }
 
-// Go: requestfilesystem_test.go:234 TestRequestFileSystemCompleteDirectoryListingsFullDerivedReplacement
+// Go: requestfilesystem_test.go:264 TestRequestFileSystemCompleteDirectoryListingsFullDerivedReplacement
 #[test]
 fn request_file_system_complete_directory_listings_full_derived_replacement() {
     test_complete_directory_listing(
@@ -584,13 +584,13 @@ fn request_file_system_complete_directory_listings_full_derived_replacement() {
     );
 }
 
-// Go: requestfilesystem_test.go:239 TestRequestFileSystemCompleteDirectoryListingsFullDerivedEmpty
+// Go: requestfilesystem_test.go:269 TestRequestFileSystemCompleteDirectoryListingsFullDerivedEmpty
 #[test]
 fn request_file_system_complete_directory_listings_full_derived_empty() {
     test_complete_directory_listing(Kind::FULL, false, listing(&[], &[]));
 }
 
-// Go: requestfilesystem_test.go:244 TestRequestFileSystemCompleteDirectoryListingsLayerExplicitReplacement
+// Go: requestfilesystem_test.go:274 TestRequestFileSystemCompleteDirectoryListingsLayerExplicitReplacement
 #[test]
 fn request_file_system_complete_directory_listings_layer_explicit_replacement() {
     test_complete_directory_listing(
@@ -600,13 +600,13 @@ fn request_file_system_complete_directory_listings_layer_explicit_replacement() 
     );
 }
 
-// Go: requestfilesystem_test.go:249 TestRequestFileSystemCompleteDirectoryListingsLayerExplicitEmpty
+// Go: requestfilesystem_test.go:279 TestRequestFileSystemCompleteDirectoryListingsLayerExplicitEmpty
 #[test]
 fn request_file_system_complete_directory_listings_layer_explicit_empty() {
     test_complete_directory_listing(Kind::LAYER, true, listing(&[], &[]));
 }
 
-// Go: requestfilesystem_test.go:254 TestRequestFileSystemCompleteDirectoryListingsLayerDerivedReplacement
+// Go: requestfilesystem_test.go:284 TestRequestFileSystemCompleteDirectoryListingsLayerDerivedReplacement
 #[test]
 fn request_file_system_complete_directory_listings_layer_derived_replacement() {
     test_complete_directory_listing(
@@ -616,13 +616,13 @@ fn request_file_system_complete_directory_listings_layer_derived_replacement() {
     );
 }
 
-// Go: requestfilesystem_test.go:259 TestRequestFileSystemCompleteDirectoryListingsLayerDerivedEmpty
+// Go: requestfilesystem_test.go:289 TestRequestFileSystemCompleteDirectoryListingsLayerDerivedEmpty
 #[test]
 fn request_file_system_complete_directory_listings_layer_derived_empty() {
     test_complete_directory_listing(Kind::LAYER, false, listing(&[], &[]));
 }
 
-// Go: requestfilesystem_test.go:264 testCompleteDirectoryListing
+// Go: requestfilesystem_test.go:294 testCompleteDirectoryListing
 fn test_complete_directory_listing(
     kind: Kind,
     explicit: bool,
@@ -694,7 +694,7 @@ fn test_complete_directory_listing(
     verify();
 }
 
-// Go: requestfilesystem_test.go:323 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestSealedSame
+// Go: requestfilesystem_test.go:353 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestSealedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_full_request_sealed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -705,7 +705,7 @@ fn request_file_system_symlink_replaces_directory_full_request_sealed_same() {
     });
 }
 
-// Go: requestfilesystem_test.go:328 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestSealedParent
+// Go: requestfilesystem_test.go:358 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestSealedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_full_request_sealed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -716,7 +716,7 @@ fn request_file_system_symlink_replaces_directory_full_request_sealed_parent() {
     });
 }
 
-// Go: requestfilesystem_test.go:333 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestSealedChild
+// Go: requestfilesystem_test.go:363 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestSealedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_full_request_sealed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -727,7 +727,7 @@ fn request_file_system_symlink_replaces_directory_full_request_sealed_child() {
     });
 }
 
-// Go: requestfilesystem_test.go:338 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestRemovedSame
+// Go: requestfilesystem_test.go:368 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestRemovedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_full_request_removed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -739,7 +739,7 @@ fn request_file_system_symlink_replaces_directory_full_request_removed_same() {
     });
 }
 
-// Go: requestfilesystem_test.go:343 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestRemovedParent
+// Go: requestfilesystem_test.go:373 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestRemovedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_full_request_removed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -751,7 +751,7 @@ fn request_file_system_symlink_replaces_directory_full_request_removed_parent() 
     });
 }
 
-// Go: requestfilesystem_test.go:348 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestRemovedChild
+// Go: requestfilesystem_test.go:378 TestRequestFileSystemSymlinkReplacesDirectoryFullRequestRemovedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_full_request_removed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -763,7 +763,7 @@ fn request_file_system_symlink_replaces_directory_full_request_removed_child() {
     });
 }
 
-// Go: requestfilesystem_test.go:353 TestRequestFileSystemSymlinkReplacesDirectoryFullHostSealedSame
+// Go: requestfilesystem_test.go:383 TestRequestFileSystemSymlinkReplacesDirectoryFullHostSealedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_full_host_sealed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -775,7 +775,7 @@ fn request_file_system_symlink_replaces_directory_full_host_sealed_same() {
     });
 }
 
-// Go: requestfilesystem_test.go:358 TestRequestFileSystemSymlinkReplacesDirectoryFullHostSealedParent
+// Go: requestfilesystem_test.go:388 TestRequestFileSystemSymlinkReplacesDirectoryFullHostSealedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_full_host_sealed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -787,7 +787,7 @@ fn request_file_system_symlink_replaces_directory_full_host_sealed_parent() {
     });
 }
 
-// Go: requestfilesystem_test.go:363 TestRequestFileSystemSymlinkReplacesDirectoryFullHostSealedChild
+// Go: requestfilesystem_test.go:393 TestRequestFileSystemSymlinkReplacesDirectoryFullHostSealedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_full_host_sealed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -799,7 +799,7 @@ fn request_file_system_symlink_replaces_directory_full_host_sealed_child() {
     });
 }
 
-// Go: requestfilesystem_test.go:368 TestRequestFileSystemSymlinkReplacesDirectoryFullHostRemovedSame
+// Go: requestfilesystem_test.go:398 TestRequestFileSystemSymlinkReplacesDirectoryFullHostRemovedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_full_host_removed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -811,7 +811,7 @@ fn request_file_system_symlink_replaces_directory_full_host_removed_same() {
     });
 }
 
-// Go: requestfilesystem_test.go:373 TestRequestFileSystemSymlinkReplacesDirectoryFullHostRemovedParent
+// Go: requestfilesystem_test.go:403 TestRequestFileSystemSymlinkReplacesDirectoryFullHostRemovedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_full_host_removed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -823,7 +823,7 @@ fn request_file_system_symlink_replaces_directory_full_host_removed_parent() {
     });
 }
 
-// Go: requestfilesystem_test.go:378 TestRequestFileSystemSymlinkReplacesDirectoryFullHostRemovedChild
+// Go: requestfilesystem_test.go:408 TestRequestFileSystemSymlinkReplacesDirectoryFullHostRemovedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_full_host_removed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -835,7 +835,7 @@ fn request_file_system_symlink_replaces_directory_full_host_removed_child() {
     });
 }
 
-// Go: requestfilesystem_test.go:383 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackSealedSame
+// Go: requestfilesystem_test.go:413 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackSealedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_fallback_sealed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -846,7 +846,7 @@ fn request_file_system_symlink_replaces_directory_layer_fallback_sealed_same() {
     });
 }
 
-// Go: requestfilesystem_test.go:388 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackSealedParent
+// Go: requestfilesystem_test.go:418 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackSealedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_fallback_sealed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -857,7 +857,7 @@ fn request_file_system_symlink_replaces_directory_layer_fallback_sealed_parent()
     });
 }
 
-// Go: requestfilesystem_test.go:393 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackSealedChild
+// Go: requestfilesystem_test.go:423 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackSealedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_fallback_sealed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -868,7 +868,7 @@ fn request_file_system_symlink_replaces_directory_layer_fallback_sealed_child() 
     });
 }
 
-// Go: requestfilesystem_test.go:398 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackRemovedSame
+// Go: requestfilesystem_test.go:428 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackRemovedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_fallback_removed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -880,7 +880,7 @@ fn request_file_system_symlink_replaces_directory_layer_fallback_removed_same() 
     });
 }
 
-// Go: requestfilesystem_test.go:403 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackRemovedParent
+// Go: requestfilesystem_test.go:433 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackRemovedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_fallback_removed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -892,7 +892,7 @@ fn request_file_system_symlink_replaces_directory_layer_fallback_removed_parent(
     });
 }
 
-// Go: requestfilesystem_test.go:408 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackRemovedChild
+// Go: requestfilesystem_test.go:438 TestRequestFileSystemSymlinkReplacesDirectoryLayerFallbackRemovedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_fallback_removed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -904,7 +904,7 @@ fn request_file_system_symlink_replaces_directory_layer_fallback_removed_child()
     });
 }
 
-// Go: requestfilesystem_test.go:413 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveSealedSame
+// Go: requestfilesystem_test.go:443 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveSealedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_host_insensitive_sealed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -915,7 +915,7 @@ fn request_file_system_symlink_replaces_directory_layer_host_insensitive_sealed_
     });
 }
 
-// Go: requestfilesystem_test.go:418 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveSealedParent
+// Go: requestfilesystem_test.go:448 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveSealedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_host_insensitive_sealed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -926,7 +926,7 @@ fn request_file_system_symlink_replaces_directory_layer_host_insensitive_sealed_
     });
 }
 
-// Go: requestfilesystem_test.go:423 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveSealedChild
+// Go: requestfilesystem_test.go:453 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveSealedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_host_insensitive_sealed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -937,7 +937,7 @@ fn request_file_system_symlink_replaces_directory_layer_host_insensitive_sealed_
     });
 }
 
-// Go: requestfilesystem_test.go:428 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveRemovedSame
+// Go: requestfilesystem_test.go:458 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveRemovedSame
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_host_insensitive_removed_same() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -949,7 +949,7 @@ fn request_file_system_symlink_replaces_directory_layer_host_insensitive_removed
     });
 }
 
-// Go: requestfilesystem_test.go:433 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveRemovedParent
+// Go: requestfilesystem_test.go:463 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveRemovedParent
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_host_insensitive_removed_parent() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -961,7 +961,7 @@ fn request_file_system_symlink_replaces_directory_layer_host_insensitive_removed
     });
 }
 
-// Go: requestfilesystem_test.go:438 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveRemovedChild
+// Go: requestfilesystem_test.go:468 TestRequestFileSystemSymlinkReplacesDirectoryLayerHostInsensitiveRemovedChild
 #[test]
 fn request_file_system_symlink_replaces_directory_layer_host_insensitive_removed_child() {
     test_symlink_replaces_directory(SymlinkReplacementOptions {
@@ -973,7 +973,7 @@ fn request_file_system_symlink_replaces_directory_layer_host_insensitive_removed
     });
 }
 
-// Go: requestfilesystem_test.go:443 symlinkReplacementOptions
+// Go: requestfilesystem_test.go:473 symlinkReplacementOptions
 #[derive(Default)]
 struct SymlinkReplacementOptions {
     kind: Kind,
@@ -983,7 +983,7 @@ struct SymlinkReplacementOptions {
     link_path: &'static str,
 }
 
-// Go: requestfilesystem_test.go:451 testSymlinkReplacesDirectory
+// Go: requestfilesystem_test.go:481 testSymlinkReplacesDirectory
 fn test_symlink_replaces_directory(options: SymlinkReplacementOptions) {
     let link_path = options.link_path;
     let remove = options.remove;
@@ -1153,151 +1153,151 @@ fn test_symlink_replaces_directory(options: SymlinkReplacementOptions) {
     verify_previous();
 }
 
-// Go: requestfilesystem_test.go:575 TestRequestFileSystemFileOverridesParentTombstone
+// Go: requestfilesystem_test.go:611 TestRequestFileSystemFileOverridesParentTombstone
 #[test]
 fn request_file_system_file_overrides_parent_tombstone() {
     test_object_overrides_tombstone("file", false, "/dir");
 }
 
-// Go: requestfilesystem_test.go:580 TestRequestFileSystemFileOverridesSameTombstone
+// Go: requestfilesystem_test.go:616 TestRequestFileSystemFileOverridesSameTombstone
 #[test]
 fn request_file_system_file_overrides_same_tombstone() {
     test_object_overrides_tombstone("file", false, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:585 TestRequestFileSystemFileOverridesChildTombstone
+// Go: requestfilesystem_test.go:621 TestRequestFileSystemFileOverridesChildTombstone
 #[test]
 fn request_file_system_file_overrides_child_tombstone() {
     test_object_overrides_tombstone("file", false, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:590 TestRequestFileSystemFileOverridesParentTombstoneInheritedLink
+// Go: requestfilesystem_test.go:626 TestRequestFileSystemFileOverridesParentTombstoneInheritedLink
 #[test]
 fn request_file_system_file_overrides_parent_tombstone_inherited_link() {
     test_object_overrides_tombstone("file", true, "/dir");
 }
 
-// Go: requestfilesystem_test.go:595 TestRequestFileSystemFileOverridesSameTombstoneInheritedLink
+// Go: requestfilesystem_test.go:631 TestRequestFileSystemFileOverridesSameTombstoneInheritedLink
 #[test]
 fn request_file_system_file_overrides_same_tombstone_inherited_link() {
     test_object_overrides_tombstone("file", true, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:600 TestRequestFileSystemFileOverridesChildTombstoneInheritedLink
+// Go: requestfilesystem_test.go:636 TestRequestFileSystemFileOverridesChildTombstoneInheritedLink
 #[test]
 fn request_file_system_file_overrides_child_tombstone_inherited_link() {
     test_object_overrides_tombstone("file", true, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:605 TestRequestFileSystemDirectoryOverridesParentTombstone
+// Go: requestfilesystem_test.go:641 TestRequestFileSystemDirectoryOverridesParentTombstone
 #[test]
 fn request_file_system_directory_overrides_parent_tombstone() {
     test_object_overrides_tombstone("directory", false, "/dir");
 }
 
-// Go: requestfilesystem_test.go:610 TestRequestFileSystemDirectoryOverridesSameTombstone
+// Go: requestfilesystem_test.go:646 TestRequestFileSystemDirectoryOverridesSameTombstone
 #[test]
 fn request_file_system_directory_overrides_same_tombstone() {
     test_object_overrides_tombstone("directory", false, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:615 TestRequestFileSystemDirectoryOverridesChildTombstone
+// Go: requestfilesystem_test.go:651 TestRequestFileSystemDirectoryOverridesChildTombstone
 #[test]
 fn request_file_system_directory_overrides_child_tombstone() {
     test_object_overrides_tombstone("directory", false, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:620 TestRequestFileSystemDirectoryOverridesParentTombstoneInheritedLink
+// Go: requestfilesystem_test.go:656 TestRequestFileSystemDirectoryOverridesParentTombstoneInheritedLink
 #[test]
 fn request_file_system_directory_overrides_parent_tombstone_inherited_link() {
     test_object_overrides_tombstone("directory", true, "/dir");
 }
 
-// Go: requestfilesystem_test.go:625 TestRequestFileSystemDirectoryOverridesSameTombstoneInheritedLink
+// Go: requestfilesystem_test.go:661 TestRequestFileSystemDirectoryOverridesSameTombstoneInheritedLink
 #[test]
 fn request_file_system_directory_overrides_same_tombstone_inherited_link() {
     test_object_overrides_tombstone("directory", true, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:630 TestRequestFileSystemDirectoryOverridesChildTombstoneInheritedLink
+// Go: requestfilesystem_test.go:666 TestRequestFileSystemDirectoryOverridesChildTombstoneInheritedLink
 #[test]
 fn request_file_system_directory_overrides_child_tombstone_inherited_link() {
     test_object_overrides_tombstone("directory", true, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:635 TestRequestFileSystemSymlinkOverridesParentTombstone
+// Go: requestfilesystem_test.go:671 TestRequestFileSystemSymlinkOverridesParentTombstone
 #[test]
 fn request_file_system_symlink_overrides_parent_tombstone() {
     test_object_overrides_tombstone("symlink", false, "/dir");
 }
 
-// Go: requestfilesystem_test.go:640 TestRequestFileSystemSymlinkOverridesSameTombstone
+// Go: requestfilesystem_test.go:676 TestRequestFileSystemSymlinkOverridesSameTombstone
 #[test]
 fn request_file_system_symlink_overrides_same_tombstone() {
     test_object_overrides_tombstone("symlink", false, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:645 TestRequestFileSystemSymlinkOverridesChildTombstone
+// Go: requestfilesystem_test.go:681 TestRequestFileSystemSymlinkOverridesChildTombstone
 #[test]
 fn request_file_system_symlink_overrides_child_tombstone() {
     test_object_overrides_tombstone("symlink", false, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:650 TestRequestFileSystemSymlinkOverridesParentTombstoneInheritedLink
+// Go: requestfilesystem_test.go:686 TestRequestFileSystemSymlinkOverridesParentTombstoneInheritedLink
 #[test]
 fn request_file_system_symlink_overrides_parent_tombstone_inherited_link() {
     test_object_overrides_tombstone("symlink", true, "/dir");
 }
 
-// Go: requestfilesystem_test.go:655 TestRequestFileSystemSymlinkOverridesSameTombstoneInheritedLink
+// Go: requestfilesystem_test.go:691 TestRequestFileSystemSymlinkOverridesSameTombstoneInheritedLink
 #[test]
 fn request_file_system_symlink_overrides_same_tombstone_inherited_link() {
     test_object_overrides_tombstone("symlink", true, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:660 TestRequestFileSystemSymlinkOverridesChildTombstoneInheritedLink
+// Go: requestfilesystem_test.go:696 TestRequestFileSystemSymlinkOverridesChildTombstoneInheritedLink
 #[test]
 fn request_file_system_symlink_overrides_child_tombstone_inherited_link() {
     test_object_overrides_tombstone("symlink", true, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:665 TestRequestFileSystemFileSymlinkOverridesParentTombstone
+// Go: requestfilesystem_test.go:701 TestRequestFileSystemFileSymlinkOverridesParentTombstone
 #[test]
 fn request_file_system_file_symlink_overrides_parent_tombstone() {
     test_object_overrides_tombstone("file-symlink", false, "/dir");
 }
 
-// Go: requestfilesystem_test.go:670 TestRequestFileSystemFileSymlinkOverridesSameTombstone
+// Go: requestfilesystem_test.go:706 TestRequestFileSystemFileSymlinkOverridesSameTombstone
 #[test]
 fn request_file_system_file_symlink_overrides_same_tombstone() {
     test_object_overrides_tombstone("file-symlink", false, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:675 TestRequestFileSystemFileSymlinkOverridesChildTombstone
+// Go: requestfilesystem_test.go:711 TestRequestFileSystemFileSymlinkOverridesChildTombstone
 #[test]
 fn request_file_system_file_symlink_overrides_child_tombstone() {
     test_object_overrides_tombstone("file-symlink", false, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:680 TestRequestFileSystemFileSymlinkOverridesParentTombstoneInheritedLink
+// Go: requestfilesystem_test.go:716 TestRequestFileSystemFileSymlinkOverridesParentTombstoneInheritedLink
 #[test]
 fn request_file_system_file_symlink_overrides_parent_tombstone_inherited_link() {
     test_object_overrides_tombstone("file-symlink", true, "/dir");
 }
 
-// Go: requestfilesystem_test.go:685 TestRequestFileSystemFileSymlinkOverridesSameTombstoneInheritedLink
+// Go: requestfilesystem_test.go:721 TestRequestFileSystemFileSymlinkOverridesSameTombstoneInheritedLink
 #[test]
 fn request_file_system_file_symlink_overrides_same_tombstone_inherited_link() {
     test_object_overrides_tombstone("file-symlink", true, "/dir/removed");
 }
 
-// Go: requestfilesystem_test.go:690 TestRequestFileSystemFileSymlinkOverridesChildTombstoneInheritedLink
+// Go: requestfilesystem_test.go:726 TestRequestFileSystemFileSymlinkOverridesChildTombstoneInheritedLink
 #[test]
 fn request_file_system_file_symlink_overrides_child_tombstone_inherited_link() {
     test_object_overrides_tombstone("file-symlink", true, "/dir/removed/child");
 }
 
-// Go: requestfilesystem_test.go:695 testObjectOverridesTombstone
+// Go: requestfilesystem_test.go:731 testObjectOverridesTombstone
 fn test_object_overrides_tombstone(object: &str, inherited_link: bool, path: &str) {
     let host = tracking(from_map(
         &[
@@ -1374,55 +1374,55 @@ fn test_object_overrides_tombstone(object: &str, inherited_link: bool, path: &st
     );
 }
 
-// Go: requestfilesystem_test.go:751 TestRequestFileSystemReplacementPreservesCurrentFullAliasDirectoryRemoval
+// Go: requestfilesystem_test.go:788 TestRequestFileSystemReplacementPreservesCurrentFullAliasDirectoryRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_full_alias_directory_removal() {
     test_replacement_preserves_current_removal(Kind::FULL, "/dir/blocked");
 }
 
-// Go: requestfilesystem_test.go:756 TestRequestFileSystemReplacementPreservesCurrentFullAliasFileRemoval
+// Go: requestfilesystem_test.go:793 TestRequestFileSystemReplacementPreservesCurrentFullAliasFileRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_full_alias_file_removal() {
     test_replacement_preserves_current_removal(Kind::FULL, "/dir/blocked/gone.ts");
 }
 
-// Go: requestfilesystem_test.go:761 TestRequestFileSystemReplacementPreservesCurrentFullTargetDirectoryRemoval
+// Go: requestfilesystem_test.go:798 TestRequestFileSystemReplacementPreservesCurrentFullTargetDirectoryRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_full_target_directory_removal() {
     test_replacement_preserves_current_removal(Kind::FULL, "/target/blocked");
 }
 
-// Go: requestfilesystem_test.go:766 TestRequestFileSystemReplacementPreservesCurrentFullTargetFileRemoval
+// Go: requestfilesystem_test.go:803 TestRequestFileSystemReplacementPreservesCurrentFullTargetFileRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_full_target_file_removal() {
     test_replacement_preserves_current_removal(Kind::FULL, "/target/blocked/gone.ts");
 }
 
-// Go: requestfilesystem_test.go:771 TestRequestFileSystemReplacementPreservesCurrentLayerAliasDirectoryRemoval
+// Go: requestfilesystem_test.go:808 TestRequestFileSystemReplacementPreservesCurrentLayerAliasDirectoryRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_layer_alias_directory_removal() {
     test_replacement_preserves_current_removal(Kind::LAYER, "/dir/blocked");
 }
 
-// Go: requestfilesystem_test.go:776 TestRequestFileSystemReplacementPreservesCurrentLayerAliasFileRemoval
+// Go: requestfilesystem_test.go:813 TestRequestFileSystemReplacementPreservesCurrentLayerAliasFileRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_layer_alias_file_removal() {
     test_replacement_preserves_current_removal(Kind::LAYER, "/dir/blocked/gone.ts");
 }
 
-// Go: requestfilesystem_test.go:781 TestRequestFileSystemReplacementPreservesCurrentLayerTargetDirectoryRemoval
+// Go: requestfilesystem_test.go:818 TestRequestFileSystemReplacementPreservesCurrentLayerTargetDirectoryRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_layer_target_directory_removal() {
     test_replacement_preserves_current_removal(Kind::LAYER, "/target/blocked");
 }
 
-// Go: requestfilesystem_test.go:786 TestRequestFileSystemReplacementPreservesCurrentLayerTargetFileRemoval
+// Go: requestfilesystem_test.go:823 TestRequestFileSystemReplacementPreservesCurrentLayerTargetFileRemoval
 #[test]
 fn request_file_system_replacement_preserves_current_layer_target_file_removal() {
     test_replacement_preserves_current_removal(Kind::LAYER, "/target/blocked/gone.ts");
 }
 
-// Go: requestfilesystem_test.go:791 testReplacementPreservesCurrentRemoval
+// Go: requestfilesystem_test.go:828 testReplacementPreservesCurrentRemoval
 fn test_replacement_preserves_current_removal(kind: Kind, removed_path: &str) {
     let file_entries = [
         ("/dir/old.ts", "old host"),
@@ -1477,187 +1477,187 @@ fn test_replacement_preserves_current_removal(kind: Kind, removed_path: &str) {
     assert!(linked.file_exists("/dir/keep.ts"));
 }
 
-// Go: requestfilesystem_test.go:835 TestRequestFileSystemSameLayerRemovalRequestAncestorStandalone
+// Go: requestfilesystem_test.go:872 TestRequestFileSystemSameLayerRemovalRequestAncestorStandalone
 #[test]
 fn request_file_system_same_layer_removal_request_ancestor_standalone() {
     test_same_layer_removal(false, "/links", "standalone");
 }
 
-// Go: requestfilesystem_test.go:840 TestRequestFileSystemSameLayerRemovalRequestAncestorLayered
+// Go: requestfilesystem_test.go:877 TestRequestFileSystemSameLayerRemovalRequestAncestorLayered
 #[test]
 fn request_file_system_same_layer_removal_request_ancestor_layered() {
     test_same_layer_removal(false, "/links", "layered");
 }
 
-// Go: requestfilesystem_test.go:845 TestRequestFileSystemSameLayerRemovalRequestAncestorCompacted
+// Go: requestfilesystem_test.go:882 TestRequestFileSystemSameLayerRemovalRequestAncestorCompacted
 #[test]
 fn request_file_system_same_layer_removal_request_ancestor_compacted() {
     test_same_layer_removal(false, "/links", "compacted");
 }
 
-// Go: requestfilesystem_test.go:850 TestRequestFileSystemSameLayerRemovalRequestAncestorRecompacted
+// Go: requestfilesystem_test.go:887 TestRequestFileSystemSameLayerRemovalRequestAncestorRecompacted
 #[test]
 fn request_file_system_same_layer_removal_request_ancestor_recompacted() {
     test_same_layer_removal(false, "/links", "recompacted");
 }
 
-// Go: requestfilesystem_test.go:855 TestRequestFileSystemSameLayerRemovalRequestAncestorCompactedInput
+// Go: requestfilesystem_test.go:892 TestRequestFileSystemSameLayerRemovalRequestAncestorCompactedInput
 #[test]
 fn request_file_system_same_layer_removal_request_ancestor_compacted_input() {
     test_same_layer_removal(false, "/links", "compacted-input");
 }
 
-// Go: requestfilesystem_test.go:860 TestRequestFileSystemSameLayerRemovalRequestLinkStandalone
+// Go: requestfilesystem_test.go:897 TestRequestFileSystemSameLayerRemovalRequestLinkStandalone
 #[test]
 fn request_file_system_same_layer_removal_request_link_standalone() {
     test_same_layer_removal(false, "/links/pkg", "standalone");
 }
 
-// Go: requestfilesystem_test.go:865 TestRequestFileSystemSameLayerRemovalRequestLinkLayered
+// Go: requestfilesystem_test.go:902 TestRequestFileSystemSameLayerRemovalRequestLinkLayered
 #[test]
 fn request_file_system_same_layer_removal_request_link_layered() {
     test_same_layer_removal(false, "/links/pkg", "layered");
 }
 
-// Go: requestfilesystem_test.go:870 TestRequestFileSystemSameLayerRemovalRequestLinkCompacted
+// Go: requestfilesystem_test.go:907 TestRequestFileSystemSameLayerRemovalRequestLinkCompacted
 #[test]
 fn request_file_system_same_layer_removal_request_link_compacted() {
     test_same_layer_removal(false, "/links/pkg", "compacted");
 }
 
-// Go: requestfilesystem_test.go:875 TestRequestFileSystemSameLayerRemovalRequestLinkRecompacted
+// Go: requestfilesystem_test.go:912 TestRequestFileSystemSameLayerRemovalRequestLinkRecompacted
 #[test]
 fn request_file_system_same_layer_removal_request_link_recompacted() {
     test_same_layer_removal(false, "/links/pkg", "recompacted");
 }
 
-// Go: requestfilesystem_test.go:880 TestRequestFileSystemSameLayerRemovalRequestLinkCompactedInput
+// Go: requestfilesystem_test.go:917 TestRequestFileSystemSameLayerRemovalRequestLinkCompactedInput
 #[test]
 fn request_file_system_same_layer_removal_request_link_compacted_input() {
     test_same_layer_removal(false, "/links/pkg", "compacted-input");
 }
 
-// Go: requestfilesystem_test.go:885 TestRequestFileSystemSameLayerRemovalRequestDescendantStandalone
+// Go: requestfilesystem_test.go:922 TestRequestFileSystemSameLayerRemovalRequestDescendantStandalone
 #[test]
 fn request_file_system_same_layer_removal_request_descendant_standalone() {
     test_same_layer_removal(false, "/links/pkg/file.ts", "standalone");
 }
 
-// Go: requestfilesystem_test.go:890 TestRequestFileSystemSameLayerRemovalRequestDescendantLayered
+// Go: requestfilesystem_test.go:927 TestRequestFileSystemSameLayerRemovalRequestDescendantLayered
 #[test]
 fn request_file_system_same_layer_removal_request_descendant_layered() {
     test_same_layer_removal(false, "/links/pkg/file.ts", "layered");
 }
 
-// Go: requestfilesystem_test.go:895 TestRequestFileSystemSameLayerRemovalRequestDescendantCompacted
+// Go: requestfilesystem_test.go:932 TestRequestFileSystemSameLayerRemovalRequestDescendantCompacted
 #[test]
 fn request_file_system_same_layer_removal_request_descendant_compacted() {
     test_same_layer_removal(false, "/links/pkg/file.ts", "compacted");
 }
 
-// Go: requestfilesystem_test.go:900 TestRequestFileSystemSameLayerRemovalRequestDescendantRecompacted
+// Go: requestfilesystem_test.go:937 TestRequestFileSystemSameLayerRemovalRequestDescendantRecompacted
 #[test]
 fn request_file_system_same_layer_removal_request_descendant_recompacted() {
     test_same_layer_removal(false, "/links/pkg/file.ts", "recompacted");
 }
 
-// Go: requestfilesystem_test.go:905 TestRequestFileSystemSameLayerRemovalRequestDescendantCompactedInput
+// Go: requestfilesystem_test.go:942 TestRequestFileSystemSameLayerRemovalRequestDescendantCompactedInput
 #[test]
 fn request_file_system_same_layer_removal_request_descendant_compacted_input() {
     test_same_layer_removal(false, "/links/pkg/file.ts", "compacted-input");
 }
 
-// Go: requestfilesystem_test.go:910 TestRequestFileSystemSameLayerRemovalHostAncestorStandalone
+// Go: requestfilesystem_test.go:947 TestRequestFileSystemSameLayerRemovalHostAncestorStandalone
 #[test]
 fn request_file_system_same_layer_removal_host_ancestor_standalone() {
     test_same_layer_removal(true, "/links", "standalone");
 }
 
-// Go: requestfilesystem_test.go:915 TestRequestFileSystemSameLayerRemovalHostAncestorLayered
+// Go: requestfilesystem_test.go:952 TestRequestFileSystemSameLayerRemovalHostAncestorLayered
 #[test]
 fn request_file_system_same_layer_removal_host_ancestor_layered() {
     test_same_layer_removal(true, "/links", "layered");
 }
 
-// Go: requestfilesystem_test.go:920 TestRequestFileSystemSameLayerRemovalHostAncestorCompacted
+// Go: requestfilesystem_test.go:957 TestRequestFileSystemSameLayerRemovalHostAncestorCompacted
 #[test]
 fn request_file_system_same_layer_removal_host_ancestor_compacted() {
     test_same_layer_removal(true, "/links", "compacted");
 }
 
-// Go: requestfilesystem_test.go:925 TestRequestFileSystemSameLayerRemovalHostAncestorRecompacted
+// Go: requestfilesystem_test.go:962 TestRequestFileSystemSameLayerRemovalHostAncestorRecompacted
 #[test]
 fn request_file_system_same_layer_removal_host_ancestor_recompacted() {
     test_same_layer_removal(true, "/links", "recompacted");
 }
 
-// Go: requestfilesystem_test.go:930 TestRequestFileSystemSameLayerRemovalHostAncestorCompactedInput
+// Go: requestfilesystem_test.go:967 TestRequestFileSystemSameLayerRemovalHostAncestorCompactedInput
 #[test]
 fn request_file_system_same_layer_removal_host_ancestor_compacted_input() {
     test_same_layer_removal(true, "/links", "compacted-input");
 }
 
-// Go: requestfilesystem_test.go:935 TestRequestFileSystemSameLayerRemovalHostLinkStandalone
+// Go: requestfilesystem_test.go:972 TestRequestFileSystemSameLayerRemovalHostLinkStandalone
 #[test]
 fn request_file_system_same_layer_removal_host_link_standalone() {
     test_same_layer_removal(true, "/links/pkg", "standalone");
 }
 
-// Go: requestfilesystem_test.go:940 TestRequestFileSystemSameLayerRemovalHostLinkLayered
+// Go: requestfilesystem_test.go:977 TestRequestFileSystemSameLayerRemovalHostLinkLayered
 #[test]
 fn request_file_system_same_layer_removal_host_link_layered() {
     test_same_layer_removal(true, "/links/pkg", "layered");
 }
 
-// Go: requestfilesystem_test.go:945 TestRequestFileSystemSameLayerRemovalHostLinkCompacted
+// Go: requestfilesystem_test.go:982 TestRequestFileSystemSameLayerRemovalHostLinkCompacted
 #[test]
 fn request_file_system_same_layer_removal_host_link_compacted() {
     test_same_layer_removal(true, "/links/pkg", "compacted");
 }
 
-// Go: requestfilesystem_test.go:950 TestRequestFileSystemSameLayerRemovalHostLinkRecompacted
+// Go: requestfilesystem_test.go:987 TestRequestFileSystemSameLayerRemovalHostLinkRecompacted
 #[test]
 fn request_file_system_same_layer_removal_host_link_recompacted() {
     test_same_layer_removal(true, "/links/pkg", "recompacted");
 }
 
-// Go: requestfilesystem_test.go:955 TestRequestFileSystemSameLayerRemovalHostLinkCompactedInput
+// Go: requestfilesystem_test.go:992 TestRequestFileSystemSameLayerRemovalHostLinkCompactedInput
 #[test]
 fn request_file_system_same_layer_removal_host_link_compacted_input() {
     test_same_layer_removal(true, "/links/pkg", "compacted-input");
 }
 
-// Go: requestfilesystem_test.go:960 TestRequestFileSystemSameLayerRemovalHostDescendantStandalone
+// Go: requestfilesystem_test.go:997 TestRequestFileSystemSameLayerRemovalHostDescendantStandalone
 #[test]
 fn request_file_system_same_layer_removal_host_descendant_standalone() {
     test_same_layer_removal(true, "/links/pkg/file.ts", "standalone");
 }
 
-// Go: requestfilesystem_test.go:965 TestRequestFileSystemSameLayerRemovalHostDescendantLayered
+// Go: requestfilesystem_test.go:1002 TestRequestFileSystemSameLayerRemovalHostDescendantLayered
 #[test]
 fn request_file_system_same_layer_removal_host_descendant_layered() {
     test_same_layer_removal(true, "/links/pkg/file.ts", "layered");
 }
 
-// Go: requestfilesystem_test.go:970 TestRequestFileSystemSameLayerRemovalHostDescendantCompacted
+// Go: requestfilesystem_test.go:1007 TestRequestFileSystemSameLayerRemovalHostDescendantCompacted
 #[test]
 fn request_file_system_same_layer_removal_host_descendant_compacted() {
     test_same_layer_removal(true, "/links/pkg/file.ts", "compacted");
 }
 
-// Go: requestfilesystem_test.go:975 TestRequestFileSystemSameLayerRemovalHostDescendantRecompacted
+// Go: requestfilesystem_test.go:1012 TestRequestFileSystemSameLayerRemovalHostDescendantRecompacted
 #[test]
 fn request_file_system_same_layer_removal_host_descendant_recompacted() {
     test_same_layer_removal(true, "/links/pkg/file.ts", "recompacted");
 }
 
-// Go: requestfilesystem_test.go:980 TestRequestFileSystemSameLayerRemovalHostDescendantCompactedInput
+// Go: requestfilesystem_test.go:1017 TestRequestFileSystemSameLayerRemovalHostDescendantCompactedInput
 #[test]
 fn request_file_system_same_layer_removal_host_descendant_compacted_input() {
     test_same_layer_removal(true, "/links/pkg/file.ts", "compacted-input");
 }
 
-// Go: requestfilesystem_test.go:985 testSameLayerRemoval
+// Go: requestfilesystem_test.go:1022 testSameLayerRemoval
 fn test_same_layer_removal(host_target: bool, removed_path: &str, form: &str) {
     let host = tracking(from_map(&[("/target/file.ts", "host")], true));
     let host_fs: Rc<dyn Fs> = host.clone();
@@ -1720,31 +1720,31 @@ fn test_same_layer_removal(host_target: bool, removed_path: &str, form: &str) {
     );
 }
 
-// Go: requestfilesystem_test.go:1033 TestRequestFileSystemRemovalExceptionsRequest
+// Go: requestfilesystem_test.go:1070 TestRequestFileSystemRemovalExceptionsRequest
 #[test]
 fn request_file_system_removal_exceptions_request() {
     test_removal_exceptions(false, false);
 }
 
-// Go: requestfilesystem_test.go:1038 TestRequestFileSystemRemovalExceptionsRequestRemovedAgain
+// Go: requestfilesystem_test.go:1075 TestRequestFileSystemRemovalExceptionsRequestRemovedAgain
 #[test]
 fn request_file_system_removal_exceptions_request_removed_again() {
     test_removal_exceptions(false, true);
 }
 
-// Go: requestfilesystem_test.go:1043 TestRequestFileSystemRemovalExceptionsHost
+// Go: requestfilesystem_test.go:1080 TestRequestFileSystemRemovalExceptionsHost
 #[test]
 fn request_file_system_removal_exceptions_host() {
     test_removal_exceptions(true, false);
 }
 
-// Go: requestfilesystem_test.go:1048 TestRequestFileSystemRemovalExceptionsHostRemovedAgain
+// Go: requestfilesystem_test.go:1085 TestRequestFileSystemRemovalExceptionsHostRemovedAgain
 #[test]
 fn request_file_system_removal_exceptions_host_removed_again() {
     test_removal_exceptions(true, true);
 }
 
-// Go: requestfilesystem_test.go:1053 testRemovalExceptions
+// Go: requestfilesystem_test.go:1090 testRemovalExceptions
 fn test_removal_exceptions(host_target: bool, remove_again: bool) {
     let host = from_map(
         &[
@@ -1814,7 +1814,7 @@ fn test_removal_exceptions(host_target: bool, remove_again: bool) {
     assert!(compacted.file_exists("/dir/pkg/a.ts"));
 }
 
-// Go: requestfilesystem_test.go:1112 TestRequestFileSystem/compaction preserves host fallback
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/compaction preserves host fallback
 #[test]
 fn compaction_preserves_host_fallback() {
     let host = from_map(&[("/host.ts", "host")], true);
@@ -1850,7 +1850,7 @@ fn compaction_preserves_host_fallback() {
     assert_eq!(contents, "host");
 }
 
-// Go: requestfilesystem_test.go:1145 TestRequestFileSystem/memory is total and never falls back
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/memory is total and never falls back
 #[test]
 fn memory_is_total_and_never_falls_back() {
     let base = tracking(from_map(&[("/host.ts", "host")], true));
@@ -1881,7 +1881,7 @@ fn memory_is_total_and_never_falls_back() {
     assert!(!seen(&base, "/host.ts"));
 }
 
-// Go: requestfilesystem_test.go:1171 TestRequestFileSystem/cache hits bypass the host and misses fall back
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/cache hits bypass the host and misses fall back
 #[test]
 fn cache_hits_bypass_the_host_and_misses_fall_back() {
     let base = tracking(from_map(&[("/fallback.ts", "fallback")], true));
@@ -1916,7 +1916,7 @@ fn cache_hits_bypass_the_host_and_misses_fall_back() {
     assert!(seen(&base, "/fallback.ts"));
 }
 
-// Go: requestfilesystem_test.go:1205 TestRequestFileSystem/layered memory is a total replacement
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/layered memory is a total replacement
 #[test]
 fn layered_memory_is_a_total_replacement() {
     let file_system = nil_error(new_layered_request_file_system(
@@ -1935,7 +1935,7 @@ fn layered_memory_is_a_total_replacement() {
     assert!(!ok);
 }
 
-// Go: requestfilesystem_test.go:1221 TestRequestFileSystem/memory resolves internal file and directory symlinks
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/memory resolves internal file and directory symlinks
 #[test]
 fn memory_resolves_internal_file_and_directory_symlinks() {
     let base = tracking(from_map(&[("/host.ts", "host")], true));
@@ -1977,7 +1977,7 @@ fn memory_resolves_internal_file_and_directory_symlinks() {
     assert!(seen_is_empty(&base));
 }
 
-// Go: requestfilesystem_test.go:1257 TestRequestFileSystem/cache resolves internal symlinks before the host
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/cache resolves internal symlinks before the host
 #[test]
 fn cache_resolves_internal_symlinks_before_the_host() {
     let base = tracking(from_map(
@@ -2011,7 +2011,7 @@ fn cache_resolves_internal_symlinks_before_the_host() {
     assert!(seen_is_empty(&base));
 }
 
-// Go: requestfilesystem_test.go:1290 TestRequestFileSystem/cache file shadows underlying symlink realpath
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/cache file shadows underlying symlink realpath
 #[test]
 fn cache_file_shadows_underlying_symlink_realpath() {
     let base = vfstest::from_map(
@@ -2040,7 +2040,7 @@ fn cache_file_shadows_underlying_symlink_realpath() {
     );
 }
 
-// Go: requestfilesystem_test.go:1314 TestRequestFileSystem/layered cache adds changes and blocks removed entries
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/layered cache adds changes and blocks removed entries
 #[test]
 fn layered_cache_adds_changes_and_blocks_removed_entries() {
     let host = from_map(&[], true);
@@ -2122,7 +2122,7 @@ fn layered_cache_adds_changes_and_blocks_removed_entries() {
     );
 }
 
-// Go: requestfilesystem_test.go:1374 TestRequestFileSystem/new layers override targets of inherited symlinks
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/new layers override targets of inherited symlinks
 #[test]
 fn new_layers_override_targets_of_inherited_symlinks() {
     let host = from_map(&[], true);
@@ -2166,7 +2166,7 @@ fn new_layers_override_targets_of_inherited_symlinks() {
     );
 }
 
-// Go: requestfilesystem_test.go:1411 TestRequestFileSystem/alias tombstones take precedence over inherited symlink targets
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/alias tombstones take precedence over inherited symlink targets
 #[test]
 fn alias_tombstones_take_precedence_over_inherited_symlink_targets() {
     let host = from_map(&[], true);
@@ -2200,7 +2200,7 @@ fn alias_tombstones_take_precedence_over_inherited_symlink_targets() {
     assert_eq!(layered.get_accessible_entries("/link").files.len(), 0);
 }
 
-// Go: requestfilesystem_test.go:1442 TestRequestFileSystem/alias tombstones take precedence over same-layer symlink targets
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/alias tombstones take precedence over same-layer symlink targets
 #[test]
 fn alias_tombstones_take_precedence_over_same_layer_symlink_targets() {
     let host = from_map(&[("/host-target/file.ts", "host")], true);
@@ -2232,7 +2232,7 @@ fn alias_tombstones_take_precedence_over_same_layer_symlink_targets() {
     );
 }
 
-// Go: requestfilesystem_test.go:1470 TestRequestFileSystem/compaction preserves overlays addressed through inherited symlinks
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/compaction preserves overlays addressed through inherited symlinks
 #[test]
 fn compaction_preserves_overlays_addressed_through_inherited_symlinks() {
     let host = from_map(&[], true);
@@ -2263,7 +2263,7 @@ fn compaction_preserves_overlays_addressed_through_inherited_symlinks() {
     assert!(!ok);
 }
 
-// Go: requestfilesystem_test.go:1496 TestRequestFileSystem/compaction removes tombstones from explicit listings
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/compaction removes tombstones from explicit listings
 #[test]
 fn compaction_removes_tombstones_from_explicit_listings() {
     let host = from_map(&[], true);
@@ -2292,7 +2292,7 @@ fn compaction_removes_tombstones_from_explicit_listings() {
     assert_eq!(layered.get_accessible_entries("/dir").files.len(), 0);
 }
 
-// Go: requestfilesystem_test.go:1520 TestRequestFileSystem/compaction allows recreating a path removed through an inherited symlink
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/compaction allows recreating a path removed through an inherited symlink
 #[test]
 fn compaction_allows_recreating_a_path_removed_through_an_inherited_symlink() {
     let host = from_map(&[], true);
@@ -2332,7 +2332,7 @@ fn compaction_allows_recreating_a_path_removed_through_an_inherited_symlink() {
     assert_eq!(contents, "recreated");
 }
 
-// Go: requestfilesystem_test.go:1553 TestRequestFileSystem/compaction allows recreating a descendant of a path removed through an inherited symlink
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/compaction allows recreating a descendant of a path removed through an inherited symlink
 #[test]
 fn compaction_allows_recreating_a_descendant_of_a_path_removed_through_an_inherited_symlink() {
     let host = from_map(&[], true);
@@ -2380,7 +2380,7 @@ fn compaction_allows_recreating_a_descendant_of_a_path_removed_through_an_inheri
     );
 }
 
-// Go: requestfilesystem_test.go:1588 TestRequestFileSystem/files replacing inherited symlink target directories have empty listings
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/files replacing inherited symlink target directories have empty listings
 #[test]
 fn files_replacing_inherited_symlink_target_directories_have_empty_listings() {
     let host = from_map(&[], true);
@@ -2417,7 +2417,7 @@ fn files_replacing_inherited_symlink_target_directories_have_empty_listings() {
     );
 }
 
-// Go: requestfilesystem_test.go:1616 TestRequestFileSystem/cache tombstones block host hits
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/cache tombstones block host hits
 #[test]
 fn cache_tombstones_block_host_hits() {
     let base = tracking(from_map(
@@ -2443,7 +2443,7 @@ fn cache_tombstones_block_host_hits() {
     assert!(seen_is_empty(&base));
 }
 
-// Go: requestfilesystem_test.go:1638 TestRequestFileSystem/compacted filesystem layers retain host fallback
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/compacted filesystem layers retain host fallback
 #[test]
 fn compacted_filesystem_layers_retain_host_fallback() {
     let host = from_map(
@@ -2506,7 +2506,7 @@ fn compacted_filesystem_layers_retain_host_fallback() {
     );
 }
 
-// Go: requestfilesystem_test.go:1690 TestRequestFileSystem/compacting a filesystem layer over a full filesystem produces a full filesystem
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/compacting a filesystem layer over a full filesystem produces a full filesystem
 #[test]
 fn compacting_a_filesystem_layer_over_a_full_filesystem_produces_a_full_filesystem() {
     let host = from_map(&[("/host.ts", "host")], true);
@@ -2547,7 +2547,7 @@ fn compacting_a_filesystem_layer_over_a_full_filesystem_produces_a_full_filesyst
     assert!(!ok);
 }
 
-// Go: requestfilesystem_test.go:1732 TestRequestFileSystem/memory routes explicit host symlinks to the host only through the link
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/memory routes explicit host symlinks to the host only through the link
 #[test]
 fn memory_routes_explicit_host_symlinks_to_the_host_only_through_the_link() {
     let base = tracking(from_map(
@@ -2590,7 +2590,7 @@ fn memory_routes_explicit_host_symlinks_to_the_host_only_through_the_link() {
     assert!(is_symlink(&entries, "node_modules"));
 }
 
-// Go: requestfilesystem_test.go:1765 TestRequestFileSystem/layered host symlinks bypass snapshot bases
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/layered host symlinks bypass snapshot bases
 #[test]
 fn layered_host_symlinks_bypass_snapshot_bases() {
     let host = tracking(from_map(&[("/host/pkg/index.d.ts", "host")], true));
@@ -2635,7 +2635,7 @@ fn layered_host_symlinks_bypass_snapshot_bases() {
     assert!(seen(&host, "/host/pkg/index.d.ts"));
 }
 
-// Go: requestfilesystem_test.go:1800 TestRequestFileSystem/inherited host symlinks bypass newer cache entries at the target
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/inherited host symlinks bypass newer cache entries at the target
 #[test]
 fn inherited_host_symlinks_bypass_newer_cache_entries_at_the_target() {
     let host = from_map(
@@ -2685,7 +2685,7 @@ fn inherited_host_symlinks_bypass_newer_cache_entries_at_the_target() {
     );
 }
 
-// Go: requestfilesystem_test.go:1834 TestRequestFileSystem/canonical path collisions are rejected
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/canonical path collisions are rejected
 #[test]
 fn canonical_path_collisions_are_rejected() {
     let base = from_map(&[], false);
@@ -2738,7 +2738,7 @@ fn canonical_path_collisions_are_rejected() {
     );
 }
 
-// Go: requestfilesystem_test.go:1868 TestRequestFileSystem/symlink cycles are treated as missing
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/symlink cycles are treated as missing
 #[test]
 fn symlink_cycles_are_treated_as_missing() {
     let base = tracking(from_map(&[("/host.ts", "host")], true));
@@ -2761,7 +2761,7 @@ fn symlink_cycles_are_treated_as_missing() {
     assert!(seen_is_empty(&base));
 }
 
-// Go: requestfilesystem_test.go:1890 TestRequestFileSystem/posix relative symlink targets resolve from the link directory
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/posix relative symlink targets resolve from the link directory
 #[test]
 fn posix_relative_symlink_targets_resolve_from_the_link_directory() {
     let base = tracking(from_map(&[], true));
@@ -2790,7 +2790,7 @@ fn posix_relative_symlink_targets_resolve_from_the_link_directory() {
     assert!(seen_is_empty(&base));
 }
 
-// Go: requestfilesystem_test.go:1911 TestRequestFileSystem/vscode document URI paths support listings symlinks and tombstones
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/vscode document URI paths support listings symlinks and tombstones
 #[test]
 fn vscode_document_uri_paths_support_listings_symlinks_and_tombstones() {
     let base = tracking(from_map(&[], true));
@@ -2852,7 +2852,7 @@ fn vscode_document_uri_paths_support_listings_symlinks_and_tombstones() {
     assert!(seen_is_empty(&base));
 }
 
-// Go: requestfilesystem_test.go:1954 TestRequestFileSystem/windows paths resolve symlinks case insensitively
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/windows paths resolve symlinks case insensitively
 #[test]
 fn windows_paths_resolve_symlinks_case_insensitively() {
     let base = tracking(from_map(&[("C:/Host/outside.ts", "outside")], false));
@@ -2903,7 +2903,7 @@ fn windows_paths_resolve_symlinks_case_insensitively() {
     assert!(seen_is_empty(&base));
 }
 
-// Go: requestfilesystem_test.go:1993 TestRequestFileSystem/case insensitive symlink matching handles unicode byte length changes
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/case insensitive symlink matching handles unicode byte length changes
 #[test]
 fn case_insensitive_symlink_matching_handles_unicode_byte_length_changes() {
     let base = tracking(from_map(&[], false));
@@ -2925,7 +2925,7 @@ fn case_insensitive_symlink_matching_handles_unicode_byte_length_changes() {
     assert_eq!(contents, "target");
 }
 
-// Go: requestfilesystem_test.go:2012 TestRequestFileSystem/full request filesystems are immutable after eager compaction
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/full request filesystems are immutable after eager compaction
 #[test]
 fn full_request_filesystems_are_immutable_after_eager_compaction() {
     let host = from_map(&[("/host.ts", "host")], true);
@@ -2958,7 +2958,7 @@ fn full_request_filesystems_are_immutable_after_eager_compaction() {
     assert!(is_err_invalid(cache.write_file("/written.ts", "written")));
 }
 
-// Go: requestfilesystem_test.go:2040 TestRequestFileSystem/layer request filesystems write through after eager compaction
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/layer request filesystems write through after eager compaction
 #[test]
 fn layer_request_filesystems_write_through_after_eager_compaction() {
     let host = from_map(&[], true);
@@ -2990,7 +2990,7 @@ fn layer_request_filesystems_write_through_after_eager_compaction() {
     assert!(!host.file_exists("/written.ts"));
 }
 
-// Go: requestfilesystem_test.go:2063 TestRequestFileSystem/cache mutations follow inherited request symlinks
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/cache mutations follow inherited request symlinks
 #[test]
 fn cache_mutations_follow_inherited_request_symlinks() {
     let host = from_map(
@@ -3045,7 +3045,7 @@ fn cache_mutations_follow_inherited_request_symlinks() {
     );
 }
 
-// Go: requestfilesystem_test.go:2104 TestRequestFileSystem/mixed windows and posix roots support cross-root and relative symlinks
+// Go: requestfilesystem_test.go:1147 TestRequestFileSystem/mixed windows and posix roots support cross-root and relative symlinks
 #[test]
 fn mixed_windows_and_posix_roots_support_cross_root_and_relative_symlinks() {
     let base = tracking(from_map(
@@ -3135,4 +3135,106 @@ pub(crate) fn assert_entries(
         comparable_entries(entries),
         expected_entries(files, directories, symlinks)
     );
+}
+
+// Go: requestfilesystem_test.go:48 TestRequestFileSystemExpandDiskChangedAliases
+#[test]
+fn request_file_system_expand_disk_changed_aliases() {
+    let file_system = nil_error(new_request_file_system(
+        &RequestFileSystem {
+            kind: Kind::FULL,
+            files: files(&[("/packages/pkg/package.json", r#"{"name":"pkg"}"#)]),
+            symlinks: symlinks(&[("/project/node_modules/pkg", "../../../packages/pkg", false)]),
+            ..Default::default()
+        },
+        &from_map(&[], true),
+        "/",
+    ));
+    let mut change = project::FileChangeSummary::default();
+    change
+        .disk_changed
+        .insert(uri("file:///packages/pkg/package.json"));
+    let expanded = imp(&file_system).expand_file_changes(change);
+    for name in [
+        "file:///packages/pkg/package.json",
+        "file:///project/node_modules/pkg/package.json",
+    ] {
+        assert!(expanded.disk_changed.contains(&uri(name)), "{name}");
+    }
+}
+
+// Go: rebase_test.go:14 TestRebaseDoesNotMutateInputs
+// PORT: Go compares each input with a second one that it makes from the same
+// parameters. The port compares the text of the path tree before and after.
+#[test]
+fn rebase_does_not_mutate_inputs() {
+    let paths = |file_system: &Rc<dyn Fs>| format!("{:?}", imp(file_system).paths);
+    for source_kind in [Kind::LAYER, Kind::FULL] {
+        for target_kind in [None, Some(Kind::LAYER), Some(Kind::FULL)] {
+            let source_host = from_map(&[("/host.ts", "old host")], true);
+            let target_host = from_map(&[("/host.ts", "new host")], true);
+            let source = nil_error(new_request_file_system(
+                &RequestFileSystem {
+                    kind: source_kind.clone(),
+                    files: files(&[
+                        ("/dir/source.ts", "source"),
+                        ("/dir/shared.ts", "source shared"),
+                    ]),
+                    symlinks: symlinks(&[("/alias.ts", "/dir/shared.ts", false)]),
+                    removed_paths: removed(&["/dir/removed"]),
+                    ..Default::default()
+                },
+                &source_host,
+                "/",
+            ));
+            let target = match &target_kind {
+                None => Rc::clone(&target_host),
+                Some(kind) => nil_error(new_request_file_system(
+                    &RequestFileSystem {
+                        kind: kind.clone(),
+                        files: files(&[
+                            ("/dir/target.ts", "target"),
+                            ("/dir/shared.ts", "target shared"),
+                            ("/dir/removed/nested.ts", "removed"),
+                        ]),
+                        directories: directories(vec![(
+                            "/dir",
+                            listing(&["target.ts", "shared.ts"], &["removed"]),
+                        )]),
+                        ..Default::default()
+                    },
+                    &target_host,
+                    "/",
+                )),
+            };
+            let expected_source = paths(&source);
+            let expected_target = target_kind.as_ref().map(|_| paths(&target));
+
+            let mut changes = project::FileChangeSummary::default();
+            let rebased = rebase(&*source, Rc::clone(&target), &*target, &mut changes);
+            assert!(!Rc::ptr_eq(&rebased, &source) && !Rc::ptr_eq(&rebased, &target));
+            assert_eq!(
+                rebased.read_file("/alias.ts"),
+                ("source shared".to_string(), true)
+            );
+            assert!(!rebased.read_file("/dir/removed/nested.ts").1);
+            assert!(rebased.file_exists("/dir/source.ts"));
+            assert_eq!(
+                rebased.file_exists("/dir/target.ts"),
+                source_kind == Kind::LAYER && target_kind.is_some()
+            );
+            rebased.get_accessible_entries("/dir");
+            let second = rebase(&*source, Rc::clone(&source), &*source, &mut changes);
+            assert!(!Rc::ptr_eq(&second, &source));
+            second.get_accessible_entries("/dir");
+            assert_eq!(
+                paths(&source),
+                expected_source,
+                "source filesystem was mutated"
+            );
+            if let Some(expected) = expected_target {
+                assert_eq!(paths(&target), expected, "target filesystem was mutated");
+            }
+        }
+    }
 }

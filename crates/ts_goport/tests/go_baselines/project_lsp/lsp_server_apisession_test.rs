@@ -9,9 +9,10 @@ use std::os::unix::net::UnixStream as ApiStream;
 #[cfg(windows)]
 use std::fs::File as ApiStream;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ts_goport::jsonrpc;
 use ts_goport::lsp::lsproto;
@@ -30,7 +31,7 @@ fn start_server(
         if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY
             || req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY
         {
-            return Some(result_response(req, Box::new(lsproto::Null)));
+            return Some(result_response(req, lsproto::Null));
         }
         None
     });
@@ -102,10 +103,13 @@ fn hover(client: &LspClient) {
 /// :2405). On Windows it is a name under `\\.\pipe\` (no files), which the
 /// server answers as it is.
 fn init_api_session(client: &LspClient) -> PathBuf {
+    static SESSIONS: AtomicUsize = AtomicUsize::new(0);
+    let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
+    let name = format!("goport-apisess-{}-{session}", std::process::id());
     #[cfg(unix)]
-    let pipe = std::env::temp_dir().join(format!("goport-apisess-{}", std::process::id()));
+    let pipe = std::env::temp_dir().join(name);
     #[cfg(windows)]
-    let pipe = PathBuf::from(format!(r"\\.\pipe\goport-apisess-{}", std::process::id()));
+    let pipe = PathBuf::from(format!(r"\\.\pipe\{name}"));
     remove_api_pipe(&pipe.join("socket"));
     request_api_session(client, &pipe)
         .unwrap_or_else(|err| panic!("initializeAPISession failed: {err}"))
@@ -238,6 +242,27 @@ impl ApiClient {
     }
 }
 
+/// Sends a `createSnapshot` with id 3 that needs a callback of the client, and
+/// returns the callback.
+fn ask_with_callback(api: &mut ApiClient) -> String {
+    api.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#);
+    api.recv();
+    api.send(
+        r#"{"jsonrpc":"2.0","id":2,"method":"createModuleResolver","params":{"compilerOptions":{"module":199,"moduleResolution":99},"resolveModuleNameCallback":"resolveCb"}}"#,
+    );
+    let answer = api.recv();
+    let resolver = answer
+        .split_once(r#""result":"#)
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .unwrap_or_else(|| panic!("no resolver id: {answer}"));
+    api.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"createSnapshot","params":{{"createPrograms":[{{"rootFiles":["/home/projects/b.ts"],"compilerOptions":{{"module":199,"moduleResolution":99,"noEmit":true}},"options":{{"moduleResolver":{resolver}}}}}]}}}}"#
+    ));
+    let callback = api.recv();
+    assert!(callback.contains(r#""method":"resolveCb""#), "{callback}");
+    callback
+}
+
 /// Sends `shutdown`, which must be answered, and `exit`, which must end
 /// the server. Both have no params (`NoParams` would write `{}`).
 fn shutdown_and_exit(client: &LspClient) {
@@ -305,6 +330,51 @@ child_test! {
 }
 
 child_test! {
+    // Go runs each API connection on goroutines of its own (server.go:2443), so
+    // two connected clients (two extensions of an editor) both get answers.
+    // Before, the first one waited until the second one closed.
+    fn api_clients_are_served_at_the_same_time() {
+        let client = start_server(None);
+        let [mut one, mut two] = [(); 2].map(|()| ApiClient::connect(&init_api_session(&client)));
+        let ask = |api: &mut ApiClient, id: i32| {
+            api.send(&format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"getCurrentLanguageServerSnapshot","params":{{}}}}"#
+            ));
+        };
+        let answered = |api: &mut ApiClient, id: i32| {
+            let answer = api.recv();
+            let id = format!(r#""id":{id}"#);
+            assert!(answer.contains(&id) && answer.contains(r#""result""#), "{answer}");
+        };
+        let callback = ask_with_callback(&mut one);
+        // This request waits for the answer of the first client.
+        ask(&mut two, 1);
+        let id = callback
+            .split_once(r#""id":""#)
+            .and_then(|(_, rest)| rest.split('"').next())
+            .unwrap_or_else(|| panic!("no callback id: {callback}"));
+        one.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":"{id}","result":{{"resolvedFileName":"/home/projects/a.ts","extension":".ts"}}}}"#
+        ));
+        answered(&mut one, 3);
+        answered(&mut two, 1);
+        for id in 4..6 {
+            for api in [&mut one, &mut two] {
+                ask(api, id);
+                answered(api, id);
+            }
+            hover(&client);
+        }
+
+        // The end of one connection is not the end of the other.
+        drop(one);
+        ask(&mut two, 6);
+        answered(&mut two, 6);
+        shutdown_and_exit(&client);
+    }
+}
+
+child_test! {
     // followups2 (apisess1 item 6): while an API request waits for a
     // client callback that never comes, Go serves LSP messages in order on
     // its dispatch goroutine (server.go:1004). The port serves the ones that
@@ -330,23 +400,8 @@ child_test! {
         })));
         let pipe = init_api_session(&client);
         let mut api = ApiClient::connect(&pipe);
-        api.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#);
-        api.recv();
-        api.send(
-            r#"{"jsonrpc":"2.0","id":2,"method":"createModuleResolver","params":{"compilerOptions":{"module":199,"moduleResolution":99},"resolveModuleNameCallback":"resolveCb"}}"#,
-        );
-        let answer = api.recv();
-        let resolver = answer
-            .split_once(r#""result":"#)
-            .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
-            .unwrap_or_else(|| panic!("no resolver id: {answer}"));
-        api.send(&format!(
-            r#"{{"jsonrpc":"2.0","id":3,"method":"createSnapshot","params":{{"createPrograms":[{{"rootFiles":["/home/projects/b.ts"],"compilerOptions":{{"module":199,"moduleResolution":99,"noEmit":true}},"options":{{"moduleResolver":{resolver}}}}}]}}}}"#
-        ));
-        let callback = api.recv();
-        assert!(callback.contains(r#""method":"resolveCb""#), "{callback}");
-
         // The callback is never answered.
+        ask_with_callback(&mut api);
         client.send_notification(
             &lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
             lsproto::DidChangeTextDocumentParams {
@@ -367,17 +422,22 @@ child_test! {
             lsproto::TEXT_DOCUMENT_HOVER_INFO.new_request_message(Some(hover_id.clone()), hover_params()),
             hover_id,
         );
-        shutdown_and_exit(&client);
-
-        let handled = handled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
         let position = |method: &str| {
-            handled
-                .iter()
-                .position(|line| line.starts_with(&format!("handled method '{method}'")))
+            let start = format!("handled method '{method}'");
+            let handled = handled
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            handled.iter().position(|line| line.starts_with(&start))
         };
+        shutdown(&client);
+        // The server logs a message after its answer. What it has not written
+        // when `exit` ends it is lost.
+        let end = Instant::now() + Duration::from_mins(1);
+        while position("shutdown").is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        exit(&client);
+
         let did_change = position("textDocument/didChange");
         let shutdown = position("shutdown");
         assert!(

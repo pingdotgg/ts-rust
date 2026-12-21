@@ -2,13 +2,6 @@
 //! `hasExportedMembersOfKind` through `getIterationTypesOfMethod`.
 //!
 //! PORT: cross-file choices this file makes (the contract does not settle them):
-//! - Go stored `func` fields on `Checker` (`getGlobalIterableType`,
-//!   `getGlobalDisposableType`, `resolveName`, ...) are
-//!   `Rc<dyn Fn(&mut Checker, ...) -> ...>` fields and are called as
-//!   `(self.field.clone())(self, ...)`.
-//! - `c.syncIterationTypesResolver` / `c.asyncIterationTypesResolver` are
-//!   `Rc<IterationTypesResolver>`. Functions that take a Go
-//!   `*IterationTypesResolver` take `&IterationTypesResolver`.
 //! - Nilable `*diagnostics.Message` parameters are `Option<&'static Message>`.
 //! - Go `diagnosticOutput *[]*ast.Diagnostic` / `candidatesOutArray
 //!   *[]*Signature` are `Option<&mut Vec<Diagnostic>>` /
@@ -17,17 +10,21 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::atom::Known;
+
+const NEXT: Known = Known::new("next");
+const RETURN: Known = Known::new("return");
+const THROW: Known = Known::new("throw");
 
 impl Checker {
-    // Go: checker/checker.go:5921 hasExportedMembersOfKind
+    // Go: checker/checker.go:5945 hasExportedMembersOfKind
     pub fn has_exported_members_of_kind(
         &mut self,
         module_symbol: SymbolId,
         kind: SymbolFlags,
     ) -> bool {
-        let exports = self.sym(module_symbol).exports;
-        for symbol in self.symbols.values(exports) {
-            if self.sym(symbol).name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
+        for symbol in module_symbol.exports().values() {
+            if symbol.name() != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                 && self.get_symbol_flags(symbol).intersects(kind)
             {
                 return true;
@@ -36,12 +33,12 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:5930 hasShadowedNamespace
+    // Go: checker/checker.go:5954 hasShadowedNamespace
     pub fn has_shadowed_namespace(&mut self, symbol: SymbolId) -> bool {
-        let flags = self.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::NAMESPACE_MODULE) && flags.intersects(SymbolFlags::ALIAS) {
             let target = self.resolve_alias(symbol);
-            if self.sym(target).flags.intersects(SymbolFlags::NAMESPACE)
+            if target.flags().intersects(SymbolFlags::NAMESPACE)
                 && self.has_exported_members_of_kind(
                     target,
                     SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
@@ -54,18 +51,18 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:5939 isNotOverload
+// Go: checker/checker.go:5963 isNotOverload
 pub fn is_not_overload(node: Node) -> bool {
     !is_function_declaration(node) && !is_method_declaration(node) || node.body().is_some()
 }
 
 impl Checker {
-    // Go: checker/checker.go:5943 checkMissingDeclaration
+    // Go: checker/checker.go:5967 checkMissingDeclaration
     pub fn check_missing_declaration(&mut self, node: Node) {
         self.check_decorators(node);
     }
 
-    // Go: checker/checker.go:5947 checkVariableStatement
+    // Go: checker/checker.go:5971 checkVariableStatement
     pub fn check_variable_statement(&mut self, node: Node) {
         let declaration_list = node.declaration_list();
         if !self.check_grammar_modifiers(node)
@@ -76,7 +73,7 @@ impl Checker {
         self.check_variable_declaration_list(declaration_list);
     }
 
-    // Go: checker/checker.go:5956 checkVariableDeclarationList
+    // Go: checker/checker.go:5980 checkVariableDeclarationList
     pub fn check_variable_declaration_list(&mut self, node: Node) {
         let block_scope_kind = get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED;
         if (block_scope_kind == NodeFlags::USING || block_scope_kind == NodeFlags::AWAIT_USING)
@@ -90,7 +87,7 @@ impl Checker {
         self.check_source_elements(node.declarations().nodes());
     }
 
-    // Go: checker/checker.go:5964 checkVariableDeclaration
+    // Go: checker/checker.go:5988 checkVariableDeclaration
     pub fn check_variable_declaration(&mut self, node: Node) {
         let _trace = self.tracer.map(|tr| {
             tr.push(
@@ -105,7 +102,7 @@ impl Checker {
     }
 
     // Check variable, parameter, or property declaration
-    // Go: checker/checker.go:5973 checkVariableLikeDeclaration
+    // Go: checker/checker.go:5997 checkVariableLikeDeclaration
     pub fn check_variable_like_declaration(&mut self, node: Node) {
         self.check_decorators(node);
         let name = node.name();
@@ -147,7 +144,11 @@ impl Checker {
                 //               ^^^^^^
                 // variable renaming in function type notation is confusing,
                 // so we forbid it even if noUnusedLocals is not enabled
-                self.renamed_binding_elements_in_types.push(node);
+                self.add_renamed_element(node);
+                // Still resolve the type like the end of this function does for every other declaration,
+                // so implicit any errors are reported by checking instead of by whatever asks for the type later
+                let symbol = self.get_symbol_of_declaration(node);
+                self.get_type_of_symbol(symbol);
                 return;
             }
             if is_object_binding_pattern(node.parent())
@@ -167,18 +168,20 @@ impl Checker {
             } else {
                 CheckMode::NORMAL
             };
-            let parent_type = self.get_type_for_binding_element_parent(parent, parent_check_mode);
+            let parent_type =
+                self.get_type_for_binding_element_parent(parent, node, parent_check_mode);
             let prop_name_name = node.property_name_or_name();
             if parent_type.is_some() && !is_binding_pattern(prop_name_name) {
                 let expr_type = self.get_literal_type_from_property_name(prop_name_name);
                 if self.is_type_usable_as_property_name(expr_type) {
-                    let name_text = self.get_property_name_from_type(expr_type);
-                    let property = self.get_property_of_type(parent_type, &name_text);
+                    let name_text = self.get_property_name_from_type_as_name(expr_type);
+                    let property = self.get_property_of_type(parent_type, name_text);
                     if property.is_some() {
                         self.mark_property_as_referenced(
                             property,
                             Node::NIL, /*nodeForCheckWriteOnly*/
                             false,     /*isSelfTypeAccess*/
+                            node,
                         );
                         // A destructuring is never a write-only reference.
                         let is_super = parent.initializer().is_some()
@@ -214,7 +217,12 @@ impl Checker {
             let need_check_initializer = initializer.is_some()
                 && node.parent().parent().kind() != SyntaxKind::ForInStatement;
             let need_check_widened_type = !name.elements().iter().any(|n| n.name().is_some());
-            if need_check_initializer || need_check_widened_type {
+            if self.comes_after_call(node) {
+                // The job with the call has done the rest, with the context that Go has.
+                if need_check_initializer {
+                    self.check_expression_cached(initializer);
+                }
+            } else if need_check_initializer || need_check_widened_type {
                 // Don't validate for-in initializer as it is already an error
                 let widened_type = self.get_widened_type_for_variable_like_declaration(
                     node, false, /*reportErrors*/
@@ -255,7 +263,7 @@ impl Checker {
         }
         // For a commonjs `const x = require`, validate the alias and exit
         let symbol = self.get_symbol_of_declaration(node);
-        if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+        if symbol.flags().intersects(SymbolFlags::ALIAS)
             && is_variable_declaration_initialized_to_require(node)
         {
             self.check_alias_symbol(node);
@@ -270,7 +278,7 @@ impl Checker {
         }
         let type_of_symbol = self.get_type_of_symbol(symbol);
         let t = self.convert_auto_to_any(type_of_symbol);
-        if node == self.sym(symbol).value_declaration {
+        if node == symbol.value_declaration() {
             // Node is the primary declaration of the symbol, just validate the initializer
             // Don't validate for-in initializer as it is already an error
             if initializer.is_some() && !is_for_in_statement(node.parent().parent()) {
@@ -286,9 +294,8 @@ impl Checker {
                 let block_scope_kind =
                     self.get_combined_node_flags_cached(node) & NodeFlags::BLOCK_SCOPED;
                 if block_scope_kind == NodeFlags::AWAIT_USING {
-                    let global_async_disposable_type =
-                        (self.get_global_async_disposable_type.clone())(self);
-                    let global_disposable_type = (self.get_global_disposable_type.clone())(self);
+                    let global_async_disposable_type = self.get_global_async_disposable_type();
+                    let global_disposable_type = self.get_global_disposable_type();
                     if global_async_disposable_type != self.empty_object_type
                         && global_disposable_type != self.empty_object_type
                     {
@@ -313,7 +320,7 @@ impl Checker {
                         );
                     }
                 } else if block_scope_kind == NodeFlags::USING {
-                    let global_disposable_type = (self.get_global_disposable_type.clone())(self);
+                    let global_disposable_type = self.get_global_disposable_type();
                     if global_disposable_type != self.empty_object_type {
                         let null_type = self.null_type;
                         let undefined_type = self.undefined_type;
@@ -363,7 +370,7 @@ impl Checker {
                     }
                 }
             }
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             if declarations.len() > 1 {
                 let mut some = false;
                 for &d in &declarations {
@@ -391,9 +398,9 @@ impl Checker {
             if !self.is_error_type(t)
                 && !self.is_error_type(declaration_type)
                 && !self.is_type_identical_to(t, declaration_type)
-                && !self.sym(symbol).flags.intersects(SymbolFlags::ASSIGNMENT)
+                && !symbol.flags().intersects(SymbolFlags::ASSIGNMENT)
             {
-                let value_declaration = self.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 self.error_next_variable_or_property_declaration_must_have_same_type(
                     value_declaration,
                     t,
@@ -412,7 +419,7 @@ impl Checker {
                     None,
                 );
             }
-            let value_declaration = self.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             if value_declaration.is_some()
                 && !self.are_declaration_flags_identical(node, value_declaration)
             {
@@ -433,7 +440,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:6146 errorNextVariableOrPropertyDeclarationMustHaveSameType
+    // Go: checker/checker.go:6173 errorNextVariableOrPropertyDeclarationMustHaveSameType
     pub fn error_next_variable_or_property_declaration_must_have_same_type(
         &mut self,
         first_declaration: Node,
@@ -452,15 +459,10 @@ impl Checker {
         let decl_name = declaration_name_to_string(next_declaration_name);
         let first_type_string = self.type_to_string(first_type);
         let next_type_string = self.type_to_string(next_type);
-        // PORT: Go calls `c.error` (which adds the diagnostic) and then mutates
-        // the returned `*ast.Diagnostic` with `AddRelatedInfo`. Diagnostics are
-        // owned values here, so the related info is attached first and the
-        // diagnostic is added afterwards. `c.error` is exactly
-        // `NewDiagnosticForNode` + `addDiagnostic`, so the result is the same.
         let mut err = new_diagnostic_for_node(
             next_declaration_name,
             message,
-            args![decl_name, first_type_string, next_type_string],
+            args![&decl_name, first_type_string, next_type_string],
         );
         if first_declaration.is_some() {
             err.add_related_info(Some(create_diagnostic_for_node(
@@ -469,10 +471,10 @@ impl Checker {
                 args![decl_name],
             )));
         }
-        self.add_diagnostic(err);
+        self.add_diagnostic_then_related(err);
     }
 
-    // Go: checker/checker.go:6158 checkVarDeclaredNamesNotShadowed
+    // Go: checker/checker.go:6185 checkVarDeclaredNamesNotShadowed
     pub fn check_var_declared_names_not_shadowed(&mut self, node: Node) {
         // - ScriptBody : StatementList
         // It is a Syntax Error if any element of the LexicallyDeclaredNames of StatementList
@@ -511,18 +513,16 @@ impl Checker {
         // so we'll always treat binding elements as initialized
         let symbol = self.get_symbol_of_declaration(node);
         let name = node.name();
-        if self
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::FUNCTION_SCOPED_VARIABLE)
         {
             if !is_identifier(name) {
                 panic!("Identifier expected");
             }
-            let local_declaration_symbol = (self.resolve_name.clone())(
-                self,
+            let local_declaration_symbol = self.resolve_name(
                 node,
-                name.text(),
+                name.text_name(),
                 SymbolFlags::VARIABLE,
                 None,  /*nameNotFoundMessage*/
                 false, /*isUse*/
@@ -530,9 +530,8 @@ impl Checker {
             );
             if local_declaration_symbol.is_some()
                 && local_declaration_symbol != symbol
-                && self
-                    .sym(local_declaration_symbol)
-                    .flags
+                && local_declaration_symbol
+                    .flags()
                     .intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
             {
                 if self
@@ -540,7 +539,7 @@ impl Checker {
                     .intersects(NodeFlags::BLOCK_SCOPED)
                 {
                     let var_decl_list = find_ancestor_kind(
-                        self.sym(local_declaration_symbol).value_declaration,
+                        local_declaration_symbol.value_declaration(),
                         SyntaxKind::VariableDeclarationList,
                     );
                     let mut container = Node::NIL;
@@ -571,7 +570,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:6219 checkDecorators
+    // Go: checker/checker.go:6246 checkDecorators
     pub fn check_decorators(&mut self, node: Node) {
         // skip this check for nodes that cannot have decorators. These should have already had an error reported by
         // checkGrammarModifiers.
@@ -645,23 +644,25 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:6258 checkDecorator
+    // Go: checker/checker.go:6285 checkDecorator
     pub fn check_decorator(&mut self, node: Node) {
         self.check_grammar_decorator(node);
         let signature = self.get_resolved_signature(node, None, CheckMode::NORMAL);
         self.check_deprecated_signature(signature, node);
         let return_type = self.get_return_type_of_signature(signature);
-        if self.ty(return_type).flags.intersects(TypeFlags::ANY) {
+        if return_type.flags().intersects(TypeFlags::ANY) {
             return;
         }
         // if we fail to get a signature and return type here, we will have already reported a grammar error in `checkDecorators`.
         let decorator_signature = self.get_decorator_call_signature(node);
         if decorator_signature.is_nil()
-            || self.sig(decorator_signature).resolved_return_type.is_nil()
+            || self
+                .get(decorator_signature.resolved_return_type())
+                .is_nil()
         {
             return;
         }
-        let expected_return_type = self.sig(decorator_signature).resolved_return_type;
+        let expected_return_type = self.get(decorator_signature.resolved_return_type());
         let head_message: &'static Message = match node.parent().kind() {
             SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                 diag::Decorator_function_return_type_0_is_not_assignable_to_type_1
@@ -686,7 +687,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/checker.go:6292 checkIteratedTypeOrElementType
+    // Go: checker/checker.go:6319 checkIteratedTypeOrElementType
     pub fn check_iterated_type_or_element_type(
         &mut self,
         use_: IterationUse,
@@ -706,7 +707,7 @@ impl Checker {
         self.any_type
     }
 
-    // Go: checker/checker.go:6303 getIteratedTypeOrElementType
+    // Go: checker/checker.go:6330 getIteratedTypeOrElementType
     pub fn get_iterated_type_or_element_type(
         &mut self,
         use_: IterationUse,
@@ -722,8 +723,7 @@ impl Checker {
             }
             return TypeId::NIL;
         }
-        let iterable_exists =
-            (self.get_global_iterable_type.clone())(self) != self.empty_generic_type;
+        let iterable_exists = self.get_global_iterable_type() != self.empty_generic_type;
         let possible_out_of_bounds = self.compiler_options.no_unchecked_indexed_access
             == Tristate::True
             && use_.intersects(IterationUse::POSSIBLY_OUT_OF_BOUNDS);
@@ -775,14 +775,13 @@ impl Checker {
         // This allows us to find other non-string element types from an array unioned with
         // a string.
         if use_.intersects(IterationUse::ALLOWS_STRING_INPUT_FLAG) {
-            if self.ty(array_type).flags.intersects(TypeFlags::UNION) {
+            if array_type.flags().intersects(TypeFlags::UNION) {
                 // After we remove all types that are StringLike, we will know if there was a string constituent
                 // based on whether the result of filter is a new array.
-                let array_types = self.ty(input_type).types_list();
+                let array_types = input_type.types();
                 let filtered_types: Vec<TypeId> = array_types
-                    .iter()
-                    .copied()
-                    .filter(|&t| !self.ty(t).flags.intersects(TypeFlags::STRING_LIKE))
+                    .into_iter()
+                    .filter(|t| !t.flags().intersects(TypeFlags::STRING_LIKE))
                     .collect();
                 // PORT: Go `core.Same(filteredTypes, arrayTypes)` is true exactly when
                 // `core.Filter` kept every element (it then returns the input slice).
@@ -790,18 +789,18 @@ impl Checker {
                     array_type = self.get_union_type_ex(
                         &filtered_types,
                         UnionReduction::SUBTYPE,
-                        None,
+                        TypeAliasId::NIL,
                         TypeId::NIL,
                     );
                 }
-            } else if self.ty(array_type).flags.intersects(TypeFlags::STRING_LIKE) {
+            } else if array_type.flags().intersects(TypeFlags::STRING_LIKE) {
                 array_type = self.never_type;
             }
             has_string_constituent = array_type != input_type;
             if has_string_constituent {
                 // Now that we've removed all the StringLike types, if no constituents remain, then the entire
                 // arrayOrStringType was a string.
-                if self.ty(array_type).flags.intersects(TypeFlags::NEVER) {
+                if array_type.flags().intersects(TypeFlags::NEVER) {
                     if possible_out_of_bounds {
                         let string_type = self.string_type;
                         return self.include_undefined_in_index_signature(string_type);
@@ -844,9 +843,8 @@ impl Checker {
         let array_element_type = self.get_index_type_of_type(array_type, number_type);
         if has_string_constituent && array_element_type.is_some() {
             // This is just an optimization for the case where arrayOrStringType is string | string[]
-            if self
-                .ty(array_element_type)
-                .flags
+            if array_element_type
+                .flags()
                 .intersects(TypeFlags::STRING_LIKE)
                 && self.compiler_options.no_unchecked_indexed_access != Tristate::True
             {
@@ -858,14 +856,14 @@ impl Checker {
                 return self.get_union_type_ex(
                     &[array_element_type, string_type, undefined_type],
                     UnionReduction::SUBTYPE,
-                    None,
+                    TypeAliasId::NIL,
                     TypeId::NIL,
                 );
             }
             return self.get_union_type_ex(
                 &[array_element_type, string_type],
                 UnionReduction::SUBTYPE,
-                None,
+                TypeAliasId::NIL,
                 TypeId::NIL,
             );
         }
@@ -878,7 +876,7 @@ impl Checker {
     // Gets the requested "iteration type" from a type that is either `Iterable`-like, `Iterator`-like,
     // `IterableIterator`-like, or `Generator`-like (for a non-async generator); or `AsyncIterable`-like,
     // `AsyncIterator`-like, `AsyncIterableIterator`-like, or `AsyncGenerator`-like (for an async generator).
-    // Go: checker/checker.go:6413 getIterationTypeOfGeneratorFunctionReturnType
+    // Go: checker/checker.go:6440 getIterationTypeOfGeneratorFunctionReturnType
     pub fn get_iteration_type_of_generator_function_return_type(
         &mut self,
         type_kind: IterationTypeKind,
@@ -893,7 +891,7 @@ impl Checker {
         iteration_types.get_type(type_kind)
     }
 
-    // Go: checker/checker.go:6421 getIterationTypesOfGeneratorFunctionReturnType
+    // Go: checker/checker.go:6448 getIterationTypesOfGeneratorFunctionReturnType
     pub fn get_iteration_types_of_generator_function_return_type(
         &mut self,
         t: TypeId,
@@ -912,9 +910,9 @@ impl Checker {
             IterationUse::GENERATOR_RETURN_TYPE
         };
         let resolver = if is_async_generator {
-            self.async_iteration_types_resolver.clone()
+            &ASYNC_ITERATION_TYPES_RESOLVER
         } else {
-            self.sync_iteration_types_resolver.clone()
+            &SYNC_ITERATION_TYPES_RESOLVER
         };
         let result = self.get_iteration_types_of_iterable(t, use_, Node::NIL /*errorNode*/);
         if result.has_types() {
@@ -922,14 +920,14 @@ impl Checker {
         }
         self.get_iteration_types_of_iterator(
             t,
-            &resolver,
+            resolver,
             Node::NIL, /*errorNode*/
             None,      /*diagnosticOutput*/
         )
     }
 
     // Gets the requested "iteration type" from an `Iterable`-like or `AsyncIterable`-like type.
-    // Go: checker/checker.go:6435 getIterationTypeOfIterable
+    // Go: checker/checker.go:6462 getIterationTypeOfIterable
     pub fn get_iteration_type_of_iterable(
         &mut self,
         use_: IterationUse,
@@ -963,7 +961,7 @@ impl Checker {
     //
     // For a **for-await-of** statement or a `yield*` in an async generator we will look for
     // the `[Symbol.asyncIterator]()` method first, and then the `[Symbol.iterator]()` method.
-    // Go: checker/checker.go:6462 getIterationTypesOfIterable
+    // Go: checker/checker.go:6489 getIterationTypesOfIterable
     pub fn get_iteration_types_of_iterable(
         &mut self,
         t: TypeId,
@@ -978,53 +976,87 @@ impl Checker {
                 next_type: self.any_type,
             };
         }
-        let key = IterationTypesKey {
-            type_id: self.ty(t).id,
+        let slot = IterationTypesOf(IterationTypesKey {
+            type_id: t,
             use_: use_ & IterationUse::CACHE_FLAGS,
-        };
+        });
         // If we are reporting errors and encounter a cached `noIterationTypes`, we should ignore the cached value and continue as if nothing was cached.
         // In addition, we should not cache any new results for this call.
         let mut no_cache = false;
-        if let Some(cached) = self.iteration_types_cache.get(&key).cloned() {
+        let of = |types: List<TypeId>| match *types {
+            [yield_type, return_type, next_type] => Some(IterationTypes {
+                yield_type,
+                return_type,
+                next_type,
+            }),
+            _ => None,
+        };
+        if let Some(cached) = of(self.get(slot)) {
             if error_node.is_nil() || cached.has_types() {
                 return cached;
             }
             no_cache = true;
         }
-        let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node, no_cache);
-        if !no_cache {
-            self.iteration_types_cache.insert(key, result.clone());
+        let frame = self.begin_fact(slot);
+        let mut not_iterable = None;
+        let result =
+            self.get_iteration_types_of_iterable_worker(t, use_, error_node, &mut not_iterable);
+        let result = if no_cache {
+            self.end(frame);
+            result
+        } else {
+            let types = [result.yield_type, result.return_type, result.next_type];
+            let types = self.list(&types);
+            of(self.finish(frame, slot, types)).expect("a list of three types")
+        };
+        // PORT: Go adds it in the worker. Here it comes after the end of the
+        // fact, and is a part of the caller: each one with an error node adds
+        // its own. As a part of the fact it is public at once, and it stays
+        // when the caller is lost. The next run then adds one more, for its
+        // own `t`.
+        if let Some(diags) = not_iterable
+            && !result.has_types()
+        {
+            // We defer the diagnostic because TypeToString may attempt to resolve symbols that are already being
+            // resolved, possibly causing circularities.
+            self.add_deferred_diagnostic(
+                error_node,
+                Rc::new(move |c: &mut Checker| {
+                    let diagnostic = c.report_type_not_iterable_error(
+                        error_node,
+                        t,
+                        use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
+                    );
+                    c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
+                }),
+            );
         }
         result
     }
 
-    // Go: checker/checker.go:6484 getIterationTypesOfIterableWorker
-    pub fn get_iteration_types_of_iterable_worker(
+    // Go: checker/checker.go:6511 getIterationTypesOfIterableWorker
+    // PORT: `not_iterable` gets a value when the caller must report that `t` is
+    // not iterable: the related information of that error.
+    fn get_iteration_types_of_iterable_worker(
         &mut self,
         t: TypeId,
         use_: IterationUse,
         error_node: Node,
-        no_cache: bool,
+        not_iterable: &mut Option<Vec<Diagnostic>>,
     ) -> IterationTypes {
-        if self.ty(t).flags.intersects(TypeFlags::UNION) {
-            let types = self.ty(t).types_list();
+        if t.flags().intersects(TypeFlags::UNION) {
+            let types = t.types();
             let mut all_iteration_types: Vec<IterationTypes> = Vec::with_capacity(types.len());
             for constituent in types {
                 let iteration_types = self.get_iteration_types_of_iterable_worker(
                     constituent,
                     use_,
                     Node::NIL,
-                    no_cache,
+                    &mut None,
                 );
                 if !iteration_types.has_types() {
                     if error_node.is_some() {
-                        self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                            c.report_type_not_iterable_error(
-                                error_node,
-                                t,
-                                use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                            );
-                        }));
+                        *not_iterable = Some(Vec::new());
                     }
                     return IterationTypes::default();
                 }
@@ -1034,8 +1066,8 @@ impl Checker {
         }
         let mut diags: Vec<Diagnostic> = Vec::new();
         if use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG) {
-            let resolver = self.async_iteration_types_resolver.clone();
-            let iteration_types = self.get_iteration_types_of_iterable_fast(t, &resolver);
+            let resolver = &ASYNC_ITERATION_TYPES_RESOLVER;
+            let iteration_types = self.get_iteration_types_of_iterable_fast(t, resolver);
             if iteration_types.has_types() {
                 if use_.intersects(IterationUse::FOR_OF_FLAG) {
                     return self.get_async_from_sync_iteration_types(iteration_types, error_node);
@@ -1044,12 +1076,14 @@ impl Checker {
             }
             let iteration_types = self.get_iteration_types_of_iterable_slow(
                 t,
-                &resolver,
+                resolver,
                 error_node,
                 Some(&mut diags),
             );
             if iteration_types.has_types() {
                 if !diags.is_empty() {
+                    // The next file finds the types, and gets no error.
+                    self.reach_limit();
                     for d in diags {
                         self.add_diagnostic(d);
                     }
@@ -1058,8 +1092,8 @@ impl Checker {
             }
         }
         if use_.intersects(IterationUse::ALLOWS_SYNC_ITERABLES_FLAG) {
-            let resolver = self.sync_iteration_types_resolver.clone();
-            let iteration_types = self.get_iteration_types_of_iterable_fast(t, &resolver);
+            let resolver = &SYNC_ITERATION_TYPES_RESOLVER;
+            let iteration_types = self.get_iteration_types_of_iterable_fast(t, resolver);
             if iteration_types.has_types() {
                 if use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG) {
                     return self.get_async_from_sync_iteration_types(iteration_types, error_node);
@@ -1068,12 +1102,14 @@ impl Checker {
             }
             let iteration_types = self.get_iteration_types_of_iterable_slow(
                 t,
-                &resolver,
+                resolver,
                 error_node,
                 Some(&mut diags),
             );
             if iteration_types.has_types() {
                 if !diags.is_empty() {
+                    // The next file finds the types, and gets no error.
+                    self.reach_limit();
                     for d in diags {
                         self.add_diagnostic(d);
                     }
@@ -1085,16 +1121,7 @@ impl Checker {
             }
         }
         if error_node.is_some() {
-            // We defer the diagnostic because TypeToString may attempt to resolve symbols that are already being
-            // resolved, possibly causing circularities.
-            self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                let diagnostic = c.report_type_not_iterable_error(
-                    error_node,
-                    t,
-                    use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                );
-                c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
-            }));
+            *not_iterable = Some(diags);
         }
         IterationTypes::default()
     }
@@ -1114,14 +1141,14 @@ impl Checker {
         if self.serialization_level >= MAX_SERIALIZATION_LEVEL {
             return;
         }
-        if let Some(stored) = self.diagnostics.lookup(reported) {
+        if let Some(stored) = self.find_error(reported) {
             for d in related {
                 stored.add_related_info(Some(d));
             }
         }
     }
 
-    // Go: checker/checker.go:6554 getIterationTypesOfIterableFast
+    // Go: checker/checker.go:6581 getIterationTypesOfIterableFast
     pub fn get_iteration_types_of_iterable_fast(
         &mut self,
         t: TypeId,
@@ -1172,7 +1199,7 @@ impl Checker {
 }
 
 impl IterationTypesResolver {
-    // Go: checker/checker.go:6581 IterationTypesResolver.getResolvedIterationTypes
+    // Go: checker/checker.go:6608 IterationTypesResolver.getResolvedIterationTypes
     pub fn get_resolved_iteration_types(
         &self,
         c: &mut Checker,
@@ -1201,21 +1228,19 @@ impl IterationTypesResolver {
 }
 
 impl Checker {
-    // Go: checker/checker.go:6589 isReferenceToType
+    // Go: checker/checker.go:6616 isReferenceToType
     pub fn is_reference_to_type(&self, t: TypeId, target: TypeId) -> bool {
-        t.is_some()
-            && self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE)
-            && self.ty(t).target() == target
+        t.is_some() && t.object_flags().intersects(ObjectFlags::REFERENCE) && t.target() == target
     }
 
-    // Go: checker/checker.go:6593 isReferenceToSomeType
+    // Go: checker/checker.go:6620 isReferenceToSomeType
     pub fn is_reference_to_some_type(&self, t: TypeId, targets: &[TypeId]) -> bool {
         t.is_some()
-            && self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE)
-            && targets.contains(&self.ty(t).target())
+            && t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && targets.contains(&t.target())
     }
 
-    // Go: checker/checker.go:6597 getBuiltinIteratorReturnType
+    // Go: checker/checker.go:6624 getBuiltinIteratorReturnType
     pub fn get_builtin_iterator_return_type(&self) -> TypeId {
         if self.strict_builtin_iterator_return {
             self.undefined_type
@@ -1226,12 +1251,12 @@ impl Checker {
 }
 
 impl IterationTypes {
-    // Go: checker/checker.go:6601 IterationTypes.hasTypes
+    // Go: checker/checker.go:6628 IterationTypes.hasTypes
     pub fn has_types(&self) -> bool {
         self.yield_type.is_some() || self.return_type.is_some() || self.next_type.is_some()
     }
 
-    // Go: checker/checker.go:6605 IterationTypes.getType
+    // Go: checker/checker.go:6632 IterationTypes.getType
     pub fn get_type(&self, type_kind: IterationTypeKind) -> TypeId {
         match type_kind {
             IterationTypeKind::YIELD => self.yield_type,
@@ -1243,7 +1268,7 @@ impl IterationTypes {
 }
 
 impl Checker {
-    // Go: checker/checker.go:6617 combineIterationTypes
+    // Go: checker/checker.go:6644 combineIterationTypes
     pub fn combine_iteration_types(
         &mut self,
         iteration_types: &[IterationTypes],
@@ -1255,7 +1280,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:6625 getIterationTypeUnion
+    // Go: checker/checker.go:6652 getIterationTypeUnion
     pub fn get_iteration_type_union(
         &mut self,
         iteration_types: &[IterationTypes],
@@ -1272,7 +1297,7 @@ impl Checker {
         self.get_union_type(&types)
     }
 
-    // Go: checker/checker.go:6633 getAsyncFromSyncIterationTypes
+    // Go: checker/checker.go:6660 getAsyncFromSyncIterationTypes
     pub fn get_async_from_sync_iteration_types(
         &mut self,
         iteration_types: IterationTypes,
@@ -1287,7 +1312,7 @@ impl Checker {
         }
         // if we're requesting diagnostics, report errors for a missing `Awaited<T>`.
         if error_node.is_some() {
-            (self.get_global_awaited_symbol.clone())(self);
+            self.get_global_awaited_symbol();
         }
         let awaited_yield =
             self.get_awaited_type_ex(iteration_types.yield_type, error_node, None, args![]);
@@ -1316,7 +1341,7 @@ impl Checker {
     //
     // NOTE: You probably don't want to call this directly and should be calling
     // `getIterationTypesOfIterable` instead.
-    // Go: checker/checker.go:6657 getIterationTypesOfIterableSlow
+    // Go: checker/checker.go:6684 getIterationTypesOfIterableSlow
     pub fn get_iteration_types_of_iterable_slow(
         &mut self,
         t: TypeId,
@@ -1324,9 +1349,9 @@ impl Checker {
         error_node: Node,
         diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> IterationTypes {
-        let property_name = self.get_property_name_for_known_symbol_name(&r.iterator_symbol_name);
+        let property_name = self.get_property_name_for_known_symbol_name(r.iterator_symbol_name);
         let method = self.get_property_of_type(t, &property_name);
-        if method.is_some() && !self.sym(method).flags.intersects(SymbolFlags::OPTIONAL) {
+        if method.is_some() && !method.flags().intersects(SymbolFlags::OPTIONAL) {
             let method_type = self.get_type_of_symbol(method);
             if self.is_type_any(method_type) {
                 return IterationTypes {
@@ -1335,12 +1360,9 @@ impl Checker {
                     next_type: self.any_type,
                 };
             }
-            let all_signatures = self
-                .get_signatures_of_type(method_type, SignatureKind::CALL)
-                .to_vec();
+            let all_signatures = self.get_signatures_of_type(method_type, SignatureKind::CALL);
             let valid_signatures: Vec<SignatureId> = all_signatures
-                .iter()
-                .copied()
+                .into_iter()
                 .filter(|&sig| self.get_min_argument_count(sig) == 0)
                 .collect();
             if !valid_signatures.is_empty() {
@@ -1374,7 +1396,7 @@ impl Checker {
     //
     // If we successfully found the *yield*, *return*, and *next* types, an `IterationTypes` with non-nil
     // members is returned. Otherwise, a default `IterationTypes{}` is returned.
-    // Go: checker/checker.go:6682 getIterationTypesOfIterator
+    // Go: checker/checker.go:6709 getIterationTypesOfIterator
     pub fn get_iteration_types_of_iterator(
         &mut self,
         t: TypeId,
@@ -1391,7 +1413,7 @@ impl Checker {
     // members is returned. Otherwise, a default `IterationTypes{}` is returned.
     //
     // NOTE: You probably don't want to call this directly and should be calling `getIterationTypesOfIterator` instead.
-    // Go: checker/checker.go:6692 getIterationTypesOfIteratorWorker
+    // Go: checker/checker.go:6719 getIterationTypesOfIteratorWorker
     pub fn get_iteration_types_of_iterator_worker(
         &mut self,
         t: TypeId,
@@ -1413,7 +1435,7 @@ impl Checker {
         self.get_iteration_types_of_iterator_slow(t, r, error_node, diagnostic_output)
     }
 
-    // Go: checker/checker.go:6703 getIterationTypesOfIteratorFast
+    // Go: checker/checker.go:6730 getIterationTypesOfIteratorFast
     pub fn get_iteration_types_of_iterator_fast(
         &mut self,
         t: TypeId,
@@ -1462,7 +1484,7 @@ impl Checker {
         IterationTypes::default()
     }
 
-    // Go: checker/checker.go:6730 getIterationTypesOfIteratorSlow
+    // Go: checker/checker.go:6757 getIterationTypesOfIteratorSlow
     pub fn get_iteration_types_of_iterator_slow(
         &mut self,
         t: TypeId,
@@ -1473,46 +1495,46 @@ impl Checker {
         let next = self.get_iteration_types_of_method(
             t,
             r,
-            "next",
+            NEXT,
             error_node,
             diagnostic_output.as_deref_mut(),
         );
         let return_ = self.get_iteration_types_of_method(
             t,
             r,
-            "return",
+            RETURN,
             error_node,
             diagnostic_output.as_deref_mut(),
         );
         let throw = self.get_iteration_types_of_method(
             t,
             r,
-            "throw",
+            THROW,
             error_node,
             diagnostic_output.as_deref_mut(),
         );
         self.combine_iteration_types(&[next, return_, throw])
     }
 
-    // Go: checker/checker.go:6738 getIterationTypesOfMethod
+    // Go: checker/checker.go:6765 getIterationTypesOfMethod
     pub fn get_iteration_types_of_method(
         &mut self,
         t: TypeId,
         resolver: &IterationTypesResolver,
-        method_name: &str,
+        method_name: Known,
         error_node: Node,
         mut diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> IterationTypes {
         let method = self.get_property_of_type(t, method_name);
         // Ignore 'return' or 'throw' if they are missing.
-        if method.is_nil() && method_name != "next" {
+        if method.is_nil() && method_name != NEXT {
             return IterationTypes::default();
         }
         let mut method_type = TypeId::NIL;
         if method.is_some()
-            && !(method_name == "next" && self.sym(method).flags.intersects(SymbolFlags::OPTIONAL))
+            && !(method_name == NEXT && method.flags().intersects(SymbolFlags::OPTIONAL))
         {
-            if method_name == "next" {
+            if method_name == NEXT {
                 method_type = self.get_type_of_symbol(method);
             } else {
                 let method_symbol_type = self.get_type_of_symbol(method);
@@ -1528,15 +1550,13 @@ impl Checker {
             };
         }
         // Both async and non-async iterators *must* have a `next` method.
-        let mut method_signatures: Vec<SignatureId> = Vec::new();
+        let mut method_signatures = List::NIL.all();
         if method_type.is_some() {
-            method_signatures = self
-                .get_signatures_of_type(method_type, SignatureKind::CALL)
-                .to_vec();
+            method_signatures = self.get_signatures_of_type(method_type, SignatureKind::CALL);
         }
         if method_signatures.is_empty() {
             if error_node.is_some() {
-                let diagnostic = if method_name == "next" {
+                let diagnostic = if method_name == NEXT {
                     resolver.must_have_a_next_method_diagnostic
                 } else {
                     resolver.must_be_a_method_diagnostic
@@ -1555,37 +1575,27 @@ impl Checker {
         // but looking up `methodType` referred to one of them (and nothing else). E.g., in
         // `interface SpecialIterator extends Iterator<number> {}`, `SpecialIterator` is not a
         // reference to `Iterator`, but its `next` member derives exclusively from `Iterator`.
-        if method_signatures.len() == 1 && self.ty(method_type).symbol.is_some() {
+        if method_signatures.len() == 1 && method_type.symbol().is_some() {
             let global_generator_type = (resolver.get_global_generator_type)(self);
             let global_iterator_type = (resolver.get_global_iterator_type)(self);
-            let method_type_symbol = self.ty(method_type).symbol;
-            let global_generator_symbol = self.ty(global_generator_type).symbol;
+            let method_type_symbol = method_type.symbol();
+            let global_generator_symbol = global_generator_type.symbol();
             let is_generator_method = global_generator_symbol.is_some()
-                && self
-                    .symbols
-                    .get(self.sym(global_generator_symbol).members, method_name)
-                    == method_type_symbol;
-            let global_iterator_symbol = self.ty(global_iterator_type).symbol;
+                && global_generator_symbol.members().get(method_name) == method_type_symbol;
+            let global_iterator_symbol = global_iterator_type.symbol();
             let is_iterator_method = !is_generator_method
                 && global_iterator_symbol.is_some()
-                && self
-                    .symbols
-                    .get(self.sym(global_iterator_symbol).members, method_name)
-                    == method_type_symbol;
+                && global_iterator_symbol.members().get(method_name) == method_type_symbol;
             if is_generator_method || is_iterator_method {
                 let global_type = if is_generator_method {
                     global_generator_type
                 } else {
                     global_iterator_type
                 };
-                let type_parameters = self
-                    .ty(global_type)
-                    .as_interface_type()
-                    .type_parameters()
-                    .to_vec();
-                let mapper = self.ty(method_type).mapper();
+                let type_parameters = global_type.type_parameters();
+                let mapper = method_type.mapper();
                 let mut next_type = TypeId::NIL;
-                if method_name == "next" {
+                if method_name == NEXT {
                     next_type = self.get_mapped_type(type_parameters[2], mapper);
                 }
                 let yield_type = self.get_mapped_type(type_parameters[0], mapper);
@@ -1600,8 +1610,8 @@ impl Checker {
         // Extract the first parameter and return type of each signature.
         let mut method_parameter_types: Vec<TypeId> = Vec::new();
         let mut method_return_types: Vec<TypeId> = Vec::new();
-        for &signature in &method_signatures {
-            if method_name != "throw" && !self.sig(signature).parameters.is_empty() {
+        for signature in method_signatures {
+            if method_name != THROW && !signature.parameters().is_empty() {
                 let parameter_type = self.get_type_at_position(signature, 0);
                 method_parameter_types.push(parameter_type);
             }
@@ -1612,7 +1622,7 @@ impl Checker {
         // `return()` method, respectively.
         let mut return_types: Vec<TypeId> = Vec::new();
         let mut next_type = TypeId::NIL;
-        if method_name != "throw" {
+        if method_name != THROW {
             // PORT: Go `methodParameterTypes != nil` is true exactly when at least one
             // element was appended.
             let method_parameter_type = if !method_parameter_types.is_empty() {
@@ -1620,10 +1630,10 @@ impl Checker {
             } else {
                 self.unknown_type
             };
-            if method_name == "next" {
+            if method_name == NEXT {
                 // The value of `next(value)` is *not* awaited by async generators
                 next_type = method_parameter_type;
-            } else if method_name == "return" {
+            } else if method_name == RETURN {
                 // The value of `return(value)` *is* awaited by async generators
                 let resolved =
                     (resolver.resolve_iteration_type)(self, method_parameter_type, error_node);

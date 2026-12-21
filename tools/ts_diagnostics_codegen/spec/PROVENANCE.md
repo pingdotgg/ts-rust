@@ -4,8 +4,8 @@ The files crates/ts_goport/src/diagnostics/catalog.rs and
 crates/ts_goport/src/diag.rs are generated from
 tsc/internal/diagnostics/diagnostics_generated.go in the cached
 microsoft/TypeScript checkout at commit
-3e9236361fa97a9e6c685f4833ac457ae2d8c50a (2026-10-19, the bump E pin).
-catalog.rs holds exactly the pin's 2,229 messages. There is no overlay.
+37bcb0e907ba5311a7f012e9d105a3fbe6da7922 (2026-12-08, typescript@7.2.0-dev.20261208.1).
+catalog.rs holds exactly the pin's 2,247 messages. There is no overlay.
 
 diag.rs has one static per Go message, and after them the messages of
 `spec/removed.txt`: messages that Go removed at the pin while unported Rust

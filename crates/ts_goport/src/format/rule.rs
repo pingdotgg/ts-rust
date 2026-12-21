@@ -3,10 +3,10 @@ use crate::format::prelude::*;
 use crate::flags_macros::{go_enum, go_flags};
 
 // Go: format/rule.go:5 ruleImpl
-// PORT: the rules are static data (rules.rs), so the name and the context are
-// `&'static` and a rule is shared as `&'static RuleImpl`.
+// PORT: the rules are static data (rules.rs), so the context is `&'static`
+// and a rule is shared as `&'static RuleImpl`. Go also keeps the debug name
+// for `String`, which nothing calls.
 pub struct RuleImpl {
-    pub debug_name: &'static str,
     pub context: &'static [ContextPredicate],
     pub action: RuleAction,
     pub flags: RuleFlags,
@@ -29,18 +29,6 @@ impl RuleImpl {
     #[must_use]
     pub fn flags(&self) -> RuleFlags {
         self.flags
-    }
-
-    // Go: format/rule.go:24 String
-    #[must_use]
-    pub fn string(&self) -> String {
-        self.debug_name.to_string()
-    }
-}
-
-impl std::fmt::Display for RuleImpl {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.debug_name)
     }
 }
 
@@ -100,10 +88,10 @@ pub enum RuleTokens {
 // Go: format/rule.go:51 rule
 // PORT: a `const fn` for the static rule lists; the token ranges are made
 // later (see RuleTokens). Go `flags ...ruleFlags` is a slice; only the first
-// element is read.
+// element is read. The names in rules.rs are only for the reader.
 #[must_use]
 pub const fn rule(
-    debug_name: &'static str,
+    _debug_name: &'static str,
     left: RuleTokens,
     right: RuleTokens,
     context: &'static [ContextPredicate],
@@ -118,7 +106,6 @@ pub const fn rule(
         left,
         right,
         rule: RuleImpl {
-            debug_name,
             context,
             action,
             flags: flag,

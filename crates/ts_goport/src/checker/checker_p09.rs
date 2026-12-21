@@ -1,29 +1,24 @@
 //! Port of Go `checker/checker.go` lines 7528-8444 (checkExpression through
 //! resolveSignature).
 
+use super::checker_p32::as_strs;
 use crate::prelude::*;
-
-// PORT: Go `hasInferenceCandidates(info)` (inference.go) inlined as a local
-// helper on the Rust `InferenceInfo` value, because the Go `[]*InferenceInfo`
-// slices used here are not all owned by one inference context.
-fn info_has_inference_candidates(info: &InferenceInfo) -> bool {
-    !info.candidates().is_empty() || !info.contra_candidates().is_empty()
-}
+use goport_cell::small::SmallVec;
 
 /// What `enter_check_expression` saved for `exit_check_expression`: the
 /// trace event (it ends when this drops) and Go `saveCurrentNode`.
 pub struct EnteredExpression {
-    _trace: Option<crate::tracing::Pop>,
+    _trace: crate::tracing::Pop,
     save_current_node: Node,
 }
 
 impl Checker {
-    // Go: checker/checker.go:7751 checkExpression
+    // Go: checker/checker.go:7778 checkExpression
     pub fn check_expression(&mut self, node: Node) -> TypeId {
         self.check_expression_ex(node, CheckMode::NORMAL)
     }
 
-    // Go: checker/checker.go:7755 checkExpressionEx
+    // Go: checker/checker.go:7782 checkExpressionEx
     // PORT: the steps before and after `check_expression_worker` are
     // `enter_check_expression` and `exit_check_expression`, which the binary
     // frames (`check_binary_like_expression`) also run for an operand.
@@ -45,9 +40,10 @@ impl Checker {
                 false,
             )
         });
+        let trace = trace.unwrap_or_default();
         let save_current_node = self.current_node;
         self.current_node = node;
-        self.instantiation_count = 0;
+        self.begin_count();
         EnteredExpression {
             _trace: trace,
             save_current_node,
@@ -78,7 +74,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:7771 checkConstEnumAccess
+    // Go: checker/checker.go:7798 checkConstEnumAccess
     pub fn check_const_enum_access(&mut self, node: Node, t: TypeId) {
         // enum object type for const enums are only permitted in:
         // - 'left' in property access
@@ -107,7 +103,7 @@ impl Checker {
                 && self
                     .resolve_name(
                         node,
-                        get_first_identifier(node).text(),
+                        get_first_identifier(node).text_name(),
                         SymbolFlags::ALIAS,
                         None,
                         false,
@@ -115,14 +111,14 @@ impl Checker {
                     )
                     .is_nil()
         {
-            let t_symbol = self.ty(t).symbol;
-            debug_assert!(self.sym(t_symbol).flags.intersects(SymbolFlags::CONST_ENUM));
-            let const_enum_declaration = self.sym(t_symbol).value_declaration;
+            let t_symbol = t.symbol();
+            debug_assert!(t_symbol.flags().intersects(SymbolFlags::CONST_ENUM));
+            let const_enum_declaration = t_symbol.value_declaration();
             // PORT: Go `c.program.GetProjectReferenceFromOutputDts(file.Path())` is a
             // Program method, ported as a free function; `Path()` reads the
             // `SourceFileInfo.path` field.
             let redirect = get_project_reference_from_output_dts(
-                &source_file_info(get_source_file_of_node(const_enum_declaration)).path,
+                &source_file_info(get_source_file_of_node(const_enum_declaration)).path(),
             );
             if const_enum_declaration
                 .flags()
@@ -146,7 +142,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:7797 instantiateTypeWithSingleGenericCallSignature
+    // Go: checker/checker.go:7824 instantiateTypeWithSingleGenericCallSignature
     pub fn instantiate_type_with_single_generic_call_signature(
         &mut self,
         node: Node,
@@ -165,7 +161,7 @@ impl Checker {
         } else {
             construct_signature
         };
-        if signature.is_nil() || self.sig(signature).type_parameters.is_empty() {
+        if signature.is_nil() || signature.type_parameters().is_empty() {
             return t;
         }
         let contextual_type =
@@ -183,9 +179,7 @@ impl Checker {
             },
             false, /*allowMembers*/
         );
-        if contextual_signature.is_nil()
-            || !self.sig(contextual_signature).type_parameters.is_empty()
-        {
+        if contextual_signature.is_nil() || !contextual_signature.type_parameters().is_empty() {
             return t;
         }
         if check_mode.intersects(CheckMode::SKIP_GENERIC_FUNCTIONS) {
@@ -200,7 +194,7 @@ impl Checker {
         // if some of the outer function type parameters have no inferences so far. If so, we can
         // potentially add inferred type parameters to the outer function return type.
         let mut return_signature = SignatureId::NIL;
-        let context_signature = self.inference_context(context).signature;
+        let context_signature = context.signature();
         if context_signature.is_some() {
             let return_type = self.get_return_type_of_signature(context_signature);
             if return_type.is_some() {
@@ -208,18 +202,13 @@ impl Checker {
             }
         }
         if return_signature.is_some()
-            && self.sig(return_signature).type_parameters.is_empty()
-            && !self
-                .inference_context(context)
-                .inferences
-                .iter()
-                .all(info_has_inference_candidates)
+            && return_signature.type_parameters().is_empty()
+            && !context.inferences().iter().all(has_inference_candidates)
         {
             // Instantiate the signature with its own type parameters as type arguments, possibly
             // renaming the type parameters to ensure they have unique names.
-            let signature_type_parameters = self.sig(signature).type_parameters.clone();
             let unique_type_parameters =
-                self.get_unique_type_parameters(context, &signature_type_parameters);
+                self.get_unique_type_parameters(context, &signature.type_parameters());
             let instantiated_signature = self
                 .get_signature_instantiation_without_filling_in_type_arguments(
                     signature,
@@ -227,20 +216,12 @@ impl Checker {
                 );
             // Infer from the parameters of the instantiated signature to the parameters of the
             // contextual signature starting with an empty set of inference candidates.
-            let fresh_inferences: Vec<InferenceInfo> = self
-                .inference_context(context)
-                .inferences
+            let type_parameters: SmallVec<[TypeId; 8]> = context
+                .inferences()
                 .iter()
-                .map(|info| new_inference_info(info.type_parameter))
+                .map(InferenceInfo::type_parameter)
                 .collect();
-            // PORT: Go passes a fresh `[]*InferenceInfo` slice to `inferTypes`. Rust
-            // `inferTypes` takes an inference context id and infers into its
-            // `inferences`, so the fresh list lives in a scratch context cloned from
-            // `context`. `inferTypes` reads only the inference list.
-            let mut scratch = self.inference_context(context).clone();
-            scratch.inferences = fresh_inferences.into_boxed_slice();
-            let inferences = InferenceContextId(self.inference_contexts.len() as u32);
-            self.inference_contexts.push(scratch);
+            let inferences = self.new_inferences(&type_parameters);
             self.apply_to_parameter_types(
                 instantiated_signature,
                 contextual_signature,
@@ -254,12 +235,7 @@ impl Checker {
                     );
                 },
             );
-            if self
-                .inference_context(inferences)
-                .inferences
-                .iter()
-                .any(info_has_inference_candidates)
-            {
+            if inferences.iter().any(has_inference_candidates) {
                 // We have inference candidates, indicating that one or more type parameters are referenced
                 // in the parameter types of the contextual signature. Now also infer from the return type.
                 self.apply_to_return_types(
@@ -272,41 +248,12 @@ impl Checker {
                 // If the type parameters for which we produced candidates do not have any inferences yet,
                 // we adopt the new inference candidates and add the type parameters of the expression type
                 // to the set of inferred type parameters for the outer function return type.
-                // PORT: Go `hasOverlappingInferences(context.inferences, inferences)` inlined.
-                let has_overlapping = {
-                    let a = &self.inference_context(context).inferences;
-                    let b = &self.inference_context(inferences).inferences;
-                    (0..a.len()).any(|i| {
-                        info_has_inference_candidates(&a[i]) && info_has_inference_candidates(&b[i])
-                    })
-                };
-                if !has_overlapping {
-                    // PORT: Go `c.mergeInferences(context.inferences, inferences)` inlined.
-                    // Go shares the `*InferenceInfo` pointer; the scratch context is
-                    // discarded, so a clone of the value is equivalent.
-                    let source_infos = self.inference_context(inferences).inferences.clone();
-                    {
-                        let target_infos = &mut self.inference_context_mut(context).inferences;
-                        for i in 0..target_infos.len() {
-                            if !info_has_inference_candidates(&target_infos[i])
-                                && info_has_inference_candidates(&source_infos[i])
-                            {
-                                target_infos[i] = source_infos[i].clone();
-                            }
-                        }
-                    }
-                    // PORT: Go `core.Concatenate` returns a new slice whenever
-                    // `uniqueTypeParameters` is not empty (the fresh slice from
-                    // getUniqueTypeParameters itself, or a copy).
-                    // An empty append leaves the list as it is, so it makes no
-                    // `rare` box.
-                    if !unique_type_parameters.is_empty() {
-                        let origin = self.new_type_parameters_origin();
-                        let rare = self.inference_context_mut(context).rare_mut();
-                        rare.inferred_type_parameters_origin = origin;
-                        rare.inferred_type_parameters
-                            .extend(unique_type_parameters.iter().copied());
-                    }
+                if !has_overlapping_inferences(context.inferences(), inferences) {
+                    self.merge_inferences(context.inferences(), inferences);
+                    context.set_inferred_type_parameters(self.concat_lists(
+                        context.inferred_type_parameters(),
+                        self.list(&unique_type_parameters),
+                    ));
                     return self.get_or_create_type_from_signature(instantiated_signature);
                 }
             }
@@ -319,26 +266,12 @@ impl Checker {
             signature,
             contextual_signature,
             context,
-            None,
+            TypeComparer::Assignable,
         );
         self.get_or_create_type_from_signature(instantiated)
     }
 
-    // Go: checker/checker.go:7869 getOuterInferenceTypeParameters
-    pub fn get_outer_inference_type_parameters(&self) -> Vec<TypeId> {
-        let mut result: Vec<TypeId> = Vec::new();
-        for i in 0..self.inference_context_infos.len() {
-            let context = self.inference_context_infos[i].context;
-            if context.is_some() {
-                for info in &self.inference_context(context).inferences {
-                    result.push(info.type_parameter);
-                }
-            }
-        }
-        result
-    }
-
-    // Go: checker/checker.go:7882 getUniqueTypeParameters
+    // Go: checker/checker.go:7909 getUniqueTypeParameters
     pub fn get_unique_type_parameters(
         &mut self,
         context: InferenceContextId,
@@ -348,22 +281,17 @@ impl Checker {
         let mut new_type_parameters: Vec<TypeId> = Vec::new();
         let mut result: Vec<TypeId> = Vec::with_capacity(type_parameters.len());
         for &tp in type_parameters {
-            let name = self.sym(self.ty(tp).symbol).name.clone();
-            let inferred_type_parameters = self
-                .inference_context(context)
-                .inferred_type_parameters()
-                .to_vec();
+            let name = tp.symbol().name();
+            let inferred_type_parameters = context.inferred_type_parameters();
             if self.has_type_parameter_by_name(&inferred_type_parameters, &name)
                 || self.has_type_parameter_by_name(&result, &name)
             {
-                let mut combined = inferred_type_parameters.clone();
+                let mut combined = inferred_type_parameters.to_vec();
                 combined.extend(result.iter().copied());
                 let new_name = self.get_unique_type_parameter_name(&combined, &name);
                 let symbol = self.new_symbol(SymbolFlags::TYPE_PARAMETER, &new_name);
                 let new_type_parameter = self.new_type_parameter(symbol);
-                self.ty_mut(new_type_parameter)
-                    .as_type_parameter_mut()
-                    .target = tp;
+                new_type_parameter.as_type_parameter().set_target(tp);
                 old_type_parameters.push(tp);
                 new_type_parameters.push(new_type_parameter);
                 result.push(new_type_parameter);
@@ -374,26 +302,23 @@ impl Checker {
         if !new_type_parameters.is_empty() {
             let mapper = self.new_type_mapper(&old_type_parameters, &new_type_parameters);
             for &tp in &new_type_parameters {
-                self.ty_mut(tp).as_type_parameter_mut().mapper = mapper;
+                tp.as_type_parameter().set_mapper(mapper);
             }
         }
         result
     }
 
-    // Go: checker/checker.go:7909 hasTypeParameterByName
+    // Go: checker/checker.go:7936 hasTypeParameterByName
     pub fn has_type_parameter_by_name(&self, type_parameters: &[TypeId], name: &str) -> bool {
-        type_parameters
-            .iter()
-            .any(|&tp| self.sym(self.ty(tp).symbol).name == name)
+        type_parameters.iter().any(|&tp| tp.symbol().name() == name)
     }
 
-    // Go: checker/checker.go:7915 getUniqueTypeParameterName
+    // Go: checker/checker.go:7942 getUniqueTypeParameterName
     pub fn get_unique_type_parameter_name(
         &self,
         type_parameters: &[TypeId],
-        base_name: &str,
+        mut base_name: &str,
     ) -> String {
-        let mut base_name = base_name;
         while base_name.len() > 1 && {
             let last = base_name.as_bytes()[base_name.len() - 1];
             last >= b'0' && last <= b'9'
@@ -410,7 +335,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:7929 checkExpressionWorker
+    // Go: checker/checker.go:7956 checkExpressionWorker
     pub fn check_expression_worker(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         match node.kind() {
             SyntaxKind::Identifier => return self.check_identifier(node, check_mode),
@@ -422,27 +347,49 @@ impl Checker {
                 if self.is_skip_direct_inference_node(node) {
                     return self.blocked_string_type;
                 }
-                let t = self.get_string_literal_type(node.text());
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    t = self.get_type_of_literal_text(node.literal_text());
+                    t = self.get_fresh_type_of_literal_type(t);
+                    self.link_literal_type(node, t);
+                }
+                return t;
             }
             SyntaxKind::NumericLiteral => {
-                self.check_grammar_numeric_literal(node);
-                let t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    let has_error = self.check_grammar_numeric_literal(node);
+                    t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
+                    t = self.get_fresh_type_of_literal_type(t);
+                    if !has_error {
+                        self.link_literal_type(node, t);
+                    }
+                }
+                return t;
             }
             SyntaxKind::BigIntLiteral => {
                 self.check_grammar_big_int_literal(node);
-                let t = self.get_big_int_literal_type(crate::jsnum::PseudoBigInt::new(
-                    &crate::jsnum::parse_pseudo_big_int(node.text()),
-                    false, /*negative*/
-                ));
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    t = self.get_big_int_literal_type(crate::jsnum::PseudoBigInt::new(
+                        &crate::jsnum::parse_pseudo_big_int(node.text()),
+                        false, /*negative*/
+                    ));
+                    t = self.get_fresh_type_of_literal_type(t);
+                    self.link_literal_type(node, t);
+                }
+                return t;
             }
             SyntaxKind::TrueKeyword => return self.true_type,
             SyntaxKind::FalseKeyword => return self.false_type,
             SyntaxKind::TemplateExpression => return self.check_template_expression(node),
             SyntaxKind::RegularExpressionLiteral => {
-                return self.check_regular_expression_literal(node);
+                let t = self.check_regular_expression_literal(node);
+                // The caller, `check_expression_ex`, reads the type first in
+                // `getSingleSignature` or in `isConstEnumObjectType`.
+                let has_signatures = check_mode
+                    .intersects(CheckMode::INFERENTIAL | CheckMode::SKIP_GENERIC_FUNCTIONS);
+                return t.go_read(if has_signatures { 0x0 } else { 0x4 });
             }
             SyntaxKind::ArrayLiteralExpression => {
                 return self.check_array_literal(node, check_mode);
@@ -513,7 +460,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:8035 checkPrivateIdentifierExpression
+    // Go: checker/checker.go:8062 checkPrivateIdentifierExpression
     pub fn check_private_identifier_expression(&mut self, node: Node) -> TypeId {
         self.check_grammar_private_identifier_expression(node);
         let symbol = self.get_symbol_for_private_identifier_expression(node);
@@ -522,21 +469,26 @@ impl Checker {
                 symbol,
                 Node::NIL, /*nodeForCheckWriteOnly*/
                 false,     /*isSelfTypeAccess*/
+                node,
             );
         }
         self.any_type
     }
 
-    // Go: checker/checker.go:8044 getSymbolForPrivateIdentifierExpression
+    // Go: checker/checker.go:8071 getSymbolForPrivateIdentifierExpression
     pub fn get_symbol_for_private_identifier_expression(&mut self, node: Node) -> SymbolId {
-        if self.symbol_node_links.get(node).resolved_symbol.is_nil() {
+        let mut linked = self.linked_symbol(node);
+        if linked.is_nil() {
             let resolved = self.lookup_symbol_for_private_identifier_declaration(node.text(), node);
-            self.symbol_node_links.get(node).resolved_symbol = resolved;
+            if resolved.is_some() {
+                // It reads only what the binder made.
+                linked = self.set_final(NodeSymbol(node), resolved);
+            }
         }
-        self.symbol_node_links.get(node).resolved_symbol
+        linked
     }
 
-    // Go: checker/checker.go:8052 checkSuperExpression
+    // Go: checker/checker.go:8079 checkSuperExpression
     pub fn check_super_expression(&mut self, node: Node) -> TypeId {
         let is_call_expression =
             is_call_expression(node.parent()) && node.parent().expression() == node;
@@ -699,19 +651,20 @@ impl Checker {
                 let mut current = get_enclosing_block_scope_container(node.parent());
                 while current.is_some() {
                     if !is_source_file(current) || is_external_or_common_js_module(current) {
-                        self.node_links.get(current).flags |=
-                            NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER;
+                        self.add_node_check_flags(
+                            current,
+                            NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER,
+                        );
                     }
                     current = get_enclosing_block_scope_container(current);
                 }
             }
             return self.get_base_constructor_type_of_class(class_type);
         }
-        let this_type = self.ty(class_type).as_interface_type().this_type;
-        self.get_type_with_this_argument(base_class_type, this_type, false)
+        self.get_type_with_this_argument(base_class_type, class_type.this_type(), false)
     }
 
-    // Go: checker/checker.go:8162 isInConstructorArgumentInitializer
+    // Go: checker/checker.go:8189 isInConstructorArgumentInitializer
     pub fn is_in_constructor_argument_initializer(
         &mut self,
         node: Node,
@@ -729,14 +682,14 @@ impl Checker {
         .is_some()
     }
 
-    // Go: checker/checker.go:8174 checkTemplateExpression
+    // Go: checker/checker.go:8201 checkTemplateExpression
     pub fn check_template_expression(&mut self, node: Node) -> TypeId {
-        let template_spans = node.template_spans().nodes().to_vec();
+        let template_spans = node.template_spans().nodes();
         let length = template_spans.len();
         let mut texts: Vec<String> = vec![String::new(); length + 1];
         let mut types: Vec<TypeId> = vec![TypeId::NIL; length];
         texts[0] = node.head().text().to_string();
-        for (i, &span) in template_spans.iter().enumerate() {
+        for (i, span) in template_spans.iter().enumerate() {
             let t = self.check_expression(span.expression());
             if self.maybe_type_of_kind_considering_base_constraint(t, TypeFlags::ES_SYMBOL_LIKE) {
                 self.error(
@@ -754,8 +707,7 @@ impl Checker {
         }
         let mut evaluated: Option<LiteralValue> = None;
         if !is_tagged_template_expression(node.parent()) {
-            let ev = self.evaluate.clone();
-            evaluated = ev(self, node, node).value;
+            evaluated = self.evaluate(node, node).value;
         }
         if let Some(value) = evaluated {
             // Go: `evaluated.(string)` type assertion; panics on any other value.
@@ -777,21 +729,21 @@ impl Checker {
                 c.is_template_literal_contextual_type(t)
             })
         } {
-            return self.get_template_literal_type(&texts, &types);
+            return self.get_template_literal_type(&as_strs(&texts), &types);
         }
         self.string_type
     }
 
-    // Go: checker/checker.go:8201 isTemplateLiteralContext
+    // Go: checker/checker.go:8228 isTemplateLiteralContext
     pub fn is_template_literal_context(&mut self, node: Node) -> bool {
         let parent = node.parent();
         is_parenthesized_expression(parent) && self.is_template_literal_context(parent)
             || is_element_access_expression(parent) && parent.argument_expression() == node
     }
 
-    // Go: checker/checker.go:8206 isTemplateLiteralContextualType
+    // Go: checker/checker.go:8233 isTemplateLiteralContextualType
     pub fn is_template_literal_contextual_type(&mut self, t: TypeId) -> bool {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL)
             || flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) && {
                 let constraint = self.get_base_constraint_of_type(t);
@@ -804,21 +756,27 @@ impl Checker {
             }
     }
 
-    // Go: checker/checker.go:8210 checkRegularExpressionLiteral
+    // Go: checker/checker.go:8237 checkRegularExpressionLiteral
     pub fn check_regular_expression_literal(&mut self, node: Node) -> TypeId {
-        if !self
-            .node_links
-            .get(node)
-            .flags
-            .intersects(NodeCheckFlags::TYPE_CHECKED)
-        {
-            self.node_links.get(node).flags |= NodeCheckFlags::TYPE_CHECKED;
+        if self.first_check(Once::Node, node) {
             self.check_grammar_regular_expression_literal(node);
         }
         self.global_reg_exp_type
     }
 
-    // Go: checker/checker.go:8219 checkArrayLiteral
+    /// Go `t.AsMappedType().nameType == nil` in checkArrayLiteral
+    /// (checker.go:8228). Go means "no `as` clause", but it reads the name type
+    /// that is made from the clause when somebody asks for it.
+    fn has_no_name_type(&self, t: TypeId) -> bool {
+        let is_nil = self.get(t.as_mapped_type().mapped_name_type()).is_nil();
+        if !is_nil && self.shared_rules.known {
+            // Another job can have asked.
+            self.first_decides();
+        }
+        is_nil
+    }
+
+    // Go: checker/checker.go:8246 checkArrayLiteral
     pub fn check_array_literal(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let elements = node.elements();
         let mut element_types: Vec<TypeId> = vec![TypeId::NIL; elements.len()];
@@ -832,13 +790,11 @@ impl Checker {
             || contextual_type.is_some()
                 && self.some_type(contextual_type, &mut |c: &mut Checker, t: TypeId| {
                     c.is_tuple_like_type(t)
-                        || c.is_generic_mapped_type(t)
-                            && c.ty(t).as_mapped_type().name_type.is_nil()
-                            && {
-                                let target = c.ty(t).as_mapped_type().object.target;
-                                let base = if target.is_some() { target } else { t };
-                                c.get_homomorphic_type_variable(base).is_some()
-                            }
+                        || c.is_generic_mapped_type(t) && c.has_no_name_type(t) && {
+                            let target = t.as_mapped_type().target();
+                            let base = if target.is_some() { target } else { t };
+                            c.get_homomorphic_type_variable(base).is_some()
+                        }
                 });
         let mut has_omitted_expression = false;
         for (i, e) in elements.iter().enumerate() {
@@ -846,10 +802,8 @@ impl Checker {
                 let spread_type = self.check_expression_ex(e.expression(), check_mode);
                 if self.is_array_like_type(spread_type) {
                     element_types[i] = spread_type;
-                    element_infos[i] = TupleElementInfo {
-                        flags: ElementFlags::VARIADIC,
-                        ..Default::default()
-                    };
+                    element_infos[i] =
+                        TupleElementInfo::new(&self.heap, ElementFlags::VARIADIC, Node::NIL);
                 } else if in_destructuring_pattern {
                     // Given the following situation:
                     //    var c: {};
@@ -878,10 +832,8 @@ impl Checker {
                         }
                     }
                     element_types[i] = rest_element_type;
-                    element_infos[i] = TupleElementInfo {
-                        flags: ElementFlags::REST,
-                        ..Default::default()
-                    };
+                    element_infos[i] =
+                        TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
                 } else {
                     element_types[i] = self.check_iterated_type_or_element_type(
                         IterationUse::SPREAD,
@@ -889,30 +841,24 @@ impl Checker {
                         self.undefined_type,
                         e.expression(),
                     );
-                    element_infos[i] = TupleElementInfo {
-                        flags: ElementFlags::REST,
-                        ..Default::default()
-                    };
+                    element_infos[i] =
+                        TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
                 }
             } else if self.exact_optional_property_types && is_omitted_expression(e) {
                 has_omitted_expression = true;
                 element_types[i] = self.undefined_or_missing_type;
-                element_infos[i] = TupleElementInfo {
-                    flags: ElementFlags::OPTIONAL,
-                    ..Default::default()
-                };
+                element_infos[i] =
+                    TupleElementInfo::new(&self.heap, ElementFlags::OPTIONAL, Node::NIL);
             } else {
                 let t = self.check_expression_for_mutable_location(e, check_mode);
                 element_types[i] =
                     self.add_optionality_ex(t, true /*isProperty*/, has_omitted_expression);
-                element_infos[i] = TupleElementInfo {
-                    flags: if has_omitted_expression {
-                        ElementFlags::OPTIONAL
-                    } else {
-                        ElementFlags::REQUIRED
-                    },
-                    ..Default::default()
+                let flags = if has_omitted_expression {
+                    ElementFlags::OPTIONAL
+                } else {
+                    ElementFlags::REQUIRED
                 };
+                element_infos[i] = TupleElementInfo::new(&self.heap, flags, Node::NIL);
                 if in_tuple_context
                     && check_mode.intersects(CheckMode::INFERENTIAL)
                     && !check_mode.intersects(CheckMode::SKIP_CONTEXT_SENSITIVE)
@@ -944,14 +890,14 @@ impl Checker {
         let element_type;
         if !element_types.is_empty() {
             for i in 0..element_types.len() {
-                if element_infos[i].flags.intersects(ElementFlags::VARIADIC) {
+                if element_infos[i].flags().intersects(ElementFlags::VARIADIC) {
                     let e = element_types[i];
                     let indexed = self.get_indexed_access_type_or_undefined(
                         e,
                         self.number_type,
                         AccessFlags::NONE,
                         Node::NIL,
-                        None,
+                        TypeAliasId::NIL,
                     );
                     element_types[i] = if indexed.is_some() {
                         indexed
@@ -960,8 +906,12 @@ impl Checker {
                     };
                 }
             }
-            element_type =
-                self.get_union_type_ex(&element_types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+            element_type = self.get_union_type_ex(
+                &element_types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
         } else {
             element_type = if self.strict_null_checks {
                 self.implicit_never_type
@@ -973,34 +923,37 @@ impl Checker {
         self.create_array_literal_type(array_type)
     }
 
-    // Go: checker/checker.go:8301 createArrayLiteralType
+    // Go: checker/checker.go:8328 createArrayLiteralType
     pub fn create_array_literal_type(&mut self, t: TypeId) -> TypeId {
-        if !self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
+        if !t.object_flags().intersects(ObjectFlags::REFERENCE) {
             return t;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::ARRAY_LITERAL_TYPE,
-            type_id: self.ty(t).id,
-        };
-        if let Some(&cached) = self.cached_types.get(&key) {
+            type_id: t,
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
             return cached;
         }
         let literal_type = self.clone_type_reference(t);
-        self.ty_mut(literal_type).object_flags |=
-            ObjectFlags::ARRAY_LITERAL | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
-        self.cached_types.insert(key, literal_type);
-        literal_type
+        literal_type.set_object_flags(
+            literal_type.object_flags()
+                | ObjectFlags::ARRAY_LITERAL
+                | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
+        );
+        self.set_final(slot, literal_type)
     }
 }
 
-// Go: checker/checker.go:8315 isSpreadIntoCallOrNew
+// Go: checker/checker.go:8342 isSpreadIntoCallOrNew
 pub fn is_spread_into_call_or_new(node: Node) -> bool {
     let parent = walk_up_parenthesized_expressions(node.parent());
     is_spread_element(parent) && is_call_or_new_expression(parent.parent())
 }
 
 impl Checker {
-    // Go: checker/checker.go:8320 checkQualifiedName
+    // Go: checker/checker.go:8347 checkQualifiedName
     pub fn check_qualified_name(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let left = node.left();
         let left_type;
@@ -1020,7 +973,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:8331 checkIndexedAccess
+    // Go: checker/checker.go:8358 checkIndexedAccess
     pub fn check_indexed_access(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         if node.flags().intersects(NodeFlags::OPTIONAL_CHAIN) {
             return self.check_element_access_chain(node, check_mode);
@@ -1029,7 +982,7 @@ impl Checker {
         self.check_element_access_expression(node, expr_type, check_mode)
     }
 
-    // Go: checker/checker.go:8338 checkElementAccessChain
+    // Go: checker/checker.go:8365 checkElementAccessChain
     pub fn check_element_access_chain(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let expr_type = self.check_expression(node.expression());
         let non_optional_type = self.get_optional_expression_type(expr_type, node.expression());
@@ -1038,7 +991,7 @@ impl Checker {
         self.propagate_optional_type_marker(access_type, node, non_optional_type != expr_type)
     }
 
-    // Go: checker/checker.go:8344 checkElementAccessExpression
+    // Go: checker/checker.go:8371 checkElementAccessExpression
     pub fn check_element_access_expression(
         &mut self,
         node: Node,
@@ -1089,14 +1042,14 @@ impl Checker {
             effective_index_type,
             access_flags,
             node,
-            None,
+            TypeAliasId::NIL,
         );
         let indexed_access_type = if indexed.is_some() {
             indexed
         } else {
             self.error_type
         };
-        let resolved_symbol = self.get_resolved_symbol_or_nil(node);
+        let resolved_symbol = self.linked_property(node);
         let flow_type = self.get_flow_type_of_access_expression(
             node,
             resolved_symbol,
@@ -1109,12 +1062,12 @@ impl Checker {
 
     // Return true if given node is an expression consisting of an identifier (possibly parenthesized)
     // that references a for-in variable for an object with numeric property names.
-    // Go: checker/checker.go:8377 isForInVariableForNumericPropertyNames
+    // Go: checker/checker.go:8404 isForInVariableForNumericPropertyNames
     pub fn is_for_in_variable_for_numeric_property_names(&mut self, expr: Node) -> bool {
         let e = skip_parentheses(expr);
         if is_identifier(e) {
             let symbol = self.get_resolved_symbol(e);
-            if self.sym(symbol).flags.intersects(SymbolFlags::VARIABLE) {
+            if symbol.flags().intersects(SymbolFlags::VARIABLE) {
                 let mut child = expr;
                 let mut node = expr.parent();
                 while node.is_some() {
@@ -1137,7 +1090,7 @@ impl Checker {
     }
 
     // Return the symbol of the for-in variable declared or referenced by the given for-in statement.
-    // Go: checker/checker.go:8397 getForInVariableSymbol
+    // Go: checker/checker.go:8424 getForInVariableSymbol
     pub fn get_for_in_variable_symbol(&mut self, node: Node) -> SymbolId {
         let initializer = node.initializer();
         if is_variable_declaration_list(initializer) {
@@ -1155,20 +1108,20 @@ impl Checker {
     }
 
     // Return true if the given type is considered to have numeric property names.
-    // Go: checker/checker.go:8414 hasNumericPropertyNames
+    // Go: checker/checker.go:8441 hasNumericPropertyNames
     pub fn has_numeric_property_names(&mut self, t: TypeId) -> bool {
         self.get_index_infos_of_type(t).len() == 1
             && self.get_index_info_of_type(t, self.number_type).is_some()
     }
 
-    // Go: checker/checker.go:8418 checkIndexedAccessIndexType
+    // Go: checker/checker.go:8445 checkIndexedAccessIndexType
     pub fn check_indexed_access_index_type(&mut self, t: TypeId, access_node: Node) -> TypeId {
-        if !self.ty(t).flags.intersects(TypeFlags::INDEXED_ACCESS) {
+        if !t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
             return t;
         }
         // Check if the index type is assignable to 'keyof T' for the object type.
-        let object_type = self.ty(t).as_indexed_access_type().object_type;
-        let index_type = self.ty(t).as_indexed_access_type().index_type;
+        let object_type = t.as_indexed_access_type().object_type();
+        let index_type = t.as_indexed_access_type().index_type();
         let has_number_index_info = self
             .get_index_info_of_type(object_type, self.number_type)
             .is_some();
@@ -1179,10 +1132,7 @@ impl Checker {
         }) {
             if access_node.kind() == SyntaxKind::ElementAccessExpression
                 && is_assignment_target(access_node)
-                && self
-                    .ty(object_type)
-                    .object_flags
-                    .intersects(ObjectFlags::MAPPED)
+                && object_type.object_flags().intersects(ObjectFlags::MAPPED)
                 && self
                     .get_mapped_type_modifiers(object_type)
                     .intersects(MappedTypeModifiers::INCLUDE_READONLY)
@@ -1197,7 +1147,7 @@ impl Checker {
             return t;
         }
         if self.is_generic_object_type(object_type) {
-            let property_name = self.get_property_name_from_index(index_type, access_node);
+            let property_name = self.get_property_name_from_index_as_name(index_type, access_node);
             if property_name != INTERNAL_SYMBOL_NAME_MISSING {
                 let property_symbol = self.get_constituent_property(object_type, &property_name);
                 if property_symbol.is_some()
@@ -1208,7 +1158,7 @@ impl Checker {
                     self.error(
                         access_node,
                         diag::Private_or_protected_member_0_cannot_be_accessed_on_a_type_parameter,
-                        args![property_name],
+                        args![self.go_name(property_name)],
                     );
                     return self.error_type;
                 }
@@ -1224,15 +1174,14 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:8448 getConstituentProperty
+    // Go: checker/checker.go:8475 getConstituentProperty
     pub fn get_constituent_property(
         &mut self,
         object_type: TypeId,
         property_name: &str,
     ) -> SymbolId {
         let apparent_type = self.get_apparent_type(object_type);
-        let distributed = self.ty(apparent_type).distributed();
-        for t in distributed {
+        for t in apparent_type.distributed() {
             let prop = self.get_property_of_type(t, property_name);
             if prop.is_some() {
                 return prop;
@@ -1241,11 +1190,11 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:8458 checkImportCallExpression
+    // Go: checker/checker.go:8485 checkImportCallExpression
     pub fn check_import_call_expression(&mut self, node: Node) -> TypeId {
         // Check grammar of dynamic import
         self.check_grammar_import_call_expression(node);
-        let args = node.arguments().to_vec();
+        let args = node.arguments();
         if args.is_empty() {
             // No call arguments exist, so there are no child expressions to check.
             return self.create_promise_return_type(node, self.any_type);
@@ -1257,12 +1206,13 @@ impl Checker {
             .compiler_options
             .rewrite_relative_import_extensions
             .is_true()
+            && !self
+                .compiler_options
+                .disable_dynamic_import_extension_rewriting
+                .is_true()
             && !is_string_literal_like(specifier)
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         let specifier_type = self.check_expression_cached(specifier);
         let mut options_type = TypeId::NIL;
@@ -1270,13 +1220,10 @@ impl Checker {
             options_type = self.check_expression_cached(args[1]);
         }
         // Even though multiple arguments is grammatically incorrect, type-check extra arguments for completion
-        for i in 2..args.len() {
-            self.check_expression_cached(args[i]);
+        for arg in args.iter().skip(2) {
+            self.check_expression_cached(arg);
         }
-        if self
-            .ty(specifier_type)
-            .flags
-            .intersects(TypeFlags::NULLABLE)
+        if specifier_type.flags().intersects(TypeFlags::NULLABLE)
             || !self.is_type_assignable_to(specifier_type, self.string_type)
         {
             let type_string = self.type_to_string_exported(specifier_type);
@@ -1350,12 +1297,31 @@ impl Checker {
         self.create_promise_return_type(node, self.any_type)
     }
 
+    // Go: checker/checker.go:8545 checkDynamicImportExtensionRewriting
+    fn check_dynamic_import_extension_rewriting(&mut self, node: Node) {
+        if crate::program::content_mapper_extension_rewrites()
+            .iter()
+            .any(|rewrite| !rewrite.runtime && rewrite.source != rewrite.target)
+        {
+            self.error(
+                node,
+                diag::Non_literal_import_paths_cannot_be_rewritten_when_a_content_mapper_uses_both_include_and_an_outputExtensions_mapping_Set_disableDynamicImportExtensionRewriting_to_disable_rewriting_of_non_literal_import_paths,
+                args![],
+            );
+            return;
+        }
+        self.check_external_emit_helpers(
+            node,
+            ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION,
+        );
+    }
+
     /**
      * Syntactically and semantically checks a call or new expression.
      * @param node The call/new expression to be checked.
      * @returns On success, the expression's signature's return type. On failure, anyType.
      */
-    // Go: checker/checker.go:8521 checkCallExpression
+    // Go: checker/checker.go:8560 checkCallExpression
     pub fn check_call_expression(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         // ts#64581 (checker.go:8522): a computed `require` specifier in JS is
         // rewritten at run time by the imported helper.
@@ -1363,14 +1329,15 @@ impl Checker {
             .compiler_options
             .rewrite_relative_import_extensions
             .is_true()
+            && !self
+                .compiler_options
+                .disable_dynamic_import_extension_rewriting
+                .is_true()
             && is_in_js_file(node)
             && is_require_call(node, false /*requireStringLiteralLikeArgument*/)
             && !is_string_literal_like(node.arguments().get(0))
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         self.check_grammar_type_arguments(node, node.type_argument_list());
         let signature =
@@ -1385,7 +1352,7 @@ impl Checker {
             return self.void_type;
         }
         if is_new_expression(node) {
-            let declaration = self.sig(signature).declaration;
+            let declaration = signature.declaration();
             if declaration.is_some()
                 && !is_constructor_declaration(declaration)
                 && !is_construct_signature_declaration(declaration)
@@ -1408,10 +1375,7 @@ impl Checker {
         let return_type = self.get_return_type_of_signature(signature);
         // Treat any call to the global 'Symbol' function that is part of a const variable or readonly property
         // as a fresh unique symbol literal type.
-        if self
-            .ty(return_type)
-            .flags
-            .intersects(TypeFlags::ES_SYMBOL_LIKE)
+        if return_type.flags().intersects(TypeFlags::ES_SYMBOL_LIKE)
             && self.is_symbol_or_symbol_for_call(node)
         {
             return self.get_es_symbol_like_type_for_node(walk_up_parenthesized_expressions(
@@ -1421,7 +1385,7 @@ impl Checker {
         if is_call_expression(node)
             && node.question_dot_token().is_nil()
             && is_expression_statement(node.parent())
-            && self.ty(return_type).flags.intersects(TypeFlags::VOID)
+            && return_type.flags().intersects(TypeFlags::VOID)
             && self.get_type_predicate_of_signature(signature).is_some()
         {
             if !is_dotted_name(node.expression()) {
@@ -1454,16 +1418,15 @@ impl Checker {
         return_type
     }
 
-    // Go: checker/checker.go:8568 checkDeprecatedSignature
+    // Go: checker/checker.go:8608 checkDeprecatedSignature
     pub fn check_deprecated_signature(&mut self, sig: SignatureId, node: Node) {
-        if self
-            .sig(sig)
-            .flags
+        if sig
+            .flags()
             .intersects(SignatureFlags::IS_SIGNATURE_CANDIDATE_FOR_OVERLOAD_FAILURE)
         {
             return;
         }
-        let declaration = self.sig(sig).declaration;
+        let declaration = sig.declaration();
         if declaration.is_some() && self.is_deprecated_declaration(declaration) {
             let suggestion_node = self.get_deprecated_suggestion_node(node);
             let name =
@@ -1478,7 +1441,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:8579 addDeprecatedSuggestionWithSignature
+    // Go: checker/checker.go:8619 addDeprecatedSuggestionWithSignature
     pub fn add_deprecated_suggestion_with_signature(
         &mut self,
         location: Node,
@@ -1499,7 +1462,7 @@ impl Checker {
         self.add_deprecated_suggestion_worker(&[declaration], diagnostic)
     }
 
-    // Go: checker/checker.go:8585 isSymbolOrSymbolForCall
+    // Go: checker/checker.go:8625 isSymbolOrSymbolForCall
     pub fn is_symbol_or_symbol_for_call(&mut self, node: Node) -> bool {
         if !is_call_expression(node) {
             return false;
@@ -1534,7 +1497,7 @@ impl Checker {
      *    the function will fill it up with appropriate candidate signatures
      * @return a signature of the call-like expression or undefined if one can't be found
      */
-    // Go: checker/checker.go:8611 getResolvedSignature
+    // Go: checker/checker.go:8651 getResolvedSignature
     pub fn get_resolved_signature(
         &mut self,
         node: Node,
@@ -1545,11 +1508,20 @@ impl Checker {
         // However, it is possible that either candidatesOutArray was not passed in the first time,
         // or that a different candidatesOutArray was passed in. Therefore, we need to redo the work
         // to correctly fill the candidatesOutArray.
-        let cached = self.signature_links.get(node).resolved_signature;
-        if cached.is_some() && cached != self.resolving_signature && candidates_out_array.is_none()
+        if candidates_out_array.is_none() {
+            let open = self.open_iifes.iter().find(|&&(iife, _)| iife == node);
+            if let Some(&(_, time)) = open {
+                self.sees_unfinished(time);
+                return self.any_signature;
+            }
+        }
+        let cached = self.linked_call(node);
+        if candidates_out_array.is_none() && cached.is_some() && cached != self.resolving_signature
         {
             return cached;
         }
+        let slot = NodeSignature(node);
+        let frame = self.begin_fact(slot);
         let save_resolution_start = self.resolution_start;
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
@@ -1560,8 +1532,14 @@ impl Checker {
             // the contextual type circularity.
             self.resolution_start = self.type_resolutions.len() as i32;
         }
-        let resolving_signature = self.resolving_signature;
-        self.signature_links.get(node).resolved_signature = resolving_signature;
+        // What the slot gets back in a flow loop. In a store the running
+        // computation is the mark (`linked_call`), and not a value.
+        let mut old = cached;
+        if !self.has_frames() {
+            self.set_unfinished(slot, self.resolving_signature);
+        } else if cached.is_some() {
+            old = self.own_signature(node);
+        }
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
         self.resolution_start = save_resolution_start;
         // When CheckMode.SkipGenericFunctions is set we use resolvingSignature to indicate that call
@@ -1572,23 +1550,38 @@ impl Checker {
             // since resolving such signature leads to resolving the potential outer signature, its arguments and thus the very same signature
             // it's possible that this inner resolution sets the resolvedSignature first.
             // In such a case we ignore the local result and reuse the correct one that was cached.
-            let links_resolved = self.signature_links.get(node).resolved_signature;
-            if links_resolved != self.resolving_signature {
+            let links_resolved = self.get(slot);
+            if links_resolved.is_some() && links_resolved != self.resolving_signature {
+                // An argument has asked for a value that needs this call, and no
+                // resolution tells it. Where that circle starts decides.
+                if links_resolved != result && self.get_final(slot).is_nil() {
+                    self.never_final();
+                }
                 result = links_resolved;
             }
             // If signature resolution originated in control flow type analysis (for example to compute the
             // assigned type in a flow assignment) we don't cache the result as it may be based on temporary
             // types from the control flow analysis.
-            if self.flow_loop_stack.is_empty() {
-                self.signature_links.get(node).resolved_signature = result;
-            } else {
-                self.signature_links.get(node).resolved_signature = cached;
+            // The result of another thread is not temporary.
+            let is_known = self.has_frames() && self.get_final(slot).is_some();
+            if self.flow_loop_stack.is_empty() || is_known {
+                return self.finish(frame, slot, result);
             }
+            if old.is_nil() {
+                self.clear(slot);
+            } else {
+                self.set_unfinished(slot, old);
+            }
+        }
+        self.end(frame);
+        if result == self.resolving_signature {
+            // Go keeps the mark until the outer call resolves this one again.
+            self.set_unfinished(slot, result);
         }
         result
     }
 
-    // Go: checker/checker.go:8657 resolveSignature
+    // Go: checker/checker.go:8697 resolveSignature
     pub fn resolve_signature(
         &mut self,
         node: Node,

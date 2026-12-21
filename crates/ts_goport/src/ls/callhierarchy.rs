@@ -8,10 +8,8 @@
 use crate::ls::prelude::*;
 
 use crate::spanmap::Feature;
+use std::borrow::Cow;
 use std::cell::OnceCell;
-
-// Go: ls/callhierarchy.go:25 CallHierarchyDeclaration
-pub type CallHierarchyDeclaration = Node;
 
 // PORT: Go `findImplementationOrAllInitialDeclarations` and
 // `resolveCallHierarchyDeclaration` return `any` holding either a
@@ -175,8 +173,11 @@ pub fn get_call_hierarchy_item_name(
     node: Node,
 ) -> (String, i32, i32) {
     if is_source_file(node) {
-        let source_file = node;
-        return (source_file_file_name(source_file).to_string(), 0, 0);
+        return (
+            tspath::get_base_file_name(source_file_original_file_name(node)),
+            0,
+            0,
+        );
     }
 
     if (is_function_declaration(node) || is_class_declaration(node)) && node.name().is_nil() {
@@ -410,7 +411,7 @@ pub fn find_implementation(c: &mut Checker, node: Node) -> Node {
     if is_function_declaration(node) || is_method_declaration(node) {
         let symbol = get_symbol_of_call_hierarchy_declaration(c, node);
         if symbol.is_some() {
-            let value_declaration = c.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             if value_declaration.is_some()
                 && is_function_like_declaration(value_declaration)
                 && value_declaration.body().is_some()
@@ -432,11 +433,10 @@ pub fn find_all_initial_declarations(c: &mut Checker, node: Node) -> Vec<Node> {
     }
 
     let symbol = get_symbol_of_call_hierarchy_declaration(c, node);
-    // PORT: Go tests `symbol.Declarations == nil`; an empty list is the same here.
-    if symbol.is_nil() || c.sym(symbol).declarations.is_empty() {
+    if symbol.is_nil() || symbol.declarations().is_nil() {
         return Vec::new();
     }
-    let symbol_declarations: Vec<Node> = c.sym(symbol).declarations.to_vec();
+    let symbol_declarations = symbol.declarations();
 
     // Go: callhierarchy.go:349 declKey
     struct DeclKey {
@@ -598,10 +598,10 @@ pub fn resolve_call_hierarchy_declaration(
         if !following_symbol {
             let mut symbol = c.get_symbol_at_location_exported(location);
             if symbol.is_some() {
-                if c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+                if symbol.flags().intersects(SymbolFlags::ALIAS) {
                     symbol = c.get_aliased_symbol(symbol);
                 }
-                let value_declaration = c.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 if value_declaration.is_some() {
                     following_symbol = true;
                     location = value_declaration;
@@ -627,7 +627,33 @@ impl LanguageService {
     ) -> Option<lsproto::CallHierarchyItem> {
         let source_file = get_source_file_of_node(node);
         let (name_text, name_pos, name_end) = get_call_hierarchy_item_name(program, node);
-        let container_name = get_call_hierarchy_item_container_name(program, node);
+        let mut container_name = get_call_hierarchy_item_container_name(program, node);
+        if is_source_file(node) {
+            let directory = tspath::get_directory_path(source_file_original_file_name(source_file));
+            let workspace_folders = self.host.get_workspace_folders();
+            let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
+            let containing_folder = get_containing_workspace_folder(
+                &directory,
+                workspace_folders,
+                use_case_sensitive_file_names,
+            );
+            container_name = match containing_folder {
+                Some(containing_folder) => {
+                    let relative_path = tspath::relative_path_within_directory(
+                        &containing_folder.path,
+                        &directory,
+                        use_case_sensitive_file_names,
+                    )
+                    .unwrap_or_default();
+                    if workspace_folders.len() > 1 && !containing_folder.name.is_empty() {
+                        format!("{}/{}", containing_folder.name, relative_path)
+                    } else {
+                        relative_path.into_owned()
+                    }
+                }
+                None => directory,
+            };
+        }
 
         let kind = get_symbol_kind_from_node(node);
 
@@ -676,7 +702,43 @@ impl LanguageService {
     }
 }
 
-// Go: ls/callhierarchy.go:535 callSite
+// Go: ls/callhierarchy.go:549 getContainingWorkspaceFolder
+// PORT: Go `tspath.CaseSensitivity` is the bool.
+fn get_containing_workspace_folder<'a>(
+    directory: &str,
+    workspace_folders: &'a [WorkspaceFolder],
+    use_case_sensitive_file_names: bool,
+) -> Option<&'a WorkspaceFolder> {
+    let options = tspath::ComparePathsOptions {
+        use_case_sensitive_file_names,
+        current_directory: String::new(),
+    };
+    let contains_path = |parent: &str, child: &str| {
+        tspath::relative_path_within_directory(parent, child, use_case_sensitive_file_names)
+            .is_some()
+    };
+    let mut containing_folder: Option<&WorkspaceFolder> = None;
+    for folder in workspace_folders {
+        let mut search_directory = Cow::Borrowed(directory);
+        // Like workspace.asRelativePath, resolve a workspace directory through its parent.
+        if tspath::compare_paths(&folder.path, directory, &options) == 0 {
+            search_directory = Cow::Owned(tspath::get_directory_path(directory));
+        }
+        if !contains_path(&folder.path, &search_directory) {
+            continue;
+        }
+        if containing_folder.is_some_and(|containing_folder| {
+            tspath::compare_paths(&containing_folder.path, &folder.path, &options) == 0
+                || !contains_path(&containing_folder.path, &folder.path)
+        }) {
+            continue;
+        }
+        containing_folder = Some(folder);
+    }
+    containing_folder
+}
+
+// Go: ls/callhierarchy.go:572 callSite
 #[derive(Clone, Copy, Debug)]
 pub struct CallSite {
     pub declaration: Node,
@@ -684,7 +746,7 @@ pub struct CallSite {
     pub source_file: Node,
 }
 
-// Go: ls/callhierarchy.go:541 convertEntryToCallSite
+// Go: ls/callhierarchy.go:578 convertEntryToCallSite
 pub fn convert_entry_to_call_site(entry: &Rc<RefCell<ReferenceEntry>>) -> Option<CallSite> {
     let (kind, node) = {
         let e = entry.borrow();
@@ -722,14 +784,14 @@ pub fn convert_entry_to_call_site(entry: &Rc<RefCell<ReferenceEntry>>) -> Option
     })
 }
 
-// Go: ls/callhierarchy.go:570 getCallSiteGroupKey
+// Go: ls/callhierarchy.go:607 getCallSiteGroupKey
 // PORT: Go `ast.NodeId` is the `u64` from `get_node_id`.
 pub fn get_call_site_group_key(site: &CallSite) -> u64 {
     get_node_id(site.declaration)
 }
 
 impl LanguageService {
-    // Go: ls/callhierarchy.go:574 convertCallSiteGroupToIncomingCall
+    // Go: ls/callhierarchy.go:611 convertCallSiteGroupToIncomingCall
     // PORT: Go returns `*lsproto.CallHierarchyIncomingCall`; nil is `None`.
     pub fn convert_call_site_group_to_incoming_call(
         &self,
@@ -759,7 +821,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/callhierarchy.go:595 incomingEntry
+// Go: ls/callhierarchy.go:632 incomingEntry
 // PORT: the three `sync.Once` + value pairs are `OnceCell` fields filled on
 // first use.
 pub struct IncomingEntry<'a> {
@@ -774,7 +836,7 @@ pub struct IncomingEntry<'a> {
 }
 
 impl IncomingEntry<'_> {
-    // Go: ls/callhierarchy.go:611 getSourceFile
+    // Go: ls/callhierarchy.go:648 getSourceFile
     pub fn get_source_file(&self) -> Node {
         *self
             .source_file
@@ -784,7 +846,7 @@ impl IncomingEntry<'_> {
 
 // Go: ls/callhierarchy.go:609 var _ lsproto.HasTextDocumentPosition = (*incomingEntry)(nil)
 impl lsproto::HasTextDocumentURI for IncomingEntry<'_> {
-    // Go: ls/callhierarchy.go:618 TextDocumentURI
+    // Go: ls/callhierarchy.go:655 TextDocumentURI
     fn text_document_uri(&self) -> lsproto::DocumentUri {
         self.document_uri
             .get_or_init(|| {
@@ -797,7 +859,7 @@ impl lsproto::HasTextDocumentURI for IncomingEntry<'_> {
 }
 
 impl lsproto::HasTextDocumentPosition for IncomingEntry<'_> {
-    // Go: ls/callhierarchy.go:625 TextDocumentPosition
+    // Go: ls/callhierarchy.go:662 TextDocumentPosition
     fn text_document_position(&self) -> lsproto::Position {
         *self.position.get_or_init(|| {
             let start = get_token_pos_of_node(
@@ -811,7 +873,7 @@ impl lsproto::HasTextDocumentPosition for IncomingEntry<'_> {
 }
 
 impl LanguageService {
-    // Go: ls/callhierarchy.go:634 getIncomingCalls
+    // Go: ls/callhierarchy.go:671 getIncomingCalls
     // Gets the call sites that call into the provided call hierarchy declaration.
     pub fn get_incoming_calls(
         &self,
@@ -891,7 +953,7 @@ impl LanguageService {
         Ok(result)
     }
 
-    // Go: ls/callhierarchy.go:680 symbolAndEntriesToIncomingCalls
+    // Go: ls/callhierarchy.go:717 symbolAndEntriesToIncomingCalls
     pub fn symbol_and_entries_to_incoming_calls(
         &self,
         ctx: &Context,
@@ -940,14 +1002,14 @@ impl LanguageService {
     }
 }
 
-// Go: ls/callhierarchy.go:713 callSiteCollector
+// Go: ls/callhierarchy.go:750 callSiteCollector
 pub struct CallSiteCollector<'a> {
     pub program: &'a compiler::NewProgram,
     pub call_sites: Vec<CallSite>,
 }
 
 impl CallSiteCollector<'_> {
-    // Go: ls/callhierarchy.go:718 recordCallSite
+    // Go: ls/callhierarchy.go:755 recordCallSite
     pub fn record_call_site(&mut self, node: Node) {
         let mut target = Node::NIL;
 
@@ -1003,7 +1065,7 @@ impl CallSiteCollector<'_> {
         }
     }
 
-    // Go: ls/callhierarchy.go:771 collect
+    // Go: ls/callhierarchy.go:808 collect
     pub fn collect(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -1072,9 +1134,8 @@ impl CallSiteCollector<'_> {
             SyntaxKind::TaggedTemplateExpression => {
                 // do not descend into the type arguments of a tagged template expression
                 self.record_call_site(node);
-                let tagged_template = node;
-                self.collect(tagged_template.tag());
-                self.collect(tagged_template.template());
+                self.collect(node.tag());
+                self.collect(node.template());
                 return;
             }
             SyntaxKind::JsxOpeningElement | SyntaxKind::JsxSelfClosingElement => {
@@ -1117,7 +1178,7 @@ impl CallSiteCollector<'_> {
     }
 }
 
-// Go: ls/callhierarchy.go:871 collectCallSites
+// Go: ls/callhierarchy.go:908 collectCallSites
 // PORT: Go passes `c *checker.Checker`, leased by `getOutgoingCalls`. The
 // collector calls `resolveCallHierarchyDeclaration`, which leases the program
 // checker again (Go shares one checker between both leases). A Rust
@@ -1204,8 +1265,7 @@ pub fn collect_call_sites(
         }
 
         SyntaxKind::ClassStaticBlockDeclaration => {
-            let static_block = node;
-            collector.collect(static_block.body());
+            collector.collect(node.body());
         }
 
         _ => {
@@ -1217,7 +1277,7 @@ pub fn collect_call_sites(
 }
 
 impl LanguageService {
-    // Go: ls/callhierarchy.go:944 convertCallSiteGroupToOutgoingCall
+    // Go: ls/callhierarchy.go:981 convertCallSiteGroupToOutgoingCall
     // PORT: Go returns `*lsproto.CallHierarchyOutgoingCall`; nil is `None`.
     pub fn convert_call_site_group_to_outgoing_call(
         &self,
@@ -1246,7 +1306,7 @@ impl LanguageService {
         Some(lsproto::CallHierarchyOutgoingCall { to, from_ranges })
     }
 
-    // Go: ls/callhierarchy.go:966 getOutgoingCalls
+    // Go: ls/callhierarchy.go:1003 getOutgoingCalls
     // Gets the call sites that call out of the provided call hierarchy declaration.
     // PORT: Go returns nil or a non-empty slice; nil is an empty `Vec`.
     pub fn get_outgoing_calls(
@@ -1305,7 +1365,7 @@ impl LanguageService {
         result
     }
 
-    // Go: ls/callhierarchy.go:1006 ProvidePrepareCallHierarchy
+    // Go: ls/callhierarchy.go:1043 ProvidePrepareCallHierarchy
     pub fn provide_prepare_call_hierarchy(
         &self,
         ctx: &Context,
@@ -1337,7 +1397,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/callhierarchy.go:1030 ProvideCallHierarchyIncomingCalls
+    // Go: ls/callhierarchy.go:1067 ProvideCallHierarchyIncomingCalls
     pub fn provide_call_hierarchy_incoming_calls(
         &self,
         ctx: &Context,
@@ -1392,7 +1452,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/callhierarchy.go:1072 ProvideCallHierarchyOutgoingCalls
+    // Go: ls/callhierarchy.go:1109 ProvideCallHierarchyOutgoingCalls
     pub fn provide_call_hierarchy_outgoing_calls(
         &self,
         ctx: &Context,
@@ -1441,7 +1501,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/callhierarchy.go:1107 callHierarchyDeclarations
+    // Go: ls/callhierarchy.go:1144 callHierarchyDeclarations
     pub fn call_hierarchy_declarations(
         &self,
         file: Node,
@@ -1487,5 +1547,26 @@ impl LanguageService {
             }
         }
         declarations
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Go: ls/file_rename_test.go:77 TestGetContainingWorkspaceFolderCaseFolding
+    #[test]
+    fn test_get_containing_workspace_folder_case_folding() {
+        let folder = |path: &str, name: &str| WorkspaceFolder {
+            path: path.to_string(),
+            name: name.to_string(),
+        };
+        let workspace_folders = [
+            folder("/repo/\u{212A}\u{212A}\u{212A}\u{212A}", "outer"),
+            folder("/repo/kkkk/sub", "inner"),
+        ];
+        let folder =
+            get_containing_workspace_folder("/repo/kkkk/sub/src", &workspace_folders, false);
+        assert_eq!(folder.map(|folder| folder.name.as_str()), Some("inner"));
     }
 }

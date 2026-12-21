@@ -1,38 +1,42 @@
-//! Go `cmd/tsc/main.go`, and the parts of the Go standard library that
+//! Go `cmd/tsc/main.go`, and the part of the Go standard library that
 //! package main needs and the crate does not have yet: `flag` (bool, int
-//! and string flags, `Parse`, the default usage text) and
-//! `signal.NotifyContext`.
+//! and string flags, `Parse`, the default usage text).
 
 use crate::cmd::tsgo::prelude::*;
 
 use crate::cmd::tsgo::api::run_api;
 use crate::cmd::tsgo::lsp::run_lsp;
-use crate::gostd::context::{self, CancelFunc};
+use crate::gostd::context;
 use crate::gostd::errors;
-#[cfg(not(target_family = "wasm"))]
-use signal_hook::consts::{SIGINT, SIGTERM};
-#[cfg(unix)]
-use signal_hook::iterator::Signals;
+use goport_cell::once::LazyLock;
 use std::cell::Cell;
-use std::sync::{Arc, LazyLock};
 
 // Go: cmd/tsc/main.go:14 main
 // PORT: `bin/goport.rs` `main` calls `run_main` before its own compile
 // path and exits with the status it returns.
 
-// Go: cmd/tsc/main.go:18 runMain
+// Go: cmd/tsc/main.go:64 run
 // PORT: `args` is Go `osutil.Args()[1:]`. `None` means Go continues with
 // `execute.CommandLine`; goport continues with its own compile path, which
 // replaces it. Go `core.ApplyDebugStackLimit()` (the TS_GO_DEBUG_STACK_LIMIT
 // override) becomes the stack of the thread that runs the command
 // (`gostd::stack::max_stack_size`).
-// PORT: Go `signal.NotifyContext` before `execute.CommandLine` is in
-// `bin/tsgo.rs`, which runs that path; the goport compile path has none.
+// PORT: Go `runWithSignals` (main.go:24) is in `bin/tsgo.rs`. goport takes
+// no signals, so its context never ends.
 pub fn run_main(args: &[String]) -> Option<i32> {
     if !args.is_empty() {
         match args[0].as_str() {
-            "--lsp" => return Some(run_on_big_stack(args[1..].to_vec(), |args| run_lsp(&args))),
-            "--api" => return Some(run_on_big_stack(args[1..].to_vec(), |args| run_api(&args))),
+            "--lsp" => {
+                return Some(run_on_big_stack(args[1..].to_vec(), |args| {
+                    run_lsp(&context::background(), &args)
+                }));
+            }
+            "--api" => {
+                return Some(run_on_big_stack(args[1..].to_vec(), |args| {
+                    let (ctx, _cancel) = context::with_cancel(&context::background());
+                    run_api(&ctx, &args)
+                }));
+            }
             _ => {}
         }
     }
@@ -57,87 +61,6 @@ fn run_on_big_stack(args: Vec<String>, f: fn(Vec<String>) -> i32) -> i32 {
         Ok(code) => code,
         Err(payload) if crate::core::print_go_panic(payload.as_ref()) => crate::core::EXIT_GO_PANIC,
         Err(_) => crate::execute::tsc::EXIT_UNPORTED,
-    }
-}
-
-// Go: os/signal/signal.go:293 NotifyContext (go1.27.1)
-// NotifyContext returns a copy of the parent context that is marked done
-// (its Done channel is closed) when one of the listed signals arrives,
-// when the returned stop function is called, or when the parent context's
-// Done channel is closed, whichever happens first.
-// PORT: the signals are fixed. Every tsgo caller passes SIGINT
-// (`os.Interrupt`) and SIGTERM. Go `Notify(c.ch, ...)` is a signal-hook
-// `Signals`, and the goroutine is a thread that waits on it. Closing its
-// handle ends the wait: that is the `<-c.Done()` case of the `select`.
-// PORT: after Go `Stop(c.ch)`, a later SIGINT or SIGTERM kills the process
-// (the Go runtime default). The signal-hook handler stays installed, so
-// the port ignores such a signal. Every caller returns right after `stop`.
-#[cfg(unix)]
-pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
-    let (ctx, cancel) = context::with_cancel_cause(parent);
-    // Go: c.ch = make(chan os.Signal, 1); Notify(c.ch, c.signals...)
-    let mut signals =
-        Signals::new([SIGINT, SIGTERM]).expect("signal.Notify: cannot register SIGINT and SIGTERM");
-    let handle = signals.handle();
-    if ctx.err().is_none() {
-        // Go: the `<-c.Done()` case of the `select` below.
-        if let Some(done) = ctx.done() {
-            let handle = handle.clone();
-            let _ = done.register_waker(move || handle.close());
-        }
-        let cancel = cancel.clone();
-        crate::core::GoThread::new()
-            .name("signal.NotifyContext".to_string())
-            .spawn(move || {
-                // Go: select { case s := <-c.ch: ...; case <-c.Done(): }
-                if let Some(s) = signals.forever().next() {
-                    let text = format!("{} signal received", signal_string(s));
-                    cancel(Some(errors::from_value(SignalError(text))));
-                }
-            });
-    }
-    // Go: signal.go:322 signalCtx.stop
-    let stop: CancelFunc = Arc::new(move || {
-        cancel(None);
-        // Go: Stop(c.ch)
-        handle.close();
-    });
-    (ctx, stop)
-}
-
-// PORT: off unix, signal-hook has no `Signals` iterator, so no signal
-// cancels the context: Ctrl+C ends the process (the OS default) where Go
-// cancels it. `stop` cancels it, as in Go. Not run on such a target.
-#[cfg(not(unix))]
-pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
-    let (ctx, cancel) = context::with_cancel_cause(parent);
-    let stop: CancelFunc = Arc::new(move || cancel(None));
-    (ctx, stop)
-}
-
-// Go: os/signal/signal.go:352 signalError
-// PORT: Go `Is(target error) bool` (true for `context.Canceled`) has no
-// port form. No port code reads the cause.
-#[cfg(not(target_family = "wasm"))]
-#[derive(Debug, PartialEq)]
-struct SignalError(String);
-
-#[cfg(not(target_family = "wasm"))]
-impl std::fmt::Display for SignalError {
-    // Go: signal.go:354 signalError.Error
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-// Go: syscall/syscall_unix.go Signal.String, with the Linux `signalList`
-// names of the two signals that `notify_context` registers.
-#[cfg(not(target_family = "wasm"))]
-fn signal_string(s: i32) -> String {
-    match s {
-        SIGINT => "interrupt".to_string(),
-        SIGTERM => "terminated".to_string(),
-        _ => format!("signal {s}"),
     }
 }
 

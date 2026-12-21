@@ -25,18 +25,19 @@
 use crate::project::ata::prelude::*;
 
 use crate::frontend::core_ext::TypeAcquisition;
-use crate::frontend::json::{self, JsonDecoder, JsonError, UnmarshalerFrom, json_unmarshal_decode};
-use crate::frontend::json_ext::{LspAny, unmarshal_struct_fields};
+use crate::frontend::json::{self, UnmarshalerFrom};
+use crate::frontend::json_ext::LspAny;
 use crate::frontend::{module, semver, tspath, vfs};
 use crate::gostd::{self, Context, GoError};
 use crate::project::logging::{self, Logger as _};
+use goport_cell::channel::{Receiver, SyncSender, TrySendError};
+use goport_util::json_struct;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::task::{Poll, Waker};
 
 // Go: project/ata/ata.go:21 TypingsInfo
@@ -46,7 +47,7 @@ use std::task::{Poll, Waker};
 #[derive(Clone, Debug, Default)]
 pub struct TypingsInfo {
     pub type_acquisition: Option<Rc<TypeAcquisition>>,
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
     pub unresolved_imports: Option<Rc<FxHashSet<String>>>,
 }
 
@@ -203,7 +204,9 @@ pub fn new_typings_installer(
         missing_typings_set: RefCell::new(FxHashMap::default()),
         types_registry: RefCell::new(FxHashMap::default()),
         install_run_count: Cell::new(0),
-        concurrency_semaphore: std::sync::mpsc::sync_channel::<()>(options.throttle_limit as usize),
+        concurrency_semaphore: goport_cell::channel::sync_channel::<()>(
+            options.throttle_limit as usize,
+        ),
         semaphore_waiters: SemaphoreWaiters::default(),
     })
 }
@@ -214,33 +217,7 @@ pub trait ProjectID {
     fn string(&self) -> String;
 }
 
-impl TypingsInstaller {
-    // Go: project/ata/ata.go:89 IsKnownTypesPackageName
-    pub fn is_known_types_package_name(
-        &self,
-        project_id: &dyn ProjectID,
-        name: &str,
-        fs: &dyn vfs::Fs,
-        logger: &dyn logging::Logger,
-    ) -> bool {
-        // We want to avoid looking this up in the registry as that is expensive. So first check that it's actually an NPM package.
-        let (validation_result, _, _) = validate_package_name(name);
-        if validation_result != NAME_OK {
-            return false;
-        }
-        // Strada did this lazily - is that needed here to not waiting on and returning false on first request
-        // PORT: no Go caller at pin N. Go blocks in `initOnce.Do` while an
-        // ATA request runs init; `block_on` runs the dispatch thread's ready
-        // work until that request is done.
-        block_on(self.init(
-            &gostd::context::background(),
-            &project_id.string(),
-            fs,
-            logger,
-        ));
-        self.types_registry.borrow().contains_key(name)
-    }
-}
+impl TypingsInstaller {}
 
 // Go: project/ata/ata.go:102 tsVersionToUse
 // !!! sheetal currently we use latest instead of core.VersionMajorMinor()
@@ -256,7 +233,7 @@ pub struct TypingsInstallRequest {
     pub typings_info: Rc<TypingsInfo>,
     pub file_names: Vec<String>,
     pub project_root_path: String,
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
     pub current_directory: String,
     pub get_script_kind: Rc<dyn Fn(&str) -> ScriptKind>,
     pub fs: Rc<dyn vfs::Fs>,
@@ -398,7 +375,7 @@ impl TypingsInstaller {
             // ts#64299
             let resolver = module::new_resolver(module::ResolverOptions {
                 host: Some(host),
-                compiler_options: Some(Rc::new(CompilerOptions {
+                compiler_options: Some(Arc::new(CompilerOptions {
                     module_resolution: ModuleResolutionKind::NODE_NEXT,
                     ..CompilerOptions::default()
                 })),
@@ -555,7 +532,7 @@ impl TypingsInstaller {
         };
         // The result, and the waker of the request while it waits.
         let state: Rc<RefCell<(Option<NpmResult>, Option<Waker>)>> = Rc::default();
-        let (tx, rx) = std::sync::mpsc::channel::<NpmResult>();
+        let (tx, rx) = goport_cell::channel::channel::<NpmResult>();
         let post = {
             let state = state.clone();
             gostd::local::post_later(Box::new(move || {
@@ -724,7 +701,7 @@ async fn throttled<T>(
         match semaphore.0.try_send(()) {
             Ok(()) => return Poll::Ready(()),
             Err(TrySendError::Full(())) => {}
-            Err(TrySendError::Disconnected(())) => panic!("ata: semaphore closed"),
+            Err(TrySendError::Disconnected(())) => std::panic!("ata: semaphore closed"),
         }
         let new_waiter = Rc::new(SlotWaiter {
             granted: Cell::new(false),
@@ -845,7 +822,7 @@ pub fn block_on<T>(fut: impl Future<Output = T>) -> T {
             return value;
         }
         if !gostd::local::wait_pending() {
-            panic!("ata: a blocking call waits for work that can not finish on this thread");
+            std::panic!("ata: a blocking call waits for work that can not finish on this thread");
         }
         gostd::local::run_pending();
     }
@@ -1036,60 +1013,18 @@ pub struct NpmLock {
     pub packages: Option<FxHashMap<String, NpmDependecyEntry>>,
 }
 
-// PORT: Go decodes npmConfig, npmDependecyEntry and npmLock by reflection
-// with the JSON v2 default struct rules (PORTING "JSON"): input names match
-// exactly, unknown names are skipped, `null` sets the zero value. The Go
-// `map[string]map[string]string` (types registry) uses the generic
-// `FxHashMap<String, V>` and `Option<T>` impls in `frontend/json.rs` and
-// `frontend/json_ext.rs`, so it has no impl here.
-impl UnmarshalerFrom for NpmConfig {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "ata.npmConfig", |name, dec| {
-            match name {
-                "devDependencies" => json_unmarshal_decode(dec, &mut self.dev_dependencies)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = NpmConfig::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("ata" "npmConfig" NpmConfig {
+    dev_dependencies: "devDependencies" plain,
+});
 
-impl UnmarshalerFrom for NpmDependecyEntry {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "ata.npmDependecyEntry", |name, dec| {
-            match name {
-                "version" => json_unmarshal_decode(dec, &mut self.version)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = NpmDependecyEntry::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("ata" "npmDependecyEntry" NpmDependecyEntry {
+    version: "version" plain,
+});
 
-impl UnmarshalerFrom for NpmLock {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "ata.npmLock", |name, dec| {
-            match name {
-                "dependencies" => json_unmarshal_decode(dec, &mut self.dependencies)?,
-                "packages" => json_unmarshal_decode(dec, &mut self.packages)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = NpmLock::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("ata" "npmLock" NpmLock {
+    dependencies: "dependencies" plain,
+    packages: "packages" plain,
+});
 
 impl TypingsInstaller {
     // Go: project/ata/ata.go:414 processCacheLocation
@@ -1130,7 +1065,7 @@ impl TypingsInstaller {
             // ts#64299
             let resolver = module::new_resolver(module::ResolverOptions {
                 host: Some(host),
-                compiler_options: Some(Rc::new(CompilerOptions {
+                compiler_options: Some(Arc::new(CompilerOptions {
                     module_resolution: ModuleResolutionKind::NODE_NEXT,
                     ..CompilerOptions::default()
                 })),

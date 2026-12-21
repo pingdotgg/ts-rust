@@ -6,7 +6,7 @@ use crate::frontend::stringutil_ls;
 use crate::spanmap::Feature;
 
 impl LanguageService {
-    // Go: ls/inlay_hints.go:25 ProvideInlayHint
+    // Go: ls/inlay_hints.go:24 ProvideInlayHint
     pub fn provide_inlay_hint(
         &self,
         ctx: &Context,
@@ -65,7 +65,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/inlay_hints.go:61 inlayHintState
+// Go: ls/inlay_hints.go:60 inlayHintState
 // PORT: Go `checker *checker.Checker` is the leased checker, borrowed for the
 // request (`&mut Checker`).
 struct InlayHintState<'a> {
@@ -79,7 +79,7 @@ struct InlayHintState<'a> {
     result: Vec<lsproto::InlayHint>,
 }
 
-// Go: ls/inlay_hints.go:830 parameterInfo
+// Go: ls/inlay_hints.go:856 parameterInfo
 struct ParameterInfo {
     parameter: Node,
     name: String,
@@ -87,7 +87,7 @@ struct ParameterInfo {
 }
 
 impl InlayHintState<'_> {
-    // Go: ls/inlay_hints.go:72 inlayHintState.visit
+    // Go: ls/inlay_hints.go:71 inlayHintState.visit
     fn visit(&mut self, node: Node) -> bool {
         if node.is_nil()
             || node.end() - node.pos() == 0
@@ -116,7 +116,7 @@ impl InlayHintState<'_> {
             return false;
         }
 
-        if is_type_node(node) && !is_expression_with_type_arguments(node) {
+        if is_type_node(node) {
             return false;
         }
 
@@ -164,7 +164,7 @@ impl InlayHintState<'_> {
         node.for_each_child(|child| self.visit(child))
     }
 
-    // Go: ls/inlay_hints.go:117 inlayHintState.visitFunctionDeclarationLikeForReturnType
+    // Go: ls/inlay_hints.go:116 inlayHintState.visitFunctionDeclarationLikeForReturnType
     // FunctionDeclaration | MethodDeclaration | GetAccessor | FunctionExpression | ArrowFunction
     fn visit_function_declaration_like_for_return_type(&mut self, decl: Node) {
         if is_arrow_function(decl) {
@@ -187,7 +187,7 @@ impl InlayHintState<'_> {
             .checker
             .get_type_predicate_of_signature_exported(signature);
 
-        if type_predicate.is_some() && self.checker.pred(type_predicate).type_().is_some() {
+        if type_predicate.is_some() && type_predicate.type_().is_some() {
             let hint_parts = self.type_predicate_to_inlay_hint_parts(type_predicate);
             let position = self.get_type_annotation_position(decl);
             self.add_type_hints(hint_parts, position);
@@ -197,7 +197,7 @@ impl InlayHintState<'_> {
         let return_type = self
             .checker
             .get_return_type_of_signature_exported(signature);
-        if is_module_reference_type(&*self.checker, return_type) {
+        if is_module_reference_type(return_type) {
             return;
         }
 
@@ -206,7 +206,7 @@ impl InlayHintState<'_> {
         self.add_type_hints(hint_parts, position);
     }
 
-    // Go: ls/inlay_hints.go:151 inlayHintState.visitCallOrNewExpression
+    // Go: ls/inlay_hints.go:150 inlayHintState.visitCallOrNewExpression
     fn visit_call_or_new_expression(&mut self, expr: Node) {
         let args = expr.arguments();
         if args.is_empty() {
@@ -218,47 +218,58 @@ impl InlayHintState<'_> {
             return;
         }
 
+        // A spread makes the effective argument count unknown, but explicit arguments after the last
+        // spread still have a known offset from the end.
+        let mut argument_count = args.len() as i32;
+        let mut last_spread_index: i32 = -1;
+        for (i, arg) in args.iter().enumerate() {
+            if is_spread_element(skip_parentheses(arg)) {
+                argument_count = -1;
+                last_spread_index = i as i32;
+            }
+        }
         let mut signature_param_pos: i32 = 0;
-        for original_arg in args {
+        let mut has_uncertain_tuple_spread = false;
+        for (i, original_arg) in args.iter().enumerate() {
+            let i = i as i32;
             let arg = skip_parentheses(original_arg);
+            let mut spread_args: i32 = 0;
+            let mut skip_spread_hint = false;
+            if is_spread_element(arg) {
+                let spread_type = self.checker.get_type_at_location(arg.expression());
+                if self.checker.is_tuple_type(spread_type) {
+                    let tuple_type = spread_type.target().as_tuple_type();
+                    spread_args = get_required_tuple_element_count(tuple_type);
+                    // Optional or variable tuple elements make subsequent positional hints ambiguous.
+                    has_uncertain_tuple_spread = has_uncertain_tuple_spread
+                        || spread_args < tuple_type.element_infos().len() as i32;
+                    skip_spread_hint = tuple_type.fixed_length() == 0;
+                }
+            }
             if should_show_literal_parameter_name_hints_only(&self.preferences)
                 && !is_hintable_literal(arg)
             {
                 signature_param_pos += 1;
                 continue;
             }
-
-            let mut spread_args: i32 = 0;
-            if is_spread_element(arg) {
-                let spread_type = self.checker.get_type_at_location(arg.expression());
-                if self.checker.is_tuple_type(spread_type) {
-                    let target = self.checker.ty(spread_type).target();
-                    let element_flags = self.checker.ty(target).as_tuple_type().element_flags();
-                    let fixed_length = self.checker.ty(target).as_tuple_type().fixed_length();
-                    if fixed_length == 0 {
-                        continue;
-                    }
-                    // PORT: Go `slices.IndexFunc`, -1 when no element matches.
-                    let first_optional_index = element_flags
-                        .iter()
-                        .position(|f| !f.intersects(ElementFlags::REQUIRED))
-                        .map_or(-1, |i| i as i32);
-                    let required_args = if first_optional_index < 0 {
-                        fixed_length
-                    } else {
-                        first_optional_index
-                    };
-                    if required_args > 0 {
-                        spread_args = required_args;
-                    }
-                }
+            if skip_spread_hint {
+                continue;
             }
 
-            let identifier_info =
-                self.get_parameter_identifier_info_at_position(signature, signature_param_pos);
+            let mut offset_from_end: i32 = -1;
+            if last_spread_index >= 0 && i > last_spread_index {
+                offset_from_end = args.len() as i32 - i;
+            }
+            let identifier_info = self.get_parameter_identifier_info_at_position(
+                signature,
+                signature_param_pos,
+                argument_count,
+                offset_from_end,
+                has_uncertain_tuple_spread && !is_spread_element(arg),
+            );
             signature_param_pos += if spread_args > 0 { spread_args } else { 1 };
             let Some(identifier_info) = identifier_info else {
-                return;
+                continue;
             };
 
             let parameter = identifier_info.parameter;
@@ -289,7 +300,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:217 inlayHintState.visitEnumMember
+    // Go: ls/inlay_hints.go:227 inlayHintState.visitEnumMember
     fn visit_enum_member(&mut self, member: Node) {
         if member.initializer().is_some() {
             return;
@@ -301,12 +312,12 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:228 inlayHintState.visitVariableLikeDeclaration
+    // Go: ls/inlay_hints.go:238 inlayHintState.visitVariableLikeDeclaration
     fn visit_variable_like_declaration(&mut self, decl: Node) {
         if decl.initializer().is_nil()
             && !(is_property_declaration(decl) && {
                 let t = self.checker.get_type_at_location(decl);
-                !self.checker.ty(t).flags().intersects(TypeFlags::ANY)
+                !t.flags().intersects(TypeFlags::ANY)
             })
             || is_binding_pattern(decl.name())
             || (is_variable_declaration(decl) && !is_hintable_declaration(decl))
@@ -320,7 +331,7 @@ impl InlayHintState<'_> {
         }
 
         let declaration_type = self.checker.get_type_at_location(decl);
-        if is_module_reference_type(&*self.checker, declaration_type) {
+        if is_module_reference_type(declaration_type) {
             return;
         }
 
@@ -351,7 +362,7 @@ impl InlayHintState<'_> {
         self.add_type_hints(hint_parts, decl.name().end());
     }
 
-    // Go: ls/inlay_hints.go:264 inlayHintState.visitFunctionLikeForParameterType
+    // Go: ls/inlay_hints.go:274 inlayHintState.visitFunctionLikeForParameterType
     fn visit_function_like_for_parameter_type(&mut self, node: Node) {
         let signature = self.checker.get_signature_from_declaration_exported(node);
         if signature.is_nil() {
@@ -363,9 +374,9 @@ impl InlayHintState<'_> {
             if is_hintable_declaration(param) {
                 let symbol;
                 if is_this_parameter(param) {
-                    symbol = self.checker.sig(signature).this_parameter();
+                    symbol = signature.this_parameter();
                 } else {
-                    symbol = self.checker.sig(signature).parameters()[pos];
+                    symbol = signature.parameters()[pos];
                 }
                 self.add_parameter_type_hint(param, symbol);
             }
@@ -376,7 +387,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:288 inlayHintState.addParameterTypeHint
+    // Go: ls/inlay_hints.go:298 inlayHintState.addParameterTypeHint
     fn add_parameter_type_hint(&mut self, node: Node, symbol: SymbolId) {
         let type_annotation = node.type_();
         if type_annotation.is_some() || symbol.is_nil() {
@@ -395,12 +406,12 @@ impl InlayHintState<'_> {
         self.add_type_hints(type_hints, pos);
     }
 
-    // Go: ls/inlay_hints.go:306 inlayHintState.getParameterDeclarationTypeHints
+    // Go: ls/inlay_hints.go:316 inlayHintState.getParameterDeclarationTypeHints
     fn get_parameter_declaration_type_hints(
         &mut self,
         symbol: SymbolId,
     ) -> Option<lsproto::StringOrInlayHintLabelParts> {
-        let value_declaration = self.checker.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if value_declaration.is_nil() || !is_parameter_declaration(value_declaration) {
             return None;
         }
@@ -408,14 +419,14 @@ impl InlayHintState<'_> {
         let signature_param_type = self
             .checker
             .get_type_of_symbol_at_location(symbol, value_declaration);
-        if is_module_reference_type(&*self.checker, signature_param_type) {
+        if is_module_reference_type(signature_param_type) {
             return None;
         }
 
         Some(self.type_to_inlay_hint_parts(signature_param_type))
     }
 
-    // Go: ls/inlay_hints.go:320 inlayHintState.typeToInlayHintParts
+    // Go: ls/inlay_hints.go:330 inlayHintState.typeToInlayHintParts
     // PORT: Go `c.TypeToTypeNode(t, nil, flags, idToSymbol)` shares
     // `idToSymbol` with the node builder, which fills it. The Rust builder owns
     // its map, so this inlines the wrapper body (`getNodeBuilderEx` plus
@@ -444,7 +455,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:332 inlayHintState.typePredicateToInlayHintParts
+    // Go: ls/inlay_hints.go:342 inlayHintState.typePredicateToInlayHintParts
     // PORT: see type_to_inlay_hint_parts about `idToSymbol`.
     fn type_predicate_to_inlay_hint_parts(
         &mut self,
@@ -474,7 +485,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:344 inlayHintState.addTypeHints
+    // Go: ls/inlay_hints.go:354 inlayHintState.addTypeHints
     fn add_type_hints(&mut self, hint: lsproto::StringOrInlayHintLabelParts, position: i32) {
         let (lsp_position, fidelity) =
             self.converters
@@ -507,7 +518,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // Go: ls/inlay_hints.go:362 inlayHintState.addEnumMemberValueHints
+    // Go: ls/inlay_hints.go:372 inlayHintState.addEnumMemberValueHints
     fn add_enum_member_value_hints(&mut self, text: &str, position: i32) {
         let (lsp_position, fidelity) =
             self.converters
@@ -526,7 +537,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // Go: ls/inlay_hints.go:376 inlayHintState.addParameterHints
+    // Go: ls/inlay_hints.go:386 inlayHintState.addParameterHints
     fn add_parameter_hints(
         &mut self,
         text: &str,
@@ -570,7 +581,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // Go: ls/inlay_hints.go:443 inlayHintState.getInlayHintLabelParts
+    // Go: ls/inlay_hints.go:453 inlayHintState.getInlayHintLabelParts
     // PORT: the Go closures `visitForDisplayParts`, `visitDisplayPartList` and
     // `visitParametersAndTypeParameters` are methods below. They take the
     // captured `parts` and `idToSymbol` as parameters. Go returns
@@ -586,7 +597,7 @@ impl InlayHintState<'_> {
         parts.into_iter().map(Some).collect()
     }
 
-    // Go: ls/inlay_hints.go:450 visitForDisplayParts (closure in getInlayHintLabelParts)
+    // Go: ls/inlay_hints.go:460 visitForDisplayParts (closure in getInlayHintLabelParts)
     fn visit_for_display_parts(
         &self,
         node: Node,
@@ -613,8 +624,8 @@ impl InlayHintState<'_> {
                 let identifier_text = node.text();
                 let mut name = Node::NIL;
                 let symbol = id_to_symbol.get(&node).copied().unwrap_or(SymbolId::NIL);
-                if symbol.is_some() && !self.checker.sym(symbol).declarations.is_empty() {
-                    name = get_name_of_declaration(self.checker.sym(symbol).declarations[0]);
+                if symbol.is_some() && !symbol.declarations().is_empty() {
+                    name = get_name_of_declaration(symbol.declarations()[0]);
                 }
                 if name.is_some() {
                     parts.push(self.get_node_display_part(identifier_text, name));
@@ -859,6 +870,23 @@ impl InlayHintState<'_> {
                     self.visit_for_display_parts(node.type_(), id_to_symbol, parts);
                 }
             }
+            SyntaxKind::GetAccessor | SyntaxKind::SetAccessor => {
+                if !node.modifier_nodes().is_empty() {
+                    self.visit_display_part_list(node.modifier_nodes(), " ", id_to_symbol, parts);
+                    parts.push(label_part(" "));
+                }
+                if node.kind() == SyntaxKind::GetAccessor {
+                    parts.push(label_part("get "));
+                } else {
+                    parts.push(label_part("set "));
+                }
+                self.visit_for_display_parts(node.name(), id_to_symbol, parts);
+                self.visit_parameters_and_type_parameters(node, id_to_symbol, parts);
+                if node.type_().is_some() {
+                    parts.push(label_part(": "));
+                    self.visit_for_display_parts(node.type_(), id_to_symbol, parts);
+                }
+            }
             SyntaxKind::CallSignature => {
                 self.visit_parameters_and_type_parameters(node, id_to_symbol, parts);
                 if node.type_().is_some() {
@@ -934,7 +962,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:765 visitDisplayPartList (closure in getInlayHintLabelParts)
+    // Go: ls/inlay_hints.go:791 visitDisplayPartList (closure in getInlayHintLabelParts)
     fn visit_display_part_list(
         &self,
         nodes: NodeSlice,
@@ -950,7 +978,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // Go: ls/inlay_hints.go:774 visitParametersAndTypeParameters (closure in getInlayHintLabelParts)
+    // Go: ls/inlay_hints.go:800 visitParametersAndTypeParameters (closure in getInlayHintLabelParts)
     fn visit_parameters_and_type_parameters(
         &self,
         node: Node,
@@ -967,7 +995,7 @@ impl InlayHintState<'_> {
         parts.push(label_part(")"));
     }
 
-    // Go: ls/inlay_hints.go:789 inlayHintState.getNodeDisplayPart
+    // Go: ls/inlay_hints.go:815 inlayHintState.getNodeDisplayPart
     fn get_node_display_part(&self, text: &str, node: Node) -> lsproto::InlayHintLabelPart {
         let file = get_source_file_of_node(node);
         let pos = astnav::get_start_of_node(node, file, false /*includeJSDoc*/);
@@ -993,7 +1021,7 @@ impl InlayHintState<'_> {
         part
     }
 
-    // Go: ls/inlay_hints.go:806 inlayHintState.getLiteralText
+    // Go: ls/inlay_hints.go:832 inlayHintState.getLiteralText
     fn get_literal_text(&self, node: Node) -> String {
         match node.kind() {
             SyntaxKind::StringLiteral => {
@@ -1022,22 +1050,25 @@ impl InlayHintState<'_> {
         node.text().to_string()
     }
 
-    // Go: ls/inlay_hints.go:836 inlayHintState.getParameterIdentifierInfoAtPosition
+    // Go: ls/inlay_hints.go:862 inlayHintState.getParameterIdentifierInfoAtPosition
     fn get_parameter_identifier_info_at_position(
         &mut self,
         signature: SignatureId,
         pos: i32,
+        argument_count: i32,
+        offset_from_end: i32,
+        uncertain_tuple_spread: bool,
     ) -> Option<ParameterInfo> {
-        let parameters = self.checker.sig(signature).parameters().to_vec();
-        let param_count = parameters.len() as i32
-            - if self.checker.sig(signature).has_rest_parameter() {
-                1
-            } else {
-                0
-            };
+        let parameters = signature.parameters();
+        let param_count =
+            parameters.len() as i32 - if signature.has_rest_parameter() { 1 } else { 0 };
         if pos < param_count {
+            // In g(a, b?, ...rest), g(...x, "end") can't assign "end" to b when x is [number, number?].
+            if uncertain_tuple_spread {
+                return None;
+            }
             let param = parameters[pos as usize];
-            let param_id = get_parameter_declaration_identifier(&self.checker.symbols, param);
+            let param_id = get_parameter_declaration_identifier(param);
             if param_id.is_nil() {
                 return None;
             }
@@ -1052,7 +1083,7 @@ impl InlayHintState<'_> {
         let mut rest_id = Node::NIL;
         if param_count < parameters.len() as i32 {
             rest_parameter = parameters[param_count as usize];
-            rest_id = get_parameter_declaration_identifier(&self.checker.symbols, rest_parameter);
+            rest_id = get_parameter_declaration_identifier(rest_parameter);
         }
         if rest_id.is_nil() {
             return None;
@@ -1060,21 +1091,48 @@ impl InlayHintState<'_> {
 
         let rest_type = self.checker.get_type_of_symbol_exported(rest_parameter);
         if self.checker.is_tuple_type(rest_type) {
-            let target = self.checker.ty(rest_type).target();
-            let element_infos = self
-                .checker
-                .ty(target)
-                .as_tuple_type()
-                .element_infos()
-                .to_vec();
-            let mut associated_names: Vec<Node> = Vec::with_capacity(element_infos.len());
-            for element_info in &element_infos {
-                let labeled_element = element_info.labeled_declaration();
-                associated_names.push(labeled_element);
+            let tuple_type = rest_type.target().as_tuple_type();
+            let element_infos = tuple_type.element_infos();
+            let element_count = element_infos.len() as i32;
+            let mut index = pos - param_count;
+            let rest_argument_count = argument_count - param_count;
+            let first_variable_index = tuple_type.fixed_length();
+            let trailing_fixed_count = get_end_element_count(tuple_type, ElementFlags::FIXED);
+            // Optional trailing elements may be omitted, so only required ones can be aligned from the end.
+            let required_trailing_count = get_end_element_count(tuple_type, ElementFlags::REQUIRED);
+            // With [...head: T, first?: number], optional<T>(...x, 1) might consume 1 in T.
+            if uncertain_tuple_spread
+                && (offset_from_end <= 0 || offset_from_end > required_trailing_count)
+            {
+                return None;
             }
-            let index = pos - param_count;
-            if index < associated_names.len() as i32 {
-                let associated_name = associated_names[index as usize];
+            let variable_count = element_count - first_variable_index - trailing_fixed_count;
+            if trailing_fixed_count > 0 && variable_count > 0 {
+                if offset_from_end > 0 && offset_from_end <= required_trailing_count {
+                    // In [...middle: string[], last: string], f(...xs, "end") has a known last argument.
+                    index = element_count - offset_from_end;
+                } else if offset_from_end > trailing_fixed_count {
+                    // In f(...xs, "middle", "end"), "middle" cannot be the trailing last element.
+                    return None;
+                } else if argument_count >= 0
+                    && rest_argument_count >= first_variable_index + trailing_fixed_count
+                {
+                    // With no spread, [...middle: string[], last: string] assigns the last argument to last.
+                    let trailing_start = rest_argument_count - trailing_fixed_count;
+                    if index >= trailing_start {
+                        // fn(true, 1, "a", "b", "end") associates "end" with last, not middle.
+                        index = element_count - (rest_argument_count - index);
+                    } else if index >= first_variable_index
+                        && (variable_count > 1 || index > first_variable_index)
+                    {
+                        // In [...middle: string[], last: string], only the first middle argument gets a hint;
+                        // with multiple variadics, none can be assigned to a particular rest element.
+                        return None;
+                    }
+                }
+            }
+            if index < element_count {
+                let associated_name = element_infos[index as usize].labeled_declaration();
                 if associated_name.is_some() {
                     crate::go_assert!(is_identifier(associated_name.name()));
                     let is_rest_tuple_element;
@@ -1094,17 +1152,21 @@ impl InlayHintState<'_> {
             return None;
         }
 
+        // In g(...x, "end") with x: [number, number?], the rest position of "end" is uncertain.
+        if uncertain_tuple_spread {
+            return None;
+        }
         if pos == param_count {
             return Some(ParameterInfo {
                 parameter: rest_id,
-                name: self.checker.sym(rest_parameter).name.as_str().to_string(),
+                name: rest_parameter.name().to_string(),
                 is_rest_parameter: true,
             });
         }
         None
     }
 
-    // Go: ls/inlay_hints.go:918 inlayHintState.leadingCommentsContainsParameterName
+    // Go: ls/inlay_hints.go:981 inlayHintState.leadingCommentsContainsParameterName
     fn leading_comments_contains_parameter_name(&self, node: Node, name: &str) -> bool {
         if !is_identifier_text(name, source_file_info(self.file).language_variant) {
             return false;
@@ -1125,7 +1187,7 @@ impl InlayHintState<'_> {
         false
     }
 
-    // Go: ls/inlay_hints.go:937 inlayHintState.getTypeAnnotationPosition
+    // Go: ls/inlay_hints.go:1000 inlayHintState.getTypeAnnotationPosition
     fn get_type_annotation_position(&self, decl: Node) -> i32 {
         let close_paren_token =
             astnav::find_child_of_kind(decl, SyntaxKind::CloseParenToken, self.file);
@@ -1145,7 +1207,7 @@ fn label_part(value: &str) -> lsproto::InlayHintLabelPart {
     }
 }
 
-// Go: ls/inlay_hints.go:398 shouldShowParameterNameHints
+// Go: ls/inlay_hints.go:408 shouldShowParameterNameHints
 fn should_show_parameter_name_hints(preferences: &lsutil::InlayHintsPreferences) -> bool {
     preferences.include_inlay_parameter_name_hints
         == lsutil::IncludeInlayParameterNameHints::LITERALS
@@ -1153,7 +1215,7 @@ fn should_show_parameter_name_hints(preferences: &lsutil::InlayHintsPreferences)
             == lsutil::IncludeInlayParameterNameHints::ALL
 }
 
-// Go: ls/inlay_hints.go:403 shouldShowLiteralParameterNameHintsOnly
+// Go: ls/inlay_hints.go:413 shouldShowLiteralParameterNameHintsOnly
 fn should_show_literal_parameter_name_hints_only(
     preferences: &lsutil::InlayHintsPreferences,
 ) -> bool {
@@ -1161,7 +1223,7 @@ fn should_show_literal_parameter_name_hints_only(
         == lsutil::IncludeInlayParameterNameHints::LITERALS
 }
 
-// Go: ls/inlay_hints.go:408 isSignatureSupportingReturnAnnotation
+// Go: ls/inlay_hints.go:418 isSignatureSupportingReturnAnnotation
 // node is FunctionDeclaration | ArrowFunction | FunctionExpression | MethodDeclaration | GetAccessor
 fn is_signature_supporting_return_annotation(node: Node) -> bool {
     is_arrow_function(node)
@@ -1171,7 +1233,7 @@ fn is_signature_supporting_return_annotation(node: Node) -> bool {
         || is_get_accessor_declaration(node)
 }
 
-// Go: ls/inlay_hints.go:413 isHintableDeclaration
+// Go: ls/inlay_hints.go:423 isHintableDeclaration
 fn is_hintable_declaration(node: Node) -> bool {
     if (is_part_of_parameter_declaration(node)
         || is_variable_declaration(node) && is_var_const(node))
@@ -1186,7 +1248,7 @@ fn is_hintable_declaration(node: Node) -> bool {
     true
 }
 
-// Go: ls/inlay_hints.go:423 isHintableLiteral
+// Go: ls/inlay_hints.go:433 isHintableLiteral
 // PORT: Go calls `ast.IsInfinityOrNaNString`, which has no ast port; the
 // checker port `is_infinity_or_nan_string` has the same body.
 fn is_hintable_literal(node: Node) -> bool {
@@ -1213,18 +1275,15 @@ fn is_hintable_literal(node: Node) -> bool {
     is_literal_expression(node)
 }
 
-// Go: ls/inlay_hints.go:438 isModuleReferenceType
-// PORT: types and symbols live in the checker arenas, so the checker is a parameter.
-fn is_module_reference_type(c: &Checker, t: TypeId) -> bool {
-    let symbol = c.ty(t).symbol();
-    symbol.is_some() && c.sym(symbol).flags.intersects(SymbolFlags::MODULE)
+// Go: ls/inlay_hints.go:448 isModuleReferenceType
+fn is_module_reference_type(t: TypeId) -> bool {
+    let symbol = t.symbol();
+    symbol.is_some() && symbol.flags().intersects(SymbolFlags::MODULE)
 }
 
-// Go: ls/inlay_hints.go:901 getParameterDeclarationIdentifier
-// PORT: symbols live in the checker arena, so it is a parameter (PORTING
-// "Names": functions that take a symbol get `symbols: &SymbolArena`).
-fn get_parameter_declaration_identifier(symbols: &SymbolArena, symbol: SymbolId) -> Node {
-    let value_declaration = symbols.sym(symbol).value_declaration;
+// Go: ls/inlay_hints.go:964 getParameterDeclarationIdentifier
+fn get_parameter_declaration_identifier(symbol: SymbolId) -> Node {
+    let value_declaration = symbol.value_declaration();
     if value_declaration.is_some()
         && is_parameter_declaration(value_declaration)
         && is_identifier(value_declaration.name())
@@ -1234,7 +1293,7 @@ fn get_parameter_declaration_identifier(symbols: &SymbolArena, symbol: SymbolId)
     Node::NIL
 }
 
-// Go: ls/inlay_hints.go:908 identifierOrAccessExpressionPostfixMatchesParameterName
+// Go: ls/inlay_hints.go:971 identifierOrAccessExpressionPostfixMatchesParameterName
 fn identifier_or_access_expression_postfix_matches_parameter_name(
     expr: Node,
     parameter_name: &str,
@@ -1248,7 +1307,7 @@ fn identifier_or_access_expression_postfix_matches_parameter_name(
     false
 }
 
-// Go: ls/inlay_hints.go:945 isAnyInlayHintEnabled
+// Go: ls/inlay_hints.go:1008 isAnyInlayHintEnabled
 fn is_any_inlay_hint_enabled(preferences: &lsutil::InlayHintsPreferences) -> bool {
     preferences.include_inlay_parameter_name_hints != lsutil::IncludeInlayParameterNameHints::NONE
         || preferences

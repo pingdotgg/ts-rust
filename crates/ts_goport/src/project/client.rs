@@ -6,7 +6,7 @@
 
 use crate::project::prelude::*;
 
-// Go: project/client.go:11 Client
+// Go: project/client.go:13 Client
 // PORT: `watchers []*lsproto.FileSystemWatcher` is `&[..]` (PORTING
 // "Types"). `params *lsproto.PublishDiagnosticsParams` is passed by value,
 // because the server moves it into the outgoing notification. `args ...any`
@@ -19,11 +19,11 @@ pub trait Client {
         watchers: &[lsproto::FileSystemWatcher],
     ) -> Result<(), GoError>;
     fn unwatch_files(&self, ctx: &Context, id: WatcherID) -> Result<(), GoError>;
-    // tsgo#4712
-    fn register_content_mapper_extensions(
+    // tsgo#4712, ts#65047
+    fn register_content_mapper_selectors(
         &self,
         ctx: &Context,
-        extensions: &[String],
+        selectors: &[ContentMapperSelector],
     ) -> Result<(), GoError>;
     fn refresh_diagnostics(&self, ctx: &Context) -> Result<(), GoError>;
     fn publish_diagnostics(
@@ -45,4 +45,19 @@ pub trait Client {
     fn set_locale(&self, locale: &str);
     // GetLocale returns the current display locale for diagnostic messages.
     fn get_locale(&self) -> locale::Locale;
+}
+
+// Go: project/client.go:31 ContentMapperSelector (ts#65047)
+// PORT: the order of the fields is the order of Go
+// `compareContentMapperSelectors` (client.go:41), so the derived `Ord` is it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ContentMapperSelector {
+    pub base: String, // Empty for workspace-independent patterns.
+    pub pattern: String,
+    pub extension: String, // Used for conservative file-operation filters.
+}
+
+// Go: project/client.go:37 ContentMapperExtensionPattern (ts#65047)
+pub fn content_mapper_extension_pattern(extension: &str) -> String {
+    format!("**/*{extension}")
 }

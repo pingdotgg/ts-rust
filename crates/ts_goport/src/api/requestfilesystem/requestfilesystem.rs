@@ -13,18 +13,18 @@
 
 use crate::prelude::*;
 
-use super::filechanges::add_file_changes;
+use super::filechanges::{add_file_changes, add_rebase_file_changes};
 use super::pathtree::{
     RequestDirectory, RequestEntry, RequestFallback, RequestFile, RequestInfo, RequestPathNode,
     RequestPathNodeRef, RequestSymlinkEntry, compose_request_paths, contains_file_ancestor, ensure,
     first_symlink, lookup, request_path_contains, walk_symlinks,
 };
-use crate::frontend::json::{JsonDecoder, JsonError, UnmarshalerFrom, json_unmarshal_decode};
-use crate::frontend::json_ext::{self, go_type_name, unmarshal_struct_fields};
+use crate::frontend::json_shape::Json;
 use crate::frontend::tspath;
 use crate::frontend::vfs::{self, Fs as _};
 use crate::gostd::{GoError, errors, strconv};
 use crate::project::{self, FileHandle as _};
+use goport_util::json_struct;
 use std::borrow::Cow;
 use std::time::SystemTime;
 
@@ -38,6 +38,8 @@ impl Kind {
     pub const FULL: Kind = Kind(Cow::Borrowed("full"));
     // KindLayer checks the supplied filesystem before falling back to the host.
     pub const LAYER: Kind = Kind(Cow::Borrowed("layer"));
+    // KindSnapshot overlays a retained snapshot's request entries before applying an optional filesystem.
+    pub const SNAPSHOT: Kind = Kind(Cow::Borrowed("snapshot"));
 }
 
 impl std::fmt::Display for Kind {
@@ -46,14 +48,7 @@ impl std::fmt::Display for Kind {
     }
 }
 
-impl UnmarshalerFrom for Kind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut s = String::new();
-        json_ext::unmarshal_string_as(dec, &mut s, &go_type_name::<Self>())?;
-        self.0 = Cow::Owned(s);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, Kind, "requestfilesystem.Kind");
 
 // Go: api/requestfilesystem/requestfilesystem.go RequestDirectoryEntries
 // RequestDirectoryEntries is a cached directory listing. Entry names are
@@ -84,6 +79,10 @@ pub struct RequestSymlink {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RequestFileSystem {
     pub kind: Kind,
+    // Snapshot identifies the retained snapshot supplying request entries for KindSnapshot.
+    pub snapshot: u64,
+    // FileSystem is an optional layer or full filesystem applied on top of KindSnapshot.
+    pub file_system: Option<Box<RequestFileSystem>>,
     // Files maps file names to their complete contents.
     pub files: FxHashMap<String, String>,
     // Directories maps directory names to complete listing results. Directory
@@ -96,66 +95,36 @@ pub struct RequestFileSystem {
     pub removed_paths: Vec<String>,
 }
 
-// PORT: Go v2 default struct unmarshal of the tagged request structs. The api
-// only decodes them, so no marshalers are written.
-impl UnmarshalerFrom for RequestDirectoryEntries {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(
-            dec,
-            "requestfilesystem.RequestDirectoryEntries",
-            |name, dec| {
-                match name {
-                    "files" => json_unmarshal_decode(dec, &mut self.files)?,
-                    "directories" => json_unmarshal_decode(dec, &mut self.directories)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            },
-        )?;
-        if !is_object {
-            *self = RequestDirectoryEntries::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("requestfilesystem" RequestDirectoryEntries {
+    files: "files" plain,
+    directories: "directories" plain,
+});
 
-impl UnmarshalerFrom for RequestSymlink {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "requestfilesystem.RequestSymlink", |name, dec| {
-                match name {
-                    "target" => json_unmarshal_decode(dec, &mut self.target)?,
-                    "host" => json_unmarshal_decode(dec, &mut self.host)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = RequestSymlink::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("requestfilesystem" RequestSymlink {
+    target: "target" plain,
+    host: "host" omitempty,
+});
 
-impl UnmarshalerFrom for RequestFileSystem {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "requestfilesystem.RequestFileSystem", |name, dec| {
-                match name {
-                    "kind" => json_unmarshal_decode(dec, &mut self.kind)?,
-                    "files" => json_unmarshal_decode(dec, &mut self.files)?,
-                    "directories" => json_unmarshal_decode(dec, &mut self.directories)?,
-                    "symlinks" => json_unmarshal_decode(dec, &mut self.symlinks)?,
-                    "removedPaths" => json_unmarshal_decode(dec, &mut self.removed_paths)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = RequestFileSystem::default();
-        }
-        Ok(())
-    }
+json_struct!("requestfilesystem" RequestFileSystem {
+    kind: "kind" plain,
+    snapshot: "snapshot" omitempty,
+    file_system: "fileSystem" omitempty,
+    files: "files" plain,
+    directories: "directories" omitempty,
+    symlinks: "symlinks" omitempty,
+    removed_paths: "removedPaths" omitempty,
+});
+
+// Go: api/requestfilesystem/requestfilesystem.go:64 RequestFileSystem.ReplacesFileSystem
+// ReplacesFileSystem reports whether the request includes an explicit full replacement.
+pub fn replaces_file_system(request: Option<&RequestFileSystem>) -> bool {
+    request.is_some_and(|r| {
+        r.kind == Kind::FULL
+            || r.kind == Kind::SNAPSHOT
+                && r.file_system
+                    .as_ref()
+                    .is_some_and(|file_system| file_system.kind == Kind::FULL)
+    })
 }
 
 /// Go map keys in sorted order (see `RequestFileSystem`).
@@ -201,10 +170,12 @@ struct RequestPathLookup {
 // PORT: Go returns the `*requestFileSystem` pointer; the port returns a copy
 // (the fields are shared handles).
 pub fn get_request_file_system(file_system: &dyn vfs::Fs) -> Option<RequestFileSystemImpl> {
-    file_system
-        .as_any()?
-        .downcast_ref::<RequestFileSystemImpl>()
-        .cloned()
+    request_file_system_of(file_system).cloned()
+}
+
+/// `get_request_file_system` without the copy: its address is Go's pointer.
+fn request_file_system_of(file_system: &dyn vfs::Fs) -> Option<&RequestFileSystemImpl> {
+    file_system.as_any()?.downcast_ref()
 }
 
 // Go: api/requestfilesystem/requestfilesystem.go NewForUpdate
@@ -253,7 +224,68 @@ pub fn has_full_file_system(file_system: Option<&dyn vfs::Fs>) -> bool {
         .is_some_and(|request_file_system| request_file_system.kind == Kind::FULL)
 }
 
-// Go: api/requestfilesystem/requestfilesystem.go newRequestFileSystemWorker
+/// PORT: not in Go. Whether `file_system` is a layer that only gives files,
+/// and `visit` accepts the name of each file.
+pub fn is_layer_of_files(file_system: &dyn vfs::Fs, visit: &dyn Fn(&str) -> bool) -> bool {
+    fn has_only_files(node: &RequestPathNodeRef, visit: &dyn Fn(&str) -> bool) -> bool {
+        let node = node.borrow();
+        let is_right = match &node.entry {
+            None => true,
+            Some(RequestEntry::File(file)) => visit(&file.file_name),
+            Some(RequestEntry::Directory(directory)) => directory.listing.is_none(),
+            Some(RequestEntry::Symlink(_)) => false,
+        };
+        let mut children = node.children.iter().flat_map(FxHashMap::values);
+        is_right
+            && node.fallback != RequestFallback::Missing
+            && children.all(|child| has_only_files(child, visit))
+    }
+    request_file_system_of(file_system).is_some_and(|file_system| {
+        file_system.kind == Kind::LAYER && has_only_files(&file_system.paths, visit)
+    })
+}
+
+// Go: api/requestfilesystem/requestfilesystem.go:136 Rebase
+// Rebase reapplies fileSystem's request entries over base. baseContents is the
+// target snapshot's cached/editor view, used only to report changes relative to
+// that snapshot; it must not become part of the composed filesystem.
+pub fn rebase(
+    file_system: &dyn vfs::Fs,
+    base: Rc<dyn vfs::Fs>,
+    base_contents: &dyn vfs::Fs,
+    file_changes: &mut project::FileChangeSummary,
+) -> Rc<dyn vfs::Fs> {
+    let Some(source) = request_file_system_of(file_system) else {
+        return base;
+    };
+    let mut result = source.clone();
+    result.base = base.clone();
+    let target = request_file_system_of(&*base);
+    if let Some(target) = target {
+        result.base = target.base.clone();
+        if source.kind == Kind::LAYER {
+            result.paths = compose_request_paths(
+                Some(target.paths.clone()),
+                Some(&source.paths),
+                RequestFallback::Allowed,
+                source.use_case_sensitive_names,
+            )
+            .expect("a composed tree is non-nil");
+            result.kind = target.kind.clone();
+        }
+    }
+    if !target.is_some_and(|target| std::ptr::eq(source, target)) {
+        add_rebase_file_changes(file_changes, source, &*base, base_contents, &result);
+        // Listings need not expose every readable entry, so only a self-rebase can
+        // establish that a full replacement preserves all of the target's paths.
+        if source.kind == Kind::FULL {
+            file_changes.invalidate_all = true;
+        }
+    }
+    Rc::new(result)
+}
+
+// Go: api/requestfilesystem/requestfilesystem.go:169 newRequestFileSystemWorker
 pub fn new_request_file_system_worker(
     params: &RequestFileSystem,
     base: Rc<dyn vfs::Fs>,
@@ -362,8 +394,11 @@ pub fn new_request_file_system_worker(
         result.register_directory(directory_name);
     }
     for path in &params.removed_paths {
-        let path = result.to_path(&result.to_absolute_path(path));
-        ensure(&result.paths, &path).borrow_mut().fallback = RequestFallback::Missing;
+        let absolute_path = result.to_absolute_path(path);
+        let node = ensure(&result.paths, &result.to_path(&absolute_path));
+        let mut node = node.borrow_mut();
+        node.fallback = RequestFallback::Missing;
+        node.fallback_path = absolute_path;
     }
     result.paths = compose_request_paths(
         None,
@@ -402,14 +437,14 @@ impl RequestFileSystemImpl {
         fallback == RequestFallback::Missing
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:252 requestFileSystem.toAbsolutePath
+    // Go: api/requestfilesystem/requestfilesystem.go:302 requestFileSystem.toAbsolutePath
     // ts#64159: only `newRequestFileSystemWorker` calls it, for the names
     // of the request.
     fn to_absolute_path(&self, path: &str) -> String {
         self.to_absolute_path_from(path, &self.current_directory)
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:256 requestFileSystem.toAbsolutePathFrom
+    // Go: api/requestfilesystem/requestfilesystem.go:306 requestFileSystem.toAbsolutePathFrom
     // ts#64159: `tspath.ToRootedPath`, so an empty name or a URL name with
     // a query or fragment is a Go panic.
     fn to_absolute_path_from(&self, path: &str, current_directory: &str) -> String {
@@ -625,7 +660,7 @@ impl RequestFileSystemImpl {
         Some((self.base.clone(), resolved.path))
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:497 requestFileSystem.filterLocalEntries
+    // Go: api/requestfilesystem/requestfilesystem.go:547 requestFileSystem.filterLocalEntries
     // ts#64159: the names resolve with `ResolveDirectory` (:501).
     fn filter_local_entries(&self, directory_name: &str, entries: &vfs::Entries) -> vfs::Entries {
         let mut result = clone_entries(entries);
@@ -657,7 +692,7 @@ impl RequestFileSystemImpl {
         (entries, explicit, ok)
     }
 
-    // Go: api/requestfilesystem/requestfilesystem.go:569 requestFileSystem.removeEntries
+    // Go: api/requestfilesystem/requestfilesystem.go:619 requestFileSystem.removeEntries
     // ts#64159: the names resolve with `ResolveDirectory` (:573, :579).
     fn remove_entries(&self, directory_name: &str, entries: &vfs::Entries) -> vfs::Entries {
         let mut result = clone_entries(entries);

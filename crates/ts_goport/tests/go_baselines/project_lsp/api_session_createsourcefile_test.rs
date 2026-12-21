@@ -10,11 +10,6 @@
 //! `*ast.SourceFile` fields and methods are the `ast::source_file_*` reads
 //! of that node. Go compares `*ast.SourceFile` pointers; the port compares
 //! the root nodes.
-//!
-//! PORT (ts#64518): Go `newSourceFileDescriptor(lease.SourceFile())` reads
-//! the leased `*ast.SourceFile`. A leased file can be in no program, so the
-//! tests build the descriptor from the lease's parse record
-//! (`new_parsed_source_file_descriptor`), as the session does.
 
 use std::rc::Rc;
 
@@ -40,7 +35,7 @@ fn setup() -> (Rc<project::Session>, Rc<api::Session>) {
     (project_session, session)
 }
 
-// Go: session_createsourcefile_test.go:26 TestCreateSourceFile/text
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/text
 child_test! {
     fn text() {
         let (project_session, session) = setup();
@@ -52,7 +47,7 @@ child_test! {
 
         let source_file = lease.source_file();
         assert_eq!(ast::source_file_file_name(source_file), "/src/input.tsx");
-        assert_eq!(ast::source_file_info(source_file).path, "/src/input.tsx");
+        assert_eq!(ast::source_file_info(source_file).path().as_str(), "/src/input.tsx");
         assert_eq!(
             ast::source_file_text(source_file),
             "export const element = <div />;"
@@ -66,7 +61,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:45 TestCreateSourceFile/script kind override
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/script kind override
 child_test! {
     fn script_kind_override() {
         let (project_session, session) = setup();
@@ -87,7 +82,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:60 TestCreateSourceFile/shares parse cache with programs
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/shares parse cache with programs
 child_test! {
     fn shares_parse_cache_with_programs() {
         let (project_session, session) = setup();
@@ -122,7 +117,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:81 TestCreateSourceFile/lease release
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/lease release
 child_test! {
     fn lease_release() {
         let (project_session, session) = setup();
@@ -181,7 +176,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:125 TestCreateSourceFile/retain by descriptor (ts#64518)
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/retain by descriptor (ts#64518)
 // PORT: Go checks the parse cache with `SnapshotHost.AcquireExistingSourceFile`
 // (project/snapshothost.go:65), which the server lane ports in step 2; the
 // port checks it with the session's `acquire_cached_source_file`, which
@@ -197,7 +192,7 @@ child_test! {
             &CreateSourceFileOptions::default(),
         ));
         let source_file = created.source_file();
-        let descriptor = api::new_parsed_source_file_descriptor(created.parsed_source_file());
+        let descriptor = api::new_source_file_descriptor(created.source_file());
 
         let result = nil_error(session.handle_retain_source_file(&RetainSourceFileParams {
             file: descriptor.clone(),
@@ -220,7 +215,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:155 TestCreateSourceFile/retain cache miss (ts#64518)
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/retain cache miss (ts#64518)
 child_test! {
     fn retain_cache_miss() {
         let (project_session, session) = setup();
@@ -241,7 +236,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:170 TestCreateSourceFile/declaration symbol lookup (ts#64571, ts#64598)
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/declaration symbol lookup (ts#64571, ts#64598)
 child_test! {
     fn declaration_symbol_lookup() {
         let (project_session, session) = setup();
@@ -252,16 +247,25 @@ child_test! {
         ));
         let source_file = created.source_file();
         let table = api::encoder::get_node_index_table(source_file);
-        let descriptor = api::new_parsed_source_file_descriptor(created.parsed_source_file());
+        let descriptor = api::new_source_file_descriptor(created.source_file());
 
         let present = nil_error(session.handle_get_symbol_of_declaration(
             &GetSymbolOfDeclarationParams {
                 file: descriptor.clone(),
                 index: table.get_index(source_file.statements().get(0)),
             },
-        ));
+        ))
+        .expect("the symbol of the function");
         assert_eq!(present.name, "present");
         assert_eq!(present.reference.kind, SymbolOwnerKind::FILE);
+
+        let missing = nil_error(session.handle_get_symbol_of_declaration(
+            &GetSymbolOfDeclarationParams {
+                file: descriptor.clone(),
+                index: table.get_index(source_file.statements().get(0).body()),
+            },
+        ));
+        assert!(missing.is_none());
 
         // ts#64598 drops the Go check of the import declaration
         // ("has no binder symbol").
@@ -279,7 +283,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:201 TestCreateSourceFile/rejects stale node ID (ts#64518)
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/rejects stale node ID (ts#64518)
 child_test! {
     fn rejects_stale_node_id() {
         let (project_session, session) = setup();
@@ -288,7 +292,7 @@ child_test! {
             "export {};",
             &CreateSourceFileOptions::default(),
         ));
-        let mut descriptor = api::new_parsed_source_file_descriptor(created.parsed_source_file());
+        let mut descriptor = api::new_source_file_descriptor(created.source_file());
         descriptor.node_id = "0".to_string();
 
         error_contains(
@@ -301,7 +305,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:214 TestCreateSourceFile/rejects an evicted file after equal-key recreation (ts#64518)
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/rejects an evicted file after equal-key recreation (ts#64518)
 child_test! {
     fn rejects_an_evicted_file_after_equal_key_recreation() {
         let (project_session, session) = setup();
@@ -312,7 +316,7 @@ child_test! {
             source_text,
             &CreateSourceFileOptions::default(),
         ));
-        let stale_descriptor = api::new_parsed_source_file_descriptor(first.parsed_source_file());
+        let stale_descriptor = api::new_source_file_descriptor(first.source_file());
         first.release();
 
         let second = nil_error(session.create_source_file(
@@ -320,7 +324,7 @@ child_test! {
             source_text,
             &CreateSourceFileOptions::default(),
         ));
-        assert!(api::new_parsed_source_file_descriptor(second.parsed_source_file()).node_id != stale_descriptor.node_id);
+        assert!(api::new_source_file_descriptor(second.source_file()).node_id != stale_descriptor.node_id);
 
         error_contains(
             session.handle_retain_source_file(&RetainSourceFileParams {
@@ -334,7 +338,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:233 TestCreateSourceFile/unknown extension defaults to TypeScript
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/unknown extension defaults to TypeScript
 child_test! {
     fn unknown_extension_defaults_to_type_script() {
         let (project_session, session) = setup();
@@ -353,7 +357,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:248 TestCreateSourceFile/from file
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/from file
 child_test! {
     fn from_file() {
         let (project_session, session) = setup();
@@ -371,7 +375,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:258 TestCreateSourceFile/invalid script kind
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/invalid script kind
 child_test! {
     fn invalid_script_kind() {
         let (project_session, session) = setup();
@@ -390,7 +394,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:269 TestCreateSourceFile/missing file
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/missing file
 child_test! {
     fn missing_file() {
         let (project_session, session) = setup();
@@ -409,7 +413,7 @@ child_test! {
     }
 }
 
-// Go: session_createsourcefile_test.go:278 TestCreateSourceFile/empty file name (ts#64544)
+// Go: session_createsourcefile_test.go:15 TestCreateSourceFile/empty file name (ts#64544)
 child_test! {
     fn empty_file_name() {
         let (project_session, session) = setup();

@@ -14,7 +14,8 @@ use crate::contentmapper;
 use crate::frontend::core_ext::{
     ensure_script_kind_from_file_name, get_script_kind_from_file_name,
 };
-use crate::frontend::module::{AheadAnswer, AheadCall, KeyList};
+use crate::frontend::module::{AheadAnswer, AheadCall, AheadPackageJson, KeyList};
+use crate::frontend::packagejson::InfoCache;
 use crate::frontend::parser;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -247,7 +248,7 @@ impl CompilerHost {
     }
 }
 
-// Go: project/compilerhost.go:14 `var _ compiler.CompilerHost = (*compilerHost)(nil)`
+// Go: project/compilerhost.go:19 `var _ compiler.CompilerHost = (*compilerHost)(nil)`
 impl compiler::CompilerHost for CompilerHost {
     // Go: project/compilerhost.go:73 compilerHost.DefaultLibraryPath
     // DefaultLibraryPath implements compiler.CompilerHost.
@@ -259,12 +260,6 @@ impl compiler::CompilerHost for CompilerHost {
     // FS implements compiler.CompilerHost.
     fn fs(&self) -> Rc<dyn vfs::Fs> {
         self.source_fs.clone()
-    }
-
-    // PORT: not in Go (see `compiler::CompilerHost::without_fs_tracking`).
-    // The tracking comes back also when `f` panics (`SourceFS::without_tracking`).
-    fn without_fs_tracking(&self, f: &mut dyn FnMut()) {
-        self.source_fs.without_tracking(f);
     }
 
     // Go: project/compilerhost.go:86 compilerHost.GetCurrentDirectory (at 673a5f17d713; removed by ts#64159)
@@ -307,12 +302,7 @@ impl compiler::CompilerHost for CompilerHost {
     // Go: project/compilerhost.go:95 compilerHost.GetSourceFile
     // GetSourceFile implements compiler.CompilerHost. Files are cached in parseCache
     // and acquired immediately for the in-progress program.
-    // PORT: the parse cache holds `HashedSourceFile` (the file and Go's
-    // `file.Hash`); the program gets the file.
-    fn get_source_file(
-        &self,
-        opts: &parser::SourceFileParseOptions,
-    ) -> Option<Rc<parser::ParsedSourceFile>> {
+    fn get_source_file(&self, opts: &parser::SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         self.ensure_alive();
         if let Some(fh) = self.source_fs.get_file_by_path(&opts.file_name, &opts.path) {
             let key = new_parse_cache_key(opts, fh.hash(), fh.kind());
@@ -321,7 +311,7 @@ impl compiler::CompilerHost for CompilerHost {
                 .borrow()
                 .clone()
                 .unwrap_or_else(|| crate::core::go_nil_dereference());
-            return Some(builder.parse_cache.acquire(key, fh).file);
+            return Some(builder.parse_cache.acquire(key, fh));
         }
         None
     }
@@ -329,8 +319,7 @@ impl compiler::CompilerHost for CompilerHost {
     // Go: project/compilerhost.go:105 compilerHost.GetContentMappedSourceFiles (tsgo#4712)
     // GetContentMappedSourceFile implements compiler.CompilerHost.
     // PORT: a file that cannot be read is `Ok` with no canonical file (Go
-    // returns the zero value and a nil error). Go `file.Hash = key.Hash` is
-    // `set_source_file_hash` (project/parsecache.rs).
+    // returns the zero value and a nil error).
     fn get_content_mapped_source_files(
         &self,
         parse_options: &parser::SourceFileParseOptions,
@@ -381,9 +370,9 @@ impl compiler::CompilerHost for CompilerHost {
                     &*project,
                 )?;
                 // Go: binder.BindSourceFile on the canonical file and on each
-                // supplemental file (ts#63952). PORT: not ported; the Rust
-                // binder binds each program version in one arena
-                // (`program::bind_all`), see `new_parse_cache`.
+                // supplemental file (ts#63952). PORT: not here; a program
+                // binds its files together (`program::bind_all`), see
+                // `new_parse_cache`.
                 if let Some(canonical) = &files.canonical {
                     set_source_file_hash(canonical, key.hash);
                 }
@@ -398,7 +387,7 @@ impl compiler::CompilerHost for CompilerHost {
                 vfs::Fs::file_exists(&*fs, name)
             })
         {
-            deref_content_mapped_file(&builder.content_mapped_parse_cache, &key);
+            builder.content_mapped_parse_cache.deref(&key);
             return Err(err);
         }
         Ok(files)
@@ -453,15 +442,18 @@ impl compiler::CompilerHost for CompilerHost {
     // PORT: not in Go (see `compiler::CompilerHost::prefetch_parses`). A
     // rebuild gets almost every file from the parse cache, which uses a
     // worker parse only on a miss. Parse workers would parse the whole
-    // program again for nothing, and those parses stay in the workers' AST
-    // arenas (about 30 MiB for each Query core rebuild). The first load of
-    // a project still parses ahead, except the files that the parse cache
-    // has (`cached_source_file_refs`).
+    // program again for nothing. The first load of a project still parses
+    // ahead, except the files that the parse cache has
+    // (`cached_source_files`).
     fn prefetch_parses(&self) -> bool {
         self.first_load
     }
 
-    // PORT: not in Go (see `compiler::CompilerHost::cached_source_file_refs`).
+    fn binds_files(&self) -> bool {
+        true
+    }
+
+    // PORT: not in Go (see `compiler::CompilerHost::cached_source_files`).
     // The parse cache files whose key `get_source_file` can make in this
     // project's load. The loader then takes them from the cache, so the
     // workers do not parse them. A project that one clone made and deleted
@@ -489,23 +481,22 @@ impl compiler::CompilerHost for CompilerHost {
     //   fileloader.go:416), which the host does not have yet, so then any
     //   jsx and force pass.
     //
-    // A wrong guess costs only time or memory: the output always comes from
+    // A wrong guess costs only time: the output always comes from
     // `get_source_file` with the full key (Go compilerhost.go:106).
     // - A file in the map whose key misses the cache: no worker parses it,
-    //   so the loader parses it itself (time).
-    // - A file not in the map whose key hits the cache: a worker parses it,
-    //   the loader takes the cached file, and the worker's parse stays in
-    //   its AST arena (memory). The matches above never leave out a key
-    //   that the load can make.
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<compiler::FileRefs>> {
-        let mut refs = FxHashMap::default();
+    //   so the loader parses it itself.
+    // - A file not in the map whose key hits the cache: a worker parses it
+    //   for nothing. The matches above never leave out a key that the load
+    //   can make.
+    fn cached_source_files(&self) -> FxHashMap<String, compiler::CachedFile> {
+        let mut files = FxHashMap::default();
         let (Some(builder), Some(project)) =
             (self.builder.borrow().clone(), self.project.borrow().clone())
         else {
-            return refs;
+            return files;
         };
         let Some(command_line) = project.borrow().get_command_line_with_typings_files() else {
-            return refs;
+            return files;
         };
         let options = command_line.compiler_options();
         let has_references = !command_line.project_references().is_empty();
@@ -521,21 +512,29 @@ impl compiler::CompilerHost for CompilerHost {
                 return true;
             }
             let guess = |metadata| {
-                parser::get_external_module_indicator_options(&key.file_name, &options, metadata)
+                parser::get_external_module_indicator_options(
+                    &key.options.file_name,
+                    &options,
+                    metadata,
+                )
             };
             let plain = guess(&no_scope);
-            key.jsx == plain.jsx
-                && (key.force == plain.force
-                    || compiler::package_json_type_applies(&key.file_name, module_resolution_kind)
-                        && key.force == guess(&esm_scope).force)
+            let own = key.options.external_module_indicator_options;
+            own.jsx == plain.jsx
+                && (own.force == plain.force
+                    || compiler::package_json_type_applies(
+                        &key.options.file_name,
+                        module_resolution_kind,
+                    ) && own.force == guess(&esm_scope).force)
         };
         for (key, entry) in builder.parse_cache.entries.borrow().iter() {
-            let (hash, kind) = match builder.fs.known_file(&key.path) {
+            let file_name = &key.options.file_name;
+            let (hash, kind) = match builder.fs.known_file(&key.options.path) {
                 Some((hash, kind)) => (Some(hash), kind),
-                None => (None, get_script_kind_from_file_name(&key.file_name)),
+                None => (None, get_script_kind_from_file_name(file_name)),
             };
             let kind = if kind == ScriptKind::UNKNOWN {
-                ensure_script_kind_from_file_name(&key.file_name)
+                ensure_script_kind_from_file_name(file_name)
             } else {
                 kind
             };
@@ -546,15 +545,19 @@ impl compiler::CompilerHost for CompilerHost {
                 continue;
             }
             if let Some(file) = &*entry.value.borrow() {
-                refs.insert(key.file_name.clone(), file.refs());
+                let cached = compiler::CachedFile {
+                    file: Arc::downgrade(file),
+                    options: None,
+                };
+                files.insert(file_name.clone(), cached);
             }
         }
-        refs
+        files
     }
 
     // PORT: not in Go (see `compiler::CompilerHost::release`). Go frees the
-    // host when the last program that uses it is freed. The port keeps the
-    // program shell (multiprog M2), so the host drops its data here: the
+    // host when the last program that uses it is freed. A stale holder can
+    // keep a released program here, so the host drops its data: the
     // snapshot file system (disk file map copy, overlays, cachedvfs
     // results), the seen files and missing directories, the config
     // registry, and the resolve-ahead keys and share. A later file read
@@ -624,9 +627,11 @@ impl compiler::CompilerHost for CompilerHost {
         let accept = {
             let source_fs = self.source_fs.clone();
             let files = files.clone();
-            Rc::new(move |_answer: AheadAnswer<'_>, calls: &[AheadCall]| {
-                accept_ahead_answer(&source_fs, &files, &load, calls)
-            })
+            Rc::new(
+                move |_answer: AheadAnswer<'_>, calls: &[AheadCall], package_jsons: &InfoCache| {
+                    accept_ahead_answer(&source_fs, &files, &load, calls, package_jsons)
+                },
+            )
         };
         let keys = self.resolution_keys.clone();
         let scratch = cfg!(debug_assertions).then(|| {
@@ -699,7 +704,10 @@ impl compiler::CompilerHost for CompilerHost {
 /// - the calls of a package.json cache entry (`AheadCall::PackageJson`)
 ///   are checked and replayed once per load: the snapshot does not change
 ///   its answers during the load, and the replay notes the same paths
-///   again.
+///   again. The replay puts the entry in the package.json cache of the load,
+///   which the program keeps: Go's parse tasks fill that one cache
+///   (fileloader.go:209), and later questions to the program read it
+///   (program.go:198 `newResolver`).
 /// What `accept_ahead_answer` keeps during one load.
 struct AheadCheck {
     /// The snapshot's lookup cache (`SnapshotFSBuilder::cached_fs`).
@@ -737,6 +745,7 @@ fn accept_ahead_answer(
     files: &SnapshotFSBuilder,
     load: &AheadCheck,
     calls: &[AheadCall],
+    package_jsons: &InfoCache,
 ) -> bool {
     if !calls
         .iter()
@@ -745,7 +754,7 @@ fn accept_ahead_answer(
         return false;
     }
     for call in calls {
-        replay_ahead_call(source_fs, load, call);
+        replay_ahead_call(source_fs, load, call, package_jsons);
     }
     true
 }
@@ -814,6 +823,7 @@ fn check_ahead_call(
         AheadCall::PackageJson(group) => {
             load.groups.borrow().contains(&group_key(group))
                 || group
+                    .calls
                     .iter()
                     .all(|call| check_ahead_call(source_fs, files, load, call))
         }
@@ -825,7 +835,12 @@ fn check_ahead_call(
 }
 
 /// Notes the side effects of `call` (`accept_ahead_answer`).
-fn replay_ahead_call(source_fs: &SourceFS, load: &AheadCheck, call: &AheadCall) {
+fn replay_ahead_call(
+    source_fs: &SourceFS,
+    load: &AheadCheck,
+    call: &AheadCall,
+    package_jsons: &InfoCache,
+) {
     match call {
         // The call was noted only when the name was its path
         // (`resolve_ahead::AheadFs::note_call`).
@@ -839,21 +854,22 @@ fn replay_ahead_call(source_fs: &SourceFS, load: &AheadCheck, call: &AheadCall) 
         | AheadCall::Read { .. } => {}
         AheadCall::PackageJson(group) => {
             if load.groups.borrow_mut().insert(group_key(group)) {
-                for call in group.iter() {
-                    replay_ahead_call(source_fs, load, call);
+                for call in &group.calls {
+                    replay_ahead_call(source_fs, load, call, package_jsons);
                 }
+                package_jsons.add_ahead(&group.key, &group.entry);
             }
         }
         AheadCall::Shared(call) => {
             if load.groups.borrow_mut().insert(shared_key(call)) {
-                replay_ahead_call(source_fs, load, call);
+                replay_ahead_call(source_fs, load, call, package_jsons);
             }
         }
     }
 }
 
-fn group_key(group: &Arc<[AheadCall]>) -> usize {
-    Arc::as_ptr(group).cast::<AheadCall>() as usize
+fn group_key(group: &Arc<AheadPackageJson>) -> usize {
+    Arc::as_ptr(group) as usize
 }
 
 fn shared_key(call: &Arc<AheadCall>) -> usize {

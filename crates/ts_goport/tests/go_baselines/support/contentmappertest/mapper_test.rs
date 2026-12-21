@@ -53,7 +53,7 @@ fn __content_mapper_helper() {
     std::process::exit(0);
 }
 
-// Go: mapper_test.go:32 stdio
+// Go: mapper_test.go:33 stdio
 // stdio adapts the process's stdin/stdout to an io.ReadWriteCloser for the mapper server.
 // PORT: Go `os.Stdout` is not buffered, so each write is flushed.
 struct StdioConn;
@@ -79,7 +79,7 @@ impl ipc::ReadWriteCloser for StdioConn {
     }
 }
 
-// Go: mapper_test.go:36 testMapper
+// Go: mapper_test.go:39 testMapper
 fn test_mapper() -> Rc<Mapper> {
     Rc::new(Mapper {
         definition: Definition {
@@ -99,7 +99,7 @@ fn test_mapper() -> Rc<Mapper> {
     })
 }
 
-// Go: mapper_test.go:53 transformRequest
+// Go: mapper_test.go:51 transformRequest
 fn transform_request() -> Request {
     Request {
         file_name: "/app.box".to_string(),
@@ -107,7 +107,7 @@ fn transform_request() -> Request {
     }
 }
 
-// Go: mapper_test.go:62 TestOutOfProcess
+// Go: mapper_test.go:60 TestOutOfProcess
 // TestOutOfProcess exercises the real out-of-process IPC path: it spawns the test binary as a mapper
 // subprocess and drives it over stdio through the production content mapper host.
 // PORT: Go `defer project.Close()` and `defer host.Close()`: both close
@@ -118,7 +118,7 @@ fn test_out_of_process() {
     let host = contentmapper::new_host(&ctx, Rc::new(ExecSpawner), locale::DEFAULT);
     let mapper = test_mapper();
     let request = transform_request();
-    let compiler_options = Rc::new(CompilerOptions {
+    let compiler_options = std::sync::Arc::new(CompilerOptions {
         target: ScriptTarget::ES2020,
         ..CompilerOptions::default()
     });
@@ -146,13 +146,13 @@ fn test_out_of_process() {
     assert!(result.mappings.is_some());
 }
 
-// Go: mapper_test.go:86 execSpawner
+// Go: mapper_test.go:85 execSpawner
 // execSpawner spawns the test binary itself as the mapper subprocess (guarded by helperEnv), so the test
 // talks to a genuinely separate process over real pipes.
 struct ExecSpawner;
 
 impl contentmapper::Spawner for ExecSpawner {
-    // Go: mapper_test.go:88 execSpawner.Spawn
+    // Go: mapper_test.go:87 execSpawner.Spawn
     // PORT: Go sets `cmd.Stderr = stderr`, and os/exec copies the child's
     // stderr to it on a goroutine; here a thread copies it. `None` is Go
     // `io.Discard`.
@@ -210,7 +210,7 @@ fn skip_harness_output(stdout: &mut ChildStdout) -> std::io::Result<()> {
     Ok(())
 }
 
-// Go: mapper_test.go:105 process
+// Go: mapper_test.go:107 process
 // process adapts a spawned subprocess's stdio to an io.ReadWriteCloser: reads come from its stdout, writes
 // go to its stdin, and Close tears the process down.
 // PORT: the fields are behind locks because the connection shares the
@@ -222,7 +222,7 @@ struct Process {
 }
 
 impl ipc::ReadWriteCloser for Process {
-    // Go: mapper_test.go:111 process.Read
+    // Go: mapper_test.go:113 process.Read
     fn read(&self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.stdout
             .lock()
@@ -230,7 +230,7 @@ impl ipc::ReadWriteCloser for Process {
             .read(buf)
     }
 
-    // Go: mapper_test.go:112 process.Write
+    // Go: mapper_test.go:114 process.Write
     fn write(&self, buf: &[u8]) -> std::io::Result<usize> {
         match self
             .stdin
@@ -255,7 +255,7 @@ impl ipc::ReadWriteCloser for Process {
         }
     }
 
-    // Go: mapper_test.go:114 process.Close
+    // Go: mapper_test.go:116 process.Close
     fn close(&self) -> Result<(), GoError> {
         drop(
             self.stdin

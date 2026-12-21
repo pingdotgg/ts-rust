@@ -12,8 +12,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::baseline::util::{
     is_default_library_file, remove_line_delimiters, remove_test_path_prefixes,
 };
+use crate::frontend::compiler::NewProgram;
 use crate::frontend::tspath::path::{get_base_file_name, get_normalized_absolute_path};
+use crate::gostd::context::background;
 use crate::prelude::*;
+use crate::program::ls_program;
 
 /// Go `baseline.NoContent`.
 pub const NO_CONTENT: &str = "<no content>";
@@ -161,6 +164,9 @@ pub struct TypeWriterWalker {
     pub catch_panics: bool,
     /// Rust-only: the number of nodes that panicked under `catch_panics`.
     pub panic_count: usize,
+    /// Rust-only: the current program, when its checkers are the ones of
+    /// `ls_program` (on this thread) and not the ones of a compile.
+    pub served: Option<Rc<NewProgram>>,
 }
 
 // Go: type_symbol_baseline.go:270 newTypeWriterWalker
@@ -170,6 +176,7 @@ pub fn new_type_writer_walker(had_error_baseline: bool) -> TypeWriterWalker {
         current_source_file: Node::NIL,
         catch_panics: false,
         panic_count: 0,
+        served: None,
     }
 }
 
@@ -217,6 +224,14 @@ impl TypeWriterWalker {
         &self,
         f: impl FnOnce(&mut Checker) -> R + Send + 'static,
     ) -> R {
+        if let Some(program) = &self.served {
+            let (checker, _done) = ls_program::get_type_checker_for_file(
+                program,
+                &background(),
+                self.current_source_file,
+            );
+            return f(&mut checker.borrow_mut());
+        }
         with_type_checker_for_file(self.current_source_file, f)
     }
 
@@ -391,11 +406,7 @@ fn write_type_or_symbol_with_checker(
             && !is_export_statement_name(node)
             && !is_intrinsic_jsx_tag(node, current_source_file)
         {
-            type_string = file_checker
-                .ty(t)
-                .as_intrinsic_type()
-                .intrinsic_name()
-                .to_string();
+            type_string = t.as_intrinsic_type().name().to_string();
         } else {
             let builder = Rc::new(RefCell::new(new_node_builder(file_checker, Rc::clone(ctx))));
             let type_format_flags = TypeFormatFlags::NO_TRUNCATION
@@ -465,7 +476,7 @@ fn write_type_or_symbol_with_checker(
             SymbolFormatFlags::ALLOW_ANY_NODE_KIND,
         ),
     ));
-    let declarations = file_checker.sym(symbol).declarations.clone();
+    let declarations = symbol.declarations();
     let mut count = 0;
     for declaration in &declarations {
         if count >= 5 {

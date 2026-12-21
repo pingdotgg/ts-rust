@@ -15,7 +15,7 @@
 //!   Its methods take `&mut self`.
 //! - Go `*tracer` is `Option<Rc<RefCell<Tracer>>>`. The resolver shares it
 //!   with the state. `trace_write!` keeps the Go `if r.tracer != nil` form.
-//! - Go `*packagejson.InfoCacheEntry` is `Option<Rc<InfoCacheEntry>>`.
+//! - Go `*packagejson.InfoCacheEntry` is `Option<Arc<InfoCacheEntry>>`.
 //!   Go embedding is nesting (`contents.fields.path_fields.exports`).
 //! - Go `*ResolvedModule` and `*ResolvedTypeReferenceDirective` results are
 //!   owned values. The functions here never return nil for them.
@@ -44,12 +44,12 @@ fn is_resolved(resolved: &Option<Resolved>) -> bool {
 }
 
 /// Go `(*packagejson.InfoCacheEntry).Exists` on a possibly nil entry.
-fn info_exists(info: &Option<Rc<InfoCacheEntry>>) -> bool {
+fn info_exists(info: &Option<Arc<InfoCacheEntry>>) -> bool {
     info.as_ref().is_some_and(|p| p.exists())
 }
 
 impl ResolutionState<'_> {
-    // Go: module/resolver.go:1355 createResolvedModuleHandlingSymlink
+    // Go: module/resolver.go:1383 createResolvedModuleHandlingSymlink
     pub fn create_resolved_module_handling_symlink(
         &mut self,
         mut resolved: Option<Resolved>,
@@ -57,30 +57,30 @@ impl ResolutionState<'_> {
         let is_external_library_import = resolved
             .as_ref()
             .is_some_and(|r| r.path.contains("/node_modules/"));
-        if self.compiler_options.preserve_symlinks != Tristate::True
-            && is_external_library_import
-            && resolved
-                .as_ref()
-                .is_some_and(|r| r.original_path.is_empty())
-            && !is_external_module_name_relative(&self.name)
+        if is_external_library_import
+            && let Some(resolved) = resolved.as_mut()
+            && resolved.original_path.is_empty()
+            && self.should_resolve_symlink(&resolved.path)
         {
-            let path = resolved
-                .as_ref()
-                .map(|r| r.path.clone())
-                .unwrap_or_default();
             let (original_path, resolved_file_name) =
-                self.get_original_and_resolved_file_name(&path);
+                self.get_original_and_resolved_file_name(&resolved.path);
             if !original_path.is_empty() {
-                if let Some(r) = resolved.as_mut() {
-                    r.path = resolved_file_name;
-                    r.original_path = original_path;
-                }
+                resolved.path = resolved_file_name;
+                resolved.original_path = original_path;
             }
         }
         self.create_resolved_module(resolved, is_external_library_import)
     }
 
-    // Go: module/resolver.go:1370 createResolvedModule
+    // Go: module/resolver.go:1396 shouldResolveSymlink (ts#65047)
+    /// Whether a module resolved at `file_name` is loaded under its realpath.
+    fn should_resolve_symlink(&self, file_name: &str) -> bool {
+        self.compiler_options.preserve_symlinks != Tristate::True
+            && file_name.contains("/node_modules/")
+            && !is_external_module_name_relative(&self.name)
+    }
+
+    // Go: module/resolver.go:1402 createResolvedModule
     pub fn create_resolved_module(
         &self,
         resolved: Option<Resolved>,
@@ -106,7 +106,7 @@ impl ResolutionState<'_> {
         resolved_module
     }
 
-    // Go: module/resolver.go:1391 createResolvedTypeReferenceDirective
+    // Go: module/resolver.go:1423 createResolvedTypeReferenceDirective
     pub fn create_resolved_type_reference_directive(
         &mut self,
         resolved: Option<Resolved>,
@@ -118,7 +118,7 @@ impl ResolutionState<'_> {
         if is_resolved(&resolved) {
             let resolved = resolved.unwrap();
             if !extension_is_ts(&resolved.extension) {
-                panic!("expected a TypeScript file extension");
+                crate::core::go_panic("expected a TypeScript file extension".to_string());
             }
             resolved_type_reference_directive.resolved_file_name = resolved.path.clone();
             resolved_type_reference_directive.primary = primary;
@@ -151,7 +151,7 @@ impl ResolutionState<'_> {
         )
     }
 
-    // Go: module/resolver.go:1416 getOriginalAndResolvedFileName
+    // Go: module/resolver.go:1448 getOriginalAndResolvedFileName
     pub fn get_original_and_resolved_file_name(&mut self, file_name: &str) -> (String, String) {
         let resolved_file_name = self.real_path(file_name);
         let current_directory = self.resolver.host.get_current_directory();
@@ -167,7 +167,7 @@ impl ResolutionState<'_> {
         (file_name.to_string(), resolved_file_name)
     }
 
-    // Go: module/resolver.go:1427 tryLoadModuleUsingOptionalResolutionSettings
+    // Go: module/resolver.go:1459 tryLoadModuleUsingOptionalResolutionSettings
     pub fn try_load_module_using_optional_resolution_settings(&mut self) -> Option<Resolved> {
         let resolved = self.try_load_module_using_paths_if_eligible();
         if resolved.is_some() {
@@ -182,13 +182,13 @@ impl ResolutionState<'_> {
         }
     }
 
-    // Go: module/resolver.go:1236 getParsedPatternsForPaths
+    // Go: module/resolver.go:1472 getParsedPatternsForPaths
     pub fn get_parsed_patterns_for_paths(&mut self) -> Rc<ParsedPatterns> {
         self.resolver
             .get_parsed_patterns_for_paths(&self.compiler_options)
     }
 
-    // Go: module/resolver.go:1444 tryLoadModuleUsingPathsIfEligible
+    // Go: module/resolver.go:1476 tryLoadModuleUsingPathsIfEligible
     pub fn try_load_module_using_paths_if_eligible(&mut self) -> Option<Resolved> {
         let compiler_options = self.compiler_options.clone();
         // Go `Paths.Size()` is 0 for a nil map.
@@ -198,7 +198,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::X_paths_option_is_specified_looking_for_a_pattern_to_match_module_name_0,
-                self.name
+                &self.name
             );
         } else {
             return continue_searching();
@@ -222,7 +222,7 @@ impl ResolutionState<'_> {
         )
     }
 
-    // Go: module/resolver.go:1466 tryLoadModuleUsingPaths
+    // Go: module/resolver.go:1498 tryLoadModuleUsingPaths
     // PORT: Go `resolutionKindSpecificLoader` closures capture `r`. Here the
     // loader gets the state as its first argument.
     pub fn try_load_module_using_paths(
@@ -241,7 +241,7 @@ impl ResolutionState<'_> {
                 self,
                 diag::Module_name_0_matched_pattern_1,
                 module_name,
-                matched_pattern.text
+                &matched_pattern.text
             );
             // Go `paths.GetOrZero(text)`: nil for a missing key or a nil map.
             // Go ranges over a nil slice as zero items.
@@ -267,7 +267,7 @@ impl ResolutionState<'_> {
                 // A path mapping may have an extension
                 let extension_from_subst = try_get_extension_from_path(subst);
                 if !extension_from_subst.is_empty() {
-                    let (path, ok) = self.try_file(&candidate);
+                    let (path, ok) = self.try_file(&candidate, extension_from_subst);
                     if ok {
                         return Some(Resolved {
                             path,
@@ -292,7 +292,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1504 tryLoadModuleUsingRootDirs
+    // Go: module/resolver.go:1536 tryLoadModuleUsingRootDirs
     pub fn try_load_module_using_root_dirs(&mut self) -> Option<Resolved> {
         if self
             .compiler_options
@@ -307,7 +307,7 @@ impl ResolutionState<'_> {
         trace_write!(
             self,
             diag::X_rootDirs_option_is_set_using_it_to_resolve_relative_module_name_0,
-            self.name
+            &self.name
         );
 
         let candidate = resolve_path_for_module(
@@ -317,7 +317,7 @@ impl ResolutionState<'_> {
         );
 
         let root_dirs = self.compiler_options.root_dirs.clone().unwrap_or_default();
-        // ts#64159 (resolver.go:1518 HasDirectoryPrefix): the candidate is in a
+        // ts#64159 (resolver.go:200 HasDirectoryPrefix): the candidate is in a
         // root dir as a path (roots without case), and a directory candidate
         // is in its own root dir.
         let candidate_directory_only = has_trailing_directory_separator(&candidate);
@@ -345,7 +345,7 @@ impl ResolutionState<'_> {
                 self,
                 diag::Checking_if_0_is_the_longest_matching_prefix_for_1_2,
                 ensure_trailing_directory_separator(&normalized_root),
-                candidate,
+                &candidate,
                 is_longest_matching_prefix
             );
 
@@ -362,8 +362,8 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Longest_matching_prefix_for_0_is_1,
-                candidate,
-                matched_normalized_prefix
+                &candidate,
+                &matched_normalized_prefix
             );
             // Go: candidate.RelativeToDirectory(matchedRootDir)
             let suffix = if candidate_directory_only && !matched_relative.is_empty() {
@@ -376,9 +376,9 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Loading_0_from_the_root_dir_1_candidate_location_2,
-                suffix,
+                &suffix,
                 matched_normalized_prefix,
-                candidate
+                &candidate
             );
             let loader = |state: &mut Self, extensions: Extensions, candidate: &str| {
                 state.node_load_module_by_relative_name(
@@ -436,9 +436,9 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::Loading_0_from_the_root_dir_1_candidate_location_2,
-                    suffix,
+                    &suffix,
                     root_dir,
-                    candidate
+                    &candidate
                 );
                 let extensions = self.extensions;
                 let resolved_file_name = loader(self, extensions, &candidate);
@@ -451,7 +451,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1588 nodeLoadModuleByRelativeName
+    // Go: module/resolver.go:1620 nodeLoadModuleByRelativeName
     pub fn node_load_module_by_relative_name(
         &mut self,
         extensions: Extensions,
@@ -526,7 +526,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1625 loadModuleFromFile
+    // Go: module/resolver.go:1657 loadModuleFromFile
     pub fn load_module_from_file(
         &mut self,
         extensions: Extensions,
@@ -543,19 +543,20 @@ impl ResolutionState<'_> {
         if !self.esm_mode {
             // ts#64159: Go adds extensions to `candidate.path`, the name
             // without the trailing separator of a directory-only candidate.
-            return self.try_adding_extensions(candidate_path(candidate), extensions, "");
+            let path = candidate_path(candidate);
+            return self.try_adding_extensions(path, path, extensions, "");
         }
 
         continue_searching()
     }
 
-    // Go: module/resolver.go:1640 loadModuleFromFileNoImplicitExtensions
+    // Go: module/resolver.go:1672 loadModuleFromFileNoImplicitExtensions
     pub fn load_module_from_file_no_implicit_extensions(
         &mut self,
         extensions: Extensions,
         candidate: &str,
     ) -> Option<Resolved> {
-        // ts#64159 (resolver.go:48 resolutionCandidate): a directory-only
+        // ts#64159 (resolver.go:49 resolutionCandidate): a directory-only
         // candidate ("pkg/v.d/") splits its extension on the name without the
         // trailing separator (Go `candidate.path`, SplitExtension :208), and
         // the trace prints the candidate with it (Go `candidate.String()`).
@@ -582,20 +583,23 @@ impl ResolutionState<'_> {
             candidate,
             extension
         );
-        self.try_adding_extensions(extensionless, extensions, extension)
+        self.try_adding_extensions(extensionless, path, extensions, extension)
     }
 
-    // Go: module/resolver.go:1652 tryAddingExtensions
+    // Go: module/resolver.go:1684 tryAddingExtensions (ts#65417)
+    // `path` is the whole name of the candidate. The directory comes from it
+    // (Go `candidate.Directory()`) and not from `extensionless`: the stem of
+    // `@/.source` ends with the separator.
     pub fn try_adding_extensions(
         &mut self,
         extensionless: &str,
+        path: &str,
         extensions: Extensions,
         original_extension: &str,
     ) -> Option<Resolved> {
-        // PERF (modpath1): Go's caller passes the directory, a slice of the
-        // name (module/resolver.go tryAddingExtensions); the port copied it.
-        let extensionless_normal = normalize_slashes_cow(extensionless);
-        let directory = get_directory_path_from_normalized(&extensionless_normal);
+        // PERF (modpath1): a slice of the name, as in Go; the port copied it.
+        let path = normalize_slashes_cow(path);
+        let directory = get_directory_path_from_normalized(&path);
         if !directory.is_empty() && !self.resolver.host.fs().directory_exists(directory) {
             return continue_searching();
         }
@@ -733,12 +737,9 @@ impl ResolutionState<'_> {
                 continue_searching()
             }
             _ => {
-                if self
-                    .resolver
-                    .extra_extensions
-                    .iter()
-                    .any(|e| e == original_extension)
-                {
+                let is_extra_extension = self.extensions.intersects(Extensions::TYPE_SCRIPT)
+                    && self.is_extra_extension(original_extension);
+                if is_extra_extension {
                     // A fully specified import of an extraExtension resolves directly to the file.
                     let resolved = self.try_extension(original_extension, extensionless, false);
                     if let Some(mut resolved) = resolved {
@@ -746,16 +747,26 @@ impl ResolutionState<'_> {
                         return Some(resolved);
                     }
                 }
+                let file_name = format!("{extensionless}{original_extension}");
                 if extensions.intersects(Extensions::DECLARATION)
-                    && !is_declaration_file_name(&format!("{extensionless}{original_extension}"))
+                    && !is_declaration_file_name(&file_name)
                 {
-                    let resolved = self.try_extension(
-                        &format!(".d{original_extension}.ts"),
-                        extensionless,
-                        false,
-                    );
-                    if resolved.is_some() {
-                        return resolved;
+                    // Overlapping registrations can emit declaration names using different extensions.
+                    let mut extension = original_extension.to_string();
+                    while !extension.is_empty() {
+                        let resolved = self.try_extension(
+                            &format!(".d{extension}.ts"),
+                            remove_extension(&file_name, &extension),
+                            false,
+                        );
+                        if resolved.is_some() {
+                            return resolved;
+                        }
+                        extension = get_longest_extension_from_path(
+                            &extension[1..],
+                            &self.resolver.extra_extensions,
+                            false,
+                        );
                     }
                 }
                 continue_searching()
@@ -763,7 +774,14 @@ impl ResolutionState<'_> {
         }
     }
 
-    // Go: module/resolver.go:1775 tryExtension
+    fn is_extra_extension(&self, extension: &str) -> bool {
+        self.resolver
+            .extra_extensions
+            .iter()
+            .any(|e| e == extension)
+    }
+
+    // Go: module/resolver.go:1812 tryExtension
     pub fn try_extension(
         &mut self,
         extension: &str,
@@ -771,7 +789,7 @@ impl ResolutionState<'_> {
         resolved_using_ts_extension: bool,
     ) -> Option<Resolved> {
         let file_name = format!("{extensionless}{extension}");
-        let (path, ok) = self.try_file(&file_name);
+        let (path, ok) = self.try_file(&file_name, extension);
         if ok {
             return Some(Resolved {
                 path,
@@ -784,8 +802,9 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1787 tryFile
-    pub fn try_file(&mut self, file_name: &str) -> (String, bool) {
+    // Go: module/resolver.go:1824 tryFile (ts#65417)
+    // `extension`: the extension that `file_name` ends with, when it can be an extra extension.
+    pub fn try_file(&mut self, file_name: &str, extension: &str) -> (String, bool) {
         // ts#64159: a directory-only candidate is never a file.
         if has_trailing_directory_separator(file_name) {
             return (String::new(), false);
@@ -797,10 +816,20 @@ impl ResolutionState<'_> {
             .unwrap_or_default()
             .is_empty()
         {
-            return (file_name.to_string(), self.try_file_lookup(file_name));
+            // Go returns the name also when there is no such file. No caller
+            // reads it then.
+            return if self.try_file_lookup(file_name) {
+                (file_name.to_string(), true)
+            } else {
+                (String::new(), false)
+            };
         }
 
-        let ext = try_get_extension_from_path(file_name);
+        let ext = if self.is_extra_extension(extension) {
+            extension
+        } else {
+            try_get_extension_from_path(file_name)
+        };
         let file_name_no_extension = remove_extension(file_name, ext).to_string();
         let module_suffixes = self
             .compiler_options
@@ -808,17 +837,34 @@ impl ResolutionState<'_> {
             .clone()
             .unwrap_or_default();
         for suffix in &module_suffixes {
+            // Go: tspath/rooted_path.go:264 validateFileNameSuffix
+            if suffix.contains(['/', '\\']) {
+                crate::core::go_panic(
+                    "file name suffix must not contain a directory separator".to_string(),
+                );
+            }
             let path = format!("{file_name_no_extension}{suffix}{ext}");
             if self.try_file_lookup(&path) {
                 return (path, true);
             }
         }
-        (file_name.to_string(), false)
+        (String::new(), false)
     }
 
-    // Go: module/resolver.go:1810 tryFileLookup
+    // Go: module/resolver.go:1850 tryFileLookup (ts#65047)
     pub fn try_file_lookup(&mut self, file_name: &str) -> bool {
         if self.resolver.host.fs().file_exists(file_name) {
+            if let Some(unclaimed) = self.unclaimed_content_mapper_file(file_name) {
+                trace_write!(
+                    self,
+                    diag::File_0_has_a_registered_content_mapper_extension_but_does_not_match_any_content_mapper_s_include,
+                    &unclaimed
+                );
+                if self.unclaimed_candidate.is_empty() {
+                    self.unclaimed_candidate = unclaimed;
+                }
+                return false;
+            }
             trace_write!(
                 self,
                 diag::File_0_exists_use_it_as_a_name_resolution_result,
@@ -831,14 +877,31 @@ impl ResolutionState<'_> {
         false
     }
 
-    // Go: module/resolver.go:1822 loadNodeModuleFromDirectory
+    // Go: module/resolver.go:1874 unclaimedContentMapperFile (ts#65047)
+    /// The path the existing file would be loaded under if no content mapper's include claims it.
+    /// Includes match the loaded path, which is the realpath when resolution resolves symlinks.
+    fn unclaimed_content_mapper_file(&mut self, file_name: &str) -> Option<String> {
+        let resolver = self.resolver;
+        let matcher = resolver.content_mapper_file_matcher.as_ref()?;
+        if !matcher.has_registered_extension(file_name) {
+            return None;
+        }
+        let file_name = if self.should_resolve_symlink(file_name) {
+            self.real_path(file_name)
+        } else {
+            file_name.to_string()
+        };
+        matcher.is_unclaimed(&file_name).then_some(file_name)
+    }
+
+    // Go: module/resolver.go:1888 loadNodeModuleFromDirectory
     pub fn load_node_module_from_directory(
         &mut self,
         extensions: Extensions,
         candidate: &str,
         consider_package_json: bool,
     ) -> Option<Resolved> {
-        let mut package_info: Option<Rc<InfoCacheEntry>> = None;
+        let mut package_info: Option<Arc<InfoCacheEntry>> = None;
         if consider_package_json {
             package_info = self.get_package_json_info(candidate);
         }
@@ -846,12 +909,12 @@ impl ResolutionState<'_> {
         self.load_node_module_from_directory_worker(extensions, candidate, &package_info)
     }
 
-    // Go: module/resolver.go:1832 loadNodeModuleFromDirectoryWorker
+    // Go: module/resolver.go:1898 loadNodeModuleFromDirectoryWorker
     pub fn load_node_module_from_directory_worker(
         &mut self,
         ext: Extensions,
         candidate: &str,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> Option<Resolved> {
         let mut package_file = String::new();
         let mut version_paths = VersionPaths::default();
@@ -932,18 +995,20 @@ impl ResolutionState<'_> {
             && (package_file.is_empty()
                 || contains_rooted_path(candidate, &package_file, false /*CaseInsensitive*/))
         {
-            let module_name = if !package_file.is_empty() {
-                get_relative_path_from_directory(
-                    candidate,
-                    &package_file,
-                    &ComparePathsOptions::default(),
-                )
+            let module_path = if !package_file.is_empty() {
+                &package_file
             } else {
-                get_relative_path_from_directory(
-                    candidate,
-                    &index_path,
-                    &ComparePathsOptions::default(),
-                )
+                &index_path
+            };
+            let Some(module_name) = relative_path_from_directory(
+                candidate,
+                module_path,
+                false, /*CaseInsensitive*/
+            ) else {
+                crate::core::go_panic(
+                    "package module path must have the same root as its candidate directory"
+                        .to_string(),
+                );
             };
             // ts#64544: the typesVersions patterns match the logical name.
             let module_name = if is_encoded_dynamic_file_name(candidate) {
@@ -954,9 +1019,9 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::X_package_json_has_a_typesVersions_entry_0_that_matches_compiler_version_1_looking_for_a_pattern_to_match_module_name_2,
-                version_paths.version,
+                &version_paths.version,
                 version(),
-                module_name
+                &module_name
             );
             let paths = version_paths.get_paths();
             let path_patterns = try_parse_patterns(paths);
@@ -971,7 +1036,7 @@ impl ResolutionState<'_> {
             if let Some(result) = result {
                 if !result.package_id.name.is_empty() {
                     // !!! are these asserts really necessary?
-                    panic!("expected packageId to be empty");
+                    crate::core::go_panic("expected packageId to be empty".to_string());
                 }
                 return Some(result);
             }
@@ -982,7 +1047,7 @@ impl ResolutionState<'_> {
             if let Some(package_file_result) = package_file_result {
                 if !package_file_result.package_id.name.is_empty() {
                     // !!! are these asserts really necessary?
-                    panic!("expected packageId to be empty");
+                    crate::core::go_panic("expected packageId to be empty".to_string());
                 }
                 return Some(package_file_result);
             }
@@ -998,7 +1063,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1928 loadFileNameFromPackageJSONField
+    // Go: module/resolver.go:1994 loadFileNameFromPackageJSONField
     // This function is only ever called with paths written in package.json files - never
     // module specifiers written in source files - and so it always allows the
     // candidate to end with a TS extension (but will also try substituting a JS extension for a TS extension).
@@ -1016,7 +1081,7 @@ impl ResolutionState<'_> {
             && has_implementation_ts_file_extension(candidate)
             || extensions.intersects(Extensions::DECLARATION) && is_declaration_file_name(candidate)
         {
-            let (path, ok) = self.try_file(candidate);
+            let (path, ok) = self.try_file(candidate, try_get_extension_from_path(candidate));
             if ok {
                 let extension = try_extract_ts_extension(&path);
                 // resolvedUsingTsExtension should be true when the pattern ends with * and the
@@ -1041,7 +1106,7 @@ impl ResolutionState<'_> {
             && extensions.intersects(Extensions::JSON)
             && file_extension_is(candidate, EXTENSION_JSON)
         {
-            let (path, ok) = self.try_file(candidate);
+            let (path, ok) = self.try_file(candidate, EXTENSION_JSON);
             if ok {
                 return Some(Resolved {
                     path,
@@ -1054,11 +1119,11 @@ impl ResolutionState<'_> {
         self.load_module_from_file_no_implicit_extensions(extensions, candidate)
     }
 
-    // Go: module/resolver.go:1964 getPackageFile
+    // Go: module/resolver.go:2030 getPackageFile
     pub fn get_package_file(
         &mut self,
         extensions: Extensions,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> (String, bool) {
         if !info_exists(package_info) {
             return (String::new(), false);
@@ -1101,8 +1166,11 @@ impl ResolutionState<'_> {
         (String::new(), false)
     }
 
-    // Go: module/resolver.go:1985 getPackageJsonInfo
-    pub fn get_package_json_info(&mut self, package_directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    // Go: module/resolver.go:2051 getPackageJsonInfo
+    pub fn get_package_json_info(
+        &mut self,
+        package_directory: &str,
+    ) -> Option<Arc<InfoCacheEntry>> {
         let package_json_path = combine_paths(package_directory, &["package.json"]);
 
         if let Some(existing) = self
@@ -1115,7 +1183,7 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::File_0_exists_according_to_earlier_cached_lookups,
-                    package_json_path
+                    &*package_json_path
                 );
                 return Some(existing.with_package_directory(package_directory));
             } else {
@@ -1123,7 +1191,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::File_0_does_not_exist_according_to_earlier_cached_lookups,
-                        package_json_path
+                        &*package_json_path
                     );
                 }
                 return None;
@@ -1133,17 +1201,17 @@ impl ResolutionState<'_> {
         let directory_exists = self.resolver.host.fs().directory_exists(package_directory);
         if directory_exists && self.resolver.host.fs().file_exists(&package_json_path) {
             // Ignore error
-            let (contents, _) = self.resolver.host.fs().read_file(&package_json_path);
+            let contents = self.resolver.host.fs().read_file(&package_json_path).0;
             // PORT: Go `packagejson.Parse` returns zero `Fields` and an error for an invalid file.
             // `contents` is the port form of the Go text; Go parses its bytes.
             let parsed = crate::frontend::packagejson::parse(&go_string_bytes(&contents));
             let parseable = parsed.is_ok();
             let package_json_content = parsed.unwrap_or_default();
-            trace_write!(self, diag::Found_package_json_at_0, package_json_path);
-            let result = Rc::new(InfoCacheEntry {
+            trace_write!(self, diag::Found_package_json_at_0, &*package_json_path);
+            let result = Arc::new(InfoCacheEntry {
                 package_directory: package_directory.to_string(),
                 directory_exists: true,
-                contents: Some(Rc::new(PackageJson {
+                contents: Some(Arc::new(PackageJson {
                     fields: package_json_content,
                     parseable,
                     ..Default::default()
@@ -1157,11 +1225,11 @@ impl ResolutionState<'_> {
             return Some(result.with_package_directory(package_directory));
         } else {
             if directory_exists {
-                trace_write!(self, diag::File_0_does_not_exist, package_json_path);
+                trace_write!(self, diag::File_0_does_not_exist, &*package_json_path);
             }
             let stored = self.resolver.package_json_info_cache.set(
                 &package_json_path,
-                Rc::new(InfoCacheEntry {
+                Arc::new(InfoCacheEntry {
                     package_directory: package_directory.to_string(),
                     directory_exists,
                     contents: None,
@@ -1172,11 +1240,11 @@ impl ResolutionState<'_> {
         None
     }
 
-    // Go: module/resolver.go:2035 getPackageId
+    // Go: module/resolver.go:2101 getPackageId
     pub fn get_package_id(
         &mut self,
         resolved_file_name: &str,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> PackageId {
         if info_exists(package_info) {
             let package_info = package_info.as_ref().unwrap();
@@ -1189,12 +1257,14 @@ impl ResolutionState<'_> {
                     .version
                     .get_value();
                 if ok {
-                    let mut sub_module_name = String::new();
-                    if resolved_file_name.len() > package_info.package_directory.len() {
-                        sub_module_name = resolved_file_name
-                            [package_info.package_directory.len() + 1..]
-                            .to_string();
-                    }
+                    // Empty for a file outside of the package folder.
+                    let sub_module_name = relative_path_within_directory(
+                        &package_info.package_directory,
+                        resolved_file_name,
+                        true,
+                    )
+                    .map(Cow::into_owned)
+                    .unwrap_or_default();
                     return PackageId {
                         name,
                         version,
@@ -1207,10 +1277,10 @@ impl ResolutionState<'_> {
         PackageId::default()
     }
 
-    // Go: module/resolver.go:2056 readPackageJsonPeerDependencies
+    // Go: module/resolver.go:2122 readPackageJsonPeerDependencies
     pub fn read_package_json_peer_dependencies(
         &mut self,
-        package_json_info: &Rc<InfoCacheEntry>,
+        package_json_info: &Arc<InfoCacheEntry>,
     ) -> String {
         let contents = package_json_info.contents.clone().unwrap();
         let peer_dependencies = &contents.fields.dependency_fields.peer_dependencies;
@@ -1266,14 +1336,14 @@ impl ResolutionState<'_> {
         builder
     }
 
-    // Go: module/resolver.go:2091 realPath
+    // Go: module/resolver.go:2157 realPath
     pub fn real_path(&mut self, path: &str) -> String {
         let rp = normalize_path(&self.resolver.host.fs().realpath(path));
-        trace_write!(self, diag::Resolving_real_path_for_0_result_1, path, rp);
+        trace_write!(self, diag::Resolving_real_path_for_0_result_1, path, &rp);
         rp
     }
 
-    // Go: module/resolver.go:2099 validatePackageJSONField
+    // Go: module/resolver.go:2165 validatePackageJSONField
     pub fn validate_package_json_field(
         &mut self,
         field_name: &str,
@@ -1299,7 +1369,7 @@ impl ResolutionState<'_> {
         false
     }
 
-    // Go: module/resolver.go:2114 getPackageJSONPathField
+    // Go: module/resolver.go:2180 getPackageJSONPathField
     pub fn get_package_json_path_field(
         &mut self,
         field_name: &str,
@@ -1322,13 +1392,13 @@ impl ResolutionState<'_> {
             self,
             diag::X_package_json_has_0_field_1_that_references_2,
             field_name,
-            field.value,
-            path
+            &field.value,
+            &path
         );
         (path, true)
     }
 
-    // Go: module/resolver.go:2131 conditionMatches
+    // Go: module/resolver.go:2197 conditionMatches
     pub fn condition_matches(&self, condition: &str) -> bool {
         if condition == "default" || self.conditions.iter().any(|c| c == condition) {
             return true;
@@ -1339,7 +1409,7 @@ impl ResolutionState<'_> {
         is_applicable_versioned_types_key(condition)
     }
 
-    // Go: module/resolver.go:2141 getTraceFunc
+    // Go: module/resolver.go:2207 getTraceFunc
     // PORT: the Go method value `r.tracer.write` is a closure over the shared tracer.
     pub fn get_trace_func(
         &self,
@@ -1352,7 +1422,7 @@ impl ResolutionState<'_> {
     }
 }
 
-// Go: module/resolver.go:2148 GetConditions
+// Go: module/resolver.go:2214 GetConditions
 pub fn get_conditions(options: &CompilerOptions, resolution_mode: ResolutionMode) -> Vec<String> {
     let mut resolution_mode = resolution_mode;
     let module_resolution = options.get_module_resolution_kind();
@@ -1377,7 +1447,7 @@ pub fn get_conditions(options: &CompilerOptions, resolution_mode: ResolutionMode
     conditions
 }
 
-// Go: module/resolver.go:2170 getNodeResolutionFeatures
+// Go: module/resolver.go:2236 getNodeResolutionFeatures
 pub fn get_node_resolution_features(options: &CompilerOptions) -> NodeResolutionFeatures {
     let mut features = NodeResolutionFeatures::NONE;
 
@@ -1400,7 +1470,7 @@ pub fn get_node_resolution_features(options: &CompilerOptions) -> NodeResolution
     features
 }
 
-// Go: module/resolver.go:2194 moveToNextDirectorySeparatorIfAvailable
+// Go: module/resolver.go:2260 moveToNextDirectorySeparatorIfAvailable
 pub fn move_to_next_directory_separator_if_available(
     path: &str,
     prev_separator_index: i32,
@@ -1425,9 +1495,6 @@ pub fn move_to_next_directory_separator_if_available(
 }
 
 // Go: core/pattern.go:5 Pattern
-// PORT: Go `core.Pattern` has no crate module in the frontend plan. Only the
-// module resolver uses it on the frontend, so it lives here. binder_p1.rs keeps
-// its own private copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pattern {
     pub text: String,
@@ -1458,7 +1525,7 @@ impl Pattern {
     // PORT: Go slices the candidate bytes (see `matches`).
     pub fn matched_text<'c>(&self, candidate: &'c str) -> Cow<'c, str> {
         if !self.matches(candidate) {
-            panic!("candidate does not match pattern");
+            crate::core::go_panic("candidate does not match pattern".to_string());
         }
         if self.star_index == -1 {
             return Cow::Borrowed("");
@@ -1511,7 +1578,7 @@ pub fn find_best_pattern_match(values: &[Pattern], candidate: &str) -> Pattern {
     best_pattern
 }
 
-// Go: module/resolver.go:2209 ParsedPatterns
+// Go: module/resolver.go:2275 ParsedPatterns
 #[derive(Clone, Debug, Default)]
 pub struct ParsedPatterns {
     matchable_string_set: FxHashSet<String>,
@@ -1522,13 +1589,13 @@ impl DefaultResolver {
     // Go: module/resolver.go:1991 getParsedPatternsForPaths
     pub fn get_parsed_patterns_for_paths(
         &self,
-        compiler_options: &Rc<CompilerOptions>,
+        compiler_options: &Arc<CompilerOptions>,
     ) -> Rc<ParsedPatterns> {
         self.caches.parsed_patterns_for_paths.get(compiler_options)
     }
 }
 
-// Go: module/resolver.go:2218 TryParsePatterns
+// Go: module/resolver.go:2284 TryParsePatterns
 // PORT: a nil `*OrderedMap` is `None`.
 pub fn try_parse_patterns(
     path_mappings: Option<&IndexMap<String, Option<Vec<String>>>>,
@@ -1575,7 +1642,7 @@ pub fn try_parse_patterns(
     }
 }
 
-// Go: module/resolver.go:2257 MatchPatternOrExact
+// Go: module/resolver.go:2323 MatchPatternOrExact
 pub fn match_pattern_or_exact(patterns: &ParsedPatterns, candidate: &str) -> Pattern {
     if patterns.matchable_string_set.contains(candidate) {
         return Pattern {
@@ -1589,13 +1656,49 @@ pub fn match_pattern_or_exact(patterns: &ParsedPatterns, candidate: &str) -> Pat
     find_best_pattern_match(&patterns.patterns, candidate)
 }
 
-// Go: module/resolver.go:2275 normalizePathForCJSResolution
+// Go: module/resolver.go:2341 normalizePathForCJSResolution
 // If you import from "." inside a containing directory "/foo", the result of `tspath.NormalizePath`
 // would be "/foo", but this loses the information that `foo` is a directory and we intended
 // to look inside of it. The Node CommonJS resolution algorithm doesn't call this out
 // (https://nodejs.org/api/modules.html#all-together), but it seems that module paths ending
 // in `.` are actually normalized to `./` before proceeding with the resolution algorithm.
 pub fn normalize_path_for_cjs_resolution(containing_directory: &str, module_name: &str) -> String {
+    if let Some(path) = append_relative_name(containing_directory, module_name) {
+        debug_assert_eq!(
+            path,
+            normalize_any_path_for_cjs_resolution(containing_directory, module_name)
+        );
+        return path;
+    }
+    normalize_any_path_for_cjs_resolution(containing_directory, module_name)
+}
+
+/// `normalize_path_for_cjs_resolution` of a name with "./" and "../" only at
+/// its start, from a normal directory. `None` for other names.
+// PERF: this is nearly every relative import. It makes one string.
+fn append_relative_name(containing_directory: &str, module_name: &str) -> Option<String> {
+    let mut directory = containing_directory;
+    if !directory.starts_with('/')
+        || directory.len() > 1 && directory.ends_with('/')
+        || !is_normalized_path(directory)
+    {
+        return None;
+    }
+    let mut name = module_name;
+    loop {
+        if let Some(rest) = name.strip_prefix("./") {
+            name = rest;
+        } else if let Some(rest) = name.strip_prefix("../") {
+            name = rest;
+            // The parent of the root is the root.
+            directory = &directory[..directory.rfind('/').unwrap_or(0).max(1)];
+        } else {
+            return append_relative_to_normal_directory(directory, name);
+        }
+    }
+}
+
+fn normalize_any_path_for_cjs_resolution(containing_directory: &str, module_name: &str) -> String {
     // ts#64159: a name with a trailing separator is encoded as a directory
     // (Go resolutionCandidateFromDirectoryPath).
     let combined = combine_paths(
@@ -1639,7 +1742,7 @@ fn last_path_component(path: &str) -> &str {
     }
 }
 
-// Go: module/resolver.go:2288 matchesPatternWithTrailer
+// Go: module/resolver.go:2354 matchesPatternWithTrailer
 // PORT: compares the Go bytes of the port forms (see
 // `scanner_util::GO_STRING_MARKER`).
 pub fn matches_pattern_with_trailer(target: &str, name: &str) -> bool {
@@ -1652,7 +1755,7 @@ pub fn matches_pattern_with_trailer(target: &str, name: &str) -> bool {
     go_has_prefix(name, before) && go_has_suffix(name, after)
 }
 
-// Go: module/resolver.go:2063 extensionIsOk
+// Go: module/resolver.go:2366 extensionIsOk
 /** True if `extension` is one of the supported `extensions`. */
 pub fn extension_is_ok(extensions: Extensions, extension: &str) -> bool {
     extensions.intersects(Extensions::JAVA_SCRIPT)
@@ -1672,7 +1775,7 @@ pub fn extension_is_ok(extensions: Extensions, extension: &str) -> bool {
         || (extensions.intersects(Extensions::JSON) && extension == EXTENSION_JSON)
 }
 
-// Go: module/resolver.go:2320 ResolveConfig
+// Go: module/resolver.go:2386 ResolveConfig
 pub fn resolve_config(
     module_name: &str,
     containing_file: &str,
@@ -1680,7 +1783,7 @@ pub fn resolve_config(
 ) -> ResolvedModule {
     let resolver = new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module_resolution: ModuleResolutionKind::NODE_NEXT,
             ..Default::default()
         })),
@@ -1689,7 +1792,7 @@ pub fn resolve_config(
     resolver.resolve_config(module_name, containing_file)
 }
 
-// Go: module/resolver.go:2328 GetAutomaticTypeDirectiveNames
+// Go: module/resolver.go:2394 GetAutomaticTypeDirectiveNames
 // PORT: Go returns `[]string{}` for nil `Types`; `unwrap_or_default` does the same.
 pub fn get_automatic_type_directive_names(
     options: &CompilerOptions,

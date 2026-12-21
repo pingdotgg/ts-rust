@@ -4,26 +4,6 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 impl TypeParser<'_> {
-    // Go: typeparser/pipeable.go TypeParser.IsPipeableType
-    /// IsPipeableType returns true if the type has a callable "pipe" property,
-    /// indicating it supports the pipeable pattern (e.g., value.pipe(f1, f2, ...)).
-    pub fn is_pipeable_type(&mut self, t: TypeId) -> bool {
-        if t.is_nil() {
-            return false;
-        }
-        cached!(self, is_pipeable_type, t, {
-            let pipe_type = self.get_type_of_property_by_name(t, "pipe");
-            if pipe_type.is_nil() {
-                false
-            } else {
-                let signatures = self
-                    .checker
-                    .get_signatures_of_type_exported(pipe_type, SignatureKind::CALL);
-                !signatures.is_empty()
-            }
-        })
-    }
-
     // Go: typeparser/pipeable.go TypeParser.IsSafelyPipeableCallee
     /// IsSafelyPipeableCallee returns true if a callee expression can be safely
     /// extracted into a pipe argument without losing `this` context.
@@ -62,15 +42,15 @@ impl TypeParser<'_> {
             }
 
             // Module/namespace imports are safe
-            if self.checker.sym(sym).flags.intersects(
+            if sym.flags().intersects(
                 SymbolFlags::MODULE | SymbolFlags::NAMESPACE | SymbolFlags::VALUE_MODULE,
             ) {
                 return true;
             }
 
             // Check if the symbol's declaration is a function, variable, or import (not a method)
-            if !self.checker.sym(sym).declarations.is_empty() {
-                let decl = self.checker.sym(sym).declarations[0];
+            if !sym.declarations().is_empty() {
+                let decl = sym.declarations()[0];
                 match decl.kind() {
                     SyntaxKind::FunctionDeclaration
                     | SyntaxKind::VariableDeclaration
@@ -93,15 +73,15 @@ impl TypeParser<'_> {
             }
 
             // Check if subject is a module/namespace
-            if self.checker.sym(sym).flags.intersects(
+            if sym.flags().intersects(
                 SymbolFlags::MODULE | SymbolFlags::NAMESPACE | SymbolFlags::VALUE_MODULE,
             ) {
                 return true;
             }
 
             // Check if the symbol's declaration indicates it's a module import
-            if !self.checker.sym(sym).declarations.is_empty() {
-                let decl = self.checker.sym(sym).declarations[0];
+            if !sym.declarations().is_empty() {
+                let decl = sym.declarations()[0];
                 match decl.kind() {
                     SyntaxKind::NamespaceImport
                     | SyntaxKind::SourceFile

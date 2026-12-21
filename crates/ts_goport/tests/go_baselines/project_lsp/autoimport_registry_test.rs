@@ -3,6 +3,7 @@
 //! `TestAutoImportEntrypointDirectorySearch`, `TestUpdateIndexesConcurrentMapSafety`).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 use ts_goport::core::Node;
@@ -29,11 +30,11 @@ use super::projecttestutil::{self, FileMap, TypingsInstallerOptions, files};
 use super::util::*;
 use crate::support::{contentmappertest, vfstest};
 
-// Go: registry_test.go:1234 lifecycleProjectRoot, monorepoProjectRoot
+// Go: registry_test.go:1223 lifecycleProjectRoot, monorepoProjectRoot
 const LIFECYCLE_PROJECT_ROOT: &str = "/home/src/autoimport-lifecycle";
 const MONOREPO_PROJECT_ROOT: &str = "/home/src/autoimport-monorepo";
 
-// Go: registry_test.go:1274 autoImportStats
+// Go: registry_test.go:1262 autoImportStats
 fn auto_import_stats(session: &Rc<Session>) -> CacheStats {
     let snapshot = session.snapshot();
     let registry = snapshot
@@ -42,7 +43,7 @@ fn auto_import_stats(session: &Rc<Session>) -> CacheStats {
     registry.get_cache_stats()
 }
 
-// Go: registry_test.go:1284 singleBucket
+// Go: registry_test.go:1272 singleBucket
 fn single_bucket(buckets: &[BucketStats]) -> BucketStats {
     assert_eq!(buckets.len(), 1, "expected 1 bucket, got {}", buckets.len());
     buckets[0].clone()
@@ -150,7 +151,7 @@ fn template(
 }
 
 child_test! {
-    // Go: registry_test.go:27 TestRegistryLifecycle/builds project and node_modules buckets
+    // Go: registry_test.go:25 TestRegistryLifecycle/builds project and node_modules buckets
     fn builds_project_and_node_modules_buckets() {
         let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 1);
         let session = fixture.session();
@@ -178,7 +179,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:55 TestRegistryLifecycle/bucket does not rebuild on same-file change
+    // Go: registry_test.go:25 TestRegistryLifecycle/bucket does not rebuild on same-file change
     fn bucket_does_not_rebuild_on_same_file_change() {
         let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 2);
         let session = fixture.session();
@@ -201,7 +202,7 @@ child_test! {
         assert!(project_bucket.state.dirty());
         assert_eq!(project_bucket.state.dirty_file_exported(), utils.to_path(main_file.file_name()));
         assert!(!node_modules_bucket.state.dirty());
-        assert_eq!(node_modules_bucket.state.dirty_file_exported(), tspath::Path(String::new()));
+        assert_eq!(node_modules_bucket.state.dirty_file_exported(), tspath::Path::from(String::new()));
 
         // Bucket should not recompute when requesting same file changed
         with_auto_imports(session, &main_file.uri());
@@ -220,7 +221,28 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:103 TestRegistryLifecycle/bucket updates on same-file change when new files added to the program
+    // Edits in two files, then a completion in the first: it needs the new
+    // exports of the second.
+    fn bucket_rebuilds_when_one_change_has_two_files() {
+        let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 2);
+        let session = fixture.session();
+        let project = fixture.single_project();
+        let (main_file, secondary_file) = (project.file(0), project.file(1));
+        for file in [&main_file, &secondary_file] {
+            open_uri(session, &file.uri(), file.content(), lsproto::LanguageKind::TYPE_SCRIPT);
+        }
+        with_auto_imports(session, &main_file.uri());
+
+        for file in [&main_file, &secondary_file] {
+            whole_change(session, &file.uri(), 2, "export const added = 1;");
+        }
+        with_auto_imports(session, &main_file.uri());
+        assert!(!single_bucket(&auto_import_stats(session).project_buckets).state.dirty());
+    }
+}
+
+child_test! {
+    // Go: registry_test.go:25 TestRegistryLifecycle/bucket updates on same-file change when new files added to the program
     fn bucket_updates_on_same_file_change_when_new_files_added_to_the_program() {
         let project_root = "/home/src/explicit-files-project";
         let tsconfig = format!("{project_root}/tsconfig.json");
@@ -264,7 +286,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:147 TestRegistryLifecycle/package.json dependency changes invalidate node_modules buckets
+    // Go: registry_test.go:25 TestRegistryLifecycle/package.json dependency changes invalidate node_modules buckets
     fn package_json_dependency_changes_invalidate_node_modules_buckets() {
         let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 1);
         let session = fixture.session();
@@ -311,7 +333,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:189 TestRegistryLifecycle/node_modules buckets get deleted when no open files can reference them
+    // Go: registry_test.go:25 TestRegistryLifecycle/node_modules buckets get deleted when no open files can reference them
     fn node_modules_buckets_get_deleted_when_no_open_files_can_reference_them() {
         let fixture = autoimporttestutil::setup_monorepo_lifecycle_session(MonorepoSetupConfig {
             root: MONOREPO_PROJECT_ROOT.to_string(),
@@ -354,7 +376,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:232 TestRegistryLifecycle/deleting node_modules leaves the registry prepared for importing
+    // Go: registry_test.go:25 TestRegistryLifecycle/deleting node_modules leaves the registry prepared for importing
     fn deleting_node_modules_leaves_the_registry_prepared_for_importing() {
         let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 1);
         let session = fixture.session();
@@ -397,7 +419,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:281 TestRegistryLifecycle/deleting node_modules alongside a package.json change removes the bucket
+    // Go: registry_test.go:25 TestRegistryLifecycle/deleting node_modules alongside a package.json change removes the bucket
     fn deleting_node_modules_alongside_a_package_json_change_removes_the_bucket() {
         let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 1);
         let session = fixture.session();
@@ -443,7 +465,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:324 TestRegistryLifecycle/deleting a package directory inside node_modules invalidates the bucket
+    // Go: registry_test.go:25 TestRegistryLifecycle/deleting a package directory inside node_modules invalidates the bucket
     fn deleting_a_package_directory_inside_node_modules_invalidates_the_bucket() {
         let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 1);
         let session = fixture.session();
@@ -472,7 +494,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:353 TestRegistryLifecycle/node_modules bucket dependency selection changes with open files
+    // Go: registry_test.go:25 TestRegistryLifecycle/node_modules bucket dependency selection changes with open files
     fn node_modules_bucket_dependency_selection_changes_with_open_files() {
         let monorepo_root = "/home/src/monorepo";
         let package_a_dir = tspath::combine_paths(monorepo_root, &["packages", "a"]);
@@ -533,7 +555,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:417 TestRegistryLifecycle/node_modules bucket includes resolved packages from all projects
+    // Go: registry_test.go:25 TestRegistryLifecycle/node_modules bucket includes resolved packages from all projects
     fn node_modules_bucket_includes_resolved_packages_from_all_projects() {
         let monorepo_root = "/home/src/cross-project-deps";
         let package_a_dir = tspath::combine_paths(monorepo_root, &["packages", "a"]);
@@ -688,7 +710,7 @@ fn file_text(files: &FileMap, name: &str) -> String {
 }
 
 child_test! {
-    // Go: registry_test.go:496 TestRegistryLifecycle/symlinked monorepo invalidates on source file change
+    // Go: registry_test.go:25 TestRegistryLifecycle/symlinked monorepo invalidates on source file change
     fn symlinked_monorepo_invalidates_on_source_file_change() {
         let monorepo_root = "/home/src/symlinked-monorepo-invalidation";
         let project_a_dir = tspath::combine_paths(monorepo_root, &["packages", "project-a"]);
@@ -756,7 +778,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:627 TestRegistryLifecycle/pnpm-style symlinks only grant granular updates to workspace packages
+    // Go: registry_test.go:25 TestRegistryLifecycle/pnpm-style symlinks only grant granular updates to workspace packages
     fn pnpm_style_symlinks_only_grant_granular_updates_to_workspace_packages() {
         let monorepo_root = "/home/src/pnpm-monorepo";
         let project_a_dir = tspath::combine_paths(monorepo_root, &["packages", "project-a"]);
@@ -870,7 +892,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:784 TestRegistryLifecycle/circular workspace symlinks do not exclude local project files
+    // Go: registry_test.go:25 TestRegistryLifecycle/circular workspace symlinks do not exclude local project files
     fn circular_workspace_symlinks_do_not_exclude_local_project_files() {
         let monorepo_root = "/home/src/circular-workspaces";
         let package_a_dir = tspath::combine_paths(monorepo_root, &["packages", "pkg-a"]);
@@ -953,7 +975,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:843 TestRegistryLifecycle/changed fileExcludePatterns triggers bucket rebuild
+    // Go: registry_test.go:25 TestRegistryLifecycle/changed fileExcludePatterns triggers bucket rebuild
     fn changed_file_exclude_patterns_triggers_bucket_rebuild() {
         let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 1);
         let session = fixture.session();
@@ -993,7 +1015,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:897 TestRegistryLifecycle/dedupes packages that resolve to same realpath across ancestor node_modules buckets
+    // Go: registry_test.go:25 TestRegistryLifecycle/dedupes packages that resolve to same realpath across ancestor node_modules buckets
     fn dedupes_packages_that_resolve_to_same_realpath_across_ancestor_node_modules_buckets() {
         let repo_root = "/home/src/autoimport-realpath-dedupe";
         let app_dir = tspath::combine_paths(repo_root, &["apps", "web"]);
@@ -1078,7 +1100,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:958 TestContentMappedNodeModulesFileUsesProjectBucket
+    // Go: registry_test.go:946 TestContentMappedNodeModulesFileUsesProjectBucket
     // PORT: Go `bundled.Embedded` is always true in the port, so the skip is dropped.
     fn content_mapped_node_modules_file_uses_project_bucket() {
         const MAIN_TEXT: &str = "profileTitle;";
@@ -1146,7 +1168,7 @@ import "profile-package/ordinary";"#,
 }
 
 child_test! {
-    // Go: registry_test.go:1007 TestHiddenDirectoriesInNodeModules/deep import through subdirectory package.json in hidden store
+    // Go: registry_test.go:993 TestHiddenDirectoriesInNodeModules/deep import through subdirectory package.json in hidden store
     fn deep_import_through_subdirectory_package_json_in_hidden_store() {
         let project_root = "/home/src/fuse-project";
         let store_dir = format!("{project_root}/node_modules/.yarn-store");
@@ -1248,7 +1270,7 @@ child_test! {
     }
 }
 
-// Go: registry_test.go:1090 TestAutoImportEntrypointDirectorySearch (files)
+// Go: registry_test.go:1078 TestAutoImportEntrypointDirectorySearch (files)
 const ENTRYPOINT_ROOT: &str = "/home/src/entrypoint-search";
 
 fn entrypoint_files() -> FileMap {
@@ -1310,7 +1332,7 @@ fn directory_search_prefs() -> lsutil::UserPreferences {
 }
 
 child_test! {
-    // Go: registry_test.go:1119 TestAutoImportEntrypointDirectorySearch/default limits to main entrypoint
+    // Go: registry_test.go:1078 TestAutoImportEntrypointDirectorySearch/default limits to main entrypoint
     fn entrypoint_default_limits_to_main_entrypoint() {
         let (session, _) = projecttestutil::setup(entrypoint_files());
         let index_uri = entrypoint_index_uri();
@@ -1329,7 +1351,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:1137 TestAutoImportEntrypointDirectorySearch/autoImportEntrypointDirectorySearch enables all files
+    // Go: registry_test.go:1078 TestAutoImportEntrypointDirectorySearch/autoImportEntrypointDirectorySearch enables all files
     fn entrypoint_auto_import_entrypoint_directory_search_enables_all_files() {
         let (session, _) = projecttestutil::setup(entrypoint_files());
         session.configure(directory_search_prefs());
@@ -1347,7 +1369,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:1159 TestAutoImportEntrypointDirectorySearch/changing preference triggers rebuild
+    // Go: registry_test.go:1078 TestAutoImportEntrypointDirectorySearch/changing preference triggers rebuild
     fn entrypoint_changing_preference_triggers_rebuild() {
         let (session, _) = projecttestutil::setup(entrypoint_files());
         let index_uri = entrypoint_index_uri();
@@ -1387,7 +1409,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:1200 TestAutoImportEntrypointDirectorySearch/deep import from program update enables recursive search for that package
+    // Go: registry_test.go:1078 TestAutoImportEntrypointDirectorySearch/deep import from program update enables recursive search for that package
     fn entrypoint_deep_import_from_program_update_enables_recursive_search_for_that_package() {
         let (session, _) = projecttestutil::setup(entrypoint_files());
         let index_uri = entrypoint_index_uri();
@@ -1425,7 +1447,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: registry_test.go:1239 TestUpdateIndexesConcurrentMapSafety
+    // Go: registry_test.go:1227 TestUpdateIndexesConcurrentMapSafety
     fn update_indexes_concurrent_map_safety() {
         const PROJECT_ROOT: &str = "/home/src/autoimport-fallback-race";
         const PACKAGE_COUNT: i32 = 40;
@@ -1591,12 +1613,9 @@ child_test! {
     // R191 reviewer item 7: no program imports dep-pkg, so its other.d.ts
     // is in no program. The checker asks for it when it resolves the alias
     // `y`, and the alias resolver reads and binds it then
-    // (aliasresolver.go:83-91), after the checker copied the binder
-    // lineage. The checker must add the new lineage chunks before it reads
-    // the file's symbols (`program::catch_up_alias_resolver_checker`, at
-    // the checker.go:15531 site). The tests above do not show this: their
-    // alias targets are program files, which the program bound before the
-    // checker was made.
+    // (aliasresolver.go:83-91), after the checker was made. The tests above
+    // do not show this: their alias targets are program files, which the
+    // program bound before the checker was made.
     fn alias_target_in_no_program_is_bound_after_the_checker() {
         let root = "/home/src/alias-catch-up";
         let pkg = format!("{root}/node_modules/dep-pkg");
@@ -1816,8 +1835,8 @@ impl RegistryCloneHost for DiscoverHost {
     fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Rc<NewProgram>> {
         None
     }
-    fn get_package_json(&self, file_name: &str) -> Option<Rc<InfoCacheEntry>> {
-        Some(Rc::new(InfoCacheEntry {
+    fn get_package_json(&self, file_name: &str) -> Option<Arc<InfoCacheEntry>> {
+        Some(Arc::new(InfoCacheEntry {
             package_directory: tspath::get_directory_path(file_name),
             directory_exists: true,
             contents: None,
@@ -1874,5 +1893,43 @@ fn discover_bucket_packages_tests_path_keys_like_go() {
         assert_eq!(got.len(), 1, "{cwd} {real}");
         assert_eq!(got[0].realpath, real, "{cwd} {real}");
         assert_eq!(got[0].is_local, is_local, "{cwd} {real}");
+    }
+}
+
+child_test! {
+    // Go: registry_test.go:1280 TestUnsavedExportAfterAutoImportsComputed (ts#64960)
+    fn test_unsaved_export_after_auto_imports_computed() {
+        let root = "/home/src/proj";
+        let (session, _) = projecttestutil::setup(files(&[
+            (&format!("{root}/exporter.ts"), ""),
+            (
+                &format!("{root}/tsconfig.json"),
+                r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","strict":true,"noEmit":true},"include":["*.ts"]}"#,
+            ),
+        ]));
+        let importer = uri(&format!("file://{root}/importer.ts"));
+        let exporter = uri(&format!("file://{root}/exporter.ts"));
+        let ts = lsproto::LanguageKind::TYPE_SCRIPT;
+
+        open_uri(&session, &importer, "export {};", ts.clone());
+        with_auto_imports(&session, &importer);
+        session.did_close_file(&bg(), &importer);
+
+        open_uri(
+            &session,
+            &exporter,
+            "export function unsavedFn() {}",
+            ts.clone(),
+        );
+        ls(&session, &exporter);
+        open_uri(&session, &importer, "unsavedFn;", ts);
+        with_auto_imports(&session, &importer);
+        let stats = auto_import_stats(&session);
+        let bucket = single_bucket(&stats.project_buckets);
+        assert!(
+            bucket.export_count > 0,
+            "exporter.ts exports should be indexed: {bucket:?}"
+        );
+        session.close();
     }
 }

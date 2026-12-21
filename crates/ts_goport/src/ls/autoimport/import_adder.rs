@@ -18,8 +18,6 @@ use crate::ls::autoimport::prelude::*;
 //   come out in another order.
 // - Go `*importsCollection` values are shared between the map and the
 //   caller of `getNewImportEntry`: `Rc<RefCell<ImportsCollection>>`.
-// - Go `symbol.Name` / `symbol.Parent` reads take the symbol arena, as the
-//   ast helpers do (`symbols: &SymbolArena`).
 
 use crate::frontend::compiler;
 use crate::gostd::Context;
@@ -549,9 +547,8 @@ impl ImportAdderImpl {
 
 // Go: ls/autoimport/import_adder.go:382 TypeToAutoImportableTypeNode
 // PORT: Go shares `idToSymbol` with the node builder through
-// `c.TypeToTypeNode`. The port builds the node builder as
-// `Checker::type_to_type_node_exported` does and reads the filled map back
-// from `nb.impl_.borrow().id_to_symbol` (PORTING "Programs and checkers").
+// `c.TypeToTypeNode`. Here the node builder owns the map, and the filled map
+// is taken from it.
 pub fn type_to_auto_importable_type_node(
     c: &mut Checker,
     import_adder: Option<&mut dyn ImportAdder>,
@@ -568,7 +565,7 @@ pub fn type_to_auto_importable_type_node(
         InternalNodeBuilderFlags::NONE,
         None,
     );
-    let id_to_symbol = node_builder.borrow().impl_.borrow().id_to_symbol.clone();
+    let id_to_symbol = std::mem::take(&mut node_builder.borrow().impl_.borrow_mut().id_to_symbol);
     if type_node.is_nil() {
         return Node::NIL;
     }
@@ -588,7 +585,7 @@ pub fn type_node_to_auto_importable_type_node(
 ) -> Node {
     let mut type_node = type_node;
     let (reference_type_node, importable_symbols) =
-        try_get_auto_importable_reference_from_type_node(&c.symbols, type_node, id_to_symbol);
+        try_get_auto_importable_reference_from_type_node(type_node, id_to_symbol);
     if reference_type_node.is_some() {
         if let Some(import_adder) = import_adder {
             import_symbols(c, import_adder, &importable_symbols);
@@ -615,22 +612,20 @@ fn import_symbols(c: &mut Checker, import_adder: &mut dyn ImportAdder, symbols: 
 // TryGetAutoImportableReferenceFromTypeNode converts import type references in a type node
 // to simple type references and returns the transformed type node and the symbols that need
 // to be imported.
-// PORT: `symbols` is the arena that owns the `idToSymbol` symbols (a
-// checker's `symbols`), read by `getNameForExportedSymbol`. The Go closure
-// appends to the local `symbols` slice; here that list is the visitor's
-// `ctx`. Go `map[*ast.IdentifierNode]*ast.Symbol` is `FxHashMap<Node, SymbolId>`.
+// PORT: Go `map[*ast.IdentifierNode]*ast.Symbol` is
+// `FxHashMap<Node, SymbolId>`.
 pub fn try_get_auto_importable_reference_from_type_node(
-    symbols: &SymbolArena,
     import_type_node: Node,
     id_to_symbol: &FxHashMap<Node, SymbolId>,
 ) -> (Node, Vec<SymbolId>) {
-    let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
-    let mut visitor = new_node_visitor(
-        |node: Node, visitor: &mut NodeVisitor<'_, Vec<SymbolId>>| -> Node {
+    let factory = NodeFactory::new();
+    let symbols_to_import = RefCell::new(Vec::new());
+    let mut visitor = VisitWith {
+        factory: &factory,
+        visit: &|visitor, node| {
             if is_literal_import_type_node(node) && node.qualifier().is_some() {
-                let import_type_node = node;
                 // Symbol for the left-most thing after the dot
-                let first_identifier = get_first_identifier(import_type_node.qualifier());
+                let first_identifier = get_first_identifier(node.qualifier());
                 let symbol = id_to_symbol
                     .get(&first_identifier)
                     .copied()
@@ -639,69 +634,56 @@ pub fn try_get_auto_importable_reference_from_type_node(
                     // if symbol is missing then this doesn't come from a synthesized import type node
                     // it has to be an import type node authored by the user and thus it has to be valid
                     // it can't refer to reserved internal symbol names and such
-                    return node.visit_each_child(visitor);
+                    return visit_each_child(visitor, node);
                 }
-                let name =
-                    get_name_for_exported_symbol(symbols, symbol, false /*preferCapitalized*/);
+                let name = get_name_for_exported_symbol(symbol, false /*preferCapitalized*/);
                 let qualifier = if name != first_identifier.text() {
                     let new_identifier = factory.new_identifier(name);
                     replace_first_identifier_of_entity_name(
                         &factory,
-                        import_type_node.qualifier(),
+                        node.qualifier(),
                         new_identifier,
                     )
                 } else {
-                    import_type_node.qualifier()
+                    node.qualifier()
                 };
-                visitor.ctx.push(symbol);
-                let type_arguments = visitor.visit_nodes(import_type_node.type_argument_list());
+                symbols_to_import.borrow_mut().push(symbol);
+                let type_arguments = visit_nodes(visitor, node.type_argument_list());
                 return factory.new_type_reference_node(qualifier, type_arguments);
             }
-            visitor.visit_each_child(node)
+            visit_each_child(visitor, node)
         },
-        Some(&factory),
-        NodeVisitorHooks::default(),
-        Vec::new(),
-    );
+    };
 
     let type_node = visitor.visit_node(import_type_node);
     crate::go_assert!(
         type_node.is_nil() || is_type_node(type_node),
         "expected a type node"
     );
-    let symbols_to_import = std::mem::take(&mut visitor.ctx);
-    (type_node, symbols_to_import)
+    (type_node, symbols_to_import.into_inner())
 }
 
 // Go: ls/autoimport/import_adder.go:465 getNameForExportedSymbol
 // If a type checker and multiple files are available, consider using `forEachNameOfDefaultExport`
 // instead, which searches for names of re-exported defaults/namespaces in target files.
-fn get_name_for_exported_symbol(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-    prefer_capitalized: bool,
-) -> String {
-    let symbol_name = symbols.sym(symbol).name.as_str();
-    if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-        || symbol_name == INTERNAL_SYMBOL_NAME_DEFAULT
+fn get_name_for_exported_symbol(symbol: SymbolId, prefer_capitalized: bool) -> String {
+    let symbol_name = symbol.name().as_str();
+    if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
+        || symbol_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     {
         // Names for default exports:
         // - export default foo => foo
         // - export { foo as default } => foo
         // - export default 0 => filename converted to camelCase
-        let name = get_default_like_export_name_from_declaration(symbols, symbol);
+        let name = get_default_like_export_name_from_declaration(symbol);
         if !name.is_empty() {
             return name;
         }
         crate::go_assert!(
-            symbols.sym(symbol).parent.is_some(),
+            symbol.parent().is_some(),
             "Expected exported symbol to have module symbol as parent"
         );
-        return lsutil::module_symbol_to_valid_identifier(
-            symbols,
-            symbols.sym(symbol).parent,
-            prefer_capitalized,
-        );
+        return lsutil::module_symbol_to_valid_identifier(symbol.parent(), prefer_capitalized);
     }
     symbol_name.to_string()
 }

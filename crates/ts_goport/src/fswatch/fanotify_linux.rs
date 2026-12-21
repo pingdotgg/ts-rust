@@ -18,6 +18,7 @@ use crate::fswatch::prelude::*;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::core::{Defers, with_defers};
 use crate::frontend::vfs::osvfs::go_string_from_os;
 use crate::fswatch::unix;
 use crate::fswatch::walkdir_unix::walk_dir;
@@ -287,21 +288,9 @@ pub fn new_fanotify_backend(no_rename: bool) -> Arc<FanotifyBackend> {
     })
 }
 
-// PORT: Go `defer func() { b.closeFDs(); close(b.endedSignal) }()` in
-// start. The guard also runs when start unwinds, as a Go defer does in a
-// panic.
-struct FanotifyStartDefer<'a>(&'a FanotifyBackend);
-
-impl Drop for FanotifyStartDefer<'_> {
-    fn drop(&mut self) {
-        self.0.close_fds();
-        self.0.ended_signal.close();
-    }
-}
-
-impl WatcherImpl for FanotifyBackend {
+impl FanotifyBackend {
     // Go: fanotify_linux.go:221 fanotifyBackend.start
-    fn start(&self) -> Result<(), GoError> {
+    fn start_loop<'a>(&'a self, defers: &mut Defers<'a>) -> Result<(), GoError> {
         let mut pipe_fds = self.locked.lock().unwrap().pipe_fds;
         if let Err(err) = unix::pipe2(&mut pipe_fds, unix::O_CLOEXEC | unix::O_NONBLOCK) {
             return Err(errors::errorf(
@@ -311,7 +300,10 @@ impl WatcherImpl for FanotifyBackend {
         }
         self.locked.lock().unwrap().pipe_fds = pipe_fds;
         self.pipe_write_fd.store(pipe_fds[1], Ordering::SeqCst);
-        let _defer = FanotifyStartDefer(self);
+        defers.defer(|| {
+            self.close_fds();
+            self.ended_signal.close();
+        });
 
         let fd = match unix::fanotify_init(
             FANOTIFY_INIT_FLAGS,
@@ -361,6 +353,12 @@ impl WatcherImpl for FanotifyBackend {
         }
 
         Ok(())
+    }
+}
+
+impl WatcherImpl for FanotifyBackend {
+    fn start(&self) -> Result<(), GoError> {
+        with_defers(|defers| self.start_loop(defers))
     }
 
     // Go: fanotify_linux.go:282 fanotifyBackend.shutdown
@@ -475,7 +473,7 @@ impl WatcherImpl for FanotifyBackend {
         Ok(())
     }
 
-    // Go: fanotify_linux.go:736 fanotifyBackend.closeWatch
+    // Go: fanotify_linux.go:738 fanotifyBackend.closeWatch
     fn close_watch(&self, w: &Arc<DirWatch>) -> Result<(), GoError> {
         let mut l = self.locked.lock().unwrap();
         let fanotify_fd = l.fanotify_fd;
@@ -682,7 +680,7 @@ impl FanotifyBackend {
         Ok(())
     }
 
-    // Go: fanotify_linux.go:439 fanotifyBackend.handleOverflow
+    // Go: fanotify_linux.go:441 fanotifyBackend.handleOverflow
     pub fn handle_overflow(&self, touched: &mut FxHashMap<usize, Arc<DirWatch>>) {
         let _b = self.base.mu.lock().unwrap();
         let l = self.locked.lock().unwrap();
@@ -700,7 +698,7 @@ impl FanotifyBackend {
         }
     }
 
-    // Go: fanotify_linux.go:455 fanotifyBackend.handleRenameEvent
+    // Go: fanotify_linux.go:457 fanotifyBackend.handleRenameEvent
     pub fn handle_rename_event(
         &self,
         mask: u64,
@@ -774,7 +772,7 @@ impl FanotifyBackend {
             .unwrap_or_default()
     }
 
-    // Go: fanotify_linux.go:497 fanotifyBackend.handleParsedEvent
+    // Go: fanotify_linux.go:499 fanotifyBackend.handleParsedEvent
     pub fn handle_parsed_event(
         &self,
         mask: u64,
@@ -797,7 +795,7 @@ impl FanotifyBackend {
         }
     }
 
-    // Go: fanotify_linux.go:511 fanotifyBackend.handleSubscription
+    // Go: fanotify_linux.go:513 fanotifyBackend.handleSubscription
     pub fn handle_subscription(
         &self,
         mask: u64,
@@ -907,7 +905,7 @@ impl FanotifyBackend {
         touched
     }
 
-    // Go: fanotify_linux.go:696 fanotifyBackend.dropSubsForPathLocked
+    // Go: fanotify_linux.go:698 fanotifyBackend.dropSubsForPathLocked
     /// dropSubsForPathLocked removes every subscription whose s.path equals
     /// path, regardless of which fanotify handle key it lives under. Must be
     /// called with b.mu held.
@@ -919,7 +917,7 @@ impl FanotifyBackend {
         });
     }
 
-    // Go: fanotify_linux.go:719 fanotifyBackend.dropSubsForPathAndDescendantsLocked
+    // Go: fanotify_linux.go:721 fanotifyBackend.dropSubsForPathAndDescendantsLocked
     /// dropSubsForPathAndDescendantsLocked removes every subscription whose
     /// s.path equals path or lives strictly under path. The kernel mark on
     /// the moved-out inode itself remains active (fanotify provides no
@@ -939,13 +937,14 @@ impl FanotifyBackend {
     }
 }
 
-// Go: fanotify_linux.go:372 maybeWrapUnsupportedFilesystem
+// Go: fanotify_linux.go:372 maybeWrapUnsupportedFilesystem (ts#65325)
 // PORT: a free function after the `fanotifyBackend` methods (Go puts it
 // after `markDir`).
 pub fn maybe_wrap_unsupported_filesystem(err: GoError) -> GoError {
     if errors::is(&err, &errors::from_value(unix::EOPNOTSUPP))
         || errors::is(&err, &errors::from_value(unix::ENOTSUP))
         || errors::is(&err, &errors::from_value(unix::ENODEV))
+        || errors::is(&err, &errors::from_value(unix::EXDEV))
     {
         return errors::errorf(
             format!("{}: {}", err.error(), ERR_FILESYSTEM_UNSUPPORTED.error()),
@@ -955,7 +954,7 @@ pub fn maybe_wrap_unsupported_filesystem(err: GoError) -> GoError {
     err
 }
 
-// Go: fanotify_linux.go:602 parseFanotifyDfidNames
+// Go: fanotify_linux.go:604 parseFanotifyDfidNames
 /// parseFanotifyDfidNames extracts DFID_NAME info records from the event's
 /// info record area. Returns a primary record (DFID_NAME or OLD_DFID_NAME)
 /// and an optional second record (NEW_DFID_NAME, for FAN_RENAME events).
@@ -1017,7 +1016,7 @@ pub fn parse_fanotify_dfid_names(
     (primary, rename)
 }
 
-// Go: fanotify_linux.go:649 parseFanotifyFidRecord
+// Go: fanotify_linux.go:651 parseFanotifyFidRecord
 /// parseFanotifyFidRecord parses a single fanotify_event_info_fid record.
 pub fn parse_fanotify_fid_record(data: &[u8], has_name: bool) -> Option<FanotifyDfidName> {
     const INFO_HDR_SIZE: usize = 4;

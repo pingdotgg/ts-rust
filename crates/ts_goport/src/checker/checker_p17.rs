@@ -7,16 +7,17 @@
 //! `new_diagnostic_for_node`, finish it, then call `self.add_diagnostic` (the
 //! same two steps Go `error` does).
 //!
-//! PORT: Go `module.GetResolutionDiagnostic` and a few `core` helpers have
-//! no port in this crate. Private copies that follow the Go code exactly live
-//! in the `module_p17` and `core_p17` modules at the end of this file. The
-//! `tspath_p17` module there names the tspath functions this unit uses.
+//! PORT: the pattern helpers of Go `core` for ambient modules are in the
+//! `core_p17` module at the end of this file.
 //!
 //! PORT: Go `c.program.X(...)` methods are free functions with the Go snake
 //! names (see `PORTING.md`, Program section). `*module.ResolvedModule` is
 //! `Option<&ResolvedModule>`.
 
+use crate::contentmapper;
 use crate::diagnostics::Message;
+use crate::frontend::core_nodemodules::is_node_core_module;
+use crate::frontend::module::get_resolution_diagnostic;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
@@ -31,7 +32,7 @@ fn is_resolved_p17(resolved_module: Option<&ResolvedModule>) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:15208 reportNonExportedMember
+    // Go: checker/checker.go:15249 reportNonExportedMember
     pub fn report_non_exported_member(
         &mut self,
         name: Node,
@@ -40,13 +41,13 @@ impl Checker {
         module_name: &str,
     ) {
         let mut local_symbol = SymbolId::NIL;
-        let locals = self.sym(module_symbol).value_declaration.locals();
+        let locals = module_symbol.value_declaration().locals();
         if locals.is_some() {
-            local_symbol = self.symbols.get(locals, name.text());
+            local_symbol = locals.get(name.text());
         }
-        let exports = self.sym(module_symbol).exports;
+        let exports = module_symbol.exports();
         if local_symbol.is_some() {
-            let exported_equals_symbol = self.symbols.get(exports, &*EXPORT_EQUALS_NAME);
+            let exported_equals_symbol = exports.get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             if exported_equals_symbol.is_some() {
                 if self
                     .get_symbol_if_same_reference(exported_equals_symbol, local_symbol)
@@ -67,7 +68,7 @@ impl Checker {
             } else {
                 // PORT: Go `findInMap(exports, ...)` over the symbol table values.
                 let mut exported_symbol = SymbolId::NIL;
-                for symbol in self.symbols.values(exports) {
+                for symbol in exports.values() {
                     if self
                         .get_symbol_if_same_reference(symbol, local_symbol)
                         .is_some()
@@ -90,8 +91,7 @@ impl Checker {
                         args![module_name, declaration_name],
                     )
                 };
-                let declarations = self.sym(local_symbol).declarations.clone();
-                for (i, decl) in declarations.iter().enumerate() {
+                for (i, decl) in local_symbol.declarations().iter().enumerate() {
                     let message = if i == 0 {
                         diag::X_0_is_declared_here
                     } else {
@@ -103,7 +103,7 @@ impl Checker {
                         args![declaration_name],
                     )));
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         } else {
             self.error(
@@ -114,7 +114,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:15240 reportInvalidImportEqualsExportMember
+    // Go: checker/checker.go:15285 reportInvalidImportEqualsExportMember
     pub fn report_invalid_import_equals_export_member(
         &mut self,
         name: Node,
@@ -142,7 +142,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:15250 getTargetOfExportSpecifier
+    // Go: checker/checker.go:15295 getTargetOfExportSpecifier
     pub fn get_target_of_export_specifier(
         &mut self,
         node: Node,
@@ -188,7 +188,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:15275 getTargetOfExportAssignment
+    // Go: checker/checker.go:15320 getTargetOfExportAssignment
     pub fn get_target_of_export_assignment(&mut self, node: Node) -> SymbolId {
         // An `export =` / `export default` inside a namespace/module block is a grammar error;
         // checkExportAssignment reports it and returns without resolving the expression. Mirror that
@@ -203,29 +203,38 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:15289 getTargetOfBinaryExpression
+    // Go: checker/checker.go:15334 getTargetOfBinaryExpression
     pub fn get_target_of_binary_expression(&mut self, node: Node) -> SymbolId {
         let resolved = self.get_target_of_alias_like_expression(node.right());
         self.mark_symbol_of_alias_declaration_if_type_only(node, Node::NIL);
         resolved
     }
 
-    // Go: checker/checker.go:15295 getTargetOfAliasLikeExpression
+    // Go: checker/checker.go:15340 getTargetOfAliasLikeExpression
     pub fn get_target_of_alias_like_expression(&mut self, expression: Node) -> SymbolId {
         if is_class_expression(expression) {
             let t = self.check_expression_cached(expression);
-            return self.ty(t).symbol;
+            return t.symbol();
         }
         if !is_entity_name(expression) && !is_entity_name_expression(expression) {
             return SymbolId::NIL;
         }
-        let alias_like = self.resolve_entity_name(
-            expression,
-            SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
-            true,      /*ignoreErrors*/
-            true,      /*dontResolveAlias*/
-            Node::NIL, /*location*/
-        );
+        let resolve = |c: &mut Self| {
+            c.resolve_entity_name(
+                expression,
+                SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
+                true,      /*ignoreErrors*/
+                true,      /*dontResolveAlias*/
+                Node::NIL, /*location*/
+            )
+        };
+        // The check of `export default A.B` looks for a value `A`. The use of a
+        // type or namespace `A` counts only for who asks for the target.
+        let alias_like = if self.has_frames() && !is_identifier(expression) {
+            self.report_to_reader(resolve)
+        } else {
+            resolve(self)
+        };
         if alias_like.is_some() {
             return alias_like;
         }
@@ -233,7 +242,7 @@ impl Checker {
         self.get_resolved_symbol_or_nil(expression)
     }
 
-    // Go: checker/checker.go:15310 getTargetOfNamespaceExportDeclaration
+    // Go: checker/checker.go:15355 getTargetOfNamespaceExportDeclaration
     pub fn get_target_of_namespace_export_declaration(&mut self, node: Node) -> SymbolId {
         if can_have_symbol(node.parent()) {
             let resolved = self.resolve_external_module_symbol(
@@ -246,7 +255,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:15319 getTargetOfAccessExpression
+    // Go: checker/checker.go:15364 getTargetOfAccessExpression
     pub fn get_target_of_access_expression(&mut self, node: Node) -> SymbolId {
         if is_binary_expression(node.parent()) {
             let expr = node.parent();
@@ -257,7 +266,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:15329 getModuleSpecifierForImportOrExport
+    // Go: checker/checker.go:15374 getModuleSpecifierForImportOrExport
     pub fn get_module_specifier_for_import_or_export(&mut self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::ImportClause => return get_module_specifier_from_node(node.parent()),
@@ -284,7 +293,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:15351 getModuleSpecifierFromNode
+// Go: checker/checker.go:15396 getModuleSpecifierFromNode
 pub fn get_module_specifier_from_node(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::ImportDeclaration | SyntaxKind::JsImportDeclaration => {
@@ -294,13 +303,13 @@ pub fn get_module_specifier_from_node(node: Node) -> Node {
         _ => {}
     }
     panic!(
-        "Unhandled case in getModuleSpecifierFromNode: {:?}",
+        "Unhandled case in getModuleSpecifierFromNode: Kind{:?}",
         node.kind()
     );
 }
 
 impl Checker {
-    // Go: checker/checker.go:15382 markSymbolOfAliasDeclarationIfTypeOnly
+    // Go: checker/checker.go:15427 markSymbolOfAliasDeclarationIfTypeOnly
     //
     // Marks a symbol as type-only if its declaration is syntactically type-only.
     // If it is not itself marked type-only, but resolves to a type-only alias
@@ -321,21 +330,32 @@ impl Checker {
         }
         // If the declaration itself is type-only, mark it and return. No need to check what it resolves to.
         let source_symbol = self.get_symbol_of_declaration(alias_declaration);
-        let links = self.alias_symbol_links.get(source_symbol);
-        if links.type_only_declaration.is_nil()
-            && is_type_only_import_or_export_declaration(alias_declaration)
-        {
-            links.type_only_declaration = alias_declaration;
+        let type_only_declaration = self
+            .alias_symbol_links(source_symbol)
+            .type_only_declaration();
+        if self.get_optional(type_only_declaration).is_some() {
             return true;
         }
-        if links.type_only_declaration.is_nil() && export_star_declaration.is_some() {
-            links.type_only_declaration = export_star_declaration;
-            return true;
+        let is_type_only = is_type_only_import_or_export_declaration(alias_declaration);
+        let mark = if is_type_only {
+            alias_declaration
+        } else {
+            export_star_declaration
+        };
+        if mark.is_nil() {
+            return false;
         }
-        links.type_only_declaration.is_some()
+        if self.has_frames() {
+            let _ = self.set(type_only_declaration, mark);
+        } else {
+            // Not a `touch`: a second search for the target gives this mark
+            // again, so `resolve_alias` can keep the target.
+            let _ = type_only_declaration.put(mark, false);
+        }
+        true
     }
 
-    // Go: checker/checker.go:15400 resolveExternalModuleName
+    // Go: checker/checker.go:15445 resolveExternalModuleName
     pub fn resolve_external_module_name(
         &mut self,
         location: Node,
@@ -343,29 +363,62 @@ impl Checker {
         ignore_errors: bool,
         import_attributes_type: TypeId,
     ) -> SymbolId {
+        // PERF: each name of `import { a, b } from "m"` asks for the module
+        // of `"m"`. After a call that found it and reported its errors, a
+        // second call would find the same module, and its errors are not
+        // kept (`DiagnosticsCollection::add`). Only from the same place: the
+        // resolution mode comes from `location` (`resolve_external_module`).
+        // Not before all augmentations are merged: `declare module "a.vue"`
+        // changes what `"a.vue"` finds (`pattern_ambient_module_augmentations`).
+        // And not after a later merge: `module` is what the symbol of the file
+        // was merged into, and a second lookup could go one merge too far.
+        if import_attributes_type.is_nil()
+            && let Some(&(from, module, merges)) =
+                self.resolved_specifiers.get(&module_reference_expression)
+            && from == location
+            && merges == self.merge_version
+        {
+            return module;
+        }
         let mut error_message = self
             .get_cannot_resolve_module_name_error_for_specific_module(module_reference_expression);
         if error_message.is_none() {
             error_message = Some(diag::Cannot_find_module_0_or_its_corresponding_type_declarations);
         }
         let ignore_errors = ignore_errors || self.compiler_options.no_check.is_true();
-        self.resolve_external_module_name_worker(
+        let changes = self.job.changes();
+        let module = self.resolve_external_module_name_worker(
             location,
             module_reference_expression,
             if ignore_errors { None } else { error_message },
             ignore_errors,
             false, /*isForAugmentation*/
             import_attributes_type,
-        )
+        );
+        if module.is_some()
+            && !ignore_errors
+            && import_attributes_type.is_nil()
+            && self.serialization_level < MAX_SERIALIZATION_LEVEL
+            && self.globals_complete
+            // In a store each fact and each run of a statement must find its
+            // errors itself.
+            && self.job.changes() == changes
+        {
+            self.resolved_specifiers.insert(
+                lasting(module_reference_expression),
+                (lasting(location), module, self.merge_version),
+            );
+        }
+        module
     }
 
-    // Go: checker/checker.go:15409 getCannotResolveModuleNameErrorForSpecificModule
+    // Go: checker/checker.go:15454 getCannotResolveModuleNameErrorForSpecificModule
     pub fn get_cannot_resolve_module_name_error_for_specific_module(
         &mut self,
         module_name: Node,
     ) -> Option<&'static Message> {
         if is_string_literal(module_name) {
-            if core_p17::is_node_core_module(module_name.text()) {
+            if is_node_core_module(module_name.text()) {
                 if self.compiler_options.uses_wildcard_types() {
                     return Some(diag::Cannot_find_name_0_Do_you_need_to_install_type_definitions_for_node_Try_npm_i_save_dev_types_Slashnode);
                 }
@@ -377,7 +430,7 @@ impl Checker {
         None
     }
 
-    // Go: checker/checker.go:15421 resolveExternalModuleNameWorker
+    // Go: checker/checker.go:15466 resolveExternalModuleNameWorker
     pub fn resolve_external_module_name_worker(
         &mut self,
         location: Node,
@@ -390,7 +443,13 @@ impl Checker {
         if is_string_literal_like(module_reference_expression) {
             // ts#63915, Go N' checker.go:15418: a source phase import has no
             // module symbol.
-            if is_source_phase_import(module_reference_expression.parent()) {
+            let parent = module_reference_expression.parent();
+            if parent.is_nil() {
+                // The copy of an import type has no parent yet when it is
+                // printed. Go reads `node.Kind`.
+                crate::core::go_nil_dereference_at(0x0);
+            }
+            if is_source_phase_import(parent) {
                 return SymbolId::NIL;
             }
             return self.resolve_external_module(
@@ -409,7 +468,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:15431 getExternalModuleFileFromDeclaration
+    // Go: checker/checker.go:15476 getExternalModuleFileFromDeclaration
     pub fn get_external_module_file_from_declaration(&mut self, declaration: Node) -> Node {
         let mut specifier = Node::NIL;
         if declaration.kind() == SyntaxKind::ModuleDeclaration {
@@ -439,14 +498,14 @@ impl Checker {
         if module_symbol.is_nil() {
             return Node::NIL;
         }
-        let decl = get_declaration_of_kind(&self.symbols, module_symbol, SyntaxKind::SourceFile);
+        let decl = get_declaration_of_kind(module_symbol, SyntaxKind::SourceFile);
         if decl.is_nil() {
             return Node::NIL;
         }
         decl
     }
 
-    // Go: checker/checker.go:15458 resolveExternalModule
+    // Go: checker/checker.go:15503 resolveExternalModule
     pub fn resolve_external_module(
         &mut self,
         location: Node,
@@ -538,10 +597,10 @@ impl Checker {
 
         let mut resolution_diagnostic: Option<&'static Message> = None;
         if error_node.is_some() && is_resolved_p17(resolved_module) {
-            resolution_diagnostic = module_p17::get_resolution_diagnostic(
+            resolution_diagnostic = get_resolution_diagnostic(
                 self.compiler_options,
                 resolved_module.unwrap(),
-                importing_source_file,
+                with_source_file_info(importing_source_file, |info| info.is_declaration_file),
             );
         }
 
@@ -554,11 +613,6 @@ impl Checker {
                 ))
         {
             source_file = get_source_file_for_resolved_module(resolved_module.unwrap());
-            // PORT: an autoimport alias resolver reads and binds the file
-            // now; the checker's arena then adds its symbols.
-            if source_file.is_some() {
-                crate::program::catch_up_alias_resolver_checker(&mut self.symbols);
-            }
         }
 
         if source_file.is_some() {
@@ -569,41 +623,66 @@ impl Checker {
                 self.error(
                     error_node,
                     resolution_diagnostic,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             }
 
             // ts#64638 (checker.go:15545): no disk-layout import
             // diagnostics for a custom (API) resolution.
             if error_node.is_some() && !rm.is_custom_resolution {
-                // ts#64581 (checker.go:15546): the content mapper output
-                // extensions. A relative specifier that one rewrites is
-                // checked in an ambient or type-only import too, when the
+                // ts#65047 (checker.go:15591): the output extension that the
+                // content mapper of the written path has, and the one of the
+                // resolved file. A relative specifier that one of them rewrites
+                // is checked in an ambient or type-only import too, when the
                 // declaration emit keeps it.
-                let rewrites = crate::program::content_mapper_extension_rewrites();
+                let all_rewrites = crate::program::content_mapper_extension_rewrites();
                 let case_sensitive = use_case_sensitive_file_names();
-                let specifier = module_reference;
-                let mapped_specifier = tspath::rewrite_module_specifier_extension(
-                    specifier,
-                    &rewrites,
+                let rewrites = contentmapper::rewrites_for_import(
+                    &all_rewrites,
+                    source_file_file_name(importing_source_file),
+                    module_reference,
+                    Some(&crate::program::content_mapper_extension_for_file_name),
                     case_sensitive,
-                )
-                .is_some();
+                );
+                let rewritten_specifier = tspath::rewrite_module_specifier_extension(
+                    module_reference,
+                    rewrites,
+                    case_sensitive,
+                );
+                let mapped_specifier = rewritten_specifier.is_some();
+                // PERF: without rewrites the extension of the file is not asked.
+                let resolved_rewrites = if all_rewrites.is_empty() {
+                    &[]
+                } else {
+                    contentmapper::filter_extension_rewrites(
+                        &all_rewrites,
+                        &crate::program::content_mapper_extension_for_file_name(
+                            source_file_file_name(source_file),
+                        ),
+                        case_sensitive,
+                    )
+                };
+                let source_content_mapper = source_file_content_mapper(source_file);
+                let mapped_source = !source_content_mapper.is_empty()
+                    && tspath::rewrite_file_extension(
+                        source_file_file_name(source_file),
+                        resolved_rewrites,
+                        case_sensitive,
+                    )
+                    .is_some();
                 let check_declaration_rewrite = self.compiler_options.get_emit_declarations()
-                    && mapped_specifier
-                    && tspath_p17::path_is_relative(module_reference)
+                    && (mapped_specifier || mapped_source)
+                    && tspath::path_is_relative(module_reference)
                     && !with_source_file_info(importing_source_file, |info| {
                         info.is_declaration_file
                     });
                 if rm.resolved_using_ts_extension
-                    && tspath_p17::is_declaration_file_name(module_reference)
+                    && tspath::is_declaration_file_name(module_reference)
                 {
                     if find_ancestor(location, is_emittable_import).is_some() {
-                        let ts_extension = tspath_p17::try_extract_ts_extension(module_reference);
+                        let ts_extension = tspath::try_extract_ts_extension(module_reference);
                         if ts_extension.is_empty() {
-                            panic!(
-                                "should be able to extract TS extension from string that passes IsDeclarationFileName"
-                            );
+                            crate::core::go_panic("should be able to extract TS extension from string that passes IsDeclarationFileName".to_string());
                         }
                         let suggested =
                             self.get_suggested_import_source(module_reference, ts_extension, mode);
@@ -619,13 +698,12 @@ impl Checker {
                     )
                 {
                     if find_ancestor(location, is_emittable_import).is_some() {
-                        let mut ts_extension =
-                            tspath_p17::try_extract_ts_extension(module_reference);
+                        let mut ts_extension = tspath::try_extract_ts_extension(module_reference);
                         if ts_extension.is_empty() {
                             // Fallback: do a best-effort extraction using strings.Contains.
                             // This handles cases where a wildcard pattern matches a TS extension that's
-                            // not at the end of the module specifier, e.g., "#/foo.ts.omg" through "#/*.omg": "./src/*"
-                            for &ext in tspath_p17::SUPPORTED_TS_EXTENSIONS_FLAT {
+                            // not at the end of the module module_reference, e.g., "#/foo.ts.omg" through "#/*.omg": "./src/*"
+                            for &ext in tspath::SUPPORTED_TS_EXTENSIONS_FLAT {
                                 if module_reference.contains(ext) {
                                     ts_extension = ext;
                                     break;
@@ -633,9 +711,7 @@ impl Checker {
                             }
                         }
                         if ts_extension.is_empty() {
-                            panic!(
-                                "should be able to extract TS extension from string when resolvedUsingTsExtension is true"
-                            );
+                            crate::core::go_panic("should be able to extract TS extension from string when resolvedUsingTsExtension is true".to_string());
                         }
                         self.error(
                             error_node,
@@ -649,26 +725,27 @@ impl Checker {
                     .is_true()
                     && (!location.flags().intersects(NodeFlags::AMBIENT)
                         || check_declaration_rewrite)
-                    && !tspath_p17::is_declaration_file_name(module_reference)
+                    && !tspath::is_declaration_file_name(module_reference)
                     && (!is_literal_import_type_node(location)
                         && !is_part_of_type_only_import_or_export_declaration(location)
                         || check_declaration_rewrite)
                 {
                     let should_rewrite = tspath::should_rewrite_module_specifier_extension(
-                        specifier,
-                        &rewrites,
+                        module_reference,
+                        rewrites,
                         case_sensitive,
                     );
-                    let source_content_mapper = source_file_content_mapper(source_file);
-                    let mut mapped_source = false;
-                    if !source_content_mapper.is_empty() {
-                        mapped_source = tspath::rewrite_file_extension(
-                            source_file_file_name(source_file),
-                            &rewrites,
+                    let resolved_specifier = tspath::rewrite_module_specifier_extension(
+                        module_reference,
+                        resolved_rewrites,
+                        case_sensitive,
+                    );
+                    let canonical = |specifier: &Option<String>| {
+                        tspath::get_canonical_file_name(
+                            specifier.as_deref().unwrap_or(module_reference),
                             case_sensitive,
                         )
-                        .is_some();
-                    }
+                    };
                     // ts#64581 (checker.go:15597): a content mapped file
                     // whose output extension is rewritten resolves like a
                     // TS extension.
@@ -676,10 +753,49 @@ impl Checker {
                         || rm.resolved_using_extra_extensions
                             && !source_content_mapper.is_empty()
                             && mapped_source;
-                    if !resolved_using_rewritable_extension && should_rewrite {
+                    if tspath::path_is_relative(module_reference)
+                        && !source_content_mapper.is_empty()
+                        && (canonical(&rewritten_specifier) != canonical(&resolved_specifier)
+                            || mapped_source
+                                && resolved_specifier.is_none()
+                                && rm.resolved_using_extra_extensions)
+                    {
+                        // The two options can lead to a file on the other
+                        // side of the `include` of the mapper.
+                        let other_side = mapped_specifier != mapped_source;
+                        let has = |option: &Option<Vec<String>>| {
+                            other_side && option.as_ref().is_some_and(|list| !list.is_empty())
+                        };
+                        let has_root_dirs = has(&self.compiler_options.root_dirs);
+                        let has_module_suffixes = has(&self.compiler_options.module_suffixes);
+                        let message = match (has_root_dirs, has_module_suffixes, mapped_specifier) {
+                            (false, false, _) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_the_content_mapper_s_outputExtensions_mapping_depends_on_module_resolution
+                            }
+                            (true, true, true) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_include_but_does_not_after_resolution_with_rootDirs_and_moduleSuffixes
+                            }
+                            (true, true, false) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s_include_but_does_after_resolution_with_rootDirs_and_moduleSuffixes
+                            }
+                            (true, false, true) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_include_but_does_not_after_resolution_with_rootDirs
+                            }
+                            (true, false, false) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s_include_but_does_after_resolution_with_rootDirs
+                            }
+                            (false, true, true) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_include_but_does_not_after_resolution_with_moduleSuffixes
+                            }
+                            (false, true, false) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s_include_but_does_after_resolution_with_moduleSuffixes
+                            }
+                        };
+                        self.error(error_node, message, args![]);
+                    } else if !resolved_using_rewritable_extension && should_rewrite {
                         // ts#64159 (checker.go:15600): the path relative to the importing
                         // file, or the resolved name when the two have different roots.
-                        let relative_to_source_file = tspath_p17::relative_path_from_file(
+                        let relative_to_source_file = tspath::relative_path_from_file(
                             source_file_file_name(importing_source_file),
                             &rm.resolved_file_name,
                             use_case_sensitive_file_names(),
@@ -698,11 +814,11 @@ impl Checker {
                         && (mapped_source || source_file_may_be_emitted(source_file, false))
                     {
                         let mut extension =
-                            tspath_p17::get_any_extension_from_path(module_reference, &[], false);
+                            tspath::get_any_extension_from_path(module_reference, &[], false);
                         if mapped_source
                             && let Some(rewrite) = tspath::get_file_extension_rewrite(
                                 source_file_file_name(source_file),
-                                &rewrites,
+                                resolved_rewrites,
                                 case_sensitive,
                             )
                         {
@@ -721,7 +837,7 @@ impl Checker {
                             let case_sensitive = use_case_sensitive_file_names();
 
                             // ts#64159 (checker.go:15631): `None` is Go `rootsCompatible == false`.
-                            let root_dir_path = tspath_p17::relative_path_from_directory(
+                            let root_dir_path = tspath::relative_path_from_directory(
                                 &own_root_dir,
                                 &other_root_dir,
                                 case_sensitive,
@@ -736,7 +852,7 @@ impl Checker {
                             if other_out_dir.is_empty() {
                                 other_out_dir = other_root_dir;
                             }
-                            let out_dir_path = tspath_p17::relative_path_from_directory(
+                            let out_dir_path = tspath::relative_path_from_directory(
                                 &own_out_dir,
                                 &other_out_dir,
                                 case_sensitive,
@@ -799,13 +915,13 @@ impl Checker {
                             } else {
                                 // CJS file resolving to an ESM file
                                 let mut diagnostic_details: Option<Diagnostic> = None;
-                                let ext = tspath_p17::try_get_extension_from_path(
+                                let ext = tspath::try_get_extension_from_path(
                                     source_file_file_name(importing_source_file),
                                 );
-                                if ext == tspath_p17::EXTENSION_TS
-                                    || ext == tspath_p17::EXTENSION_JS
-                                    || ext == tspath_p17::EXTENSION_TSX
-                                    || ext == tspath_p17::EXTENSION_JSX
+                                if ext == tspath::EXTENSION_TS
+                                    || ext == tspath::EXTENSION_JS
+                                    || ext == tspath::EXTENSION_TSX
+                                    || ext == tspath::EXTENSION_JSX
                                 {
                                     diagnostic_details = Some(self.create_mode_mismatch_details(
                                         importing_source_file,
@@ -844,13 +960,15 @@ impl Checker {
                     import_attributes_type,
                 );
             }
-            let pattern_ambient_module = self.try_resolve_pattern_ambient_module(
-                SymbolId::NIL, /*resolvedSymbol*/
-                module_reference,
-                import_attributes_type,
-            );
-            if pattern_ambient_module.is_some() {
-                return pattern_ambient_module;
+            if !self.is_empty_object_type(import_attributes_type) {
+                let pattern_ambient_module = self.try_resolve_pattern_ambient_module(
+                    SymbolId::NIL, /*resolvedSymbol*/
+                    module_reference,
+                    import_attributes_type,
+                );
+                if pattern_ambient_module.is_some() {
+                    return pattern_ambient_module;
+                }
             }
             if error_node.is_some()
                 && module_not_found_error.is_some()
@@ -859,7 +977,7 @@ impl Checker {
                 self.error(
                     error_node,
                     diag::File_0_is_not_a_module,
-                    args![rm.resolved_file_name],
+                    args![&rm.resolved_file_name],
                 );
             }
             return SymbolId::NIL;
@@ -892,7 +1010,7 @@ impl Checker {
                 self.error(
                     error_node,
                     diag::Invalid_module_name_in_augmentation_Module_0_resolves_to_an_untyped_module_at_1_which_cannot_be_augmented,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             } else {
                 self.error_on_implicit_any_module(
@@ -911,12 +1029,12 @@ impl Checker {
             if is_resolved_p17(resolved_module) {
                 let rm = resolved_module.unwrap();
                 // ts#64159 (checker.go:15713): Go reads `ResolvedModule.ResolvedPath`.
-                let redirect = get_project_reference_from_source(rm.resolved_path.as_str());
+                let redirect = get_project_reference_from_source(&rm.resolved_path);
                 if let Some(redirect) = redirect.filter(|r| !r.output_dts.is_empty()) {
                     self.error(
                         error_node,
                         diag::Output_file_0_has_not_been_built_from_source_file_1,
-                        args![redirect.output_dts, rm.resolved_file_name],
+                        args![&redirect.output_dts, &rm.resolved_file_name],
                     );
                     return SymbolId::NIL;
                 }
@@ -928,17 +1046,25 @@ impl Checker {
                 self.error(
                     error_node,
                     resolution_diagnostic,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
+                );
+            } else if let Some(rm) =
+                resolved_module.filter(|rm| !rm.unclaimed_content_mapper_file.is_empty())
+            {
+                self.error(
+                    error_node,
+                    diag::File_0_has_a_registered_content_mapper_extension_but_does_not_match_any_content_mapper_s_include,
+                    args![&rm.unclaimed_content_mapper_file],
                 );
             } else {
                 let is_extensionless_relative_path_import =
-                    tspath_p17::path_is_relative(module_reference)
-                        && !tspath_p17::has_extension(module_reference);
+                    tspath::path_is_relative(module_reference)
+                        && !tspath::has_extension(module_reference);
                 let resolution_is_node16_or_next = self.module_resolution_kind
                     == ModuleResolutionKind::NODE16
                     || self.module_resolution_kind == ModuleResolutionKind::NODE_NEXT;
                 if !self.compiler_options.get_resolve_json_module()
-                    && tspath_p17::file_extension_is(module_reference, tspath_p17::EXTENSION_JSON)
+                    && tspath::file_extension_is(module_reference, tspath::EXTENSION_JSON)
                 {
                     self.error(
                         error_node,
@@ -998,7 +1124,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:15781 tryResolvePatternAmbientModule
+    // Go: checker/checker.go:15864 tryResolvePatternAmbientModule
     // Resolves the module reference to a pattern ambient module, if one exists.
     // If a resolved symbol from regular module resolution exists and we have an empty import attributes type,
     // we prefer the resolved symbol.
@@ -1012,7 +1138,7 @@ impl Checker {
             return resolved_symbol;
         }
         if !self.pattern_ambient_modules.is_empty() {
-            // PERF: chkport1 item 3. Go filters a slice of pointers. A clone
+            // PERF: Go filters a slice of pointers. A clone
             // of the whole list copied two strings per pattern on each call,
             // so the list is read by index and only candidates are cloned.
             // `initialize_checker` sets the list before any check.
@@ -1040,12 +1166,11 @@ impl Checker {
 
             if !candidates.is_empty() {
                 let augmentation = self
-                    .symbols
-                    .get(self.pattern_ambient_module_augmentations, module_reference);
-                let augmentation_target = self.symbols.get(
-                    self.pattern_ambient_module_augmentation_targets,
-                    module_reference,
-                );
+                    .pattern_ambient_module_augmentations
+                    .get(module_reference);
+                let augmentation_target = self
+                    .pattern_ambient_module_augmentation_targets
+                    .get(module_reference);
 
                 if candidates.len() == 1 {
                     let merged_candidate = self.get_merged_symbol(candidates[0].symbol);
@@ -1092,13 +1217,13 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:15833 resolutionExtensionIsTSOrJson
+// Go: checker/checker.go:15916 resolutionExtensionIsTSOrJson
 pub fn resolution_extension_is_ts_or_json(ext: &str) -> bool {
-    tspath_p17::extension_is_ts(ext) || ext == tspath_p17::EXTENSION_JSON
+    tspath::extension_is_ts(ext) || ext == tspath::EXTENSION_JSON
 }
 
 impl Checker {
-    // Go: checker/checker.go:15837 getSuggestedImportSource
+    // Go: checker/checker.go:15920 getSuggestedImportSource
     pub fn get_suggested_import_source(
         &mut self,
         module_reference: &str,
@@ -1106,19 +1231,19 @@ impl Checker {
         mode: ResolutionMode,
     ) -> String {
         let import_source_without_extension =
-            tspath_p17::remove_extension(module_reference, ts_extension);
+            tspath::remove_extension(module_reference, ts_extension);
 
         // Direct users to import source with .js extension if outputting an ES module.
         // @see https://github.com/microsoft/TypeScript/issues/42151
         if self.module_kind.is_non_node_esm() || mode == ModuleKind::ES_NEXT {
-            let prefer_ts = tspath_p17::is_declaration_file_name(module_reference)
+            let prefer_ts = tspath::is_declaration_file_name(module_reference)
                 && self.compiler_options.get_allow_importing_ts_extensions();
-            let ext = if ts_extension == tspath_p17::EXTENSION_MTS
-                || ts_extension == tspath_p17::EXTENSION_DMTS
+            let ext = if ts_extension == tspath::EXTENSION_MTS
+                || ts_extension == tspath::EXTENSION_DMTS
             {
                 if prefer_ts { ".mts" } else { ".mjs" }
-            } else if ts_extension == tspath_p17::EXTENSION_CTS
-                || ts_extension == tspath_p17::EXTENSION_DCTS
+            } else if ts_extension == tspath::EXTENSION_CTS
+                || ts_extension == tspath::EXTENSION_DCTS
             {
                 if prefer_ts { ".cts" } else { ".cjs" }
             } else if prefer_ts {
@@ -1133,7 +1258,7 @@ impl Checker {
         import_source_without_extension.to_string()
     }
 
-    // Go: checker/checker.go:15860 getSuggestedImportExtension
+    // Go: checker/checker.go:15943 getSuggestedImportExtension
     pub fn get_suggested_import_extension(
         &mut self,
         extensionless_import_path: &str,
@@ -1173,7 +1298,7 @@ impl Checker {
         ""
     }
 
-    // Go: checker/checker.go:15884 errorOnImplicitAnyModule
+    // Go: checker/checker.go:15967 errorOnImplicitAnyModule
     // PORT: Go takes `*module.ResolvedModule` and dereferences it without a nil
     // check. Every caller passes a resolved module, so this takes a reference.
     pub fn error_on_implicit_any_module(
@@ -1189,7 +1314,7 @@ impl Checker {
         }
 
         let mut error_info: Option<Diagnostic> = None;
-        if !tspath_p17::is_external_module_name_relative(module_reference)
+        if !tspath::is_external_module_name_relative(module_reference)
             && !resolved_module.package_id.name.is_empty()
         {
             error_info = Some(self.create_module_not_found_chain(
@@ -1206,12 +1331,12 @@ impl Checker {
                 error_info,
                 error_node,
                 diag::Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type,
-                args![module_reference, resolved_module.resolved_file_name],
+                args![module_reference, &resolved_module.resolved_file_name],
             ),
         );
     }
 
-    // Go: checker/checker.go:15905 createModuleNotFoundChain
+    // Go: checker/checker.go:15988 createModuleNotFoundChain
     pub fn create_module_not_found_chain(
         &mut self,
         _resolved_module: &ResolvedModule,
@@ -1226,7 +1351,7 @@ impl Checker {
             stored_package_name = "";
         }
 
-        // PERF: chkport1 item 3. Go `program.GetPackagesMap()` builds the
+        // PERF: Go `program.GetPackagesMap()` builds the
         // map once per program; the port's builds it on each call, so the
         // checker's memo (Go `c.packagesMap`) is passed in.
         let program = self.program;
@@ -1248,7 +1373,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:15923 createModeMismatchDetails
+    // Go: checker/checker.go:16006 createModeMismatchDetails
     pub fn create_mode_mismatch_details(
         &mut self,
         source_file: Node,
@@ -1263,16 +1388,16 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:15932 tryFindAmbientModule
+    // Go: checker/checker.go:16015 tryFindAmbientModule
     pub fn try_find_ambient_module(
         &mut self,
         module_name: &str,
         with_augmentations: bool,
     ) -> SymbolId {
-        if tspath_p17::is_external_module_name_relative(module_name) {
+        if tspath::is_external_module_name_relative(module_name) {
             return SymbolId::NIL;
         }
-        // PERF: chkport1 item 3. Go concatenates the three strings; `format!`
+        // PERF: Go concatenates the three strings; `format!`
         // runs the formatting machinery for each lookup.
         let mut quoted = String::with_capacity(module_name.len() + 2);
         quoted.push('"');
@@ -1286,14 +1411,14 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/checker.go:15944 GetAmbientModules
+    // Go: checker/checker.go:16027 GetAmbientModules
     // PORT: Go `sync.Once` becomes the `ambient_modules_once` flag.
     pub fn get_ambient_modules(&mut self) -> Vec<SymbolId> {
         if !self.ambient_modules_once {
             self.ambient_modules_once = true;
             let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
-            for (sym, global) in self.symbols.iter(self.globals) {
-                if is_ambient_module_symbol_name(sym) {
+            for (sym, global) in self.globals {
+                if is_ambient_module_symbol_name(&sym) {
                     self.ambient_modules.push(global);
                     seen.insert(global);
                 }
@@ -1308,16 +1433,16 @@ impl Checker {
         self.ambient_modules.clone()
     }
 
-    // Go: checker/checker.go:15964 resolveExternalModuleSymbol
+    // Go: checker/checker.go:16047 resolveExternalModuleSymbol
     pub fn resolve_external_module_symbol(
         &mut self,
         module_symbol: SymbolId,
         dont_resolve_alias: bool,
     ) -> SymbolId {
         if module_symbol.is_some() {
-            let export_equals_symbol = self
-                .symbols
-                .get(self.sym(module_symbol).exports, &*EXPORT_EQUALS_NAME);
+            let export_equals_symbol = module_symbol
+                .exports()
+                .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             let export_equals = self.resolve_symbol_ex(export_equals_symbol, dont_resolve_alias);
             if export_equals.is_some() {
                 return self.get_merged_symbol(export_equals);
@@ -1326,11 +1451,11 @@ impl Checker {
         module_symbol
     }
 
-    // Go: checker/checker.go:15976 resolveESModuleSymbol
+    // Go: checker/checker.go:16059 resolveESModuleSymbol
     //
     // Resolves the given external module symbol, possibly removing call and construct signatures or creating a
     // wrapper module with a synthetic default.
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per module
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs once per module
     // reference.
     #[inline(never)]
     pub fn resolve_es_module_symbol(
@@ -1338,11 +1463,14 @@ impl Checker {
         module_symbol: SymbolId,
         node: Node,
         module_specifier: Node,
+        dont_recursively_resolve: bool,
     ) -> SymbolId {
         let mut symbol =
             self.resolve_external_module_symbol(module_symbol, true /*dontResolveAlias*/);
+        if dont_recursively_resolve {
+            return symbol;
+        }
         if is_non_local_alias(
-            &self.symbols,
             symbol,
             SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
         ) {
@@ -1381,9 +1509,8 @@ impl Checker {
                     );
                 }
 
-                let target_file = self
-                    .sym(module_symbol)
-                    .declarations
+                let target_file = module_symbol
+                    .declarations()
                     .iter()
                     .copied()
                     .find(|d| is_source_file(*d))
@@ -1431,7 +1558,7 @@ impl Checker {
                         .is_some()
                     || is_esm_cjs_ref
                 {
-                    let module_type = if self.ty(typ).flags.intersects(TypeFlags::STRUCTURED_TYPE) {
+                    let module_type = if typ.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
                         self.get_type_with_synthetic_default_import_type(
                             typ,
                             symbol,
@@ -1439,10 +1566,9 @@ impl Checker {
                             reference,
                         )
                     } else {
-                        let parent = self.sym(symbol).parent;
                         self.create_default_property_wrapper_for_module(
                             symbol,
-                            parent,
+                            symbol.parent(),
                             SymbolId::NIL,
                         )
                     };
@@ -1453,7 +1579,7 @@ impl Checker {
         symbol
     }
 
-    // Go: checker/checker.go:16032 hasSignatures
+    // Go: checker/checker.go:16118 hasSignatures
     pub fn has_signatures(&mut self, t: TypeId) -> bool {
         !self
             .get_signatures_of_structured_type(t, SignatureKind::CALL)
@@ -1464,7 +1590,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:16036 isESMFormatImportImportingCommonjsFormatFile
+// Go: checker/checker.go:16122 isESMFormatImportImportingCommonjsFormatFile
 pub fn is_esm_format_import_importing_commonjs_format_file(
     usage_mode: ResolutionMode,
     target_mode: ResolutionMode,
@@ -1473,7 +1599,7 @@ pub fn is_esm_format_import_importing_commonjs_format_file(
 }
 
 impl Checker {
-    // Go: checker/checker.go:16040 getTypeWithSyntheticDefaultOnly
+    // Go: checker/checker.go:16126 getTypeWithSyntheticDefaultOnly
     pub fn get_type_with_synthetic_default_only(
         &mut self,
         t: TypeId,
@@ -1488,27 +1614,26 @@ impl Checker {
             import_attributes_type,
         );
         if has_default_only && t.is_some() && !self.is_error_type(t) {
-            let key = CachedTypeKey {
+            let slot = CachedType(CachedTypeKey {
                 kind: CachedTypeKind::DEFAULT_ONLY_TYPE,
                 type_id: t,
-            };
-            if let Some(&cached) = self.cached_types.get(&key) {
-                if cached.is_some() {
-                    return cached;
-                }
+            });
+            let cached = self.get(slot);
+            if cached.is_some() {
+                return cached;
             }
+            let frame = self.begin_fact(slot);
             let result = self.create_default_property_wrapper_for_module(
                 symbol,
                 original_symbol,
                 SymbolId::NIL,
             );
-            self.cached_types.insert(key, result);
-            return result;
+            return self.finish(frame, slot, result);
         }
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:16054 getTypeWithSyntheticDefaultImportType
+    // Go: checker/checker.go:16140 getTypeWithSyntheticDefaultImportType
     pub fn get_type_with_synthetic_default_import_type(
         &mut self,
         t: TypeId,
@@ -1517,18 +1642,20 @@ impl Checker {
         module_specifier: Node,
     ) -> TypeId {
         if t.is_some() && !self.is_error_type(t) {
-            let key = CachedTypeKey {
+            // In the start of the checker, as in Go, each checker is the first asker.
+            let shared = self.shared_rules.creators && self.start_type_count != 0;
+            let slot = CachedType(CachedTypeKey {
                 kind: CachedTypeKind::SYNTHETIC_TYPE,
                 type_id: t,
-            };
-            if let Some(&cached) = self.cached_types.get(&key) {
-                if cached.is_some() {
-                    return cached;
-                }
+            });
+            let cached = self.get(slot);
+            // Only the start keeps `t` itself, the answer without a default.
+            let is_of_start = cached == t || cached.number() <= self.start_type_count;
+            if cached.is_some() && (!shared || is_of_start) {
+                return cached;
             }
-            let file = self
-                .sym(original_symbol)
-                .declarations
+            let file = original_symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|d| is_source_file(*d))
@@ -1539,20 +1666,30 @@ impl Checker {
                 false, /*dontResolveAlias*/
                 module_specifier,
             );
+            if shared {
+                // So the cache has only types with a default, for each asker.
+                self.ask_import_default(t, has_synthetic_default, [original_symbol, symbol]);
+                if !has_synthetic_default {
+                    return t;
+                }
+                if cached.is_some() {
+                    return cached;
+                }
+            }
+            let frame = self.begin_fact(slot);
             let synthetic_type;
             if has_synthetic_default {
                 let anonymous_symbol =
                     self.new_symbol(SymbolFlags::TYPE_LITERAL, INTERNAL_SYMBOL_NAME_TYPE);
-                let declarations = self.sym(original_symbol).declarations.clone();
-                self.sym_mut(anonymous_symbol).declarations = declarations;
+                anonymous_symbol.set_declarations(original_symbol.declarations());
                 let default_containing_object = self.create_default_property_wrapper_for_module(
                     symbol,
                     original_symbol,
                     anonymous_symbol,
                 );
-                self.value_symbol_links
-                    .get_by_id(&self.symbols, anonymous_symbol)
-                    .resolved_type = default_containing_object;
+                self.value_symbol_links(anonymous_symbol)
+                    .resolved_type()
+                    .init(default_containing_object);
                 if self.is_valid_spread_type(t) {
                     synthetic_type = self.get_spread_type(
                         t,
@@ -1567,13 +1704,12 @@ impl Checker {
             } else {
                 synthetic_type = t;
             }
-            self.cached_types.insert(key, synthetic_type);
-            return synthetic_type;
+            return self.finish(frame, slot, synthetic_type);
         }
         t
     }
 
-    // Go: checker/checker.go:16082 isCommonJSRequire
+    // Go: checker/checker.go:16168 isCommonJSRequire
     pub fn is_common_js_require(&mut self, node: Node) -> bool {
         if !is_require_call(node, true /*requireStringLiteralLikeArgument*/) {
             return false;
@@ -1584,7 +1720,7 @@ impl Checker {
         // Make sure require is not a local function
         let resolved_require = self.resolve_name(
             node.expression(),
-            node.expression().text(),
+            node.expression().text_name(),
             SymbolFlags::VALUE,
             None,  /*nameNotFoundMessage*/
             true,  /*isUse*/
@@ -1594,16 +1730,11 @@ impl Checker {
             return true;
         }
         // project includes symbol named 'require' - make sure that it is ambient and local non-alias
-        if resolved_require.is_nil()
-            || self
-                .sym(resolved_require)
-                .flags
-                .intersects(SymbolFlags::ALIAS)
-        {
+        if resolved_require.is_nil() || resolved_require.flags().intersects(SymbolFlags::ALIAS) {
             return false;
         }
 
-        let resolved_flags = self.sym(resolved_require).flags;
+        let resolved_flags = resolved_require.flags();
         let target_declaration_kind = if resolved_flags.intersects(SymbolFlags::FUNCTION) {
             SyntaxKind::FunctionDeclaration
         } else if resolved_flags.intersects(SymbolFlags::VARIABLE) {
@@ -1612,96 +1743,98 @@ impl Checker {
             SyntaxKind::Unknown
         };
         if target_declaration_kind != SyntaxKind::Unknown {
-            let decl =
-                get_declaration_of_kind(&self.symbols, resolved_require, target_declaration_kind);
+            let decl = get_declaration_of_kind(resolved_require, target_declaration_kind);
             // function/variable declaration should be ambient
             return decl.is_some() && decl.flags().intersects(NodeFlags::AMBIENT);
         }
         false
     }
 
-    // Go: checker/checker.go:16115 createDefaultPropertyWrapperForModule
+    // Go: checker/checker.go:16201 createDefaultPropertyWrapperForModule
     pub fn create_default_property_wrapper_for_module(
         &mut self,
         symbol: SymbolId,
         original_symbol: SymbolId,
-        anonymous_symbol: SymbolId,
+        mut anonymous_symbol: SymbolId,
     ) -> TypeId {
-        let member_table = self.symbols.new_table();
+        let member_table = SymbolTable::new(&self.heap);
         let new_symbol = self.new_symbol(SymbolFlags::ALIAS, INTERNAL_SYMBOL_NAME_DEFAULT);
-        self.sym_mut(new_symbol).parent = original_symbol;
+        new_symbol.set_parent(original_symbol);
         let name_type = self.get_string_literal_type("default");
-        self.value_symbol_links
-            .get_by_id(&self.symbols, new_symbol)
-            .name_type = name_type;
+        self.value_symbol_links(new_symbol)
+            .set_name_type(&self.heap, name_type);
         let alias_target = self.resolve_symbol(symbol);
-        self.alias_symbol_links.get(new_symbol).alias_target = alias_target;
-        self.symbols
-            .set(member_table, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
-        let mut anonymous_symbol = anonymous_symbol;
+        self.alias_symbol_links(new_symbol)
+            .alias_target()
+            .init(alias_target);
+        member_table.set(&self.heap, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
         if anonymous_symbol.is_nil() && original_symbol.is_some() {
             anonymous_symbol =
                 self.new_symbol(SymbolFlags::OBJECT_LITERAL, INTERNAL_SYMBOL_NAME_OBJECT);
-            let declarations = self.sym(original_symbol).declarations.clone();
-            self.sym_mut(anonymous_symbol).declarations = declarations;
+            anonymous_symbol.set_declarations(original_symbol.declarations());
         }
         self.new_anonymous_type(anonymous_symbol, member_table, &[], &[], &[])
     }
 
-    // Go: checker/checker.go:16129 cloneTypeAsModuleType
+    // Go: checker/checker.go:16223 cloneTypeAsModuleType
     pub fn clone_type_as_module_type(
         &mut self,
         symbol: SymbolId,
         module_type: TypeId,
         reference_parent: Node,
     ) -> SymbolId {
-        let (flags, name) = {
-            let s = self.sym(symbol);
-            (s.flags, s.name.clone())
-        };
-        let result = self.new_symbol(flags, &name);
-        let declarations = self.sym(symbol).declarations.clone();
-        let value_declaration = self.sym(symbol).value_declaration;
-        let (symbol_members, symbol_exports) = (self.sym(symbol).members, self.sym(symbol).exports);
-        let members = maps_clone_p17(&mut self.symbols, symbol_members);
-        let exports = maps_clone_p17(&mut self.symbols, symbol_exports);
-        let parent = self.sym(symbol).parent;
-        {
-            let r = self.sym_mut(result);
-            r.declarations = declarations;
-            r.value_declaration = value_declaration;
-            r.members = members;
-            r.exports = exports;
-            r.parent = parent;
-        }
-        let links = self.export_type_links.get(result);
-        links.target = symbol;
-        links.originating_import = reference_parent;
-        self.resolve_structured_type_members(module_type);
-        let (resolved_members, resolved_index_infos) = {
-            let st = self.ty(module_type).as_structured_type();
-            (st.members, st.index_infos_list())
-        };
+        let result = self.new_symbol(symbol.flags(), symbol.name());
+        result.set_declarations(symbol.declarations());
+        result.set_value_declaration(&self.heap, symbol.value_declaration());
+        result.set_members(&self.heap, symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, symbol.exports().copy(&self.heap));
+        result.set_parent(symbol.parent());
+        let links = self.export_type_links(result);
+        links.set_target(symbol);
+        links.set_originating_import(reference_parent);
+        let resolved = self.resolve_structured_type_members(module_type);
+        // Go reads the links (and gives the id) before the right side.
+        let links = self.value_symbol_links(result);
+        let members = self.get_members(resolved);
         let resolved_type =
-            self.new_anonymous_type(result, resolved_members, &[], &[], &resolved_index_infos);
-        self.value_symbol_links
-            .get_by_id(&self.symbols, result)
-            .resolved_type = resolved_type;
+            self.new_anonymous_type(result, members, &[], &[], &resolved.index_infos());
+        links.resolved_type().init(resolved_type);
         result
     }
 
-    // Go: checker/checker.go:16144 getTargetOfAliasDeclaration
-    pub fn get_target_of_alias_declaration(&mut self, node: Node) -> SymbolId {
+    // Go: checker/checker.go:16238 getTargetOfAliasDeclaration
+    pub fn get_target_of_alias_declaration(
+        &mut self,
+        node: Node,
+        dont_recursively_resolve: bool,
+    ) -> SymbolId {
         if node.is_nil() {
             return SymbolId::NIL;
         }
+        if self.has_frames() && is_misplaced_alias(node) {
+            return self.report_to_reader(|c| {
+                c.find_target_of_alias_declaration(node, dont_recursively_resolve)
+            });
+        }
+        self.find_target_of_alias_declaration(node, dont_recursively_resolve)
+    }
+
+    fn find_target_of_alias_declaration(
+        &mut self,
+        node: Node,
+        dont_recursively_resolve: bool,
+    ) -> SymbolId {
         match node.kind() {
             SyntaxKind::ImportEqualsDeclaration | SyntaxKind::VariableDeclaration => {
                 return self.get_target_of_import_equals_declaration(node);
             }
             SyntaxKind::ImportClause => return self.get_target_of_import_clause(node),
-            SyntaxKind::NamespaceImport => return self.get_target_of_namespace_import(node),
-            SyntaxKind::NamespaceExport => return self.get_target_of_namespace_export(node),
+            SyntaxKind::NamespaceImport => {
+                return self.get_target_of_namespace_import(node, dont_recursively_resolve);
+            }
+            SyntaxKind::NamespaceExport => {
+                return self.get_target_of_namespace_export(node, dont_recursively_resolve);
+            }
             SyntaxKind::ImportSpecifier | SyntaxKind::BindingElement => {
                 return self.get_target_of_import_specifier(node);
             }
@@ -1735,12 +1868,12 @@ impl Checker {
             _ => {}
         }
         panic!(
-            "Unhandled case in getTargetOfAliasDeclaration: {:?}",
+            "Unhandled case in getTargetOfAliasDeclaration: Kind{:?}",
             node.kind()
         );
     }
 
-    // Go: checker/checker.go:16180 resolveEntityName
+    // Go: checker/checker.go:16274 resolveEntityName
     //
     // Resolves a qualified name and any involved aliases.
     pub fn resolve_entity_name(
@@ -1771,15 +1904,10 @@ impl Checker {
                 if resolve_location.is_nil() {
                     resolve_location = name;
                 }
-                // PERF: U1 (a). The name interned at parse
-                // (`Node::text_name`) goes to each resolve call with its
-                // text (`resolver_name_text`), so neither the node data nor
-                // an intern is needed.
-                let name_key = name.text_name();
                 if meaning == SymbolFlags::NAMESPACE {
                     let resolved = self.resolve_name(
                         resolve_location,
-                        resolver_name_text(name_key.clone()),
+                        name.text_name(),
                         meaning,
                         None,
                         true,  /*isUse*/
@@ -1789,26 +1917,22 @@ impl Checker {
                     if symbol.is_nil() {
                         let resolved_alias = self.resolve_name(
                             resolve_location,
-                            resolver_name_text(name_key.clone()),
+                            name.text_name(),
                             SymbolFlags::ALIAS,
                             None,
                             true,  /*isUse*/
                             false, /*excludeGlobals*/
                         );
                         let alias = self.get_merged_symbol(resolved_alias);
-                        if alias.is_some()
-                            && self.sym(alias).name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-                        {
+                        if alias.is_some() && alias.name() == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
                             // resolve typedefs exported from commonjs, stored on the module symbol
-                            symbol = self.sym(alias).parent;
+                            symbol = alias.parent();
                         }
                     }
                     if symbol.is_nil() && message.is_some() {
-                        let resolve_name = self.resolve_name.clone();
-                        resolve_name(
-                            self,
+                        self.resolve_name_or(
                             resolve_location,
-                            resolver_name_text(name_key),
+                            name.text_name(),
                             meaning,
                             message,
                             true,  /*isUse*/
@@ -1816,11 +1940,9 @@ impl Checker {
                         );
                     }
                 } else {
-                    let resolve_name = self.resolve_name.clone();
-                    let resolved = resolve_name(
-                        self,
+                    let resolved = self.resolve_name_or(
                         resolve_location,
-                        resolver_name_text(name_key),
+                        name.text_name(),
                         meaning,
                         message,
                         true,  /*isUse*/
@@ -1854,7 +1976,7 @@ impl Checker {
         if symbol.is_some() && symbol != self.unknown_symbol {
             if !node_is_synthesized(name)
                 && is_entity_name(name)
-                && (self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+                && (symbol.flags().intersects(SymbolFlags::ALIAS)
                     || name.parent().is_some()
                         && name.parent().kind() == SyntaxKind::ExportAssignment)
             {
@@ -1864,9 +1986,9 @@ impl Checker {
                 );
             }
             // We know a symbol with the given meaning exists along the alias chain, so resolve until we find it.
-            while !self.sym(symbol).flags.intersects(meaning)
+            while !symbol.flags().intersects(meaning)
                 && !dont_resolve_alias
-                && self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+                && symbol.flags().intersects(SymbolFlags::ALIAS)
             {
                 symbol = self.resolve_alias(symbol);
             }
@@ -1875,275 +1997,9 @@ impl Checker {
     }
 }
 
-// PORT: Go `maps.Clone(table)` on an `ast.SymbolTable`. A nil map clones to
-// nil; otherwise a new table with the same entries.
-fn maps_clone_p17(symbols: &mut SymbolArena, table: SymbolTable) -> SymbolTable {
-    symbols.clone_table(table)
-}
-
-/// Go `tspath` names that this unit and `declarations` use.
-// PORT: these were private copies of Go tspath. ts#64544 and ts#64159 changed
-// the root rules (dynamic file names, file URLs without case), so the path
-// functions now come from the tspath port. Only the base name helpers stay
-// here: they return slices of the name (PERF).
-pub(crate) mod tspath_p17 {
-    use crate::frontend::stringutil_ls::{
-        equate_string_case_insensitive, get_string_equality_comparer,
-    };
-    pub use crate::frontend::tspath::{
-        EXTENSION_CJS, EXTENSION_CTS, EXTENSION_DCTS, EXTENSION_DMTS, EXTENSION_DTS, EXTENSION_JS,
-        EXTENSION_JSON, EXTENSION_JSX, EXTENSION_MJS, EXTENSION_MTS, EXTENSION_TS, EXTENSION_TSX,
-        SUPPORTED_TS_EXTENSIONS_FLAT, extension_is_ts, file_extension_is,
-        get_any_extension_from_path, has_ts_file_extension, is_external_module_name_relative,
-        path_is_relative, remove_extension, try_extract_ts_extension, try_get_extension_from_path,
-    };
-    use crate::frontend::tspath::{
-        SUPPORTED_DECLARATION_EXTENSIONS, get_directory_path, get_encoded_root_length,
-        get_path_components, get_path_from_path_components, get_root_length,
-        is_encoded_dynamic_file_name, normalize_slashes, remove_trailing_directory_separator,
-    };
-
-    // Go: tspath/path.go:883 GetBaseFileName
-    // PERF: returns a slice of `path`. NormalizeSlashes swaps one byte for
-    // one byte, and the base name has no separator, so the same byte range
-    // of `path` holds the same text. Only a path with a backslash builds the
-    // normalized copy.
-    fn get_base_file_name(path: &str) -> &str {
-        let range = if path.contains('\\') {
-            base_file_name_range(&normalize_slashes(path))
-        } else {
-            base_file_name_range(path)
-        };
-        &path[range]
-    }
-
-    // The byte range of the Go GetBaseFileName result in the normalized `path`.
-    fn base_file_name_range(path: &str) -> std::ops::Range<usize> {
-        // if the path provided is itself the root, then it has no file name.
-        let root_length = get_root_length(path);
-        if root_length == path.len() {
-            return 0..0;
-        }
-
-        // return the trailing portion of the path starting after the last (non-terminal) directory
-        // separator but not including any trailing directory separator.
-        let path = remove_trailing_directory_separator(path);
-        let after_last = path.rfind('/').map_or(0, |i| i + 1);
-        get_root_length(path).max(after_last)..path.len()
-    }
-
-    // Go: tspath/path.go:1180 HasExtension
-    pub fn has_extension(file_name: &str) -> bool {
-        get_base_file_name(file_name).contains('.')
-    }
-
-    // Go: tspath/extension.go:113 IsDeclarationFileName
-    pub fn is_declaration_file_name(file_name: &str) -> bool {
-        !get_declaration_file_extension(file_name).is_empty()
-    }
-
-    // Go: tspath/extension.go:121 GetDeclarationFileExtension
-    // PERF: returns a slice of `file_name` or a constant, not a copy.
-    fn get_declaration_file_extension(file_name: &str) -> &str {
-        let base = get_base_file_name(file_name);
-        for ext in SUPPORTED_DECLARATION_EXTENSIONS {
-            if base.ends_with(ext) {
-                return ext;
-            }
-        }
-        if base.ends_with(EXTENSION_TS) {
-            if let Some(index) = base.find(".d.") {
-                return &base[index..];
-            }
-        }
-        ""
-    }
-
-    // Go: tspath/relative_path.go:82 CaseSensitivity.RelativePathFromPath (ts#64159)
-    // RelativePathFromPath returns the normalized path from directory to path.
-    // It returns false when the paths have different roots.
-    // PORT: Go `(RelativePath, bool)` is `Option<String>`; the case
-    // sensitivity is the bool. Go RelativePathFromDirectory (:76) is the same
-    // function for a file, so it is not a second function here.
-    pub fn relative_path_from_directory(
-        directory: &str,
-        path: &str,
-        use_case_sensitive_file_names: bool,
-    ) -> Option<String> {
-        let relative =
-            relative_path_from_normalized_paths(directory, path, use_case_sensitive_file_names);
-        if get_encoded_root_length(&relative) != 0 {
-            return None;
-        }
-        Some(relative)
-    }
-
-    // Go: tspath/relative_path.go:94 CaseSensitivity.RelativePathFromFileToPath (ts#64159)
-    // PORT: Go RelativePathFromFile (:90) only turns its `to` into a path, so
-    // it is this function. `from.Directory()` is `get_directory_path` for a
-    // normalized rooted name.
-    pub fn relative_path_from_file(
-        from: &str,
-        to: &str,
-        use_case_sensitive_file_names: bool,
-    ) -> Option<String> {
-        relative_path_from_directory(&get_directory_path(from), to, use_case_sensitive_file_names)
-    }
-
-    // Go: tspath/rooted_path.go:607 relativePathFromNormalizedPaths (ts#64159)
-    // PORT: Go `pathComponents(p, GetRootLength(p))` is
-    // `get_path_components(p, "")` for a normalized path. When one name is
-    // an encoded dynamic name, Go trims the trailing separator of both root
-    // components in place, compares them exactly, and then gives the trimmed
-    // components to getPathComponentsRelativeTo, which compares index 0
-    // again. So a bare dynamic root ("^/~ts-uri~/scheme/authority") and the
-    // same root with its separator are one root.
-    fn relative_path_from_normalized_paths(
-        from: &str,
-        to: &str,
-        use_case_sensitive_file_names: bool,
-    ) -> String {
-        let mut from_components = get_path_components(from, "");
-        let mut to_components = get_path_components(to, "");
-        let mut use_case_sensitive_file_names = use_case_sensitive_file_names;
-        if is_encoded_dynamic_file_name(from) || is_encoded_dynamic_file_name(to) {
-            for root in [&mut from_components[0], &mut to_components[0]] {
-                if root.ends_with('/') {
-                    root.pop();
-                }
-            }
-            if from_components[0] != to_components[0] {
-                return to.to_string();
-            }
-            use_case_sensitive_file_names = true;
-        }
-        get_path_from_path_components(&path_components_relative_to(
-            from_components,
-            to_components,
-            use_case_sensitive_file_names,
-        ))
-    }
-
-    // Go: tspath/path.go:754 getPathComponentsRelativeTo
-    // PORT: the tspath port has this loop only inside the string form
-    // `get_path_components_relative_to` (path.go:738), which builds and
-    // reduces the components itself. relativePathFromNormalizedPaths needs
-    // the form that takes its own (trimmed) components.
-    fn path_components_relative_to(
-        from_components: Vec<String>,
-        to_components: Vec<String>,
-        use_case_sensitive_file_names: bool,
-    ) -> Vec<String> {
-        let mut start = 0;
-        let max_common_components = from_components.len().min(to_components.len());
-        let string_equaler = get_string_equality_comparer(!use_case_sensitive_file_names);
-        while start < max_common_components {
-            let from_component = &from_components[start];
-            let to_component = &to_components[start];
-            if start == 0 {
-                if !equate_string_case_insensitive(from_component, to_component) {
-                    break;
-                }
-            } else if !string_equaler(from_component, to_component) {
-                break;
-            }
-            start += 1;
-        }
-
-        if start == 0 {
-            return to_components;
-        }
-
-        let num_dot_dot_slashes = from_components.len() - start;
-        let mut result = Vec::with_capacity(1 + num_dot_dot_slashes + to_components.len() - start);
-        result.push(String::new());
-        // Add all the relative components until we hit a common directory.
-        result.extend(std::iter::repeat_n("..".to_string(), num_dot_dot_slashes));
-        // Now add all the remaining components of the "to" path.
-        result.extend(to_components.into_iter().skip(start));
-        result
-    }
-}
-
 /// Private copies of Go `core` helpers used by this unit.
 mod core_p17 {
     use crate::prelude::*;
-
-    // Go: core/nodemodules.go UnprefixedNodeCoreModules
-    const UNPREFIXED_NODE_CORE_MODULES: [&str; 54] = [
-        "assert",
-        "assert/strict",
-        "async_hooks",
-        "buffer",
-        "child_process",
-        "cluster",
-        "console",
-        "constants",
-        "crypto",
-        "dgram",
-        "diagnostics_channel",
-        "dns",
-        "dns/promises",
-        "domain",
-        "events",
-        "fs",
-        "fs/promises",
-        "http",
-        "http2",
-        "https",
-        "inspector",
-        "inspector/promises",
-        "module",
-        "net",
-        "os",
-        "path",
-        "path/posix",
-        "path/win32",
-        "perf_hooks",
-        "process",
-        "punycode",
-        "querystring",
-        "readline",
-        "readline/promises",
-        "repl",
-        "stream",
-        "stream/consumers",
-        "stream/promises",
-        "stream/web",
-        "string_decoder",
-        "sys",
-        "timers",
-        "timers/promises",
-        "tls",
-        "trace_events",
-        "tty",
-        "url",
-        "util",
-        "util/types",
-        "v8",
-        "vm",
-        "wasi",
-        "worker_threads",
-        "zlib",
-    ];
-
-    // Go: core/nodemodules.go ExclusivelyPrefixedNodeCoreModules
-    const EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES: [&str; 5] = [
-        "node:quic",
-        "node:sea",
-        "node:sqlite",
-        "node:test",
-        "node:test/reporters",
-    ];
-
-    // Go: core/nodemodules.go NodeCoreModules
-    // PORT: Go builds a map once (each unprefixed name plus its "node:" form,
-    // plus the exclusively prefixed names). This checks membership directly.
-    pub fn is_node_core_module(name: &str) -> bool {
-        let unprefixed = name.strip_prefix("node:").unwrap_or(name);
-        UNPREFIXED_NODE_CORE_MODULES.contains(&unprefixed)
-            || EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&name)
-    }
 
     // Go: core/pattern.go FindBestPatternMatch
     // PORT: `ast.PatternAmbientModule.Pattern` is stored as a prefix and a
@@ -2191,90 +2047,11 @@ mod core_p17 {
     }
 }
 
-/// Private copy of Go `module.GetResolutionDiagnostic`.
-mod module_p17 {
-    use super::tspath_p17::*;
-    use crate::diagnostics::Message;
-    use crate::prelude::*;
-
-    // Go: module/util.go:132 GetResolutionDiagnostic
-    pub fn get_resolution_diagnostic(
-        options: &CompilerOptions,
-        resolved_module: &ResolvedModule,
-        file: Node,
-    ) -> Option<&'static Message> {
-        let need_jsx = || -> Option<&'static Message> {
-            if options.jsx != JsxEmit::NONE {
-                return None;
-            }
-            Some(diag::Module_0_was_resolved_to_1_but_jsx_is_not_set)
-        };
-
-        let need_allow_js = || -> Option<&'static Message> {
-            if options.get_allow_js()
-                || !options
-                    .no_implicit_any
-                    .default_if_unknown(options.strict)
-                    .is_true()
-            {
-                return None;
-            }
-            Some(diag::Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type)
-        };
-
-        let need_resolve_json_module = || -> Option<&'static Message> {
-            if options.get_resolve_json_module() {
-                return None;
-            }
-            Some(diag::Module_0_was_resolved_to_1_but_resolveJsonModule_is_not_used)
-        };
-
-        let need_allow_arbitrary_extensions = || -> Option<&'static Message> {
-            if with_source_file_info(file, |info| info.is_declaration_file)
-                || options.allow_arbitrary_extensions.is_true()
-            {
-                return None;
-            }
-            Some(diag::Module_0_was_resolved_to_1_but_allowArbitraryExtensions_is_not_set)
-        };
-
-        // tsgo#4712: a content mapper extension is always allowed.
-        if resolved_module.resolved_using_extra_extensions {
-            return None;
-        }
-
-        let ext = resolved_module.extension.as_str();
-        if ext == EXTENSION_TS
-            || ext == EXTENSION_DTS
-            || ext == EXTENSION_MTS
-            || ext == EXTENSION_DMTS
-            || ext == EXTENSION_CTS
-            || ext == EXTENSION_DCTS
-        {
-            // These are always allowed.
-            None
-        } else if ext == EXTENSION_TSX {
-            need_jsx()
-        } else if ext == EXTENSION_JSX {
-            if let Some(message) = need_jsx() {
-                return Some(message);
-            }
-            need_allow_js()
-        } else if ext == EXTENSION_JS || ext == EXTENSION_MJS || ext == EXTENSION_CJS {
-            need_allow_js()
-        } else if ext == EXTENSION_JSON {
-            need_resolve_json_module()
-        } else {
-            need_allow_arbitrary_extensions()
-        }
-    }
-}
-
-// The Go tests of the typed paths that the `tspath_p17` relative path
-// helpers port (ts#64159). Only their asserts on these helpers are here.
+// The Go tests of the typed paths that the relative path helpers of
+// `frontend::tspath` port (ts#64159). Only their asserts on these helpers are here.
 #[cfg(test)]
 mod relative_path_tests {
-    use super::tspath_p17::{relative_path_from_directory, relative_path_from_file};
+    use crate::frontend::tspath::{relative_path_from_directory, relative_path_from_file};
 
     // Go: tspath/typed_paths_test.go:459 TestTryRelativePathBetweenFilePaths
     #[test]
@@ -2451,8 +2228,7 @@ mod relative_path_tests {
     // Go: tspath/path.go:754 getPathComponentsRelativeTo, through
     // RelativePathFromPath (relative_path.go:82): the root component
     // compares without case and the rest by the case sensitivity. Disk, file
-    // URL and UNC roots, and the TS2876 depths of the paths skeptic's probes
-    // s2 and s6. The values are the Go N' (fed0bf24149f) results.
+    // URL and UNC roots, and the TS2876 depths. The values are the Go N' (fed0bf24149f) results.
     #[test]
     fn test_relative_path_root_compare_and_depths() {
         let cases = [

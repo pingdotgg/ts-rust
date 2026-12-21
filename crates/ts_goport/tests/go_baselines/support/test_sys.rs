@@ -42,9 +42,7 @@ use ts_goport::execute::tsc::compile::{
 };
 use ts_goport::frontend::compiler::TraceFn;
 use ts_goport::frontend::json::json_unmarshal;
-use ts_goport::frontend::tsoptions::{
-    CompilerOptionsValue, LIB_FILES_SET, LIB_MAP, target_to_lib_map,
-};
+use ts_goport::frontend::tsoptions::{CompilerOptionsValue, LIB_MAP, lib_files, target_to_lib_map};
 use ts_goport::frontend::tspath::{
     ComparePathsOptions, EXTENSION_TS_BUILD_INFO, Path, file_extension_is,
     relative_path_from_directory, to_path,
@@ -105,7 +103,7 @@ pub fn tsc_default_lib_content() -> String {
 // Go: sys.go:63 getTestLibPathFor
 pub fn get_test_lib_path_for(lib_name: &str) -> String {
     let lib_file = match LIB_MAP.get(lib_name) {
-        Some(CompilerOptionsValue::String(value)) => value.clone(),
+        Some(CompilerOptionsValue::String(value)) => value,
         // Go `value.(string)` panics on another type.
         Some(_) => panic!("interface conversion: LibMap value is not a string"),
         None => format!("lib.{lib_name}.d.ts"),
@@ -206,6 +204,28 @@ impl Clock for TestClock {
 // testFs
 // ---------------------------------------------------------------------------
 
+/// A call of a test file system that a test watches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsCall<'a> {
+    /// After the look, when the file exists.
+    FileExists(&'a str),
+    /// After the read.
+    ReadFile(&'a str),
+    /// Before the look.
+    DirectoryExists(&'a str),
+    /// After the look.
+    Stat(&'a str),
+    /// Before the change.
+    Chtimes(&'a str),
+    /// After the removal, when it worked.
+    Remove(&'a str),
+}
+
+/// What a test does at an `FsCall`, on the thread of the call.
+// PORT: a Go test wraps the `vfs.FS` of its system. The threads of a compile
+// here make their own `TestFs`, so the wrapper is a function of `SharedFs`.
+pub type FsObserver = Arc<dyn Fn(FsCall) + Send + Sync>;
+
 /// The state that every view of one test system shares. It is `Send +
 /// Sync`: each thread of a compile makes its own `TestFs` over it.
 // PORT: Go shares the `*testFs` and its `*MapFS` between goroutines.
@@ -217,15 +237,22 @@ pub struct SharedFs {
     pub default_libs: Arc<Mutex<Option<FxHashSet<String>>>>,
     /// Go `testFs.writtenFiles`.
     pub written_files: Arc<Mutex<FxHashSet<String>>>,
+    pub observer: Arc<Mutex<Option<FsObserver>>>,
 }
 
 impl SharedFs {
+    /// Calls `observer` at each `FsCall` from now on.
+    pub fn observe(&self, observer: impl Fn(FsCall) + Send + Sync + 'static) {
+        *lock(&self.observer) = Some(Arc::new(observer));
+    }
+
     /// A `testFs` view for the calling thread.
     pub fn test_fs(&self) -> Rc<TestFs> {
         Rc::new(TestFs {
             fs: self.map_fs.fs(),
             default_libs: self.default_libs.clone(),
             written_files: self.written_files.clone(),
+            observer: self.observer.clone(),
         })
     }
 }
@@ -237,9 +264,17 @@ pub struct TestFs {
     fs: Rc<dyn Fs>,
     default_libs: Arc<Mutex<Option<FxHashSet<String>>>>,
     written_files: Arc<Mutex<FxHashSet<String>>>,
+    observer: Arc<Mutex<Option<FsObserver>>>,
 }
 
 impl TestFs {
+    fn observe(&self, call: FsCall) {
+        let observer = lock(&self.observer).clone();
+        if let Some(observer) = observer {
+            observer(call);
+        }
+    }
+
     // Go: fs.go:22 removeIgnoreLibPath
     fn remove_ignore_lib_path(&self, path: &str) {
         if let Some(default_libs) = lock(&self.default_libs).as_mut() {
@@ -259,8 +294,7 @@ impl TestFs {
                 match marshal_build_info(&build_info) {
                     Ok(new_contents) => contents = new_contents,
                     Err(err) => panic!(
-                        "testFs.ReadFile: failed to marshal build info after fixing version: {}",
-                        err.message
+                        "testFs.ReadFile: failed to marshal build info after fixing version: {err}"
                     ),
                 }
             }
@@ -282,8 +316,7 @@ impl TestFs {
                             Ok(new_data) => data = Cow::Owned(new_data),
                             Err(err) => {
                                 return Err(FsError::Other(format!(
-                                    "testFs.WriteFile: failed to marshal build info after fixing version: {}",
-                                    err.message
+                                    "testFs.WriteFile: failed to marshal build info after fixing version: {err}"
                                 )));
                             }
                         }
@@ -301,8 +334,7 @@ impl TestFs {
                     }
                 }
                 Err(err) => panic!(
-                    "testFs.WriteFile: failed to unmarshal build info: - use underlying FS's write method if this is intended use for testcase{}",
-                    err.message
+                    "testFs.WriteFile: failed to unmarshal build info: - use underlying FS's write method if this is intended use for testcase{err}"
                 ),
             }
         }
@@ -316,13 +348,19 @@ impl Fs for TestFs {
     }
 
     fn file_exists(&self, path: &str) -> bool {
-        self.fs.file_exists(path)
+        let exists = self.fs.file_exists(path);
+        if exists {
+            self.observe(FsCall::FileExists(path));
+        }
+        exists
     }
 
     // Go: fs.go:30 ReadFile
     fn read_file(&self, path: &str) -> (String, bool) {
         self.remove_ignore_lib_path(path);
-        self.read_file_handling_build_info(path)
+        let result = self.read_file_handling_build_info(path);
+        self.observe(FsCall::ReadFile(path));
+        result
     }
 
     // Go: fs.go:53 WriteFile
@@ -339,7 +377,9 @@ impl Fs for TestFs {
     // Go: fs.go:87 Remove
     fn remove(&self, path: &str) -> Result<(), FsError> {
         self.remove_ignore_lib_path(path);
-        self.fs.remove(path)
+        self.fs.remove(path)?;
+        self.observe(FsCall::Remove(path));
+        Ok(())
     }
 
     fn chtimes(
@@ -348,10 +388,12 @@ impl Fs for TestFs {
         a_time: Option<SystemTime>,
         m_time: Option<SystemTime>,
     ) -> Result<(), FsError> {
+        self.observe(FsCall::Chtimes(path));
         self.fs.chtimes(path, a_time, m_time)
     }
 
     fn directory_exists(&self, path: &str) -> bool {
+        self.observe(FsCall::DirectoryExists(path));
         self.fs.directory_exists(path)
     }
 
@@ -360,7 +402,9 @@ impl Fs for TestFs {
     }
 
     fn stat(&self, path: &str) -> Option<FileInfo> {
-        self.fs.stat(path)
+        let info = self.fs.stat(path);
+        self.observe(FsCall::Stat(path));
+        info
     }
 
     fn realpath(&self, path: &str) -> String {
@@ -437,6 +481,7 @@ pub fn new_tsc_system(files: FileMap, use_case_sensitive_file_names: bool, cwd: 
             clock,
             default_libs: Arc::new(Mutex::new(None)),
             written_files: Arc::new(Mutex::new(FxHashSet::default())),
+            observer: Arc::default(),
         },
         cwd.to_string(),
         String::new(),
@@ -492,10 +537,10 @@ pub fn new_test_sys(tsc_input: &TscInput, for_incremental_correctness: bool) -> 
 
     // Ensure the default library file is present
     sys.ensure_lib_path_exists("lib.d.ts");
-    for lib_file in target_to_lib_map().values() {
+    for (_, lib_file) in target_to_lib_map() {
         sys.ensure_lib_path_exists(lib_file);
     }
-    for lib_file in LIB_FILES_SET.iter() {
+    for lib_file in lib_files() {
         sys.ensure_lib_path_exists(lib_file);
     }
     sys
@@ -538,7 +583,7 @@ impl TestSys {
             shared.default_libs.clone(),
             shared.written_files.clone(),
         );
-        // Go: sys.go:136 `NewMockWatchBackend()` with `DirectoryExists` of
+        // Go: sys.go:146 `NewMockWatchBackend()` with `DirectoryExists` of
         // the map file system (`sys.fs.FS`), and (sys.go:138)
         // `UseCaseSensitiveFileNames = !tscInput.ignoreCase`, which is the
         // map file system's value.
@@ -568,12 +613,12 @@ impl TestSys {
         }
     }
 
-    // Go: sys.go:178 Now
+    // Go: sys.go:190 Now
     pub fn now(&self) -> SystemTime {
         self.shared.clock.now()
     }
 
-    // Go: sys.go:182 SinceStart
+    // Go: sys.go:194 SinceStart
     pub fn since_start(&self) -> Duration {
         self.shared.clock.since_start()
     }
@@ -1000,17 +1045,17 @@ impl System for TestSys {
     ) -> Result<Arc<dyn ProcessExitState>, GoError> {
         contentmappertest::new_spawner().spawn(command, dir, stderr)
     }
-    // Go: sys.go:178 Now
+    // Go: sys.go:190 Now
     fn now(&self) -> SystemTime {
         self.shared.clock.now()
     }
-    // Go: sys.go:182 SinceStart
+    // Go: sys.go:194 SinceStart
     fn since_start(&self) -> Duration {
         self.shared.clock.since_start()
     }
 }
 
-// Go: sys.go:171 `_ tsc.CommandLineTesting = (*TestSys)(nil)`
+// Go: sys.go:187 `_ tsc.CommandLineTesting = (*TestSys)(nil)`
 // PORT: `Rc<TestSys>` is the `Rc<dyn CommandLineTesting>` of the child
 // hooks (child.rs).
 impl CommandLineTesting for TestSys {

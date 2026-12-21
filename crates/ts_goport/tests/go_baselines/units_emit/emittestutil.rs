@@ -1,15 +1,24 @@
 //! Port of internal/testutil/emittestutil/emittestutil.go.
 
 use super::parsetestutil::{check_diagnostics_message, parse_type_script};
-use ts_goport::ast::{is_synthetic_node, source_file_language_variant, with_synthetic_source_file};
+use ts_goport::ast::source_file_language_variant;
+use ts_goport::frontend::parser::SourceFileParseOptions;
+use ts_goport::frontend::tspath::Path;
 use ts_goport::prelude::*;
 
-/// Go `file.LanguageVariant` of a parsed or factory SourceFile.
-fn language_variant(file: Node) -> LanguageVariant {
-    if is_synthetic_node(file) {
-        return with_synthetic_source_file(file, |d| d.language_variant);
-    }
-    source_file_language_variant(file)
+/// Go `factory.NewSourceFile(ast.SourceFileParseOptions{FileName: "/file.ts",
+/// Path: "/file.ts"}, "", statements, endOfFileToken)`.
+pub(crate) fn new_source_file(
+    f: &NodeFactory,
+    statements: NodeList,
+    end_of_file_token: Node,
+) -> Node {
+    let options = SourceFileParseOptions {
+        file_name: "/file.ts".to_string(),
+        path: Path::from("/file.ts"),
+        ..Default::default()
+    };
+    f.new_source_file(&options, "", statements, end_of_file_token)
 }
 
 // Go: testutil/emittestutil/emittestutil.go:15 CheckEmit
@@ -34,6 +43,7 @@ pub(crate) fn check_emit(
             "assertion failed: expected != actual\n  expected: {expected:?}\n  actual:   {actual:?}"
         ));
     }
-    let file2 = parse_type_script(&text, language_variant(file) == LanguageVariant::JSX);
+    let jsx = source_file_language_variant(file) == LanguageVariant::JSX;
+    let file2 = parse_type_script(&text, jsx);
     check_diagnostics_message(file2, "error on reparse: ")
 }

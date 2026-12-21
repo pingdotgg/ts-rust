@@ -4,14 +4,12 @@ use crate::ls::autoimport::prelude::*;
 
 use crate::frontend::compiler;
 use crate::frontend::module;
-use crate::frontend::module::ResolutionHost as _;
 use crate::frontend::packagejson;
 use crate::frontend::scanner::scanner_p1::{
     utf8_decode_last_rune_in_string, utf8_decode_rune_in_string,
 };
 use crate::frontend::tspath;
 use crate::frontend::vfs;
-use crate::frontend::vfs::Fs as _;
 use crate::gostd::Context;
 use crate::gostd::unicode;
 use crate::modulespecifiers;
@@ -20,23 +18,20 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::SystemTime;
 
-// Go: ls/autoimport/util.go:24 tryGetModuleIDAndFileNameOfModuleSymbol
-// PORT: Go reads the symbol through its pointer; the port takes the arena
-// that owns it (a checker's `symbols`), like the ast helpers.
+// Go: ls/autoimport/util.go:23 tryGetModuleIDAndFileNameOfModuleSymbol
 pub fn try_get_module_id_and_file_name_of_module_symbol(
-    symbols: &SymbolArena,
     symbol: SymbolId,
 ) -> (ModuleID, String, bool) {
-    if !symbols.sym(symbol).is_external_module() {
+    if !symbol.is_external_module() {
         return (ModuleID::default(), String::new(), false);
     }
-    let decl = get_non_augmentation_declaration(symbols, symbol);
+    let decl = get_non_augmentation_declaration(symbol);
     if decl.is_nil() {
         return (ModuleID::default(), String::new(), false);
     }
     if decl.kind() == SyntaxKind::SourceFile {
         return (
-            file_module_id(tspath::Path(source_file_info(decl).path.clone())),
+            file_module_id(source_file_info(decl).path().clone()),
             source_file_file_name(decl).to_string(),
             true,
         );
@@ -47,32 +42,7 @@ pub fn try_get_module_id_and_file_name_of_module_symbol(
     (ModuleID::default(), String::new(), false)
 }
 
-// Go: ls/autoimport/util.go:41 getModuleIDAndFileNameOfModuleSymbol
-// PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
-pub fn get_module_id_and_file_name_of_module_symbol(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-) -> (ModuleID, String) {
-    if !symbols.sym(symbol).is_external_module() {
-        crate::core::go_panic("symbol is not an external module".to_string());
-    }
-    let decl = get_non_augmentation_declaration(symbols, symbol);
-    if decl.is_nil() {
-        crate::core::go_panic("module symbol has no non-augmentation declaration".to_string());
-    }
-    if decl.kind() == SyntaxKind::SourceFile {
-        return (
-            file_module_id(tspath::Path(source_file_info(decl).path.clone())),
-            source_file_file_name(decl).to_string(),
-        );
-    }
-    if is_module_with_string_literal_name(decl) {
-        return (ambient_module_id(decl.name().text()), String::new());
-    }
-    crate::core::go_panic("could not determine module ID of module symbol".to_string());
-}
-
-// Go: ls/autoimport/util.go:68 wordIndices
+// Go: ls/autoimport/util.go:67 wordIndices
 // wordIndices splits an identifier into its constituent words based on camelCase and snake_case conventions
 // by returning the starting byte indices of each word. The first index is always 0.
 //   - CamelCase
@@ -116,7 +86,7 @@ fn rune_of(r: i32) -> char {
     char::from_u32(r as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
-// Go: ls/autoimport/util.go:88 getPackageNamesInNodeModules
+// Go: ls/autoimport/util.go:87 getPackageNamesInNodeModules
 // PORT: Go returns a non-nil `*collections.Set[string]`; the port returns the set.
 pub fn get_package_names_in_node_modules(
     node_modules_dir: &str,
@@ -157,13 +127,9 @@ pub fn get_package_names_in_node_modules(
     package_names
 }
 
-// Go: ls/autoimport/util.go:118 getDefaultLikeExportNameFromDeclaration
-// PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
-pub fn get_default_like_export_name_from_declaration(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-) -> String {
-    for &d in symbols.sym(symbol).declarations.iter() {
+// Go: ls/autoimport/util.go:117 getDefaultLikeExportNameFromDeclaration
+pub fn get_default_like_export_name_from_declaration(symbol: SymbolId) -> String {
+    for d in symbol.declarations() {
         // "export default" in this case. See `ExportAssignment`for more details.
         if is_export_assignment(d) {
             let inner_expression =
@@ -175,7 +141,7 @@ pub fn get_default_like_export_name_from_declaration(
         }
         // "export { ~ as default }"
         if is_export_specifier(d)
-            && symbols.sym(d.symbol()).flags == SymbolFlags::ALIAS
+            && d.symbol().flags() == SymbolFlags::ALIAS
             && d.property_name().is_some()
         {
             if d.property_name().kind() == SyntaxKind::Identifier {
@@ -188,23 +154,15 @@ pub fn get_default_like_export_name_from_declaration(
         if name.is_some() && name.kind() == SyntaxKind::Identifier {
             return name.text().to_string();
         }
-        let parent = symbols.sym(symbol).parent;
-        if parent.is_some() && !is_external_module_symbol_in(symbols, parent) {
-            return symbols.sym(parent).name.to_string();
+        let parent = symbol.parent();
+        if parent.is_some() && !parent.is_external_module() {
+            return parent.name().to_string();
         }
     }
     String::new()
 }
 
-/// Go `checker.IsExternalModuleSymbol(moduleSymbol)`.
-// PORT: the port has it as a `Checker` method; this is the same test on an
-// arena, for callers that have no checker.
-fn is_external_module_symbol_in(symbols: &SymbolArena, module_symbol: SymbolId) -> bool {
-    let s = symbols.sym(module_symbol);
-    s.flags.intersects(SymbolFlags::MODULE) && s.name.as_bytes()[0] == b'"'
-}
-
-// Go: ls/autoimport/util.go:145 getResolvedPackageNames
+// Go: ls/autoimport/util.go:144 getResolvedPackageNames
 // PORT: Go returns a non-nil `*collections.Set[string]`; the port returns the
 // set. Go ranges over map keys in random order; the port uses map order
 // (the results go into a set).
@@ -239,7 +197,7 @@ pub fn get_resolved_package_names(
             for name in unresolved_package_names {
                 let symbol = checker.try_find_ambient_module_exported(name);
                 if symbol.is_some() {
-                    let declaring_file = get_source_file_of_module(&checker.symbols, symbol);
+                    let declaring_file = get_source_file_of_module(symbol);
                     let package_name = modulespecifiers::get_package_name_from_directory(
                         source_file_file_name(declaring_file),
                     );
@@ -257,7 +215,7 @@ pub fn get_resolved_package_names(
     resolved_package_names
 }
 
-// Go: ls/autoimport/util.go:183 addProjectReferenceOutputMappings
+// Go: ls/autoimport/util.go:182 addProjectReferenceOutputMappings
 // addProjectReferenceOutputMappings adds output .d.ts to source file mappings
 // from a program's project references to the provided map.
 // This is used during node_modules bucket building to redirect extraction
@@ -284,7 +242,7 @@ pub fn add_project_reference_output_mappings(
     }
 }
 
-// Go: ls/autoimport/util.go:199 createCheckerPool
+// Go: ls/autoimport/util.go:198 createCheckerPool
 // PORT: Go makes up to GOMAXPROCS new checkers with `checker.NewChecker(program,
 // nil)` over any `checker.Program`. Here `program` is a `NewProgram` and each
 // checker is `ls_program::new_checker(program)` (contract C3): a new checker
@@ -353,26 +311,20 @@ pub fn create_checker_pool(
         })
     };
 
-    let close_pool: Box<dyn Fn()> = {
-        let closed = closed;
-        Box::new(move || {
-            // Go: close(pool)
-            if closed.get() {
-                crate::core::go_panic("close of closed channel".to_string());
-            }
-            closed.set(true);
-        })
-    };
+    let close_pool: Box<dyn Fn()> = Box::new(move || {
+        // Go: close(pool)
+        if closed.get() {
+            crate::core::go_panic("close of closed channel".to_string());
+        }
+        closed.set(true);
+    });
 
-    let get_created_count: Box<dyn Fn() -> i32> = {
-        let created = created;
-        Box::new(move || created.get())
-    };
+    let get_created_count: Box<dyn Fn() -> i32> = Box::new(move || created.get());
 
     (get_checker, close_pool, get_created_count)
 }
 
-// Go: ls/autoimport/util.go:234 addPackageJsonDependencies
+// Go: ls/autoimport/util.go:233 addPackageJsonDependencies
 // addPackageJsonDependencies adds all dependencies and peerDependencies from a package.json
 // to the given set, canonicalizing @types package names to their base names.
 pub fn add_package_json_dependencies(
@@ -408,18 +360,11 @@ pub fn get_package_realpath_funcs(
     let real_package_dir = fs.realpath(package_dir);
     let is_symlinked = real_package_dir != package_dir;
     // Go `fileName.RelativeTo(directory)` (rooted_path.go:422, case sensitive
-    // below the root) and `RootedDirectoryPath.ResolveRelativeFile`
-    // (rooted_path.go:746). ts#64159 replaces ts#64544's replacePrefix
-    // (at 59f5b0233 util.go:256) with them.
+    // below the root). ts#64159 replaces ts#64544's replacePrefix (at
+    // 59f5b0233 util.go:256) with it and `ResolveRelativeFile`.
     fn relative_to(file_name: &str, directory: &str) -> Option<String> {
         tspath::relative_path_within_directory(directory, file_name, true)
             .map(|relative| relative.into_owned())
-    }
-    fn resolve_relative_file(directory: &str, relative: &str) -> String {
-        if relative.is_empty() {
-            return directory.to_string();
-        }
-        tspath::combine_paths(directory, &[relative])
     }
     // Cache of package-directory-level symlink→realpath prefix mappings for
     // external packages encountered via re-exports. Keyed by the node_modules
@@ -431,14 +376,13 @@ pub fn get_package_realpath_funcs(
         let fs = fs.clone();
         let package_dir = package_dir.to_string();
         let real_package_dir = real_package_dir.clone();
-        let dir_cache = dir_cache;
         Rc::new(move |file_name: &str| -> String {
             // Fast path: files within the package use prefix substitution.
             if is_symlinked {
                 // ts#64544: only at a component boundary, so a sibling "pkg2"
                 // of "pkg" is not inside the package.
                 if let Some(relative) = relative_to(file_name, &package_dir) {
-                    return resolve_relative_file(&real_package_dir, &relative);
+                    return tspath::resolve_relative_file(&real_package_dir, &relative);
                 }
             }
             // Files outside the package (e.g. re-exports into symlinked deps):
@@ -460,7 +404,7 @@ pub fn get_package_realpath_funcs(
                     return file_name.to_string();
                 }
                 let relative = relative_to(file_name, &file_package_dir).unwrap_or_default();
-                return resolve_relative_file(&real_dir, &relative);
+                return tspath::resolve_relative_file(&real_dir, &relative);
             }
             let real_dir = fs.realpath(&file_package_dir);
             dir_cache
@@ -470,7 +414,7 @@ pub fn get_package_realpath_funcs(
                 return file_name.to_string();
             }
             let relative = relative_to(file_name, &file_package_dir).unwrap_or_default();
-            resolve_relative_file(&real_dir, &relative)
+            tspath::resolve_relative_file(&real_dir, &relative)
         })
     };
     if !is_symlinked {
@@ -488,7 +432,7 @@ pub fn get_package_realpath_funcs(
         Rc::new(move |file_name: &str| -> String {
             // ts#64159: only at a component boundary, as in `to_realpath`.
             if let Some(relative) = relative_to(file_name, &real_package_dir) {
-                return resolve_relative_file(&package_dir, &relative);
+                return tspath::resolve_relative_file(&package_dir, &relative);
             }
             file_name.to_string()
         })
@@ -496,7 +440,7 @@ pub fn get_package_realpath_funcs(
     (to_realpath, to_symlink)
 }
 
-// Go: ls/autoimport/util.go:302 resolutionHost
+// Go: ls/autoimport/util.go:312 resolutionHost
 // PORT: private like Go; the trait is `module::ResolutionHost`.
 struct ResolutionHost {
     fs: Rc<dyn vfs::Fs>,
@@ -505,12 +449,12 @@ struct ResolutionHost {
 
 // Go: ls/autoimport/util.go:307 var _ module.ResolutionHost = (*resolutionHost)(nil)
 impl module::ResolutionHost for ResolutionHost {
-    // Go: ls/autoimport/util.go:309 GetCurrentDirectory
+    // Go: ls/autoimport/util.go:319 GetCurrentDirectory
     fn get_current_directory(&self) -> &str {
         &self.current_directory
     }
 
-    // Go: ls/autoimport/util.go:313 FS
+    // Go: ls/autoimport/util.go:323 FS
     fn fs(&self) -> &dyn vfs::Fs {
         &*self.fs
     }
@@ -538,7 +482,7 @@ pub fn get_module_resolver(
         current_directory: host.get_current_directory().to_string(),
     });
     opts.host = Some(rh);
-    opts.compiler_options = Some(Rc::new(CompilerOptions::default()));
+    opts.compiler_options = Some(Arc::new(CompilerOptions::default()));
     Rc::new(module::new_resolver(opts))
 }
 

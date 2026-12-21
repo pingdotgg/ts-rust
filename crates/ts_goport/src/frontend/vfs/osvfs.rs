@@ -6,8 +6,12 @@
 //! The Go standard library pieces that osvfs reaches (`os.DirFS`,
 //! `os.RemoveAll`, `filepath.Abs`, `filepath.Clean`) are ported here too.
 
+use super::mod_impl::decode_bytes;
 use crate::frontend::nativepath::is_network_path;
 use crate::frontend::prelude::*;
+use crate::gostd::unicode;
+use crate::scanner_util::contains_go_string_marker;
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::ffi::{OsStr, OsString};
@@ -17,7 +21,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path as OsPath, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 // PORT: a Go path is a Go string, so it can hold any bytes, and Go passes
@@ -90,6 +94,7 @@ pub fn os_current_dir() -> io::Result<String> {
     if let Some(o) = OS_OVERRIDE.get() {
         return Ok(o.current_directory.clone());
     }
+    assert!(!HOST_ONLY, "no OS current directory");
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -147,6 +152,10 @@ pub struct OsOverride {
 
 static OS_OVERRIDE: OnceLock<OsOverride> = OnceLock::new();
 
+/// The wasm module (feature `host-fs`) has only the override that its host
+/// gives: this leaves the code for the OS out of it.
+const HOST_ONLY: bool = cfg!(all(target_family = "wasm", feature = "host-fs"));
+
 /// Replaces the OS file system and current directory for the rest of the
 /// process. Install it before the first `osvfs_fs` or `os_current_dir`
 /// call. Panics when an override is already installed.
@@ -186,6 +195,7 @@ pub fn osvfs_fs() -> Rc<dyn Fs> {
     if let Some(o) = OS_OVERRIDE.get() {
         return OVERRIDE_FS.with(|cell| Rc::clone(cell.get_or_init(|| (o.fs)())));
     }
+    assert!(!HOST_ONLY, "no OS file system");
     OS_VFS.with(Rc::clone)
 }
 
@@ -263,9 +273,9 @@ fn is_file_system_case_sensitive() -> bool {
 fn swap_case(str: &str) -> String {
     str.chars()
         .map(|r| {
-            let upper = simple_to_upper(r);
+            let upper = unicode::to_upper(r);
             if upper == r {
-                simple_to_lower(r)
+                unicode::to_lower(r)
             } else {
                 upper
             }
@@ -273,24 +283,23 @@ fn swap_case(str: &str) -> String {
         .collect()
 }
 
-// PORT: Go `unicode.ToUpper` uses the simple one-rune case mapping. Rust
-// only has the full mapping; a mapping to more than one char is treated as
-// no simple mapping.
-fn simple_to_upper(r: char) -> char {
-    let mut it = r.to_uppercase();
-    match (it.next(), it.next()) {
-        (Some(c), None) => c,
-        _ => r,
-    }
+/// `path` when `Common` gives the OS the same text: a normal path below "/"
+/// with no byte that `DirFs::join` refuses.
+// PERF: a program asks for tens of thousands of files, and `Common` makes
+// seven strings for each.
+#[cfg(unix)]
+fn same_os_path(path: &str) -> Option<&OsPath> {
+    let same = path.starts_with('/')
+        && !path.ends_with('/')
+        && is_normalized_path(path)
+        && !path.contains('\0')
+        && !contains_go_string_marker(path);
+    same.then(|| OsPath::new(path))
 }
 
-// PORT: Go `unicode.ToLower`; see `simple_to_upper`.
-fn simple_to_lower(r: char) -> char {
-    let mut it = r.to_lowercase();
-    match (it.next(), it.next()) {
-        (Some(c), None) => c,
-        _ => r,
-    }
+#[cfg(not(unix))]
+fn same_os_path(_: &str) -> Option<&OsPath> {
+    None
 }
 
 impl Fs for OsFs {
@@ -304,6 +313,9 @@ impl Fs for OsFs {
         if is_network_path(path) {
             return (String::new(), false);
         }
+        if let Some(path) = same_os_path(path) {
+            return std::fs::read(path).map_or_else(|_| (String::new(), false), decode_bytes);
+        }
         self.common.read_file(path)
     }
 
@@ -311,6 +323,9 @@ impl Fs for OsFs {
     fn directory_exists(&self, path: &str) -> bool {
         if is_network_path(path) {
             return false;
+        }
+        if let Some(path) = same_os_path(path) {
+            return path.is_dir();
         }
         self.common.directory_exists(path)
     }
@@ -320,6 +335,9 @@ impl Fs for OsFs {
         if is_network_path(path) {
             return false;
         }
+        if let Some(path) = same_os_path(path) {
+            return std::fs::metadata(path).is_ok_and(|md| !md.is_dir());
+        }
         self.common.file_exists(path)
     }
 
@@ -328,6 +346,10 @@ impl Fs for OsFs {
         if is_network_path(path) {
             return Entries::default();
         }
+        #[cfg(target_os = "linux")]
+        if let Some(entries) = same_os_path(path).and_then(plain_entries) {
+            return entries;
+        }
         self.common.get_accessible_entries(path)
     }
 
@@ -335,6 +357,10 @@ impl Fs for OsFs {
     fn stat(&self, path: &str) -> Option<FileInfo> {
         if is_network_path(path) {
             return None;
+        }
+        if let Some(os_path) = same_os_path(path) {
+            let md = std::fs::metadata(os_path).ok()?;
+            return Some(file_info_from_metadata(basename(path), &md));
         }
         self.common.stat(path)
     }
@@ -439,7 +465,7 @@ impl Fs for OsFs {
 /// PORT: not in Go (perf). None (not read) for each normalized absolute
 /// path of `paths` whose name is a symbolic link, and `Some` of the mtime
 /// for every other path, on the OS file system, as `osvfs_fs().stat(path)`
-/// gives it (Go os.go:112 Stat, `os.Stat`; `FileInfo::mod_time`, None when
+/// gives it (Go os.go:129 Stat, `os.Stat`; `FileInfo::mod_time`, None when
 /// the stat fails). The `tsc -b` prefetch (build_task.rs `StatusPrefetch`)
 /// leaves a link to the check: its target can be an output that a task of
 /// the build writes before the check. A run of paths in one directory is
@@ -580,7 +606,9 @@ pub fn os_fs_realpath(path: &str) -> String {
     if is_network_path(&path) {
         return orig.to_string();
     }
-    normalize_slashes(&path).into()
+    // Go: tspath/rooted_path.go:48 RootedPathFromAbsolute
+    try_rooted_path_from_absolute(&path)
+        .unwrap_or_else(|| crate::core::go_panic("path must be absolute".to_string()))
 }
 
 impl OsFs {
@@ -845,6 +873,42 @@ fn read_dir_entries_typed(
         });
     }
     Ok(entries)
+}
+
+/// `Common::get_accessible_entries`, or `None` when it has to look at more
+/// than the names and types in the directory.
+// PERF: the include walk lists thousands of directories, and a `DirEntry` is
+// 90 bytes.
+#[cfg(target_os = "linux")]
+fn plain_entries(path: &OsPath) -> Option<Entries> {
+    use rustix::fs::{FileType, Mode, OFlags, RawDir, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let fd = openat(rustix::fs::CWD, path, flags, Mode::empty()).ok()?;
+    let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 8192];
+    let mut raw = RawDir::new(&fd, &mut buf);
+    let mut entries = Entries {
+        symlinks: Some(FxHashSet::default()),
+        ..Entries::default()
+    };
+    while let Some(entry) = raw.next() {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_bytes();
+        let names = match entry.file_type() {
+            FileType::Directory if name == b"." || name == b".." => continue,
+            FileType::Directory => &mut entries.directories,
+            FileType::RegularFile => &mut entries.files,
+            FileType::Symlink | FileType::Unknown => return None,
+            _ => continue,
+        };
+        names.push(String::from_utf8(name.to_vec()).ok()?);
+    }
+    for names in [&mut entries.files, &mut entries.directories] {
+        if names.iter().any(|name| contains_go_string_marker(name)) {
+            return None;
+        }
+        crate::gostd::slices::stable_sort_by(names, String::cmp);
+    }
+    Some(entries)
 }
 
 /// The entries of `os_read_dir`, not sorted.

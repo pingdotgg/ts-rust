@@ -414,7 +414,18 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         (None, false)
     }
 
-    // Go: project/dirty/syncmap.go:226 LoadOrStore
+    // Go: project/dirty/syncmap.go:229 LoadClean (ts#64877)
+    // LoadClean returns the base value for key without allocating an entry,
+    // provided the key has not been touched in the dirty map. Callers must
+    // fall back to Load when it returns None.
+    pub fn load_clean(&self, key: &K) -> Option<&V> {
+        if self.dirty.borrow().contains_key(key) {
+            return None;
+        }
+        self.base.get(key)
+    }
+
+    // Go: project/dirty/syncmap.go:237 LoadOrStore
     pub fn load_or_store(&self, key: K, value: V) -> (Option<Rc<SyncMapEntry<K, V>>>, bool) {
         // Check for existence in the base map first so the sync map access is atomic.
         if let Some(base_value) = self.base.get(&key) {
@@ -460,7 +471,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         (Some(entry), loaded)
     }
 
-    // Go: project/dirty/syncmap.go:268 Delete
+    // Go: project/dirty/syncmap.go:273 Delete
     pub fn delete(&self, key: &K) {
         let new_entry = new_sync_map_entry(
             &self.this,
@@ -478,7 +489,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         }
     }
 
-    // Go: project/dirty/syncmap.go:274 Range
+    // Go: project/dirty/syncmap.go:285 Range
     // PORT: the entries are copied out first so `fn_` can change the map
     // (Go sync.Map.Range may or may not see entries stored meanwhile). Go
     // keeps going with the base map after `fn_` stops the dirty Range; the
@@ -518,7 +529,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         }
     }
 
-    // Go: project/dirty/syncmap.go:308 finalize
+    // Go: project/dirty/syncmap.go:319 finalize
     // PORT: returns an owned map for callers that keep a plain `FxHashMap`.
     // When nothing changed, that is a copy of the base map.
     // `finalize_shared` returns the base map itself, as Go does.
@@ -527,7 +538,7 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         (Rc::unwrap_or_clone(result), changed)
     }
 
-    // Go: project/dirty/syncmap.go:308 finalize
+    // Go: project/dirty/syncmap.go:319 finalize
     // PORT: when nothing changed, the result is the base map (an `Rc` clone),
     // as in Go. When an entry changed, it is a new map. No borrow is held
     // while a hook runs.
@@ -536,36 +547,30 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         mut hooks: FinalizationHooks<'_, K, V>,
     ) -> (Rc<FxHashMap<K, V>>, bool) {
         let mut changed = false;
-        let mut result: Option<FxHashMap<K, V>> = None;
+        let mut result = self.base.clone(); // no changes, return base map
 
-        let dirty: Vec<(K, Rc<SyncMapEntry<K, V>>)> = self
-            .dirty
-            .borrow()
-            .iter()
-            .map(|(k, e)| (k.clone(), e.clone()))
-            .collect();
-        for (key, entry) in dirty {
+        let dirty: Vec<Rc<SyncMapEntry<K, V>>> = self.dirty.borrow().values().cloned().collect();
+        for entry in dirty {
             // Go: entry.mu.Lock() (PORT: no lock).
-            let (delete, dirty, original, value) = {
-                let e = entry.map_entry.borrow();
-                (e.delete, e.dirty, e.original.clone(), e.value.clone())
-            };
+            let MapEntryImpl {
+                key,
+                original,
+                value,
+                dirty,
+                delete,
+            } = entry.map_entry.borrow().clone();
+            if !(delete || dirty) {
+                continue;
+            }
+            // Go: ensureCloned() (the first `make_mut` clones: `base` holds the map).
+            changed = true;
+            let result = Rc::make_mut(&mut result);
             if delete {
-                // Go: ensureCloned()
-                if !changed {
-                    result = Some((*self.base).clone());
-                    changed = true;
-                }
                 if let Some(on_delete) = hooks.on_delete.as_mut() {
                     on_delete(&key, value.as_ref());
                 }
-                result.as_mut().expect("cloned above").remove(&key);
-            } else if dirty {
-                // Go: ensureCloned()
-                if !changed {
-                    result = Some((*self.base).clone());
-                    changed = true;
-                }
+                result.remove(&key);
+            } else {
                 if hooks.on_change.is_some() || hooks.on_add.is_some() {
                     if self.base.contains_key(&key) {
                         if let Some(on_change) = hooks.on_change.as_mut() {
@@ -577,31 +582,28 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
                 }
                 // PORT: a dirty entry that is not deleted holds a value; Go
                 // would store nil.
-                result.as_mut().expect("cloned above").insert(
+                result.insert(
                     key,
                     value.unwrap_or_else(|| crate::core::go_nil_dereference()),
                 );
             }
         }
-        match result {
-            Some(result) => (Rc::new(result), changed),
-            None => (self.base.clone(), changed), // no changes, return base map
-        }
+        (result, changed)
     }
 
-    // Go: project/dirty/syncmap.go:349 Finalize
+    // Go: project/dirty/syncmap.go:360 Finalize
     // PORT: `_exported`, because Go also has the unexported `finalize`.
     pub fn finalize_exported(&self) -> (FxHashMap<K, V>, bool) {
         self.finalize(FinalizationHooks::default())
     }
 
-    // Go: project/dirty/syncmap.go:353 FinalizeWith
+    // Go: project/dirty/syncmap.go:364 FinalizeWith
     pub fn finalize_with(&self, hooks: FinalizationHooks<'_, K, V>) -> (FxHashMap<K, V>, bool) {
         self.finalize(hooks)
     }
 }
 
-// Go: project/dirty/syncmap.go:302 FinalizationHooks
+// Go: project/dirty/syncmap.go:313 FinalizationHooks
 // PORT: Go func fields; nil is `None`. Values are `Option<&V>` because Go can
 // pass the zero value (nil).
 pub struct FinalizationHooks<'a, K, V> {

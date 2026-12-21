@@ -4,7 +4,7 @@
 use super::Subtests;
 use super::childprog::{in_child, install_map_fs, new_program, source_file};
 use super::emittestutil::check_emit;
-use super::parsetestutil::{check_diagnostics, parse_type_script_published};
+use super::parsetestutil::{check_diagnostics, parse_file, parse_type_script};
 use crate::support::vfstest::MapFs;
 use ts_goport::checker::emit_resolver_p1::new_emit_resolver_of_shared_checker;
 use ts_goport::gostd::context;
@@ -67,12 +67,6 @@ impl ts_goport::printer::EmitResolver for NilResolver {
         nil_emit_resolver()
     }
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node {
-        nil_emit_resolver()
-    }
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        nil_emit_resolver()
-    }
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable {
         nil_emit_resolver()
     }
     fn is_referenced_alias_declaration(&self, node: Node) -> bool {
@@ -258,12 +252,12 @@ impl ts_goport::printer::EmitResolver for NilResolver {
 /// Context: emitContext}`: no emit resolver and no resolver. The other
 /// fields have their Go zero values (ts#64581: no rewrites,
 /// `CaseInsensitive`).
-pub(crate) fn transform_options(
+pub(crate) fn transform_options<'a>(
     compiler_options: &'static CompilerOptions,
-    emit_context: &Rc<EmitContext>,
-) -> TransformOptions {
+    emit_context: &'a EmitContext,
+) -> TransformOptions<'a> {
     TransformOptions {
-        context: Rc::clone(emit_context),
+        context: emit_context,
         compiler_options,
         resolver: Rc::new(NilResolver),
         emit_resolver: Rc::new(NilResolver),
@@ -271,6 +265,7 @@ pub(crate) fn transform_options(
             panic!("invalid memory address or nil pointer dereference: GetEmitModuleFormatOfFile")
         }),
         content_mapper_extension_rewrites: Vec::new(),
+        content_mapper_extension_for_file_name: None,
         use_case_sensitive_file_names: false,
     }
 }
@@ -350,34 +345,84 @@ const TYPE_ERASER: &[(&str, &str, &str, bool, bool)] = &[
 ];
 
 // Go: transformers/tstransforms/typeeraser_test.go:14 TestTypeEraser
-// PORT: runs in a child process, because the transform and the printer
-// need the parsed file published (see `parse_type_script_published`).
 #[test]
 fn test_type_eraser() {
-    in_child(module_path!(), "test_type_eraser", type_eraser);
-}
-
-fn type_eraser() {
     let mut t = Subtests::new("TestTypeEraser");
     for &(title, input, output, jsx, vms) in TYPE_ERASER {
         t.run(title, || {
-            let file = parse_type_script_published(input, jsx);
+            let file = parse_type_script(input, jsx);
             check_diagnostics(file)?;
             let mut compiler_options = CompilerOptions::default();
             if vms {
                 compiler_options.verbatim_module_syntax = Tristate::True;
             }
             let compiler_options: &'static CompilerOptions = Box::leak(Box::new(compiler_options));
-            let file = new_type_eraser_transformer(&transform_options(
-                compiler_options,
-                &new_emit_context(),
-            ))
-            .expect("type eraser")
-            .transform_source_file(file);
+            let emit_context = new_emit_context();
+            let options = transform_options(compiler_options, &emit_context);
+            let mut tx = new_type_eraser_transformer(&options).expect("type eraser");
+            let file = visit_source_file(&mut *tx, file);
             check_emit(None, file, output)
         });
     }
     t.finish();
+}
+
+// Go: typeeraser_test.go:17 TestTypeEraserJSDocExportAssignment
+#[test]
+fn test_type_eraser_js_doc_export_assignment() {
+    let mut t = Subtests::new("TestTypeEraserJSDocExportAssignment");
+    for type_text in ["import(\"./a\").Foo", "typeof import(\"./a\")"] {
+        t.run(type_text, || {
+            let text = format!("/** @type {{{type_text}}} */\nexport default foo;");
+            let file = parse_file("/main.js", &text).root;
+            check_diagnostics(file)?;
+            assert!(file.statements()[0].type_().is_some());
+            let transformed = erase_types(file);
+            assert!(transformed.statements()[0].type_().is_nil());
+            check_emit(None, transformed, &text)
+        });
+    }
+    t.finish();
+}
+
+// Go: typeeraser_test.go:37 TestTypeEraserJSDocWrappedTypes
+#[test]
+fn test_type_eraser_js_doc_wrapped_types() {
+    let mut t = Subtests::new("TestTypeEraserJSDocWrappedTypes");
+    for (name, input) in [
+        (
+            "nullable property",
+            "const obj = {\n    /** @type {?number} */\n    p: null\n};",
+        ),
+        (
+            "non-nullable shorthand",
+            "const p = 1;\nconst obj = {\n    /** @type {!number} */\n    p\n};",
+        ),
+        (
+            "optional assignment",
+            "const obj = {};\n/** @type {number=} */\nobj.p = null;",
+        ),
+        (
+            "variadic property",
+            "const obj = {\n    /** @type {...number} */\n    p: []\n};",
+        ),
+    ] {
+        t.run(name, || {
+            let file = parse_file("/main.js", input).root;
+            check_diagnostics(file)?;
+            check_emit(None, erase_types(file), input)
+        });
+    }
+    t.finish();
+}
+
+/// The file after the type eraser with the default options.
+fn erase_types(file: Node) -> Node {
+    let options: &'static CompilerOptions = Box::leak(Box::default());
+    let emit_context = new_emit_context();
+    let options = transform_options(options, &emit_context);
+    let mut tx = new_type_eraser_transformer(&options).expect("type eraser");
+    visit_source_file(&mut *tx, file)
 }
 
 /// Go TestImportElision rows: (title, input, output, other, jsx).
@@ -458,7 +503,7 @@ fn test_import_elision() {
                     new_emit_resolver_of_shared_checker(&c, Rc::clone(&emit_context));
 
                 let opts = TransformOptions {
-                    context: emit_context,
+                    context: &emit_context,
                     compiler_options,
                     resolver: Rc::new(EmitResolverReferenceResolver(Rc::clone(&emit_resolver))),
                     emit_resolver,
@@ -467,14 +512,13 @@ fn test_import_elision() {
                     }),
                     // Go zero values (ts#64581).
                     content_mapper_extension_rewrites: Vec::new(),
+                    content_mapper_extension_for_file_name: None,
                     use_case_sensitive_file_names: false,
                 };
-                let file = new_type_eraser_transformer(&opts)
-                    .expect("type eraser")
-                    .transform_source_file(file);
-                let file = new_import_elision_transformer(&opts)
-                    .expect("import elision")
-                    .transform_source_file(file);
+                let mut tx = new_type_eraser_transformer(&opts).expect("type eraser");
+                let file = visit_source_file(&mut *tx, file);
+                let mut tx = new_import_elision_transformer(&opts).expect("import elision");
+                let file = visit_source_file(&mut *tx, file);
                 let result = check_emit(None, file, output);
                 release.call();
                 result

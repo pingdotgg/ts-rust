@@ -6,8 +6,8 @@
 //! `None` is Go's unchanged value with `false`.
 
 use super::extension::{has_ts_file_extension, is_declaration_file_name};
-use super::path::path_is_relative;
-use crate::frontend::vfs::vfsmatch::equal_fold;
+use super::path::{path_is_relative, replace_file_extension};
+use crate::gostd::strings::equal_fold;
 
 // Go: tspath/extensionrewrite.go:3 ExtensionRewrite
 /// One content mapper output extension: a file or specifier that ends with
@@ -16,9 +16,18 @@ use crate::frontend::vfs::vfsmatch::equal_fold;
 pub struct ExtensionRewrite {
     pub source: String,
     pub target: String,
+    /// Runtime permits this rewrite in helpers for non-literal imports.
+    pub runtime: bool,
 }
 
-// Go: tspath/extensionrewrite.go:8 getExtensionRewrite
+// Go: tspath/extensionrewrite.go:10 HasRuntimeExtensionRewrites (ts#65047)
+pub fn has_runtime_extension_rewrites(rewrites: &[ExtensionRewrite]) -> bool {
+    rewrites
+        .iter()
+        .any(|rewrite| rewrite.runtime && rewrite.source != rewrite.target)
+}
+
+// Go: tspath/extensionrewrite.go:19 getExtensionRewrite
 // PORT: Go compares the bytes of the path suffix. A suffix that does not
 // start on a char boundary cannot be a Rust `&str`; a valid source never
 // starts with a continuation byte, so it does not match.
@@ -58,13 +67,13 @@ fn equal(a: &str, b: &str, use_case_sensitive_file_names: bool) -> bool {
 }
 
 impl ExtensionRewrite {
-    // Go: tspath/extensionrewrite.go:22 ExtensionRewrite.isIdentity
+    // Go: tspath/extensionrewrite.go:33 ExtensionRewrite.isIdentity
     fn is_identity(&self, use_case_sensitive_file_names: bool) -> bool {
         equal(&self.source, &self.target, use_case_sensitive_file_names)
     }
 }
 
-// Go: tspath/extensionrewrite.go:26 RootedFilePath.GetExtensionRewrite
+// Go: tspath/extensionrewrite.go:37 RootedFilePath.GetExtensionRewrite
 /// The rewrite with the longest source that ends `file`, if one does.
 #[must_use]
 pub fn get_file_extension_rewrite<'a>(
@@ -75,7 +84,7 @@ pub fn get_file_extension_rewrite<'a>(
     get_extension_rewrite(file, rewrites, use_case_sensitive_file_names)
 }
 
-// Go: tspath/extensionrewrite.go:30 RootedFilePath.RewriteExtension
+// Go: tspath/extensionrewrite.go:41 RootedFilePath.RewriteExtension
 /// `file` with its rewritten extension. `None` when no rewrite matches or the
 /// match is an identity rewrite.
 #[must_use]
@@ -88,13 +97,11 @@ pub fn rewrite_file_extension(
     if rewrite.is_identity(use_case_sensitive_file_names) {
         return None;
     }
-    // Go `f.RemoveExtension(suffix).AppendSuffix(rewrite.Target)`, where the
-    // suffix is the matched end of the path.
-    let stem = &file[..file.len() - rewrite.source.len()];
-    Some(format!("{stem}{}", rewrite.target))
+    let extension = &file[file.len() - rewrite.source.len()..];
+    Some(replace_file_extension(file, extension, &rewrite.target))
 }
 
-// Go: tspath/extensionrewrite.go:39 ModuleSpecifier.RewriteExtension
+// Go: tspath/extensionrewrite.go:50 ModuleSpecifier.RewriteExtension
 /// `specifier` with its rewritten extension. `None` when no rewrite matches
 /// or the match is an identity rewrite.
 #[must_use]
@@ -111,7 +118,7 @@ pub fn rewrite_module_specifier_extension(
     Some(format!("{stem}{}", rewrite.target))
 }
 
-// Go: tspath/extensionrewrite.go:47 ModuleSpecifier.ShouldRewriteExtension
+// Go: tspath/extensionrewrite.go:58 ModuleSpecifier.ShouldRewriteExtension
 /// Whether a relative, non-declaration `specifier` gets a new extension: by a
 /// non-identity rewrite, or else because it has a TS extension.
 #[must_use]

@@ -488,35 +488,35 @@ impl IoVfs {
         }
     }
 
-    // Go: iofs.go:68 writeFile (the func that From picks)
+    // Go: iofs.go:141 writeFile (the func that From picks)
     fn write_file_fn(&self, path: &str, content: &str) -> Result<(), FsError> {
         let fsys = self.writable("writeFile");
         let rest = path.strip_prefix('/').unwrap_or(path);
         fsys.write_file(rest, content, FileMode(0o666))
     }
 
-    // Go: iofs.go:72 appendFile (the func that From picks)
+    // Go: iofs.go:142 appendFile (the func that From picks)
     fn append_file_fn(&self, path: &str, content: &str) -> Result<(), FsError> {
         let fsys = self.writable("appendFile");
         let rest = path.strip_prefix('/').unwrap_or(path);
         fsys.append_file(rest, content, FileMode(0o666))
     }
 
-    // Go: iofs.go:76 mkdirAll (the func that From picks)
+    // Go: iofs.go:143 mkdirAll (the func that From picks)
     fn mkdir_all_fn(&self, path: &str) -> Result<(), FsError> {
         let fsys = self.writable("mkdirAll");
         let rest = path.strip_prefix('/').unwrap_or(path);
         fsys.mkdir_all(rest, FileMode(0o777))
     }
 
-    // Go: iofs.go:80 remove (the func that From picks)
+    // Go: iofs.go:144 remove (the func that From picks)
     fn remove_fn(&self, path: &str) -> Result<(), FsError> {
         let fsys = self.writable("remove");
         let rest = path.strip_prefix('/').unwrap_or(path);
         fsys.remove(rest)
     }
 
-    // Go: iofs.go:84 chtimes (the func that From picks)
+    // Go: iofs.go:145 chtimes (the func that From picks)
     fn chtimes_fn(
         &self,
         path: &str,

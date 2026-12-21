@@ -1,81 +1,79 @@
 //! Go `ast/symbol.go`, `ast/diagnostic.go`, `ast/precedence.go`,
-//! `ast/modifierflags.go`, `ast/flow.go`, `ast/checkflags.go`,
-//! `ast/symbolflags.go`, `ast/functionflags.go`, `ast/positionmap.go` and
-//! `ast/ids.go` (functions and non-flag types only; the flag consts live in
-//! `crate::flags`).
+//! `ast/functionflags.go` and `ast/positionmap.go`. The flag consts are in
+//! `crate::flags`.
 
+use crate::gostd::slices::binary_search_func;
 use crate::prelude::*;
+use goport_cell::atom::Known;
+use rustc_hash::FxBuildHasher;
+use std::hash::BuildHasher;
 
 // ---------------------------------------------------------------------------
 // symbol.go
 // ---------------------------------------------------------------------------
 
-// Go: ast/symbol.go:128 GetSourceFileOfSymbol (ts#64518)
+// Go: ast/symbol.go:131 GetSourceFileOfSymbol (ts#64518)
 // GetSourceFileOfSymbol returns the owning file of a published binder symbol, or
 // nil for a non-file-owned symbol, even if it borrows declarations from a file.
 // Ownership recovery walks only the first declaration's AST parents.
-// PORT: Go reads `symbol.Parent` directly; here the arena that owns the
-// symbol is passed in. The result is the SourceFile node (`Node::NIL` for
-// Go nil).
+// PORT: the result is the SourceFile node (`Node::NIL` for Go nil).
 #[must_use]
-pub fn get_source_file_of_symbol(symbols: &SymbolArena, symbol: SymbolId) -> Node {
+pub fn get_source_file_of_symbol(symbol: SymbolId) -> Node {
     go_assert!(symbol.is_some(), "Expected a symbol");
-    let mut s = symbols.sym(symbol);
-    if s.flags.intersects(SymbolFlags::TRANSIENT) {
+    let mut s = symbol;
+    if s.flags().intersects(SymbolFlags::TRANSIENT) {
         return Node::NIL;
     }
-    if s.declarations.is_empty() {
+    if s.declarations().is_empty() {
         // A class's implicit prototype has no declaration of its own.
         go_assert!(
-            s.flags.intersects(SymbolFlags::PROTOTYPE),
+            s.flags().intersects(SymbolFlags::PROTOTYPE),
             "File-bound symbol has no declarations"
         );
         go_assert!(
-            s.parent.is_some() && symbols.sym(s.parent).flags.intersects(SymbolFlags::CLASS),
+            s.parent().is_some() && s.parent().flags().intersects(SymbolFlags::CLASS),
             "Prototype has no declaring class"
         );
-        s = symbols.sym(s.parent);
+        s = s.parent();
         go_assert!(
-            !s.flags.intersects(SymbolFlags::TRANSIENT),
+            !s.flags().intersects(SymbolFlags::TRANSIENT),
             "Prototype parent is not file-bound"
         );
         go_assert!(
-            !s.declarations.is_empty(),
+            !s.declarations().is_empty(),
             "Prototype parent has no declarations"
         );
     }
-    let file = get_source_file_of_node(s.declarations[0]);
+    let file = get_source_file_of_node(s.declarations()[0]);
     go_assert!(file.is_some(), "File-bound declaration has no source file");
     file
 }
 
-impl Symbol {
-    // Go: ast/symbol.go:146 IsExternalModule
+impl SymbolId {
+    // Go: ast/symbol.go:149 IsExternalModule
     #[must_use]
-    pub fn is_external_module(&self) -> bool {
-        self.flags.intersects(SymbolFlags::MODULE) && is_ambient_module_symbol_name(&self.name)
+    pub fn is_external_module(self) -> bool {
+        self.flags().intersects(SymbolFlags::MODULE) && is_ambient_module_symbol_name(&self.name())
     }
 
-    // Go: ast/symbol.go:150 IsStatic
+    // Go: ast/symbol.go:153 IsStatic
     #[must_use]
-    pub fn is_static(&self) -> bool {
-        if self.value_declaration.is_nil() {
+    pub fn is_static(self) -> bool {
+        if self.value_declaration().is_nil() {
             return false;
         }
-        let modifier_flags = self.value_declaration.modifier_flags();
+        let modifier_flags = self.value_declaration().modifier_flags();
         modifier_flags.intersects(ModifierFlags::STATIC)
     }
 
-    // Go: ast/symbol.go:159 CombinedLocalAndExportSymbolFlags
+    // Go: ast/symbol.go:162 CombinedLocalAndExportSymbolFlags
     // See comment on `declareModuleMember` in `binder.go`.
-    // PORT: Go follows `s.ExportSymbol` directly; here the arena that owns the
-    // export symbol is passed in.
     #[must_use]
-    pub fn combined_local_and_export_symbol_flags(&self, symbols: &SymbolArena) -> SymbolFlags {
-        if self.export_symbol.is_some() {
-            return self.flags | symbols.sym(self.export_symbol).flags;
+    pub fn combined_local_and_export_symbol_flags(self) -> SymbolFlags {
+        if self.export_symbol().is_some() {
+            return self.flags() | self.export_symbol().flags();
         }
-        self.flags
+        self.flags()
     }
 }
 
@@ -87,55 +85,50 @@ impl Symbol {
 // `name[0] == '\xFE'` port to `name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX)`.
 pub const INTERNAL_SYMBOL_NAME_PREFIX: &str = "\u{FDD0}\u{10F7FE}"; // Invalid as IdentifierName
 
-pub const INTERNAL_SYMBOL_NAME_CALL: &str = "\u{FDD0}\u{10F7FE}call"; // Call signatures
-pub const INTERNAL_SYMBOL_NAME_CONSTRUCTOR: &str = "\u{FDD0}\u{10F7FE}constructor"; // Constructor implementations
-pub const INTERNAL_SYMBOL_NAME_NEW: &str = "\u{FDD0}\u{10F7FE}new"; // Constructor signatures
-pub const INTERNAL_SYMBOL_NAME_INDEX: &str = "\u{FDD0}\u{10F7FE}index"; // Index signatures
-pub const INTERNAL_SYMBOL_NAME_EXPORT_STAR: &str = "\u{FDD0}\u{10F7FE}export"; // Module export * declarations
-pub const INTERNAL_SYMBOL_NAME_GLOBAL: &str = "\u{FDD0}\u{10F7FE}global"; // Global self-reference
-pub const INTERNAL_SYMBOL_NAME_MISSING: &str = "\u{FDD0}\u{10F7FE}missing"; // Indicates missing symbol
-pub const INTERNAL_SYMBOL_NAME_TYPE: &str = "\u{FDD0}\u{10F7FE}type"; // Anonymous type literal symbol
-pub const INTERNAL_SYMBOL_NAME_OBJECT: &str = "\u{FDD0}\u{10F7FE}object"; // Anonymous object literal declaration
-pub const INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES: &str = "\u{FDD0}\u{10F7FE}jsxAttributes"; // Anonymous JSX attributes object literal declaration
-pub const INTERNAL_SYMBOL_NAME_CLASS: &str = "\u{FDD0}\u{10F7FE}class"; // Unnamed class expression
-pub const INTERNAL_SYMBOL_NAME_FUNCTION: &str = "\u{FDD0}\u{10F7FE}function"; // Unnamed function expression
-pub const INTERNAL_SYMBOL_NAME_COMPUTED: &str = "\u{FDD0}\u{10F7FE}computed"; // Computed property name declaration with dynamic name
-pub const INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION: &str = "\u{FDD0}\u{10F7FE}assignment"; // Assignment declarations
-pub const INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION: &str =
-    "\u{FDD0}\u{10F7FE}instantiationExpression"; // Instantiation expressions
-pub const INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES: &str = "\u{FDD0}\u{10F7FE}importAttributes";
-pub const INTERNAL_SYMBOL_NAME_EXPORT_EQUALS: &str = "export="; // Export assignment symbol
-/// `INTERNAL_SYMBOL_NAME_EXPORT_EQUALS` as a `Name`, interned once, so a
-/// table lookup of it compares ids and hashes no text.
-// PERF (jsxname1): the module resolution lookups of `export=`.
-pub static EXPORT_EQUALS_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS));
-pub const INTERNAL_SYMBOL_NAME_DEFAULT: &str = "default"; // Default export symbol (technically not wholly internal, but included here for usability)
-pub const INTERNAL_SYMBOL_NAME_THIS: &str = "this";
-pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: &str = "module.exports";
+// PORT: `Known` names, so a compare with a `Name` or a table lookup hashes
+// no text.
+pub const INTERNAL_SYMBOL_NAME_CALL: Known = Known::new("\u{FDD0}\u{10F7FE}call"); // Call signatures
+pub const INTERNAL_SYMBOL_NAME_CONSTRUCTOR: Known = Known::new("\u{FDD0}\u{10F7FE}constructor"); // Constructor implementations
+pub const INTERNAL_SYMBOL_NAME_NEW: Known = Known::new("\u{FDD0}\u{10F7FE}new"); // Constructor signatures
+pub const INTERNAL_SYMBOL_NAME_INDEX: Known = Known::new("\u{FDD0}\u{10F7FE}index"); // Index signatures
+pub const INTERNAL_SYMBOL_NAME_EXPORT_STAR: Known = Known::new("\u{FDD0}\u{10F7FE}export"); // Module export * declarations
+pub const INTERNAL_SYMBOL_NAME_GLOBAL: Known = Known::new("\u{FDD0}\u{10F7FE}global"); // Global self-reference
+pub const INTERNAL_SYMBOL_NAME_MISSING: Known = Known::new("\u{FDD0}\u{10F7FE}missing"); // Indicates missing symbol
+pub const INTERNAL_SYMBOL_NAME_TYPE: Known = Known::new("\u{FDD0}\u{10F7FE}type"); // Anonymous type literal symbol
+pub const INTERNAL_SYMBOL_NAME_OBJECT: Known = Known::new("\u{FDD0}\u{10F7FE}object"); // Anonymous object literal declaration
+pub const INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES: Known =
+    Known::new("\u{FDD0}\u{10F7FE}jsxAttributes"); // Anonymous JSX attributes object literal declaration
+pub const INTERNAL_SYMBOL_NAME_CLASS: Known = Known::new("\u{FDD0}\u{10F7FE}class"); // Unnamed class expression
+pub const INTERNAL_SYMBOL_NAME_FUNCTION: Known = Known::new("\u{FDD0}\u{10F7FE}function"); // Unnamed function expression
+pub const INTERNAL_SYMBOL_NAME_COMPUTED: Known = Known::new("\u{FDD0}\u{10F7FE}computed"); // Computed property name declaration with dynamic name
+pub const INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION: Known =
+    Known::new("\u{FDD0}\u{10F7FE}assignment"); // Assignment declarations
+pub const INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION: Known =
+    Known::new("\u{FDD0}\u{10F7FE}instantiationExpression"); // Instantiation expressions
+pub const INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES: Known =
+    Known::new("\u{FDD0}\u{10F7FE}importAttributes");
+pub const INTERNAL_SYMBOL_NAME_EXPORT_EQUALS: Known = Known::new("export="); // Export assignment symbol
+pub const INTERNAL_SYMBOL_NAME_DEFAULT: Known = Known::new("default"); // Default export symbol (technically not wholly internal, but included here for usability)
+pub const INTERNAL_SYMBOL_NAME_THIS: Known = Known::new("this");
+pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: Known = Known::new("module.exports");
 
-// Go: ast/symbol.go:195 SymbolName
+// Go: ast/symbol.go:440 SymbolName
 #[must_use]
-pub fn symbol_name(symbols: &SymbolArena, symbol: SymbolId) -> String {
-    symbol_name_str(symbols, symbol).to_string()
+pub fn symbol_name(symbol: SymbolId) -> &'static str {
+    symbol_text_name(symbol).as_str()
 }
 
-/// `symbol_name` as the interned text, with no new String.
-// PERF: printfast1. Go `SymbolName` returns a string header; callers that
-// only read the text (the node builder's `len(ast.SymbolName(...))`) use
-// this.
+/// `symbol_name` as a `Name`.
 #[must_use]
-pub fn symbol_name_str(symbols: &SymbolArena, symbol: SymbolId) -> &'static str {
-    let s = symbols.sym(symbol);
-    if s.value_declaration.is_some()
-        && is_private_identifier_class_element_declaration(s.value_declaration)
-    {
-        return s.value_declaration.name().text();
+pub fn symbol_text_name(symbol: SymbolId) -> Name {
+    let declaration = symbol.value_declaration();
+    if is_private_identifier_class_element_declaration(declaration) {
+        return declaration.name().text_name();
     }
-    s.name.as_str()
+    symbol.name()
 }
 
-// Go: ast/symbol.go:203 EscapeAllInternalSymbolNames
+// Go: ast/symbol.go:448 EscapeAllInternalSymbolNames
 // EscapeAllInternalSymbolNames replaces internal symbol name markers ("\xFE") with "__".
 // PORT: each byte 0xFE is the unit INTERNAL_SYMBOL_NAME_PREFIX in the port
 // form. A plain text search could also match a U+FDD0 unit (U+FDD0 twice)
@@ -159,7 +152,7 @@ pub fn escape_all_internal_symbol_names(name: &str) -> String {
     out
 }
 
-// Go: ast/symbol.go:207 EscapeInternalSymbolName
+// Go: ast/symbol.go:452 EscapeInternalSymbolName
 // PORT: Go `strings.CutPrefix(name, "\xFE")` reads the first Go byte. The
 // byte 0xFE is the unit `INTERNAL_SYMBOL_NAME_PREFIX` in the port form.
 #[must_use]
@@ -170,7 +163,7 @@ pub fn escape_internal_symbol_name(name: &str) -> String {
     name.to_string()
 }
 
-// Go: ast/symbol.go:218 EscapeSymbolName
+// Go: ast/symbol.go:463 EscapeSymbolName
 // EscapeSymbolName converts a binder symbol name into its escaped "__String"
 // form. Internal names (prefixed with the "\xFE" sentinel) become "__"-prefixed,
 // and user names that already begin with "__" gain an extra leading underscore
@@ -204,7 +197,7 @@ impl RepopulateDiagnosticKind {
 /// recompute a diagnostic chain entry during incremental builds when the
 /// program state may have changed.
 /// PORT: Go `core.ResolutionMode` is an alias of `core.ModuleKind`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RepopulateDiagnosticInfo {
     pub kind: RepopulateDiagnosticKind,
     pub module_reference: String,
@@ -320,8 +313,10 @@ impl Diagnostic {
     }
 
     // Go: ast/diagnostic.go:76 SetFile
-    pub fn set_file(&mut self, file: Node) {
+    /// `name` is the name of `file`, which can be not registered yet.
+    pub fn set_file(&mut self, file: Node, name: &'static str) {
         self.file = file;
+        self.file_name = name;
     }
 
     // Go: ast/diagnostic.go:77 SetLocation
@@ -369,7 +364,7 @@ impl Diagnostic {
 
     // Go: ast/diagnostic.go:100 SetRelatedInfo
     pub fn set_related_info(&mut self, related_information: Vec<Diagnostic>) -> &mut Self {
-        self.related_information = related_information;
+        self.related_information = related_information.into();
         self
     }
 
@@ -477,15 +472,7 @@ impl Diagnostic {
 // PORT: `core::Diagnostic.message` is `&'static Message`, so the nil message
 // is this empty one. Its key is "" and its code 0; the diagnostic keeps its
 // own code and category.
-pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::Message::new(
-    0,
-    crate::diagnostics::Category::Error,
-    "",
-    "",
-    false,
-    false,
-    false,
-);
+pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::NIL;
 
 /// True for the Go nil message: `NIL_MESSAGE`, or the message of an
 /// unknown key (`unknown_key_message`).
@@ -572,6 +559,7 @@ pub fn new_diagnostic_from_serialized(
     };
     Diagnostic {
         file,
+        file_name: diagnostic_file_name(file),
         pos: loc.pos(),
         end: loc.end(),
         code,
@@ -581,7 +569,7 @@ pub fn new_diagnostic_from_serialized(
         message_text: String::new(),
         message_args,
         message_chain,
-        related_information,
+        related_information: related_information.into(),
         reports_unnecessary,
         reports_deprecated,
         skipped_on_no_emit,
@@ -612,6 +600,7 @@ pub fn new_diagnostic_from_text(
 ) -> Diagnostic {
     Diagnostic {
         file,
+        file_name: diagnostic_file_name(file),
         pos: loc.pos(),
         end: loc.end(),
         code,
@@ -621,7 +610,7 @@ pub fn new_diagnostic_from_text(
         message_text: String::new(),
         message_args: Vec::new(),
         message_chain,
-        related_information,
+        related_information: related_information.into(),
         reports_unnecessary,
         reports_deprecated,
         skipped_on_no_emit: false,
@@ -634,9 +623,9 @@ pub fn new_diagnostic_from_text(
 // leaked once and shared (Go allocates a new message per call). The key is
 // "" (see `new_diagnostic_from_text`, the only user).
 fn new_ad_hoc_message(message: &str) -> &'static crate::diagnostics::Message {
-    static AD_HOC_MESSAGES: std::sync::LazyLock<
+    static AD_HOC_MESSAGES: goport_cell::once::LazyLock<
         std::sync::Mutex<FxHashMap<String, &'static crate::diagnostics::Message>>,
-    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(FxHashMap::default()));
+    > = goport_cell::once::LazyLock::new(|| std::sync::Mutex::new(FxHashMap::default()));
     let mut messages = AD_HOC_MESSAGES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -668,6 +657,7 @@ pub fn new_diagnostic(
 ) -> Diagnostic {
     Diagnostic {
         file,
+        file_name: diagnostic_file_name(file),
         pos: loc.pos(),
         end: loc.end(),
         code: message.code() as i32,
@@ -677,7 +667,7 @@ pub fn new_diagnostic(
         message_text: String::new(),
         message_args: args,
         message_chain: Vec::new(),
-        related_information: Vec::new(),
+        related_information: crate::core::RelatedDiagnostics::default(),
         reports_unnecessary: message.reports_unnecessary(),
         reports_deprecated: message.reports_deprecated(),
         skipped_on_no_emit: false,
@@ -695,9 +685,8 @@ pub fn new_diagnostic_chain(
     if let Some(chain) = chain {
         let related_information = chain.related_information.clone();
         let mut result = new_diagnostic(chain.file, chain.loc(), message, args);
-        result
-            .add_message_chain(Some(chain))
-            .set_related_info(related_information);
+        result.add_message_chain(Some(chain));
+        result.related_information = related_information;
         return result;
     }
     new_diagnostic(Node::NIL, TextRange::new(0, 0), message, args)
@@ -731,6 +720,7 @@ pub fn new_external_diagnostic(
 ) -> Diagnostic {
     Diagnostic {
         file,
+        file_name: diagnostic_file_name(file),
         pos: loc.pos(),
         end: loc.end(),
         code,
@@ -740,7 +730,7 @@ pub fn new_external_diagnostic(
         message_text: message_text.to_string(),
         message_args: Vec::new(),
         message_chain: Vec::new(),
-        related_information: Vec::new(),
+        related_information: crate::core::RelatedDiagnostics::default(),
         reports_unnecessary: false,
         reports_deprecated: false,
         skipped_on_no_emit: false,
@@ -761,52 +751,6 @@ pub fn new_external_diagnostic(
 /// (tsgo#4901), so a replaced SourceFile of the same path shares its list.
 /// Here the key is the file name: one program has one file name per path, so
 /// the lists are the same.
-/// PORT (diagfix1): Go's stored `*Diagnostic` keeps its `*SourceFile` alive,
-/// so `Add` and the sorts can read the file name of a stored diagnostic at
-/// any time. Here a freeable file version can die while a diagnostic of it
-/// is stored (an API checker reads a symbol of a version that another
-/// snapshot holds, and that snapshot is released), and a read of its name
-/// then panics. So `add` keeps the name of each file that the stored
-/// diagnostic and its related information point at (`stored_file_names`),
-/// and the compares of stored diagnostics read the name there
-/// (`stored_diagnostic_path`).
-/// Related information that a caller adds to a stored diagnostic after
-/// `add` is not in `stored_file_names`, so a compare reads its name from
-/// its file. Only four callers can put it in another file:
-/// `add_duplicate_declaration_error` (the other declarations), the
-/// assertion call (the declarations of `get_type_of_dotted_name`), the
-/// circular constraint (the node that the checker is at) and
-/// `invocation_error_recovery` (the import, for `invocation_error` and the
-/// decorator call). `error_and_maybe_suggest_await` puts it in the
-/// diagnostic's own file, the regular expression errors give it no file,
-/// and `add_related_info_to_reported_diagnostic` runs only in deferred
-/// diagnostics. No path reads such a name after its file dies
-/// (followups31):
-/// - Go `Add` (ast/diagnostic.go:269) compares a new diagnostic of any
-///   caller with each stored one of the same path, location and code.
-///   `EqualDiagnostics` reads the related information only when all else
-///   is equal, the message chain too, and the two lists have the same
-///   length (`slices.EqualFunc`). The new diagnostic has only the related
-///   information that its caller added before `add`, and with an equal
-///   message and chain, that is the part that the stored diagnostic had at
-///   its own `add`: no caller gives the duplicate declaration codes, the
-///   assertion code or the circular constraint code related information
-///   before `add`, and an invocation error gets the semicolon note of its
-///   node and the await note of its apparent type, whose text is in the
-///   chain. So when the stored diagnostic has later information, the
-///   lengths are not equal, and `add` reads none of it.
-/// - `lookup` and the sorts compare stored diagnostics, and two of them
-///   can differ only in their later information (a second duplicate
-///   declaration error at a node does not equal the first one when the
-///   first one has information). They run only in a check of a file
-///   (`check_source_file`), in `get_diagnostics` and in
-///   `get_global_diagnostics`, on a checker whose program holds every file
-///   of its diagnostics.
-/// - The API's persistent checker, the only one that gets symbols of other
-///   file versions (`api::checker_symbol`), runs no `lookup` and no sort.
-///
-/// A change to any of these must also keep the names of the later
-/// related information.
 #[derive(Clone, Debug, Default)]
 pub struct DiagnosticsCollection {
     pub count: i32,
@@ -818,28 +762,39 @@ pub struct DiagnosticsCollection {
     // #4825: the stored diagnostics by location, for the `add` dedup.
     diagnostic_index: FxHashMap<DiagnosticLocationKey, usize>,
     diagnostic_collisions: FxHashMap<DiagnosticLocationKey, Vec<usize>>,
-    // diagfix1: the file name of each source file node that a stored
-    // diagnostic or its related information points at. Empty in a process
-    // that frees no file version (`any_freeable_published`). Not the
-    // `file_names` method, which gives the keys of `file_diagnostics`.
-    stored_file_names: FxHashMap<Node, &'static str>,
 }
 
 impl DiagnosticsCollection {
+    /// The stored diagnostics, in the order of their `add`.
+    pub fn all(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
     // Go: ast/diagnostic.go:269 Add
     // #4825: returns the stored diagnostic: an equal one that is already
     // stored, or `diagnostic`.
     pub fn add(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
+        let id = self.add_at(diagnostic);
+        &mut self.diagnostics[id]
+    }
+
+    /// `add`: gives back the position in `all`.
+    pub fn add_at(&mut self, diagnostic: Diagnostic) -> usize {
         let key = get_diagnostic_location_key(&diagnostic);
         if let Some(existing) = self.find_equal(key, &diagnostic) {
-            return &mut self.diagnostics[existing];
+            return existing;
         }
+        self.push(key, diagnostic)
+    }
+
+    /// Adds `diagnostic`, which has this key, at the end of `all`.
+    fn push(&mut self, key: DiagnosticLocationKey, diagnostic: Diagnostic) -> usize {
         let id = self.diagnostics.len();
         match self.diagnostic_index.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
+            hashbrown::hash_map::Entry::Vacant(entry) => {
                 entry.insert(id);
             }
-            std::collections::hash_map::Entry::Occupied(_) => {
+            hashbrown::hash_map::Entry::Occupied(_) => {
                 self.diagnostic_collisions.entry(key).or_default().push(id);
             }
         }
@@ -847,63 +802,74 @@ impl DiagnosticsCollection {
         self.count += 1;
 
         if diagnostic.file().is_some() {
-            // The key path is the file name (`get_diagnostic_path`).
-            let path = key.path;
-            self.file_diagnostics.entry(path).or_default().push(id);
-            self.file_diagnostics_sorted.remove(path);
+            self.file_diagnostics.entry(key.path).or_default().push(id);
+            self.file_diagnostics_sorted.remove(key.path);
         } else {
             self.non_file_diagnostics.push(id);
             self.non_file_diagnostics_sorted = false;
         }
-        if super::file_version::any_freeable_published() {
-            note_file_names(&mut self.stored_file_names, &diagnostic);
-        }
         self.diagnostics.push(diagnostic);
+        id
+    }
+
+    /// The stored diagnostic at this position in `all`.
+    pub fn at_mut(&mut self, id: usize) -> &mut Diagnostic {
         &mut self.diagnostics[id]
+    }
+
+    /// Not in Go. Forgets what was added after the first `len` diagnostics.
+    pub fn truncate(&mut self, len: usize) {
+        if len < self.diagnostics.len() {
+            let mut kept = std::mem::take(self).diagnostics;
+            kept.truncate(len);
+            *self = Self::with(kept);
+        }
+    }
+
+    /// Not in Go. A collection that has `diagnostics` from another one. Two of
+    /// them can be equal, because one got its related information after `add`.
+    /// Each one keeps its position.
+    pub fn with(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Self {
+        let mut all = Self::default();
+        for diagnostic in diagnostics {
+            all.push(get_diagnostic_location_key(&diagnostic), diagnostic);
+        }
+        all
     }
 
     // The equal-diagnostic search at the start of Go `Add` (#4825).
     // PORT: split out so `add` can return the stored entry after the search
     // borrows end.
     fn find_equal(&self, key: DiagnosticLocationKey, diagnostic: &Diagnostic) -> Option<usize> {
-        let path = |d: &Diagnostic| stored_diagnostic_path(&self.stored_file_names, d);
         let existing = *self.diagnostic_index.get(&key)?;
-        if equal_diagnostics_by(&self.diagnostics[existing], diagnostic, &path) {
+        if equal_diagnostics(&self.diagnostics[existing], diagnostic) {
             return Some(existing);
         }
         self.diagnostic_collisions
             .get(&key)?
             .iter()
             .copied()
-            .find(|&collision| {
-                equal_diagnostics_by(&self.diagnostics[collision], diagnostic, &path)
-            })
+            .find(|&collision| equal_diagnostics(&self.diagnostics[collision], diagnostic))
     }
 
     // Go: ast/diagnostic.go:330 Lookup
     // PORT: returns the stored diagnostic (Go returns the pointer).
-    // `diagnostic` can be a copy of a stored one, so its path is read as a
-    // stored one's.
     pub fn lookup(&mut self, diagnostic: &Diagnostic) -> Option<&mut Diagnostic> {
+        let id = self.position(diagnostic)?;
+        Some(&mut self.diagnostics[id])
+    }
+
+    /// `lookup`: gives back the position in `all`.
+    pub fn position(&mut self, diagnostic: &Diagnostic) -> Option<usize> {
         let diagnostics = if diagnostic.file().is_some() {
-            self.get_diagnostics_for_file_locked(stored_diagnostic_path(
-                &self.stored_file_names,
-                diagnostic,
-            ))
+            self.get_diagnostics_for_file_locked(diagnostic.file_name)
         } else {
             self.get_global_diagnostics_locked()
         };
-        let path = |d: &Diagnostic| stored_diagnostic_path(&self.stored_file_names, d);
-        // Go slices.BinarySearchFunc: the first index where cmp >= 0.
-        let i = diagnostics.partition_point(|&d| {
-            compare_diagnostics_by(&self.diagnostics[d], diagnostic, &path) < 0
+        let (i, ok) = binary_search_func(&diagnostics, diagnostic, |&id, &d| {
+            compare_diagnostics(&self.diagnostics[id], d)
         });
-        if i < diagnostics.len()
-            && compare_diagnostics_by(&self.diagnostics[diagnostics[i]], diagnostic, &path) == 0
-        {
-            return Some(&mut self.diagnostics[diagnostics[i]]);
-        }
-        None
+        ok.then(|| diagnostics[i])
     }
 
     // Go: ast/diagnostic.go:346 GetGlobalDiagnostics
@@ -917,11 +883,7 @@ impl DiagnosticsCollection {
     fn get_global_diagnostics_locked(&mut self) -> Vec<usize> {
         if !self.non_file_diagnostics_sorted {
             // Go: ast/diagnostic.go:355 slices.SortStableFunc(c.nonFileDiagnostics, CompareDiagnostics)
-            sort_diagnostic_ids(
-                &mut self.non_file_diagnostics,
-                &self.diagnostics,
-                &self.stored_file_names,
-            );
+            sort_diagnostic_ids(&mut self.non_file_diagnostics, &self.diagnostics);
             self.non_file_diagnostics_sorted = true;
         }
         self.non_file_diagnostics.clone()
@@ -953,7 +915,7 @@ impl DiagnosticsCollection {
         if !self.file_diagnostics_sorted.contains(path) {
             if let Some(ids) = self.file_diagnostics.get_mut(path) {
                 // Go: ast/diagnostic.go:371 slices.SortStableFunc(c.fileDiagnostics[path], CompareDiagnostics)
-                sort_diagnostic_ids(ids, &self.diagnostics, &self.stored_file_names);
+                sort_diagnostic_ids(ids, &self.diagnostics);
             }
             self.file_diagnostics_sorted.insert(path);
         }
@@ -970,59 +932,17 @@ impl DiagnosticsCollection {
             diagnostics.extend(ids.iter().map(|&id| self.diagnostics[id].clone()));
         }
         // Go: ast/diagnostic.go:386 slices.SortFunc(diagnostics, CompareDiagnostics)
-        let path = |d: &Diagnostic| stored_diagnostic_path(&self.stored_file_names, d);
-        crate::gostd::slices::sort_func(&mut diagnostics, |a, b| {
-            compare_diagnostics_by(a, b, &path)
-        });
+        crate::gostd::slices::sort_func(&mut diagnostics, compare_diagnostics);
         diagnostics
     }
 }
 
 // Go `slices.SortStableFunc(list, CompareDiagnostics)` on a list of
-// positions in `diagnostics`, with the paths of `stored_file_names`
-// (`stored_diagnostic_path`).
-fn sort_diagnostic_ids(
-    ids: &mut [usize],
-    diagnostics: &[Diagnostic],
-    stored_file_names: &FxHashMap<Node, &'static str>,
-) {
-    let path = |d: &Diagnostic| stored_diagnostic_path(stored_file_names, d);
+// positions in `diagnostics`.
+fn sort_diagnostic_ids(ids: &mut [usize], diagnostics: &[Diagnostic]) {
     crate::gostd::slices::sort_stable_func(ids, |&a, &b| {
-        compare_diagnostics_by(&diagnostics[a], &diagnostics[b], &path)
+        compare_diagnostics(&diagnostics[a], &diagnostics[b])
     });
-}
-
-/// diagfix1: adds the file names of `diagnostic` and of its related
-/// information (the files whose names `equal_diagnostics` and
-/// `compare_diagnostics` read) to `stored_file_names`. Called when
-/// `diagnostic` is stored, while its files are alive. A factory-made
-/// source file is left out: its name is read from it, as before.
-fn note_file_names(stored_file_names: &mut FxHashMap<Node, &'static str>, diagnostic: &Diagnostic) {
-    let file = diagnostic.file();
-    if file.is_some() && !super::is_synthetic_node(file) {
-        stored_file_names
-            .entry(file)
-            .or_insert_with(|| source_file_file_name(file));
-    }
-    for related in diagnostic.related_information() {
-        note_file_names(stored_file_names, related);
-    }
-}
-
-/// Go `getDiagnosticPath` of a stored diagnostic, or of a copy of one:
-/// the name that `add` kept for its file (`note_file_names`), so it does
-/// not read a file version that died after `add`. Else the name of the
-/// file.
-fn stored_diagnostic_path(
-    stored_file_names: &FxHashMap<Node, &'static str>,
-    d: &Diagnostic,
-) -> &'static str {
-    if !stored_file_names.is_empty()
-        && let Some(&name) = stored_file_names.get(&d.file())
-    {
-        return name;
-    }
-    get_diagnostic_path(d)
 }
 
 // Go: ast/diagnostic.go:312 diagnosticLocationKey (#4825)
@@ -1034,6 +954,10 @@ struct DiagnosticLocationKey {
     pos: i32,
     end: i32,
     code: i32,
+    /// PERF, not in Go: the hash of the message arguments. Equal diagnostics
+    /// have equal arguments. Without it each of a thousand program errors of
+    /// one code (they have no location) is compared with all before it.
+    args: u64,
 }
 
 // Go: ast/diagnostic.go:318 getDiagnosticLocationKey (#4825)
@@ -1045,76 +969,60 @@ fn get_diagnostic_location_key(diagnostic: &Diagnostic) -> DiagnosticLocationKey
         pos: diagnostic.pos(),
         end: diagnostic.end(),
         code: diagnostic.code(),
+        args: FxBuildHasher.hash_one(diagnostic.message_args()),
     }
 }
 
 // Go: ast/diagnostic.go:390 getDiagnosticPath
-// PORT: returns `&'static str` (file names live for the program).
 #[must_use]
 pub fn get_diagnostic_path(d: &Diagnostic) -> &'static str {
-    if d.file().is_some() {
-        return source_file_file_name(d.file());
+    d.file_name
+}
+
+/// `Diagnostic::file_name` for `file`.
+fn diagnostic_file_name(file: Node) -> &'static str {
+    if file.is_nil() {
+        return "";
     }
-    ""
+    source_file_file_name(file)
 }
 
 // Go: ast/diagnostic.go:397 EqualDiagnostics
 #[must_use]
 pub fn equal_diagnostics(d1: &Diagnostic, d2: &Diagnostic) -> bool {
-    equal_diagnostics_by(d1, d2, &get_diagnostic_path)
-}
-
-/// `equal_diagnostics` with Go `getDiagnosticPath` read by `path`
-/// (`stored_diagnostic_path` in `DiagnosticsCollection`).
-fn equal_diagnostics_by<P: Fn(&Diagnostic) -> &'static str>(
-    d1: &Diagnostic,
-    d2: &Diagnostic,
-    path: &P,
-) -> bool {
     if std::ptr::eq(d1, d2) {
         return true;
     }
-    equal_diagnostics_no_related_info_by(d1, d2, path)
-        && d1.related_information().len() == d2.related_information().len()
+    // PERF: the lengths first. An error that comes again does not equal a
+    // stored one that got related information later, and a list can have
+    // thousands of those.
+    d1.related_information().len() == d2.related_information().len()
+        && equal_diagnostics_no_related_info(d1, d2)
         && d1
             .related_information()
             .iter()
             .zip(d2.related_information())
-            .all(|(a, b)| equal_diagnostics_by(a, b, path))
+            .all(|(a, b)| equal_diagnostics(a, b))
 }
 
 // Go: ast/diagnostic.go:405 EqualDiagnosticsNoRelatedInfo
 #[must_use]
 pub fn equal_diagnostics_no_related_info(d1: &Diagnostic, d2: &Diagnostic) -> bool {
-    equal_diagnostics_no_related_info_by(d1, d2, &get_diagnostic_path)
-}
-
-/// `equal_diagnostics_no_related_info` with Go `getDiagnosticPath` read by
-/// `path`.
-fn equal_diagnostics_no_related_info_by<P: Fn(&Diagnostic) -> &'static str>(
-    d1: &Diagnostic,
-    d2: &Diagnostic,
-    path: &P,
-) -> bool {
     if std::ptr::eq(d1, d2) {
         return true;
     }
-    path(d1) == path(d2) && equal_diagnostics_no_related_info_after_path(d1, d2)
-}
-
-/// `equal_diagnostics_no_related_info` of two diagnostics whose paths
-/// (`get_diagnostic_path`) are equal: the checks after the path.
-/// `program::sort_and_deduplicate_diagnostics` reads each file name once.
-#[must_use]
-pub fn equal_diagnostics_no_related_info_after_path(d1: &Diagnostic, d2: &Diagnostic) -> bool {
-    d1.pos() == d2.pos()
+    d1.file_name == d2.file_name
+        && d1.pos() == d2.pos()
         && d1.end() == d2.end()
         && d1.code() == d2.code()
         // tsgo#4712
         && d1.category() == d2.category()
         && d1.source() == d2.source()
         // #4825
-        && get_diagnostic_message_identity(d1) == get_diagnostic_message_identity(d2)
+        // PERF: the key of a message is slow to find, and a list can have
+        // thousands of diagnostics with one message.
+        && (d1.message == d2.message && d1.message_text() == d2.message_text()
+            || get_diagnostic_message_identity(d1) == get_diagnostic_message_identity(d2))
         && d1.message_args() == d2.message_args()
         && d1.message_chain().len() == d2.message_chain().len()
         && d1
@@ -1201,18 +1109,13 @@ fn compare_message_chain_content(c1: &[Diagnostic], c2: &[Diagnostic]) -> i32 {
 }
 
 // Go: ast/diagnostic.go:468 compareRelatedInfo
-// PORT: Go `getDiagnosticPath` is read by `path` (`compare_diagnostics_by`).
-fn compare_related_info<P: Fn(&Diagnostic) -> &'static str>(
-    r1: &[Diagnostic],
-    r2: &[Diagnostic],
-    path: &P,
-) -> i32 {
+fn compare_related_info(r1: &[Diagnostic], r2: &[Diagnostic]) -> i32 {
     let mut c = r2.len() as i32 - r1.len() as i32;
     if c != 0 {
         return c;
     }
     for i in 0..r1.len() {
-        c = compare_diagnostics_by(&r1[i], &r2[i], path);
+        c = compare_diagnostics(&r1[i], &r2[i]);
         if c != 0 {
             return c;
         }
@@ -1223,47 +1126,20 @@ fn compare_related_info<P: Fn(&Diagnostic) -> &'static str>(
 // Go: ast/diagnostic.go:482 CompareDiagnostics
 #[must_use]
 pub fn compare_diagnostics(d1: &Diagnostic, d2: &Diagnostic) -> i32 {
-    compare_diagnostics_by(d1, d2, &get_diagnostic_path)
-}
-
-/// `compare_diagnostics` with Go `getDiagnosticPath` read by `path`
-/// (`stored_diagnostic_path` in `DiagnosticsCollection`).
-fn compare_diagnostics_by<P: Fn(&Diagnostic) -> &'static str>(
-    d1: &Diagnostic,
-    d2: &Diagnostic,
-    path: &P,
-) -> i32 {
     if std::ptr::eq(d1, d2) {
         return 0;
     }
     // PORT: Go compares the bytes of the strings, which are port forms here
-    // (see `scanner_util::compare_go_bytes`).
-    let c = ordering_to_int(compare_go_bytes(path(d1), path(d2)));
+    // (see `scanner_util::compare_go_strings`).
+    let mut c = ordering_to_int(compare_go_strings(d1.file_name, d2.file_name));
     if c != 0 {
         return c;
     }
-    compare_diagnostics_after_path_by(d1, d2, path)
-}
-
-/// `compare_diagnostics` of two diagnostics whose paths
-/// (`get_diagnostic_path`) compare equal: the compares after the path.
-/// `program::sort_and_deduplicate_diagnostics` ranks each file name once.
-#[must_use]
-pub fn compare_diagnostics_after_path(d1: &Diagnostic, d2: &Diagnostic) -> i32 {
-    compare_diagnostics_after_path_by(d1, d2, &get_diagnostic_path)
-}
-
-/// `compare_diagnostics_by` after the path compare.
-fn compare_diagnostics_after_path_by<P: Fn(&Diagnostic) -> &'static str>(
-    d1: &Diagnostic,
-    d2: &Diagnostic,
-    path: &P,
-) -> i32 {
     // PORT: Go subtracts these int32 values as Go ints (64 bits), so the
     // sign is their true order. An `i32` difference can wrap on the values
     // of a bad `.tsbuildinfo` (category -2147483648 and 1), so the port
     // compares them.
-    let mut c = ordering_to_int(d1.pos().cmp(&d2.pos()));
+    c = ordering_to_int(d1.pos().cmp(&d2.pos()));
     if c != 0 {
         return c;
     }
@@ -1309,7 +1185,7 @@ fn compare_diagnostics_after_path_by<P: Fn(&Diagnostic) -> &'static str>(
     if c != 0 {
         return c;
     }
-    compare_related_info(d1.related_information(), d2.related_information(), path)
+    compare_related_info(d1.related_information(), d2.related_information())
 }
 
 // ---------------------------------------------------------------------------
@@ -1441,8 +1317,7 @@ pub fn get_operator_precedence(
         | SyntaxKind::OmittedExpression
         | SyntaxKind::JsxElement
         | SyntaxKind::JsxSelfClosingElement
-        | SyntaxKind::JsxFragment
-        | SyntaxKind::MissingDeclaration => OperatorPrecedence::PRIMARY,
+        | SyntaxKind::JsxFragment => OperatorPrecedence::PRIMARY,
 
         // !!! By necessity, this differs from the old compiler to support emit. consider backporting
         SyntaxKind::ParenthesizedExpression => OperatorPrecedence::PARENTHESES,
@@ -1451,7 +1326,7 @@ pub fn get_operator_precedence(
     }
 }
 
-// Go: ast/precedence.go:336 GetBinaryOperatorPrecedence
+// Go: ast/precedence.go:335 GetBinaryOperatorPrecedence
 // Gets the precedence of a binary operator
 #[must_use]
 pub fn get_binary_operator_precedence(operator_kind: SyntaxKind) -> OperatorPrecedence {
@@ -1489,7 +1364,7 @@ pub fn get_binary_operator_precedence(operator_kind: SyntaxKind) -> OperatorPrec
     OperatorPrecedence::INVALID
 }
 
-// Go: ast/precedence.go:370 GetLeftmostExpression
+// Go: ast/precedence.go:369 GetLeftmostExpression
 // Gets the leftmost expression of an expression, e.g. `a` in `a.b`, `a[b]`, `a++`, `a+b`, `a?b:c`, `a as B`, etc.
 #[must_use]
 pub fn get_leftmost_expression(mut node: Node, stop_at_call_expressions: bool) -> Node {
@@ -1531,20 +1406,11 @@ pub fn get_leftmost_expression(mut node: Node, stop_at_call_expressions: bool) -
     }
 }
 
-// Go: ast/precedence.go:655 GetTypeNodePrecedence
+// Go: ast/precedence.go:654 GetTypeNodePrecedence
 // Gets the precedence of a TypeNode
 #[must_use]
 pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
-    type_node_precedence_of_kind(n, n.kind())
-}
-
-/// `get_type_node_precedence` of `n`, whose kind `kind` the caller has read.
-// PERF: printfast1. A factory node reads its kind in the thread's arena;
-// `Printer::emit_type_node` reads it once for this and its switch.
-#[must_use]
-pub fn type_node_precedence_of_kind(n: Node, kind: SyntaxKind) -> TypePrecedence {
-    debug_assert_eq!(kind, n.kind());
-    match kind {
+    match n.kind() {
         SyntaxKind::ConditionalType => TypePrecedence::CONDITIONAL,
         SyntaxKind::JsDocOptionalType | SyntaxKind::JsDocVariadicType => TypePrecedence::JS_DOC,
         SyntaxKind::FunctionType | SyntaxKind::ConstructorType => TypePrecedence::FUNCTION,
@@ -1559,7 +1425,9 @@ pub fn type_node_precedence_of_kind(n: Node, kind: SyntaxKind) -> TypePrecedence
             }
             TypePrecedence::TYPE_OPERATOR
         }
-        SyntaxKind::IndexedAccessType | SyntaxKind::ArrayType | SyntaxKind::OptionalType => TypePrecedence::POSTFIX,
+        SyntaxKind::IndexedAccessType | SyntaxKind::ArrayType | SyntaxKind::OptionalType => {
+            TypePrecedence::POSTFIX
+        }
         SyntaxKind::TypeQuery => {
             // TypeQueryNode is actually a NonArrayType, but we treat it as TypeOperatorNode
             // precedence so that it is parenthesized when used in a PostfixType
@@ -1592,84 +1460,8 @@ pub fn type_node_precedence_of_kind(n: Node, kind: SyntaxKind) -> TypePrecedence
         | SyntaxKind::MappedType
         | SyntaxKind::NamedTupleMember
         | SyntaxKind::TemplateLiteralType
-        | SyntaxKind::ImportType
-        // These occur in pseudo-types like `f<T>.C`, where `f` is a generic function and `C` is a local type
-        | SyntaxKind::PropertyAccessExpression
-        | SyntaxKind::ExpressionWithTypeArguments => TypePrecedence::NON_ARRAY,
-        // Go `%v` of a Kind is `Kind.String()`.
-        kind => panic!(
-            "unhandled TypeNode: {}",
-            crate::gostd::debug::kind_string(kind)
-        ),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// modifierflags.go, checkflags.go, symbolflags.go: consts only (in
-// `crate::flags`).
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// flow.go (FlowFlags consts are in `crate::flags`; `FlowNode` is in
-// `crate::core`, with `antecedents: Vec<FlowNodeId>` in place of Go `FlowList`)
-// ---------------------------------------------------------------------------
-
-/// Go `ast.FlowSwitchClauseData` (synthetic AST node for
-/// `FlowFlags::SWITCH_CLAUSE`).
-/// PORT: Go wraps this in a synthetic `*Node` of `KindUnknown` stored in
-/// `FlowNode.Node`. `core::FlowNode.node` is a handle into parsed files and
-/// cannot hold a synthetic node, so this is a plain value. The owner of the
-/// flow node storage decides where it lives.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct FlowSwitchClauseData {
-    pub switch_statement: Node,
-    pub clause_start: i32, // Start index of case/default clause range
-    pub clause_end: i32,   // End index of case/default clause range
-}
-
-// Go: ast/flow.go:59 NewFlowSwitchClauseData
-// PORT: returns the data value instead of a synthetic `*Node` (see the struct).
-#[must_use]
-pub fn new_flow_switch_clause_data(
-    switch_statement: Node,
-    clause_start: i32,
-    clause_end: i32,
-) -> FlowSwitchClauseData {
-    FlowSwitchClauseData {
-        switch_statement,
-        clause_start,
-        clause_end,
-    }
-}
-
-impl FlowSwitchClauseData {
-    // Go: ast/flow.go:67 IsEmpty
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.clause_start == self.clause_end
-    }
-}
-
-/// Go `ast.FlowReduceLabelData` (synthetic AST node for
-/// `FlowFlags::REDUCE_LABEL`).
-/// PORT: plain value, like `FlowSwitchClauseData`. Go `*FlowList` becomes
-/// `Vec<FlowNodeId>` in the same order.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct FlowReduceLabelData {
-    pub target: FlowNodeId,           // Target label
-    pub antecedents: Vec<FlowNodeId>, // Temporary antecedent list
-}
-
-// Go: ast/flow.go:81 NewFlowReduceLabelData
-// PORT: returns the data value instead of a synthetic `*Node` (see the struct).
-#[must_use]
-pub fn new_flow_reduce_label_data(
-    target: FlowNodeId,
-    antecedents: Vec<FlowNodeId>,
-) -> FlowReduceLabelData {
-    FlowReduceLabelData {
-        target,
-        antecedents,
+        | SyntaxKind::ImportType => TypePrecedence::NON_ARRAY,
+        kind => crate::gostd::debug::unexpected_kind("unhandled TypeNode", kind),
     }
 }
 
@@ -1677,141 +1469,41 @@ pub fn new_flow_reduce_label_data(
 // functionflags.go (FunctionFlags consts are in `crate::flags`)
 // ---------------------------------------------------------------------------
 
-/// Go `*ast.BodyBase` of a node (`body_data`), with the node's kind.
-#[derive(Clone, Copy, Debug)]
-pub struct BodyData {
-    pub kind: SyntaxKind,
-    pub asterisk_token: Node,
-    pub body: Node,
-}
-
-/// The fields of Go `*ast.ParameterDeclaration` that the grammar and arity
-/// checks read (`parameter_parts`).
-#[derive(Clone, Copy, Debug)]
-pub struct ParameterParts {
-    pub dot_dot_dot_token: Node,
-    pub question_token: Node,
-    pub initializer: Node,
-}
-
-/// Go `nil` for an optional child id of the node data of a node in `file`.
-fn child_node(file: usize, id: Option<crate::astdata::NodeId>) -> Node {
-    id.map_or(Node::NIL, |id| Node::new(file, id))
-}
-
-// Go: ast_generated.go:11585 BodyData (read by ast/functionflags.go:13 GetFunctionFlags)
-/// Go `node.BodyData()`: the kind, `AsteriskToken` and `Body` of a node that
-/// embeds `BodyBase`, from one node data load. `None` for any other node (Go
-/// `BodyData()` is nil).
-// PERF: portonly1 item 3. `get_function_flags` read the kind, the asterisk
-// and the body with one lookup each. Go reads one struct.
-// PORT: here, not in `node.rs`: `node.rs` is a key source of the lib blobs.
+// Go: ast_generated.go:12792 BodyData
+/// True for the kinds that embed Go `BodyBase` (Go `node.BodyData() != nil`).
 #[must_use]
-pub fn body_data(node: Node) -> Option<BodyData> {
-    use crate::ast::synthetic::with_data;
-    use crate::astdata::NodeData;
-    let file = node.file_index();
-    let parts = |kind, asterisk, body| {
-        Some(BodyData {
-            kind,
-            asterisk_token: child_node(file, asterisk),
-            body: child_node(file, body),
-        })
-    };
-    let data = with_data!(node, |d| match d {
-        NodeData::FunctionDeclaration(d) => {
-            parts(SyntaxKind::FunctionDeclaration, d.asterisk_token, d.body)
-        }
-        NodeData::MethodDeclaration(d) => {
-            parts(SyntaxKind::MethodDeclaration, d.asterisk_token, d.body)
-        }
-        NodeData::ConstructorDeclaration(d) => {
-            parts(SyntaxKind::Constructor, d.asterisk_token, d.body)
-        }
-        NodeData::GetAccessorDeclaration(d) => {
-            parts(SyntaxKind::GetAccessor, d.asterisk_token, d.body)
-        }
-        NodeData::SetAccessorDeclaration(d) => {
-            parts(SyntaxKind::SetAccessor, d.asterisk_token, d.body)
-        }
-        NodeData::FunctionExpression(d) => {
-            parts(
-                SyntaxKind::FunctionExpression,
-                d.asterisk_token,
-                Some(d.body),
-            )
-        }
-        NodeData::ArrowFunction(d) => {
-            parts(SyntaxKind::ArrowFunction, d.asterisk_token, Some(d.body))
-        }
-        NodeData::ModuleDeclaration(d) => {
-            parts(SyntaxKind::ModuleDeclaration, d.asterisk_token, d.body)
-        }
-        _ => None,
-    });
-    debug_assert!(
-        data.is_none_or(|d| d.kind == node.kind()
-            && d.body == node.body()
-            && d.asterisk_token == node.asterisk_token()),
-        "body data"
-    );
-    data
-}
-
-// Go: ast/ast_generated.go:12389 AsParameterDeclaration (its DotDotDotToken,
-// QuestionToken and Initializer fields)
-/// Go `node.AsParameterDeclaration()`: its `DotDotDotToken`, `QuestionToken`
-/// and `Initializer`, from one node data load. `None` when the node data is
-/// not a parameter declaration.
-// PERF: portonly1 item 3. `check_grammar_parameter_list` and
-// `is_arity_smaller` read the three fields of each parameter with one lookup
-// each. Go reads one struct.
-// PORT: here, not in `node.rs`: `node.rs` is a key source of the lib blobs.
-#[must_use]
-pub fn parameter_parts(node: Node) -> Option<ParameterParts> {
-    use crate::ast::synthetic::with_data;
-    use crate::astdata::NodeData;
-    let file = node.file_index();
-    let parts = with_data!(node, |d| match d {
-        NodeData::ParameterDeclaration(d) => Some(ParameterParts {
-            dot_dot_dot_token: child_node(file, d.dot_dot_dot_token),
-            question_token: child_node(file, d.question_token),
-            initializer: child_node(file, d.initializer),
-        }),
-        _ => None,
-    });
-    debug_assert!(
-        parts.is_none_or(|p| p.dot_dot_dot_token == node.dot_dot_dot_token()
-            && p.question_token == node.question_token()
-            && p.initializer == node.initializer()),
-        "parameter parts"
-    );
-    parts
+pub fn has_body_data(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::Constructor
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::ArrowFunction
+            | SyntaxKind::ModuleDeclaration
+    )
 }
 
 // Go: ast/functionflags.go:13 GetFunctionFlags
-// PERF: portonly1 item 3. Go reads `node.BodyData()` once (functionflags.go:17)
-// and then its `AsteriskToken` and `Body` fields. `body_data` reads the kind,
-// the asterisk and the body with one node data load, not one lookup each.
 #[must_use]
 pub fn get_function_flags(node: Node) -> FunctionFlags {
     if node.is_nil() {
         return FunctionFlags::INVALID;
     }
-    // Go `node.BodyData()` is non-nil exactly for the kinds that embed
-    // `BodyBase` (FunctionDeclaration, MethodDeclaration, Constructor,
-    // Get/SetAccessor, FunctionExpression, ArrowFunction, ModuleDeclaration).
-    let Some(data) = body_data(node) else {
+    let kind = node.kind();
+    if !has_body_data(kind) {
         return FunctionFlags::INVALID;
-    };
+    }
     let mut flags = FunctionFlags::NORMAL;
-    match data.kind {
+    match kind {
         SyntaxKind::FunctionDeclaration
         | SyntaxKind::FunctionExpression
         | SyntaxKind::MethodDeclaration
         | SyntaxKind::ArrowFunction => {
             // Go: generator check, then `fallthrough` to the ArrowFunction case.
-            if data.kind != SyntaxKind::ArrowFunction && data.asterisk_token.is_some() {
+            if kind != SyntaxKind::ArrowFunction && node.asterisk_token().is_some() {
                 flags |= FunctionFlags::GENERATOR;
             }
             if has_syntactic_modifier(node, ModifierFlags::ASYNC) {
@@ -1820,7 +1512,7 @@ pub fn get_function_flags(node: Node) -> FunctionFlags {
         }
         _ => {}
     }
-    if data.body.is_nil() {
+    if node.body().is_nil() {
         flags |= FunctionFlags::INVALID;
     }
     flags
@@ -1986,14 +1678,11 @@ impl PositionMap {
 }
 
 // ---------------------------------------------------------------------------
-// ast_generated.go As* type assertions
+// ast_generated.go As* casts
 // ---------------------------------------------------------------------------
 
-/// Go `node.AsX()` on a node whose data is not an `X`: the type assertion
-/// `n.data.(*X)` panics with the Go runtime text, for example
-/// `interface conversion: ast.nodeData is *ast.CatchClause, not
-/// *ast.VariableDeclarationList`. `go_type` is the Go struct name `X`. A
-/// nil node is a nil dereference in Go.
+/// Go `node.AsX()` on a node of a kind that is not an `X`. `go_type` is the
+/// Go struct name `X`. A nil node is a nil dereference in Go.
 #[cold]
 #[inline(never)]
 #[track_caller]
@@ -2001,30 +1690,18 @@ pub fn go_node_as_panic(node: Node, go_type: &str) -> ! {
     if node.is_nil() {
         crate::core::go_nil_dereference();
     }
-    let have = crate::ast::synthetic::with_ast_data(node, |d| d.schema_name());
-    crate::core::go_panic(format!(
-        "interface conversion: ast.nodeData is *ast.{have}, not *ast.{go_type}"
-    ))
+    crate::core::go_panic(format!("Invalid node cast to {go_type}"))
 }
-
-// ---------------------------------------------------------------------------
-// ids.go
-// ---------------------------------------------------------------------------
-
-// PORT: Go `ast.NodeId` and `ast.SymbolId` are plain `uint64` ids. The port
-// uses the `core::Node` and `core::SymbolId` handles instead, so there is
-// nothing to define here.
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::panic::AssertUnwindSafe;
 
-    // Go `n.data.(*X)` (ast_generated.go `AsX`) on other data panics with
-    // the runtime's type assertion text, which a Go LSP request recover
-    // sends back in its internal error.
+    // Go `AsX` (ast_generated.go) panics on another kind. A Go LSP request
+    // recover sends the text back in its internal error.
     #[test]
-    fn go_node_as_panic_names_both_go_types() {
+    fn go_node_as_panic_names_the_go_type() {
         let f = NodeFactory::new();
         let block = f.new_block(f.new_node_list(&[]), false);
         let payload = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -2035,9 +1712,7 @@ mod tests {
             payload
                 .downcast_ref::<crate::core::GoPanic>()
                 .map(|p| p.message.as_str()),
-            Some(
-                "interface conversion: ast.nodeData is *ast.Block, not *ast.VariableDeclarationList"
-            )
+            Some("Invalid node cast to VariableDeclarationList")
         );
     }
 
@@ -2052,7 +1727,9 @@ mod tests {
         let payload = std::panic::catch_unwind(AssertUnwindSafe(|| get_type_node_precedence(name)))
             .expect_err("no panic");
         assert_eq!(
-            payload.downcast_ref::<String>().map(String::as_str),
+            payload
+                .downcast_ref::<crate::core::GoPanic>()
+                .map(|panic| panic.message.as_str()),
             Some("unhandled TypeNode: KindIdentifier")
         );
     }

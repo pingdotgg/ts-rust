@@ -1,0 +1,1 @@
+sharedMemberLayoutTupleBases.ts(4,11): error TS2430: Interface 'FromTuple<T>' incorrectly extends interface '[number, ...T]'.

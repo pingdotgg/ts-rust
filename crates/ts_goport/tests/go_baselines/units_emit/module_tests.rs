@@ -12,16 +12,17 @@ use crate::support::vfstest;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use ts_goport::contentmapper::{FileMatcher, Mapper};
 use ts_goport::frontend::module::{
     DefaultResolver, ResolutionHost, Resolver, ResolverOptions, StaticResolutionEntry,
     new_resolver, new_static_resolutions, new_static_resolver,
     node_module_package_root_for_directory, node_module_package_root_for_file,
     normalize_path_for_cjs_resolution,
 };
+use ts_goport::frontend::packagejson::InfoCacheEntry;
 use ts_goport::frontend::tspath::{self, ExtensionRewrite, Path};
 use ts_goport::frontend::vfs::{Fs, Replacements, wrapvfs_wrap};
 use ts_goport::modulespecifiers::deps::OutputPathsHost;
-use ts_goport::modulespecifiers::packagejson::InfoCacheEntry;
 use ts_goport::modulespecifiers::symlinks::{KnownDirectoryLink, KnownSymlinks};
 use ts_goport::modulespecifiers::{
     ModuleSpecifierGenerationHost, contains_node_modules, get_each_file_name_of_module,
@@ -50,8 +51,8 @@ impl ResolutionHost for ResolutionHostStub {
 
 /// Go `&core.CompilerOptions{ModuleResolution: Bundler, Module: ESNext,
 /// Target: ESNext}`.
-fn bundler_options() -> Rc<CompilerOptions> {
-    Rc::new(CompilerOptions {
+fn bundler_options() -> Arc<CompilerOptions> {
+    Arc::new(CompilerOptions {
         module_resolution: ModuleResolutionKind::BUNDLER,
         module: ModuleKind::ES_NEXT,
         target: ScriptTarget::ES_NEXT,
@@ -119,7 +120,7 @@ fn test_types_versions_need_the_package_file_in_the_package_like_go() {
         });
         let resolver = new_resolver(ResolverOptions {
             host: Some(host),
-            compiler_options: Some(Rc::new(CompilerOptions {
+            compiler_options: Some(Arc::new(CompilerOptions {
                 module_resolution: ModuleResolutionKind::NODE10,
                 ..Default::default()
             })),
@@ -131,7 +132,7 @@ fn test_types_versions_need_the_package_file_in_the_package_like_go() {
     }
 }
 
-// Go: module/resolver_test.go:54 TestResolveModuleNameTrailingSlash
+// Go: module/resolver_test.go:275 TestResolveModuleNameTrailingSlash
 /// Regression test for https://github.com/microsoft/typescript-go/issues/3526.
 ///
 /// Resolving a node_modules import with a trailing slash (e.g. `pkg/`) must
@@ -173,7 +174,7 @@ fn test_resolve_module_name_trailing_slash() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: module/resolver_test.go:83 TestResolutionDataCaches (ts#64519)
+// Go: module/resolver_test.go:304 TestResolutionDataCaches (ts#64519)
 /// A resolver that `ResolutionData::new_resolver` makes starts with empty
 /// resolution caches. A cloned `ResolutionData` shares the package.json
 /// entries that the original had, and the later entries of each stay apart.
@@ -205,7 +206,7 @@ fn test_resolution_data_caches() {
     });
     let resolver = new_resolver(ResolverOptions {
         host: Some(old_host.clone()),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module: ModuleKind::NODE_NEXT,
             ..Default::default()
         })),
@@ -228,7 +229,7 @@ fn test_resolution_data_caches() {
     );
     let mut paths = IndexMap::new();
     paths.insert("alias/*".to_string(), Some(vec!["./*".to_string()]));
-    resolver.get_parsed_patterns_for_paths(&Rc::new(CompilerOptions {
+    resolver.get_parsed_patterns_for_paths(&Arc::new(CompilerOptions {
         paths: Some(paths),
         ..Default::default()
     }));
@@ -264,7 +265,7 @@ fn test_resolution_data_caches() {
         scope(resolver, directory).is_some_and(|entry| entry.exists())
     };
     let package_scope = scope(&clone, "/src/node_modules/pkg").expect("package scope");
-    assert!(Rc::ptr_eq(
+    assert!(Arc::ptr_eq(
         &package_scope,
         &scope(&resolver, "/src/node_modules/pkg").expect("package scope"),
     ));
@@ -274,7 +275,7 @@ fn test_resolution_data_caches() {
     assert!(exists(&clone, "/missing-first"));
 }
 
-// Go: module/resolver_test.go:42 TestResolverSharedData (ts#64519)
+// Go: module/resolver_test.go:263 TestResolverSharedData (ts#64519)
 // Not ported: it checks by reflection that the Go `ResolutionData` holds no
 // function, interface or channel. The Rust `ResolutionData` fields are plain
 // data and an `Rc<InfoCache>`; it has no host field.
@@ -292,7 +293,7 @@ fn new_dynamic_resolver(files: &[(&str, &str)], options: CompilerOptions) -> Def
     });
     new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(options)),
+        compiler_options: Some(Arc::new(options)),
         ..Default::default()
     })
 }
@@ -319,7 +320,7 @@ fn resolved_file(
         .then(|| resolved.resolved_file_name.clone())
 }
 
-// Go: module/resolver_test.go:128 TestResolveDynamicModuleNameUsingRootDirs (ts#64544)
+// Go: module/resolver_test.go:349 TestResolveDynamicModuleNameUsingRootDirs (ts#64544)
 #[test]
 fn test_resolve_dynamic_module_name_using_root_dirs() {
     let mut t = Subtests::new("TestResolveDynamicModuleNameUsingRootDirs");
@@ -361,7 +362,7 @@ fn test_resolve_dynamic_module_name_using_root_dirs() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:183 TestRootDirsPreservesExceptionalDynamicSegments (ts#64544)
+// Go: module/resolver_test.go:404 TestRootDirsPreservesExceptionalDynamicSegments (ts#64544)
 #[test]
 fn test_root_dirs_preserves_exceptional_dynamic_segments() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/~ts-uri-escape~2e2e~/main.ts";
@@ -385,7 +386,7 @@ fn test_root_dirs_preserves_exceptional_dynamic_segments() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:218 TestRootDirsRejectsUnrepresentableDiskSegments (ts#64544)
+// Go: module/resolver_test.go:439 TestRootDirsRejectsUnrepresentableDiskSegments (ts#64544)
 #[test]
 fn test_root_dirs_rejects_unrepresentable_disk_segments() {
     let mut t = Subtests::new("TestRootDirsRejectsUnrepresentableDiskSegments");
@@ -415,7 +416,7 @@ fn test_root_dirs_rejects_unrepresentable_disk_segments() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:465 TestResolveDynamicPackageSubpathFile (ts#64544)
+// Go: module/resolver_test.go:686 TestResolveDynamicPackageSubpathFile (ts#64544)
 #[test]
 fn test_resolve_dynamic_package_subpath_file() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -440,7 +441,7 @@ fn test_resolve_dynamic_package_subpath_file() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:529 TestResolveDynamicDottedDirectory (ts#64544)
+// Go: module/resolver_test.go:750 TestResolveDynamicDottedDirectory (ts#64544)
 #[test]
 fn test_resolve_dynamic_dotted_directory() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -461,7 +462,7 @@ fn test_resolve_dynamic_dotted_directory() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:562 TestResolvedModuleCarriesCaseInsensitivePath (ts#64159)
+// Go: module/resolver_test.go:783 TestResolvedModuleCarriesCaseInsensitivePath (ts#64159)
 /// The resolver makes the resolved path with its own case sensitivity.
 #[test]
 fn test_resolved_module_carries_case_insensitive_path() {
@@ -488,7 +489,7 @@ fn test_resolved_module_carries_case_insensitive_path() {
     assert_eq!(resolved.resolved_path, expected);
 }
 
-// Go: module/resolver_test.go:588 TestResolvedTypeReferenceDirectiveCarriesPath (ts#64159)
+// Go: module/resolver_test.go:809 TestResolvedTypeReferenceDirectiveCarriesPath (ts#64159)
 #[test]
 fn test_resolved_type_reference_directive_carries_path() {
     let resolver = new_test_resolver(
@@ -521,7 +522,7 @@ fn test_resolved_type_reference_directive_carries_path() {
     assert_eq!(resolved.resolved_path, expected);
 }
 
-// Go: module/resolver_test.go:619 TestResolvedEntrypointCarriesPath (ts#64159)
+// Go: module/resolver_test.go:840 TestResolvedEntrypointCarriesPath (ts#64159)
 #[test]
 fn test_resolved_entrypoint_carries_path() {
     let resolver = new_test_resolver(
@@ -552,7 +553,7 @@ fn test_resolved_entrypoint_carries_path() {
     assert_eq!(entrypoint.resolved_path, expected);
 }
 
-// Go: module/resolver_test.go:427 TestResolveDynamicPackageJSONPath (ts#64544)
+// Go: module/resolver_test.go:648 TestResolveDynamicPackageJSONPath (ts#64544)
 #[test]
 fn test_resolve_dynamic_package_json_path() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -574,7 +575,7 @@ fn test_resolve_dynamic_package_json_path() {
     assert_eq!(resolved.as_deref(), Some(TARGET_FILE));
 }
 
-// Go: module/resolver_test.go:496 TestResolveDynamicESMPackageIndexFromReservedDirectory (ts#64544)
+// Go: module/resolver_test.go:717 TestResolveDynamicESMPackageIndexFromReservedDirectory (ts#64544)
 #[test]
 fn test_resolve_dynamic_esm_package_index_from_reserved_directory() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -595,7 +596,7 @@ fn test_resolve_dynamic_esm_package_index_from_reserved_directory() {
     assert_eq!(resolved.as_deref(), Some(target_file.as_str()));
 }
 
-// Go: module/resolver_test.go:742 TestGeneratedDynamicEntrypointSpecifierResolvesEncodedFile (ts#64544)
+// Go: module/resolver_test.go:963 TestGeneratedDynamicEntrypointSpecifierResolvesEncodedFile (ts#64544)
 #[test]
 fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -679,7 +680,7 @@ fn test_normalize_path_for_cjs_resolution_preserves_directory_intent() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:1224 TestResolveModuleNameExportTargetWithTrailingSlashDoesNotResolveAsFile (ts#64159)
+// Go: module/resolver_test.go:1445 TestResolveModuleNameExportTargetWithTrailingSlashDoesNotResolveAsFile (ts#64159)
 #[test]
 fn test_resolve_module_name_export_target_with_trailing_slash_does_not_resolve_as_file() {
     let fs = vfstest::from_map(
@@ -707,6 +708,315 @@ fn test_resolve_module_name_export_target_with_trailing_slash_does_not_resolve_a
 }
 
 // ---------------------------------------------------------------------------
+// The extra extensions (the extensions of content mappers)
+// ---------------------------------------------------------------------------
+
+/// A resolver over `files` in `/project` with these extra extensions. With `include`, one mapper has the extensions
+/// and this `include`: Go `ContentMapperFileMatcher: contentmapper.NewFileMatcher(...)`.
+/// Go also asks a resolver that `resolver.GetResolutionData().Clone().NewResolver(host)` makes, so it is here too.
+fn extra_extension_resolvers(
+    files: &[&str],
+    use_case_sensitive_file_names: bool,
+    extra_extensions: &[&str],
+    options: CompilerOptions,
+    include: Option<Option<&[&str]>>,
+) -> [DefaultResolver; 2] {
+    let strings = |values: &[&str]| -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    };
+    let host: Rc<dyn ResolutionHost> = Rc::new(ResolutionHostStub {
+        fs: vfstest::from_map(
+            files.iter().map(|name| (*name, "")),
+            use_case_sensitive_file_names,
+        ),
+        cwd: "/project".to_string(),
+    });
+    let content_mapper_file_matcher = include.map(|include| {
+        let mut mapper = Mapper::default();
+        mapper.definition.extensions = strings(extra_extensions);
+        mapper.definition.include = include.map(strings);
+        Arc::new(FileMatcher::new(
+            std::iter::once(&mapper),
+            "/project",
+            use_case_sensitive_file_names,
+        ))
+    });
+    let resolver = new_resolver(ResolverOptions {
+        host: Some(host.clone()),
+        compiler_options: Some(Arc::new(options)),
+        extra_extensions: strings(extra_extensions),
+        content_mapper_file_matcher,
+        ..Default::default()
+    });
+    let rebound = Rc::new((*resolver.resolution_data).clone()).new_resolver(host);
+    [resolver, rebound]
+}
+
+/// The file of an import in `/project/main.ts`, and if an extra extension gave it.
+fn resolve_extra(resolver: &DefaultResolver, name: &str) -> (String, bool) {
+    let (resolved, _, _) =
+        resolver.resolve_module_name(name, "/project/main.ts", ModuleKind::ES_NEXT, None);
+    (
+        resolved.resolved_file_name.clone(),
+        resolved.resolved_using_extra_extensions,
+    )
+}
+
+fn options_with_suffixes(suffixes: Option<&[&str]>) -> CompilerOptions {
+    CompilerOptions {
+        module_resolution: ModuleResolutionKind::BUNDLER,
+        module_suffixes: suffixes.map(|suffixes| {
+            suffixes
+                .iter()
+                .map(|suffix| (*suffix).to_string())
+                .collect()
+        }),
+        ..Default::default()
+    }
+}
+
+// Go: module/resolver_test.go:39 TestExtraExtensionResolution (ts#65047)
+#[test]
+fn test_extra_extension_resolution() {
+    for case_sensitive in [true, false] {
+        for resolver in extra_extension_resolvers(
+            &[
+                "/project/blob.toml",
+                "/project/other.toml",
+                "/project/other.d.toml.ts",
+                "/project/not-mapped.toml",
+                "/project/other.part.d.toml.ts",
+                "/project/other.d.part.toml.ts",
+            ],
+            case_sensitive,
+            &[".toml", ".part.toml"],
+            options_with_suffixes(None),
+            None,
+        ) {
+            for (name, file, extra) in [
+                ("./blob.toml", "/project/blob.toml", true),
+                ("./other.toml", "/project/other.toml", true),
+                ("./other.part.toml", "/project/other.d.part.toml.ts", false),
+                ("./not-mapped.toml", "/project/not-mapped.toml", true),
+            ] {
+                assert_eq!(
+                    resolve_extra(&resolver, name),
+                    (file.to_string(), extra),
+                    "{name}, case sensitive: {case_sensitive}"
+                );
+            }
+        }
+    }
+}
+
+// Go: module/resolver_test.go:80 TestExtraExtensionTypeReferenceDirectives (ts#65591)
+#[test]
+fn test_extra_extension_type_reference_directives() {
+    let fs = vfstest::from_map(
+        [
+            ("/project/file.box", ""),
+            ("/project/shimmed.box", ""),
+            ("/project/shimmed.d.box.ts", ""),
+            (
+                "/project/types/pkg/package.json",
+                r#"{"types":"./index.box"}"#,
+            ),
+            ("/project/types/pkg/index.box", ""),
+            (
+                "/project/types/shimmed-pkg/package.json",
+                r#"{"types":"./index.box"}"#,
+            ),
+            ("/project/types/shimmed-pkg/index.box", ""),
+            ("/project/types/shimmed-pkg/index.d.box.ts", ""),
+        ],
+        true,
+    );
+    let host: Rc<dyn ResolutionHost> = Rc::new(ResolutionHostStub {
+        fs,
+        cwd: "/project".to_string(),
+    });
+    for (type_roots, name, expected) in [
+        (&[][..], "./file.box", ""),
+        (&[], "./shimmed.box", "/project/shimmed.d.box.ts"),
+        (&["/project/types"], "pkg", ""),
+        (
+            &["/project/types"],
+            "shimmed-pkg",
+            "/project/types/shimmed-pkg/index.d.box.ts",
+        ),
+    ] {
+        let resolver = new_resolver(ResolverOptions {
+            host: Some(host.clone()),
+            compiler_options: Some(Arc::new(CompilerOptions {
+                type_roots: Some(type_roots.iter().map(|root| (*root).to_string()).collect()),
+                ..Default::default()
+            })),
+            extra_extensions: vec![".box".to_string()],
+            ..Default::default()
+        });
+        let (resolved, _) = resolver.resolve_type_reference_directive(
+            name,
+            "/project/main.ts",
+            ResolutionMode::NONE,
+            None,
+        );
+        assert_eq!(resolved.resolved_file_name, expected, "{name}");
+    }
+}
+
+// Go: module/resolver_test.go:113 TestExtraExtensionIncludeModuleSuffixes (ts#65737)
+#[test]
+fn test_extra_extension_include_module_suffixes() {
+    for (name, include, file, mapped) in [
+        ("unfiltered", None, "/project/blob.native.toml", true),
+        (
+            "excluded native suffix",
+            Some(&["blob.toml"][..]),
+            "/project/blob.toml",
+            true,
+        ),
+        (
+            "excluded all sources",
+            Some(&[]),
+            "/project/blob.d.toml.native.ts",
+            false,
+        ),
+    ] {
+        for resolver in extra_extension_resolvers(
+            &[
+                "/project/blob.native.toml",
+                "/project/blob.toml",
+                "/project/blob.d.toml.native.ts",
+            ],
+            true,
+            &[".toml"],
+            options_with_suffixes(Some(&[".native", ""])),
+            Some(include),
+        ) {
+            assert_eq!(
+                resolve_extra(&resolver, "./blob.toml"),
+                (file.to_string(), mapped),
+                "{name}"
+            );
+        }
+    }
+}
+
+// Go: module/resolver_test.go:154 TestExtraExtensionModuleFromTypeRoots (ts#65591)
+#[test]
+fn test_extra_extension_module_from_type_roots() {
+    let [resolver, _] = extra_extension_resolvers(
+        &["/project/types/data.box"],
+        true,
+        &[".box"],
+        CompilerOptions {
+            type_roots: Some(vec!["/project/types".to_string()]),
+            ..options_with_suffixes(None)
+        },
+        None,
+    );
+    assert_eq!(
+        resolve_extra(&resolver, "data.box"),
+        ("/project/types/data.box".to_string(), true)
+    );
+}
+
+// Go: module/resolver_test.go:173 TestExtraExtensionModuleSuffixes (ts#65417)
+#[test]
+fn test_extra_extension_module_suffixes() {
+    const DECLARATION: &str = "/project/blob.d.toml.native.ts";
+    for (files, file, has_source) in [
+        (
+            &[
+                DECLARATION,
+                "/project/blob.native.toml",
+                "/project/blob.toml",
+            ][..],
+            "/project/blob.native.toml",
+            true,
+        ),
+        (&[DECLARATION], DECLARATION, false),
+    ] {
+        let [resolver, _] = extra_extension_resolvers(
+            files,
+            true,
+            &[".toml"],
+            options_with_suffixes(Some(&[".native", ""])),
+            None,
+        );
+        assert_eq!(
+            resolve_extra(&resolver, "./blob.toml"),
+            (file.to_string(), has_source)
+        );
+    }
+}
+
+// Go: module/resolver_test.go:208 TestCompoundExtraExtensionModuleSuffixes (ts#65417)
+#[test]
+fn test_compound_extra_extension_module_suffixes() {
+    const SHORTER: [&str; 2] = [
+        "/project/blob.part.d.toml.ts",
+        "/project/blob.part.d.toml.native.ts",
+    ];
+    const LONGER: [&str; 2] = [
+        "/project/blob.d.part.toml.ts",
+        "/project/blob.d.part.toml.native.ts",
+    ];
+    const SOURCES: [&str; 2] = ["/project/blob.native.part.toml", "/project/blob.part.toml"];
+    let both = [SHORTER, LONGER].concat();
+    let all = [SHORTER, LONGER, SOURCES].concat();
+    for (name, files, suffixes, file) in [
+        ("no suffix fallback", &both[..], None, LONGER[0]),
+        ("empty suffix fallback", &both, Some(&[""][..]), LONGER[0]),
+        (
+            "native suffix fallback",
+            &both,
+            Some(&[".native", ""]),
+            LONGER[1],
+        ),
+        (
+            "native-only suffix fallback",
+            &both,
+            Some(&[".native"]),
+            LONGER[1],
+        ),
+        ("suffixed source", &all, Some(&[".native", ""]), SOURCES[0]),
+        ("shorter extension fallback", &SHORTER, None, SHORTER[0]),
+        (
+            "shorter empty suffix fallback",
+            &SHORTER,
+            Some(&[""]),
+            SHORTER[0],
+        ),
+        (
+            "shorter native suffix fallback",
+            &SHORTER,
+            Some(&[".native", ""]),
+            SHORTER[1],
+        ),
+        (
+            "shorter native-only suffix fallback",
+            &SHORTER,
+            Some(&[".native"]),
+            SHORTER[1],
+        ),
+    ] {
+        let [resolver, _] = extra_extension_resolvers(
+            files,
+            true,
+            &[".toml", ".part.toml"],
+            options_with_suffixes(suffixes),
+            None,
+        );
+        assert_eq!(
+            resolve_extra(&resolver, "./blob.part.toml"),
+            (file.to_string(), file == SOURCES[0]),
+            "{name}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // ts#64159 resolver tests (config part 3)
 // ---------------------------------------------------------------------------
 
@@ -731,7 +1041,7 @@ fn new_resolver_over(fs: Rc<dyn Fs>, cwd: &str, options: CompilerOptions) -> Def
     });
     new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(options)),
+        compiler_options: Some(Arc::new(options)),
         ..Default::default()
     })
 }
@@ -742,7 +1052,7 @@ fn new_resolver_over(fs: Rc<dyn Fs>, cwd: &str, options: CompilerOptions) -> Def
 fn package_json_entry(
     resolver: &DefaultResolver,
     package_directory: &str,
-) -> Option<Rc<ts_goport::frontend::packagejson::InfoCacheEntry>> {
+) -> Option<Arc<InfoCacheEntry>> {
     resolver
         .get_package_scope_for_path(&format!("{package_directory}/"))
         .filter(|entry| entry.exists())
@@ -770,7 +1080,7 @@ fn entrypoint_specifiers(
         .collect())
 }
 
-// Go: module/resolver_test.go:258 TestRootDirsEscapesRootLikeDynamicSegments (ts#64159)
+// Go: module/resolver_test.go:479 TestRootDirsEscapesRootLikeDynamicSegments (ts#64159)
 #[test]
 fn test_root_dirs_escapes_root_like_dynamic_segments() {
     let mut t = Subtests::new("TestRootDirsEscapesRootLikeDynamicSegments");
@@ -811,7 +1121,7 @@ fn test_root_dirs_escapes_root_like_dynamic_segments() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:303 TestRootDirsPreservesRelativeDiskSuffixes (ts#64159)
+// Go: module/resolver_test.go:524 TestRootDirsPreservesRelativeDiskSuffixes (ts#64159)
 #[test]
 fn test_root_dirs_preserves_relative_disk_suffixes() {
     let mut t = Subtests::new("TestRootDirsPreservesRelativeDiskSuffixes");
@@ -851,7 +1161,7 @@ fn test_root_dirs_preserves_relative_disk_suffixes() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:351 TestRootDirsPreservesRelativeDirectoryIntent (ts#64159)
+// Go: module/resolver_test.go:572 TestRootDirsPreservesRelativeDirectoryIntent (ts#64159)
 #[test]
 fn test_root_dirs_preserves_relative_directory_intent() {
     let mut t = Subtests::new("TestRootDirsPreservesRelativeDirectoryIntent");
@@ -898,7 +1208,7 @@ fn test_root_dirs_preserves_relative_directory_intent() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:661 TestDynamicExportPatternEntrypointUsesLogicalName (ts#64159)
+// Go: module/resolver_test.go:882 TestDynamicExportPatternEntrypointUsesLogicalName (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_entrypoint_uses_logical_name() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -948,7 +1258,7 @@ fn test_dynamic_export_pattern_entrypoint_uses_logical_name() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:796 TestDynamicEntrypointsEncodePhysicalPackageNameAndRootLikePath (ts#64159)
+// Go: module/resolver_test.go:1017 TestDynamicEntrypointsEncodePhysicalPackageNameAndRootLikePath (ts#64159)
 #[test]
 fn test_dynamic_entrypoints_encode_physical_package_name_and_root_like_path() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -1026,7 +1336,7 @@ fn assert_single_dynamic_entrypoint(
     );
 }
 
-// Go: module/resolver_test.go:852 TestDynamicExportPatternPreservesStaticSourcePrefix (ts#64159)
+// Go: module/resolver_test.go:1073 TestDynamicExportPatternPreservesStaticSourcePrefix (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_preserves_static_source_prefix() {
     const PACKAGE_DIRECTORY: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg";
@@ -1039,7 +1349,7 @@ fn test_dynamic_export_pattern_preserves_static_source_prefix() {
     );
 }
 
-// Go: module/resolver_test.go:900 TestDynamicExportPatternKeepsPackageForRootLikeMatch (ts#64159)
+// Go: module/resolver_test.go:1121 TestDynamicExportPatternKeepsPackageForRootLikeMatch (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_keeps_package_for_root_like_match() {
     const PACKAGE_DIRECTORY: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg";
@@ -1052,7 +1362,7 @@ fn test_dynamic_export_pattern_keeps_package_for_root_like_match() {
     );
 }
 
-// Go: module/resolver_test.go:1032 TestDynamicExportPatternUnderExceptionalParent (ts#64159)
+// Go: module/resolver_test.go:1253 TestDynamicExportPatternUnderExceptionalParent (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_under_exceptional_parent() {
     const PACKAGE_DIRECTORY: &str =
@@ -1066,12 +1376,12 @@ fn test_dynamic_export_pattern_under_exceptional_parent() {
     );
 }
 
-// Go: module/resolver_test.go:948 TestDynamicEntrypointsPreserveCaseDistinctFiles (ts#64159)
+// Go: module/resolver_test.go:1169 TestDynamicEntrypointsPreserveCaseDistinctFiles (ts#64159)
 #[test]
 fn test_dynamic_entrypoints_preserve_case_distinct_files() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
     const PACKAGE_DIRECTORY: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg";
-    // Go caseInsensitiveViewFS (resolver_test.go:34): a case-sensitive map
+    // Go caseInsensitiveViewFS (resolver_test.go:35): a case-sensitive map
     // that reports a case-insensitive file system.
     let fs = wrapvfs_wrap(
         vfstest::from_map(
@@ -1103,7 +1413,7 @@ fn test_dynamic_entrypoints_preserve_case_distinct_files() {
     assert_eq!(entrypoints.len(), 2, "entrypoints = {entrypoints:?}");
 }
 
-// Go: module/resolver_test.go:992 TestDiskExportPatternKeepsReservedPrefixLiteral (ts#64159)
+// Go: module/resolver_test.go:1213 TestDiskExportPatternKeepsReservedPrefixLiteral (ts#64159)
 #[test]
 fn test_disk_export_pattern_keeps_reserved_prefix_literal() {
     let resolver = new_test_resolver(
@@ -1140,7 +1450,7 @@ fn test_disk_export_pattern_keeps_reserved_prefix_literal() {
     );
 }
 
-// Go: module/resolver_test.go:1081 TestDynamicExportPatternWithEmptyMatch (ts#64159)
+// Go: module/resolver_test.go:1302 TestDynamicExportPatternWithEmptyMatch (ts#64159)
 #[test]
 fn test_dynamic_export_pattern_with_empty_match() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -1172,7 +1482,7 @@ fn test_dynamic_export_pattern_with_empty_match() {
     );
 }
 
-// Go: module/resolver_test.go:1138 TestUnaddressableEmptyExportPatternIsNotAnEntrypoint (ts#64159)
+// Go: module/resolver_test.go:1359 TestUnaddressableEmptyExportPatternIsNotAnEntrypoint (ts#64159)
 #[test]
 fn test_unaddressable_empty_export_pattern_is_not_an_entrypoint() {
     const SOURCE_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
@@ -1199,7 +1509,7 @@ fn test_unaddressable_empty_export_pattern_is_not_an_entrypoint() {
     );
 }
 
-// Go: module/resolver_test.go:1200 TestResolveModuleNameBlockedByNullExport (ts#64159)
+// Go: module/resolver_test.go:1421 TestResolveModuleNameBlockedByNullExport (ts#64159)
 #[test]
 fn test_resolve_module_name_blocked_by_null_export() {
     let resolver = new_test_resolver(
@@ -1222,7 +1532,8 @@ fn test_resolve_module_name_blocked_by_null_export() {
         resolved.resolved_file_name
     );
     assert_eq!(
-        resolved.resolved_path.0, "",
+        resolved.resolved_path.as_str(),
+        "",
         "unresolved module has a resolved path"
     );
 }
@@ -1230,7 +1541,7 @@ fn test_resolve_module_name_blocked_by_null_export() {
 /// A second resolution that a wrapped FS runs inside a `FileExists` call.
 type Nested = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
 
-// Go: module/resolver_test.go:141 TestResolveModuleNameTrailingSlashRace
+// Go: module/resolver_test.go:1556 TestResolveModuleNameTrailingSlashRace
 /// Regression test for https://github.com/microsoft/typescript-go/issues/3526.
 ///
 /// Two goroutines resolve the same package via specifiers that differ only by
@@ -1317,7 +1628,7 @@ fn test_resolve_module_name_trailing_slash_race() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: module/resolver_test.go:216 TestResolveSubpathNilContentsRace
+// Go: module/resolver_test.go:1631 TestResolveSubpathNilContentsRace
 /// Regression test for https://github.com/microsoft/typescript-go/issues/1290.
 ///
 /// Two goroutines resolve `pkg/sub` concurrently. Both miss the package.json
@@ -1419,7 +1730,7 @@ fn test_resolve_subpath_nil_contents_race() {
     assert!(second, "\"/repo/src/b/file.ts\" failed to resolve pkg/sub");
 }
 
-// Go: module/resolver_test.go:1495 TestNodeModulePackageRoot (ts#64544 renames
+// Go: module/resolver_test.go:1716 TestNodeModulePackageRoot (ts#64544 renames
 // TestParseNodeModuleFromPath)
 #[test]
 fn test_node_module_package_root() {
@@ -1510,7 +1821,7 @@ fn test_node_module_package_root() {
     t.finish();
 }
 
-// Go: module/resolver_test.go:339 TestResolvePeerDependencyNilContentsRace
+// Go: module/resolver_test.go:1762 TestResolvePeerDependencyNilContentsRace
 /// Regression test for https://github.com/microsoft/typescript-go/issues/4478.
 ///
 /// While resolving a package with peerDependencies, two goroutines look up the
@@ -1688,7 +1999,7 @@ fn test_static_resolver() {
     });
     let fallback: Rc<dyn Resolver> = Rc::new(new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module: ModuleKind::ES_NEXT,
             module_resolution: ModuleResolutionKind::BUNDLER,
             ..Default::default()
@@ -1812,13 +2123,13 @@ fn test_static_resolver() {
 // modulespecifiers/specifiers_test.go
 // ---------------------------------------------------------------------------
 
-// Go: modulespecifiers/specifiers_test.go:16 mockModuleSpecifierGenerationHost
+// Go: modulespecifiers/specifiers_test.go:98 mockModuleSpecifierGenerationHost
 struct MockModuleSpecifierGenerationHost {
     current_dir: String,
     // tsgo#4712
     content_mapper_extensions: Vec<String>,
     use_case_sensitive_file_names: bool,
-    symlink_cache: Option<Rc<KnownSymlinks>>,
+    symlink_cache: Option<Arc<KnownSymlinks>>,
     // ts#64159 (specifiers_test.go:16): `existing_files` None means every
     // file exists.
     existing_files: Option<Vec<String>>,
@@ -1828,6 +2139,17 @@ struct MockModuleSpecifierGenerationHost {
     // embeds Go's mock and answers these two).
     global_typings_cache_location: String,
     redirect_targets: Vec<String>,
+}
+
+impl MockModuleSpecifierGenerationHost {
+    // Go: specifiers_test.go:131 ContentMapperExtensionForFileName (tsgo#4712, ts#65047)
+    fn longest_content_mapper_extension(&self, file_name: &str) -> String {
+        tspath::get_longest_extension_from_path(
+            file_name,
+            &self.content_mapper_extensions,
+            !self.use_case_sensitive_file_names,
+        )
+    }
 }
 
 impl OutputPathsHost for MockModuleSpecifierGenerationHost {
@@ -1840,9 +2162,9 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
     fn use_case_sensitive_file_names(&self) -> bool {
         self.use_case_sensitive_file_names
     }
-    // tsgo#4712
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mapper_extensions.clone()
+    // tsgo#4712, ts#65047
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.longest_content_mapper_extension(file_name)
     }
     // Go: specifiers_test.go:135 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {
@@ -1851,15 +2173,14 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
 }
 
 impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
-    fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>> {
+    fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>> {
         self.symlink_cache.clone()
     }
     fn common_source_directory(&self) -> String {
         self.current_dir.clone()
     }
-    // Go: specifiers_test.go:131 ContentMapperExtensions (tsgo#4712)
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mapper_extensions.clone()
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.longest_content_mapper_extension(file_name)
     }
     // Go: specifiers_test.go:135 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {
@@ -1923,7 +2244,7 @@ fn mock_host(symlink_cache: KnownSymlinks) -> MockModuleSpecifierGenerationHost 
         current_dir: "/project".to_string(),
         content_mapper_extensions: Vec::new(),
         use_case_sensitive_file_names: true,
-        symlink_cache: Some(Rc::new(symlink_cache)),
+        symlink_cache: Some(Arc::new(symlink_cache)),
         existing_files: None,
         file_exists_calls: RefCell::new(Vec::new()),
         global_typings_cache_location: String::new(),
@@ -1931,7 +2252,7 @@ fn mock_host(symlink_cache: KnownSymlinks) -> MockModuleSpecifierGenerationHost 
     }
 }
 
-// Go: modulespecifiers/specifiers_test.go:82 TestGetEachFileNameOfModule
+// Go: modulespecifiers/specifiers_test.go:179 TestGetEachFileNameOfModule
 #[test]
 fn test_get_each_file_name_of_module() {
     // (name, importingFile, importedFile, preferSymlinks, expectedCount, expectedPaths)
@@ -1994,7 +2315,7 @@ fn test_get_each_file_name_of_module() {
     t.finish();
 }
 
-// Go: modulespecifiers/specifiers_test.go:159 TestGetEachFileNameOfModuleWithSymlinks
+// Go: modulespecifiers/specifiers_test.go:261 TestGetEachFileNameOfModuleWithSymlinks
 #[test]
 fn test_get_each_file_name_of_module_with_symlinks() {
     let mut symlink_cache = KnownSymlinks::new("/project", true);
@@ -2155,24 +2476,13 @@ fn test_module_specifier_contains_node_modules() {
 // `paths` result like "..lib/thing" loses to the relative path. Go N'
 // (tsgo-oracle-fed0bf24149f) gives "../../lib/thing" for the auto-import fix
 // and completion of this layout (config skeptic, LSP battery skp-dotdot).
-// PORT: it runs in a child process, because the importing file must be
-// published (see `parse_type_script_published`).
 #[test]
 fn test_get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_get_module_specifier_prefers_relative_over_dot_dot_paths_result",
-        get_module_specifier_prefers_relative_over_dot_dot_paths_result,
-    );
-}
-
-fn get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
-    use indexmap::IndexMap;
+    use goport_cell::index_map::IndexMap;
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
     let host = mock_host(KnownSymlinks::new("/project", true));
-    let file =
-        super::parsetestutil::parse_type_script_published("thingValue;\n", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("thingValue;\n", false /*jsx*/);
     // (paths key, expected specifier)
     let tests: &[(&str, &str)] = &[("..lib/*", "../../lib/thing"), ("@lib/*", "@lib/thing")];
     let mut t = Subtests::new("GetModuleSpecifierPathsKeyStartingWithDotDot");
@@ -2208,24 +2518,15 @@ fn get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
 // Go: modulespecifiers/specifiers_test.go:411 TestProcessEndingChecksRootedFilePath (ts#64159)
 // PORT: `processEnding` is private, so the test asks `get_module_specifier`
 // for the same specifier ("./lib/index.ts" from /project/src, minimal
-// ending). It runs in a child process, because the importing file must be
-// published (see `parse_type_script_published`).
+// ending).
 #[test]
 fn test_process_ending_checks_rooted_file_path() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_process_ending_checks_rooted_file_path",
-        process_ending_checks_rooted_file_path,
-    );
-}
-
-fn process_ending_checks_rooted_file_path() {
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
     let mut host = mock_host(KnownSymlinks::new("/wrong", true));
     host.current_dir = "/wrong".to_string();
     host.existing_files = Some(vec!["/project/src/lib.ts".to_string()]);
-    let file = super::parsetestutil::parse_type_script_published("", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("", false /*jsx*/);
     let result = get_module_specifier(
         &CompilerOptions::default(),
         &host,
@@ -2246,21 +2547,12 @@ fn process_ending_checks_rooted_file_path() {
 // Not a Go test: a guard for tryGetModuleNameAsNodeModule at specifiers.go:825.
 // ts#64159 asks whether the directory of the top-level node_modules contains
 // the importing directory; N tested a string prefix, so /ab/src could import
-// /a/node_modules/pkg by its package name. It runs in a child process, because
-// the importing file must be published.
+// /a/node_modules/pkg by its package name.
 #[test]
 fn test_node_modules_search_root_contains_the_importing_directory() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_node_modules_search_root_contains_the_importing_directory",
-        node_modules_search_root_contains_the_importing_directory,
-    );
-}
-
-fn node_modules_search_root_contains_the_importing_directory() {
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
-    let file = super::parsetestutil::parse_type_script_published("", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("", false /*jsx*/);
     // (importing file, expected specifier)
     let tests: &[(&str, &str)] = &[
         ("/a/src/main.ts", "pkg"),
@@ -2297,21 +2589,12 @@ fn node_modules_search_root_contains_the_importing_directory() {
 // the specifier is a local one, and "/s" does not contain the typings
 // location "/ſ/cache", so the package name stays. Go answers from a probe
 // with Go's mock host at 3e9236361fa9 (`TestF76SpecifiersProbe`, a host that
-// adds a typings location). It runs in a child process, because the
-// importing file must be published.
+// adds a typings location).
 #[test]
 fn test_node_modules_search_root_tests_rooted_paths_like_go() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_node_modules_search_root_tests_rooted_paths_like_go",
-        node_modules_search_root_tests_rooted_paths_like_go,
-    );
-}
-
-fn node_modules_search_root_tests_rooted_paths_like_go() {
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
-    let file = super::parsetestutil::parse_type_script_published("", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("", false /*jsx*/);
     // (importing file, module file, global typings cache location, Go's specifier)
     let tests: &[(&str, &str, &str, &str)] = &[
         (
@@ -2365,7 +2648,7 @@ fn node_modules_search_root_tests_rooted_paths_like_go() {
     t.finish();
 }
 
-// Go: modulespecifiers/specifiers_test.go:260 TestTryGetRealFileNameForNonJSDeclarationFileName
+// Go: modulespecifiers/specifiers_test.go:377 TestTryGetRealFileNameForNonJSDeclarationFileName
 #[test]
 fn test_try_get_real_file_name_for_non_js_declaration_file_name() {
     #[rustfmt::skip]

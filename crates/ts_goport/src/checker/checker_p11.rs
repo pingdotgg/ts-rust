@@ -1,8 +1,9 @@
 //! Port of Go `checker/checker.go` lines 9355-10268.
 
+use crate::checker::frames::Reported;
 use crate::diagnostics::Message;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::{SmallVec, smallvec};
 
 // PORT: Go `core.FirstOrNil` / `core.ElementOrNil` over a `NodeSlice`.
 fn node_slice_element_or_nil(nodes: NodeSlice, index: usize) -> Node {
@@ -14,7 +15,7 @@ fn node_slice_element_or_nil(nodes: NodeSlice, index: usize) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:9603 getEffectiveCheckNode
+    // Go: checker/checker.go:9644 getEffectiveCheckNode
     pub fn get_effective_check_node(&mut self, argument: Node) -> Node {
         let flags = if is_in_js_file(argument) {
             OuterExpressionKinds::OEK_PARENTHESES
@@ -26,7 +27,7 @@ impl Checker {
         skip_outer_expressions(argument, flags)
     }
 
-    // Go: checker/checker.go:9612 inferTypeArguments
+    // Go: checker/checker.go:9653 inferTypeArguments
     pub fn infer_type_arguments(
         &mut self,
         node: Node,
@@ -45,16 +46,10 @@ impl Checker {
         // 'let f: (x: string) => number = wrap(s => s.length)', we infer from the declared type of 'f' to the
         // return type of 'wrap'.
         if !is_decorator(node) && !is_binary_expression(node) {
-            // PERF: the type parameters are read from the signature in place,
-            // not copied.
-            let mut skip_binding_patterns = true;
-            for i in 0..self.sig(signature).type_parameters.len() {
-                let p = self.sig(signature).type_parameters[i];
-                if self.get_default_from_type_parameter(p).is_nil() {
-                    skip_binding_patterns = false;
-                    break;
-                }
-            }
+            let skip_binding_patterns = signature
+                .type_parameters()
+                .iter()
+                .all(|&p| self.get_default_from_type_parameter(p).is_some());
             let contextual_type = self.get_contextual_type(
                 node,
                 if skip_binding_patterns {
@@ -99,14 +94,12 @@ impl Checker {
                         let contextual_signature =
                             self.get_single_call_signature(instantiated_type);
                         let inference_source_type = if contextual_signature.is_some()
-                            && !self.sig(contextual_signature).type_parameters.is_empty()
+                            && !contextual_signature.type_parameters().is_empty()
                         {
-                            let type_parameters =
-                                self.sig(contextual_signature).type_parameters.clone();
                             let instantiated = self
                                 .get_signature_instantiation_without_filling_in_type_arguments(
                                     contextual_signature,
-                                    &type_parameters,
+                                    &contextual_signature.type_parameters(),
                                 );
                             self.get_or_create_type_from_signature(instantiated)
                         } else {
@@ -114,7 +107,7 @@ impl Checker {
                         };
                         // Inferences made from return types have lower priority than all other inferences.
                         self.infer_types(
-                            context,
+                            context.inferences(),
                             inference_source_type,
                             inference_target_type,
                             InferencePriority::RETURN_TYPE,
@@ -129,9 +122,12 @@ impl Checker {
                     // replaced with inferences produced from the outer return type or preceding outer arguments.
                     // This protects against circular inferences, i.e. avoiding situations where inferences reference
                     // type parameters for which the inferences are being made.
-                    let context_flags = self.inference_context(context).flags;
-                    let return_context =
-                        self.new_inference_context_of_signature(signature, context_flags);
+                    let return_context = self.new_inference_context(
+                        &signature.type_parameters(),
+                        signature,
+                        context.flags(),
+                        TypeComparer::Assignable,
+                    );
                     let outer_return_mapper = if outer_context.is_some() {
                         self.create_outer_return_mapper(outer_context)
                     } else {
@@ -140,28 +136,16 @@ impl Checker {
                     let return_source_type =
                         self.instantiate_type(contextual_type, outer_return_mapper);
                     self.infer_types(
-                        return_context,
+                        return_context.inferences(),
                         return_source_type,
                         inference_target_type,
-                        InferencePriority::NONE,
+                        InferencePriority::RETURN_TYPE,
                         false,
                     );
-                    let count = self.inference_context(return_context).inferences.len();
-                    let mut any_candidates = false;
-                    for i in 0..count {
-                        if self.has_inference_candidates(return_context, i) {
-                            any_candidates = true;
-                            break;
-                        }
-                    }
-                    if any_candidates {
-                        let cloned = self.clone_inferred_part_of_context(return_context);
-                        let return_mapper = self.get_mapper_from_context(cloned);
-                        self.inference_context_mut(context).rare_mut().return_mapper =
-                            return_mapper;
-                    } else if let Some(rare) = &mut self.inference_context_mut(context).rare {
-                        rare.return_mapper = MapperId::NIL;
-                    }
+                    // PORT: the clone is nil when no inference has candidates, as Go
+                    // tests before it makes the clone.
+                    let cloned = self.clone_inferred_part_of_context(return_context);
+                    context.set_return_mapper(self.get_mapper_from_context(cloned));
                 }
             }
         }
@@ -170,24 +154,17 @@ impl Checker {
         if rest_type.is_some() {
             arg_count = (self.get_parameter_count(signature) - 1).min(arg_count);
         }
-        if rest_type.is_some()
-            && self
-                .ty(rest_type)
-                .flags
-                .intersects(TypeFlags::TYPE_PARAMETER)
-        {
-            let info = self
-                .inference_context(context)
-                .inferences
+        if rest_type.is_some() && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+            let info = context
+                .inferences()
                 .iter()
-                .position(|info| info.type_parameter == rest_type);
+                .find(|info| info.type_parameter() == rest_type);
             if let Some(info) = info {
                 if !args[arg_count as usize..]
                     .iter()
                     .any(|&arg| is_spread_argument(arg))
                 {
-                    self.inference_context_mut(context).inferences[info].implied_arity =
-                        args.len() as i32 - arg_count;
+                    info.set_implied_arity(args.len() as i32 - arg_count);
                 }
             }
         }
@@ -196,7 +173,7 @@ impl Checker {
             let this_argument_node = self.get_this_argument_of_call(node);
             let this_argument_type = self.get_this_argument_type(this_argument_node);
             self.infer_types(
-                context,
+                context.inferences(),
                 this_argument_type,
                 this_type,
                 InferencePriority::NONE,
@@ -212,7 +189,7 @@ impl Checker {
                         arg, param_type, context, check_mode,
                     );
                     self.infer_types(
-                        context,
+                        context.inferences(),
                         arg_type,
                         param_type,
                         InferencePriority::NONE,
@@ -231,7 +208,7 @@ impl Checker {
                 check_mode,
             );
             self.infer_types(
-                context,
+                context.inferences(),
                 spread_type,
                 rest_type,
                 InferencePriority::NONE,
@@ -241,7 +218,7 @@ impl Checker {
         self.get_inferred_type_list(context)
     }
 
-    // Go: checker/checker.go:9720 getCandidateForOverloadFailure
+    // Go: checker/checker.go:9761 getCandidateForOverloadFailure
     // No signature was applicable. We have already reported the errors for the invalid signature.
     // PORT: Go mutates the caller's `candidates` slice (see pickLongestCandidateSignature), so it
     // is `&mut [SignatureId]`.
@@ -260,16 +237,14 @@ impl Checker {
         // because then we want the chosen best candidate to be one of the overloads, not a combination.
         if has_candidates_out_array
             || candidates.len() == 1
-            || candidates
-                .iter()
-                .any(|&s| !self.sig(s).type_parameters.is_empty())
+            || candidates.iter().any(|&s| !s.type_parameters().is_empty())
         {
             return self.pick_longest_candidate_signature(node, candidates, args, check_mode);
         }
         self.create_union_of_signatures_for_overload_failure(candidates)
     }
 
-    // Go: checker/checker.go:9732 pickLongestCandidateSignature
+    // Go: checker/checker.go:9773 pickLongestCandidateSignature
     pub fn pick_longest_candidate_signature(
         &mut self,
         node: Node,
@@ -289,16 +264,15 @@ impl Checker {
         }
         let best_index = self.get_longest_candidate_index(candidates, arg_count);
         let candidate = candidates[best_index as usize];
-        let type_parameters = self.sig(candidate).type_parameters.clone();
+        let type_parameters = candidate.type_parameters();
         if type_parameters.is_empty() {
             return candidate;
         }
-        let type_argument_nodes: Vec<Node> =
-            if self.call_like_expression_may_have_type_arguments(node) {
-                node.type_arguments().to_vec()
-            } else {
-                Vec::new()
-            };
+        let type_argument_nodes = if self.call_like_expression_may_have_type_arguments(node) {
+            node.type_arguments()
+        } else {
+            NodeSlice::NIL
+        };
         let instantiated = if !type_argument_nodes.is_empty() {
             let type_arguments =
                 self.get_type_arguments_from_nodes(&type_argument_nodes, &type_parameters);
@@ -316,7 +290,7 @@ impl Checker {
         instantiated
     }
 
-    // Go: checker/checker.go:9763 getLongestCandidateIndex
+    // Go: checker/checker.go:9804 getLongestCandidateIndex
     pub fn get_longest_candidate_index(
         &mut self,
         candidates: &[SignatureId],
@@ -337,13 +311,12 @@ impl Checker {
         max_params_index
     }
 
-    // Go: checker/checker.go:9779 getTypeArgumentsFromNodes
+    // Go: checker/checker.go:9820 getTypeArgumentsFromNodes
     pub fn get_type_arguments_from_nodes(
         &mut self,
-        type_argument_nodes: &[Node],
+        mut type_argument_nodes: &[Node],
         type_parameters: &[TypeId],
     ) -> Vec<TypeId> {
-        let mut type_argument_nodes = type_argument_nodes;
         if type_argument_nodes.len() > type_parameters.len() {
             type_argument_nodes = &type_argument_nodes[..type_parameters.len()];
         }
@@ -364,7 +337,7 @@ impl Checker {
         type_arguments
     }
 
-    // Go: checker/checker.go:9797 inferSignatureInstantiationForOverloadFailure
+    // Go: checker/checker.go:9838 inferSignatureInstantiationForOverloadFailure
     pub fn infer_signature_instantiation_for_overload_failure(
         &mut self,
         node: Node,
@@ -381,7 +354,7 @@ impl Checker {
             } else {
                 InferenceFlags::NONE
             },
-            None,
+            TypeComparer::Assignable,
         );
         let type_argument_types = self.infer_type_arguments(
             node,
@@ -393,14 +366,14 @@ impl Checker {
         self.create_signature_instantiation(candidate, &type_argument_types)
     }
 
-    // Go: checker/checker.go:9803 createUnionOfSignaturesForOverloadFailure
+    // Go: checker/checker.go:9844 createUnionOfSignaturesForOverloadFailure
     pub fn create_union_of_signatures_for_overload_failure(
         &mut self,
         candidates: &[SignatureId],
     ) -> SignatureId {
         let this_parameters: Vec<SymbolId> = candidates
             .iter()
-            .map(|&c| self.sig(c).this_parameter)
+            .map(|&c| c.this_parameter())
             .filter(|s| s.is_some())
             .collect();
         let mut this_parameter = SymbolId::NIL;
@@ -431,7 +404,7 @@ impl Checker {
             let mut symbols: Vec<SymbolId> = Vec::new();
             for &s in candidates {
                 let has_rest = self.signature_has_rest_parameter(s);
-                let sig_parameters = &self.sig(s).parameters;
+                let sig_parameters = s.parameters();
                 let symbol = if has_rest {
                     if iu + 1 < sig_parameters.len() {
                         sig_parameters[iu]
@@ -460,12 +433,7 @@ impl Checker {
         let mut rest_parameter_symbols: Vec<SymbolId> = Vec::new();
         for &s in candidates {
             if self.signature_has_rest_parameter(s) {
-                let last = self
-                    .sig(s)
-                    .parameters
-                    .last()
-                    .copied()
-                    .unwrap_or(SymbolId::NIL);
+                let last = s.parameters().last().copied().unwrap_or(SymbolId::NIL);
                 if last.is_some() {
                     rest_parameter_symbols.push(last);
                 }
@@ -480,8 +448,12 @@ impl Checker {
                     rest_types.push(t);
                 }
             }
-            let union =
-                self.get_union_type_ex(&rest_types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+            let union = self.get_union_type_ex(
+                &rest_types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
             let t = self.create_array_type(union);
             let combined =
                 self.create_combined_symbol_for_overload_failure(&rest_parameter_symbols, t);
@@ -494,35 +466,41 @@ impl Checker {
                 break;
             }
         }
-        let declaration = self.sig(candidates[0]).declaration;
+        let declaration = candidates[0].declaration();
         let mut return_types = Vec::with_capacity(candidates.len());
         for &s in candidates {
             return_types.push(self.get_return_type_of_signature(s));
         }
         let return_type = self.get_intersection_type(&return_types);
+        let parameters = self.list(&parameters);
         self.new_signature(
             flags,
             declaration,
-            &[],
+            List::NIL,
             this_parameter,
-            &parameters,
+            parameters,
             return_type,
             TypePredicateId::NIL,
             min_argument_count,
         )
     }
 
-    // Go: checker/checker.go:9844 createCombinedSymbolFromTypes
+    // Go: checker/checker.go:9885 createCombinedSymbolFromTypes
     pub fn create_combined_symbol_from_types(
         &mut self,
         sources: &[SymbolId],
         types: &[TypeId],
     ) -> SymbolId {
-        let union = self.get_union_type_ex(types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+        let union = self.get_union_type_ex(
+            types,
+            UnionReduction::SUBTYPE,
+            TypeAliasId::NIL,
+            TypeId::NIL,
+        );
         self.create_combined_symbol_for_overload_failure(sources, union)
     }
 
-    // Go: checker/checker.go:9848 createCombinedSymbolForOverloadFailure
+    // Go: checker/checker.go:9889 createCombinedSymbolForOverloadFailure
     pub fn create_combined_symbol_for_overload_failure(
         &mut self,
         sources: &[SymbolId],
@@ -533,20 +511,19 @@ impl Checker {
         self.create_symbol_with_type(first, t)
     }
 
-    // Go: checker/checker.go:9853 getRestTypeOfSignature
+    // Go: checker/checker.go:9894 getRestTypeOfSignature
     pub fn get_rest_type_of_signature(&mut self, signature: SignatureId) -> TypeId {
         let t = self.try_get_rest_type_of_signature(signature);
         if t.is_some() { t } else { self.any_type }
     }
 
-    // Go: checker/checker.go:9857 tryGetRestTypeOfSignature
+    // Go: checker/checker.go:9898 tryGetRestTypeOfSignature
     pub fn try_get_rest_type_of_signature(&mut self, signature: SignatureId) -> TypeId {
         if !self.signature_has_rest_parameter(signature) {
             return TypeId::NIL;
         }
-        let last = *self
-            .sig(signature)
-            .parameters
+        let last = *signature
+            .parameters()
             .last()
             .expect("rest signature has parameters");
         let mut rest_type = self.get_type_of_symbol(last);
@@ -560,7 +537,7 @@ impl Checker {
         self.get_index_type_of_type(rest_type, number_type)
     }
 
-    // Go: checker/checker.go:9871 reportCallResolutionErrors
+    // Go: checker/checker.go:9912 reportCallResolutionErrors
     pub fn report_call_resolution_errors(
         &mut self,
         node: Node,
@@ -598,7 +575,7 @@ impl Checker {
                 if let Some(head_message) = head_message {
                     diagnostic = new_diagnostic_chain(Some(diagnostic), head_message, args![]);
                 }
-                let last_declaration = self.sig(last).declaration;
+                let last_declaration = last.declaration();
                 if last_declaration.is_some() && s.candidates_for_argument_error.len() > 1 {
                     diagnostic.add_related_info(Some(new_diagnostic_for_node(
                         last_declaration,
@@ -618,10 +595,9 @@ impl Checker {
             );
             self.add_diagnostic(d);
         } else if s.candidate_for_type_argument_error.is_some() {
-            let type_arguments = s.node.type_arguments().to_vec();
             self.check_type_arguments(
                 s.candidate_for_type_argument_error,
-                &type_arguments,
+                &s.node.type_arguments(),
                 true, /*reportErrors*/
                 head_message,
             );
@@ -652,16 +628,16 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:9907 addImplementationSuccessElaboration
+    // Go: checker/checker.go:9948 addImplementationSuccessElaboration
     pub fn add_implementation_success_elaboration(
         &mut self,
         s: &CallState,
         failed: SignatureId,
         diagnostic: &mut Diagnostic,
     ) {
-        let failed_declaration = self.sig(failed).declaration;
+        let failed_declaration = failed.declaration();
         if failed_declaration.is_some() && failed_declaration.symbol().is_some() {
-            let declarations = self.sym(failed_declaration.symbol()).declarations.clone();
+            let declarations = failed_declaration.symbol().declarations();
             if declarations.len() > 1 {
                 let implementation = declarations
                     .iter()
@@ -671,9 +647,9 @@ impl Checker {
                 if implementation.is_some() {
                     let candidate = self.get_signature_from_declaration(implementation);
                     let mut local_state = s.clone();
-                    local_state.candidates = smallvec::smallvec![candidate];
+                    local_state.candidates = smallvec![candidate];
                     local_state.is_single_non_generic_candidate =
-                        self.sig(candidate).type_parameters.is_empty();
+                        candidate.type_parameters().is_empty();
                     let assignable_relation = self.assignable_relation.clone();
                     if self
                         .choose_overload(&mut local_state, &assignable_relation)
@@ -690,7 +666,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:9927 getArgumentArityError
+    // Go: checker/checker.go:9968 getArgumentArityError
     // PORT: Go `int` sentinels (math.MaxInt/MinInt) are kept as i64 locals.
     pub fn get_argument_arity_error(
         &mut self,
@@ -788,9 +764,9 @@ impl Checker {
                 diagnostic = new_diagnostic_chain(Some(diagnostic), head_message, args![]);
             }
             let mut parameter = Node::NIL;
-            if closest_signature.is_some() && self.sig(closest_signature).declaration.is_some() {
-                let closest_declaration = self.sig(closest_signature).declaration;
-                let this_offset = if self.sig(closest_signature).this_parameter.is_some() {
+            if closest_signature.is_some() && closest_signature.declaration().is_some() {
+                let closest_declaration = closest_signature.declaration();
+                let this_offset = if closest_signature.this_parameter().is_some() {
                     1
                 } else {
                     0
@@ -859,14 +835,14 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:10045 isPromiseResolveArityError
+    // Go: checker/checker.go:10086 isPromiseResolveArityError
     pub fn is_promise_resolve_arity_error(&mut self, node: Node) -> bool {
         if !is_call_expression(node) || !is_identifier(node.expression()) {
             return false;
         }
         let symbol = self.resolve_name(
             node.expression(),
-            node.expression().text(),
+            node.expression().text_name(),
             SymbolFlags::VALUE,
             None,  /*nameNotFoundMessage*/
             false, /*isUse*/
@@ -875,7 +851,7 @@ impl Checker {
         if symbol.is_nil() {
             return false;
         }
-        let decl = self.sym(symbol).value_declaration;
+        let decl = symbol.value_declaration();
         if decl.is_nil()
             || !is_parameter_declaration(decl)
             || !is_function_expression_or_arrow_function(decl.parent())
@@ -893,9 +869,8 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:10065 getErrorNodeForCallNode
-pub fn get_error_node_for_call_node(node: Node) -> Node {
-    let mut node = node;
+// Go: checker/checker.go:10106 getErrorNodeForCallNode
+pub fn get_error_node_for_call_node(mut node: Node) -> Node {
     if is_call_expression(node) {
         node = node.expression();
         if is_property_access_expression(node) {
@@ -906,7 +881,7 @@ pub fn get_error_node_for_call_node(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:10075 getTypeArgumentArityError
+    // Go: checker/checker.go:10116 getTypeArgumentArityError
     // PORT: Go `int` sentinels (math.MaxInt/MinInt) are kept as i64 locals.
     pub fn get_type_argument_arity_error(
         &mut self,
@@ -926,7 +901,7 @@ impl Checker {
         if signatures.len() == 1 {
             // No overloads exist
             let sig = signatures[0];
-            let type_parameters = self.sig(sig).type_parameters.clone();
+            let type_parameters = sig.type_parameters();
             let min_count = self.get_min_type_argument_count(&type_parameters) as i64;
             let max_count = type_parameters.len() as i64;
             let mut expected = min_count.to_string();
@@ -944,7 +919,7 @@ impl Checker {
             let mut below_arg_count = i64::MIN;
             let mut above_arg_count = i64::MAX;
             for &sig in signatures {
-                let type_parameters = self.sig(sig).type_parameters.clone();
+                let type_parameters = sig.type_parameters();
                 let min_count = self.get_min_type_argument_count(&type_parameters) as i64;
                 let max_count = type_parameters.len() as i64;
                 if min_count > arg_count {
@@ -982,7 +957,7 @@ impl Checker {
         diagnostic
     }
 
-    // Go: checker/checker.go:10116 reportCannotInvokePossiblyNullOrUndefinedError
+    // Go: checker/checker.go:10157 reportCannotInvokePossiblyNullOrUndefinedError
     pub fn report_cannot_invoke_possibly_null_or_undefined_error(
         &mut self,
         node: Node,
@@ -998,9 +973,12 @@ impl Checker {
             diag::Cannot_invoke_an_object_which_is_possibly_null
         };
         self.error(node, message, args![]);
+        if self.has_frames() {
+            let _ = self.set(Reported(node), NodeCheckFlags::TYPE_CHECKED);
+        }
     }
 
-    // Go: checker/checker.go:10124 resolveUntypedCall
+    // Go: checker/checker.go:10165 resolveUntypedCall
     pub fn resolve_untyped_call(&mut self, node: Node) -> SignatureId {
         if self.call_like_expression_may_have_type_arguments(node) {
             // Check type arguments even though we will give an error that untyped calls may not accept type arguments.
@@ -1027,13 +1005,13 @@ impl Checker {
         self.any_signature
     }
 
-    // Go: checker/checker.go:10145 resolveErrorCall
+    // Go: checker/checker.go:10186 resolveErrorCall
     pub fn resolve_error_call(&mut self, node: Node) -> SignatureId {
         self.resolve_untyped_call(node);
         self.unknown_signature
     }
 
-    // Go: checker/checker.go:10155 isUntypedFunctionCall
+    // Go: checker/checker.go:10196 isUntypedFunctionCall
     /**
      * TS 1.0 spec: 4.12
      * If FuncExpr is of type Any, or of an object type that has no call or construct signatures
@@ -1051,30 +1029,24 @@ impl Checker {
             return true;
         }
         if self.is_type_any(apparent_func_type)
-            && self
-                .ty(func_type)
-                .flags
-                .intersects(TypeFlags::TYPE_PARAMETER)
+            && func_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
         {
             return true;
         }
         if num_call_signatures == 0
             && num_construct_signatures == 0
-            && !self
-                .ty(apparent_func_type)
-                .flags
-                .intersects(TypeFlags::UNION)
+            && !apparent_func_type.flags().intersects(TypeFlags::UNION)
         {
             let reduced = self.get_reduced_type(apparent_func_type);
-            if !self.ty(reduced).flags.intersects(TypeFlags::NEVER) {
-                let global_function_type = self.global_function_type;
+            if !reduced.flags().intersects(TypeFlags::NEVER) {
+                let global_function_type = self.global_function_type.go_read(0x0);
                 return self.is_type_assignable_to(func_type, global_function_type);
             }
         }
         false
     }
 
-    // Go: checker/checker.go:10162 invocationErrorDetails
+    // Go: checker/checker.go:10203 invocationErrorDetails
     pub fn invocation_error_details(
         &mut self,
         error_target: Node,
@@ -1091,8 +1063,8 @@ impl Checker {
         {
             target = error_target.name();
         }
-        if self.ty(apparent_type).flags.intersects(TypeFlags::UNION) {
-            let types = self.ty(apparent_type).types_list();
+        if apparent_type.flags().intersects(TypeFlags::UNION) {
+            let types = apparent_type.types();
             let mut has_signatures = false;
             for constituent in types {
                 let signatures = self.get_signatures_of_type(constituent, kind);
@@ -1180,9 +1152,8 @@ impl Checker {
         {
             let resolved_symbol = self.get_resolved_symbol_or_nil(error_target);
             if resolved_symbol.is_some()
-                && self
-                    .sym(resolved_symbol)
-                    .flags
+                && resolved_symbol
+                    .flags()
                     .intersects(SymbolFlags::GET_ACCESSOR)
             {
                 head_message = diag::This_expression_is_not_callable_because_it_is_a_get_accessor_Did_you_mean_to_use_it_without;
@@ -1200,7 +1171,7 @@ impl Checker {
         diagnostic
     }
 
-    // Go: checker/checker.go:10218 invocationError
+    // Go: checker/checker.go:10259 invocationError
     // PORT: Go (#4825) adds the diagnostic, then `invocationErrorRecovery` adds
     // related info to the stored one (an equal diagnostic added before, or this
     // one). See `invocation_error_recovery` for the order here.
@@ -1221,7 +1192,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:10227 invocationErrorRecovery
+    // Go: checker/checker.go:10268 invocationErrorRecovery
     // PORT: Go adds the related info to the diagnostic that `addDiagnostic`
     // returned. The stored `&mut Diagnostic` cannot be kept across the checker
     // calls here, so this returns the related info, and the caller runs it before
@@ -1234,15 +1205,16 @@ impl Checker {
         apparent_type: TypeId,
         kind: SignatureKind,
     ) -> Option<Diagnostic> {
-        let symbol = self.ty(apparent_type).symbol;
+        let symbol = apparent_type.symbol();
         if symbol.is_nil() {
             return None;
         }
-        let import_node = self.export_type_links.get(symbol).originating_import;
+        let links = self.find_export_type_links(symbol);
+        let import_node = links.originating_import();
         // Create a diagnostic on the originating import if possible onto which we can attach a quickfix
         //  An import call expression cannot be rewritten into another form to correct the error - the only solution is to use `.default` at the use-site
         if import_node.is_some() && !is_import_call(import_node) {
-            let target = self.export_type_links.get(symbol).target;
+            let target = links.target();
             let target_type = self.get_type_of_symbol(target);
             let sigs = self.get_signatures_of_type(target_type, kind);
             if sigs.is_empty() {
@@ -1257,26 +1229,26 @@ impl Checker {
         None
     }
 
-    // Go: checker/checker.go:10243 isGenericFunctionReturningFunction
+    // Go: checker/checker.go:10284 isGenericFunctionReturningFunction
     pub fn is_generic_function_returning_function(&mut self, signature: SignatureId) -> bool {
-        if self.sig(signature).type_parameters.is_empty() {
+        if signature.type_parameters().is_empty() {
             return false;
         }
         let return_type = self.get_return_type_of_signature(signature);
         self.is_function_type(return_type)
     }
 
-    // Go: checker/checker.go:10247 skippedGenericFunction
+    // Go: checker/checker.go:10288 skippedGenericFunction
     pub fn skipped_generic_function(&mut self, node: Node, check_mode: CheckMode) {
         if check_mode.intersects(CheckMode::INFERENTIAL) {
             // We have skipped a generic function during inferential typing. Obtain the inference context and
             // indicate this has occurred such that we know a second pass of inference is be needed.
             let context = self.get_inference_context(node);
-            self.inference_context_mut(context).flags |= InferenceFlags::SKIPPED_GENERIC_FUNCTION;
+            context.set_flags(context.flags() | InferenceFlags::SKIPPED_GENERIC_FUNCTION);
         }
     }
 
-    // Go: checker/checker.go:10256 checkTaggedTemplateExpression
+    // Go: checker/checker.go:10297 checkTaggedTemplateExpression
     pub fn check_tagged_template_expression(&mut self, node: Node) -> TypeId {
         if !self.check_grammar_tagged_template_chain(node) {
             self.check_grammar_type_arguments(node, node.type_argument_list());
@@ -1286,12 +1258,12 @@ impl Checker {
         self.get_return_type_of_signature(signature)
     }
 
-    // Go: checker/checker.go:10265 checkParenthesizedExpression
+    // Go: checker/checker.go:10306 checkParenthesizedExpression
     pub fn check_parenthesized_expression(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         self.check_expression_ex(node.expression(), check_mode)
     }
 
-    // Go: checker/checker.go:10269 checkClassExpression
+    // Go: checker/checker.go:10310 checkClassExpression
     pub fn check_class_expression(&mut self, node: Node) -> TypeId {
         self.check_class_like_declaration(node);
         self.check_node_deferred(node);
@@ -1300,7 +1272,7 @@ impl Checker {
         self.get_type_of_symbol(symbol)
     }
 
-    // Go: checker/checker.go:10276 getFirstTransformableStaticClassElement
+    // Go: checker/checker.go:10317 getFirstTransformableStaticClassElement
     pub fn get_first_transformable_static_class_element(&mut self, node: Node) -> Node {
         let will_transform_static_elements_of_decorated_class = !self.legacy_decorators
             && self.language_version
@@ -1318,7 +1290,7 @@ impl Checker {
                 if will_transform_static_elements_of_decorated_class
                     && class_element_or_class_element_parameter_is_decorated(false, member, node)
                 {
-                    let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+                    let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
                     if first_decorator.is_some() {
                         return first_decorator;
                     }
@@ -1338,7 +1310,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:10303 checkClassExpressionExternalHelpers
+    // Go: checker/checker.go:10344 checkClassExpressionExternalHelpers
     pub fn check_class_expression_external_helpers(&mut self, node: Node) {
         if node.name().is_some() {
             return;
@@ -1354,7 +1326,7 @@ impl Checker {
         let location;
         if will_transform_es_decorators && class_or_constructor_parameter_is_decorated(false, node)
         {
-            let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+            let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
             location = if first_decorator.is_some() {
                 first_decorator
             } else {
@@ -1376,7 +1348,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:10331 checkClassExpressionDeferred
+    // Go: checker/checker.go:10372 checkClassExpressionDeferred
     pub fn check_class_expression_deferred(&mut self, node: Node) {
         self.check_source_elements(node.members());
         // ts#64646, Go N' checker.go:10336
@@ -1384,7 +1356,7 @@ impl Checker {
         self.register_for_unused_identifiers_check(node);
     }
 
-    // Go: checker/checker.go:10337 checkFunctionExpressionOrObjectLiteralMethod
+    // Go: checker/checker.go:10378 checkFunctionExpressionOrObjectLiteralMethod
     pub fn check_function_expression_or_object_literal_method(
         &mut self,
         node: Node,
@@ -1409,16 +1381,19 @@ impl Checker {
                     let contextual_return_type =
                         self.get_return_type_of_signature(contextual_signature);
                     if self.could_contain_type_variables(contextual_return_type) {
-                        if let Some(&cached) = self.context_free_types.get(&node) {
+                        let slot = ContextFreeType(node);
+                        let cached = self.get(slot);
+                        if cached.is_some() {
                             return cached;
                         }
+                        let frame = self.begin_fact(slot);
                         let return_type = self.get_return_type_from_body(node, check_mode);
                         let return_only_signature = self.new_signature(
                             SignatureFlags::IS_NON_INFERRABLE,
                             Node::NIL,
-                            &[],           /*typeParameters*/
+                            List::NIL,     /*typeParameters*/
                             SymbolId::NIL, /*thisParameter*/
-                            &[],
+                            List::NIL,
                             return_type,
                             TypePredicateId::NIL, /*resolvedTypePredicate*/
                             0,
@@ -1430,10 +1405,10 @@ impl Checker {
                             &[],
                             &[],
                         );
-                        self.ty_mut(return_only_type).object_flags |=
-                            ObjectFlags::NON_INFERRABLE_TYPE;
-                        self.context_free_types.insert(node, return_only_type);
-                        return return_only_type;
+                        return_only_type.set_object_flags(
+                            return_only_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE,
+                        );
+                        return self.finish(frame, slot, return_only_type);
                     }
                 }
             }
@@ -1461,115 +1436,164 @@ impl Checker {
         self.get_type_of_symbol(symbol)
     }
 
-    // Go: checker/checker.go:10378 contextuallyCheckFunctionExpressionOrObjectLiteralMethod
+    // Go: checker/checker.go:10419 contextuallyCheckFunctionExpressionOrObjectLiteralMethod
     pub fn contextually_check_function_expression_or_object_literal_method(
         &mut self,
         node: Node,
         check_mode: CheckMode,
     ) {
         // Check if function expression is contextually typed and assign parameter types if so.
-        if !self
-            .node_links
-            .get(node)
-            .flags
-            .intersects(NodeCheckFlags::CONTEXT_CHECKED)
-        {
-            let contextual_signature = self.get_contextual_signature(node);
-            // If a type check is started at a function expression that is an argument of a function call, obtaining the
-            // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
-            // already assigned contextual types.
-            if !self
-                .node_links
-                .get(node)
-                .flags
-                .intersects(NodeCheckFlags::CONTEXT_CHECKED)
-            {
-                self.node_links.get(node).flags |= NodeCheckFlags::CONTEXT_CHECKED;
-                let symbol = self.get_symbol_of_declaration(node);
-                let symbol_type = self.get_type_of_symbol(symbol);
-                let signature = self
-                    .get_signatures_of_type(symbol_type, SignatureKind::CALL)
-                    .first()
-                    .copied()
-                    .unwrap_or(SignatureId::NIL);
-                if signature.is_nil() {
-                    return;
+        let slot = ContextChecked(node);
+        if self.get(slot) != NodeCheckFlags::NONE {
+            return;
+        }
+        let frame = self.begin();
+        let contextual_signature = self.get_contextual_signature(node);
+        // If a type check is started at a function expression that is an argument of a function call, obtaining the
+        // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
+        // already assigned contextual types.
+        if self.get(slot) == NodeCheckFlags::NONE {
+            self.set_unfinished(slot, NodeCheckFlags::CONTEXT_CHECKED);
+            self.assign_contextual_types(node, contextual_signature, check_mode);
+        }
+        let _ = self.finish(frame, slot, NodeCheckFlags::CONTEXT_CHECKED);
+    }
+
+    /// The part of Go `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`
+    /// that runs once for each function.
+    fn assign_contextual_types(
+        &mut self,
+        node: Node,
+        contextual_signature: SignatureId,
+        check_mode: CheckMode,
+    ) {
+        let symbol = self.get_symbol_of_declaration(node);
+        let symbol_type = self.get_type_of_symbol(symbol);
+        let is_new = self.linked_signature(node).is_nil();
+        let signature = self
+            .get_signatures_of_type(symbol_type, SignatureKind::CALL)
+            .first()
+            .copied()
+            .unwrap_or(SignatureId::NIL);
+        if signature.is_nil() {
+            return;
+        }
+        if self.is_context_sensitive(node) {
+            // The signature gets these from the context. Until then it can be
+            // seen without them, also as a member of the type. In a store the
+            // type keeps its members, because other threads can read them.
+            let gets_more = !self.has_frames()
+                && contextual_signature.is_some()
+                && (contextual_signature.this_parameter().is_some()
+                    || !contextual_signature.type_parameters().is_empty());
+            let members = ObjectFlags::MEMBERS_RESOLVED;
+            if gets_more {
+                self.infer_memo.open_record(signature.bits());
+                self.infer_memo.open_record(symbol_type.bits());
+                symbol_type.set_object_flags(symbol_type.object_flags().without(members));
+            }
+            if contextual_signature.is_some() {
+                let inference_context = self.get_inference_context(node);
+                let mut instantiated_contextual_signature = SignatureId::NIL;
+                if check_mode.intersects(CheckMode::INFERENTIAL) {
+                    self.infer_from_annotated_parameters_and_return(
+                        signature,
+                        contextual_signature,
+                        inference_context,
+                    );
+                    let rest_type = self.get_effective_rest_type(contextual_signature);
+                    if rest_type.is_some()
+                        && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
+                    {
+                        instantiated_contextual_signature = self.instantiate_signature(
+                            contextual_signature,
+                            inference_context.non_fixing_mapper(),
+                        );
+                    }
                 }
-                if self.is_context_sensitive(node) {
-                    if contextual_signature.is_some() {
-                        let inference_context = self.get_inference_context(node);
-                        let mut instantiated_contextual_signature = SignatureId::NIL;
-                        if check_mode.intersects(CheckMode::INFERENTIAL) {
-                            self.infer_from_annotated_parameters_and_return(
-                                signature,
-                                contextual_signature,
-                                inference_context,
-                            );
-                            let rest_type = self.get_effective_rest_type(contextual_signature);
-                            if rest_type.is_some()
-                                && self
-                                    .ty(rest_type)
-                                    .flags
-                                    .intersects(TypeFlags::TYPE_PARAMETER)
-                            {
-                                let non_fixing_mapper =
-                                    self.inference_context(inference_context).non_fixing_mapper;
-                                instantiated_contextual_signature = self
-                                    .instantiate_signature(contextual_signature, non_fixing_mapper);
-                            }
-                        }
-                        if instantiated_contextual_signature.is_nil() {
-                            if inference_context.is_some() {
-                                let mapper = self.inference_context(inference_context).mapper;
-                                instantiated_contextual_signature =
-                                    self.instantiate_signature(contextual_signature, mapper);
-                            } else {
-                                instantiated_contextual_signature = contextual_signature;
-                            }
-                        }
-                        self.assign_contextual_parameter_types(
-                            signature,
-                            instantiated_contextual_signature,
+                if instantiated_contextual_signature.is_nil() {
+                    if inference_context.is_some() {
+                        instantiated_contextual_signature = self.instantiate_signature(
+                            contextual_signature,
+                            inference_context.mapper(),
                         );
                     } else {
-                        // Force resolution of all parameter types such that the absence of a contextual type is consistently reflected.
-                        self.assign_non_contextual_parameter_types(signature);
-                    }
-                } else if contextual_signature.is_some()
-                    && node.type_parameter_list().is_nil()
-                    && self.sig(contextual_signature).parameters.len() > node.parameters().len()
-                {
-                    // PORT: Go `node.TypeParameters() == nil` is nil exactly when the list is nil.
-                    let inference_context = self.get_inference_context(node);
-                    if check_mode.intersects(CheckMode::INFERENTIAL) {
-                        self.infer_from_annotated_parameters_and_return(
-                            signature,
-                            contextual_signature,
-                            inference_context,
-                        );
+                        instantiated_contextual_signature = contextual_signature;
                     }
                 }
-                if contextual_signature.is_some()
-                    && self.get_return_type_from_annotation(node).is_nil()
-                    && self.sig(signature).resolved_return_type.is_nil()
-                {
-                    // resolvedReturnType is cached indefinitely, so the return type here has to be computed without CheckModeSkipContextSensitive;
-                    // otherwise anyFunctionType could leak as part of the computed (and cached) return type.
-                    let return_type = self.get_return_type_from_body(
-                        node,
-                        check_mode.without(CheckMode::SKIP_CONTEXT_SENSITIVE),
-                    );
-                    if self.sig(signature).resolved_return_type.is_nil() {
-                        self.sig_mut(signature).resolved_return_type = return_type;
-                    }
-                }
-                self.check_signature_declaration(node);
+                self.assign_contextual_parameter_types(
+                    signature,
+                    instantiated_contextual_signature,
+                );
+            } else {
+                // Force resolution of all parameter types such that the absence of a contextual type is consistently reflected.
+                self.assign_non_contextual_parameter_types(signature);
             }
+            if gets_more {
+                symbol_type.set_object_flags(symbol_type.object_flags() | members);
+                self.infer_memo.close_record();
+                self.infer_memo.close_record();
+                if !is_new {
+                    lazy::change();
+                }
+            }
+        } else if contextual_signature.is_some()
+            && node.type_parameters().is_empty()
+            && contextual_signature.parameters().len() > node.parameters().len()
+        {
+            // PORT: Go tests `node.TypeParameters() == nil`. The parser of Go gives nil nodes to an empty list.
+            let inference_context = self.get_inference_context(node);
+            if check_mode.intersects(CheckMode::INFERENTIAL) {
+                self.infer_from_annotated_parameters_and_return(
+                    signature,
+                    contextual_signature,
+                    inference_context,
+                );
+            }
+        }
+        let slot = signature.resolved_return_type();
+        // In a store another job can have found the type. Go has none here, and
+        // a circle can start in the body.
+        let is_nil =
+            |c: &Self| c.get(slot).is_nil() || c.has_frames() && c.get_final(slot).is_some();
+        if contextual_signature.is_some()
+            && self.get_return_type_from_annotation(node).is_nil()
+            && is_nil(self)
+        {
+            // resolvedReturnType is cached indefinitely, so the return type here has to be computed without CheckModeSkipContextSensitive;
+            // otherwise anyFunctionType could leak as part of the computed (and cached) return type.
+            let return_type = self.get_return_type_from_body(
+                node,
+                check_mode.without(CheckMode::SKIP_CONTEXT_SENSITIVE),
+            );
+            if self.get(slot).is_nil() {
+                let _ = self.set(slot, return_type);
+            }
+        }
+        if !self.has_frames() || self.first_check(Once::Signature, node) {
+            self.check_signature_declaration(node);
         }
     }
 
-    // Go: checker/checker.go:10434 checkFunctionExpressionOrObjectLiteralMethodDeferred
+    // Go: checker/checker.go:10475 checkFunctionExpressionOrObjectLiteralMethodDeferred
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
+        // In a store the job of another file can have given the function its
+        // contextual types. The errors in the signature are for this job. When
+        // the call around the function fails before that, Go does not check it,
+        // and also not when its type has no call signature (`{ m?() {} }`).
+        if self.has_frames()
+            && self.get(ContextChecked(node)) != NodeCheckFlags::NONE
+            && self.first_check(Once::Signature, node)
+        {
+            let symbol = self.get_symbol_of_declaration(node);
+            let t = self.get_type_of_symbol(symbol);
+            if !self
+                .get_signatures_of_type(t, SignatureKind::CALL)
+                .is_empty()
+            {
+                self.check_signature_declaration(node);
+            }
+        }
         let function_flags = get_function_flags(node);
         let return_type = self.get_return_type_from_annotation(node);
         self.check_all_code_paths_in_non_void_function_return_or_throw(node, return_type);
@@ -1611,22 +1635,22 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:10467 inferFromAnnotatedParametersAndReturn
+    // Go: checker/checker.go:10508 inferFromAnnotatedParametersAndReturn
     pub fn infer_from_annotated_parameters_and_return(
         &mut self,
         sig: SignatureId,
         context: SignatureId,
         inference_context: InferenceContextId,
     ) {
-        let length = self.sig(sig).parameters.len()
+        let length = sig.parameters().len()
             - if self.signature_has_rest_parameter(sig) {
                 1
             } else {
                 0
             };
         for i in 0..length {
-            let parameter = self.sig(sig).parameters[i];
-            let declaration = self.sym(parameter).value_declaration;
+            let parameter = sig.parameters()[i];
+            let declaration = parameter.value_declaration();
             let type_node = declaration.type_();
             if type_node.is_some() {
                 let declared = self.get_type_from_type_node(type_node);
@@ -1637,7 +1661,7 @@ impl Checker {
                 );
                 let target = self.get_type_at_position(context, i as i32);
                 self.infer_types(
-                    inference_context,
+                    inference_context.inferences(),
                     source,
                     target,
                     InferencePriority::NONE,
@@ -1645,14 +1669,14 @@ impl Checker {
                 );
             }
         }
-        let declaration = self.sig(sig).declaration();
+        let declaration = sig.declaration();
         if declaration.is_some() {
             let return_type_node = declaration.type_();
             if return_type_node.is_some() {
                 let source = self.get_type_from_type_node(return_type_node);
                 let target = self.get_return_type_of_signature(context);
                 self.infer_types(
-                    inference_context,
+                    inference_context.inferences(),
                     source,
                     target,
                     InferencePriority::NONE,
@@ -1662,7 +1686,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:10492 getContextualSignature
+    // Go: checker/checker.go:10533 getContextualSignature
     // Return the contextual signature for a given expression node. A contextual type provides a
     // contextual signature if it has a single call signature and if that call signature is non-generic.
     // If the contextual type is a union type, get the signature from each type possible and if they are
@@ -1673,11 +1697,11 @@ impl Checker {
         if t.is_nil() {
             return SignatureId::NIL;
         }
-        if !self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if !t.flags().intersects(TypeFlags::UNION) {
             return self.get_contextual_call_signature(t, node);
         }
         let mut signature_list: Vec<SignatureId> = Vec::new();
-        let types = self.ty(t).types_list();
+        let types = t.types();
         for current in types {
             let signature = self.get_contextual_call_signature(current, node);
             if signature.is_some() {

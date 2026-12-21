@@ -13,7 +13,7 @@ const TSCONFIG: &str = r#"{
 			}"#;
 
 child_test! {
-    // Go: projectlifetime_test.go:20 TestProjectLifetime/configured project
+    // Go: projectlifetime_test.go:15 TestProjectLifetime/configured project
     fn configured_project() {
         let mut entries = Vec::new();
         for p in ["p1", "p2", "p3"] {
@@ -72,7 +72,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectlifetime_test.go:108 TestProjectLifetime/unrooted inferred projects
+    // Go: projectlifetime_test.go:15 TestProjectLifetime/unrooted inferred projects
     fn unrooted_inferred_projects() {
         let mut entries = Vec::new();
         for p in ["p1", "p2", "p3"] {
@@ -115,7 +115,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectlifetime_test.go:157 TestProjectLifetime/file moves from inferred to configured project
+    // Go: projectlifetime_test.go:15 TestProjectLifetime/file moves from inferred to configured project
     fn file_moves_from_inferred_to_configured_project() {
         let files = files(&[
             ("/home/projects/ts/foo.ts", "export const foo = 1;"),
@@ -171,7 +171,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectlifetime_test.go:209 TestProjectLifetime/file move from inferred to configured via didOpen/didClose sequence
+    // Go: projectlifetime_test.go:15 TestProjectLifetime/file move from inferred to configured via didOpen/didClose sequence
     fn file_move_from_inferred_to_configured_via_did_open_did_close_sequence() {
         // Start with tsconfig.json that includes "src" but file is at root level
         let files = files(&[
@@ -223,7 +223,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectlifetime_test.go:356 TestProjectLifetime/tsconfig move from subdirectory to parent via didChangeWatchedFiles (ts#64081)
+    // Go: projectlifetime_test.go:15 TestProjectLifetime/tsconfig move from subdirectory to parent via didChangeWatchedFiles (ts#64081)
     fn tsconfig_move_from_subdirectory_to_parent_via_did_change_watched_files() {
         let tsconfig_content = r#"{
 				"compilerOptions": {
@@ -284,7 +284,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: projectlifetime_test.go:332 TestProjectLifetime/deleted open file remains in project until closed
+    // Go: projectlifetime_test.go:15 TestProjectLifetime/deleted open file remains in project until closed
     fn deleted_open_file_remains_in_project_until_closed() {
         let files = files(&[
             (

@@ -2,53 +2,32 @@
 
 use super::commonjs_module::new_commonjs_module_transformer;
 use super::es_module::new_es_module_transformer;
-use super::utilities::is_declaration_file_of;
-use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, TransformReferenceResolver, Transformer, TransformerBox,
-};
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 // Go: transformers/moduletransforms/impliedmodule.go:10 ImpliedModuleTransformer
-pub struct ImpliedModuleTransformer {
-    emit_context: Rc<EmitContext>,
-    opts: TransformOptions,
-    #[allow(dead_code)]
-    resolver: Rc<dyn TransformReferenceResolver>,
+pub struct ImpliedModuleTransformer<'a> {
+    emit_context: &'a EmitContext,
+    opts: TransformOptions<'a>,
     get_emit_module_format_of_file: Rc<dyn Fn(Node) -> ModuleKind>,
-    cjs_transformer: Option<TransformerBox>,
-    esm_transformer: Option<TransformerBox>,
+    cjs_transformer: Option<TransformerBox<'a>>,
+    esm_transformer: Option<TransformerBox<'a>>,
 }
 
 // Go: transformers/moduletransforms/impliedmodule.go:19 NewImpliedModuleTransformer
-pub fn new_implied_module_transformer(opts: &TransformOptions) -> TransformerBox {
+pub fn new_implied_module_transformer<'a>(opts: &TransformOptions<'a>) -> TransformerBox<'a> {
     Box::new(ImpliedModuleTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
         opts: opts.clone(),
-        resolver: opts.resolver.clone(),
         get_emit_module_format_of_file: opts.get_emit_module_format_of_file.clone(),
         cjs_transformer: None,
         esm_transformer: None,
     })
 }
 
-impl Transformer for ImpliedModuleTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(ImpliedModuleTransformer);
 
-    // Go: transformers/transformer.go:39 Transformer.TransformSourceFile
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        let emit_context = self.emit_context.clone();
-        let mut visitor = emit_context.new_node_visitor(
-            |node, v: &mut NodeVisitor<'_, &mut ImpliedModuleTransformer>| v.ctx.visit(node),
-            self,
-        );
-        visitor.visit_source_file(file)
-    }
-}
-
-impl ImpliedModuleTransformer {
+impl ImpliedModuleTransformer<'_> {
     // Go: transformers/moduletransforms/impliedmodule.go:24 ImpliedModuleTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         match node.kind() {
@@ -59,7 +38,7 @@ impl ImpliedModuleTransformer {
 
     // Go: transformers/moduletransforms/impliedmodule.go:32 ImpliedModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if is_declaration_file_of(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
 
@@ -77,8 +56,7 @@ impl ImpliedModuleTransformer {
             self.cjs_transformer.as_mut()
         };
 
-        transformer
-            .expect("module transformer was just created")
-            .transform_source_file(node)
+        let transformer = transformer.expect("module transformer was just created");
+        visit_source_file(&mut **transformer, node)
     }
 }

@@ -5,6 +5,7 @@
 //! re-exports them.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// First surrogate code point. It maps to `LONE_SURROGATE_UNIT_BASE`.
 const SURROGATE_HIGH_START: u32 = 0xD800;
@@ -16,22 +17,22 @@ fn utf16_is_surrogate(ch: u32) -> bool {
     (0xD800..0xE000).contains(&ch)
 }
 
-// Go: stringutil/util.go:280 IsHighSurrogate
+// Go: stringutil/util.go:282 IsHighSurrogate
 pub fn is_high_surrogate(ch: u32) -> bool {
     utf16_is_surrogate(ch) && ch < SURROGATE_LOW_START
 }
 
-// Go: stringutil/util.go:284 IsLowSurrogate
+// Go: stringutil/util.go:286 IsLowSurrogate
 pub fn is_low_surrogate(ch: u32) -> bool {
     utf16_is_surrogate(ch) && ch >= SURROGATE_LOW_START
 }
 
-// Go: stringutil/util.go:288 IsSurrogate
+// Go: stringutil/util.go:290 IsSurrogate
 pub fn is_surrogate(ch: u32) -> bool {
     utf16_is_surrogate(ch)
 }
 
-// Go: stringutil/util.go:292 SurrogatePairToCodePoint
+// Go: stringutil/util.go:294 SurrogatePairToCodePoint
 pub fn surrogate_pair_to_code_point(high: u32, low: u32) -> u32 {
     // Go utf16.DecodeRune returns U+FFFD for an invalid pair.
     if (0xD800..0xDC00).contains(&high) && (0xDC00..0xE000).contains(&low) {
@@ -156,7 +157,7 @@ fn go_string_marker_at(bytes: &[u8], i: usize) -> bool {
 /// `contains`), then `memchr` for it and a compare of the other two bytes,
 /// is cheaper.
 ///
-/// PERF (tcsplit1): text of `LONG_TEXT_SCAN` bytes or more skips the
+/// PERF: text of `LONG_TEXT_SCAN` bytes or more skips the
 /// `contains` check. The `memchr` crate (AVX2) is several times faster than
 /// core's `contains` (2 words a step) on long text, and one scan is enough.
 /// Go does one `strings.IndexByte` scan. Short text keeps the check.
@@ -305,9 +306,15 @@ pub fn go_to_valid_utf8(s: &str) -> Cow<'_, str> {
 /// byte that Go `utf8.DecodeRuneInString` reads as RuneError of size 1
 /// becomes one invalid byte unit, and each real U+FDD0 becomes M + M.
 pub fn go_string_from_bytes(bytes: Vec<u8>) -> String {
+    // PERF: one pass for a file that is all ASCII, as most files are.
+    let bytes = match goport_cell::window::ascii_text(bytes) {
+        Ok(text) => return text,
+        Err(bytes) => bytes,
+    };
     match String::from_utf8(bytes) {
         Ok(text) => go_string_from_utf8(text),
         Err(err) => {
+            ANY_UNIT.store(true, Ordering::Relaxed);
             let bytes = err.into_bytes();
             let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
             // Every byte of an invalid chunk is one Go RuneError of size 1:
@@ -334,6 +341,7 @@ pub fn go_string_from_utf8(text: String) -> String {
     if !contains_go_string_marker(&text) {
         return text;
     }
+    ANY_UNIT.store(true, Ordering::Relaxed);
     let mut out = String::with_capacity(text.len() + 8);
     push_go_string_from_utf8(&mut out, &text);
     out
@@ -438,6 +446,25 @@ pub fn go_len(s: &str) -> usize {
         next = find_go_string_marker(bytes, at + size);
     }
     bytes.len() - extra
+}
+
+/// True when this process made a text that holds a unit (`GO_STRING_MARKER`).
+static ANY_UNIT: AtomicBool = AtomicBool::new(false);
+
+/// The offset of the first unit in the text of a file.
+pub fn first_unit(text: &str) -> Option<usize> {
+    let any = ANY_UNIT.load(Ordering::Relaxed);
+    any.then(|| find_go_string_marker(text.as_bytes(), 0))?
+}
+
+/// `go_len` for the text of a file.
+// PERF: no text is read as long as no text has a unit, which is the rule.
+pub fn go_text_len(text: &str) -> usize {
+    if ANY_UNIT.load(Ordering::Relaxed) {
+        go_len(text)
+    } else {
+        text.len()
+    }
 }
 
 /// Go `strings.Compare(a, b)` on the Go bytes of two port forms.
@@ -589,7 +616,7 @@ pub fn go_decode_rune_bytes(bytes: &[u8]) -> (u32, usize) {
     }
 }
 
-// Go: stringutil/util.go:334 DecodeJSStringRune
+// Go: stringutil/util.go:336 DecodeJSStringRune
 /// Go `DecodeJSStringRune` on Go bytes: the WTF-8 bytes of a lone
 /// surrogate are one rune of size 3.
 pub fn go_decode_js_string_rune_bytes(bytes: &[u8]) -> (u32, usize) {
@@ -621,7 +648,7 @@ pub fn push_js_string_rune(out: &mut String, ch: u32) {
     out.push(c);
 }
 
-// Go: stringutil/util.go:323 EncodeJSStringRune
+// Go: stringutil/util.go:325 EncodeJSStringRune
 // PORT: writes the port form (see GO_STRING_MARKER), not WTF-8.
 pub fn encode_js_string_rune(ch: u32) -> String {
     let mut out = String::with_capacity(8);
@@ -629,7 +656,7 @@ pub fn encode_js_string_rune(ch: u32) -> String {
     out
 }
 
-// Go: stringutil/util.go:334 DecodeJSStringRune
+// Go: stringutil/util.go:336 DecodeJSStringRune
 // PORT: returns the Go `rune` as `u32`, because a lone surrogate is not a
 // valid Rust `char`, and the size in `s`. It reads one unit of the port form
 // (see GO_STRING_MARKER). An empty string gives U+FFFD with size 0, as
@@ -749,8 +776,7 @@ pub fn compare_go_strings(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// The Go bytes of a unit, written to `buf` (see `compare_go_strings` and
-/// ls `get_possible_symbol_reference_positions`).
+/// The Go bytes of a unit, written to `buf` (see `compare_go_strings`).
 pub fn go_unit_bytes(unit: GoUnit, buf: &mut [u8; 4]) -> &[u8] {
     match unit {
         GoUnit::Surrogate(cp) => {
@@ -860,6 +886,18 @@ pub fn go_offset_before(text: &str, pos: i32) -> i32 {
         }
     };
     (at + go_k - 1) as i32
+}
+
+/// Go `pos+len` on the port offset `pos` of the port form `text`: the port
+/// offset that is `len` Go bytes after `pos`.
+pub fn go_offset_after(text: &str, pos: i32, len: i32) -> i32 {
+    let end = pos + len;
+    match text.as_bytes().get(pos as usize..end as usize) {
+        Some(bytes) if bytes.contains(&GO_STRING_MARKER_BYTES[0]) => {
+            port_byte_offset(text, go_byte_offset(text, pos) + len)
+        }
+        _ => end,
+    }
 }
 
 /// `go_byte_offset` and `port_byte_offset` for many offsets of one text,
@@ -988,7 +1026,7 @@ pub fn go_unit_cut_at(s: &str, pos: usize) -> Option<(usize, GoUnit, usize)> {
     Some((at, unit, size))
 }
 
-// Go: stringutil/util.go:352 CombineSurrogatePairs
+// Go: stringutil/util.go:354 CombineSurrogatePairs
 // CombineSurrogatePairs canonicalizes a JS-string value produced by
 // concatenation, merging any adjacent high+low surrogate sentinel pair (as
 // written by EncodeJSStringRune) into the single supplementary code point they

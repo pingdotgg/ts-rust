@@ -34,7 +34,9 @@
 // PORT: not in Go (perf). Go resolves in each parse task, on all threads;
 // the port's loader resolves on one thread (contract 10).
 
+use crate::contentmapper::FileMatcher;
 use crate::frontend::prelude::*;
+use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -71,13 +73,15 @@ pub fn set_mode(mode: Option<Mode>) {
 /// The mode of a program load on this thread.
 #[must_use]
 pub fn mode() -> Mode {
-    static ENV: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
     MODE.with(Cell::get).unwrap_or_else(|| {
-        *ENV.get_or_init(|| match std::env::var("GOPORT_RESOLVE_AHEAD").as_deref() {
-            Ok("0") => Mode::Off,
-            Ok("force") => Mode::Force,
-            _ => Mode::On,
-        })
+        crate::read_once!(
+            Mode,
+            match crate::switch::var("GOPORT_RESOLVE_AHEAD").as_deref() {
+                Some("0") => Mode::Off,
+                Some("force") => Mode::Force,
+                _ => Mode::On,
+            }
+        )
     })
 }
 
@@ -249,10 +253,11 @@ pub struct ScratchFs {
 
 /// What a worker resolver needs: the loader resolver's options.
 struct ResolverConfig {
-    options: CompilerOptions,
+    options: Arc<CompilerOptions>,
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
+    content_mapper_file_matcher: Option<Arc<FileMatcher>>,
     /// The current directory of the loader resolver's host.
     current_directory: String,
 }
@@ -270,10 +275,11 @@ impl ResolverConfig {
                 fs,
                 current_directory: self.current_directory.clone(),
             })),
-            compiler_options: Some(Rc::new(self.options.clone())),
+            compiler_options: Some(self.options.clone()),
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
             extra_extensions: self.extra_extensions.clone(),
+            content_mapper_file_matcher: self.content_mapper_file_matcher.clone(),
             package_json_cache,
         })
     }
@@ -294,10 +300,11 @@ impl ResolveAhead {
     /// (`process_all_program_files`).
     pub fn start(host: ResolveAheadHost, resolver: &DefaultResolver) -> Self {
         let config = Arc::new(ResolverConfig {
-            options: resolver.compiler_options.as_ref().clone(),
+            options: resolver.compiler_options.clone(),
             typings_location: resolver.typings_location.clone(),
             project_name: resolver.project_name.clone(),
             extra_extensions: resolver.extra_extensions.clone(),
+            content_mapper_file_matcher: resolver.content_mapper_file_matcher.clone(),
             current_directory: resolver.host.get_current_directory().to_string(),
         });
         let previous_keys = host
@@ -320,7 +327,7 @@ impl ResolveAhead {
                     known_files: Arc::default(),
                     closed: AtomicBool::new(false),
                     left: AtomicUsize::new(0),
-                    answers: Arc::new(SharedResolutionCache::default()),
+                    answers: OfThreads::new(SharedResolutionCache::default()),
                     view: host.view,
                     stats: Arc::default(),
                     config: config.clone(),
@@ -335,13 +342,15 @@ impl ResolveAhead {
             None => host.accept,
             Some(scratch) => {
                 let accept = host.accept;
-                Rc::new(move |answer: AheadAnswer<'_>, calls: &[AheadCall]| {
-                    let accepted = accept(answer, calls);
-                    if accepted {
-                        debug_check_answer(&config, &scratch(), answer, calls);
-                    }
-                    accepted
-                }) as AheadAccept
+                Rc::new(
+                    move |answer: AheadAnswer<'_>, calls: &[AheadCall], cache: &InfoCache| {
+                        let accepted = accept(answer, calls, cache);
+                        if accepted {
+                            debug_check_answer(&config, &scratch(), answer, calls);
+                        }
+                        accepted
+                    },
+                ) as AheadAccept
             }
         };
         *resolver.caches.ahead.borrow_mut() = Some(AheadLink {
@@ -352,6 +361,7 @@ impl ResolveAhead {
             cursor: Cell::new(0),
             stats: Cell::new(AheadStats::default()),
             scopes: RefCell::default(),
+            threads: Threads::default(),
         });
         if mode() == Mode::Force
             && let Some((job, workers)) = job.as_ref().zip(Workers::get())
@@ -446,8 +456,11 @@ impl Drop for ResolveAhead {
 /// `GOPORT_RESOLVE_AHEAD_STATS` is set: to stderr for `1`, else appended to
 /// the file that it names (`write_debug_line`).
 fn debug_log(line: std::fmt::Arguments<'_>) {
-    static TO: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    let Some(to) = TO.get_or_init(|| std::env::var("GOPORT_RESOLVE_AHEAD_STATS").ok()) else {
+    if cfg!(target_family = "wasm") {
+        return;
+    }
+    static TO: goport_cell::once::OnceLock<Option<String>> = goport_cell::once::OnceLock::new();
+    let Some(to) = TO.get_or_init(|| crate::switch::var("GOPORT_RESOLVE_AHEAD_STATS")) else {
         return;
     };
     write_debug_line(to, line);
@@ -481,19 +494,19 @@ fn worker_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    std::env::var("GOPORT_RESOLVE_AHEAD_THREADS")
-        .ok()
+    crate::switch::var("GOPORT_RESOLVE_AHEAD_THREADS")
         .and_then(|value| value.parse().ok())
         .unwrap_or_else(|| {
             crate::program::ThreadBudget::current()
-                .parse_threads(false)
+                .threads(false)
                 .saturating_sub(1)
         })
 }
 
 /// The workers of the process, once a load started them
 /// (`Workers::get`).
-static WORKERS: std::sync::OnceLock<Option<&'static Workers>> = std::sync::OnceLock::new();
+static WORKERS: goport_cell::once::OnceLock<Option<&'static Workers>> =
+    goport_cell::once::OnceLock::new();
 
 /// Drops `value` on a resolve-ahead worker when a load started the workers
 /// (they wait between loads), else here. The language server's loads take
@@ -646,7 +659,7 @@ impl Workers {
                 let started = std::thread::Builder::new()
                     .name("goport-resolve".to_string())
                     .stack_size(crate::gostd::stack::max_stack_size())
-                    .spawn(move || run_worker(workers));
+                    .spawn(crate::core::thread_main(move || run_worker(workers)));
                 if started.is_ok() {
                     workers.count.fetch_add(1, Ordering::Relaxed);
                 }
@@ -853,7 +866,7 @@ struct Job {
     closed: AtomicBool,
     /// The workers that left this job.
     left: AtomicUsize,
-    answers: Arc<SharedResolutionCache>,
+    answers: OfThreads<SharedResolutionCache>,
     view: WorkerView,
     /// The OS lookups of the workers, as the host's per-snapshot cache
     /// keeps the loader's.
@@ -893,6 +906,7 @@ fn run_job(job: &Arc<Job>) {
     resolver.caches.shared = Some(SharedResolutionLink {
         cache: job.answers.clone(),
         publish: true,
+        by_root: false,
     });
     let current = Cell::new(None);
     let _ = crate::core::go_recover(|| {
@@ -1013,15 +1027,29 @@ impl KeptPackageJsons {
 /// (`AheadCall::Shared`), which the answers of the job share: the loader
 /// checks it once per load. The host's snapshot keeps the lookups after the
 /// load (`AheadLookups`).
-#[derive(Default)]
 struct WorkerStats {
-    file_exists: [Mutex<FxHashMap<String, bool>>; STAT_SHARDS],
+    file_exists: StatShards<bool>,
     /// The answer, and its call when the name is its path (`AheadCall`).
-    directory_exists: [Mutex<FxHashMap<String, (bool, Option<Arc<AheadCall>>)>>; STAT_SHARDS],
-    realpath: [Mutex<FxHashMap<String, (String, Arc<AheadCall>)>>; STAT_SHARDS],
+    directory_exists: StatShards<(bool, Option<Arc<AheadCall>>)>,
+    realpath: StatShards<(String, Arc<AheadCall>)>,
 }
 
 const STAT_SHARDS: usize = 16;
+type StatShards<V> = [Mutex<FxHashMap<String, V>>; STAT_SHARDS];
+
+impl Default for WorkerStats {
+    // SIZE: loops. `derive(Default)` writes the code of each shard.
+    fn default() -> Self {
+        fn shards<V>() -> StatShards<V> {
+            std::array::from_fn(|_| Mutex::default())
+        }
+        Self {
+            file_exists: shards(),
+            directory_exists: shards(),
+            realpath: shards(),
+        }
+    }
+}
 
 impl WorkerStats {
     /// `closed` is the job's flag (`Job::closed`): a closed job stores no
@@ -1050,7 +1078,7 @@ impl WorkerStats {
 
     /// Takes and frees each shard lock once (`Workers::end`).
     fn wait_for_stores(&self) {
-        fn each<V>(shards: &[Mutex<FxHashMap<String, V>>; STAT_SHARDS]) {
+        fn each<V>(shards: &StatShards<V>) {
             for shard in shards {
                 drop(shard.lock());
             }
@@ -1091,7 +1119,7 @@ impl AheadLookups for WorkerStats {
 
 /// The locked shard of `path`.
 fn lock_shard<'s, V>(
-    shards: &'s [Mutex<FxHashMap<String, V>>; STAT_SHARDS],
+    shards: &'s StatShards<V>,
     path: &str,
 ) -> std::sync::MutexGuard<'s, FxHashMap<String, V>> {
     use std::hash::BuildHasher;
@@ -1107,7 +1135,7 @@ fn lock_shard<'s, V>(
 /// job's lookups as answers of its load, and an answer that a worker gets
 /// after the load is not one of them.
 fn cached<V: Clone>(
-    shards: &[Mutex<FxHashMap<String, V>>; STAT_SHARDS],
+    shards: &StatShards<V>,
     closed: &AtomicBool,
     path: &str,
     load: impl FnOnce() -> V,
@@ -1316,7 +1344,7 @@ impl Fs for AheadFs {
         self.os.stat(path)
     }
 
-    // Go: project/overlayfs.go:362 overlayFS.Realpath
+    // Go: project/overlayfs.go:365 overlayFS.Realpath
     fn realpath(&self, path: &str) -> String {
         let (real, call) = self.job.stats.realpath(&self.job.closed, path, || {
             let real = self.os.realpath(path);
@@ -1408,7 +1436,7 @@ fn sorted(paths: &FxHashSet<Path>) -> Vec<&str> {
 /// The fields of a resolved module, for `debug_check_answer`.
 fn describe(module: &ResolvedModule) -> String {
     format!(
-        "{} {} {} {} {} {:?} {} {} {:?}",
+        "{} {} {} {} {} {:?} {} {} {} {:?}",
         module.resolved_file_name,
         module.original_path,
         module.extension,
@@ -1417,6 +1445,7 @@ fn describe(module: &ResolvedModule) -> String {
         module.package_id,
         module.is_external_library_import,
         module.alternate_result,
+        module.unclaimed_content_mapper_file,
         module.resolution_diagnostics,
     )
 }
@@ -1427,6 +1456,7 @@ mod tests {
         AheadLookups, AheadQueue, Job, KeyList, ResolverConfig, Task, WorkerStats, WorkerView,
         Workers, run_task, write_debug_line,
     };
+    use crate::switch::OfThreads;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1449,7 +1479,7 @@ mod tests {
             known_files: Arc::default(),
             closed: AtomicBool::new(false),
             left: AtomicUsize::new(0),
-            answers: Arc::default(),
+            answers: OfThreads::default(),
             view: WorkerView {
                 current_directory: root.to_string(),
                 use_case_sensitive_file_names: true,
@@ -1458,10 +1488,11 @@ mod tests {
             },
             stats: Arc::default(),
             config: Arc::new(ResolverConfig {
-                options: crate::options::CompilerOptions::default(),
+                options: Arc::default(),
                 typings_location: String::new(),
                 project_name: String::new(),
                 extra_extensions: Vec::new(),
+                content_mapper_file_matcher: None,
                 current_directory: root.to_string(),
             }),
             inject_panic,

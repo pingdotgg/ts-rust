@@ -1,8 +1,9 @@
 //! Port of `ast/utilities.go` lines 3632-4564.
 
+use crate::gostd::slices::binary_search_func;
 use crate::prelude::*;
 
-// Go: ast/utilities.go:3773 IsNewExpressionTarget
+// Go: ast/utilities.go:3759 IsNewExpressionTarget
 pub fn is_new_expression_target(
     node: Node,
     include_element_access: bool,
@@ -17,7 +18,7 @@ pub fn is_new_expression_target(
     )
 }
 
-// Go: ast/utilities.go:3777 IsCallOrNewExpressionTarget
+// Go: ast/utilities.go:3763 IsCallOrNewExpressionTarget
 pub fn is_call_or_new_expression_target(
     node: Node,
     include_element_access: bool,
@@ -32,7 +33,7 @@ pub fn is_call_or_new_expression_target(
     )
 }
 
-// Go: ast/utilities.go:3781 IsTaggedTemplateTag
+// Go: ast/utilities.go:3767 IsTaggedTemplateTag
 pub fn is_tagged_template_tag(
     node: Node,
     include_element_access: bool,
@@ -47,7 +48,7 @@ pub fn is_tagged_template_tag(
     )
 }
 
-// Go: ast/utilities.go:3785 IsDecoratorTarget
+// Go: ast/utilities.go:3771 IsDecoratorTarget
 pub fn is_decorator_target(
     node: Node,
     include_element_access: bool,
@@ -62,7 +63,7 @@ pub fn is_decorator_target(
     )
 }
 
-// Go: ast/utilities.go:3789 IsJsxOpeningLikeElementTagName
+// Go: ast/utilities.go:3775 IsJsxOpeningLikeElementTagName
 pub fn is_jsx_opening_like_element_tag_name(
     node: Node,
     include_element_access: bool,
@@ -77,7 +78,7 @@ pub fn is_jsx_opening_like_element_tag_name(
     )
 }
 
-// Go: ast/utilities.go:3793 isCalleeWorker
+// Go: ast/utilities.go:3779 isCalleeWorker
 // PORT: Go func params become plain `fn` pointers; all callers pass package functions.
 pub fn is_callee_worker(
     node: Node,
@@ -94,16 +95,7 @@ pub fn is_callee_worker(
     if skip_past_outer_expressions {
         // Only skip outer expressions if the target is actually an expression node
         if is_expression(target) {
-            // PORT: Go OEKAll = OEKParentheses | OEKAssertions | OEKPartiallyEmittedExpressions |
-            // OEKExpressionsWithTypeArguments, with OEKAssertions = TypeAssertions | NonNullAssertions |
-            // Satisfies. flags.rs has no OEK_ALL, so it is built here.
-            let oek_all = OuterExpressionKinds::OEK_PARENTHESES
-                | OuterExpressionKinds::OEK_TYPE_ASSERTIONS
-                | OuterExpressionKinds::OEK_NON_NULL_ASSERTIONS
-                | OuterExpressionKinds::OEK_SATISFIES
-                | OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS
-                | OuterExpressionKinds::OEK_EXPRESSIONS_WITH_TYPE_ARGUMENTS;
-            target = skip_outer_expressions(target, oek_all);
+            target = skip_outer_expressions(target, OuterExpressionKinds::OEK_ALL);
         }
     }
     target.is_some()
@@ -112,19 +104,11 @@ pub fn is_callee_worker(
         && callee_selector(target.parent()) == target
 }
 
-// Go: ast/utilities.go:3815 IsRightSideOfQualifiedNameOrPropertyAccess
-// PERF: noderef1 G1. The parent and its kind and name are read through
-// one view (`NodeRef`).
+// Go: ast/utilities.go:3801 IsRightSideOfQualifiedNameOrPropertyAccess
 pub fn is_right_side_of_qualified_name_or_property_access(node: Node) -> bool {
-    is_right_side_of_qualified_name_or_property_access_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_right_side_of_qualified_name_or_property_access(node)`, where
-/// `parent` is the view of the parent of `node`.
-#[inline]
-pub fn is_right_side_of_qualified_name_or_property_access_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     match parent.kind() {
-        SyntaxKind::QualifiedName => return parent.node().right() == node,
+        SyntaxKind::QualifiedName => return parent.right() == node,
         SyntaxKind::PropertyAccessExpression => return parent.name() == node,
         SyntaxKind::MetaProperty => return parent.name() == node,
         _ => {}
@@ -132,7 +116,7 @@ pub fn is_right_side_of_qualified_name_or_property_access_of(node: Node, parent:
     false
 }
 
-// Go: ast/utilities.go:3828 ShouldTransformImportCall
+// Go: ast/utilities.go:3814 ShouldTransformImportCall
 pub fn should_transform_import_call(
     file_name: &str,
     options: &CompilerOptions,
@@ -147,17 +131,17 @@ pub fn should_transform_import_call(
     implied_node_format_for_emit < ModuleKind::ES2015
 }
 
-// Go: ast/utilities.go:3836 HasQuestionToken
+// Go: ast/utilities.go:3822 HasQuestionToken
 pub fn has_question_token(node: Node) -> bool {
     is_question_token(node.question_token())
 }
 
-// Go: ast/utilities.go:3840 IsJsxOpeningLikeElement
+// Go: ast/utilities.go:3826 IsJsxOpeningLikeElement
 pub fn is_jsx_opening_like_element(node: Node) -> bool {
     is_jsx_opening_element(node) || is_jsx_self_closing_element(node)
 }
 
-// Go: ast/utilities.go:3844 GetInvokedExpression
+// Go: ast/utilities.go:3830 GetInvokedExpression
 pub fn get_invoked_expression(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::TaggedTemplateExpression => node.tag(),
@@ -168,56 +152,23 @@ pub fn get_invoked_expression(node: Node) -> Node {
     }
 }
 
-// Go: ast/utilities.go:3859 IsCallOrNewExpression
+// Go: ast/utilities.go:3845 IsCallOrNewExpression
 pub fn is_call_or_new_expression(node: Node) -> bool {
     is_call_expression(node) || is_new_expression(node)
 }
 
-// Go: ast/utilities.go:3863 IndexOfNode
+// Go: ast/utilities.go:3849 IndexOfNode
 pub fn index_of_node(nodes: NodeSlice, node: Node) -> i32 {
-    // PORT: Go slices.BinarySearchFunc returns the first position whose element
-    // compares >= target. This lower-bound search keeps that exact position
-    // without copying the list.
-    // PERF: deferbody1. Go `CompareNodePositions` reads the target's `Loc` as
-    // a field at each step; here that read was a registry lookup, so it is
-    // read once. The comparison is `compare_node_positions`. Go compares
-    // nothing in an empty list, so a nil `node` gives -1 there, not a panic.
-    if nodes.is_empty() {
-        return -1;
-    }
-    let target = node.loc();
-    let compare = |n: Node| {
-        let r = n.loc();
-        let c = r.pos() - target.pos();
-        if c != 0 { c } else { r.end() - target.end() }
-    };
-    let (mut lo, mut hi) = (0, nodes.len());
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if compare(nodes.get(mid)) < 0 {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    if lo < nodes.len() && compare(nodes.get(lo)) == 0 {
-        return lo as i32;
-    }
-    -1
+    let (index, ok) = binary_search_func(&nodes, node, |&a, &b| compare_node_positions(a, b));
+    if ok { index as i32 } else { -1 }
 }
 
-// Go: ast/utilities.go:3871 CompareNodePositions
+// Go: ast/utilities.go:3857 CompareNodePositions
 pub fn compare_node_positions(n1: Node, n2: Node) -> i32 {
-    // PORT: inlined Go core.CompareTextRanges(n1.Loc, n2.Loc).
-    let (r1, r2) = (n1.loc(), n2.loc());
-    let c = r1.pos() - r2.pos();
-    if c != 0 {
-        return c;
-    }
-    r1.end() - r2.end()
+    compare_text_ranges(n1.loc(), n2.loc())
 }
 
-// Go: ast/utilities.go:3875 IsUnterminatedLiteral
+// Go: ast/utilities.go:3861 IsUnterminatedLiteral
 pub fn is_unterminated_literal(node: Node) -> bool {
     is_literal_kind(node.kind()) && node.token_flags().intersects(TokenFlags::UNTERMINATED)
         || is_template_literal_kind(node.kind())
@@ -225,52 +176,37 @@ pub fn is_unterminated_literal(node: Node) -> bool {
 }
 
 // Gets a value indicating whether a class element is either a static or an instance property declaration with an initializer.
-// Go: ast/utilities.go:3881 IsInitializedProperty
+// Go: ast/utilities.go:3867 IsInitializedProperty
 pub fn is_initialized_property(member: Node) -> bool {
     member.kind() == SyntaxKind::PropertyDeclaration && member.initializer().is_some()
 }
 
-// Go: ast/utilities.go:3886 IsTrivia
+// Go: ast/utilities.go:3872 IsTrivia
 pub fn is_trivia(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_TRIVIA_TOKEN as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_TRIVIA_TOKEN as u16)
+    SyntaxKind::FIRST_TRIVIA_TOKEN <= token && token <= SyntaxKind::LAST_TRIVIA_TOKEN
 }
 
-// Go: ast/utilities.go:3890 HasDecorators
+// Go: ast/utilities.go:3876 HasDecorators
 pub fn has_decorators(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::DECORATOR)
 }
 
-/// Go `hasFileNameImpl` (implements the Go `HasFileName` interface).
-/// PORT: `tspath.Path` is a Go string type, ported as `String`.
+/// Go `hasFileNameImpl` (it implements `HasFileName`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HasFileNameImpl {
     pub file_name: String,
-    pub path: String,
+    pub path: crate::frontend::tspath::Path,
 }
 
-// Go: ast/utilities.go:3899 NewHasFileName
+// Go: ast/utilities.go:3885 NewHasFileName
 pub fn new_has_file_name(file_name: &str, path: &str) -> HasFileNameImpl {
     HasFileNameImpl {
         file_name: file_name.to_string(),
-        path: path.to_string(),
+        path: crate::frontend::tspath::Path::from(path),
     }
 }
 
-impl HasFileNameImpl {
-    // Go: ast/utilities.go:3906 (*hasFileNameImpl).FileName
-    pub fn file_name(&self) -> String {
-        self.file_name.clone()
-    }
-
-    // Go: ast/utilities.go:3910 (*hasFileNameImpl).PathKey (ts#64159 renamed
-    // Path to PathKey)
-    pub fn path(&self) -> String {
-        self.path.clone()
-    }
-}
-
-// Go: ast/utilities.go:3914 GetSemanticJsxChildren
+// Go: ast/utilities.go:3900 GetSemanticJsxChildren
 pub fn get_semantic_jsx_children(children: &[Node]) -> Vec<Node> {
     children
         .iter()
@@ -284,7 +220,7 @@ pub fn get_semantic_jsx_children(children: &[Node]) -> Vec<Node> {
 }
 
 // Returns true if the node kind has a comment property.
-// Go: ast/utilities.go:3928 hasComment
+// Go: ast/utilities.go:3914 hasComment
 pub fn has_comment(kind: SyntaxKind) -> bool {
     matches!(
         kind,
@@ -314,31 +250,31 @@ pub fn has_comment(kind: SyntaxKind) -> bool {
     )
 }
 
-// Go: ast/utilities.go:3942 IsAssignmentPattern
+// Go: ast/utilities.go:3928 IsAssignmentPattern
 pub fn is_assignment_pattern(node: Node) -> bool {
     node.kind() == SyntaxKind::ArrayLiteralExpression
         || node.kind() == SyntaxKind::ObjectLiteralExpression
 }
 
-// Go: ast/utilities.go:3946 GetElementsOfBindingOrAssignmentPattern
-pub fn get_elements_of_binding_or_assignment_pattern(name: Node) -> Vec<Node> {
+// Go: ast/utilities.go:3932 GetElementsOfBindingOrAssignmentPattern
+pub fn get_elements_of_binding_or_assignment_pattern(name: Node) -> NodeSlice {
     match name.kind() {
         SyntaxKind::ObjectBindingPattern
         | SyntaxKind::ArrayBindingPattern
         | SyntaxKind::ArrayLiteralExpression => {
             // `a` in `{a}`
             // `a` in `[a]`
-            name.elements().to_vec()
+            name.elements()
         }
         SyntaxKind::ObjectLiteralExpression => {
             // `a` in `{a}`
-            name.properties().to_vec()
+            name.properties()
         }
-        _ => Vec::new(),
+        _ => NodeSlice::NIL,
     }
 }
 
-// Go: ast/utilities.go:3959 IsDeclarationBindingElement
+// Go: ast/utilities.go:3945 IsDeclarationBindingElement
 pub fn is_declaration_binding_element(binding_element: Node) -> bool {
     matches!(
         binding_element.kind(),
@@ -347,7 +283,7 @@ pub fn is_declaration_binding_element(binding_element: Node) -> bool {
 }
 
 /// Gets the name of an BindingOrAssignmentElement.
-// Go: ast/utilities.go:3971 GetTargetOfBindingOrAssignmentElement
+// Go: ast/utilities.go:3957 GetTargetOfBindingOrAssignmentElement
 pub fn get_target_of_binding_or_assignment_element(binding_element: Node) -> Node {
     if is_declaration_binding_element(binding_element) {
         // `a` in `let { a } = ...`
@@ -422,7 +358,7 @@ pub fn get_target_of_binding_or_assignment_element(binding_element: Node) -> Nod
     binding_element
 }
 
-// Go: ast/utilities.go:4041 TryGetPropertyNameOfBindingOrAssignmentElement
+// Go: ast/utilities.go:4027 TryGetPropertyNameOfBindingOrAssignmentElement
 pub fn try_get_property_name_of_binding_or_assignment_element(binding_element: Node) -> Node {
     match binding_element.kind() {
         SyntaxKind::BindingElement => {
@@ -473,7 +409,7 @@ pub fn try_get_property_name_of_binding_or_assignment_element(binding_element: N
 /// propagation of `TransformFlags.ContainsObjectRestOrSpread` since it isn't propagated by default in
 /// ObjectLiteralExpression and ArrayLiteralExpression since we do not know whether they belong to an
 /// AssignmentPattern at the time the nodes are parsed.
-// Go: ast/utilities.go:4094 ContainsObjectRestOrSpread
+// Go: ast/utilities.go:4080 ContainsObjectRestOrSpread
 pub fn contains_object_rest_or_spread(node: Node) -> bool {
     if node
         .subtree_facts()
@@ -510,17 +446,17 @@ pub fn contains_object_rest_or_spread(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:4118 IsEmptyObjectLiteral
+// Go: ast/utilities.go:4104 IsEmptyObjectLiteral
 pub fn is_empty_object_literal(expression: Node) -> bool {
     is_object_literal_expression(expression) && expression.properties().len() == 0
 }
 
-// Go: ast/utilities.go:4122 IsEmptyArrayLiteral
+// Go: ast/utilities.go:4108 IsEmptyArrayLiteral
 pub fn is_empty_array_literal(expression: Node) -> bool {
     is_array_literal_expression(expression) && expression.elements().len() == 0
 }
 
-// Go: ast/utilities.go:4126 GetRestIndicatorOfBindingOrAssignmentElement
+// Go: ast/utilities.go:4112 GetRestIndicatorOfBindingOrAssignmentElement
 pub fn get_rest_indicator_of_binding_or_assignment_element(binding_element: Node) -> Node {
     match binding_element.kind() {
         SyntaxKind::Parameter => binding_element.dot_dot_dot_token(),
@@ -530,7 +466,7 @@ pub fn get_rest_indicator_of_binding_or_assignment_element(binding_element: Node
     }
 }
 
-// Go: ast/utilities.go:4138 IsJSDocNameReferenceContext
+// Go: ast/utilities.go:4124 IsJSDocNameReferenceContext
 pub fn is_js_doc_name_reference_context(node: Node) -> bool {
     node.flags().intersects(NodeFlags::JS_DOC)
         && find_ancestor(node, &|node: Node| {
@@ -540,13 +476,13 @@ pub fn is_js_doc_name_reference_context(node: Node) -> bool {
 }
 
 // GetJSDocRoot returns the containing JSDoc node for a node inside a JSDoc comment.
-// Go: ast/utilities.go:4145 GetJSDocRoot
+// Go: ast/utilities.go:4131 GetJSDocRoot
 pub fn get_js_doc_root(node: Node) -> Node {
     find_ancestor(node.parent(), &|n: Node| n.kind() == SyntaxKind::JsDoc)
 }
 
 // GetJSDocHost returns the declaration that the JSDoc comment containing the given node is attached to.
-// Go: ast/utilities.go:4152 GetJSDocHost
+// Go: ast/utilities.go:4138 GetJSDocHost
 pub fn get_js_doc_host(node: Node) -> Node {
     let js_doc = get_js_doc_root(node);
     if js_doc.is_nil() {
@@ -557,7 +493,7 @@ pub fn get_js_doc_host(node: Node) -> Node {
 
 // GetHostSignatureFromJSDoc returns the function-like declaration that hosts the JSDoc comment
 // containing the given node. This is used to resolve @link references to parameters.
-// Go: ast/utilities.go:4162 GetHostSignatureFromJSDoc
+// Go: ast/utilities.go:4148 GetHostSignatureFromJSDoc
 pub fn get_host_signature_from_js_doc(node: Node) -> Node {
     let host = get_js_doc_host(node);
     if host.is_nil() {
@@ -579,7 +515,7 @@ pub fn get_host_signature_from_js_doc(node: Node) -> Node {
 // Finds the declaration that owns the JSDoc for a function-like node.
 // Keep these hosts aligned with JSDoc parameter reparsing so unmatched @param diagnostics use the same attachment rules.
 // Keep in sync with getNextJSDocCommentLocation in the API's src/ast/jsdoc.ts
-// Go: ast/utilities.go:4180 GetNextJSDocCommentLocation
+// Go: ast/utilities.go:4166 GetNextJSDocCommentLocation
 pub fn get_next_js_doc_comment_location(node: Node) -> Node {
     let parent = node.parent();
     if parent.is_some() {
@@ -603,12 +539,12 @@ pub fn get_next_js_doc_comment_location(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:4195 IsImportOrImportEqualsDeclaration
+// Go: ast/utilities.go:4181 IsImportOrImportEqualsDeclaration
 pub fn is_import_or_import_equals_declaration(node: Node) -> bool {
     is_import_declaration(node) || is_import_equals_declaration(node)
 }
 
-// Go: ast/utilities.go:4199 IsPrimitiveLiteralValue
+// Go: ast/utilities.go:4185 IsPrimitiveLiteralValue
 pub fn is_primitive_literal_value(node: Node, include_big_int: bool) -> bool {
     match node.kind() {
         SyntaxKind::TrueKeyword
@@ -631,7 +567,7 @@ pub fn is_primitive_literal_value(node: Node, include_big_int: bool) -> bool {
     }
 }
 
-// Go: ast/utilities.go:4222 HasInferredType
+// Go: ast/utilities.go:4208 HasInferredType
 pub fn has_inferred_type(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -652,23 +588,22 @@ pub fn has_inferred_type(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:4246 IsKeyword
+// Go: ast/utilities.go:4232 IsKeyword
 pub fn is_keyword(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_KEYWORD as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_KEYWORD as u16)
+    SyntaxKind::FIRST_KEYWORD <= token && token <= SyntaxKind::LAST_KEYWORD
 }
 
-// Go: ast/utilities.go:4250 IsNonContextualKeyword
+// Go: ast/utilities.go:4236 IsNonContextualKeyword
 pub fn is_non_contextual_keyword(token: SyntaxKind) -> bool {
     is_keyword(token) && !is_contextual_keyword(token)
 }
 
-// Go: ast/utilities.go:4254 HasModifier
+// Go: ast/utilities.go:4240 HasModifier
 pub fn has_modifier(node: Node, flags: ModifierFlags) -> bool {
     node.modifier_flags().intersects(flags)
 }
 
-// Go: ast/utilities.go:4258 IsExpandoInitializer
+// Go: ast/utilities.go:4244 IsExpandoInitializer
 pub fn is_expando_initializer(declaration: Node, initializer: Node) -> bool {
     if initializer.is_nil() {
         return false;
@@ -685,12 +620,12 @@ pub fn is_expando_initializer(declaration: Node, initializer: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:4271 GetContainingFunction
+// Go: ast/utilities.go:4257 GetContainingFunction
 pub fn get_containing_function(node: Node) -> Node {
     find_ancestor(node.parent(), &is_function_like)
 }
 
-// Go: ast/utilities.go:4275 ImportFromModuleSpecifier
+// Go: ast/utilities.go:4261 ImportFromModuleSpecifier
 pub fn import_from_module_specifier(node: Node) -> Node {
     let result = try_get_import_from_module_specifier(node);
     if result.is_some() {
@@ -699,7 +634,7 @@ pub fn import_from_module_specifier(node: Node) -> Node {
     crate::gostd::debug::fail_bad_syntax_kind(node.parent().kind(), None)
 }
 
-// Go: ast/utilities.go:4283 TryGetImportFromModuleSpecifier
+// Go: ast/utilities.go:4269 TryGetImportFromModuleSpecifier
 pub fn try_get_import_from_module_specifier(node: Node) -> Node {
     match node.parent().kind() {
         SyntaxKind::ImportDeclaration
@@ -730,20 +665,19 @@ pub fn try_get_import_from_module_specifier(node: Node) -> Node {
     }
 }
 
-// Go: ast/utilities.go:4306 IsImplicitlyExportedJSDocDeclaration
+// Go: ast/utilities.go:4292 IsImplicitlyExportedJSDocDeclaration
+// PERF: Go tests the file first. The node answers it without a read of the
+// file, and nearly always with false.
 pub fn is_implicitly_exported_js_doc_declaration(node: Node) -> bool {
-    if !is_source_file(node.parent()) || !is_external_or_common_js_module(node.parent()) {
-        return false;
-    }
-    if is_js_type_alias_declaration(node) {
-        return true;
-    }
-    // A reparsed ModuleDeclaration synthesized from a JSDoc @typedef/@callback
-    // dotted name should also be treated as implicitly exported in modules.
-    is_module_declaration(node) && node.flags().intersects(NodeFlags::REPARSED)
+    (is_js_type_alias_declaration(node)
+        // A reparsed ModuleDeclaration synthesized from a JSDoc @typedef/@callback
+        // dotted name should also be treated as implicitly exported in modules.
+        || is_module_declaration(node) && node.flags().intersects(NodeFlags::REPARSED))
+        && is_source_file(node.parent())
+        && is_external_or_common_js_module(node.parent())
 }
 
-// Go: ast/utilities.go:4318 HasContextSensitiveParameters
+// Go: ast/utilities.go:4304 HasContextSensitiveParameters
 pub fn has_context_sensitive_parameters(node: Node) -> bool {
     // Functions with type parameters are not context sensitive.
     // PORT: Go `node.TypeParameters() == nil`. The Go parser stores a nil Nodes
@@ -757,14 +691,8 @@ pub fn has_context_sensitive_parameters(node: Node) -> bool {
         if !is_arrow_function(node) {
             // If the first parameter is not an explicit 'this' parameter, then the function has
             // an implicit 'this' parameter which is subject to contextual typing.
-            // Go: core.FirstOrNil(node.Parameters())
-            let parameters = node.parameters();
-            let parameter = if parameters.is_empty() {
-                Node::NIL
-            } else {
-                parameters.get(0)
-            };
-            if parameter.is_nil() || !is_this_parameter(parameter) {
+            let parameter = node.parameters().first().unwrap_or_default();
+            if !is_this_parameter(parameter) {
                 return node.flags().intersects(NodeFlags::CONTAINS_THIS);
             }
         }
@@ -772,12 +700,7 @@ pub fn has_context_sensitive_parameters(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:4337 IsInfinityOrNaNString
-pub fn is_infinity_or_na_n_string(name: &str) -> bool {
-    name == "Infinity" || name == "-Infinity" || name == "NaN"
-}
-
-// Go: ast/utilities.go:4341 GetFirstConstructorWithBody
+// Go: ast/utilities.go:4327 GetFirstConstructorWithBody
 pub fn get_first_constructor_with_body(node: Node) -> Node {
     for member in node.members().iter() {
         if is_constructor_declaration(member) && node_is_present(member.body()) {
@@ -788,11 +711,9 @@ pub fn get_first_constructor_with_body(node: Node) -> Node {
 }
 
 // Returns true for nodes that are considered executable for the purposes of unreachable code detection.
-// Go: ast/utilities.go:4351 IsPotentiallyExecutableNode
+// Go: ast/utilities.go:4337 IsPotentiallyExecutableNode
 pub fn is_potentially_executable_node(node: Node) -> bool {
-    if (SyntaxKind::FIRST_STATEMENT as u16) <= (node.kind() as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_STATEMENT as u16)
-    {
+    if SyntaxKind::FIRST_STATEMENT <= node.kind() && node.kind() <= SyntaxKind::LAST_STATEMENT {
         if is_variable_statement(node) {
             let declaration_list = node.declaration_list();
             if get_combined_node_flags(declaration_list).intersects(NodeFlags::BLOCK_SCOPED) {
@@ -806,17 +727,17 @@ pub fn is_potentially_executable_node(node: Node) -> bool {
     is_class_declaration(node) || is_enum_declaration(node) || is_module_declaration(node)
 }
 
-// Go: ast/utilities.go:4368 HasAbstractModifier
+// Go: ast/utilities.go:4354 HasAbstractModifier
 pub fn has_abstract_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::ABSTRACT)
 }
 
-// Go: ast/utilities.go:4372 HasAmbientModifier
+// Go: ast/utilities.go:4358 HasAmbientModifier
 pub fn has_ambient_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::AMBIENT)
 }
 
-// Go: ast/utilities.go:4376 NodeCanBeDecorated
+// Go: ast/utilities.go:4362 NodeCanBeDecorated
 pub fn node_can_be_decorated(
     use_legacy_decorators: bool,
     node: Node,
@@ -873,7 +794,7 @@ pub fn node_can_be_decorated(
     false
 }
 
-// Go: ast/utilities.go:4410 ClassOrConstructorParameterIsDecorated
+// Go: ast/utilities.go:4396 ClassOrConstructorParameterIsDecorated
 pub fn class_or_constructor_parameter_is_decorated(
     use_legacy_decorators: bool,
     node: Node,
@@ -885,7 +806,7 @@ pub fn class_or_constructor_parameter_is_decorated(
     constructor.is_some() && child_is_decorated(use_legacy_decorators, constructor, node)
 }
 
-// Go: ast/utilities.go:4418 ClassElementOrClassElementParameterIsDecorated
+// Go: ast/utilities.go:4404 ClassElementOrClassElementParameterIsDecorated
 pub fn class_element_or_class_element_parameter_is_decorated(
     use_legacy_decorators: bool,
     node: Node,
@@ -893,7 +814,7 @@ pub fn class_element_or_class_element_parameter_is_decorated(
 ) -> bool {
     let mut parameters = NodeList::NIL;
     if is_accessor(node) {
-        let decls = get_all_accessor_declarations(&parent.members().to_vec(), node);
+        let decls = get_all_accessor_declarations(&parent.members(), node);
         let mut first_accessor_with_decorators = Node::NIL;
         if has_decorators(decls.first_accessor) {
             first_accessor_with_decorators = decls.first_accessor;
@@ -925,7 +846,7 @@ pub fn class_element_or_class_element_parameter_is_decorated(
     false
 }
 
-// Go: ast/utilities.go:4453 NodeIsDecorated
+// Go: ast/utilities.go:4439 NodeIsDecorated
 pub fn node_is_decorated(
     use_legacy_decorators: bool,
     node: Node,
@@ -935,7 +856,7 @@ pub fn node_is_decorated(
     has_decorators(node) && node_can_be_decorated(use_legacy_decorators, node, parent, grandparent)
 }
 
-// Go: ast/utilities.go:4457 NodeOrChildIsDecorated
+// Go: ast/utilities.go:4443 NodeOrChildIsDecorated
 pub fn node_or_child_is_decorated(
     use_legacy_decorators: bool,
     node: Node,
@@ -946,7 +867,7 @@ pub fn node_or_child_is_decorated(
         || child_is_decorated(use_legacy_decorators, node, parent)
 }
 
-// Go: ast/utilities.go:4461 ChildIsDecorated
+// Go: ast/utilities.go:4447 ChildIsDecorated
 pub fn child_is_decorated(use_legacy_decorators: bool, node: Node, parent: Node) -> bool {
     match node.kind() {
         SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => node
@@ -971,7 +892,7 @@ pub struct AllAccessorDeclarations {
     pub get_accessor: Node,
 }
 
-// Go: ast/utilities.go:4485 GetAllAccessorDeclarationsForDeclaration
+// Go: ast/utilities.go:4471 GetAllAccessorDeclarationsForDeclaration
 pub fn get_all_accessor_declarations_for_declaration(
     accessor: Node,
     declarations_of_symbol: &[Node],
@@ -981,7 +902,7 @@ pub fn get_all_accessor_declarations_for_declaration(
     } else if accessor.kind() == SyntaxKind::GetAccessor {
         SyntaxKind::SetAccessor
     } else {
-        panic!("Unexpected node kind {:?}", accessor.kind());
+        panic!("Unexpected node kind \"Kind{:?}\"", accessor.kind());
     };
     // otherAccessor := GetDeclarationOfKind(c.getSymbolOfDeclaration(accessor), otherKind)
     let mut other_accessor = Node::NIL;
@@ -1024,7 +945,7 @@ pub fn get_all_accessor_declarations_for_declaration(
     }
 }
 
-// Go: ast/utilities.go:4535 GetAllAccessorDeclarations
+// Go: ast/utilities.go:4521 GetAllAccessorDeclarations
 pub fn get_all_accessor_declarations(
     parent_declarations: &[Node],
     accessor: Node,
@@ -1049,7 +970,7 @@ pub fn get_all_accessor_declarations(
     get_all_accessor_declarations_for_declaration(accessor, &matches)
 }
 
-// Go: ast/utilities.go:4556 IsAsyncFunction
+// Go: ast/utilities.go:4542 IsAsyncFunction
 pub fn is_async_function(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::FunctionDeclaration
@@ -1069,7 +990,7 @@ pub fn is_async_function(node: Node) -> bool {
 /// as it assumes a rest argument can only be an array type (either T[], or Array<T>).
 ///
 /// @param node The type node.
-// Go: ast/utilities.go:4573 GetRestParameterElementType
+// Go: ast/utilities.go:4559 GetRestParameterElementType
 pub fn get_rest_parameter_element_type(node: Node) -> Node {
     if node.is_nil() {
         return node;
@@ -1078,18 +999,12 @@ pub fn get_rest_parameter_element_type(node: Node) -> Node {
         return node.element_type();
     }
     if node.kind() == SyntaxKind::TypeReference && !node.type_argument_list().is_nil() {
-        // Go: core.FirstOrNil(TypeArguments.Nodes)
-        let type_arguments = node.type_argument_list().nodes();
-        return if type_arguments.is_empty() {
-            Node::NIL
-        } else {
-            type_arguments.get(0)
-        };
+        return node.type_arguments().first().unwrap_or_default();
     }
     Node::NIL
 }
 
-// Go: ast/utilities.go:4586 TagNamesAreEquivalent
+// Go: ast/utilities.go:4572 TagNamesAreEquivalent
 pub fn tag_names_are_equivalent(lhs: Node, rhs: Node) -> bool {
     if lhs.kind() != rhs.kind() {
         return false;
@@ -1110,7 +1025,7 @@ pub fn tag_names_are_equivalent(lhs: Node, rhs: Node) -> bool {
     panic!("Unhandled case in TagNamesAreEquivalent");
 }
 
-// Go: ast/utilities.go:4605 IsTagName
+// Go: ast/utilities.go:4591 IsTagName
 pub fn is_tag_name(node: Node) -> bool {
     node.parent().is_some() && is_js_doc_tag(node.parent()) && node.parent().tag_name() == node
 }
@@ -1119,7 +1034,7 @@ pub fn is_tag_name(node: Node) -> bool {
 // related to a declaration.  So, if we have 'import x = require("something")'
 // then we want 'something' to be in the name table.  Similarly, if we have
 // "a['propname']" then we want to store "propname" in the name table.
-// Go: ast/utilities.go:4613 literalIsName
+// Go: ast/utilities.go:4599 literalIsName
 pub fn literal_is_name(node: Node) -> bool {
     is_declaration_name(node)
         || node.parent().kind() == SyntaxKind::ExternalModuleReference
@@ -1127,7 +1042,7 @@ pub fn literal_is_name(node: Node) -> bool {
         || is_literal_computed_property_declaration_name(node)
 }
 
-// Go: ast/utilities.go:4620 isArgumentOfElementAccessExpression
+// Go: ast/utilities.go:4606 isArgumentOfElementAccessExpression
 pub fn is_argument_of_element_access_expression(node: Node) -> bool {
     node.is_some()
         && node.parent().is_some()
@@ -1137,7 +1052,7 @@ pub fn is_argument_of_element_access_expression(node: Node) -> bool {
 
 // If the given node is part of a subtree of JSDoc nodes that have been cloned into a reparsed construct,
 // return the corresponding reparsed clone in the subtree. Otherwise, just return the node.
-// Go: ast/utilities.go:4628 GetReparsedNodeForNode
+// Go: ast/utilities.go:4614 GetReparsedNodeForNode
 pub fn get_reparsed_node_for_node(node: Node) -> Node {
     if node.is_some()
         && node.flags().intersects(NodeFlags::JS_DOC)
@@ -1149,15 +1064,13 @@ pub fn get_reparsed_node_for_node(node: Node) -> Node {
             && !info.reparsed_clones.is_empty()
         {
             let reparsed_clones: &[Node] = &info.reparsed_clones;
-            // PORT: Go slices.BinarySearchFunc: first position whose element compares >= node.
-            let mut pos = reparsed_clones.partition_point(|c| compare_node_positions(*c, node) < 0);
-            let found = pos < reparsed_clones.len()
-                && compare_node_positions(reparsed_clones[pos], node) == 0;
+            let (mut pos, found) =
+                binary_search_func(reparsed_clones, node, |&a, &b| compare_node_positions(a, b));
             if !found && pos > 0 {
                 pos -= 1;
             }
             let candidate = reparsed_clones[pos];
-            if text_range_contained_by(node.loc(), candidate.loc()) {
+            if node.loc().contained_by(candidate.loc()) {
                 let reparsed = find_clone_in_node(candidate, node);
                 if reparsed.is_some() {
                     return reparsed;
@@ -1168,13 +1081,7 @@ pub fn get_reparsed_node_for_node(node: Node) -> Node {
     node
 }
 
-// PORT: Go `core.TextRange.ContainedBy` (`t2.pos <= t.pos && t2.end >= t.end`), inlined
-// here so this file does not depend on a TextRange method name.
-fn text_range_contained_by(t: TextRange, t2: TextRange) -> bool {
-    t2.pos() <= t.pos() && t2.end() >= t.end()
-}
-
-// Go: ast/utilities.go:4646 findCloneInNode
+// Go: ast/utilities.go:4632 findCloneInNode
 // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs only for a JSDoc node
 // with a reparsed clone.
 #[inline(never)]
@@ -1189,7 +1096,7 @@ fn find_clone_in_node(mut node: Node, original: Node) -> Node {
         let current = node;
         let mut next = Node::NIL;
         let found_containing_child = current.for_each_child(&mut |n: Node| -> bool {
-            if text_range_contained_by(original.loc(), n.loc()) {
+            if original.loc().contained_by(n.loc()) {
                 next = n;
                 return true;
             }
@@ -1202,20 +1109,20 @@ fn find_clone_in_node(mut node: Node, original: Node) -> Node {
     }
 }
 
-// Go: ast/utilities.go:4664 IsExpandoPropertyDeclaration
+// Go: ast/utilities.go:4650 IsExpandoPropertyDeclaration
 pub fn is_expando_property_declaration(node: Node) -> bool {
     node.is_some() && is_binary_expression(node)
 }
 
 // IsSuperProperty checks if a node is super.x or super[x].
-// Go: ast/utilities.go:4669 IsSuperProperty
+// Go: ast/utilities.go:4655 IsSuperProperty
 pub fn is_super_property(node: Node) -> bool {
     (is_property_access_expression(node) || is_element_access_expression(node))
         && node.expression().kind() == SyntaxKind::SuperKeyword
 }
 
 // Indicates whether a node is a potential source of an assigned name for a class, function, or arrow function.
-// Go: ast/utilities.go:4675 IsNamedEvaluationSource
+// Go: ast/utilities.go:4661 IsNamedEvaluationSource
 pub fn is_named_evaluation_source(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::PropertyAssignment => return !is_proto_setter(node.name()),
@@ -1253,14 +1160,9 @@ pub fn is_named_evaluation_source(node: Node) -> bool {
 // Per the ECMA-262 spec, this only matters for property assignments whose name is
 // the Identifier `__proto__`, or the string literal `"__proto__"`, but not for
 // computed property names.
-// Go: ast/utilities.go:4704 IsProtoSetter
+// Go: ast/utilities.go:4690 IsProtoSetter
 pub fn is_proto_setter(node: Node) -> bool {
     (is_identifier(node) || is_string_literal(node)) && node.text() == "__proto__"
-}
-
-// Go: ast/utilities.go:4708 IsStringLiteralLikeType (ts#63931)
-pub fn is_string_literal_like_type(node: Node) -> bool {
-    node.kind() == SyntaxKind::LiteralType && is_string_literal_like(node.literal())
 }
 
 #[cfg(test)]

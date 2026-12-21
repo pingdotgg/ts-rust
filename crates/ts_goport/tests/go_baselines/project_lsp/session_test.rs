@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ts_goport::flags::ScriptKind;
@@ -61,7 +62,7 @@ fn p1_uri(rel: &str) -> String {
 // ---------------------------------------------------------------------------
 
 child_test! {
-    // Go: session_test.go:44 TestSession/DidOpenFile/create configured project
+    // Go: session_test.go:25 TestSession/DidOpenFile/create configured project
     fn did_open_file_create_configured_project() {
         let (session, _) = projecttestutil::setup(default_files());
         assert_eq!(projects_len(&session), 0);
@@ -73,7 +74,7 @@ child_test! {
         let configured_project = session
             .snapshot()
             .project_collection
-            .configured_project(&tspath::Path("/home/projects/ts/p1/tsconfig.json".into()));
+            .configured_project(&tspath::Path::from("/home/projects/ts/p1/tsconfig.json"));
         assert!(configured_project.is_some());
 
         // Get language service to access the program
@@ -84,7 +85,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:66 TestSession/DidOpenFile/create inferred project
+    // Go: session_test.go:25 TestSession/DidOpenFile/create inferred project
     fn did_open_file_create_inferred_project() {
         let (session, _) = projecttestutil::setup(default_files());
 
@@ -97,7 +98,7 @@ child_test! {
         let snapshot = session.snapshot();
         let configured_project = snapshot
             .project_collection
-            .configured_project(&tspath::Path("/home/projects/ts/p1/tsconfig.json".into()));
+            .configured_project(&tspath::Path::from("/home/projects/ts/p1/tsconfig.json"));
         let inferred_project = snapshot.project_collection.inferred_project();
         assert!(configured_project.is_some());
         assert!(inferred_project.is_some());
@@ -105,7 +106,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:83 TestSession/DidOpenFile/inferred project for in-memory files
+    // Go: session_test.go:25 TestSession/DidOpenFile/inferred project for in-memory files
     fn did_open_file_inferred_project_for_in_memory_files() {
         let (session, _) = projecttestutil::setup(default_files());
 
@@ -119,7 +120,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:97 TestSession/DidOpenFile/inferred project JS file
+    // Go: session_test.go:25 TestSession/DidOpenFile/inferred project JS file
     fn did_open_file_inferred_project_js_file() {
         let js_files = files(&[("/home/projects/TS/p1/index.js", r#"import { x } from "./x";"#)]);
         let (session, _) = projecttestutil::setup(js_files);
@@ -139,7 +140,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:116 TestSession/DidOpenFile/inferred project extensionless file
+    // Go: session_test.go:25 TestSession/DidOpenFile/inferred project extensionless file
     fn did_open_file_inferred_project_extensionless_file() {
         let script_files = files(&[("/home/projects/TS/p1/script", "const x = 1;")]);
         let (session, _) = projecttestutil::setup(script_files);
@@ -163,7 +164,36 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:116 TestSession/watchChange and didOpen in same batch rebuilds program
+    // Go: session_test.go:25 TestSession/DidOpenFile/inferred project with URL imports containing query or fragment
+    fn did_open_file_inferred_project_with_url_imports_containing_query_or_fragment() {
+        const CONTENT: &str = "import \"https://esm.sh/preact?dev\";\nimport \"https://esm.sh/preact#main\";";
+        // The typings cache must exist for the extra typings-location resolution pass to run.
+        let typings_file = format!(
+            "{}/node_modules/@types/somelib/index.d.ts",
+            projecttestutil::TEST_TYPINGS_LOCATION
+        );
+        let (session, _) = projecttestutil::setup(files(&[
+            ("/home/projects/TS/p1/index.ts", CONTENT),
+            (typings_file.as_str(), "export const x: number;"),
+        ]));
+
+        open(&session, &p1_uri("index.ts"), CONTENT);
+
+        let program = program(&session, &p1_uri("index.ts"));
+        let file = program.get_source_file(&p1("index.ts")).expect("index.ts");
+        assert_eq!(file.imports.len(), 2);
+        for import in file.imports.iter() {
+            assert!(
+                !program
+                    .get_resolved_module_from_module_specifier(&*file, import)
+                    .is_some_and(|module| module.is_resolved())
+            );
+        }
+    }
+}
+
+child_test! {
+    // Go: session_test.go:25 TestSession/watchChange and didOpen in same batch rebuilds program
     fn watch_change_and_did_open_in_same_batch_rebuilds_program() {
         let files = files(&[
             (
@@ -211,7 +241,7 @@ child_test! {
 // ---------------------------------------------------------------------------
 
 child_test! {
-    // Go: session_test.go:162 TestSession/DidChangeFile/update file and program
+    // Go: session_test.go:25 TestSession/DidChangeFile/update file and program
     fn did_change_file_update_file_and_program() {
         let (session, _) = projecttestutil::setup(default_files());
 
@@ -230,7 +260,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:199 TestSession/DidChangeFile/update untitled file
+    // Go: session_test.go:25 TestSession/DidChangeFile/update untitled file
     fn did_change_file_update_untitled_file() {
         let (session, _) = projecttestutil::setup(default_files());
 
@@ -250,7 +280,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:237 TestSession/DidChangeFile/unchanged source files are reused
+    // Go: session_test.go:25 TestSession/DidChangeFile/unchanged source files are reused
     fn did_change_file_unchanged_source_files_are_reused() {
         let (session, _) = projecttestutil::setup(default_files());
 
@@ -265,12 +295,12 @@ child_test! {
 
         // Unchanged file should be reused
         let index_file_after = program_after.get_source_file(&p1("src/index.ts")).unwrap();
-        assert!(Rc::ptr_eq(&index_file_after, &index_file_before));
+        assert!(Arc::ptr_eq(&index_file_after, &index_file_before));
     }
 }
 
 child_test! {
-    // Go: session_test.go:274 TestSession/DidChangeFile/change can pull in new files
+    // Go: session_test.go:25 TestSession/DidChangeFile/change can pull in new files
     fn did_change_file_change_can_pull_in_new_files() {
         let mut files = default_files();
         files.insert("/home/projects/TS/p1/y.ts".into(), "export const y = 2;".into());
@@ -299,7 +329,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:314 TestSession/DidChangeFile/single-file change followed by config change reloads program
+    // Go: session_test.go:25 TestSession/DidChangeFile/single-file change followed by config change reloads program
     fn did_change_file_single_file_change_followed_by_config_change_reloads_program() {
         let mut files = default_files();
         files.insert(
@@ -375,14 +405,14 @@ fn delete_close_recreate(files: FileMap) {
 }
 
 child_test! {
-    // Go: session_test.go:380 TestSession/DidCloseFile/Configured projects/delete a file, close it, recreate it
+    // Go: session_test.go:25 TestSession/DidCloseFile/Configured projects/delete a file, close it, recreate it
     fn did_close_file_configured_projects_delete_a_file_close_it_recreate_it() {
         delete_close_recreate(default_files());
     }
 }
 
 child_test! {
-    // Go: session_test.go:411 TestSession/DidCloseFile/Inferred projects/delete a file, close it, recreate it
+    // Go: session_test.go:25 TestSession/DidCloseFile/Inferred projects/delete a file, close it, recreate it
     fn did_close_file_inferred_projects_delete_a_file_close_it_recreate_it() {
         let mut files = default_files();
         files.remove("/home/projects/TS/p1/tsconfig.json");
@@ -391,7 +421,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:442 TestSession/DidCloseFile/Inferred projects/close untitled file
+    // Go: session_test.go:25 TestSession/DidCloseFile/Inferred projects/close untitled file
     fn did_close_file_inferred_projects_close_untitled_file() {
         let (session, _) = projecttestutil::setup(default_files());
 
@@ -438,16 +468,59 @@ fn save_and_watch(save_first: bool) {
 }
 
 child_test! {
-    // Go: session_test.go:455 TestSession/DidSaveFile/save event first
+    // Go: session_test.go:25 TestSession/DidSaveFile/save event first
     fn did_save_file_save_event_first() {
         save_and_watch(true);
     }
 }
 
 child_test! {
-    // Go: session_test.go:482 TestSession/DidSaveFile/watch event first
+    // Go: session_test.go:25 TestSession/DidSaveFile/watch event first
     fn did_save_file_watch_event_first() {
         save_and_watch(false);
+    }
+}
+
+/// Go: session_test.go:25 TestSession/DidSaveFile/created watch event compares overlay with disk in either order (the body of the table)
+fn created_event_compares_overlay_with_disk(save_first: bool) {
+    const OVERLAY_CONTENT: &str = r#"import { x } from "./x";"#;
+    let (session, utils) = projecttestutil::setup(default_files());
+    let index = uri(&p1_uri("src/index.ts"));
+    open(&session, &index.0, OVERLAY_CONTENT);
+    utils
+        .fs()
+        .write_file(&index.file_name(), "const disk = true;")
+        .unwrap();
+
+    if save_first {
+        session.did_save_file(&bg(), &index);
+        watch(&session, &[(CREATED, &index.0)]);
+    } else {
+        watch(&session, &[(CREATED, &index.0)]);
+        session.did_save_file(&bg(), &index);
+    }
+
+    session.wait_for_background_tasks();
+    open(&session, &p1_uri("src/x.ts"), "export const x = 1;");
+    let file = session
+        .snapshot()
+        .get_file(&index.file_name())
+        .expect("snapshot file index.ts");
+    assert_eq!(file.content(), OVERLAY_CONTENT);
+    assert!(!file.matches_disk_text());
+}
+
+child_test! {
+    // Go: session_test.go:25 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/save event first
+    fn did_save_file_created_event_after_save_compares_overlay_with_disk() {
+        created_event_compares_overlay_with_disk(true);
+    }
+}
+
+child_test! {
+    // Go: session_test.go:25 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/watch event first
+    fn did_save_file_created_event_before_save_compares_overlay_with_disk() {
+        created_event_compares_overlay_with_disk(false);
     }
 }
 
@@ -456,7 +529,7 @@ child_test! {
 // ---------------------------------------------------------------------------
 
 child_test! {
-    // Go: session_test.go:512 TestSession/Source file sharing/projects with similar options share source files
+    // Go: session_test.go:25 TestSession/Source file sharing/projects with similar options share source files
     fn source_file_sharing_projects_with_similar_options_share_source_files() {
         let mut files = default_files();
         files.insert(
@@ -491,12 +564,12 @@ child_test! {
 
         let x1 = program1.get_source_file(&p1("src/x.ts")).unwrap();
         let x2 = program2.get_source_file(&p1("src/x.ts")).unwrap();
-        assert!(Rc::ptr_eq(&x1, &x2));
+        assert!(Arc::ptr_eq(&x1, &x2));
     }
 }
 
 child_test! {
-    // Go: session_test.go:547 TestSession/Source file sharing/projects with different options do not share source files
+    // Go: session_test.go:25 TestSession/Source file sharing/projects with different options do not share source files
     fn source_file_sharing_projects_with_different_options_do_not_share_source_files() {
         let mut files = default_files();
         files.insert(
@@ -533,7 +606,7 @@ child_test! {
         let x1 = program1.get_source_file(&p1("src/x.ts"));
         let x2 = program2.get_source_file(&p1("src/x.ts"));
         assert!(x1.is_some() && x2.is_some());
-        assert!(!Rc::ptr_eq(&x1.unwrap(), &x2.unwrap()));
+        assert!(!Arc::ptr_eq(&x1.unwrap(), &x2.unwrap()));
     }
 }
 
@@ -542,7 +615,7 @@ child_test! {
 // ---------------------------------------------------------------------------
 
 child_test! {
-    // Go: session_test.go:586 TestSession/DidChangeWatchedFiles/change open file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/change open file
     fn did_change_watched_files_change_open_file() {
         let (session, utils) = projecttestutil::setup(default_files());
 
@@ -562,7 +635,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:614 TestSession/DidChangeWatchedFiles/change closed program file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/change closed program file
     fn did_change_watched_files_change_closed_program_file() {
         let (session, utils) = projecttestutil::setup(default_files());
 
@@ -579,7 +652,55 @@ child_test! {
     }
 }
 
-// Go: session_test.go:640 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files
+/// The body of the two atomic save tests: `x.ts` gets `text` on disk, the
+/// watcher sends `events`, and the program has the new text.
+fn atomic_save_reloads_content(text_on_disk: &str, events: &[(lsproto::FileChangeType, &str)]) {
+    let (session, utils) = projecttestutil::setup(default_files());
+
+    open(
+        &session,
+        &p1_uri("src/index.ts"),
+        r#"import { x } from "./x";"#,
+    );
+
+    let program_before = program(&session, &p1_uri("src/index.ts"));
+
+    utils
+        .fs()
+        .write_file(&p1("src/x.ts"), text_on_disk)
+        .unwrap();
+
+    watch(&session, events);
+
+    let program_after = program(&session, &p1_uri("src/index.ts"));
+    assert!(!same_program(&program_after, &program_before));
+    assert_eq!(text(&program_after, &p1("src/x.ts")), text_on_disk);
+}
+
+child_test! {
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/create closed program file reloads content (atomic save)
+    fn did_change_watched_files_create_closed_program_file_reloads_content() {
+        // Simulate atomic save / rename where watcher reports Created (type 1)
+        atomic_save_reloads_content("export const x = 2;", &[(CREATED, &p1_uri("src/x.ts"))]);
+    }
+}
+
+child_test! {
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/atomic save sequence with temp file reloads content
+    fn did_change_watched_files_atomic_save_sequence_with_temp_file_reloads_content() {
+        // Sequence sent by editors like VS Code on atomic save: tmp create -> target create -> tmp delete
+        atomic_save_reloads_content(
+            "export const x = 42;",
+            &[
+                (CREATED, &p1_uri("src/x.ts.tmp")),
+                (CREATED, &p1_uri("src/x.ts")),
+                (DELETED, &p1_uri("src/x.ts.tmp")),
+            ],
+        );
+    }
+}
+
+// Go: session_test.go:25 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files
 fn change_program_file_not_in_tsconfig_root_files(workspace_dir: &str) {
     let files = files(&[
         (
@@ -625,28 +746,28 @@ fn change_program_file_not_in_tsconfig_root_files(workspace_dir: &str) {
 }
 
 child_test! {
-    // Go: session_test.go:643 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files/workspaceDir=_
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files/workspaceDir=_
     fn did_change_watched_files_change_program_file_not_in_tsconfig_root_files_workspace_dir_root() {
         change_program_file_not_in_tsconfig_root_files("/");
     }
 }
 
 child_test! {
-    // Go: session_test.go:643 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files/workspaceDir=_home_projects_TS_p1
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files/workspaceDir=_home_projects_TS_p1
     fn did_change_watched_files_change_program_file_not_in_tsconfig_root_files_workspace_dir_p1() {
         change_program_file_not_in_tsconfig_root_files("/home/projects/TS/p1");
     }
 }
 
 child_test! {
-    // Go: session_test.go:643 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files/workspaceDir=_somewhere_else_entirely
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/change program file not in tsconfig root files/workspaceDir=_somewhere_else_entirely
     fn did_change_watched_files_change_program_file_not_in_tsconfig_root_files_workspace_dir_elsewhere() {
         change_program_file_not_in_tsconfig_root_files("/somewhere/else/entirely");
     }
 }
 
 child_test! {
-    // Go: session_test.go:691 TestSession/DidChangeWatchedFiles/change config file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/change config file
     fn did_change_watched_files_change_config_file() {
         let index_text = "\n\t\t\t\t\timport { x } from \"./x\";\n\t\t\t\t\tlet y: number = x;";
         let files = files(&[
@@ -690,7 +811,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:735 TestSession/DidChangeWatchedFiles/delete explicitly included file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/delete explicitly included file
     fn did_change_watched_files_delete_explicitly_included_file() {
         let files = files(&[
             (
@@ -729,7 +850,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:780 TestSession/DidChangeWatchedFiles/delete wildcard included file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/delete wildcard included file
     fn did_change_watched_files_delete_wildcard_included_file() {
         let files = files(&[
             (
@@ -767,7 +888,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:824 TestSession/DidChangeWatchedFiles/delete directory with wildcard included files
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/delete directory with wildcard included files
     fn did_change_watched_files_delete_directory_with_wildcard_included_files() {
         let files = files(&[
             (
@@ -804,7 +925,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:870 TestSession/DidChangeWatchedFiles/delete directory with program-only files
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/delete directory with program-only files
     fn did_change_watched_files_delete_directory_with_program_only_files() {
         let files = files(&[
             (
@@ -846,7 +967,7 @@ const SIBLING_INDEX: &str =
     "import { content } from \"./f/content\";\n\nexport const value = content;";
 
 child_test! {
-    // Go: session_test.go:914 TestSession/DidChangeWatchedFiles/delete sibling folder schedules diagnostics refresh
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/delete sibling folder schedules diagnostics refresh
     fn did_change_watched_files_delete_sibling_folder_schedules_diagnostics_refresh() {
         let files = files(&[
             (
@@ -886,7 +1007,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:957 TestSession/DidChangeWatchedFiles/delete sibling folder schedules diagnostics refresh after opening third file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/delete sibling folder schedules diagnostics refresh after opening third file
     fn did_change_watched_files_delete_sibling_folder_schedules_diagnostics_refresh_after_opening_third_file() {
         let files = files(&[
             (
@@ -953,7 +1074,7 @@ fn create_file_resolves_error(tsconfig: &str, index: &str, new_file: &str, new_t
 }
 
 child_test! {
-    // Go: session_test.go:1002 TestSession/DidChangeWatchedFiles/create explicitly included file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/create explicitly included file
     fn did_change_watched_files_create_explicitly_included_file() {
         create_file_resolves_error(
             r#"{
@@ -970,7 +1091,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1042 TestSession/DidChangeWatchedFiles/create failed lookup location
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/create failed lookup location
     fn did_change_watched_files_create_failed_lookup_location() {
         create_file_resolves_error(
             r#"{
@@ -987,7 +1108,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1082 TestSession/DidChangeWatchedFiles/create wildcard included file
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/create wildcard included file
     fn did_change_watched_files_create_wildcard_included_file() {
         create_file_resolves_error(
             r#"{
@@ -1004,7 +1125,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1122 TestSession/DidChangeWatchedFiles/irrelevant extension changes are filtered out
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/irrelevant extension changes are filtered out
     fn did_change_watched_files_irrelevant_extension_changes_are_filtered_out() {
         let files = files(&[
             (
@@ -1049,7 +1170,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1170 TestSession/DidChangeWatchedFiles/pnpm install links local package
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/pnpm install links local package
     fn did_change_watched_files_pnpm_install_links_local_package() {
         let files = files(&[
             ("/home/projects/pnpm/pnpm-workspace.yaml", "packages:\n  - 'packages/*'"),
@@ -1114,7 +1235,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1222 TestSession/DidChangeWatchedFiles/symlinked node_modules package.json change invalidates resolution
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/symlinked node_modules package.json change invalidates resolution
     fn did_change_watched_files_symlinked_node_modules_package_json_change_invalidates_resolution() {
         let mut files = files(&[
             (
@@ -1197,7 +1318,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1296 TestSession/DidChangeWatchedFiles/create file in non-existent directory
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/create file in non-existent directory
     fn did_change_watched_files_create_file_in_non_existent_directory() {
         create_file_resolves_error(
             r#"{
@@ -1214,7 +1335,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1336 TestSession/DidChangeWatchedFiles/create symlink directory matching include pattern
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/create symlink directory matching include pattern
     fn did_change_watched_files_create_symlink_directory_matching_include_pattern() {
         let files = files(&[
             (
@@ -1260,7 +1381,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1405 TestSession/DidChangeWatchedFiles/skips irrelevant extensions
+    // Go: session_test.go:25 TestSession/DidChangeWatchedFiles/skips irrelevant extensions
     fn did_change_watched_files_skips_irrelevant_extensions() {
         let files = files(&[
             (
@@ -1372,7 +1493,7 @@ fn src_files() -> FileMap {
 }
 
 child_test! {
-    // Go: session_test.go:1384 TestSession/refreshes code lenses and inlay hints when relevant user preferences change
+    // Go: session_test.go:25 TestSession/refreshes code lenses and inlay hints when relevant user preferences change
     fn refreshes_code_lenses_and_inlay_hints_when_relevant_user_preferences_change() {
         let (session, utils) = projecttestutil::setup(src_files());
         open(&session, "file:///src/index.ts", "export const x = 1;");
@@ -1400,7 +1521,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1506 TestSession/sets locale when configured
+    // Go: session_test.go:25 TestSession/sets locale when configured
     fn sets_locale_when_configured() {
         let (session, utils) = projecttestutil::setup(files(&[]));
         let mut prefs = lsutil::new_default_user_preferences();
@@ -1415,7 +1536,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1519 TestSession/locale change invalidates programs (tsgo#4712)
+    // Go: session_test.go:25 TestSession/locale change invalidates programs (tsgo#4712)
     fn locale_change_invalidates_programs() {
         let (session, _utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", "{}"),
@@ -1453,7 +1574,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1551 TestSession/adds locale to background contexts
+    // Go: session_test.go:25 TestSession/adds locale to background contexts
     fn adds_locale_to_background_contexts() {
         let (session, utils) = projecttestutil::setup(files(&[]));
         let (fr, ok) = locale::parse("fr");
@@ -1479,7 +1600,7 @@ fn js_ts_config(
     use_aliases: bool,
     quote_style: &str,
     ignore_case: bool,
-) -> indexmap::IndexMap<String, ts_goport::frontend::json_ext::LspAny> {
+) -> goport_cell::index_map::IndexMap<String, ts_goport::frontend::json_ext::LspAny> {
     use ts_goport::frontend::json_ext::LspAny;
     let obj = |entries: Vec<(&str, LspAny)>| {
         LspAny::Object(
@@ -1505,13 +1626,13 @@ fn js_ts_config(
             )]),
         ),
     ]);
-    let mut items = indexmap::IndexMap::new();
+    let mut items = goport_cell::index_map::IndexMap::new();
     items.insert("js/ts".to_string(), config);
     items
 }
 
 child_test! {
-    // Go: session_test.go:1409 TestSession/config parsing
+    // Go: session_test.go:25 TestSession/config parsing
     fn config_parsing() {
         let (session, _) = projecttestutil::setup(src_files());
         open(&session, "file:///src/index.ts", "export const x = 1;");
@@ -1542,7 +1663,7 @@ child_test! {
 // ---------------------------------------------------------------------------
 
 child_test! {
-    // Go: session_test.go:1460 TestSession/language service for closed files/closed file in configured project not yet opened
+    // Go: session_test.go:25 TestSession/language service for closed files/closed file in configured project not yet opened
     fn language_service_for_closed_files_closed_file_in_configured_project_not_yet_opened() {
         let files = files(&[
             (
@@ -1568,7 +1689,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1489 TestSession/language service for closed files/closed file with no configured project creates inferred project
+    // Go: session_test.go:25 TestSession/language service for closed files/closed file with no configured project creates inferred project
     fn language_service_for_closed_files_closed_file_with_no_configured_project_creates_inferred_project() {
         let files = files(&[(
             "/home/projects/TS/loose/index.ts",
@@ -1586,7 +1707,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1511 TestSession/jsconfig.json used for JS files when tsconfig.json exists in same directory
+    // Go: session_test.go:25 TestSession/jsconfig.json used for JS files when tsconfig.json exists in same directory
     fn jsconfig_json_used_for_js_files_when_tsconfig_json_exists_in_same_directory() {
         let files = files(&[
             (
@@ -2187,21 +2308,21 @@ child_test! {
 child_test! {
     // PORT: no Go counterpart (editfuzz2 P1). The parser allows any
     // expression as a module specifier or an import attribute value. Go's
-    // `Node.Text` panics for a kind with no text (ast.go:308): in
+    // `Node.Text` panics for a kind with no text (ast.go:282): in
     // coalesceExportsWorker (organizeimports.go:851) and in
     // getImportAttributesKey (:380). The server answers that panic as Go's
     // InternalError, so the port panics with Go's text.
     fn organize_imports_panics_like_go_on_an_expression_with_no_text() {
         const B_URI: &str = "file:///home/projects/app/b.ts";
         let cases = [
-            ("export * as a.b from './a';\n", "PropertyAccessExpression"),
-            ("export * from this;\n", "KeywordExpression"),
+            ("export * as a.b from './a';\n", "KindPropertyAccessExpression"),
+            ("export * from this;\n", "KindThisKeyword"),
             (
                 "import { A } from './a' with { type: f() };\nexport const c = A;\n",
-                "CallExpression",
+                "KindCallExpression",
             ),
         ];
-        for (text, data) in cases {
+        for (text, kind) in cases {
             let session = bare_session(files(&[
                 ("/home/projects/app/a.ts", "export class A {}\n"),
                 ("/home/projects/app/b.ts", text),
@@ -2225,7 +2346,7 @@ child_test! {
                 .map(|panic| panic.message.clone());
             assert_eq!(
                 message.as_deref(),
-                Some(format!("Unhandled case in Node.Text: *ast.{data}").as_str()),
+                Some(format!("Unhandled case in Node.Text: {kind}").as_str()),
                 "{text:?}"
             );
             session.close();
@@ -2234,7 +2355,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_test.go:1746 TestSessionCloseDoesNotBlockOnIdleCacheCleanTimer (ts#64624)
+    // Go: session_test.go:1873 TestSessionCloseDoesNotBlockOnIdleCacheCleanTimer (ts#64624)
     // TestSessionCloseDoesNotBlockOnIdleCacheCleanTimer guards against a
     // regression where the idle disk cache clean timer was never stored on the
     // session, so Close could never find and cancel it, and would instead block

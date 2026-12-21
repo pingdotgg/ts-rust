@@ -1,12 +1,14 @@
 use crate::prelude::*;
+use std::borrow::Cow;
 
+use super::member_layout::Properties;
 use crate::diagnostics::Message;
 
 // PORT: Go methods on `*Relater` are `impl Checker` methods with the Go snake
 // name that take the relater handle `r: &Rc<RefCell<Relater>>` right after
-// `self`. The relater is shared (`Checker::free_relater` pools it) and Go
-// passes `r.reportError` and `r.isRelatedTo` as func values into
-// `compareSignaturesRelated` (a 'static `TypeComparer`), so each borrow of the
+// `self`. The relater is shared (`Checker::relaters`) and Go passes
+// `r.reportError` and `r.isRelatedTo` as func values into
+// `compareSignaturesRelated` (see `TypeComparer`), so each borrow of the
 // relater is kept short and never held across a checker call. Go `r.c` is
 // `self`. Go `r.relation == r.c.xxxRelation` compares the relater's
 // `RelationKind`.
@@ -20,7 +22,7 @@ fn msg_eq(m: Option<&'static Message>, target: &'static Message) -> bool {
 }
 
 impl Checker {
-    // Go: checker/relater.go:3936 typeArgumentsRelatedTo
+    // Go: checker/relater.go:4044 typeArgumentsRelatedTo
     pub fn type_arguments_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -154,7 +156,7 @@ impl Checker {
     // A type [P in S]: X is related to a type [Q in T]: Y if T is related to S and X' is
     // related to Y, where X' is an instantiation of X in which P is replaced with Q. Notice
     // that S and T are contra-variant whereas X and Y are co-variant.
-    // Go: checker/relater.go:4005 mappedTypeRelatedTo
+    // Go: checker/relater.go:4113 mappedTypeRelatedTo
     pub fn mapped_type_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -211,7 +213,7 @@ impl Checker {
         Ternary::FALSE
     }
 
-    // Go: checker/relater.go:4022 typeRelatedToDiscriminatedType
+    // Go: checker/relater.go:4130 typeRelatedToDiscriminatedType
     pub fn type_related_to_discriminated_type(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -262,13 +264,13 @@ impl Checker {
             }
         }
         // Compute the set of types for each discriminant property.
-        let mut source_discriminant_types: Vec<SharedList<TypeId>> =
-            vec![SharedList::default(); source_properties_filtered.len()];
-        let mut excluded_properties: FxHashSet<String> = FxHashSet::default();
-        for (i, &source_property) in source_properties_filtered.iter().enumerate() {
+        let mut source_discriminant_types: Vec<TypeSet> =
+            Vec::with_capacity(source_properties_filtered.len());
+        let mut excluded_properties: FxHashSet<Name> = FxHashSet::default();
+        for &source_property in &source_properties_filtered {
             let source_property_type = self.get_non_missing_type_of_symbol(source_property);
-            source_discriminant_types[i] = self.ty(source_property_type).distributed();
-            excluded_properties.insert(self.sym(source_property).name.to_string());
+            source_discriminant_types.push(source_property_type.distributed());
+            excluded_properties.insert(source_property.name());
         }
         // Build the cartesian product
         let mut discriminant_combinations: Vec<Vec<TypeId>> =
@@ -287,15 +289,14 @@ impl Checker {
         // Match each combination of the cartesian product of discriminant properties to one or more
         // constituents of 'target'. If any combination does not have a match then 'source' is not relatable.
         let mut matching_types: Vec<TypeId> = Vec::new();
-        let target_types = self.ty(target).types_list();
+        let target_types = target.types();
         let skip_optional = self.strict_null_checks || relation == RelationKind::Comparable;
         for combination in &discriminant_combinations {
             let mut has_match = false;
-            'outer: for &t in &target_types {
+            'outer: for t in target_types {
                 for i in 0..source_properties_filtered.len() {
                     let source_property = source_properties_filtered[i];
-                    let name = self.sym(source_property).name.clone();
-                    let target_property = self.get_property_of_type_name(t, &name);
+                    let target_property = self.get_property_of_type(t, source_property.name());
                     if target_property.is_nil() {
                         continue 'outer;
                     }
@@ -386,14 +387,14 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4133 propertiesRelatedTo
+    // Go: checker/relater.go:4241 propertiesRelatedTo
     pub fn properties_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
         source: TypeId,
         target: TypeId,
         report_errors: bool,
-        excluded_properties: &FxHashSet<String>,
+        excluded_properties: &FxHashSet<Name>,
         optionals_only: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -404,9 +405,9 @@ impl Checker {
         let mut result = Ternary::TRUE;
         if self.is_tuple_type(target) {
             if self.is_array_or_tuple_type(source) {
-                if !self.target_tuple_type(target).readonly
+                if !target.target_tuple_type().readonly()
                     && (self.is_readonly_array_type(source)
-                        || self.is_tuple_type(source) && self.target_tuple_type(source).readonly)
+                        || self.is_tuple_type(source) && source.target_tuple_type().readonly())
                 {
                     return Ternary::FALSE;
                 }
@@ -414,28 +415,28 @@ impl Checker {
                 let target_arity = self.get_type_reference_arity(target);
                 let source_rest: bool;
                 if self.is_tuple_type(source) {
-                    source_rest = self
-                        .target_tuple_type(source)
-                        .combined_flags
+                    source_rest = source
+                        .target_tuple_type()
+                        .combined_flags()
                         .intersects(ElementFlags::REST);
                 } else {
                     source_rest = true;
                 }
-                let target_has_rest_element = self
-                    .target_tuple_type(target)
-                    .combined_flags
+                let target_has_rest_element = target
+                    .target_tuple_type()
+                    .combined_flags()
                     .intersects(ElementFlags::REST);
-                let target_has_variable_element = self
-                    .target_tuple_type(target)
-                    .combined_flags
+                let target_has_variable_element = target
+                    .target_tuple_type()
+                    .combined_flags()
                     .intersects(ElementFlags::VARIABLE);
                 let source_min_length: i32;
                 if self.is_tuple_type(source) {
-                    source_min_length = self.target_tuple_type(source).min_length;
+                    source_min_length = source.target_tuple_type().min_length();
                 } else {
                     source_min_length = 0;
                 }
-                let target_min_length = self.target_tuple_type(target).min_length;
+                let target_min_length = target.target_tuple_type().min_length();
                 if !source_rest && source_arity < target_min_length {
                     if report_errors {
                         self.report_error(
@@ -477,16 +478,16 @@ impl Checker {
                 let source_type_arguments = self.get_type_arguments(source);
                 let target_type_arguments = self.get_type_arguments(target);
                 let target_start_count =
-                    get_start_element_count(self.target_tuple_type(target), ElementFlags::NON_REST);
+                    get_start_element_count(target.target_tuple_type(), ElementFlags::NON_REST);
                 let target_end_count =
-                    get_end_element_count(self.target_tuple_type(target), ElementFlags::NON_REST);
+                    get_end_element_count(target.target_tuple_type(), ElementFlags::NON_REST);
                 let mut can_exclude_discriminants = !excluded_properties.is_empty();
                 for source_position in 0..source_arity {
                     let source_flags: ElementFlags;
                     if self.is_tuple_type(source) {
-                        source_flags = self.target_tuple_type(source).element_infos
+                        source_flags = source.target_tuple_type().element_infos()
                             [source_position as usize]
-                            .flags;
+                            .flags();
                     } else {
                         source_flags = ElementFlags::REST;
                     }
@@ -510,9 +511,9 @@ impl Checker {
                     }
                     let mut target_flags = ElementFlags::NONE;
                     if target_position >= 0 {
-                        target_flags = self.target_tuple_type(target).element_infos
+                        target_flags = target.target_tuple_type().element_infos()
                             [target_position as usize]
-                            .flags;
+                            .flags();
                     }
                     if target_flags.intersects(ElementFlags::VARIADIC)
                         && !source_flags.intersects(ElementFlags::VARIADIC)
@@ -550,7 +551,8 @@ impl Checker {
                             can_exclude_discriminants = false;
                         }
                         if can_exclude_discriminants
-                            && excluded_properties.contains(&source_position.to_string())
+                            && excluded_properties
+                                .contains(&Name::from(source_position.to_string()))
                         {
                             continue;
                         }
@@ -606,9 +608,9 @@ impl Checker {
                 }
                 return result;
             }
-            if self
-                .target_tuple_type(target)
-                .combined_flags
+            if target
+                .target_tuple_type()
+                .combined_flags()
                 .intersects(ElementFlags::VARIABLE)
             {
                 return Ternary::FALSE;
@@ -619,12 +621,25 @@ impl Checker {
             && !self.is_object_literal_type(source)
             && !self.is_empty_array_literal_type(source)
             && !self.is_tuple_type(source);
-        let unmatched_property = self.get_unmatched_property(
+        let seen = self.changes();
+        let mut target_props = self.lazy_properties_of_type(target);
+        let mut pairs = goport_cell::small::SmallVec::new();
+        let mut unmatched_property = self.pair_properties(
             source,
             target,
+            target_props,
             require_optional_properties,
-            false, /*matchDiscriminantProperties*/
+            &mut pairs,
         );
+        if unmatched_property.is_some() && self.is_type_only_star_export(target, unmatched_property)
+        {
+            unmatched_property = SymbolId::NIL;
+            // The walk ended before the last property.
+            let properties = target_props.declared().enumerate();
+            pairs = properties
+                .map(|(i, property)| (i as u32, property, SymbolId::NIL))
+                .collect();
+        }
         if unmatched_property.is_some() {
             if report_errors && self.should_report_unmatched_property_error(source, target) {
                 self.report_unmatched_property(
@@ -640,9 +655,8 @@ impl Checker {
         if self.is_object_literal_type(target) {
             let source_props = self.get_properties_of_type(source);
             for source_prop in self.exclude_properties(source_props, excluded_properties) {
-                let name = self.sym(source_prop).name.clone();
                 if self
-                    .get_property_of_object_type_key(target, TableKey::Name(&name))
+                    .get_property_of_object_type(target, source_prop.name())
                     .is_nil()
                 {
                     if report_errors {
@@ -660,17 +674,42 @@ impl Checker {
         }
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
-        let properties = self.get_properties_of_type(target);
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
-        for target_prop in self.exclude_properties(properties, excluded_properties) {
-            let name = self.sym(target_prop).name.clone();
-            let target_prop_flags = self.sym(target_prop).flags;
-            if !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
+        let properties = Properties::from(self.get_properties_of_type(target));
+        // The walk asks for the apparent type of the apparent type, as Go does. For
+        // `string & T` that is another type: its `String` has a `this` type.
+        let is_other = !target_props.is_lazy() && target_props.id() != properties.id();
+        // Go looks up each property of `source` again below. It is another one
+        // only when a table was replaced since the walk: the compare of a
+        // property can resolve base types.
+        if is_other || self.changes() != seen {
+            target_props = if is_other {
+                properties
+            } else {
+                self.lazy_properties_of_type(target)
+            };
+            let properties = target_props.declared().enumerate();
+            pairs = properties
+                .map(|(i, property)| (i as u32, property, SymbolId::NIL))
+                .collect();
+        }
+        let mut next = 0;
+        for &(i, declared, mut source_prop) in &pairs {
+            let name = declared.name();
+            let target_prop_flags = declared.flags();
+            if !excluded_properties.contains(&name)
+                && !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
-                let source_prop = self.get_property_of_type_name(source, &name);
-                if source_prop.is_some() && source_prop != target_prop {
+                if source_prop.is_nil() || self.changes() != seen {
+                    source_prop = self.get_property_of_type_in_order(source, name, &mut next);
+                }
+                if source_prop.is_nil() {
+                    continue;
+                }
+                let target_prop = self.property_at(target_props, i as usize, declared);
+                if source_prop != target_prop {
                     let skip_optional = relation == RelationKind::Comparable;
                     let related = self.property_related_to(
                         r,
@@ -693,7 +732,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4303 propertyRelatedTo
+    // Go: checker/relater.go:4411 propertyRelatedTo
     pub fn property_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -707,12 +746,12 @@ impl Checker {
         skip_optional: bool,
     ) -> Ternary {
         let relation = r.borrow().kind;
-        let source_prop_flags = self.get_declaration_modifier_flags_from_symbol(source_prop);
-        let target_prop_flags = self.get_declaration_modifier_flags_from_symbol(target_prop);
+        let source_prop_flags = self.get_accessibility_from_symbol(source_prop);
+        let target_prop_flags = self.get_accessibility_from_symbol(target_prop);
         if source_prop_flags.intersects(ModifierFlags::PRIVATE)
             || target_prop_flags.intersects(ModifierFlags::PRIVATE)
         {
-            if self.sym(source_prop).value_declaration != self.sym(target_prop).value_declaration {
+            if source_prop.value_declaration() != target_prop.value_declaration() {
                 if report_errors {
                     if source_prop_flags.intersects(ModifierFlags::PRIVATE)
                         && target_prop_flags.intersects(ModifierFlags::PRIVATE)
@@ -814,8 +853,8 @@ impl Checker {
             return Ternary::FALSE;
         }
         // When checking for comparability, be more lenient with optional properties.
-        let source_flags = self.sym(source_prop).flags;
-        let target_flags = self.sym(target_prop).flags;
+        let source_flags = source_prop.flags();
+        let target_flags = target_prop.flags();
         if !skip_optional
             && source_flags.intersects(SymbolFlags::OPTIONAL)
             && target_flags.intersects(SymbolFlags::CLASS_MEMBER)
@@ -843,7 +882,7 @@ impl Checker {
         related
     }
 
-    // Go: checker/relater.go:4367 isPropertySymbolTypeRelated
+    // Go: checker/relater.go:4475 isPropertySymbolTypeRelated
     pub fn is_property_symbol_type_related(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -854,11 +893,8 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let relation = r.borrow().kind;
-        let target_is_optional = self.strict_null_checks
-            && self
-                .sym(target_prop)
-                .check_flags
-                .intersects(CheckFlags::PARTIAL);
+        let target_is_optional =
+            self.strict_null_checks && target_prop.check_flags().intersects(CheckFlags::PARTIAL);
         let target_type = self.get_non_missing_type_of_symbol(target_prop);
         let effective_target =
             self.add_optionality_ex(target_type, false /*isProperty*/, target_is_optional);
@@ -868,7 +904,7 @@ impl Checker {
         } else {
             TypeFlags::ANY_OR_UNKNOWN
         };
-        if self.ty(effective_target).flags.intersects(mask) {
+        if effective_target.flags().intersects(mask) {
             return Ternary::TRUE;
         }
         let effective_source = get_type_of_source_property(self, source_prop);
@@ -883,7 +919,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:4378 reportUnmatchedProperty
+    // Go: checker/relater.go:4486 reportUnmatchedProperty
     pub fn report_unmatched_property(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -893,13 +929,13 @@ impl Checker {
         require_optional_properties: bool,
     ) {
         // give specific error in case where private names have the same description
-        let value_declaration = self.sym(unmatched_property).value_declaration;
-        let source_symbol = self.ty(source).symbol;
+        let value_declaration = unmatched_property.value_declaration();
+        let source_symbol = source.symbol();
         if value_declaration.is_some()
             && value_declaration.name().is_some()
             && is_private_identifier(value_declaration.name())
             && source_symbol.is_some()
-            && self.sym(source_symbol).flags.intersects(SymbolFlags::CLASS)
+            && source_symbol.flags().intersects(SymbolFlags::CLASS)
         {
             let private_identifier_description = value_declaration.name().text().to_string();
             let symbol_table_key =
@@ -909,7 +945,7 @@ impl Checker {
                 .is_some()
             {
                 let source_str = self.symbol_to_string_exported(source_symbol);
-                let target_symbol = self.ty(target).symbol;
+                let target_symbol = target.symbol();
                 let target_str = self.symbol_to_string_exported(target_symbol);
                 self.report_error(
                     r,
@@ -926,14 +962,14 @@ impl Checker {
             false, /*matchDiscriminantProperties*/
         );
         if props.len() == 1 {
-            let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
-            let prop_name = self.symbol_to_string(unmatched_property);
+            let [source_type, target_type] = &*self.relation_type_names(r, source, target);
+            let [prop_name, _] = &*self.relation_symbol_name(r, unmatched_property);
             self.report_error(
                 r,
                 diag::Property_0_is_missing_in_type_1_but_required_in_type_2,
                 args![prop_name, source_type, target_type],
             );
-            let declarations = self.sym(unmatched_property).declarations.clone();
+            let declarations = unmatched_property.declarations();
             if !declarations.is_empty() {
                 let d = create_diagnostic_for_node(
                     declarations[0],
@@ -945,21 +981,22 @@ impl Checker {
         } else if self
             .try_elaborate_array_like_errors(r, source, target, false /*reportErrors*/)
         {
-            let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+            let [source_type, target_type] = &*self.relation_type_names(r, source, target);
+            let named = if props.len() > 5 { 4 } else { props.len() };
+            let mut prop_names = String::new();
+            for (i, &p) in props[..named].iter().enumerate() {
+                if i > 0 {
+                    prop_names.push_str(", ");
+                }
+                prop_names.push_str(&self.relation_symbol_name(r, p)[0]);
+            }
             if props.len() > 5 {
-                let names: Vec<String> = props[..4]
-                    .iter()
-                    .map(|&p| self.symbol_to_string(p))
-                    .collect();
-                let prop_names = names.join(", ");
                 self.report_error(
                     r,
                     diag::Type_0_is_missing_the_following_properties_from_type_1_Colon_2_and_3_more,
                     args![source_type, target_type, prop_names, props.len() - 4],
                 );
             } else {
-                let names: Vec<String> = props.iter().map(|&p| self.symbol_to_string(p)).collect();
-                let prop_names = names.join(", ");
                 self.report_error(
                     r,
                     diag::Type_0_is_missing_the_following_properties_from_type_1_Colon_2,
@@ -969,7 +1006,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:4412 tryElaborateArrayLikeErrors
+    // Go: checker/relater.go:4520 tryElaborateArrayLikeErrors
     pub fn try_elaborate_array_like_errors(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -985,7 +1022,7 @@ impl Checker {
          * - If the source an array then skip property elaborations if the target is a tuple.
          */
         if self.is_tuple_type(source) {
-            if self.target_tuple_type(source).readonly && self.is_mutable_array_or_tuple(target) {
+            if source.target_tuple_type().readonly() && self.is_mutable_array_or_tuple(target) {
                 if report_errors {
                     let source_str = self.type_to_string_exported(source);
                     let target_str = self.type_to_string_exported(target);
@@ -1017,7 +1054,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/relater.go:4441 tryElaborateErrorsForPrimitivesAndObjects
+    // Go: checker/relater.go:4549 tryElaborateErrorsForPrimitivesAndObjects
     pub fn try_elaborate_errors_for_primitives_and_objects(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1027,10 +1064,7 @@ impl Checker {
         let matches = (source == self.global_string_type && target == self.string_type)
             || (source == self.global_number_type && target == self.number_type)
             || (source == self.global_boolean_type && target == self.boolean_type)
-            || {
-                let get_global_es_symbol_type = self.get_global_es_symbol_type.clone();
-                source == get_global_es_symbol_type(self) && target == self.es_symbol_type
-            };
+            || { source == self.get_global_es_symbol_type() && target == self.es_symbol_type };
         if matches {
             let target_str = self.type_to_string_exported(target);
             let source_str = self.type_to_string_exported(source);
@@ -1042,30 +1076,41 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:4450 propertiesIdenticalTo
+    // Go: checker/relater.go:4558 propertiesIdenticalTo
     pub fn properties_identical_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
         source: TypeId,
         target: TypeId,
-        excluded_properties: &FxHashSet<String>,
+        excluded_properties: &FxHashSet<Name>,
     ) -> Ternary {
-        if !self.ty(source).flags.intersects(TypeFlags::OBJECT)
-            || !self.ty(target).flags.intersects(TypeFlags::OBJECT)
+        if !source.flags().intersects(TypeFlags::OBJECT)
+            || !target.flags().intersects(TypeFlags::OBJECT)
         {
             return Ternary::FALSE;
         }
         let source_props = self.get_properties_of_object_type(source);
-        let source_properties = self.exclude_properties(source_props, excluded_properties);
         let target_props = self.get_properties_of_object_type(target);
-        let target_properties = self.exclude_properties(target_props, excluded_properties);
-        if source_properties.len() != target_properties.len() {
+        // Go `excludeProperties`.
+        let is_excluded =
+            |name: Name| !excluded_properties.is_empty() && excluded_properties.contains(&name);
+        let count = |props: List<SymbolId>| {
+            if excluded_properties.is_empty() {
+                return props.len();
+            }
+            let names = props.into_iter().map(SymbolId::name);
+            names.filter(|&name| !is_excluded(name)).count()
+        };
+        if count(source_props) != count(target_props) {
             return Ternary::FALSE;
         }
         let mut result = Ternary::TRUE;
-        for &source_prop in &source_properties {
-            let name = self.sym(source_prop).name.clone();
-            let target_prop = self.get_property_of_object_type_key(target, TableKey::Name(&name));
+        for source_prop in source_props {
+            let name = source_prop.name();
+            if is_excluded(name) {
+                continue;
+            }
+            let target_prop = self.get_property_of_object_type(target, name);
             if target_prop.is_nil() {
                 return Ternary::FALSE;
             }
@@ -1082,7 +1127,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4474 signaturesRelatedTo
+    // Go: checker/relater.go:4582 signaturesRelatedTo
     pub fn signatures_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1109,13 +1154,11 @@ impl Checker {
             && !source_signatures.is_empty()
             && !target_signatures.is_empty()
         {
-            let source_is_abstract = self
-                .sig(source_signatures[0])
-                .flags
+            let source_is_abstract = source_signatures[0]
+                .flags()
                 .intersects(SignatureFlags::ABSTRACT);
-            let target_is_abstract = self
-                .sig(target_signatures[0])
-                .flags
+            let target_is_abstract = target_signatures[0]
+                .flags()
                 .intersects(SignatureFlags::ABSTRACT);
             if source_is_abstract && !target_is_abstract {
                 // An abstract constructor type is not assignable to a non-abstract constructor type
@@ -1137,26 +1180,31 @@ impl Checker {
             }
         }
         let mut result = Ternary::TRUE;
-        let (source_object_flags, source_symbol) =
-            (self.ty(source).object_flags, self.ty(source).symbol);
-        let (target_object_flags, target_symbol) =
-            (self.ty(target).object_flags, self.ty(target).symbol);
+        let source_object_flags = source.object_flags();
+        let target_object_flags = target.object_flags();
         if source_object_flags.intersects(ObjectFlags::INSTANTIATED)
             && target_object_flags.intersects(ObjectFlags::INSTANTIATED)
-            && source_symbol == target_symbol
+            && source.symbol() == target.symbol()
             || source_object_flags.intersects(ObjectFlags::REFERENCE)
                 && target_object_flags.intersects(ObjectFlags::REFERENCE)
-                && self.ty(source).target() == self.ty(target).target()
+                && source.target() == target.target()
         {
             // We have instantiations of the same anonymous type (which typically will be the type of a
             // method). Simply do a pairwise comparison of the signatures in the two signature lists instead
             // of the much more expensive N * M comparison matrix we explore below. We erase type parameters
             // as they are known to always be the same.
-            for i in 0..target_signatures.len() {
+            for (i, &target_signature) in target_signatures.iter().enumerate() {
+                let Some(&source_signature) = source_signatures.get(i) else {
+                    // Members of a circular type that are not resolved yet.
+                    crate::core::go_panic_fmt(format_args!(
+                        "runtime error: index out of range [{i}] with length {}",
+                        source_signatures.len()
+                    ));
+                };
                 let related = self.signature_related_to(
                     r,
-                    source_signatures[i],
-                    target_signatures[i],
+                    source_signature,
+                    target_signature,
                     true, /*erase*/
                     report_errors,
                     intersection_state,
@@ -1217,7 +1265,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4551 constructorVisibilitiesAreCompatible
+    // Go: checker/relater.go:4659 constructorVisibilitiesAreCompatible
     pub fn constructor_visibilities_are_compatible(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1225,8 +1273,8 @@ impl Checker {
         target_signature: SignatureId,
         report_errors: bool,
     ) -> bool {
-        let source_declaration = self.sig(source_signature).declaration;
-        let target_declaration = self.sig(target_signature).declaration;
+        let source_declaration = source_signature.declaration();
+        let target_declaration = target_signature.declaration();
         if source_declaration.is_nil() || target_declaration.is_nil() {
             return true;
         }
@@ -1262,7 +1310,7 @@ impl Checker {
     }
 
     // See signatureAssignableTo, compareSignaturesIdentical
-    // Go: checker/relater.go:4576 signatureRelatedTo
+    // Go: checker/relater.go:4684 signatureRelatedTo
     pub fn signature_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1272,7 +1320,10 @@ impl Checker {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        let relation = r.borrow().kind;
+        let (relation, is_related_to_worker) = {
+            let r = r.borrow();
+            (r.kind, r.comparer(intersection_state))
+        };
         let mut check_mode = SignatureCheckMode::NONE;
         if relation == RelationKind::Subtype {
             check_mode = SignatureCheckMode::STRICT_TOP_SIGNATURE;
@@ -1284,26 +1335,6 @@ impl Checker {
             source = self.get_erased_signature(source);
             target = self.get_erased_signature(target);
         }
-        // PORT: the Go closure `isRelatedToWorker` is a `TypeComparer`
-        // (`Rc<dyn Fn>`), so it holds its own clone of the relater handle.
-        let rr = r.clone();
-        let is_related_to_worker: TypeComparer = Rc::new(
-            move |c: &mut Checker,
-                  source: TypeId,
-                  target: TypeId,
-                  report_errors: bool|
-                  -> Ternary {
-                c.is_related_to_ex(
-                    &rr,
-                    source,
-                    target,
-                    RecursionFlags::BOTH,
-                    report_errors,
-                    None, /*headMessage*/
-                    intersection_state,
-                )
-            },
-        );
         let report_unreliable_mapper = self.report_unreliable_mapper;
         self.compare_signatures_related(
             source,
@@ -1320,7 +1351,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:4594 signaturesIdenticalTo
+    // Go: checker/relater.go:4702 signaturesIdenticalTo
     pub fn signatures_identical_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1351,7 +1382,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4611 indexSignaturesRelatedTo
+    // Go: checker/relater.go:4719 indexSignaturesRelatedTo
     pub fn index_signatures_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1368,15 +1399,15 @@ impl Checker {
         let index_infos = self.get_index_infos_of_type(target);
         let target_has_string_index = index_infos
             .iter()
-            .any(|&info| self.index_info(info).key_type == self.string_type);
+            .any(|&info| info.key_type() == self.string_type);
         let mut result = Ternary::TRUE;
         for &target_info in &index_infos {
             let related: Ternary;
-            let target_value_type = self.index_info(target_info).value_type;
+            let target_value_type = target_info.value_type();
             if relation != RelationKind::StrictSubtype
                 && !source_is_primitive
                 && target_has_string_index
-                && self.ty(target_value_type).flags.intersects(TypeFlags::ANY)
+                && target_value_type.flags().intersects(TypeFlags::ANY)
             {
                 related = Ternary::TRUE;
             } else if self.is_generic_mapped_type(source) && target_has_string_index {
@@ -1405,7 +1436,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4636 typeRelatedToIndexInfo
+    // Go: checker/relater.go:4744 typeRelatedToIndexInfo
     pub fn type_related_to_index_info(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1415,7 +1446,7 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let relation = r.borrow().kind;
-        let target_key_type = self.index_info(target_info).key_type;
+        let target_key_type = target_info.key_type();
         let source_info = self.get_applicable_index_info(source, target_key_type);
         if source_info.is_some() {
             return self.index_info_related_to(
@@ -1431,10 +1462,7 @@ impl Checker {
         // not vice-versa. Without this rule, those types would be mutual strict subtypes.
         if !intersection_state.intersects(IntersectionState::SOURCE)
             && (relation != RelationKind::StrictSubtype
-                || self
-                    .ty(source)
-                    .object_flags
-                    .intersects(ObjectFlags::FRESH_LITERAL))
+                || source.object_flags().intersects(ObjectFlags::FRESH_LITERAL))
             && self.is_object_type_with_inferable_index(source)
         {
             return self.members_related_to_index_info(
@@ -1461,31 +1489,31 @@ impl Checker {
     //   - an object literal, object type literal, enum type, or a value module and has no call or construct signatures, or
     //   - a JS expando object literal or a rest type, or
     //   - a reverse mapped type with a source for which one of the above is true.
-    // Go: checker/relater.go:4657 isObjectTypeWithInferableIndex
+    // Go: checker/relater.go:4765 isObjectTypeWithInferableIndex
     pub fn is_object_type_with_inferable_index(&mut self, t: TypeId) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            return (0..self.ty(t).types().len())
-                .all(|i| self.is_object_type_with_inferable_index(self.type_at(t, i)));
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            return t
+                .types()
+                .into_iter()
+                .all(|t| self.is_object_type_with_inferable_index(t));
         }
-        let symbol = self.ty(t).symbol;
-        let object_flags = self.ty(t).object_flags;
+        let symbol = t.symbol();
+        let object_flags = t.object_flags();
         symbol.is_some()
-            && self.sym(symbol).flags.intersects(
+            && symbol.flags().intersects(
                 SymbolFlags::OBJECT_LITERAL
                     | SymbolFlags::TYPE_LITERAL
                     | SymbolFlags::ENUM
                     | SymbolFlags::VALUE_MODULE,
             )
-            && !self.sym(symbol).flags.intersects(SymbolFlags::CLASS)
+            && !symbol.flags().intersects(SymbolFlags::CLASS)
             && !self.type_has_call_or_construct_signatures(t)
             || object_flags.intersects(ObjectFlags::JS_LITERAL | ObjectFlags::OBJECT_REST_TYPE)
-            || object_flags.intersects(ObjectFlags::REVERSE_MAPPED) && {
-                let reverse_source = self.ty(t).as_reverse_mapped_type().source;
-                self.is_object_type_with_inferable_index(reverse_source)
-            }
+            || object_flags.intersects(ObjectFlags::REVERSE_MAPPED)
+                && self.is_object_type_with_inferable_index(t.as_reverse_mapped_type().source())
     }
 
-    // Go: checker/relater.go:4667 membersRelatedToIndexInfo
+    // Go: checker/relater.go:4775 membersRelatedToIndexInfo
     pub fn members_related_to_index_info(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1495,10 +1523,10 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut result = Ternary::TRUE;
-        let key_type = self.index_info(target_info).key_type;
-        let target_value_type = self.index_info(target_info).value_type;
-        let props: SharedList<SymbolId>;
-        if self.ty(source).flags.intersects(TypeFlags::INTERSECTION) {
+        let key_type = target_info.key_type();
+        let target_value_type = target_info.value_type();
+        let props: List<SymbolId>;
+        if source.flags().intersects(TypeFlags::INTERSECTION) {
             props = self.get_properties_of_union_or_intersection_type(source);
         } else {
             props = self.get_properties_of_object_type(source);
@@ -1517,9 +1545,9 @@ impl Checker {
                 let prop_type = self.get_non_missing_type_of_symbol(prop);
                 let t: TypeId;
                 if self.exact_optional_property_types
-                    || self.ty(prop_type).flags.intersects(TypeFlags::UNDEFINED)
+                    || prop_type.flags().intersects(TypeFlags::UNDEFINED)
                     || key_type == self.number_type
-                    || !self.sym(prop).flags.intersects(SymbolFlags::OPTIONAL)
+                    || !prop.flags().intersects(SymbolFlags::OPTIONAL)
                 {
                     t = prop_type;
                 } else {
@@ -1549,7 +1577,7 @@ impl Checker {
             }
         }
         for info in self.get_index_infos_of_type(source) {
-            let info_key_type = self.index_info(info).key_type;
+            let info_key_type = info.key_type();
             if self.is_applicable_index_type(info_key_type, key_type) {
                 let related = self.index_info_related_to(
                     r,
@@ -1567,7 +1595,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/relater.go:4711 indexInfoRelatedTo
+    // Go: checker/relater.go:4819 indexInfoRelatedTo
     pub fn index_info_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1576,8 +1604,8 @@ impl Checker {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        let source_value_type = self.index_info(source_info).value_type;
-        let target_value_type = self.index_info(target_info).value_type;
+        let source_value_type = source_info.value_type();
+        let target_value_type = target_info.value_type();
         let related = self.is_related_to_ex(
             r,
             source_value_type,
@@ -1588,8 +1616,8 @@ impl Checker {
             intersection_state,
         );
         if related == Ternary::FALSE && report_errors {
-            let source_key_type = self.index_info(source_info).key_type;
-            let target_key_type = self.index_info(target_info).key_type;
+            let source_key_type = source_info.key_type();
+            let target_key_type = target_info.key_type();
             if source_key_type == target_key_type {
                 let key_str = self.type_to_string_exported(source_key_type);
                 self.report_error(
@@ -1610,7 +1638,7 @@ impl Checker {
         related
     }
 
-    // Go: checker/relater.go:4723 indexSignaturesIdenticalTo
+    // Go: checker/relater.go:4831 indexSignaturesIdenticalTo
     pub fn index_signatures_identical_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1623,28 +1651,24 @@ impl Checker {
             return Ternary::FALSE;
         }
         for &target_info in &target_infos {
-            let target_key_type = self.index_info(target_info).key_type;
-            let source_info = self.get_index_info_of_type(source, target_key_type);
-            if !(source_info.is_some() && {
-                let source_value_type = self.index_info(source_info).value_type;
-                let target_value_type = self.index_info(target_info).value_type;
-                self.is_related_to(
+            let source_info = self.get_index_info_of_type(source, target_info.key_type());
+            if !(source_info.is_some()
+                && self.is_related_to(
                     r,
-                    source_value_type,
-                    target_value_type,
+                    source_info.value_type(),
+                    target_info.value_type(),
                     RecursionFlags::BOTH,
                     false,
                 ) != Ternary::FALSE
-                    && self.index_info(source_info).is_readonly
-                        == self.index_info(target_info).is_readonly
-            }) {
+                && source_info.is_readonly() == target_info.is_readonly())
+            {
                 return Ternary::FALSE;
             }
         }
         Ternary::TRUE
     }
 
-    // Go: checker/relater.go:4738 reportErrorResults
+    // Go: checker/relater.go:4846 reportErrorResults
     pub fn report_error_results(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1660,41 +1684,39 @@ impl Checker {
         let target_has_base = self
             .get_single_base_for_non_augmenting_subtype(original_target)
             .is_some();
-        if self.ty(original_source).alias.is_some() || source_has_base {
+        if original_source.alias().is_some() || source_has_base {
             source = original_source;
         }
-        if self.ty(original_target).alias.is_some() || target_has_base {
+        if original_target.alias().is_some() || target_has_base {
             target = original_target;
         }
-        if self.ty(source).flags.intersects(TypeFlags::OBJECT)
-            && self.ty(target).flags.intersects(TypeFlags::OBJECT)
+        if source.flags().intersects(TypeFlags::OBJECT)
+            && target.flags().intersects(TypeFlags::OBJECT)
         {
             self.try_elaborate_array_like_errors(r, source, target, true /*reportErrors*/);
         }
-        let source_flags = self.ty(source).flags;
-        let target_flags = self.ty(target).flags;
+        let source_flags = source.flags();
+        let target_flags = target.flags();
         if source_flags.intersects(TypeFlags::OBJECT)
             && target_flags.intersects(TypeFlags::PRIMITIVE)
         {
             self.try_elaborate_errors_for_primitives_and_objects(r, source, target);
-        } else if self.ty(source).symbol.is_some()
+        } else if source.symbol().is_some()
             && source_flags.intersects(TypeFlags::OBJECT)
             && self.global_object_type == source
         {
             self.report_error(r, diag::The_Object_type_is_assignable_to_very_few_other_types_Did_you_mean_to_use_the_any_type_instead, args![]);
-        } else if self
-            .ty(source)
-            .object_flags
+        } else if source
+            .object_flags()
             .intersects(ObjectFlags::JSX_ATTRIBUTES)
             && target_flags.intersects(TypeFlags::INTERSECTION)
         {
-            let target_types = self.ty(target).types_list();
+            let target_types = target.types();
             let error_node = r.borrow().error_node;
-            // PORT: Go `JsxNames.IntrinsicAttributes` and
-            // `JsxNames.IntrinsicClassAttributes` are these string constants.
-            let intrinsic_attributes = self.get_jsx_type("IntrinsicAttributes", error_node);
+            let intrinsic_attributes =
+                self.get_jsx_type(jsx_names::INTRINSIC_ATTRIBUTES, error_node);
             let intrinsic_class_attributes =
-                self.get_jsx_type("IntrinsicClassAttributes", error_node);
+                self.get_jsx_type(jsx_names::INTRINSIC_CLASS_ATTRIBUTES, error_node);
             if !self.is_error_type(intrinsic_attributes)
                 && !self.is_error_type(intrinsic_class_attributes)
                 && (target_types.contains(&intrinsic_attributes)
@@ -1702,14 +1724,8 @@ impl Checker {
             {
                 return;
             }
-        } else if self
-            .ty(original_target)
-            .flags
-            .intersects(TypeFlags::INTERSECTION)
-            && self
-                .ty(original_target)
-                .object_flags
-                .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
+        } else if original_target.flags().intersects(TypeFlags::INTERSECTION)
+            && self.get(ReducedIntersection(original_target)) == self.never_type
         {
             let mut message = diag::The_intersection_0_was_reduced_to_never_because_property_1_has_conflicting_types_in_some_constituents;
             let props = self.get_properties_of_union_or_intersection_type(original_target);
@@ -1742,21 +1758,26 @@ impl Checker {
             }
         }
         self.report_relation_error(r, head_message, source, target);
-        let source_symbol = self.ty(source).symbol;
-        if self.ty(source).flags.intersects(TypeFlags::TYPE_PARAMETER)
+        let source_symbol = source.symbol();
+        if source.flags().intersects(TypeFlags::TYPE_PARAMETER)
             && source_symbol.is_some()
-            && !self.sym(source_symbol).declarations.is_empty()
+            && !source_symbol.declarations().is_empty()
             && self.get_constraint_of_type(source).is_nil()
         {
             let synthetic_param = self.clone_type_parameter(source);
             let mapper = self.new_simple_type_mapper(source, synthetic_param);
             let constraint = self.instantiate_type(target, mapper);
-            self.ty_mut(synthetic_param)
-                .as_type_parameter_mut()
-                .constraint = constraint;
+            // The keys of the instantiation have the new type, so no other
+            // thread can look one up.
+            goport_cell::writers::allow(|| {
+                synthetic_param
+                    .as_type_parameter()
+                    .type_parameter_constraint()
+                    .init(constraint);
+            });
             if self.has_non_circular_base_constraint(synthetic_param) {
                 let target_constraint_string = self.type_to_string_exported(target);
-                let declaration = self.sym(source_symbol).declarations[0];
+                let declaration = source_symbol.declarations()[0];
                 let d = new_diagnostic_for_node(
                     declaration,
                     diag::This_type_parameter_might_need_an_extends_0_constraint,
@@ -1767,7 +1788,64 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:4784 reportRelationError
+    /// `get_type_names_for_error_display(source, target)` for the error text
+    /// of the relation check `r`. Not in Go.
+    fn relation_type_names(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+    ) -> Rc<[String; 2]> {
+        self.relation_text(r, (source.bits(), target.bits()), |c| {
+            c.get_type_names_for_error_display(source, target).into()
+        })
+    }
+
+    /// `symbol_to_string(symbol)` for the same text, as the first text of the
+    /// result. Not in Go.
+    fn relation_symbol_name(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        symbol: SymbolId,
+    ) -> Rc<[String; 2]> {
+        self.relation_text(r, (symbol.bits(), 0), |c| {
+            [c.symbol_to_string(symbol), String::new()]
+        })
+    }
+
+    /// The text that `print` gives for `key`, two types or a symbol and 0, in
+    /// the relation check `r`. Not in Go.
+    // PERF: a check against a large union or intersection reports the same
+    // failures again and again, and drops the text when it succeeds later
+    // (Excalidraw: 42,755 prints of 97 types were a fifth of the work).
+    // The memo gives Go's text and hides no effect of a print:
+    // - It is filled only by a print that had no effect
+    //   (`Checker::lasting_effects`). So a repeat has none either.
+    // - It ends with the run of `r`. A resolution that is not complete at the
+    //   first print started before the run, so it is in the same state at the
+    //   repeat.
+    // - No value was replaced since then (`lazy::changes`).
+    fn relation_text(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        key: (u32, u32),
+        print: impl FnOnce(&mut Checker) -> [String; 2],
+    ) -> Rc<[String; 2]> {
+        let changes = lazy::changes();
+        if let Some((kept, text)) = r.borrow().texts.get(&key)
+            && *kept == changes
+        {
+            return text.clone();
+        }
+        let effects = self.lasting_effects();
+        let text = Rc::new(print(self));
+        if self.lasting_effects() == effects {
+            r.borrow_mut().texts.insert(key, (changes, text.clone()));
+        }
+        text
+    }
+
+    // Go: checker/relater.go:4892 reportRelationError
     pub fn report_relation_error(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1781,51 +1859,53 @@ impl Checker {
             if error_node.is_some() {
                 let sf = get_source_file_of_node(error_node);
                 if sf.is_some() {
-                    self.effect_relation_errors.entry(sf).or_default().push(
-                        crate::effect::RelationError {
-                            source,
-                            target,
-                            error_node,
-                        },
-                    );
+                    let error = crate::effect::RelationError {
+                        source,
+                        target,
+                        error_node,
+                    };
+                    self.add_relation_error(sf, error);
                 }
             }
         }
-        let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+        let [source_type, target_type] = &*self.relation_type_names(r, source, target);
         let mut generalized_source = source;
-        let mut generalized_source_type = source_type.clone();
+        let mut generalized_source_type = Cow::Borrowed(source_type.as_str());
         // Don't generalize on 'never' - we really want the original type
         // to be displayed for use-cases like 'assertNever'.
-        if !self.ty(target).flags.intersects(TypeFlags::NEVER)
+        if !target.flags().intersects(TypeFlags::NEVER)
             && self.is_literal_type(source)
             && !self.type_could_have_top_level_singleton_types(target)
         {
             generalized_source = self.get_base_type_of_literal_type(source);
-            generalized_source_type = self.get_type_name_for_error_display(generalized_source);
+            generalized_source_type = self
+                .get_type_name_for_error_display(generalized_source)
+                .into();
         }
         // If `target` is of indexed access type (and `source` it is not), we use the object type of `target` for better error reporting
         let target_flags: TypeFlags;
-        if self.ty(target).flags.intersects(TypeFlags::INDEXED_ACCESS)
-            && !self.ty(source).flags.intersects(TypeFlags::INDEXED_ACCESS)
+        if target.flags().intersects(TypeFlags::INDEXED_ACCESS)
+            && !source.flags().intersects(TypeFlags::INDEXED_ACCESS)
         {
-            let object_type = self.ty(target).as_indexed_access_type().object_type;
-            target_flags = self.ty(object_type).flags;
+            target_flags = target.as_indexed_access_type().object_type().flags();
         } else {
-            target_flags = self.ty(target).flags;
+            target_flags = target.flags();
         }
         if target_flags.intersects(TypeFlags::TYPE_PARAMETER)
             && target != self.marker_super_type_for_check
             && target != self.marker_sub_type_for_check
         {
             let constraint = self.get_base_constraint_of_type(target);
-            if self.is_distributed_type_parameter(target) && {
-                let target_constraint = self.ty(target).as_type_parameter().constraint;
-                self.is_type_assignable_to(generalized_source, target_constraint)
-            } {
+            if self.is_distributed_type_parameter(target)
+                && self.is_type_assignable_to(
+                    generalized_source,
+                    self.get(target.as_type_parameter().type_parameter_constraint()),
+                )
+            {
                 self.report_error(
                     r,
                     diag::X_0_is_only_assignable_to_the_non_distributed_1_but_1_has_been_distributed_here,
-                    args![generalized_source_type, target_type],
+                    args![&generalized_source_type, target_type],
                 );
             } else if constraint.is_some()
                 && self.is_type_assignable_to(generalized_source, constraint)
@@ -1834,7 +1914,7 @@ impl Checker {
                 self.report_error(
                     r,
                     diag::X_0_is_assignable_to_the_constraint_of_type_1_but_1_could_be_instantiated_with_a_different_subtype_of_constraint_2,
-                    args![generalized_source_type, target_type, constraint_str],
+                    args![&generalized_source_type, target_type, constraint_str],
                 );
             } else if constraint.is_some() && self.is_type_assignable_to(source, constraint) {
                 let constraint_str = self.type_to_string_exported(constraint);
@@ -1848,7 +1928,7 @@ impl Checker {
                 self.report_error(
                     r,
                     diag::X_0_could_be_instantiated_with_an_arbitrary_type_which_could_be_unrelated_to_1,
-                    args![target_type, generalized_source_type],
+                    args![target_type, &generalized_source_type],
                 );
             }
         }
@@ -1865,8 +1945,8 @@ impl Checker {
             {
                 message = Some(diag::Type_0_is_not_assignable_to_type_1_with_exactOptionalPropertyTypes_Colon_true_Consider_adding_undefined_to_the_types_of_the_target_s_properties);
             } else {
-                if self.ty(source).flags.intersects(TypeFlags::STRING_LITERAL)
-                    && self.ty(target).flags.intersects(TypeFlags::UNION)
+                if source.flags().intersects(TypeFlags::STRING_LITERAL)
+                    && target.flags().intersects(TypeFlags::UNION)
                 {
                     let suggested_type =
                         self.get_suggested_type_for_nonexistent_string_literal_type(source, target);
@@ -1875,7 +1955,7 @@ impl Checker {
                         self.report_error(
                             r,
                             diag::Type_0_is_not_assignable_to_type_1_Did_you_mean_2,
-                            args![generalized_source_type, target_type, suggested_str],
+                            args![&generalized_source_type, target_type, suggested_str],
                         );
                         return;
                     }
@@ -1904,14 +1984,14 @@ impl Checker {
         {
             // Suppress if next message is an excessive complexity/stack depth message for source and target or a readonly
             // vs. mutable error for source and target
-            if self.chain_args_match(r, &[Some(generalized_source_type.as_str()), Some(target_type.as_str())]) {
+            if self.chain_args_match(r, &[Some(&*generalized_source_type), Some(target_type.as_str())]) {
                 return;
             }
         } else if msg_eq(chain_message, diag::Property_0_is_missing_in_type_1_but_required_in_type_2) {
             // Suppress if next message is a missing property message for source and target and we're not
             // reporting on conversion or interface implementation
             if !is_conversion_or_interface_implementation_message(message)
-                && self.chain_args_match(r, &[None, Some(generalized_source_type.as_str()), Some(target_type.as_str())])
+                && self.chain_args_match(r, &[None, Some(&*generalized_source_type), Some(target_type.as_str())])
             {
                 return;
             }
@@ -1921,15 +2001,15 @@ impl Checker {
             // Suppress if next message is a missing property message for source and target and we're not
             // reporting on conversion or interface implementation
             if !is_conversion_or_interface_implementation_message(message)
-                && self.chain_args_match(r, &[Some(generalized_source_type.as_str()), Some(target_type.as_str())])
+                && self.chain_args_match(r, &[Some(&*generalized_source_type), Some(target_type.as_str())])
             {
                 return;
             }
         }
-        self.report_error(r, message, args![generalized_source_type, target_type]);
+        self.report_error(r, message, args![&generalized_source_type, target_type]);
     }
 
-    // Go: checker/relater.go:4865 reportError
+    // Go: checker/relater.go:4973 reportError
     pub fn report_error(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -2025,7 +2105,7 @@ impl Checker {
     }
 }
 
-// Go: checker/relater.go:4913 addToDottedName
+// Go: checker/relater.go:5021 addToDottedName
 pub fn add_to_dotted_name(head: &str, tail: &str) -> String {
     let mut head = head.to_string();
     if head.starts_with("new ") {
@@ -2050,7 +2130,7 @@ pub fn add_to_dotted_name(head: &str, tail: &str) -> String {
 }
 
 impl Checker {
-    // Go: checker/relater.go:4935 getChainMessage
+    // Go: checker/relater.go:5043 getChainMessage
     pub fn get_chain_message(
         &self,
         r: &Rc<RefCell<Relater>>,
@@ -2073,7 +2153,7 @@ impl Checker {
     // given arguments (where nil acts as a wildcard).
     // PORT: Go `args ...any` holds strings or nil; a nil wildcard is `None`.
     // Go panics on a nil chain or a short args list; so does this port.
-    // Go: checker/relater.go:4951 chainArgsMatch
+    // Go: checker/relater.go:5059 chainArgsMatch
     pub fn chain_args_match(&self, r: &Rc<RefCell<Relater>>, args: &[Option<&str>]) -> bool {
         let rb = r.borrow();
         let chain = rb.error_chain.as_ref().unwrap();
@@ -2090,7 +2170,7 @@ impl Checker {
 
 // PORT: Go takes `arg any` and asserts a string; diagnostic args are
 // `String` in this port.
-// Go: checker/relater.go:4960 getPropertyNameArg
+// Go: checker/relater.go:5068 getPropertyNameArg
 pub fn get_property_name_arg(arg: &str) -> String {
     let s = arg.as_bytes();
     if !s.is_empty() && (s[0] == b'"' || s[0] == b'\'' || s[0] == b'`') {
@@ -2099,7 +2179,7 @@ pub fn get_property_name_arg(arg: &str) -> String {
     arg.to_string()
 }
 
-// Go: checker/relater.go:4968 isConversionOrInterfaceImplementationMessage
+// Go: checker/relater.go:5076 isConversionOrInterfaceImplementationMessage
 pub fn is_conversion_or_interface_implementation_message(message: &'static Message) -> bool {
     std::ptr::eq(message, diag::Class_0_incorrectly_implements_interface_1)
         || std::ptr::eq(message, diag::Class_0_incorrectly_implements_class_1_Did_you_mean_to_extend_1_and_inherit_its_members_as_a_subclass)
@@ -2109,7 +2189,7 @@ pub fn is_conversion_or_interface_implementation_message(message: &'static Messa
         || std::ptr::eq(message, diag::Its_element_type_0_is_not_a_valid_JSX_element)
 }
 
-// Go: checker/relater.go:4977 chainDepth
+// Go: checker/relater.go:5085 chainDepth
 pub fn chain_depth(chain: &Option<Rc<ErrorChain>>) -> i32 {
     let mut depth = 0;
     let mut chain = chain.clone();
@@ -2131,19 +2211,25 @@ impl Checker {
     // T occurs directly or indirectly in an 'extends' clause of S.
     // Note that this check ignores type parameters and only considers the
     // inheritance hierarchy.
-    // Go: checker/relater.go:4996 isTypeDerivedFrom
+    // Go: checker/relater.go:5104 isTypeDerivedFrom
     pub fn is_type_derived_from(&mut self, source: TypeId, target: TypeId) -> bool {
-        let source_flags = self.ty(source).flags;
-        let target_flags = self.ty(target).flags;
+        let source_flags = source.flags();
+        let target_flags = target.flags();
         if source_flags.intersects(TypeFlags::UNION) {
-            (0..self.ty(source).types().len())
-                .all(|i| self.is_type_derived_from(self.type_at(source, i), target))
+            source
+                .types()
+                .into_iter()
+                .all(|t| self.is_type_derived_from(t, target))
         } else if target_flags.intersects(TypeFlags::UNION) {
-            (0..self.ty(target).types().len())
-                .any(|i| self.is_type_derived_from(source, self.type_at(target, i)))
+            target
+                .types()
+                .into_iter()
+                .any(|t| self.is_type_derived_from(source, t))
         } else if source_flags.intersects(TypeFlags::INTERSECTION) {
-            (0..self.ty(source).types().len())
-                .any(|i| self.is_type_derived_from(self.type_at(source, i), target))
+            source
+                .types()
+                .into_iter()
+                .any(|t| self.is_type_derived_from(t, target))
         } else if source_flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) {
             let mut constraint = self.get_base_constraint_of_type(source);
             if constraint.is_nil() {
@@ -2167,9 +2253,9 @@ impl Checker {
         }
     }
 
-    // Go: checker/relater.go:5027 isDistributionDependent
+    // Go: checker/relater.go:5135 isDistributionDependent
     // PERF: the root keeps the answer of the first walk
-    // (`ConditionalRoot::distribution_dependent`), and a repeat call returns
+    // (`ConditionalRootId::distribution_dependent`), and a repeat call returns
     // it. Go walks the result type nodes on every call (vue-macros: 590,519
     // calls on 93 roots). The walk reads the AST and the symbols that
     // `get_symbol_from_type_reference` and `get_resolved_symbol` resolve; the
@@ -2178,29 +2264,23 @@ impl Checker {
     // gives the same answer. That needs Go to keep one writer of
     // `resolvedSymbol` on TypeReference nodes: a pin bump checks it
     // (UPSTREAM.md "Pin bump checks").
-    pub fn is_distribution_dependent(&mut self, root: &Rc<RefCell<ConditionalRoot>>) -> bool {
-        let (is_distributive, check_type, node, known) = {
-            let rb = root.borrow();
-            (
-                rb.is_distributive,
-                rb.check_type,
-                rb.node,
-                rb.distribution_dependent,
-            )
-        };
-        if !is_distributive {
+    pub fn is_distribution_dependent(&mut self, root: ConditionalRootId) -> bool {
+        if !root.is_distributive() {
             return false;
         }
-        if let Some(known) = known {
-            return known;
+        if !root.distribution_dependent_known() {
+            let check_type = root.check_type();
+            let node = root.node();
+            let result = self.is_type_parameter_possibly_referenced(check_type, node.true_type())
+                || self.is_type_parameter_possibly_referenced(check_type, node.false_type());
+            let shared = self.has_frames();
+            root.put_distribution_dependent(result, shared);
+            root.put_distribution_dependent_known(true, shared);
         }
-        let result = self.is_type_parameter_possibly_referenced(check_type, node.true_type())
-            || self.is_type_parameter_possibly_referenced(check_type, node.false_type());
-        root.borrow_mut().distribution_dependent = Some(result);
-        result
+        root.distribution_dependent()
     }
 
-    // Go: checker/relater.go:5031 traceUnionsOrIntersectionsTooLarge
+    // Go: checker/relater.go:5139 traceUnionsOrIntersectionsTooLarge
     pub fn trace_unions_or_intersections_too_large(
         &mut self,
         _r: &Rc<RefCell<Relater>>,
@@ -2210,23 +2290,17 @@ impl Checker {
         let Some(tr) = self.tracer else {
             return;
         };
-        if self
-            .ty(source)
-            .flags
-            .intersects(TypeFlags::UNION_OR_INTERSECTION)
-            && self
-                .ty(target)
-                .flags
-                .intersects(TypeFlags::UNION_OR_INTERSECTION)
+        if source.flags().intersects(TypeFlags::UNION_OR_INTERSECTION)
+            && target.flags().intersects(TypeFlags::UNION_OR_INTERSECTION)
         {
-            if (self.ty(source).object_flags & self.ty(target).object_flags)
+            if (source.object_flags() & target.object_flags())
                 .intersects(ObjectFlags::PRIMITIVE_UNION)
             {
                 // There's a fast path for comparing primitive unions
                 return;
             }
-            let source_size = self.ty(source).types().len();
-            let target_size = self.ty(target).types().len();
+            let source_size = source.types().len();
+            let target_size = target.types().len();
             if source_size * target_size > 1_000_000 {
                 tr.instant(
                     crate::tracing::Phase::CheckTypes,
@@ -2268,18 +2342,20 @@ type E<T> = [T] extends [string] ? T : never;
             types
                 .iter()
                 .map(|&t| {
-                    let root = c.ty(t).as_conditional_type().root.clone();
-                    let before = root.borrow().distribution_dependent;
-                    let first = c.is_distribution_dependent(&root);
-                    let kept = root.borrow().distribution_dependent;
-                    let (check_type, node) = {
-                        let rb = root.borrow();
-                        (rb.check_type, rb.node)
+                    let root = t.as_conditional_type().root();
+                    let known = || {
+                        root.distribution_dependent_known()
+                            .then(|| root.distribution_dependent())
                     };
+                    let before = known();
+                    let first = c.is_distribution_dependent(root);
+                    let kept = known();
+                    let check_type = root.check_type();
+                    let node = root.node();
                     let walk = c
                         .is_type_parameter_possibly_referenced(check_type, node.true_type())
                         || c.is_type_parameter_possibly_referenced(check_type, node.false_type());
-                    let repeat = c.is_distribution_dependent(&root);
+                    let repeat = c.is_distribution_dependent(root);
                     (before, first, kept, walk, repeat)
                 })
                 .collect::<Vec<_>>()

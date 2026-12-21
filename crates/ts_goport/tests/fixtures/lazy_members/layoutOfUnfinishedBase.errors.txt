@@ -1,0 +1,5 @@
+layoutOfUnfinishedBase.ts(6,7): error TS2322: Type 'unknown' is not assignable to type 'number'.
+layoutOfUnfinishedBase.ts(9,7): error TS2322: Type 'unknown' is not assignable to type 'number'.
+layoutOfUnfinishedBase.ts(11,11): error TS2741: Property 'a' is missing in type 'Direct<A>' but required in type 'Pick<Direct<1>, "a">'.
+layoutOfUnfinishedBase.ts(11,45): error TS2344: Type '"a"' does not satisfy the constraint 'never'.
+layoutOfUnfinishedBase.ts(13,32): error TS2339: Property 'a' does not exist on type 'Direct<string>'.

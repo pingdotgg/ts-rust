@@ -71,11 +71,10 @@ use crate::execute::tsc::statistics::Statistics;
 use crate::execute::watchmanager::{WatchManager, new_watch_manager};
 use crate::frontend::prelude::*;
 use crate::gostd::Context;
+use crate::switch::{OfThreads, THREADS, Threads};
 // PORT: testing
 use crate::execute::tsc::compile::CommandLineTesting;
-use std::collections::VecDeque;
 use std::sync::{Arc, PoisonError};
-use std::time::SystemTime;
 
 // Go: build/orchestrator.go:27 Options
 pub struct Options {
@@ -115,7 +114,7 @@ impl OrchestratorResult {
 
     // Go: build/orchestrator.go:43 (*OrchestratorResult).reportWithFilesToDelete (ts#64158)
     fn report_with_files_to_delete(&mut self, o: &Orchestrator, report_files_to_delete: bool) {
-        if o.opts.command.compiler_options.watch.is_true() {
+        if o.watches() {
             let message = if self.errors.len() == 1 {
                 diag::Found_1_error_Watching_for_file_changes
             } else {
@@ -133,7 +132,7 @@ impl OrchestratorResult {
                 .expect("error summary reporter"))(&self.errors);
         }
         if report_files_to_delete && !self.files_to_delete.is_empty() {
-            (o.create_builder_status_reporter())(&new_compiler_diagnostic(
+            (o.create_builder_status_reporter(o.opts.sys.writer()))(&new_compiler_diagnostic(
                 diag::A_non_dry_build_would_delete_the_following_files_Colon_0,
                 args![
                     self.files_to_delete
@@ -185,7 +184,8 @@ pub struct Orchestrator {
     pub(crate) watch_status_reporter: Option<DiagnosticReporter>,
 
     // fswatch event-based watching
-    pub(crate) wm: Rc<RefCell<WatchManager>>,
+    // PORT: only in watch mode (`wm()`).
+    wm: Option<Rc<RefCell<WatchManager>>>,
     // order sorted by dependency depth, to reduce how often builders block on upstream projects
     pub(crate) schedule_order: Vec<String>,
 
@@ -202,20 +202,34 @@ pub struct Orchestrator {
     // first. Go's GC frees them in the background. Their `Rc` data frees on
     // this thread: when it would wait for a task (`build_all_tasks`), or
     // when more than `MAX_KEPT_RELEASED` wait.
-    released: RefCell<VecDeque<crate::program::ReleasedProgram>>,
+    released: RefCell<Vec<crate::program::ReleasedProgram>>,
     // PORT: not in Go (perf). True when the process ends after this `tsc -b`
     // build (`start_exported`, not in watch mode or a test), so what the
     // build keeps is not freed.
     ends_process: std::cell::Cell<bool>,
-    // PORT: not in Go (perf). The check parts that a thread made from the
-    // build info that `read_build_info_file` gave last, and its file name.
-    status_prefetch: RefCell<Option<(String, StatusPrefetch)>>,
 }
 
 impl Orchestrator {
+    /// Go `o.opts.Command.CompilerOptions.Watch.IsTrue()`.
+    // PORT: the wasm test is not in Go. A wasm build ends a watch build
+    // before it makes an orchestrator (execute_tsc.rs `wasm_unsupported`),
+    // so the wasm module leaves the watch code out.
+    pub(crate) fn watches(&self) -> bool {
+        !cfg!(target_family = "wasm") && self.opts.command.compiler_options.watch.is_true()
+    }
+
+    /// The watch manager of watch mode.
+    pub(crate) fn wm(&self) -> &Rc<RefCell<WatchManager>> {
+        self.wm.as_ref().expect("watch mode has a watch manager")
+    }
+
     // Go: build/orchestrator.go:94 (*Orchestrator).relativeFileName
     pub fn relative_file_name(&self, file_name: &str) -> String {
-        convert_to_relative_path(file_name, &self.compare_paths_options)
+        relative_name_from_directory(
+            &self.compare_paths_options.current_directory,
+            file_name,
+            self.compare_paths_options.use_case_sensitive_file_names,
+        )
     }
 
     // Go: build/orchestrator.go:97 (*Orchestrator).toPath (at 673a5f17d713; removed by
@@ -260,39 +274,54 @@ impl Orchestrator {
     // picked up may not be done yet, so a builder can take a dependent of a slow project and
     // wait on that project while a later project's upstream has already finished. The stable
     // sort preserves the original order within a depth, and reporting still follows Order().
-    // PORT: Go keys `depths` by `*BuildTask`; the key is the task's `Rc`
-    // pointer. A missing key (an upstream task outside `order`) is Go's zero
-    // depth. Go `order` is a `[]*BuildTask`; here it holds the config names.
+    // PORT: Go tests the context in the loops. Here the callers test it after
+    // the call: the loops only compute.
+    // PORT: Go keys `depths` by `*BuildTask`; the key is the path of the
+    // task's config. A missing key (an upstream task outside `order`) is
+    // Go's zero depth. Go `order` is a `[]*BuildTask`; here it holds the
+    // config names.
     fn compute_schedule_order(&self, order: &[String]) -> Vec<String> {
-        struct ScheduleEntry {
-            config: String,
-            depth: i32,
-        }
-        let mut entries: Vec<ScheduleEntry> = Vec::with_capacity(order.len());
-        let mut depths: FxHashMap<*const RefCell<BuildTask>, i32> =
-            FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
+        let mut entries: Vec<(i32, &String)> = Vec::with_capacity(order.len());
+        let mut depths: FxHashMap<Path, i32> = FxHashMap::default();
         for config in order {
-            let task = self.get_task(&self.to_path(config));
+            let path = self.to_path(config);
+            let task = self.get_task(&path);
             let mut depth = 0;
             for upstream in &task.borrow().up_stream {
-                let upstream_depth = depths
-                    .get(&Rc::as_ptr(&upstream.task))
-                    .copied()
-                    .unwrap_or(0);
+                let upstream_path = self.to_path(&upstream.task.borrow().config);
+                let upstream_depth = depths.get(&upstream_path).copied().unwrap_or(0);
                 depth = depth.max(upstream_depth + 1);
             }
-            depths.insert(Rc::as_ptr(&task), depth);
-            entries.push(ScheduleEntry {
-                config: config.clone(),
-                depth,
-            });
+            depths.insert(path, depth);
+            entries.push((depth, config));
         }
         // Go `slices.SortStableFunc`; `stable_sort_by` is stable.
-        crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.depth.cmp(&b.depth));
-        entries.into_iter().map(|entry| entry.config).collect()
+        crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.0.cmp(&b.0));
+        self.note_busy_depths(&entries);
+        entries
+            .into_iter()
+            .map(|(_, config)| config.clone())
+            .collect()
     }
 
-    // Go: build/orchestrator.go:150 (*Orchestrator).Upstream
+    /// PORT: not in Go. In fast mode a project that is not large is checked as in
+    /// default mode when it runs beside three others. Then their 16 checkers use
+    /// the cores, and a store needs more CPU time than four checkers. The
+    /// projects of one depth run at the same time. The references decide this,
+    /// not the time, so each build has the same output. `entries` is in the order
+    /// of the depth.
+    fn note_busy_depths(&self, entries: &[(i32, &String)]) {
+        let keeps_store = !crate::fast_mode::enabled() || crate::fast_mode::tests_store();
+        for projects in entries.chunk_by(|a, b| a.0 == b.0) {
+            let at_a_time = (projects.len() as i64).min(self.num_routines());
+            for (_, config) in projects {
+                let task = self.get_task(&self.to_path(config));
+                task.borrow_mut().other_projects_run = at_a_time >= 4 && !keeps_store;
+            }
+        }
+    }
+
+    // Go: build/orchestrator.go:161 (*Orchestrator).Upstream
     pub fn upstream(&self, config_name: &str) -> Vec<String> {
         let path = self.to_path(config_name);
         let task = self.get_task(&path);
@@ -303,7 +332,7 @@ impl Orchestrator {
             .collect()
     }
 
-    // Go: build/orchestrator.go:158 (*Orchestrator).Downstream
+    // Go: build/orchestrator.go:169 (*Orchestrator).Downstream
     pub fn downstream(&self, config_name: &str) -> Vec<String> {
         let path = self.to_path(config_name);
         let task = self.get_task(&path);
@@ -314,7 +343,7 @@ impl Orchestrator {
             .collect()
     }
 
-    // Go: build/orchestrator.go:166 (*Orchestrator).getTask
+    // Go: build/orchestrator.go:177 (*Orchestrator).getTask
     pub fn get_task(&self, path: &Path) -> Rc<RefCell<BuildTask>> {
         match self.tasks.get(path) {
             Some(task) => task.clone(),
@@ -322,7 +351,7 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:174 (*Orchestrator).createBuildTasks
+    // Go: build/orchestrator.go:185 (*Orchestrator).createBuildTasks
     // PORT: Go queues the parse of each config on a work group (:176), and
     // each parse queues the parses of its references. The "already a task"
     // check (`LoadOrStore`, :198) runs when a parse runs. With
@@ -339,11 +368,15 @@ impl Orchestrator {
     // the configs ahead of this thread (`start_config_prefetch`).
     fn create_build_tasks(
         &mut self,
+        ctx: &Context,
         old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>,
         configs: &[String],
     ) {
         let mut stack = configs.to_vec();
         while let Some(config) = stack.pop() {
+            if ctx.err().is_some() {
+                return;
+            }
             let config = &config;
             let path = self.to_path(config);
             let mut task: Option<Rc<RefCell<BuildTask>>> = None;
@@ -354,9 +387,7 @@ impl Orchestrator {
                         // Reuse existing task if config is same
                         task = Some(existing.clone());
                     } else {
-                        if let Some(project) = &existing.borrow().content_mapper_project {
-                            let _ = project.close();
-                        }
+                        existing.borrow().close_content_mapper_project();
                         build_info = existing.borrow().build_info_entry.clone();
                     }
                 }
@@ -432,10 +463,11 @@ impl Orchestrator {
         );
     }
 
-    // Go: build/orchestrator.go:210 (*Orchestrator).setupBuildTask
+    // Go: build/orchestrator.go:227 (*Orchestrator).setupBuildTask
     // PORT: the Go `built` and `done` channels are dropped (see top).
     fn setup_build_task(
         &mut self,
+        ctx: &Context,
         config_name: &str,
         down_stream: Option<&Rc<RefCell<BuildTask>>>,
         in_circular_context: bool,
@@ -443,6 +475,9 @@ impl Orchestrator {
         analyzing: &mut FxHashSet<Path>,
         circularity_stack: &mut Vec<String>,
     ) -> Option<Rc<RefCell<BuildTask>>> {
+        if ctx.err().is_some() {
+            return None;
+        }
         let path = self.to_path(config_name);
         let task = self.get_task(&path);
         if !completed.contains(&path) {
@@ -462,6 +497,7 @@ impl Orchestrator {
                 let references = resolved.resolved_project_reference_paths().to_vec();
                 for (index, sub_reference) in references.iter().enumerate() {
                     let upstream = self.setup_build_task(
+                        ctx,
                         sub_reference,
                         Some(&task),
                         in_circular_context || resolved.project_references()[index].circular,
@@ -481,7 +517,7 @@ impl Orchestrator {
             completed.insert(path);
             self.order.push(config_name.to_string());
         }
-        if self.opts.command.compiler_options.watch.is_true() {
+        if self.watches() {
             if let Some(down_stream) = down_stream {
                 task.borrow_mut().down_stream.push(down_stream.clone());
             }
@@ -489,8 +525,8 @@ impl Orchestrator {
         Some(task)
     }
 
-    // Go: build/orchestrator.go:252 (*Orchestrator).GenerateGraphReusingOldTasks
-    pub fn generate_graph_reusing_old_tasks(&mut self) {
+    // Go: build/orchestrator.go:276 (*Orchestrator).GenerateGraphReusingOldTasks
+    pub fn generate_graph_reusing_old_tasks(&mut self, ctx: &Context) {
         let tasks = std::mem::take(&mut self.tasks);
         // PORT: Go appends to the `downStream` of a reused task in each new
         // graph (`setupBuildTask`), so the list keeps the downstream tasks
@@ -507,14 +543,44 @@ impl Orchestrator {
         }
         self.order = Vec::new();
         self.errors = Vec::new();
-        self.generate_graph(Some(&tasks));
+        self.generate_graph(ctx, Some(&tasks));
     }
 
-    // Go: build/orchestrator.go:260 (*Orchestrator).GenerateGraph (ts#64220, ts#64158, ts#64615)
-    pub fn generate_graph(&mut self, old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>) {
+    // Go: build/orchestrator.go:284 (*Orchestrator).GenerateGraph (ts#64220, ts#64158, ts#64615)
+    // PORT: `make_graph` is the body of the Go function, and the rest here
+    // is its deferred function.
+    pub fn generate_graph(
+        &mut self,
+        ctx: &Context,
+        old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>,
+    ) {
+        self.make_graph(ctx, old_tasks);
+        for (path, old_task) in old_tasks.into_iter().flatten() {
+            let task = self.tasks.get(path);
+            if !task.is_some_and(|task| Rc::ptr_eq(task, old_task)) {
+                old_task.borrow().close_content_mapper_project();
+            }
+        }
+        self.graph_generated = ctx.err().is_none();
+        if !self.graph_generated {
+            // A partial graph must not be reused or built on a subsequent request.
+            for task in std::mem::take(&mut self.tasks).values() {
+                task.borrow().close_content_mapper_project();
+            }
+            self.order = Vec::new();
+            self.schedule_order = Vec::new();
+            self.errors = Vec::new();
+        }
+    }
+
+    fn make_graph(
+        &mut self,
+        ctx: &Context,
+        old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>,
+    ) {
         let projects = self.opts.command.resolved_project_paths().to_vec();
         // Parse all config files in parallel
-        self.create_build_tasks(old_tasks, &projects);
+        self.create_build_tasks(ctx, old_tasks, &projects);
         // The prefetch threads parse no more configs. Their build info reads
         // go on until the build takes them.
         let prefetch = self.host.config_prefetch.borrow_mut().take();
@@ -522,6 +588,9 @@ impl Orchestrator {
             prefetch.close_configs();
         }
         *self.prefetch_pool.borrow_mut() = prefetch;
+        if ctx.err().is_some() {
+            return;
+        }
 
         // Generate the graph
         let mut completed = FxHashSet::default();
@@ -529,6 +598,7 @@ impl Orchestrator {
         let mut circularity_stack = Vec::new();
         for project in &projects {
             self.setup_build_task(
+                ctx,
                 project,
                 None,
                 false,
@@ -538,24 +608,9 @@ impl Orchestrator {
             );
         }
         self.schedule_order = self.compute_schedule_order(&self.order);
-        if let Some(old_tasks) = old_tasks {
-            for (path, old_task) in old_tasks {
-                if self
-                    .tasks
-                    .get(path)
-                    .is_some_and(|task| Rc::ptr_eq(task, old_task))
-                {
-                    continue;
-                }
-                if let Some(project) = &old_task.borrow().content_mapper_project {
-                    let _ = project.close();
-                }
-            }
-        }
-        self.graph_generated = true;
     }
 
-    // Go: build/orchestrator.go:290 (*Orchestrator).Start
+    // Go: build/orchestrator.go:340 (*Orchestrator).Start
     // tsc -b entrypoint
     // PORT: Go `start` sets `result.Result.Watcher = o` in watch mode. The
     // watcher is the boxed orchestrator, so `Start` sets it after `start`.
@@ -566,14 +621,10 @@ impl Orchestrator {
         // does not free at exit: the orchestrator, its caches and the kept
         // released programs (`released`) are not freed. With a content
         // mapper host the orchestrator drops, as its projects close then.
-        let ends_process =
-            !self.opts.command.compiler_options.watch.is_true() && self.opts.testing.is_none();
+        let ends_process = !self.watches() && self.opts.testing.is_none();
         self.ends_process.set(ends_process);
         let mut result = self.start(ctx, "", false /*onlyReferences*/).result;
-        // PORT: the wasm test is not in Go. A wasm build ends a watch build
-        // before this (execute_tsc.rs `wasm_unsupported`), so the wasm
-        // module leaves the watch code out.
-        if !cfg!(target_family = "wasm") && self.opts.command.compiler_options.watch.is_true() {
+        if self.watches() {
             result.watcher = Some(self as Box<dyn Watcher>);
         } else if ends_process && self.content_mapper_host.is_none() {
             std::mem::forget(self);
@@ -581,33 +632,37 @@ impl Orchestrator {
         result
     }
 
-    // Go: build/orchestrator.go:295 (*Orchestrator).Build (ts#64158)
+    // Go: build/orchestrator.go:345 (*Orchestrator).Build (ts#64158)
     // orchestrator.Build() entrypoint for api
     // PORT: in watch mode the result has no watcher (see `start_exported`).
     pub fn build(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
-        self.recheck_all_projects(project);
+        self.recheck_all_projects(ctx, project);
         self.start(ctx, project, false /*onlyReferences*/)
     }
 
-    // Go: build/orchestrator.go:301 (*Orchestrator).BuildReferences (ts#64158)
+    // Go: build/orchestrator.go:351 (*Orchestrator).BuildReferences (ts#64158)
     // orchestrator.BuildReferences() entrypoint for api
     pub fn build_references(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
-        self.recheck_all_projects(project);
+        self.recheck_all_projects(ctx, project);
         self.start(ctx, project, true /*onlyReferences*/)
     }
 
-    // Go: build/orchestrator.go:306 (*Orchestrator).start (ts#64158)
+    // Go: build/orchestrator.go:356 (*Orchestrator).start (ts#64158)
     // PORT: Go `defer o.contentMapperHost.Close()` runs at each return; the
     // returns break out of the `'start` block, and the close follows it.
     // Go also sets `result.Result.Watcher = o` (see `start_exported`).
     fn start(&mut self, ctx: &Context, project: &str, only_references: bool) -> OrchestratorResult {
+        if ctx.err().is_some() {
+            return OrchestratorResult::with_status(ExitStatus::Cancelled);
+        }
         self.content_mapper_host =
             new_content_mapper_host(ctx, &self.opts.sys, &self.opts.command.compiler_options);
-        let close_content_mapper_host = self.content_mapper_host.clone().filter(|_| {
-            !self.opts.command.compiler_options.watch.is_true() || self.opts.testing.is_none()
-        });
+        let close_content_mapper_host = self
+            .content_mapper_host
+            .clone()
+            .filter(|_| !self.watches() || self.opts.testing.is_none());
         let result = 'start: {
-            if self.opts.command.compiler_options.watch.is_true() {
+            if self.watches() {
                 // PORT: not in Go. From the second build of a file on, its
                 // new parse is a freeable file version (watchfree1, see
                 // `Watcher::start`), and a source file keeps its parse while
@@ -623,9 +678,12 @@ impl Orchestrator {
                 ));
             }
             if self.graph_generated {
-                self.generate_graph_reusing_old_tasks();
+                self.generate_graph_reusing_old_tasks(ctx);
             } else {
-                self.generate_graph(None);
+                self.generate_graph(ctx, None);
+            }
+            if ctx.err().is_some() {
+                break 'start OrchestratorResult::with_status(ExitStatus::Cancelled);
             }
             let (mut order, ok) = self.get_build_order_for(project);
             if !ok {
@@ -642,10 +700,12 @@ impl Orchestrator {
                 // Go `order[:len(order)-1]`: the project itself is last.
                 order.pop();
             }
-            let result = self.build_or_clean_order(&order);
-            // PORT: the wasm test is not in Go (see `start_exported`).
-            if !cfg!(target_family = "wasm") && self.opts.command.compiler_options.watch.is_true() {
+            let mut result = self.build_or_clean_order(ctx, &order);
+            if self.watches() && ctx.err().is_none() {
                 self.watch(ctx);
+            }
+            if ctx.err().is_some() {
+                result.result.status = ExitStatus::Cancelled;
             }
             result
         };
@@ -657,9 +717,9 @@ impl Orchestrator {
         result
     }
 
-    // Go: build/orchestrator.go:337 (*Orchestrator).recheckAllProjects (ts#64158)
-    fn recheck_all_projects(&self, project: &str) {
-        if !self.graph_generated {
+    // Go: build/orchestrator.go:396 (*Orchestrator).recheckAllProjects (ts#64158)
+    fn recheck_all_projects(&self, ctx: &Context, project: &str) {
+        if !self.graph_generated || ctx.err().is_some() {
             return;
         }
         let (order, ok) = self.get_build_order_for(project);
@@ -669,6 +729,9 @@ impl Orchestrator {
         self.range_tasks(
             &order,
             &mut |_path: &Path, task: &Rc<RefCell<BuildTask>>| {
+                if ctx.err().is_some() {
+                    return;
+                }
                 let mut task = task.borrow_mut();
                 task.reset_status();
                 let path = self.to_path(&task.config);
@@ -683,27 +746,30 @@ impl Orchestrator {
         self.reset_caches();
     }
 
-    // Go: build/orchestrator.go:354 (*Orchestrator).Clean (ts#64158)
+    // Go: build/orchestrator.go:416 (*Orchestrator).Clean (ts#64158)
     // orchestrator.Clean() entrypoint for api
-    pub fn clean_exported(&mut self, project: &str) -> OrchestratorResult {
-        self.clean(project, false)
+    pub fn clean_exported(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
+        self.clean(ctx, project, false)
     }
 
-    // Go: build/orchestrator.go:359 (*Orchestrator).CleanReferences (ts#64158)
+    // Go: build/orchestrator.go:421 (*Orchestrator).CleanReferences (ts#64158)
     // orchestrator.CleanReferences() entrypoint for api
-    pub fn clean_references(&mut self, project: &str) -> OrchestratorResult {
-        self.clean(project, true)
+    pub fn clean_references(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
+        self.clean(ctx, project, true)
     }
 
-    // Go: build/orchestrator.go:363 (*Orchestrator).clean (ts#64158)
+    // Go: build/orchestrator.go:425 (*Orchestrator).clean (ts#64158)
     // PORT: Go `task.buildInfoEntryMu` guards the entry; the task is on
     // this thread (build_task.rs).
-    fn clean(&mut self, project: &str, only_references: bool) -> OrchestratorResult {
-        if !self.graph_generated {
-            self.generate_graph(None);
+    fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> OrchestratorResult {
+        if ctx.err().is_none() && !self.graph_generated {
+            self.generate_graph(ctx, None);
         }
         // PORT: not in Go (perf). A clean reads no build info file.
         self.prefetch_pool.borrow_mut().take();
+        if ctx.err().is_some() {
+            return OrchestratorResult::with_status(ExitStatus::Cancelled);
+        }
         if !self.errors.is_empty() {
             let mut result = OrchestratorResult {
                 result: CommandLineResult {
@@ -730,8 +796,11 @@ impl Orchestrator {
         let mut result = OrchestratorResult::default();
         result.statistics.projects = order.len() as i32;
         let dry = self.opts.command.build_options.dry.is_true();
-        let report_diagnostic = self.create_diagnostic_reporter();
+        let report_diagnostic = self.create_diagnostic_reporter(self.opts.sys.writer());
         for config in &order {
+            if ctx.err().is_some() {
+                break;
+            }
             let task = self.get_task(&self.to_path(config));
             let mut task = task.borrow_mut();
             let Some(resolved) = task.resolved.clone() else {
@@ -750,7 +819,11 @@ impl Orchestrator {
             let project_outputs = resolved.get_output_file_names();
             let mut deleted = false;
             for output_file in project_outputs {
+                if ctx.err().is_some() {
+                    break;
+                }
                 deleted = self.clean_project_output(
+                    ctx,
                     &output_file,
                     &inputs,
                     dry,
@@ -759,6 +832,7 @@ impl Orchestrator {
                 ) || deleted;
             }
             deleted = self.clean_project_output(
+                ctx,
                 &resolved.get_build_info_file_name(),
                 &inputs,
                 dry,
@@ -771,11 +845,15 @@ impl Orchestrator {
             }
         }
 
-        result.report_with_files_to_delete(self, dry);
+        if ctx.err().is_some() {
+            result.result.status = ExitStatus::Cancelled;
+        } else {
+            result.report_with_files_to_delete(self, dry);
+        }
         result
     }
 
-    // Go: build/orchestrator.go:417 (*Orchestrator).getBuildOrderFor (ts#64158)
+    // Go: build/orchestrator.go:495 (*Orchestrator).getBuildOrderFor (ts#64158)
     // PORT: Go returns `o.order` itself for an empty project; this clones it.
     fn get_build_order_for(&self, project: &str) -> (Vec<String>, bool) {
         if project.is_empty() {
@@ -817,9 +895,10 @@ impl Orchestrator {
         (order, true)
     }
 
-    // Go: build/orchestrator.go:452 (*Orchestrator).cleanProjectOutput (ts#64158)
+    // Go: build/orchestrator.go:530 (*Orchestrator).cleanProjectOutput (ts#64158)
     fn clean_project_output(
         &self,
+        ctx: &Context,
         output_file: &str,
         inputs: &FxHashSet<Path>,
         dry: bool,
@@ -827,9 +906,11 @@ impl Orchestrator {
         report_diagnostic: &DiagnosticReporter,
     ) -> bool {
         let fs = CompilerHost::fs(&*self.host);
-        if output_file.is_empty()
+        if ctx.err().is_some()
+            || output_file.is_empty()
             || inputs.contains(&self.to_path(output_file))
             || !fs.file_exists(output_file)
+            || ctx.err().is_some()
         {
             return false;
         }
@@ -847,26 +928,31 @@ impl Orchestrator {
         true
     }
 
-    // Go: build/orchestrator.go:865 (*Orchestrator).buildOrClean
-    pub(crate) fn build_or_clean(&mut self) -> CommandLineResult {
+    // Go: build/orchestrator.go:956 (*Orchestrator).buildOrClean
+    pub(crate) fn build_or_clean(&mut self, ctx: &Context) -> CommandLineResult {
         let order = self.order.clone();
-        self.build_or_clean_order(&order).result
+        self.build_or_clean_order(ctx, &order).result
     }
 
-    // Go: build/orchestrator.go:869 (*Orchestrator).buildOrCleanOrder (ts#64158, ts#64615)
-    fn build_or_clean_order(&mut self, order: &[String]) -> OrchestratorResult {
+    // Go: build/orchestrator.go:960 (*Orchestrator).buildOrCleanOrder (ts#64158, ts#64615)
+    fn build_or_clean_order(&mut self, ctx: &Context, order: &[String]) -> OrchestratorResult {
+        if ctx.err().is_some() {
+            return OrchestratorResult::with_status(ExitStatus::Cancelled);
+        }
         if !self.opts.command.build_options.clean.is_true()
             && self.opts.command.build_options.verbose.is_true()
         {
-            (self.create_builder_status_reporter())(&new_compiler_diagnostic(
-                diag::Projects_in_this_build_Colon_0,
-                args![
-                    order
-                        .iter()
-                        .map(|p| format!("\r\n    * {}", self.relative_file_name(p)))
-                        .collect::<String>()
-                ],
-            ));
+            (self.create_builder_status_reporter(self.opts.sys.writer()))(
+                &new_compiler_diagnostic(
+                    diag::Projects_in_this_build_Colon_0,
+                    args![
+                        order
+                            .iter()
+                            .map(|p| format!("\r\n    * {}", self.relative_file_name(p)))
+                            .collect::<String>()
+                    ],
+                ),
+            );
         }
         let mut build_result = OrchestratorResult::default();
         if self.errors.is_empty() {
@@ -878,18 +964,26 @@ impl Orchestrator {
             } else {
                 &self.schedule_order
             };
+            if ctx.err().is_some() {
+                build_result.result.status = ExitStatus::Cancelled;
+                return build_result;
+            }
             // Builders pick up selected projects in dependency-depth order; reporting preserves the selected build order.
-            self.build_all_tasks(order, schedule_order, &mut build_result);
+            self.build_all_tasks(ctx, order, schedule_order, &mut build_result);
         } else {
             // Circularity errors prevent any project from being built
             build_result.result.status = ExitStatus::ProjectReferenceCycleOutputsSkipped;
-            let report_diagnostic = self.create_diagnostic_reporter();
+            let report_diagnostic = self.create_diagnostic_reporter(self.opts.sys.writer());
             for err in &self.errors {
                 report_diagnostic(err);
             }
             build_result.errors = self.errors.clone();
         }
-        build_result.report(self);
+        if ctx.err().is_some() {
+            build_result.result.status = ExitStatus::Cancelled;
+        } else {
+            build_result.report(self);
+        }
         build_result
     }
 
@@ -904,27 +998,22 @@ impl Orchestrator {
         num_routines
     }
 
-    // Go: build/orchestrator.go:921 (*Orchestrator).rangeTasks over
+    // Go: build/orchestrator.go:1027 (*Orchestrator).rangeTasks over
     // `scheduleOrder` with build/orchestrator.go:955
     // (*Orchestrator).buildOrCleanProject, and the reporting goroutine of
-    // build/orchestrator.go:869 buildOrCleanOrder over `order` (ts#64220,
+    // build/orchestrator.go:960 buildOrCleanOrder over `order` (ts#64220,
     // ts#64158, ts#64615).
     // PORT: see the top comment for the schedule. `schedule_order` holds the
     // configs of `order`, sorted by dependency depth. Go `numRoutines <= 0`
-    // starts no builder, so no task runs; that is kept.
+    // starts no builder, so no task runs; that is kept. When `ctx` is
+    // cancelled each task that is left ends at once, without a report.
     fn build_all_tasks(
         &self,
+        ctx: &Context,
         order: &[String],
         schedule_order: &[String],
         build_result: &mut OrchestratorResult,
     ) {
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum State {
-            NotTaken,
-            Waiting,
-            Compiling,
-            Done,
-        }
         let num_routines = self.num_routines();
         if num_routines <= 0 {
             return;
@@ -933,29 +1022,25 @@ impl Orchestrator {
         let clean = self.opts.command.build_options.clean.is_true();
         // PORT: testing (see the top comment)
         let testing = self.opts.testing.is_some();
-        // `paths` and the indices below follow `order`, the report order.
-        // `take_order` holds the same indices in schedule order: the order
-        // in which the builders take the tasks.
-        let paths: Vec<Path> = order.iter().map(|c| self.to_path(c)).collect();
-        let index_of: FxHashMap<Path, usize> = paths
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.clone(), i))
-            .collect();
-        let take_order: Vec<usize> = schedule_order
-            .iter()
-            .map(|config| index_of[&self.to_path(config)])
-            .collect();
-        debug_assert_eq!(take_order.len(), paths.len());
+        let get_tasks = |configs: &[String]| -> Vec<Rc<RefCell<BuildTask>>> {
+            configs
+                .iter()
+                .map(|config| self.get_task(&self.to_path(config)))
+                .collect()
+        };
+        // The tasks in the order in which they report, and in the order in
+        // which the builders take them. An index below is a place in `tasks`.
+        let reports = get_tasks(order);
+        let tasks = get_tasks(schedule_order);
+        for task in &tasks {
+            task.borrow_mut().state = TaskState::NotTaken;
+        }
         let pool = self.prefetch_pool.borrow_mut().take();
         self.host.written.clear();
         if !clean {
             // The tasks check their build info in the order they are taken.
-            let take_paths: Vec<Path> = take_order.iter().map(|&i| paths[i].clone()).collect();
-            *self.build_info_prefetch.borrow_mut() =
-                self.start_build_info_prefetch(&take_paths, pool);
+            *self.build_info_prefetch.borrow_mut() = self.start_build_info_prefetch(&tasks, pool);
         }
-        let mut states = vec![State::NotTaken; paths.len()];
         // PORT: perf. Each checker thread of a compiling task's program
         // drops a `ReadySignal` of the task when the check and emit that it
         // started are done (`BuildTask::notify_when_compiled`); `signals`
@@ -963,13 +1048,22 @@ impl Orchestrator {
         // holds the compiling tasks whose signals have all arrived, in the
         // order their last signal arrived: the order in which their checks
         // and emits ended.
-        let (ready, ready_calls) = std::sync::mpsc::channel::<usize>();
-        let mut signals = vec![0usize; paths.len()];
-        let mut compiled = VecDeque::new();
-        fn signal_arrived(signals: &mut [usize], compiled: &mut VecDeque<usize>, index: usize) {
+        let (ready, ready_calls) = goport_cell::channel::channel::<usize>();
+        let mut signals = vec![0usize; tasks.len()];
+        let mut compiled = Vec::new();
+        let wait_for = |task: &BuildTask, index, signals: &mut [usize], compiled: &mut Vec<_>| {
+            signals[index] = task.notify_when_compiled(|| ReadySignal {
+                index,
+                ready: ready.clone(),
+            });
+            if signals[index] == 0 {
+                compiled.push(index);
+            }
+        };
+        fn signal_arrived(signals: &mut [usize], compiled: &mut Vec<usize>, index: usize) {
             signals[index] -= 1;
             if signals[index] == 0 {
-                compiled.push_back(index);
+                compiled.push(index);
             }
         }
         // PORT: not in Go (determinism). True when the tasks can see each
@@ -979,18 +1073,18 @@ impl Orchestrator {
         // same.
         let mut in_take_order = false;
         let mut overlap_checked = false;
-        // Tasks taken (Go `currentTaskIndex`, a position in `take_order`),
-        // taken and not built, and reported (a position in `order`). The
-        // tasks at `take_order[..take_built]` are built, and so are the
-        // tasks before `next_report`.
+        // Tasks taken (Go `currentTaskIndex`), taken and not built, and
+        // reported (a position in `reports`). The tasks at
+        // `tasks[..take_built]` are built, and so are the tasks before
+        // `next_report`.
         let mut next_take = 0;
         let mut take_built = 0;
         let mut in_flight = 0;
         let mut next_report = 0;
-        while next_report < paths.len() {
+        while next_report < reports.len() {
             // Each free builder takes the next task in schedule order.
-            while in_flight < num_routines && next_take < take_order.len() {
-                states[take_order[next_take]] = State::Waiting;
+            while in_flight < num_routines && next_take < tasks.len() {
+                tasks[next_take].borrow_mut().state = TaskState::Waiting;
                 next_take += 1;
                 in_flight += 1;
             }
@@ -999,64 +1093,56 @@ impl Orchestrator {
             // that compiles makes its program now. A built task frees its
             // builder (Go `close(task.built)`). The taken tasks start in
             // the order they were taken.
+            let can_start = |task: &BuildTask| {
+                let is_done =
+                    |upstream: &UpstreamTask| upstream.task.borrow().state == TaskState::Done;
+                task.state == TaskState::Waiting && (clean || task.up_stream.iter().all(is_done))
+            };
+            // PORT: not in Go. The programs that compile together share the
+            // threads of the emit.
+            if THREADS {
+                let compiles =
+                    |task: &BuildTask| task.state == TaskState::Compiling || can_start(task);
+                let taken = &tasks[take_built..next_take];
+                let together = taken.iter().filter(|task| compiles(&task.borrow()));
+                crate::program::share_emit_threads(together.count());
+            }
             let mut progressed = false;
-            for &index in &take_order[take_built..next_take] {
-                if states[index] != State::Waiting {
+            for index in take_built..next_take {
+                let mut task = tasks[index].borrow_mut();
+                if !can_start(&task) {
                     continue;
                 }
-                let task = self.get_task(&paths[index]);
-                if !clean {
-                    let upstream_done = task.borrow().up_stream.iter().all(|upstream| {
-                        let path = self.to_path(&upstream.task.borrow().config);
-                        index_of
-                            .get(&path)
-                            .is_none_or(|&i| states[i] == State::Done)
-                    });
-                    if !upstream_done {
+                task.result = Some(self.new_task_result());
+                if clean {
+                    task.clean_project(ctx, self);
+                } else if task.build_project_start(ctx, self) {
+                    if !testing {
+                        task.state = TaskState::Compiling;
+                        if THREADS {
+                            wait_for(&task, index, &mut signals, &mut compiled);
+                            drop(task);
+                            if !overlap_checked && num_routines > 1 {
+                                overlap_checked = true;
+                                in_take_order = self.outputs_overlap(&reports);
+                            }
+                        }
                         continue;
                     }
+                    task.build_project_finish(ctx, self);
                 }
-                let mut task = task.borrow_mut();
-                task.result = Some(TaskResult::new(
-                    self.create_task_builder_status_reporter(),
-                    self.create_task_diagnostic_reporter(),
-                ));
-                states[index] = if clean {
-                    task.clean_project(self, &paths[index]);
-                    State::Done
-                } else if !task.build_project_start(self, &paths[index]) {
-                    State::Done
-                } else if testing {
-                    task.build_project_finish(self, &paths[index]);
-                    State::Done
-                } else {
-                    signals[index] = task.notify_when_compiled(|| ReadySignal {
-                        index,
-                        ready: ready.clone(),
-                    });
-                    if signals[index] == 0 {
-                        compiled.push_back(index);
-                    }
-                    State::Compiling
-                };
-                if states[index] == State::Done {
-                    self.task_built(&mut task);
-                    in_flight -= 1;
-                    progressed = true;
-                }
-                drop(task);
-                if states[index] == State::Compiling && !overlap_checked && num_routines > 1 {
-                    overlap_checked = true;
-                    in_take_order = self.outputs_overlap(&paths);
-                }
+                self.task_built(&mut task);
+                in_flight -= 1;
+                progressed = true;
             }
-            while take_built < next_take && states[take_order[take_built]] == State::Done {
+            while take_built < next_take && tasks[take_built].borrow().state == TaskState::Done {
                 take_built += 1;
             }
             // Tasks report in build order, each when it is built.
-            while next_report < paths.len() && states[next_report] == State::Done {
-                let task = self.get_task(&paths[next_report]);
-                self.report_task(&mut task.borrow_mut(), build_result);
+            while next_report < reports.len()
+                && reports[next_report].borrow().state == TaskState::Done
+            {
+                self.report_task(ctx, &mut reports[next_report].borrow_mut(), build_result);
                 next_report += 1;
                 progressed = true;
             }
@@ -1065,7 +1151,7 @@ impl Orchestrator {
             }
             // No task can start or report, so a taken task compiles (the
             // first task in schedule order that is not built,
-            // `take_order[take_built]`, has its upstream tasks done: they
+            // `tasks[take_built]`, has its upstream tasks done: they
             // have a smaller depth, so they come before it). A Go builder
             // writes the outputs of its task when the task's check ends,
             // and then takes the next task. So the task whose started check
@@ -1074,25 +1160,31 @@ impl Orchestrator {
             // only the first task in schedule order that is not built
             // finishes, as in Go when the tasks end in the order they were
             // taken. When no task can finish yet, this waits for a signal,
-            // and frees a kept released program first.
-            let first_unbuilt = take_order[take_built];
+            // and frees a kept released program first. With one thread
+            // (wasm) each check ended when it started, so the first task in
+            // schedule order finishes.
             let index = loop {
+                if !THREADS {
+                    break take_built;
+                }
                 while let Ok(index) = ready_calls.try_recv() {
                     signal_arrived(&mut signals, &mut compiled, index);
                 }
-                let can_finish = |&index: &usize| !in_take_order || index == first_unbuilt;
+                let can_finish = |&index: &usize| !in_take_order || index == take_built;
                 if let Some(at) = compiled.iter().position(can_finish) {
-                    break compiled.remove(at).expect("the position is in the queue");
+                    break compiled.remove(at);
                 }
                 if !self.free_released() {
                     let index = ready_calls.recv().expect("this thread keeps a sender");
                     signal_arrived(&mut signals, &mut compiled, index);
                 }
             };
-            let task = self.get_task(&paths[index]);
-            let mut task = task.borrow_mut();
-            task.build_project_finish(self, &paths[index]);
-            states[index] = State::Done;
+            let mut task = tasks[index].borrow_mut();
+            if !task.build_project_finish(ctx, self) {
+                // Its check runs again, and the other tasks go on.
+                wait_for(&task, index, &mut signals, &mut compiled);
+                continue;
+            }
             self.task_built(&mut task);
             in_flight -= 1;
         }
@@ -1103,10 +1195,9 @@ impl Orchestrator {
         }
         // A task that did not read its build info leaves its read unused.
         self.build_info_prefetch.borrow_mut().take();
-        self.status_prefetch.borrow_mut().take();
         // No prefetched mtime outlives this build (see `drop_status_prefetch`).
-        for path in &paths {
-            self.get_task(path).borrow_mut().drop_status_prefetch();
+        for task in &tasks {
+            task.borrow_mut().drop_status_prefetch();
         }
         // No kept watch parse of a written file outlives this build (see
         // `BuildHost::drop_written_watch_sources`).
@@ -1114,18 +1205,27 @@ impl Orchestrator {
         self.host.written.clear();
     }
 
-    // Go: build/orchestrator.go:955 (*Orchestrator).buildOrCleanProject,
+    /// Go `&taskResult{}` with the two reporters that
+    /// `buildOrCleanProject` (build/orchestrator.go:1061) sets.
+    fn new_task_result(&self) -> TaskResult {
+        let builder: Rc<RefCell<Vec<u8>>> = Rc::default();
+        TaskResult {
+            report_status: self.create_builder_status_reporter(builder.clone()),
+            diagnostic_reporter: self.create_diagnostic_reporter(builder.clone()),
+            builder,
+            exit_status: ExitStatus::Success,
+            statistics: None,
+            program: None,
+            has_changed_dts_file: false,
+            build_kind: BuildKind::None,
+            files_to_delete: Vec::new(),
+        }
+    }
+
+    // Go: build/orchestrator.go:1061 (*Orchestrator).buildOrCleanProject,
     // after the build (ts#64220).
     fn task_built(&self, task: &mut BuildTask) {
-        // PORT: Go's symbol id counters are per process, so the tasks that
-        // start after this one count on from its ids.
-        if let Some(program) = task
-            .result
-            .as_ref()
-            .and_then(|result| result.program.as_ref())
-        {
-            crate::program::carry_symbol_ids_of(program.get_program());
-        }
+        task.state = TaskState::Done;
         if self.opts.testing.is_none() {
             // The program is only needed by Testing.OnProgram at report time; drop it now so a task
             // that has finished but is not yet reported does not keep its program alive.
@@ -1139,12 +1239,12 @@ impl Orchestrator {
         }
     }
 
-    /// PORT: not in Go (determinism). `outputs_overlap` for the tasks at
-    /// `paths` (the build order of `build_all_tasks`).
-    fn outputs_overlap(&self, paths: &[Path]) -> bool {
-        let configs: Vec<_> = paths
+    /// PORT: not in Go (determinism). `outputs_overlap` for `tasks`, in
+    /// build order.
+    fn outputs_overlap(&self, tasks: &[Rc<RefCell<BuildTask>>]) -> bool {
+        let configs: Vec<_> = tasks
             .iter()
-            .map(|path| self.get_task(path).borrow().resolved.clone())
+            .map(|task| task.borrow().resolved.clone())
             .collect();
         // The file system without the build host's cache: that cache keeps
         // each lookup for the whole build, and this one looks up output
@@ -1155,23 +1255,23 @@ impl Orchestrator {
     /// PORT: not in Go (perf). Keeps `released` to free later (see
     /// `released`).
     fn keep_released(&self, released: crate::program::ReleasedProgram) {
-        let oldest = {
-            let mut kept = self.released.borrow_mut();
-            kept.push_back(released);
-            (kept.len() > MAX_KEPT_RELEASED).then(|| kept.pop_front())
-        };
-        drop(oldest);
+        self.released.borrow_mut().push(released);
+        if self.released.borrow().len() > MAX_KEPT_RELEASED {
+            self.free_released();
+        }
     }
 
     /// PORT: not in Go (perf). Frees the oldest kept released program.
     /// False when none is kept.
     fn free_released(&self) -> bool {
-        let oldest = self.released.borrow_mut().pop_front();
+        let mut released = self.released.borrow_mut();
+        let oldest = (!released.is_empty()).then(|| released.remove(0));
+        drop(released);
         oldest.is_some()
     }
 
     /// PORT: not in Go (perf). Reads the build info files that the
-    /// up-to-date checks of the tasks at `paths` will read (see
+    /// up-to-date checks of `tasks` will read (see
     /// `BuildInfoPrefetch`), on the threads of `pool` (which read some of
     /// them while the graph was made), or else on new ones. None
     /// when there is nothing to gain or the read could differ from the task's
@@ -1194,11 +1294,12 @@ impl Orchestrator {
     /// mtimes of its task's TypeScript sources (`StatusPrefetch`).
     fn start_build_info_prefetch(
         &self,
-        paths: &[Path],
+        tasks: &[Rc<RefCell<BuildTask>>],
         pool: Option<PrefetchPool>,
     ) -> Option<BuildInfoPrefetch> {
         let num_routines = usize::try_from(self.num_routines()).unwrap_or(0);
-        if num_routines < 2
+        if !THREADS
+            || num_routines < 2
             || self.opts.command.build_options.force.is_true()
             || !is_wrapped_os_fs(&self.opts.sys.fs())
         {
@@ -1210,9 +1311,9 @@ impl Orchestrator {
         let keys = PathKeys::new(&fs, &self.compare_paths_options);
         let mut named: FxHashMap<String, usize> = FxHashMap::default();
         let mut reads: Vec<(String, Path, BuildInfoRead)> = Vec::new();
-        for path in paths {
-            let task = self.get_task(path);
+        for task in tasks {
             let task = task.borrow();
+            let path = self.to_path(&task.config);
             let Some(resolved) = &task.resolved else {
                 continue;
             };
@@ -1224,7 +1325,7 @@ impl Orchestrator {
             // was made, as this does.
             let build_info_key = match pool
                 .as_ref()
-                .and_then(|pool| pool.build_info_key(path, &name))
+                .and_then(|pool| pool.build_info_key(&path, &name))
             {
                 Some(key) => key,
                 None => keys.build_info_key(&name),
@@ -1236,7 +1337,7 @@ impl Orchestrator {
                 .as_ref()
                 .is_some_and(|entry| entry.path == build_info_path);
             if !keeps && let Some(read) = BuildInfoRead::of(resolved) {
-                reads.push((build_info_key, path.clone(), read));
+                reads.push((build_info_key, path, read));
             }
         }
         let reads: Vec<(Path, BuildInfoRead)> = reads
@@ -1255,17 +1356,46 @@ impl Orchestrator {
             .reserve(inputs);
         let pool = pool.unwrap_or_else(|| PrefetchPool::start_reads(&self.compare_paths_options));
         let slots = pool.finish_reads(reads)?;
-        Some(BuildInfoPrefetch { slots })
+        Some(BuildInfoPrefetch {
+            slots,
+            threads: Threads::default(),
+        })
     }
 
-    // Go: build/buildtask.go:121 (*BuildTask).report, the orchestrator part
-    // (see `BuildTask::report`).
-    fn report_task(&self, task: &mut BuildTask, build_result: &mut OrchestratorResult) {
-        let (result, errors) = task.report();
+    // Go: build/buildtask.go:126 (*BuildTask).report, the orchestrator part
+    // (see `BuildTask::report`). After a cancel Go only drops `task.result`
+    // (build/orchestrator.go:998).
+    fn report_task(
+        &self,
+        ctx: &Context,
+        task: &mut BuildTask,
+        build_result: &mut OrchestratorResult,
+    ) {
+        let (mut result, errors) = task.report();
+        if ctx.err().is_none() {
+            self.report_task_result(&mut result, errors, build_result);
+        }
+        // Go drops `t.result` here (`t.result = nil`).
+        if let Some(program) = result.program {
+            self.keep_released(release_task_program(program));
+        }
+    }
+
+    fn report_task_result(
+        &self,
+        result: &mut TaskResult,
+        errors: Vec<Diagnostic>,
+        build_result: &mut OrchestratorResult,
+    ) {
         if !errors.is_empty() {
             build_result.errors.extend(errors);
         }
-        write_str(&self.opts.sys.writer(), &result.builder);
+        let _ = self
+            .opts
+            .sys
+            .writer()
+            .borrow_mut()
+            .write_all(&result.builder.borrow());
         if result.exit_status.code() > build_result.result.status.code() {
             build_result.result.status = result.exit_status;
         }
@@ -1287,165 +1417,59 @@ impl Orchestrator {
             BuildKind::Pseudo => build_result.statistics.timestamp_updates += 1,
             BuildKind::None => {}
         }
-        build_result.files_to_delete.extend(result.files_to_delete);
-        // Go drops `t.result` here (`t.result = nil`).
-        if let Some(program) = result.program {
-            self.keep_released(release_task_program(program));
-        }
+        build_result
+            .files_to_delete
+            .append(&mut result.files_to_delete);
     }
 
-    // Go: build/orchestrator.go:972 (*Orchestrator).getWriter with a nil task
-    fn writer(&self) -> Writer {
-        self.opts.sys.writer()
-    }
-
-    // Go: build/orchestrator.go:979 (*Orchestrator).createBuilderStatusReporter(nil)
-    fn create_builder_status_reporter(&self) -> DiagnosticReporter {
+    // Go: build/orchestrator.go:1085 (*Orchestrator).createBuilderStatusReporter
+    // PORT: `writer` is Go `o.getWriter(task)` (build/orchestrator.go:972):
+    // the builder of the task's result, or the system's writer.
+    fn create_builder_status_reporter(&self, writer: Writer) -> DiagnosticReporter {
         create_builder_status_reporter(
             self.opts.sys.clone(),
-            self.writer(),
+            writer,
             &self.opts.command.locale(),
             &self.opts.command.compiler_options,
             self.opts.testing.clone(),
         )
     }
 
-    // Go: build/orchestrator.go:983 (*Orchestrator).createDiagnosticReporter(nil)
-    fn create_diagnostic_reporter(&self) -> DiagnosticReporter {
+    // Go: build/orchestrator.go:1089 (*Orchestrator).createDiagnosticReporter
+    fn create_diagnostic_reporter(&self, writer: Writer) -> DiagnosticReporter {
         create_diagnostic_reporter(
             &*self.opts.sys,
-            self.writer(),
+            writer,
             &self.opts.command.locale(),
             &self.opts.command.compiler_options,
         )
     }
 
-    // Go: build/orchestrator.go:979 (*Orchestrator).createBuilderStatusReporter(task)
-    fn create_task_builder_status_reporter(&self) -> TaskDiagnosticReporter {
-        task_reporter(|w| {
-            create_builder_status_reporter(
-                self.opts.sys.clone(),
-                w,
-                &self.opts.command.locale(),
-                &self.opts.command.compiler_options,
-                self.opts.testing.clone(),
-            )
-        })
-    }
-
-    // Go: build/orchestrator.go:983 (*Orchestrator).createDiagnosticReporter(task)
-    fn create_task_diagnostic_reporter(&self) -> TaskDiagnosticReporter {
-        task_reporter(|w| {
-            create_diagnostic_reporter(
-                &*self.opts.sys,
-                w,
-                &self.opts.command.locale(),
-                &self.opts.command.compiler_options,
-            )
-        })
-    }
-}
-
-// PORT: Go `getWriter(task)` gives the reporter `&task.result.builder`. A
-// `TaskDiagnosticReporter` gets the builder on each call instead (see
-// build_task.rs), so the tsc reporter writes into its own buffer, and the
-// buffer moves into the builder after each call.
-fn task_reporter(make: impl FnOnce(Writer) -> DiagnosticReporter) -> TaskDiagnosticReporter {
-    let buffer: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
-    let reporter = make(buffer.clone());
-    Box::new(move |builder: &mut String, diagnostic: &Diagnostic| {
-        reporter(diagnostic);
-        let bytes = std::mem::take(&mut *buffer.borrow_mut());
-        builder.push_str(&String::from_utf8_lossy(&bytes));
-    })
-}
-
-impl BuildTaskOrchestrator for Orchestrator {
-    fn command(&self) -> &ParsedBuildCommandLine {
-        &self.opts.command
-    }
-
-    fn compare_paths_options(&self) -> &ComparePathsOptions {
-        &self.compare_paths_options
-    }
-
-    fn relative_file_name(&self, file_name: &str) -> String {
-        Orchestrator::relative_file_name(self, file_name)
-    }
-
-    fn to_path(&self, file_name: &str) -> Path {
-        Orchestrator::to_path(self, file_name)
-    }
-
-    fn now(&self) -> SystemTime {
-        self.opts.sys.now()
-    }
-
-    fn fs(&self) -> Rc<dyn Fs> {
-        CompilerHost::fs(&*self.host)
-    }
-
-    fn get_m_time(&self, file: &str) -> Option<SystemTime> {
-        self.host.get_m_time(file)
-    }
-
-    fn get_m_time_of_path(
+    // Go: `incremental.NewBuildInfoReader(o.host).ReadBuildInfo(config)`
+    // (uncached read from disk).
+    // PORT: with what a prefetch thread made from the build info for the
+    // check (`StatusPrefetch`). When a task of this build wrote the build
+    // info file after the prefetch (another project's output with this
+    // name), the check reads it again, as Go reads it in the check
+    // (`BuildHost::written`).
+    pub(crate) fn read_build_info_file(
         &self,
-        file: &str,
-        path: &Path,
-        prefetched: Option<Option<SystemTime>>,
-    ) -> Option<SystemTime> {
-        self.host.get_m_time_of_path(file, path, prefetched)
-    }
-
-    fn set_m_time(&self, file: &str, m_time: SystemTime) -> Result<(), FsError> {
-        self.host.set_m_time(file, Some(m_time))
-    }
-
-    fn store_m_time(&self, file: &str, m_time: SystemTime) {
-        self.host.store_m_time(file, Some(m_time));
-    }
-
-    // PORT: when a task of this build wrote the build info file after the
-    // prefetch (another project's output with this name), the check reads
-    // it again, as Go reads it in the check (`BuildHost::written`).
-    fn read_build_info_file(&self, config: &ParsedCommandLine) -> Option<Rc<BuildInfo>> {
-        let name = config.get_build_info_file_name();
-        let prefetched = self
-            .build_info_prefetch
-            .borrow_mut()
-            .as_mut()
-            .and_then(|prefetch| prefetch.take(&name))
-            .filter(|_| !self.host.was_written(&self.to_path(&name)));
-        if let Some((build_info, status_prefetch)) = prefetched {
-            *self.status_prefetch.borrow_mut() = status_prefetch.map(|status| (name, status));
-            return build_info.map(Rc::new);
+        config: &ParsedCommandLine,
+    ) -> (Option<Arc<BuildInfo>>, Option<OfThreads<StatusPrefetch>>) {
+        if let Some(prefetch) = &mut *self.build_info_prefetch.borrow_mut() {
+            let name = config.get_build_info_file_name();
+            if let Some((build_info, status_prefetch)) = prefetch.take(&name)
+                && !self.host.was_written(&self.to_path(&name))
+            {
+                return (
+                    build_info.map(Arc::new),
+                    status_prefetch.map(OfThreads::new),
+                );
+            }
         }
-        new_build_info_reader(self.host.clone() as Rc<dyn CompilerHost>)
-            .read_build_info(config)
-            .map(Rc::new)
-    }
-
-    fn take_status_prefetch(&self, build_info_file_name: &str) -> Option<StatusPrefetch> {
-        let (name, status_prefetch) = self.status_prefetch.borrow_mut().take()?;
-        (name == build_info_file_name).then_some(status_prefetch)
-    }
-
-    fn sys(&self) -> Rc<dyn System> {
-        self.opts.sys.clone()
-    }
-
-    fn host(&self) -> Rc<BuildHost> {
-        self.host.clone()
-    }
-
-    // PORT: testing
-    fn testing(&self) -> Option<Rc<dyn CommandLineTesting>> {
-        self.opts.testing.clone()
-    }
-
-    fn content_mapper_host(&self) -> Option<Rc<dyn contentmapper::Host>> {
-        self.content_mapper_host.clone()
+        let build_info = new_build_info_reader(self.host.clone() as Rc<dyn CompilerHost>)
+            .read_build_info(config);
+        (build_info.map(Arc::new), None)
     }
 }
 
@@ -1469,6 +1493,7 @@ impl BuildTaskOrchestrator for Orchestrator {
 /// an ordinary output, the check reads it again (`read_build_info_file`).
 struct BuildInfoPrefetch {
     slots: FxHashMap<String, Arc<BuildInfoSlot>>,
+    threads: Threads,
 }
 
 /// The most released programs that `Orchestrator::released` keeps.
@@ -1478,7 +1503,7 @@ const MAX_KEPT_RELEASED: usize = 4;
 /// drops (see `build_all_tasks`).
 struct ReadySignal {
     index: usize,
-    ready: std::sync::mpsc::Sender<usize>,
+    ready: goport_cell::channel::Sender<usize>,
 }
 
 impl Drop for ReadySignal {
@@ -1497,16 +1522,8 @@ impl BuildInfoPrefetch {
     }
 }
 
-// Go: build/orchestrator.go:987 NewOrchestrator
+// Go: build/orchestrator.go:1093 NewOrchestrator
 pub fn new_orchestrator(opts: Options) -> Orchestrator {
-    // PORT: Go passes the method value `opts.Sys.FS().DirectoryExists`.
-    let fs = opts.sys.fs();
-    let use_case_sensitive_file_names = fs.use_case_sensitive_file_names();
-    let wm = new_watch_manager(
-        opts.sys.writer(),
-        Box::new(move |path: &str| fs.directory_exists(path)),
-        use_case_sensitive_file_names,
-    );
     // Go: the `comparePathsOptions` field of the `Orchestrator` literal.
     let compare_paths_options = ComparePathsOptions {
         current_directory: opts.sys.get_current_directory(),
@@ -1527,28 +1544,36 @@ pub fn new_orchestrator(opts: Options) -> Orchestrator {
         errors: Vec::new(),
         error_summary_reporter: None,
         watch_status_reporter: None,
-        wm: Rc::new(RefCell::new(wm)),
+        wm: None,
         schedule_order: Vec::new(),
         graph_generated: false,
         build_info_prefetch: RefCell::new(None),
         prefetch_pool: RefCell::new(None),
         released: RefCell::default(),
         ends_process: std::cell::Cell::new(false),
-        status_prefetch: RefCell::new(None),
     };
-    // PORT: the wasm test is not in Go (see `Orchestrator::start_exported`).
-    if !cfg!(target_family = "wasm") && orchestrator.opts.command.compiler_options.watch.is_true() {
+    if orchestrator.watches() {
         orchestrator.watch_status_reporter = Some(create_watch_status_reporter(
             orchestrator.opts.sys.clone(),
             &orchestrator.opts.command.locale(),
             orchestrator.opts.command.compiler_options.clone(),
             orchestrator.opts.testing.clone(),
         ));
+        // PORT: Go passes the method value `opts.Sys.FS().DirectoryExists`.
+        let fs = orchestrator.opts.sys.fs();
+        let mut wm = new_watch_manager(
+            orchestrator.opts.sys.writer(),
+            Box::new(move |path: &str| fs.directory_exists(path)),
+            orchestrator
+                .compare_paths_options
+                .use_case_sensitive_file_names,
+        );
         // Go: if t, ok := opts.Testing.(CommandLineTestingWithWatchBackend); ok { wm.SetBackend(t.WatchBackend()) }
         // PORT: the test backend comes from `watcher::set_test_watch_backend`.
         if let Some(backend) = crate::execute::watcher::test_watch_backend() {
-            orchestrator.wm.borrow_mut().set_backend(backend);
+            wm.set_backend(backend);
         }
+        orchestrator.wm = Some(Rc::new(RefCell::new(wm)));
     } else {
         orchestrator.error_summary_reporter = Some(create_report_error_summary(
             &*orchestrator.opts.sys,

@@ -20,7 +20,7 @@ use ts_goport::lsp::lsproto;
 use ts_goport::options::{CompilerOptions, Tristate};
 use ts_goport::project;
 
-use super::api_util::{doc, error_contains, nil_error, no_lib, program_params};
+use super::api_util::{created_program, doc, error_contains, nil_error, no_lib, program_params};
 use super::projecttestutil::{self, TypingsInstallerOptions, files};
 use super::util::bg;
 
@@ -162,7 +162,7 @@ child_test! {
         ));
 
         let snapshot = nil_error(session.get_snapshot_data(response.snapshot));
-        let program = nil_error(snapshot.get_program(&response.projects[0].id));
+        let program = nil_error(snapshot.get_program(response.projects[0].handle));
         assert_eq!(
             program.get_source_file(FILE_NAME).unwrap().file_name(),
             FILE_NAME
@@ -436,23 +436,22 @@ child_test! {
 
         let mut program = program_params(&[ROOT], no_lib());
         program.options = Some(api::CreateProgramOptions {
-            project_references: vec![ProjectReference {
+            project_references: Some(vec![ProjectReference {
                 path: REFERENCED.to_string(),
                 original_path: "../lib".to_string(),
                 ..Default::default()
-            }],
+            }]),
             ..Default::default()
         });
         let response = nil_error(
             session.handle_create_snapshot(&bg(), &create_programs(vec![program])),
         );
-        let project_id = response.operation.as_ref().unwrap().created_programs.as_ref().unwrap()[0]
-            .as_id();
+        let project_handle = created_program(&session, &response);
         let diagnostics = nil_error(session.handle_get_program_diagnostics(
             &bg(),
             &api::GetProjectDiagnosticsParams {
                 snapshot: response.snapshot,
-                project: project_id,
+                project: project_handle,
             },
         ));
         let codes: Vec<i32> = diagnostics.iter().map(|diagnostic| diagnostic.code).collect();
@@ -539,7 +538,7 @@ child_test! {
         ));
         assert_eq!(
             json_marshal(&response.projects[0], &[]).expect("marshal"),
-            r#"{"id":"/dev/null/synthetic/1","currentDirectory":"/","dirty":false,"parsedCommandLine":{"fileNames":["/home/projects/p/a.ts"],"options":{"noLib":true,"plugins":[{"name":""},{"name":""}]},"errors":[]}}"#
+            r#"{"id":"/dev/null/synthetic/1","handle":1,"currentDirectory":"/","dirty":false,"parsedCommandLine":{"fileNames":["/home/projects/p/a.ts"],"options":{"noLib":true,"plugins":[{"name":""},{"name":""}]},"errors":[]}}"#
         );
         session.close();
         project_session.close();
@@ -632,14 +631,8 @@ child_test! {
             .expect("a config file response");
 
         // Round-trip the parsed options through JSON as an API client would.
-        let encoded_options = json_marshal(
-            &parsed
-                .options
-                .as_ref()
-                .map(ts_goport::options_json::CompilerOptionsJSON),
-            &[],
-        )
-        .unwrap_or_else(|err| panic!("marshal: {err:?}"));
+        let encoded_options = json_marshal(&parsed.options, &[])
+            .unwrap_or_else(|err| panic!("marshal: {err:?}"));
         let create_params = CreateSnapshotParams {
             snapshot_request_changes_params: unmarshal_changes(&format!(
                 r#"{{"createPrograms":[{{"rootFiles":["{MAIN_FILE}"],"compilerOptions":{encoded_options}}}]}}"#
@@ -649,7 +642,7 @@ child_test! {
 
         let response = nil_error(session.handle_create_snapshot(&bg(), &create_params));
         let snapshot = nil_error(session.get_snapshot_data(response.snapshot));
-        let program = nil_error(snapshot.get_program(&response.projects[0].id));
+        let program = nil_error(snapshot.get_program(response.projects[0].handle));
         assert!(
             program.get_source_file(LIB_FILE).is_some(),
             "expected 'lib' to resolve via paths relative to /project"

@@ -1,13 +1,9 @@
 //! Port of internal/api/proto.go.
 //!
 //! PORT: Go marshals and unmarshals the tagged structs by reflection (JSON
-//! v2 default rules). Here each struct gets a hand-written `MarshalerTo`
-//! and, when the server decodes it, an `UnmarshalerFrom`. `proto_json!`
-//! writes both from a field list in Go declaration order with the Go tag
-//! options (`plain`, `omitzero`, `omitempty`). Structs whose fields have no
-//! JSON impls of their own (`TypeResponse`, `DiagnosticResponse`,
-//! `ProjectResponse`, `ConfigFileResponse`, `SnapshotChanges`,
-//! `ProjectFileChanges`) have their impls written out below the struct.
+//! v2 default rules). Here each struct has a table (`json_struct!`) with its
+//! fields in Go declaration order and the Go tag options (`plain`,
+//! `omitzero`, `omitempty`). A type with its own Go method is a `Custom`.
 //!
 //! Go `*T` fields are `Option<T>`; Go `[]*T` fields are `Vec<T>` (no Go
 //! code stores a nil element). Go `any` in `TypeResponse.Value` only holds
@@ -21,83 +17,37 @@
 use crate::api::prelude::*;
 
 use crate::api::requestfilesystem;
+use crate::ast::escape_all_internal_symbol_names;
+use crate::checker::exports_api::RelationCacheSizes;
 use crate::execute::tsc::diagnostics as diagnosticwriter;
 use crate::frontend::core_ext::ProjectReference;
 use crate::frontend::json::{
-    JsonDecoder, JsonError, JsonToken, MarshalerTo, UnmarshalerFrom, json_unmarshal_decode,
+    JsonDecoder, JsonError, JsonToken, MarshalerTo, append_json_quote, json_unmarshal_decode,
 };
 use crate::frontend::json_ext::{
-    AnyValue, ErrorPos, IsZero, JsonValue, LspAny, SemanticError, go_type_name, marshal_field,
-    marshal_field_omitzero, marshal_opt_field, unmarshal_root, unmarshal_struct_fields,
-    wrap_method_error, write_object_end, write_object_start,
+    AnyType, AnyValue, ErrorPos, JsonValue, LspAny, SemanticError, unmarshal_root,
+    unmarshal_root_dyn,
 };
+use crate::frontend::json_map::JsonMapKey;
+use crate::frontend::json_shape::{self, Custom, Json, OMIT_EMPTY};
 use crate::frontend::tspath;
 use crate::gostd::{GoError, errors, strconv};
+use crate::jsnum::Number;
 use crate::ls::lsconv;
+use crate::ls::lsutil::{EditorSettings, FormatCodeSettings, IndentStyle, SemicolonPreference};
 use crate::lsp::lsproto;
 use crate::project;
+use goport_cell::once::LazyLock;
+use goport_cell::shape::Ref;
+use goport_util::json_struct;
 use std::borrow::Cow;
-use std::sync::LazyLock;
-
-/// Go JSON v2 default struct arshalers for the tagged proto structs.
-///
-/// `marshal` writes the members in Go declaration order. Each field names
-/// its Go tag option: `plain` (always written), `omitzero` (skipped when
-/// `IsZero`), `omitempty` (skipped when the value marshals as `null`, `""`,
-/// `{}` or `[]`). `both` adds the v2 default unmarshal: names match
-/// exactly, unknown names are skipped and `null` sets the zero value.
-macro_rules! proto_json {
-    (marshal $ty:ident { $($field:ident : $name:literal $mode:ident),* $(,)? }) => {
-        impl MarshalerTo for $ty {
-            fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-                write_object_start(enc);
-                let mut first = true;
-                $( proto_json!(@field $mode, enc, first, $name, &self.$field); )*
-                write_object_end(enc);
-                Ok(())
-            }
-        }
-    };
-    (both $ty:ident { $($field:ident : $name:literal $mode:ident),* $(,)? }) => {
-        proto_json!(marshal $ty { $($field : $name $mode),* });
-
-        impl UnmarshalerFrom for $ty {
-            fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-                let is_object = unmarshal_struct_fields(
-                    dec,
-                    concat!("api.", stringify!($ty)),
-                    |name, dec| {
-                        match name {
-                            $($name => json_unmarshal_decode(dec, &mut self.$field)?,)*
-                            _ => return Ok(false),
-                        }
-                        Ok(true)
-                    },
-                )?;
-                if !is_object {
-                    *self = $ty::default();
-                }
-                Ok(())
-            }
-        }
-    };
-    (@field plain, $enc:ident, $first:ident, $name:literal, $value:expr) => {
-        marshal_field($enc, &mut $first, $name, $value)?;
-    };
-    (@field omitzero, $enc:ident, $first:ident, $name:literal, $value:expr) => {
-        marshal_field_omitzero($enc, &mut $first, $name, $value)?;
-    };
-    (@field omitempty, $enc:ident, $first:ident, $name:literal, $value:expr) => {
-        marshal_field_omitempty($enc, &mut $first, $name, $value)?;
-    };
-}
 
 // Go: proto.go:20
 pub static ERR_INVALID_REQUEST: LazyLock<GoError> =
     LazyLock::new(|| errors::new("api: invalid request"));
 pub static ERR_CLIENT_ERROR: LazyLock<GoError> = LazyLock::new(|| errors::new("api: client error"));
 
-// Go: proto.go:36 Method
+// Go: proto.go:37 Method
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Method(pub Cow<'static, str>);
 
@@ -107,33 +57,13 @@ impl std::fmt::Display for Method {
     }
 }
 
-// PORT: `Method` is a Go string type; `BatchRequest.Method` and
-// `BatchResponse.Method` (ts#63937) use the v2 string arshaler.
-impl MarshalerTo for Method {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.as_ref().marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for Method {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut s = String::new();
-        json_ext::unmarshal_string_as(dec, &mut s, &go_type_name::<Self>())?;
-        self.0 = Cow::Owned(s);
-        Ok(())
-    }
-}
-
-impl IsZero for Method {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
+// PORT: `Method` is a Go string type.
+goport_cell::shape_newtype!(Json, Method, "api.Method");
 
 // Go: proto.go:27
 // PORT: Go named integer and string types are newtypes. Their JSON form,
 // zero test and `%v` text are those of the underlying Go type.
-// ts#64319: Go `project::ID` is gone; the api uses `project::ID` (JSON below).
+// Requests name a project by its `project::Handle`; `project::ID` is its logical name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SnapshotID(pub u64);
 // ts#64299
@@ -151,38 +81,14 @@ pub struct SymbolID(pub u64);
 pub struct TypeID(pub u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SignatureID(pub u64);
+// NodeHandle identifies a node in an exact source-file AST. Requests use
+// "index.#sourceFileID"; responses use "index.kind.#sourceFileID.path".
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeHandle(pub String);
 
-// `uint` handles use the v2 uint arshaler, `string` handles the string
-// arshaler. Unmarshal errors name the Go type (`api.SnapshotID`), not the
-// underlying one.
 macro_rules! handle_json {
-    (@unmarshal uint, $self:ident, $dec:ident) => {{
-        $self.0 = json_ext::unmarshal_uint_as($dec, &go_type_name::<Self>())?;
-        Ok(())
-    }};
-    (@unmarshal string, $self:ident, $dec:ident) => {
-        json_ext::unmarshal_string_as($dec, &mut $self.0, &go_type_name::<Self>())
-    };
-    ($kind:ident: $($name:ident),*) => {$(
-        impl MarshalerTo for $name {
-            fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-                self.0.marshal_json_to(enc)
-            }
-        }
-
-        impl UnmarshalerFrom for $name {
-            fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-                handle_json!(@unmarshal $kind, self, dec)
-            }
-        }
-
-        impl IsZero for $name {
-            fn is_zero(&self) -> bool {
-                self.0.is_zero()
-            }
-        }
+    ($($name:ident $go:literal),* $(,)?) => {$(
+        goport_cell::shape_newtype!(Json, $name, $go);
 
         impl std::fmt::Display for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -193,13 +99,14 @@ macro_rules! handle_json {
 }
 
 handle_json!(
-    uint: SnapshotID,
-    ModuleResolverID,
-    SourceFileLeaseID,
-    BuildOrchestratorID,
-    SymbolID,
-    TypeID,
-    SignatureID
+    SnapshotID "api.SnapshotID",
+    ModuleResolverID "api.ModuleResolverID",
+    SourceFileLeaseID "api.SourceFileLeaseID",
+    BuildOrchestratorID "api.BuildOrchestratorID",
+    SymbolID "api.SymbolID",
+    TypeID "api.TypeID",
+    SignatureID "api.SignatureID",
+    NodeHandle "api.NodeHandle",
 );
 
 // Go: proto.go nextBuildOrchestratorId (ts#64158)
@@ -212,39 +119,31 @@ pub fn new_build_orchestrator_id() -> BuildOrchestratorID {
         NEXT_BUILD_ORCHESTRATOR_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
     )
 }
-handle_json!(string: NodeHandle);
 
-// PORT: Go `project.ID` and `project.SyntheticProjectID` (ts#64319) are Go
-// string types: JSON uses the v2 string arshaler, except the Go
-// `SyntheticProjectID.UnmarshalJSONFrom`, ported here. The project package
-// has no JSON code for them, so their trait impls live with the protocol.
-impl MarshalerTo for project::ID {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
+goport_cell::shape_newtype!(Json, project::ID, "project.ID");
+goport_cell::shape_newtype!(Json, project::Handle, "project.Handle");
+
+impl JsonMapKey for project::ID {
+    const NAME: &'static str = "project.ID";
+    const MAP_NAME: &'static str = "map[project.ID]";
+    fn text(&self) -> &str {
+        &self.0
+    }
+    fn from_text(text: String) -> Self {
+        project::ID(text)
     }
 }
 
-impl UnmarshalerFrom for project::ID {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        json_ext::unmarshal_string_as(dec, &mut self.0, "project.ID")
-    }
-}
+impl Custom<Json> for project::SyntheticProjectID {
+    const NAME: &'static str = "project.SyntheticProjectID";
 
-impl IsZero for project::ID {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        append_json_quote(enc, &self.0);
+        Ok(())
     }
-}
 
-impl MarshalerTo for project::SyntheticProjectID {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-// Go: project/project.go SyntheticProjectID.UnmarshalJSONFrom (ts#64319)
-impl UnmarshalerFrom for project::SyntheticProjectID {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+    // Go: project/project.go SyntheticProjectID.UnmarshalJSONFrom (ts#64319)
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let mut value = String::new();
         json_unmarshal_decode(dec, &mut value)?;
         let (parsed, ok) = project::parse_synthetic_project_id(&value);
@@ -257,42 +156,38 @@ impl UnmarshalerFrom for project::SyntheticProjectID {
         *self = parsed;
         Ok(())
     }
-}
 
-impl IsZero for project::SyntheticProjectID {
     fn is_zero(&self) -> bool {
         self.0.is_empty()
     }
 }
+goport_cell::shape_custom!(Json, project::SyntheticProjectID);
 
-// Go: proto.go:55 SymbolHandle
-// PORT: `symbols` is the arena that holds `symbol` (the rule for `ast`
-// functions that take a symbol). Go dereferences a nil symbol and panics.
-pub fn symbol_handle(symbols: &SymbolArena, symbol: SymbolId) -> SymbolID {
+// Go: proto.go:58 SymbolHandle
+// PORT: Go dereferences a nil symbol and panics.
+pub fn symbol_handle(symbol: SymbolId) -> SymbolID {
     if symbol.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
-    SymbolID(get_symbol_id(symbols, symbol))
+    SymbolID(symbol_handle_number(symbol))
 }
 
-// Go: proto.go:59 TypeHandle
-// PORT: Go reads `t.Id()`. A `TypeId` is the checker arena index, which
-// equals the Go type id, so no checker is needed.
+// Go: proto.go:62 TypeHandle
+// PORT: Go dereferences a nil type and panics.
 pub fn type_handle(t: TypeId) -> TypeID {
     if t.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
-    TypeID(t.0)
+    TypeID(t.id())
 }
 
-// Go: proto.go:63 SignatureHandle
-// PORT: Go reads `sig.Id()`. A `SignatureId` is the checker arena index,
-// which equals the Go signature id (`newSignature` numbers them from 1).
+// Go: proto.go:66 SignatureHandle
+// PORT: Go dereferences a nil signature and panics.
 pub fn signature_handle(sig: SignatureId) -> SignatureID {
     if sig.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
-    SignatureID(u64::from(sig.0))
+    SignatureID(u64::from(sig.id()))
 }
 
 // ts#64319: Go `parseProjectHandle` is gone.
@@ -322,6 +217,8 @@ impl Method {
     // tsgo#4915: MethodGetServerTiming and MethodResetServerTiming are gone;
     // the connection answers them (`ipc::timing`).
     pub const INITIALIZE: Method = Method(Cow::Borrowed("initialize"));
+    pub const GET_DEFAULT_FORMAT_CODE_SETTINGS: Method =
+        Method(Cow::Borrowed("getDefaultFormatCodeSettings"));
     // ts#64204: createSnapshot, updateSnapshot (new params) and
     // getCurrentLanguageServerSnapshot replace updateSnapshot and
     // updateTemporarySnapshot.
@@ -333,8 +230,15 @@ impl Method {
     pub const CREATE_MODULE_RESOLVER: Method = Method(Cow::Borrowed("createModuleResolver"));
     pub const RELEASE_MODULE_RESOLVER: Method = Method(Cow::Borrowed("releaseModuleResolver"));
     pub const RESOLVE_MODULE_NAME: Method = Method(Cow::Borrowed("resolveModuleName"));
+    pub const RESOLVE_TYPE_REFERENCE_DIRECTIVE: Method =
+        Method(Cow::Borrowed("resolveTypeReferenceDirective"));
+    pub const GET_EFFECTIVE_TYPE_ROOTS: Method = Method(Cow::Borrowed("getEffectiveTypeRoots"));
+    pub const GET_TS_BUILD_INFO_EMIT_OUTPUT_FILE_PATH: Method =
+        Method(Cow::Borrowed("getTsBuildInfoEmitOutputFilePath"));
     pub const PARSE_COMMAND_LINE: Method = Method(Cow::Borrowed("parseCommandLine"));
     pub const READ_CONFIG_FILE: Method = Method(Cow::Borrowed("readConfigFile"));
+    pub const PARSE_CONFIG_FILE_TEXT_TO_JSON: Method =
+        Method(Cow::Borrowed("parseConfigFileTextToJson"));
     pub const PARSE_JSON_CONFIG_FILE: Method = Method(Cow::Borrowed("parseJsonConfigFileContent"));
     pub const PARSE_CONFIG_FILE: Method = Method(Cow::Borrowed("parseConfigFile"));
     // ts#64216
@@ -365,6 +269,7 @@ impl Method {
         Method(Cow::Borrowed("getNonMissingTypeOfSymbol"));
     pub const GET_SOURCE_FILE: Method = Method(Cow::Borrowed("getSourceFile"));
     pub const GET_SOURCE_FILE_NAMES: Method = Method(Cow::Borrowed("getSourceFileNames"));
+    pub const GET_PROGRAM_STATISTICS: Method = Method(Cow::Borrowed("getProgramStatistics"));
     pub const GET_SOURCE_FILE_METADATA: Method = Method(Cow::Borrowed("getSourceFileMetadata"));
     // ts#64292
     pub const GET_MODE_FOR_USAGE_LOCATION: Method =
@@ -403,6 +308,7 @@ impl Method {
     pub const GET_TARGET_OF_TYPE: Method = Method(Cow::Borrowed("getTargetOfType"));
     pub const GET_FRESH_TYPE_OF_TYPE: Method = Method(Cow::Borrowed("getFreshTypeOfType"));
     pub const GET_REGULAR_TYPE_OF_TYPE: Method = Method(Cow::Borrowed("getRegularTypeOfType"));
+    pub const GET_ORIGIN_OF_TYPE: Method = Method(Cow::Borrowed("getOriginOfType"));
     pub const GET_TYPES_OF_TYPE: Method = Method(Cow::Borrowed("getTypesOfType"));
     pub const GET_TYPE_PARAMETERS_OF_TYPE: Method =
         Method(Cow::Borrowed("getTypeParametersOfType"));
@@ -430,10 +336,14 @@ impl Method {
         Method(Cow::Borrowed("getNameTypeOfMappedType"));
     pub const GET_TEMPLATE_TYPE_OF_MAPPED_TYPE: Method =
         Method(Cow::Borrowed("getTemplateTypeOfMappedType"));
+    pub const GET_ROOT_OF_CONDITIONAL_TYPE: Method =
+        Method(Cow::Borrowed("getRootOfConditionalType"));
 
     // Signature sub-property methods
     pub const GET_TYPE_PARAMETERS_OF_SIGNATURE: Method =
         Method(Cow::Borrowed("getTypeParametersOfSignature"));
+    pub const GET_TYPE_ARGUMENTS_FOR_RESOLVED_SIGNATURE: Method =
+        Method(Cow::Borrowed("getTypeArgumentsForResolvedSignature"));
     pub const GET_PARAMETERS_OF_SIGNATURE: Method =
         Method(Cow::Borrowed("getParametersOfSignature"));
     pub const GET_THIS_PARAMETER_OF_SIGNATURE: Method =
@@ -442,6 +352,12 @@ impl Method {
 
     // Checker methods
     pub const GET_CONTEXTUAL_TYPE: Method = Method(Cow::Borrowed("getContextualType"));
+    pub const IS_OPTIONAL_PARAMETER: Method = Method(Cow::Borrowed("isOptionalParameter"));
+    pub const GET_TYPE_OF_ASSIGNMENT_PATTERN: Method =
+        Method(Cow::Borrowed("getTypeOfAssignmentPattern"));
+    pub const IS_VALID_PROPERTY_ACCESS: Method = Method(Cow::Borrowed("isValidPropertyAccess"));
+    pub const GET_SYMBOLS_OF_PARAMETER_PROPERTY_DECLARATION: Method =
+        Method(Cow::Borrowed("getSymbolsOfParameterPropertyDeclaration"));
     // ts#64264
     pub const GET_CONTEXTUAL_TYPE_FOR_ARGUMENT: Method =
         Method(Cow::Borrowed("getContextualTypeForArgument"));
@@ -449,6 +365,16 @@ impl Method {
     pub const GET_BASE_TYPE_OF_LITERAL_TYPE: Method =
         Method(Cow::Borrowed("getBaseTypeOfLiteralType"));
     pub const GET_NON_NULLABLE_TYPE: Method = Method(Cow::Borrowed("getNonNullableType"));
+    pub const GET_NULLABLE_TYPE: Method = Method(Cow::Borrowed("getNullableType"));
+    pub const GET_STRING_LITERAL_TYPE: Method = Method(Cow::Borrowed("getStringLiteralType"));
+    pub const GET_NUMBER_LITERAL_TYPE: Method = Method(Cow::Borrowed("getNumberLiteralType"));
+    pub const GET_BIG_INT_LITERAL_TYPE: Method = Method(Cow::Borrowed("getBigIntLiteralType"));
+    pub const GET_FALSE_TYPE: Method = Method(Cow::Borrowed("getFalseType"));
+    pub const GET_TRUE_TYPE: Method = Method(Cow::Borrowed("getTrueType"));
+    pub const GET_JSX_INTRINSIC_TAG_NAMES_AT: Method =
+        Method(Cow::Borrowed("getJsxIntrinsicTagNamesAt"));
+    pub const GET_PRIVATE_IDENTIFIER_PROPERTY_OF_TYPE: Method =
+        Method(Cow::Borrowed("getPrivateIdentifierPropertyOfType"));
     pub const GET_TYPE_FROM_TYPE_NODE: Method = Method(Cow::Borrowed("getTypeFromTypeNode"));
     pub const GET_WIDENED_TYPE: Method = Method(Cow::Borrowed("getWidenedType"));
     pub const GET_PARAMETER_TYPE: Method = Method(Cow::Borrowed("getParameterType"));
@@ -464,6 +390,19 @@ impl Method {
     pub const SIGNATURE_TO_SIGNATURE_DECLARATION: Method =
         Method(Cow::Borrowed("signatureToSignatureDeclaration"));
     pub const TYPE_TO_STRING: Method = Method(Cow::Borrowed("typeToString"));
+    pub const SYMBOL_TO_STRING: Method = Method(Cow::Borrowed("symbolToString"));
+    pub const SYMBOL_TO_ENTITY_NAME: Method = Method(Cow::Borrowed("symbolToEntityName"));
+    pub const SYMBOL_TO_EXPRESSION: Method = Method(Cow::Borrowed("symbolToExpression"));
+    pub const SYMBOL_TO_PARAMETER_DECLARATION: Method =
+        Method(Cow::Borrowed("symbolToParameterDeclaration"));
+    pub const SYMBOL_TO_TYPE_PARAMETER_DECLARATIONS: Method =
+        Method(Cow::Borrowed("symbolToTypeParameterDeclarations"));
+    pub const TYPE_PARAMETER_TO_DECLARATION: Method =
+        Method(Cow::Borrowed("typeParameterToDeclaration"));
+    pub const INDEX_INFO_TO_INDEX_SIGNATURE_DECLARATION: Method =
+        Method(Cow::Borrowed("indexInfoToIndexSignatureDeclaration"));
+    pub const TYPE_PREDICATE_TO_STRING: Method = Method(Cow::Borrowed("typePredicateToString"));
+    pub const SIGNATURE_TO_STRING: Method = Method(Cow::Borrowed("signatureToString"));
     pub const IS_CONTEXT_SENSITIVE: Method = Method(Cow::Borrowed("isContextSensitive"));
     pub const GET_RETURN_TYPE_OF_SIGNATURE: Method =
         Method(Cow::Borrowed("getReturnTypeOfSignature"));
@@ -509,6 +448,7 @@ impl Method {
     pub const GET_TARGET_SYMBOL: Method = Method(Cow::Borrowed("getTargetSymbol"));
     // ts#64598
     pub const GET_MERGED_SYMBOL: Method = Method(Cow::Borrowed("getMergedSymbol"));
+    pub const GET_ROOT_SYMBOLS: Method = Method(Cow::Borrowed("getRootSymbols"));
     pub const GET_SYMBOL_OF_NODE: Method = Method(Cow::Borrowed("getSymbolOfNode"));
     pub const GET_SYMBOL_OF_DECLARATION_FOR_CHECKER: Method =
         Method(Cow::Borrowed("getSymbolOfDeclarationForChecker"));
@@ -527,6 +467,11 @@ impl Method {
     // ts#64080: MethodIsTupleType is gone; TypeResponse.IsTupleType replaces it.
     // ts#63943
     pub const IS_READONLY_SYMBOL: Method = Method(Cow::Borrowed("isReadonlySymbol"));
+    pub const IS_IMPLEMENTATION_OF_OVERLOAD: Method =
+        Method(Cow::Borrowed("isImplementationOfOverload"));
+    pub const GET_PROPERTY_SYMBOL_OF_DESTRUCTURING_ASSIGNMENT: Method =
+        Method(Cow::Borrowed("getPropertySymbolOfDestructuringAssignment"));
+    pub const GET_AMBIENT_MODULES: Method = Method(Cow::Borrowed("getAmbientModules"));
 
     // Reference methods
     pub const GET_REFERENCES_TO_SYMBOL_IN_FILE: Method =
@@ -589,7 +534,7 @@ impl Method {
 }
 
 // InitializeResponse is returned by the initialize method.
-// Go: proto.go:273 InitializeResponse
+// Go: proto.go:310 InitializeResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitializeResponse {
     // CaseSensitivity determines how the host file system compares paths.
@@ -601,7 +546,7 @@ pub struct InitializeResponse {
     pub current_directory: String,
 }
 
-proto_json!(marshal InitializeResponse {
+json_struct!("api" InitializeResponse {
     case_sensitivity: "caseSensitivity" plain,
     current_directory: "currentDirectory" plain,
 });
@@ -625,12 +570,7 @@ impl CaseSensitivity {
     }
 }
 
-impl MarshalerTo for CaseSensitivity {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push_str(&self.0.to_string());
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CaseSensitivity, "tspath.CaseSensitivity");
 
 // DocumentIdentifier identifies a document by either a file name (plain string) or a URI object.
 // On the wire it is string | { uri: string }.
@@ -644,30 +584,32 @@ impl MarshalerTo for CaseSensitivity {
 // Using a URI:
 //
 //	project.program.getSourceFile({ uri: "file:///path/to/file.ts" });
-// Go: proto.go:284 DocumentIdentifier
+// Go: proto.go:330 DocumentIdentifier
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DocumentIdentifier {
     pub file_name: String,
     pub uri: lsproto::DocumentUri,
 }
 
-proto_json!(marshal DocumentIdentifier {
-    file_name: "fileName" omitempty,
-    uri: "uri" omitempty,
-});
-
 // Go: proto.go:187 UnmarshalJSONFrom
-// Go: proto.go:299 (*DocumentIdentifier).UnmarshalJSONFrom
+// Go: proto.go:337 (*DocumentIdentifier).UnmarshalJSONFrom
 // ts#64159: an empty file name, an object with no uri and a uri that is
 // not a non-empty string are errors; other members are skipped whole.
-impl UnmarshalerFrom for DocumentIdentifier {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let error = |text: String| {
-            Err(wrap_method_error(
-                SemanticError::method(ErrorPos::After, text),
-                std::any::type_name::<Self>(),
-            ))
-        };
+impl Custom<Json> for DocumentIdentifier {
+    const NAME: &'static str = "api.DocumentIdentifier";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        json_shape::write_object(
+            enc,
+            &[
+                ("fileName", OMIT_EMPTY, Ref::new(&self.file_name)),
+                ("uri", OMIT_EMPTY, Ref::new(&self.uri)),
+            ],
+        )
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let error = |text: String| Err(SemanticError::method(ErrorPos::After, text));
         // PORT: Go reports a method error at the start of the value
         // (`/openFiles/0`, not `/openFiles/0/uri`). The port reports it after
         // the value, so an error inside the object first reads the rest of
@@ -711,22 +653,18 @@ impl UnmarshalerFrom for DocumentIdentifier {
                                 crate::gostd::strconv::quote(&token_string(&key))
                             ));
                         }
-                        let val = dec.read_token()?;
-                        if val.kind() != b'"' || token_string(&val).is_empty() {
-                            // A non-string token that opens a value is
-                            // read whole first.
-                            if matches!(val.kind(), b'{' | b'[') {
-                                return error(
-                                    "DocumentIdentifier: uri must be a non-empty string"
-                                        .to_string(),
-                                );
-                            }
+                        let val = dec.read_value()?;
+                        if !val.starts_with(b"\"") || val == b"\"\"" {
                             finish_object(dec, false)?;
                             return error(
                                 "DocumentIdentifier: uri must be a non-empty string".to_string(),
                             );
                         }
-                        self.uri = lsproto::DocumentUri(token_string(&val));
+                        // The URI rules of the language server.
+                        if let Err(err) = unmarshal_root(val, &mut self.uri) {
+                            finish_object(dec, false)?;
+                            return error(err.to_string());
+                        }
                         found_uri = true;
                     } else {
                         dec.skip_value()?;
@@ -741,19 +679,14 @@ impl UnmarshalerFrom for DocumentIdentifier {
             }
             // Go wraps the error of the method with the type (one token
             // was read).
-            _ => Err(wrap_method_error(
-                SemanticError::method(
-                    ErrorPos::After,
-                    format!(
-                        "DocumentIdentifier: expected string or object, got {}",
-                        kind_string(tok.kind())
-                    ),
-                ),
-                std::any::type_name::<Self>(),
+            _ => error(format!(
+                "DocumentIdentifier: expected string or object, got {}",
+                kind_string(tok.kind())
             )),
         }
     }
 }
+goport_cell::shape_custom!(Json, DocumentIdentifier);
 
 // Go jsontext `Token.String`: the unquoted text of a string token, else the
 // raw JSON text of the token.
@@ -791,7 +724,7 @@ fn kind_string(k: u8) -> String {
 }
 
 impl DocumentIdentifier {
-    // Go: proto.go:353 ToFileName
+    // Go: proto.go:393 ToFileName
     // ts#64159: a file name is rooted against `cwd` (Go
     // `tspath.ToRootedFilePath`). The Go N function ToAbsoluteFileName
     // (proto.go:344 at 673a5f17d713) is removed by ts#64159: this is it.
@@ -804,7 +737,7 @@ impl DocumentIdentifier {
         super::to_rooted_path(&self.file_name, cwd)
     }
 
-    // Go: proto.go:363 ToURI
+    // Go: proto.go:403 ToURI
     // ToURI returns the document URI for this identifier. An explicitly provided URI
     // is returned as-is; a file name is first normalized to an absolute path against
     // cwd before being converted to a URI.
@@ -815,7 +748,7 @@ impl DocumentIdentifier {
         lsconv::file_name_to_document_uri(&self.to_file_name(cwd))
     }
 
-    // Go: proto.go:351 String
+    // Go: proto.go:410 String
     pub fn string(&self) -> String {
         if !self.uri.0.is_empty() {
             return self.uri.0.clone();
@@ -844,7 +777,7 @@ pub struct FileNotifications {
     pub deleted: Vec<DocumentIdentifier>,
 }
 
-proto_json!(both FileNotifications {
+json_struct!("api" FileNotifications {
     invalidate_all: "invalidateAll" omitempty,
     changed: "changed" omitempty,
     created: "created" omitempty,
@@ -885,60 +818,16 @@ pub struct SnapshotRequestChangesParams {
     pub ensure_programs: Option<EnsurePrograms>,
 }
 
-impl SnapshotRequestChangesParams {
-    /// The members of Go `SnapshotRequestChangesParams`, which the structs
-    /// that embed it decode inline (Go embedded struct fields).
-    fn unmarshal_member(
-        &mut self,
-        name: &str,
-        dec: &mut JsonDecoder<'_>,
-    ) -> Result<bool, JsonError> {
-        match name {
-            "openProjects" => json_unmarshal_decode(dec, &mut self.open_projects)?,
-            "closeProjects" => json_unmarshal_decode(dec, &mut self.close_projects)?,
-            "openFiles" => json_unmarshal_decode(dec, &mut self.open_files)?,
-            "closeFiles" => json_unmarshal_decode(dec, &mut self.close_files)?,
-            "createPrograms" => json_unmarshal_decode(dec, &mut self.create_programs)?,
-            "reconfigurePrograms" => json_unmarshal_decode(dec, &mut self.reconfigure_programs)?,
-            "removePrograms" => json_unmarshal_decode(dec, &mut self.remove_programs)?,
-            "ensurePrograms" => json_unmarshal_decode(dec, &mut self.ensure_programs)?,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-
-    /// The members of Go `SnapshotRequestChangesParams`, which the structs
-    /// that embed it marshal inline (Go embedded struct fields, every tag
-    /// `omitempty`).
-    fn marshal_members(&self, enc: &mut String, first: &mut bool) -> Result<(), JsonError> {
-        marshal_field_omitempty(enc, first, "openProjects", &self.open_projects)?;
-        marshal_field_omitempty(enc, first, "closeProjects", &self.close_projects)?;
-        marshal_field_omitempty(enc, first, "openFiles", &self.open_files)?;
-        marshal_field_omitempty(enc, first, "closeFiles", &self.close_files)?;
-        marshal_field_omitempty(enc, first, "createPrograms", &self.create_programs)?;
-        marshal_field_omitempty(
-            enc,
-            first,
-            "reconfigurePrograms",
-            &self.reconfigure_programs,
-        )?;
-        marshal_field_omitempty(enc, first, "removePrograms", &self.remove_programs)?;
-        marshal_field_omitempty(enc, first, "ensurePrograms", &self.ensure_programs)
-    }
-}
-
-impl UnmarshalerFrom for SnapshotRequestChangesParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.SnapshotRequestChangesParams", |name, dec| {
-                self.unmarshal_member(name, dec)
-            })?;
-        if !is_object {
-            *self = SnapshotRequestChangesParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" SnapshotRequestChangesParams {
+    open_projects: "openProjects" omitempty,
+    close_projects: "closeProjects" omitempty,
+    open_files: "openFiles" omitempty,
+    close_files: "closeFiles" omitempty,
+    create_programs: "createPrograms" omitempty,
+    reconfigure_programs: "reconfigurePrograms" omitempty,
+    remove_programs: "removePrograms" omitempty,
+    ensure_programs: "ensurePrograms" omitempty,
+});
 
 // Go: proto.go EnsurePrograms (ts#64204, ts#64319)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -947,10 +836,24 @@ pub struct EnsurePrograms {
     pub projects: Vec<project::ID>,
 }
 
-// Go: proto.go EnsurePrograms.UnmarshalJSONFrom (ts#64204)
-impl UnmarshalerFrom for EnsurePrograms {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let value = dec.read_value()?.to_vec();
+impl Custom<Json> for EnsurePrograms {
+    const NAME: &'static str = "api.EnsurePrograms";
+
+    // PORT: Go has no marshaler for `EnsurePrograms`, so it marshals by the v2
+    // default struct rule: the untagged fields keep their Go names.
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        json_shape::write_object(
+            enc,
+            &[
+                ("All", 0, Ref::new(&self.all)),
+                ("Projects", 0, Ref::new(&self.projects)),
+            ],
+        )
+    }
+
+    // Go: proto.go EnsurePrograms.UnmarshalJSONFrom (ts#64204)
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let value = dec.read_value()?;
         if value == b"true" {
             self.all = true;
             return Ok(());
@@ -961,22 +864,10 @@ impl UnmarshalerFrom for EnsurePrograms {
                 "ensurePrograms must be true or an array of project IDs",
             ));
         }
-        crate::frontend::json::json_unmarshal(&value, &mut self.projects, &[])
+        crate::frontend::json::json_unmarshal(value, &mut self.projects, &[])
     }
 }
-
-// PORT: Go has no marshaler for `EnsurePrograms`, so it marshals by the v2
-// default struct rule: the untagged fields keep their Go names.
-impl MarshalerTo for EnsurePrograms {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "All", &self.all)?;
-        marshal_field(enc, &mut first, "Projects", &self.projects)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+goport_cell::shape_custom!(Json, EnsurePrograms);
 
 // CreateSnapshotParams are the parameters for creating a new independent snapshot.
 // Go: proto.go CreateSnapshotParams (ts#64204, ts#64115)
@@ -997,131 +888,13 @@ pub struct CreateSnapshotParams {
     pub file_system: Option<requestfilesystem::RequestFileSystem>,
 }
 
-impl UnmarshalerFrom for CreateSnapshotParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.CreateSnapshotParams", |name, dec| {
-            match name {
-                // ts#64554
-                "userPreferences" => json_unmarshal_decode(dec, &mut self.user_preferences)?,
-                "prepareAutoImports" => json_unmarshal_decode(dec, &mut self.prepare_auto_imports)?,
-                "fileNotifications" => json_unmarshal_decode(dec, &mut self.file_notifications)?,
-                "fileSystem" => json_unmarshal_decode(dec, &mut self.file_system)?,
-                _ => {
-                    return self
-                        .snapshot_request_changes_params
-                        .unmarshal_member(name, dec);
-                }
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = CreateSnapshotParams::default();
-        }
-        Ok(())
-    }
-}
-
-// PORT: the server only decodes the snapshot params, but a decoded payload
-// is a Go `any` (`AnyValue`), which marshals. The marshalers below follow
-// the v2 default struct rule, so they match Go reflection.
-impl MarshalerTo for CreateSnapshotParams {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        self.snapshot_request_changes_params
-            .marshal_members(enc, &mut first)?;
-        // ts#64554
-        marshal_field_omitempty(enc, &mut first, "userPreferences", &self.user_preferences)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "prepareAutoImports",
-            &self.prepare_auto_imports,
-        )?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "fileNotifications",
-            &self.file_notifications,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "fileSystem", &self.file_system)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-// PORT: Go v2 default marshal of the `requestfilesystem` request structs
-// (`CreateSnapshotParams.FileSystem`). They live here with the other
-// params marshalers. Go map members come in random order; the port writes
-// them in sorted key order.
-impl MarshalerTo for requestfilesystem::Kind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.as_ref().marshal_json_to(enc)
-    }
-}
-
-impl MarshalerTo for requestfilesystem::RequestDirectoryEntries {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "files", &self.files)?;
-        marshal_field(enc, &mut first, "directories", &self.directories)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl MarshalerTo for requestfilesystem::RequestSymlink {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "target", &self.target)?;
-        marshal_field_omitempty(enc, &mut first, "host", &self.host)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl MarshalerTo for requestfilesystem::RequestFileSystem {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_field(enc, &mut first, "files", &SortedMapJSON(&self.files))?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "directories",
-            &SortedMapJSON(&self.directories),
-        )?;
-        marshal_field_omitempty(enc, &mut first, "symlinks", &SortedMapJSON(&self.symlinks))?;
-        marshal_field_omitempty(enc, &mut first, "removedPaths", &self.removed_paths)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-/// Go v2 marshal of a `map[string]V` (a nil map writes `{}`), with the
-/// members in sorted key order.
-struct SortedMapJSON<'a, V>(&'a FxHashMap<String, V>);
-
-impl<V: MarshalerTo> MarshalerTo for SortedMapJSON<'_, V> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let mut entries: Vec<(&String, &V)> = self.0.iter().collect();
-        crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.0.cmp(b.0));
-        enc.push('{');
-        for (i, (k, v)) in entries.into_iter().enumerate() {
-            if i > 0 {
-                enc.push(',');
-            }
-            k.marshal_json_to(enc)?;
-            enc.push(':');
-            v.marshal_json_to(enc)?;
-        }
-        enc.push('}');
-        Ok(())
-    }
-}
+json_struct!("api" CreateSnapshotParams {
+    snapshot_request_changes_params: "" inline,
+    user_preferences: "userPreferences" omitempty,
+    prepare_auto_imports: "prepareAutoImports" omitempty,
+    file_notifications: "fileNotifications" omitempty,
+    file_system: "fileSystem" omitempty,
+});
 
 // Go: tsoptions/rawcompileroptions.go:16 RawCompilerOptions (ts#64159)
 // RawCompilerOptions is the JSON/API representation of compiler options.
@@ -1137,29 +910,19 @@ pub struct RawCompilerOptions {
     pub values: IndexMap<String, tsoptions::CompilerOptionsValue>,
 }
 
-// Go: tsoptions/rawcompileroptions.go:25 (*RawCompilerOptions).MarshalJSONTo
-impl MarshalerTo for RawCompilerOptions {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push('{');
-        for (i, (key, value)) in self.values.iter().enumerate() {
-            if i > 0 {
-                enc.push(',');
-            }
-            key.marshal_json_to(enc)?;
-            enc.push(':');
-            AnyJSON(value).marshal_json_to(enc)?;
-        }
-        enc.push('}');
-        Ok(())
-    }
-}
-
 // Go: tsoptions/rawcompileroptions.go:32 (*RawCompilerOptions).UnmarshalJSONFrom
 // PORT: a pointer field (`Option`) is `None` for null before this runs, as in
 // Go. Go reports the non-object error at the value after it skips the rest of
 // it; the port skips the value first.
-impl UnmarshalerFrom for RawCompilerOptions {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+impl Custom<Json> for RawCompilerOptions {
+    const NAME: &'static str = "tsoptions.RawCompilerOptions";
+
+    // Go: tsoptions/rawcompileroptions.go:25 (*RawCompilerOptions).MarshalJSONTo
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        self.values.marshal_json_to(enc)
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         match dec.peek_kind() {
             b'n' => {
                 dec.read_token()?;
@@ -1168,18 +931,10 @@ impl UnmarshalerFrom for RawCompilerOptions {
             b'{' => {}
             _ => {
                 dec.skip_value()?;
-                return Err(SemanticError {
-                    wrapped: true,
-                    json_kind: 0,
-                    json_value: String::new(),
-                    go_type: "tsoptions.RawCompilerOptions".to_string(),
-                    pointer: None,
-                    byte_offset: 0,
-                    pos: ErrorPos::After,
-                    err: "cannot unmarshal non-object JSON value into RawCompilerOptions"
-                        .to_string(),
-                }
-                .into_json_error());
+                return Err(SemanticError::method(
+                    ErrorPos::After,
+                    "cannot unmarshal non-object JSON value into RawCompilerOptions",
+                ));
             }
         }
         dec.read_token()?;
@@ -1206,6 +961,7 @@ impl UnmarshalerFrom for RawCompilerOptions {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, RawCompilerOptions);
 
 // Go json v2 decode into `any` (go1.27.1 encoding/json/v2 arshal_any.go:64
 // unmarshalValueAny): null, bool, float64, string, `[]any` and
@@ -1226,7 +982,7 @@ fn json_value_to_go_any(value: &LspAny) -> tsoptions::CompilerOptionsValue {
     }
 }
 
-// Go: proto.go:454 CreateSnapshotProgramParams (ts#64204, ts#64324, ts#64159)
+// Go: proto.go:496 CreateSnapshotProgramParams (ts#64204, ts#64324, ts#64159)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CreateSnapshotProgramParams {
     pub root_files: Vec<DocumentIdentifier>,
@@ -1238,47 +994,13 @@ pub struct CreateSnapshotProgramParams {
     pub options: Option<CreateProgramOptions>,
 }
 
-// PORT: the params are only decoded (`core.CompilerOptions` has no plain
-// marshaler in the port), so only the decode is written.
-impl UnmarshalerFrom for CreateSnapshotProgramParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.CreateSnapshotProgramParams", |name, dec| {
-                match name {
-                    "rootFiles" => json_unmarshal_decode(dec, &mut self.root_files)?,
-                    "compilerOptions" => {
-                        json_unmarshal_decode(dec, &mut self.compiler_options_input)?
-                    }
-                    "options" => json_unmarshal_decode(dec, &mut self.options)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = CreateSnapshotProgramParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" CreateSnapshotProgramParams {
+    root_files: "rootFiles" plain,
+    compiler_options_input: "compilerOptions" plain,
+    options: "options" omitempty,
+} skip { compiler_options });
 
-impl MarshalerTo for CreateSnapshotProgramParams {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "rootFiles", &self.root_files)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &self.compiler_options_input,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-// Go: proto.go:461 ReconfigureSnapshotProgramParams (ts#64204, ts#64319, ts#64324, ts#64159)
+// Go: proto.go:503 ReconfigureSnapshotProgramParams (ts#64204, ts#64319, ts#64324, ts#64159)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReconfigureSnapshotProgramParams {
     pub id: project::SyntheticProjectID,
@@ -1290,45 +1012,12 @@ pub struct ReconfigureSnapshotProgramParams {
     pub options: Option<CreateProgramOptions>,
 }
 
-impl UnmarshalerFrom for ReconfigureSnapshotProgramParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.ReconfigureSnapshotProgramParams", |name, dec| {
-                match name {
-                    "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                    "rootFiles" => json_unmarshal_decode(dec, &mut self.root_files)?,
-                    "compilerOptions" => {
-                        json_unmarshal_decode(dec, &mut self.compiler_options_input)?
-                    }
-                    "options" => json_unmarshal_decode(dec, &mut self.options)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = ReconfigureSnapshotProgramParams::default();
-        }
-        Ok(())
-    }
-}
-
-impl MarshalerTo for ReconfigureSnapshotProgramParams {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        marshal_field(enc, &mut first, "rootFiles", &self.root_files)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &self.compiler_options_input,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" ReconfigureSnapshotProgramParams {
+    id: "id" plain,
+    root_files: "rootFiles" plain,
+    compiler_options_input: "compilerOptions" plain,
+    options: "options" omitempty,
+} skip { compiler_options });
 
 // UpdateSnapshotParams are the parameters for deriving a snapshot from an existing one.
 // Go: proto.go UpdateSnapshotParams (ts#64204)
@@ -1338,7 +1027,7 @@ pub struct UpdateSnapshotParams {
     pub changes: Option<CreateSnapshotParams>,
 }
 
-proto_json!(both UpdateSnapshotParams {
+json_struct!("api" UpdateSnapshotParams {
     snapshot: "snapshot" plain,
     changes: "changes" omitempty,
 });
@@ -1350,7 +1039,7 @@ pub struct GetCurrentLanguageServerSnapshotParams {
     pub changes: Option<LanguageServerSnapshotChanges>,
 }
 
-proto_json!(both GetCurrentLanguageServerSnapshotParams {
+json_struct!("api" GetCurrentLanguageServerSnapshotParams {
     base_snapshot: "baseSnapshot" omitempty,
     changes: "changes" omitempty,
 });
@@ -1363,62 +1052,21 @@ pub struct LanguageServerSnapshotChanges {
     pub snapshot_request_changes_params: SnapshotRequestChangesParams,
 }
 
-impl UnmarshalerFrom for LanguageServerSnapshotChanges {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.LanguageServerSnapshotChanges", |name, dec| {
-                self.snapshot_request_changes_params
-                    .unmarshal_member(name, dec)
-            })?;
-        if !is_object {
-            *self = LanguageServerSnapshotChanges::default();
-        }
-        Ok(())
-    }
-}
-
-impl MarshalerTo for LanguageServerSnapshotChanges {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        self.snapshot_request_changes_params
-            .marshal_members(enc, &mut first)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" LanguageServerSnapshotChanges {
+    snapshot_request_changes_params: "" inline,
+});
 
 // Go: proto.go CreateProgramOptions (ts#63950, ts#64324)
 // PORT: Go `[]*core.ProjectReference` elements are never nil here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CreateProgramOptions {
-    pub project_references: Vec<ProjectReference>,
+    pub project_references: Option<Vec<ProjectReference>>,
     pub config_file_parsing_diagnostics: Vec<DiagnosticResponse>,
     // ts#64299
     pub module_resolver: ModuleResolverID,
 }
 
-impl UnmarshalerFrom for CreateProgramOptions {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.CreateProgramOptions", |name, dec| {
-            match name {
-                "projectReferences" => json_unmarshal_decode(dec, &mut self.project_references)?,
-                "configFileParsingDiagnostics" => {
-                    json_unmarshal_decode(dec, &mut self.config_file_parsing_diagnostics)?
-                }
-                "moduleResolver" => json_unmarshal_decode(dec, &mut self.module_resolver)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = CreateProgramOptions::default();
-        }
-        Ok(())
-    }
-}
-
-proto_json!(marshal CreateProgramOptions {
+json_struct!("api" CreateProgramOptions {
     project_references: "projectReferences" omitempty,
     config_file_parsing_diagnostics: "configFileParsingDiagnostics" omitempty,
     module_resolver: "moduleResolver" omitempty,
@@ -1435,20 +1083,11 @@ impl ModuleResolutionFallback {
         ModuleResolutionFallback(Cow::Borrowed("unresolved"));
 }
 
-impl UnmarshalerFrom for ModuleResolutionFallback {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut s = String::new();
-        json_ext::unmarshal_string_as(dec, &mut s, "api.ModuleResolutionFallback")?;
-        self.0 = Cow::Owned(s);
-        Ok(())
-    }
-}
-
-impl MarshalerTo for ModuleResolutionFallback {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.as_ref().marshal_json_to(enc)
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    ModuleResolutionFallback,
+    "api.ModuleResolutionFallback"
+);
 
 // Go: proto.go ResolutionMode (ts#64299): `type ResolutionMode core.ModuleKind`.
 // PORT: named `ResolutionMode` as in Go; it is not the core alias
@@ -1457,25 +1096,7 @@ impl MarshalerTo for ModuleResolutionFallback {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ResolutionMode(pub i32);
 
-impl MarshalerTo for ResolutionMode {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for ResolutionMode {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0
-            .unmarshal_json_from(dec)
-            .map_err(|err| match SemanticError::of(&err) {
-                Some(mut s) => {
-                    s.go_type = "api.ResolutionMode".to_string();
-                    s.into_json_error()
-                }
-                None => err,
-            })
-    }
-}
+goport_cell::shape_newtype!(Json, ResolutionMode, "api.ResolutionMode");
 
 // Go: proto.go ModuleResolutionSpec (ts#64299)
 // PORT: Go `[]*ModuleResolutionEntry` elements can be nil (JSON `null`).
@@ -1485,24 +1106,7 @@ pub struct ModuleResolutionSpec {
     pub entries: Vec<Option<ModuleResolutionEntry>>,
 }
 
-impl UnmarshalerFrom for ModuleResolutionSpec {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.ModuleResolutionSpec", |name, dec| {
-            match name {
-                "fallback" => json_unmarshal_decode(dec, &mut self.fallback)?,
-                "entries" => json_unmarshal_decode(dec, &mut self.entries)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = ModuleResolutionSpec::default();
-        }
-        Ok(())
-    }
-}
-
-proto_json!(marshal ModuleResolutionSpec {
+json_struct!("api" ModuleResolutionSpec {
     fallback: "fallback" plain,
     entries: "entries" plain,
 });
@@ -1516,28 +1120,7 @@ pub struct ModuleResolutionEntry {
     pub result: Option<StaticModuleResolution>,
 }
 
-impl UnmarshalerFrom for ModuleResolutionEntry {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.ModuleResolutionEntry", |name, dec| {
-            match name {
-                "moduleName" => json_unmarshal_decode(dec, &mut self.module_name)?,
-                "containingDirectory" => {
-                    json_unmarshal_decode(dec, &mut self.containing_directory)?
-                }
-                "resolutionMode" => json_unmarshal_decode(dec, &mut self.resolution_mode)?,
-                "result" => json_unmarshal_decode(dec, &mut self.result)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = ModuleResolutionEntry::default();
-        }
-        Ok(())
-    }
-}
-
-proto_json!(marshal ModuleResolutionEntry {
+json_struct!("api" ModuleResolutionEntry {
     module_name: "moduleName" plain,
     containing_directory: "containingDirectory" omitempty,
     resolution_mode: "resolutionMode" omitempty,
@@ -1552,25 +1135,7 @@ pub struct StaticModuleResolution {
     pub package_id: Option<PackageId>,
 }
 
-impl UnmarshalerFrom for StaticModuleResolution {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.StaticModuleResolution", |name, dec| {
-            match name {
-                "resolvedFileName" => json_unmarshal_decode(dec, &mut self.resolved_file_name)?,
-                "originalPath" => json_unmarshal_decode(dec, &mut self.original_path)?,
-                "packageId" => json_unmarshal_decode(dec, &mut self.package_id)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = StaticModuleResolution::default();
-        }
-        Ok(())
-    }
-}
-
-proto_json!(marshal StaticModuleResolution {
+json_struct!("api" StaticModuleResolution {
     resolved_file_name: "resolvedFileName" omitempty,
     original_path: "originalPath" omitempty,
     package_id: "packageId" omitempty,
@@ -1584,55 +1149,21 @@ pub struct CreateModuleResolverParams {
     pub resolve_module_name_callback: String,
 }
 
-impl UnmarshalerFrom for CreateModuleResolverParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.CreateModuleResolverParams", |name, dec| {
-                match name {
-                    "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options)?,
-                    "moduleResolutions" => {
-                        json_unmarshal_decode(dec, &mut self.module_resolutions)?
-                    }
-                    "resolveModuleNameCallback" => {
-                        json_unmarshal_decode(dec, &mut self.resolve_module_name_callback)?
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = CreateModuleResolverParams::default();
-        }
-        Ok(())
-    }
+json_struct!("api" CreateModuleResolverParams {
+    compiler_options: "compilerOptions" plain,
+    module_resolutions: "moduleResolutions" omitempty,
+    resolve_module_name_callback: "resolveModuleNameCallback" omitempty,
+});
+
+// Go: proto.go:567 CompilerOptionsParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompilerOptionsParams {
+    pub compiler_options: CompilerOptions,
 }
 
-impl MarshalerTo for CreateModuleResolverParams {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &CompilerOptionsJSON(&self.compiler_options),
-        )?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "moduleResolutions",
-            &self.module_resolutions,
-        )?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "resolveModuleNameCallback",
-            &self.resolve_module_name_callback,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" CompilerOptionsParams {
+    compiler_options: "compilerOptions" plain,
+});
 
 // Go: proto.go ReleaseModuleResolverParams (ts#64299)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1640,7 +1171,7 @@ pub struct ReleaseModuleResolverParams {
     pub resolver: ModuleResolverID,
 }
 
-proto_json!(both ReleaseModuleResolverParams {
+json_struct!("api" ReleaseModuleResolverParams {
     resolver: "resolver" plain,
 });
 
@@ -1655,39 +1186,46 @@ pub struct ResolveModuleNameParams {
     pub resolution_mode: Option<ResolutionMode>,
 }
 
-impl UnmarshalerFrom for ResolveModuleNameParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.ResolveModuleNameParams", |name, dec| {
-                match name {
-                    "snapshot" => json_unmarshal_decode(dec, &mut self.snapshot)?,
-                    "inProgressSnapshot" => {
-                        json_unmarshal_decode(dec, &mut self.in_progress_snapshot)?
-                    }
-                    "resolver" => json_unmarshal_decode(dec, &mut self.resolver)?,
-                    "moduleName" => json_unmarshal_decode(dec, &mut self.module_name)?,
-                    "containingDirectory" => {
-                        json_unmarshal_decode(dec, &mut self.containing_directory)?
-                    }
-                    "resolutionMode" => json_unmarshal_decode(dec, &mut self.resolution_mode)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = ResolveModuleNameParams::default();
-        }
-        Ok(())
-    }
-}
-
-proto_json!(marshal ResolveModuleNameParams {
+json_struct!("api" ResolveModuleNameParams {
     snapshot: "snapshot" omitempty,
     in_progress_snapshot: "inProgressSnapshot" omitempty,
     resolver: "resolver" plain,
     module_name: "moduleName" plain,
     containing_directory: "containingDirectory" plain,
     resolution_mode: "resolutionMode" omitempty,
+});
+
+// Go: proto.go:584 ResolveTypeReferenceDirectiveParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResolveTypeReferenceDirectiveParams {
+    pub snapshot: SnapshotID,
+    pub in_progress_snapshot: u64,
+    pub resolver: ModuleResolverID,
+    pub type_reference_directive_name: String,
+    pub containing_file: DocumentIdentifier,
+    pub resolution_mode: Option<ResolutionMode>,
+}
+
+json_struct!("api" ResolveTypeReferenceDirectiveParams {
+    snapshot: "snapshot" omitempty,
+    in_progress_snapshot: "inProgressSnapshot" omitempty,
+    resolver: "resolver" plain,
+    type_reference_directive_name: "typeReferenceDirectiveName" plain,
+    containing_file: "containingFile" plain,
+    resolution_mode: "resolutionMode" omitempty,
+});
+
+// Go: proto.go:593 ResolveTypeReferenceDirectiveResult
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResolveTypeReferenceDirectiveResult {
+    pub resolved_type_reference_directive: Option<ResolvedTypeReferenceDirective>,
+    // Trace is provided when compilerOptions.traceResolution is true.
+    pub trace: Vec<String>,
+}
+
+json_struct!("api" ResolveTypeReferenceDirectiveResult {
+    resolved_type_reference_directive: "resolvedTypeReferenceDirective" omitempty,
+    trace: "trace" omitempty,
 });
 
 // Go: proto.go ResolveModuleNameCallbackParams (ts#64299)
@@ -1700,7 +1238,7 @@ pub struct ResolveModuleNameCallbackParams {
     pub in_progress_snapshot: Option<u64>,
 }
 
-proto_json!(marshal ResolveModuleNameCallbackParams {
+json_struct!("api" ResolveModuleNameCallbackParams {
     module_name: "moduleName" plain,
     containing_directory: "containingDirectory" plain,
     resolution_mode: "resolutionMode" omitempty,
@@ -1716,13 +1254,13 @@ pub struct ResolveModuleNameResult {
     pub trace: Vec<String>,
 }
 
-proto_json!(marshal ResolveModuleNameResult {
+json_struct!("api" ResolveModuleNameResult {
     resolved_module: "resolvedModule" omitempty,
     trace: "trace" omitempty,
 });
 
 // ProjectFileChanges describes what source files changed within a single project.
-// Go: proto.go:528 ProjectFileChanges
+// Go: proto.go:614 ProjectFileChanges
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectFileChanges {
     // ChangedFiles lists source file paths whose content differs.
@@ -1731,19 +1269,10 @@ pub struct ProjectFileChanges {
     pub deleted_files: Vec<tspath::Path>,
 }
 
-impl MarshalerTo for ProjectFileChanges {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        // PORT: `tspath.Path` is a Go string type; it writes as a string.
-        let changed_files: Vec<&str> = self.changed_files.iter().map(|p| p.as_str()).collect();
-        let deleted_files: Vec<&str> = self.deleted_files.iter().map(|p| p.as_str()).collect();
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field_omitempty(enc, &mut first, "changedFiles", &changed_files)?;
-        marshal_field_omitempty(enc, &mut first, "deletedFiles", &deleted_files)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" ProjectFileChanges {
+    changed_files: "changedFiles" omitempty,
+    deleted_files: "deletedFiles" omitempty,
+});
 
 // SnapshotChanges describes what changed between a response base and a new
 // snapshot. Changes are reported per-project so clients
@@ -1753,49 +1282,18 @@ impl MarshalerTo for ProjectFileChanges {
 pub struct SnapshotChanges {
     // ChangedProjects maps project handles to the file changes within that project.
     // Projects not listed here (and not in RemovedProjects) are unchanged.
+    // PORT: Go map order is random; the port writes insertion order. Go values
+    // are never nil pointers, so the map holds values.
     pub changed_projects: IndexMap<project::ID, ProjectFileChanges>,
     // RemovedProjects lists project handles that were present in the previous
     // snapshot but absent from the new one.
     pub removed_projects: Vec<project::ID>,
 }
 
-impl MarshalerTo for SnapshotChanges {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "changedProjects",
-            &ProjectChangesJSON(&self.changed_projects),
-        )?;
-        marshal_field_omitempty(enc, &mut first, "removedProjects", &self.removed_projects)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-// Go v2 map marshal of `map[project.ID]*ProjectFileChanges`: an object with
-// the handles as names.
-// PORT: Go map order is random; the port writes insertion order. Go values
-// are never nil pointers, so the map holds values.
-struct ProjectChangesJSON<'a>(&'a IndexMap<project::ID, ProjectFileChanges>);
-
-impl MarshalerTo for ProjectChangesJSON<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push('{');
-        for (i, (k, v)) in self.0.iter().enumerate() {
-            if i > 0 {
-                enc.push(',');
-            }
-            k.marshal_json_to(enc)?;
-            enc.push(':');
-            v.marshal_json_to(enc)?;
-        }
-        enc.push('}');
-        Ok(())
-    }
-}
+json_struct!("api" SnapshotChanges {
+    changed_projects: "changedProjects" omitempty,
+    removed_projects: "removedProjects" omitempty,
+});
 
 // CreateSnapshotResponse is returned by createSnapshot.
 // Go: proto.go CreateSnapshotResponse (ts#64204; was UpdateSnapshotResponse)
@@ -1812,7 +1310,7 @@ pub struct CreateSnapshotResponse {
     pub operation: Option<SnapshotOperationResponse>,
 }
 
-proto_json!(marshal CreateSnapshotResponse {
+json_struct!("api" CreateSnapshotResponse {
     snapshot: "snapshot" plain,
     projects: "projects" plain,
     changes: "changes" omitempty,
@@ -1828,16 +1326,10 @@ pub struct SnapshotOperationResponse {
     pub opened_files: Option<Vec<OpenedFileOperationResult>>,
 }
 
-impl MarshalerTo for SnapshotOperationResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "createdPrograms", &self.created_programs)?;
-        marshal_opt_field(enc, &mut first, "openedFiles", &self.opened_files)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" SnapshotOperationResponse {
+    created_programs: "createdPrograms" omitzero,
+    opened_files: "openedFiles" omitzero,
+});
 
 // Go: proto.go OpenedFileOperationResult (ts#64204, ts#64319)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1845,745 +1337,896 @@ pub struct OpenedFileOperationResult {
     pub project: project::ID,
 }
 
-proto_json!(marshal OpenedFileOperationResult {
+json_struct!("api" OpenedFileOperationResult {
     project: "project" plain,
 });
 
-/// Go `func([]byte) (any, error)` in `unmarshalers`.
-pub type Unmarshaler = fn(&[u8]) -> Result<Option<Box<dyn AnyValue>>, GoError>;
-
-// Go: proto.go:594 unmarshalers
-pub static UNMARSHALERS: LazyLock<FxHashMap<Method, Unmarshaler>> = LazyLock::new(|| {
-    let mut m: FxHashMap<Method, Unmarshaler> = FxHashMap::default();
+// Go: proto.go:655 unmarshalers
+/// The type of the params of each method; `None` for a method without params.
+pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     // ts#63937
-    m.insert(
+    (
         Method::BATCH_REQUESTS,
-        unmarshaller_for::<BatchRequestsParams>,
-    );
-    m.insert(Method::RELEASE, unmarshaller_for::<ReleaseParams>);
+        Some(AnyType::of::<BatchRequestsParams>()),
+    ),
+    (Method::RELEASE, Some(AnyType::of::<ReleaseParams>())),
     // ts#64158
-    m.insert(
+    (
         Method::CREATE_BUILD_ORCHESTRATOR,
-        unmarshaller_for::<CreateBuildOrchestratorParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CreateBuildOrchestratorParams>()),
+    ),
+    (
         Method::DISPOSE_BUILD_ORCHESTRATOR,
-        unmarshaller_for::<DisposeBuildOrchestratorParams>,
-    );
-    m.insert(Method::BUILD, unmarshaller_for::<BuildParams>);
-    m.insert(Method::BUILD_REFERENCES, unmarshaller_for::<BuildParams>);
-    m.insert(Method::CLEAN_BUILD, unmarshaller_for::<CleanBuildParams>);
-    m.insert(
+        Some(AnyType::of::<DisposeBuildOrchestratorParams>()),
+    ),
+    (Method::BUILD, Some(AnyType::of::<BuildParams>())),
+    (Method::BUILD_REFERENCES, Some(AnyType::of::<BuildParams>())),
+    (Method::CLEAN_BUILD, Some(AnyType::of::<CleanBuildParams>())),
+    (
         Method::CLEAN_REFERENCES,
-        unmarshaller_for::<CleanBuildParams>,
-    );
+        Some(AnyType::of::<CleanBuildParams>()),
+    ),
     // ts#64434
-    m.insert(
+    (
         Method::RELEASE_SOURCE_FILE,
-        unmarshaller_for::<ReleaseSourceFileParams>,
-    );
+        Some(AnyType::of::<ReleaseSourceFileParams>()),
+    ),
     // ts#64518
-    m.insert(
+    (
         Method::RETAIN_SOURCE_FILE,
-        unmarshaller_for::<RetainSourceFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<RetainSourceFileParams>()),
+    ),
+    (
         Method::GET_CACHED_SOURCE_FILE,
-        unmarshaller_for::<GetCachedSourceFileParams>,
-    );
+        Some(AnyType::of::<GetCachedSourceFileParams>()),
+    ),
     // ts#64571
-    m.insert(
+    (
         Method::GET_SYMBOL_OF_DECLARATION,
-        unmarshaller_for::<GetSymbolOfDeclarationParams>,
-    );
-    m.insert(Method::INITIALIZE, no_params);
+        Some(AnyType::of::<GetSymbolOfDeclarationParams>()),
+    ),
+    (Method::INITIALIZE, None),
+    (Method::GET_DEFAULT_FORMAT_CODE_SETTINGS, None),
     // ts#64204
-    m.insert(
+    (
         Method::CREATE_SNAPSHOT,
-        unmarshaller_for::<CreateSnapshotParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CreateSnapshotParams>()),
+    ),
+    (
         Method::UPDATE_SNAPSHOT,
-        unmarshaller_for::<UpdateSnapshotParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<UpdateSnapshotParams>()),
+    ),
+    (
         Method::GET_CURRENT_LANGUAGE_SERVER_SNAPSHOT,
-        unmarshaller_for::<GetCurrentLanguageServerSnapshotParams>,
-    );
+        Some(AnyType::of::<GetCurrentLanguageServerSnapshotParams>()),
+    ),
     // ts#64299
-    m.insert(
+    (
         Method::CREATE_MODULE_RESOLVER,
-        unmarshaller_for::<CreateModuleResolverParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CreateModuleResolverParams>()),
+    ),
+    (
         Method::RELEASE_MODULE_RESOLVER,
-        unmarshaller_for::<ReleaseModuleResolverParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<ReleaseModuleResolverParams>()),
+    ),
+    (
         Method::RESOLVE_MODULE_NAME,
-        unmarshaller_for::<ResolveModuleNameParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<ResolveModuleNameParams>()),
+    ),
+    (
+        Method::RESOLVE_TYPE_REFERENCE_DIRECTIVE,
+        Some(AnyType::of::<ResolveTypeReferenceDirectiveParams>()),
+    ),
+    (
+        Method::GET_EFFECTIVE_TYPE_ROOTS,
+        Some(AnyType::of::<CompilerOptionsParams>()),
+    ),
+    (
+        Method::GET_TS_BUILD_INFO_EMIT_OUTPUT_FILE_PATH,
+        Some(AnyType::of::<CompilerOptionsParams>()),
+    ),
+    (
         Method::PARSE_COMMAND_LINE,
-        unmarshaller_for::<ParseCommandLineParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<ParseCommandLineParams>()),
+    ),
+    (
         Method::READ_CONFIG_FILE,
-        unmarshaller_for::<ReadConfigFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<ReadConfigFileParams>()),
+    ),
+    (
+        Method::PARSE_CONFIG_FILE_TEXT_TO_JSON,
+        Some(AnyType::of::<ParseConfigFileTextToJsonParams>()),
+    ),
+    (
         Method::PARSE_JSON_CONFIG_FILE,
-        unmarshaller_for::<ParseJsonConfigFileContentParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<ParseJsonConfigFileContentParams>()),
+    ),
+    (
         Method::PARSE_CONFIG_FILE,
-        unmarshaller_for::<ParseConfigFileParams>,
-    );
+        Some(AnyType::of::<ParseConfigFileParams>()),
+    ),
     // ts#64216
-    m.insert(
+    (
         Method::CREATE_SOURCE_FILE,
-        unmarshaller_for::<CreateSourceFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CreateSourceFileParams>()),
+    ),
+    (
         Method::CREATE_SOURCE_FILE_FROM_FILE,
-        unmarshaller_for::<CreateSourceFileFromFileParams>,
-    );
+        Some(AnyType::of::<CreateSourceFileFromFileParams>()),
+    ),
     // tsgo#4849
-    m.insert(
+    (
         Method::TRANSPILE_MODULE,
-        unmarshaller_for::<TranspileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<TranspileParams>()),
+    ),
+    (
         Method::TRANSPILE_MODULE_FROM_FILE,
-        unmarshaller_for::<TranspileFromFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<TranspileFromFileParams>()),
+    ),
+    (
         Method::TRANSPILE_DECLARATION,
-        unmarshaller_for::<TranspileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<TranspileParams>()),
+    ),
+    (
         Method::TRANSPILE_DECLARATION_FROM_FILE,
-        unmarshaller_for::<TranspileFromFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<TranspileFromFileParams>()),
+    ),
+    (
         Method::GET_DEFAULT_PROJECT_FOR_FILE,
-        unmarshaller_for::<GetDefaultProjectForFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetDefaultProjectForFileParams>()),
+    ),
+    (
         Method::GET_SOURCE_FILE,
-        unmarshaller_for::<GetSourceFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSourceFileParams>()),
+    ),
+    (
         Method::GET_SOURCE_FILE_NAMES,
-        unmarshaller_for::<GetSourceFileNamesParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSourceFileNamesParams>()),
+    ),
+    (
+        Method::GET_PROGRAM_STATISTICS,
+        Some(AnyType::of::<GetProjectDiagnosticsParams>()),
+    ),
+    (
         Method::GET_SOURCE_FILE_METADATA,
-        unmarshaller_for::<GetSourceFileParams>,
-    );
+        Some(AnyType::of::<GetSourceFileParams>()),
+    ),
     // ts#64292
-    m.insert(
+    (
         Method::GET_MODE_FOR_USAGE_LOCATION,
-        unmarshaller_for::<GetModeForUsageLocationParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetModeForUsageLocationParams>()),
+    ),
+    (
         Method::GET_MODE_FOR_RESOLUTION_AT_INDEX,
-        unmarshaller_for::<GetModeForResolutionAtIndexParams>,
-    );
+        Some(AnyType::of::<GetModeForResolutionAtIndexParams>()),
+    ),
     // ts#64247
-    m.insert(
+    (
         Method::GET_RESOLVED_MODULE,
-        unmarshaller_for::<GetResolvedModuleParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetResolvedModuleParams>()),
+    ),
+    (
         Method::GET_RESOLVED_MODULE_FROM_MODULE_SPECIFIER,
-        unmarshaller_for::<GetResolvedModuleFromModuleSpecifierParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetResolvedModuleFromModuleSpecifierParams>()),
+    ),
+    (
         Method::GET_RESOLVED_TYPE_REFERENCE_DIRECTIVE,
-        unmarshaller_for::<GetResolvedTypeReferenceDirectiveParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetResolvedTypeReferenceDirectiveParams>()),
+    ),
+    (
         Method::GET_RESOLVED_TYPE_REFERENCE_DIRECTIVE_FROM_REFERENCE,
-        unmarshaller_for::<GetResolvedTypeReferenceDirectiveFromReferenceParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<
+            GetResolvedTypeReferenceDirectiveFromReferenceParams,
+        >()),
+    ),
+    (
         Method::GET_CONFIG_FILE_NAMES,
-        unmarshaller_for::<GetProjectDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetProjectDiagnosticsParams>()),
+    ),
+    (
         Method::GET_CONFIG_SOURCE_FILE,
-        unmarshaller_for::<GetSourceFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSourceFileParams>()),
+    ),
+    (
         Method::GET_SYMBOL_AT_POSITION,
-        unmarshaller_for::<GetSymbolAtPositionParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolAtPositionParams>()),
+    ),
+    (
         Method::GET_SYMBOLS_AT_POSITIONS,
-        unmarshaller_for::<GetSymbolsAtPositionsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolsAtPositionsParams>()),
+    ),
+    (
         Method::GET_SYMBOL_AT_LOCATION,
-        unmarshaller_for::<GetSymbolAtLocationParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolAtLocationParams>()),
+    ),
+    (
         Method::GET_SYMBOLS_AT_LOCATIONS,
-        unmarshaller_for::<GetSymbolsAtLocationsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolsAtLocationsParams>()),
+    ),
+    (
         Method::GET_SYMBOL_OF_SOURCE_FILE,
-        unmarshaller_for::<GetSymbolOfSourceFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolOfSourceFileParams>()),
+    ),
+    (
         Method::GET_SYMBOLS_OF_SOURCE_FILES,
-        unmarshaller_for::<GetSymbolsOfSourceFilesParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolsOfSourceFilesParams>()),
+    ),
+    (
         Method::GET_TYPE_OF_SYMBOL,
-        unmarshaller_for::<GetTypeOfSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypeOfSymbolParams>()),
+    ),
+    (
         Method::GET_TYPES_OF_SYMBOLS,
-        unmarshaller_for::<GetTypesOfSymbolsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypesOfSymbolsParams>()),
+    ),
+    (
         Method::GET_DECLARED_TYPE_OF_SYMBOL,
-        unmarshaller_for::<GetTypeOfSymbolParams>,
-    );
+        Some(AnyType::of::<GetTypeOfSymbolParams>()),
+    ),
     // ts#63956
-    m.insert(
+    (
         Method::GET_NON_MISSING_TYPE_OF_SYMBOL,
-        unmarshaller_for::<GetTypeOfSymbolParams>,
-    );
-    m.insert(Method::RESOLVE_NAME, unmarshaller_for::<ResolveNameParams>);
-    m.insert(
+        Some(AnyType::of::<GetTypeOfSymbolParams>()),
+    ),
+    (
+        Method::RESOLVE_NAME,
+        Some(AnyType::of::<ResolveNameParams>()),
+    ),
+    (
         Method::GET_SYMBOLS_IN_SCOPE,
-        unmarshaller_for::<GetSymbolsInScopeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolsInScopeParams>()),
+    ),
+    (
         Method::GET_SIGNATURES_OF_TYPE,
-        unmarshaller_for::<GetSignaturesOfTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSignaturesOfTypeParams>()),
+    ),
+    (
         Method::GET_RESOLVED_SIGNATURE,
-        unmarshaller_for::<GetResolvedSignatureParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetResolvedSignatureParams>()),
+    ),
+    (
         Method::GET_TYPE_AT_LOCATION,
-        unmarshaller_for::<GetTypeAtLocationParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypeAtLocationParams>()),
+    ),
+    (
         Method::GET_TYPE_AT_LOCATIONS,
-        unmarshaller_for::<GetTypeAtLocationsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypeAtLocationsParams>()),
+    ),
+    (
         Method::GET_TYPE_AT_POSITION,
-        unmarshaller_for::<GetTypeAtPositionParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypeAtPositionParams>()),
+    ),
+    (
         Method::GET_TYPES_AT_POSITIONS,
-        unmarshaller_for::<GetTypesAtPositionsParams>,
-    );
-
-    m.insert(
+        Some(AnyType::of::<GetTypesAtPositionsParams>()),
+    ),
+    (
         Method::GET_PARENT_OF_SYMBOL,
-        unmarshaller_for::<GetSymbolPropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolPropertyParams>()),
+    ),
+    (
         Method::GET_MEMBERS_OF_SYMBOL,
-        unmarshaller_for::<GetSymbolPropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolPropertyParams>()),
+    ),
+    (
         Method::GET_EXPORTS_OF_SYMBOL,
-        unmarshaller_for::<GetSymbolPropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSymbolPropertyParams>()),
+    ),
+    (
         Method::GET_EXPORT_SYMBOL_OF_SYMBOL,
-        unmarshaller_for::<GetSymbolPropertyParams>,
-    );
-
-    m.insert(
+        Some(AnyType::of::<GetSymbolPropertyParams>()),
+    ),
+    (
         Method::GET_SYMBOL_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TARGET_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_FRESH_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_REGULAR_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
+        Method::GET_ORIGIN_OF_TYPE,
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TYPES_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TYPE_PARAMETERS_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_OUTER_TYPE_PARAMETERS_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_LOCAL_TYPE_PARAMETERS_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
     // ts#64264
-    m.insert(
+    (
         Method::GET_THIS_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_ALIAS_TYPE_ARGUMENTS_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_ALIAS_SYMBOL_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_OBJECT_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_INDEX_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_CHECK_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_EXTENDS_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_BASE_TYPE_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_CONSTRAINT_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
     // ts#64397
-    m.insert(
+    (
         Method::GET_TYPE_PARAMETER_OF_MAPPED_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_CONSTRAINT_TYPE_OF_MAPPED_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_NAME_TYPE_OF_MAPPED_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TEMPLATE_TYPE_OF_MAPPED_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
+        Method::GET_ROOT_OF_CONDITIONAL_TYPE,
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TRUE_TYPE_OF_CONDITIONAL_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_FALSE_TYPE_OF_CONDITIONAL_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TYPE_PARAMETERS_OF_SIGNATURE,
-        unmarshaller_for::<GetSignaturePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSignaturePropertyParams>()),
+    ),
+    (
+        Method::GET_TYPE_ARGUMENTS_FOR_RESOLVED_SIGNATURE,
+        Some(AnyType::of::<GetSignaturePropertyParams>()),
+    ),
+    (
         Method::GET_PARAMETERS_OF_SIGNATURE,
-        unmarshaller_for::<GetSignaturePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSignaturePropertyParams>()),
+    ),
+    (
         Method::GET_THIS_PARAMETER_OF_SIGNATURE,
-        unmarshaller_for::<GetSignaturePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSignaturePropertyParams>()),
+    ),
+    (
         Method::GET_TARGET_OF_SIGNATURE,
-        unmarshaller_for::<GetSignaturePropertyParams>,
-    );
-
-    m.insert(
+        Some(AnyType::of::<GetSignaturePropertyParams>()),
+    ),
+    (
         Method::GET_CONTEXTUAL_TYPE,
-        unmarshaller_for::<GetContextualTypeParams>,
-    );
+        Some(AnyType::of::<GetContextualTypeParams>()),
+    ),
+    (
+        Method::IS_OPTIONAL_PARAMETER,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_TYPE_OF_ASSIGNMENT_PATTERN,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::IS_VALID_PROPERTY_ACCESS,
+        Some(AnyType::of::<IsValidPropertyAccessParams>()),
+    ),
+    (
+        Method::GET_SYMBOLS_OF_PARAMETER_PROPERTY_DECLARATION,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
     // ts#64264
-    m.insert(
+    (
         Method::GET_CONTEXTUAL_TYPE_FOR_ARGUMENT,
-        unmarshaller_for::<GetContextualTypeForArgumentParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetContextualTypeForArgumentParams>()),
+    ),
+    (
         Method::GET_AWAITED_TYPE,
-        unmarshaller_for::<CheckerTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerTypeParams>()),
+    ),
+    (
         Method::GET_BASE_TYPE_OF_LITERAL_TYPE,
-        unmarshaller_for::<GetBaseTypeOfLiteralTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetBaseTypeOfLiteralTypeParams>()),
+    ),
+    (
         Method::GET_NON_NULLABLE_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
+        Method::GET_NULLABLE_TYPE,
+        Some(AnyType::of::<GetNullableTypeParams>()),
+    ),
+    (
+        Method::GET_STRING_LITERAL_TYPE,
+        Some(AnyType::of::<GetStringLiteralTypeParams>()),
+    ),
+    (
+        Method::GET_NUMBER_LITERAL_TYPE,
+        Some(AnyType::of::<GetNumberLiteralTypeParams>()),
+    ),
+    (
+        Method::GET_BIG_INT_LITERAL_TYPE,
+        Some(AnyType::of::<GetBigIntLiteralTypeParams>()),
+    ),
+    (
+        Method::GET_FALSE_TYPE,
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
+        Method::GET_TRUE_TYPE,
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
+        Method::GET_JSX_INTRINSIC_TAG_NAMES_AT,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_PRIVATE_IDENTIFIER_PROPERTY_OF_TYPE,
+        Some(AnyType::of::<GetPrivateIdentifierPropertyOfTypeParams>()),
+    ),
+    (
         Method::GET_TYPE_FROM_TYPE_NODE,
-        unmarshaller_for::<GetTypeFromTypeNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypeFromTypeNodeParams>()),
+    ),
+    (
         Method::GET_WIDENED_TYPE,
-        unmarshaller_for::<GetWidenedTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetWidenedTypeParams>()),
+    ),
+    (
         Method::GET_PARAMETER_TYPE,
-        unmarshaller_for::<GetParameterTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetParameterTypeParams>()),
+    ),
+    (
         Method::GET_TYPE_PARAMETER_AT_POSITION,
-        unmarshaller_for::<GetParameterTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetParameterTypeParams>()),
+    ),
+    (
         Method::IS_ARRAY_LIKE_TYPE,
-        unmarshaller_for::<IsArrayLikeTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<IsArrayLikeTypeParams>()),
+    ),
+    (
         Method::IS_TYPE_ASSIGNABLE_TO,
-        unmarshaller_for::<IsTypeAssignableToParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<IsTypeAssignableToParams>()),
+    ),
+    (
         Method::GET_SHORTHAND_ASSIGNMENT_VALUE_SYMBOL,
-        unmarshaller_for::<GetTypeAtLocationParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypeAtLocationParams>()),
+    ),
+    (
         Method::GET_TYPE_OF_SYMBOL_AT_LOCATION,
-        unmarshaller_for::<GetTypeOfSymbolAtLocationParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypeOfSymbolAtLocationParams>()),
+    ),
+    (
         Method::TYPE_TO_TYPE_NODE,
-        unmarshaller_for::<TypeToTypeNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<TypeToTypeNodeParams>()),
+    ),
+    (
         Method::SIGNATURE_TO_SIGNATURE_DECLARATION,
-        unmarshaller_for::<SignatureToSignatureDeclarationParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<SignatureToSignatureDeclarationParams>()),
+    ),
+    (
         Method::TYPE_TO_STRING,
-        unmarshaller_for::<TypeToTypeNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<TypeToTypeNodeParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_STRING,
+        Some(AnyType::of::<SymbolToStringParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_ENTITY_NAME,
+        Some(AnyType::of::<SymbolToNodeParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_EXPRESSION,
+        Some(AnyType::of::<SymbolToNodeParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_PARAMETER_DECLARATION,
+        Some(AnyType::of::<SymbolToDeclarationParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_TYPE_PARAMETER_DECLARATIONS,
+        Some(AnyType::of::<SymbolToDeclarationParams>()),
+    ),
+    (
+        Method::TYPE_PARAMETER_TO_DECLARATION,
+        Some(AnyType::of::<TypeToTypeNodeParams>()),
+    ),
+    (
+        Method::INDEX_INFO_TO_INDEX_SIGNATURE_DECLARATION,
+        Some(AnyType::of::<IndexInfoToIndexSignatureDeclarationParams>()),
+    ),
+    (
+        Method::TYPE_PREDICATE_TO_STRING,
+        Some(AnyType::of::<TypePredicateToStringParams>()),
+    ),
+    (
+        Method::SIGNATURE_TO_STRING,
+        Some(AnyType::of::<SignatureToStringParams>()),
+    ),
+    (
         Method::IS_CONTEXT_SENSITIVE,
-        unmarshaller_for::<GetContextualTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetContextualTypeParams>()),
+    ),
+    (
         Method::GET_RETURN_TYPE_OF_SIGNATURE,
-        unmarshaller_for::<GetSignaturePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSignaturePropertyParams>()),
+    ),
+    (
         Method::GET_REST_TYPE_OF_SIGNATURE,
-        unmarshaller_for::<CheckerSignatureParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSignatureParams>()),
+    ),
+    (
         Method::GET_TYPE_PREDICATE_OF_SIGNATURE,
-        unmarshaller_for::<CheckerSignatureParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSignatureParams>()),
+    ),
+    (
         Method::GET_BASE_TYPES,
-        unmarshaller_for::<CheckerTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerTypeParams>()),
+    ),
+    (
         Method::GET_PROPERTIES_OF_TYPE,
-        unmarshaller_for::<CheckerTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerTypeParams>()),
+    ),
+    (
         Method::GET_APPARENT_PROPERTIES_OF_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_APPARENT_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
     // ts#63899
-    m.insert(
+    (
         Method::GET_REDUCED_TYPE,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_PROPERTY_OF_TYPE,
-        unmarshaller_for::<GetPropertyOfTypeParams>,
-    );
+        Some(AnyType::of::<GetPropertyOfTypeParams>()),
+    ),
     // ts#64264
-    m.insert(
+    (
         Method::GET_TYPE_OF_PROPERTY_OF_TYPE,
-        unmarshaller_for::<GetPropertyOfTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetPropertyOfTypeParams>()),
+    ),
+    (
         Method::GET_INDEX_INFO_OF_TYPE,
-        unmarshaller_for::<GetIndexInfoOfTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIndexInfoOfTypeParams>()),
+    ),
+    (
         Method::GET_INDEX_INFOS_OF_TYPE,
-        unmarshaller_for::<CheckerTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerTypeParams>()),
+    ),
+    (
         Method::GET_CONSTRAINT_OF_TYPE_PARAMETER,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_BASE_CONSTRAINT_OF_TYPE,
-        unmarshaller_for::<CheckerTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerTypeParams>()),
+    ),
+    (
         Method::GET_DEFAULT_FROM_TYPE_PARAMETER,
-        unmarshaller_for::<GetTypePropertyParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TYPE_ARGUMENTS,
-        unmarshaller_for::<CheckerTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerTypeParams>()),
+    ),
+    (
         Method::GET_IMPORT_ADDER_EDITS,
-        unmarshaller_for::<GetImportAdderEditsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetImportAdderEditsParams>()),
+    ),
+    (
         Method::GET_CONSTANT_VALUE,
-        unmarshaller_for::<CheckerNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
         Method::GET_SIGNATURE_FROM_DECLARATION,
-        unmarshaller_for::<CheckerNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
         Method::GET_EXPORT_SPECIFIER_LOCAL_TARGET,
-        unmarshaller_for::<CheckerNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
         Method::GET_ALIASED_SYMBOL,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
         Method::GET_IMMEDIATE_ALIASED_SYMBOL,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
     // ts#63945
-    m.insert(
+    (
         Method::GET_TARGET_SYMBOL,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
     // ts#64598
-    m.insert(
+    (
         Method::GET_MERGED_SYMBOL,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
+        Method::GET_ROOT_SYMBOLS,
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
         Method::GET_SYMBOL_OF_NODE,
-        unmarshaller_for::<CheckerNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
         Method::GET_SYMBOL_OF_DECLARATION_FOR_CHECKER,
-        unmarshaller_for::<CheckerNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
         Method::GET_PARENT_OF_SYMBOL_FOR_CHECKER,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
     // ts#64264
-    m.insert(
+    (
         Method::GET_EXPORT_SYMBOL_OF_SYMBOL_FOR_CHECKER,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
         Method::GET_FULLY_QUALIFIED_NAME,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
         Method::GET_EXPORTS_OF_MODULE,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
         Method::GET_MEMBER_IN_MODULE_EXPORTS,
-        unmarshaller_for::<GetMemberInModuleExportsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetMemberInModuleExportsParams>()),
+    ),
+    (
         Method::GET_JS_DOC_TAGS,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
         Method::GET_DOCUMENTATION_COMMENT,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(Method::IS_ARRAY_TYPE, unmarshaller_for::<CheckerTypeParams>);
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
+        Method::IS_ARRAY_TYPE,
+        Some(AnyType::of::<CheckerTypeParams>()),
+    ),
     // ts#63943
-    m.insert(
+    (
         Method::IS_READONLY_SYMBOL,
-        unmarshaller_for::<CheckerSymbolParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
+        Method::IS_IMPLEMENTATION_OF_OVERLOAD,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_PROPERTY_SYMBOL_OF_DESTRUCTURING_ASSIGNMENT,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_AMBIENT_MODULES,
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_REFERENCES_TO_SYMBOL_IN_FILE,
-        unmarshaller_for::<GetReferencesToSymbolInFileParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetReferencesToSymbolInFileParams>()),
+    ),
+    (
         Method::GET_REFERENCED_SYMBOLS_FOR_NODE,
-        unmarshaller_for::<GetReferencedSymbolsForNodeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetReferencedSymbolsForNodeParams>()),
+    ),
+    (
         Method::GET_SIGNATURE_USAGES,
-        unmarshaller_for::<GetSignatureUsagesParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetSignatureUsagesParams>()),
+    ),
+    (
         Method::GET_COMPLETIONS_AT_POSITION,
-        unmarshaller_for::<GetCompletionsAtPositionParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetCompletionsAtPositionParams>()),
+    ),
+    (
         Method::FORMAT_NODE_FOR_INSERTION,
-        unmarshaller_for::<FormatNodeForInsertionParams>,
-    );
-    m.insert(Method::PRINT_NODE, unmarshaller_for::<PrintNodeParams>);
+        Some(AnyType::of::<FormatNodeForInsertionParams>()),
+    ),
+    (Method::PRINT_NODE, Some(AnyType::of::<PrintNodeParams>())),
     // tsgo#4699
-    m.insert(Method::EMIT, unmarshaller_for::<EmitParams>);
-    m.insert(Method::EMIT_TO_STRING, unmarshaller_for::<EmitParams>);
-    m.insert(
+    (Method::EMIT, Some(AnyType::of::<EmitParams>())),
+    (Method::EMIT_TO_STRING, Some(AnyType::of::<EmitParams>())),
+    (
         Method::GET_JAVA_SCRIPT_EMIT,
-        unmarshaller_for::<SelectedFilesEmitParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<SelectedFilesEmitParams>()),
+    ),
+    (
         Method::GET_DECLARATION_EMIT,
-        unmarshaller_for::<SelectedFilesEmitParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<SelectedFilesEmitParams>()),
+    ),
+    (
         Method::GET_ANY_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_STRING_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_NUMBER_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_BOOLEAN_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_VOID_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_UNDEFINED_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_NULL_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_NEVER_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_UNKNOWN_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_BIG_INT_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_ES_SYMBOL_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_NON_PRIMITIVE_TYPE,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_WELL_KNOWN_SYMBOLS,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_WELL_KNOWN_SIGNATURES,
-        unmarshaller_for::<GetIntrinsicTypeParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
         Method::GET_SYNTACTIC_DIAGNOSTICS,
-        unmarshaller_for::<GetDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetDiagnosticsParams>()),
+    ),
+    (
         Method::GET_BIND_DIAGNOSTICS,
-        unmarshaller_for::<GetDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetDiagnosticsParams>()),
+    ),
+    (
         Method::GET_SEMANTIC_DIAGNOSTICS,
-        unmarshaller_for::<GetDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetDiagnosticsParams>()),
+    ),
+    (
         Method::GET_SUGGESTION_DIAGNOSTICS,
-        unmarshaller_for::<GetDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetDiagnosticsParams>()),
+    ),
+    (
         Method::GET_DECLARATION_DIAGNOSTICS,
-        unmarshaller_for::<GetDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetDiagnosticsParams>()),
+    ),
+    (
         Method::GET_PROGRAM_DIAGNOSTICS,
-        unmarshaller_for::<GetProjectDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetProjectDiagnosticsParams>()),
+    ),
+    (
         Method::GET_GLOBAL_DIAGNOSTICS,
-        unmarshaller_for::<GetProjectDiagnosticsParams>,
-    );
-    m.insert(
+        Some(AnyType::of::<GetProjectDiagnosticsParams>()),
+    ),
+    (
         Method::GET_CONFIG_FILE_PARSING_DIAGNOSTICS,
-        unmarshaller_for::<GetProjectDiagnosticsParams>,
-    );
-    m.insert(Method::START_CPU_PROFILE, unmarshaller_for::<ProfileParams>);
-    m.insert(Method::STOP_CPU_PROFILE, no_params);
-    m.insert(Method::SAVE_HEAP_PROFILE, unmarshaller_for::<ProfileParams>);
-    m
-});
+        Some(AnyType::of::<GetProjectDiagnosticsParams>()),
+    ),
+    (
+        Method::START_CPU_PROFILE,
+        Some(AnyType::of::<ProfileParams>()),
+    ),
+    (Method::STOP_CPU_PROFILE, None),
+    (
+        Method::SAVE_HEAP_PROFILE,
+        Some(AnyType::of::<ProfileParams>()),
+    ),
+];
 
-// Go: proto.go:746 ParseConfigFileParams
+// Go: proto.go:874 ParseConfigFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParseConfigFileParams {
     pub file: DocumentIdentifier,
 }
 
-proto_json!(both ParseConfigFileParams {
+json_struct!("api" ParseConfigFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:750 ParseCommandLineParams
+// Go: proto.go:878 ParseCommandLineParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParseCommandLineParams {
     pub command_line: Vec<String>,
 }
 
-proto_json!(both ParseCommandLineParams {
+json_struct!("api" ParseCommandLineParams {
     command_line: "commandLine" plain,
 });
 
-// Go: proto.go:754 ReadConfigFileParams
+// Go: proto.go:882 ReadConfigFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadConfigFileParams {
     pub file: DocumentIdentifier,
 }
 
-proto_json!(both ReadConfigFileParams {
+json_struct!("api" ReadConfigFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:758 ParseJsonConfigFileContentParams
+// Go: proto.go:886 ParseConfigFileTextToJsonParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParseConfigFileTextToJsonParams {
+    pub file_name: String,
+    pub json_text: String,
+}
+
+json_struct!("api" ParseConfigFileTextToJsonParams {
+    file_name: "fileName" plain,
+    json_text: "jsonText" plain,
+});
+
+// Go: proto.go:891 ParseJsonConfigFileContentParams
 // PORT: Go `JSON packagejson.JSONValue` is `LspAny`. A decoded request value
 // must be `Send` (`AnyValue`), and `packagejson::JSONValue` holds `Rc`.
 // Both decode a JSON value to the same tree: null, bool, float64, string,
@@ -2595,13 +2238,13 @@ pub struct ParseJsonConfigFileContentParams {
     pub config_file_name: Option<DocumentIdentifier>,
 }
 
-proto_json!(both ParseJsonConfigFileContentParams {
+json_struct!("api" ParseJsonConfigFileContentParams {
     json: "json" plain,
     config_directory: "configDirectory" omitempty,
     config_file_name: "configFileName" omitempty,
 });
 
-// Go: proto.go:764 jsonValueToAny
+// Go: proto.go:897 jsonValueToAny
 // PORT: Go `any` from the tsoptions JSON code is `CompilerOptionsValue`
 // (nil, string, float64, bool, `[]any`, `*collections.OrderedMap`). The
 // input is the `LspAny` that stands for `packagejson.JSONValue` (see
@@ -2630,7 +2273,7 @@ pub fn json_value_to_any(value: &LspAny) -> tsoptions::CompilerOptionsValue {
     }
 }
 
-// Go: proto.go:821 TranspileOptions (tsgo#4849, ts#64159)
+// Go: proto.go:922 TranspileOptions (tsgo#4849, ts#64159)
 // PORT: Go `*core.CompilerOptions` is `Option<CompilerOptions>` (nil is
 // `None`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2644,45 +2287,11 @@ pub struct TranspileOptions {
     pub report_diagnostics: bool,
 }
 
-impl MarshalerTo for TranspileOptions {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &self.compiler_options_input,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "fileName", &self.file_name)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "reportDiagnostics",
-            &self.report_diagnostics,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for TranspileOptions {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.TranspileOptions", |name, dec| {
-            match name {
-                "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options_input)?,
-                "fileName" => json_unmarshal_decode(dec, &mut self.file_name)?,
-                "reportDiagnostics" => json_unmarshal_decode(dec, &mut self.report_diagnostics)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = TranspileOptions::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" TranspileOptions {
+    compiler_options_input: "compilerOptions" omitempty,
+    file_name: "fileName" omitempty,
+    report_diagnostics: "reportDiagnostics" omitempty,
+} skip { compiler_options });
 
 // Go: proto.go CreateSourceFileOptions (ts#64216)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2690,7 +2299,7 @@ pub struct CreateSourceFileOptions {
     pub script_kind: ScriptKind,
 }
 
-proto_json!(both CreateSourceFileOptions {
+json_struct!("api" CreateSourceFileOptions {
     script_kind: "scriptKind" omitempty,
 });
 
@@ -2702,7 +2311,7 @@ pub struct CreateSourceFileParams {
     pub options: CreateSourceFileOptions,
 }
 
-proto_json!(both CreateSourceFileParams {
+json_struct!("api" CreateSourceFileParams {
     file_name: "fileName" plain,
     source_text: "sourceText" plain,
     options: "options" plain,
@@ -2715,36 +2324,36 @@ pub struct CreateSourceFileFromFileParams {
     pub options: CreateSourceFileOptions,
 }
 
-proto_json!(both CreateSourceFileFromFileParams {
+json_struct!("api" CreateSourceFileFromFileParams {
     file_name: "fileName" plain,
     options: "options" plain,
 });
 
-// Go: proto.go:810 TranspileParams (tsgo#4849)
+// Go: proto.go:944 TranspileParams (tsgo#4849)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TranspileParams {
     pub input: String,
     pub options: TranspileOptions,
 }
 
-proto_json!(both TranspileParams {
+json_struct!("api" TranspileParams {
     input: "input" plain,
     options: "options" plain,
 });
 
-// Go: proto.go:815 TranspileFromFileParams (tsgo#4849)
+// Go: proto.go:949 TranspileFromFileParams (tsgo#4849)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TranspileFromFileParams {
     pub file_name: String,
     pub options: TranspileOptions,
 }
 
-proto_json!(both TranspileFromFileParams {
+json_struct!("api" TranspileFromFileParams {
     file_name: "fileName" plain,
     options: "options" plain,
 });
 
-// Go: proto.go:820 TranspileOutputResponse (tsgo#4849)
+// Go: proto.go:954 TranspileOutputResponse (tsgo#4849)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TranspileOutputResponse {
     pub output_text: String,
@@ -2752,7 +2361,7 @@ pub struct TranspileOutputResponse {
     pub source_map_text: String,
 }
 
-proto_json!(marshal TranspileOutputResponse {
+json_struct!("api" TranspileOutputResponse {
     output_text: "outputText" plain,
     diagnostics: "diagnostics" omitempty,
     source_map_text: "sourceMapText" omitempty,
@@ -2767,7 +2376,7 @@ pub struct BatchRequestsParams {
     pub max_response_bytes_per_page: i32,
 }
 
-proto_json!(both BatchRequestsParams {
+json_struct!("api" BatchRequestsParams {
     requests: "requests" plain,
     continuation_token: "continuationToken" omitempty,
     max_response_bytes_per_page: "maxResponseBytesPerPage" omitempty,
@@ -2780,7 +2389,7 @@ pub struct BatchRequest {
     pub params: JsonValue,
 }
 
-proto_json!(both BatchRequest {
+json_struct!("api" BatchRequest {
     method: "method" plain,
     params: "params" omitempty,
 });
@@ -2794,59 +2403,53 @@ pub struct BatchRequestsResponse {
     pub encoded_responses: Option<Vec<JsonValue>>,
 }
 
-// Go: proto.go BatchRequestsResponse.MarshalJSONTo (ts#64061)
-impl MarshalerTo for BatchRequestsResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        enc.push_str("\"responses\":[");
-        if let Some(encoded_responses) = &self.encoded_responses {
-            for (i, response) in encoded_responses.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
-                }
-                json_ext::write_value(enc, &response.0)?;
-            }
-        } else {
-            for (i, response) in self.responses.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
-                }
-                response.marshal_json_to(enc)?;
-            }
-        }
-        enc.push(']');
-        if !self.continuation_token.is_empty() {
-            enc.push_str(",\"continuationToken\":");
-            self.continuation_token.marshal_json_to(enc)?;
-        }
-        write_object_end(enc);
-        Ok(())
+impl Custom<Json> for BatchRequestsResponse {
+    const NAME: &'static str = "api.BatchRequestsResponse";
+
+    // Go: proto.go BatchRequestsResponse.MarshalJSONTo (ts#64061)
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        let responses = match &self.encoded_responses {
+            Some(encoded_responses) => Ref::new(encoded_responses),
+            None => Ref::new(&self.responses),
+        };
+        json_shape::write_object(
+            enc,
+            &[
+                ("responses", 0, responses),
+                (
+                    "continuationToken",
+                    OMIT_EMPTY,
+                    Ref::new(&self.continuation_token),
+                ),
+            ],
+        )
     }
 }
+goport_cell::shape_custom!(Json, text_only BatchRequestsResponse);
 
 // Go: proto.go BatchResponse (ts#63937)
 // PORT: Go `Result any` is the handler result (`None` is a nil `any`).
 #[derive(Debug, Default)]
 pub struct BatchResponse {
     pub method: Method,
-    pub result: Option<Box<dyn AnyValue>>,
+    pub result: Option<AnyValue>,
     pub error: String,
 }
 
-proto_json!(marshal BatchResponse {
+json_struct!("api" BatchResponse {
     method: "method" plain,
     result: "result" plain,
     error: "error" omitempty,
 });
 
 // ReleaseParams are the parameters for the release method.
-// Go: proto.go:889 ReleaseParams
+// Go: proto.go:1023 ReleaseParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReleaseParams {
     pub snapshot: SnapshotID,
 }
 
-proto_json!(both ReleaseParams {
+json_struct!("api" ReleaseParams {
     snapshot: "snapshot" plain,
 });
 
@@ -2863,121 +2466,12 @@ pub struct CreateBuildOrchestratorParams {
     pub compiler_options: Option<CompilerOptions>,
 }
 
-impl UnmarshalerFrom for CreateBuildOrchestratorParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.CreateBuildOrchestratorParams", |name, dec| {
-                match name {
-                    "rootNames" => json_unmarshal_decode(dec, &mut self.root_names)?,
-                    "cwd" => json_unmarshal_decode(dec, &mut self.cwd)?,
-                    "buildOptions" => {
-                        if dec.peek_kind() == b'n' {
-                            dec.read_token()?;
-                            self.build_options = None;
-                        } else {
-                            let build_options =
-                                self.build_options.get_or_insert_with(Default::default);
-                            unmarshal_build_options(dec, build_options)?;
-                        }
-                    }
-                    "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = CreateBuildOrchestratorParams::default();
-        }
-        Ok(())
-    }
-}
-
-impl MarshalerTo for CreateBuildOrchestratorParams {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "rootNames", &self.root_names)?;
-        marshal_field_omitempty(enc, &mut first, "cwd", &self.cwd)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "buildOptions",
-            &self.build_options.as_ref().map(BuildOptionsJSON),
-        )?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &self.compiler_options.as_ref().map(CompilerOptionsJSON),
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-/// Go v2 marshal of `core.BuildOptions` (by reflection: the tags `dry`,
-/// `force`, `verbose`, `builders`, `stopBuildOnErrors` and `clean`, each
-/// `omitzero`). A `Tristate` writes its legacy `MarshalJSON` text.
-struct BuildOptionsJSON<'a>(&'a crate::execute::build::BuildOptions);
-
-impl MarshalerTo for BuildOptionsJSON<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        // `TSUnknown` is the `Tristate` zero value.
-        fn tristate_omitzero(
-            enc: &mut String,
-            first: &mut bool,
-            name: &str,
-            value: Tristate,
-        ) -> Result<(), JsonError> {
-            if value == Tristate::Unknown {
-                return Ok(());
-            }
-            if !*first {
-                enc.push(',');
-            }
-            *first = false;
-            name.marshal_json_to(enc)?;
-            enc.push(':');
-            enc.push_str(
-                std::str::from_utf8(value.marshal_json()).expect("Tristate JSON is ASCII"),
-            );
-            Ok(())
-        }
-        let o = self.0;
-        write_object_start(enc);
-        let mut first = true;
-        tristate_omitzero(enc, &mut first, "dry", o.dry)?;
-        tristate_omitzero(enc, &mut first, "force", o.force)?;
-        tristate_omitzero(enc, &mut first, "verbose", o.verbose)?;
-        marshal_opt_field(enc, &mut first, "builders", &o.builders)?;
-        tristate_omitzero(enc, &mut first, "stopBuildOnErrors", o.stop_build_on_errors)?;
-        tristate_omitzero(enc, &mut first, "clean", o.clean)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-// PORT: the Go v2 struct decode of `core.BuildOptions` (the tags
-// `dry`, `force`, `verbose`, `builders`, `stopBuildOnErrors`, `clean`).
-// `core.Tristate` decodes through its legacy `UnmarshalJSON` (raw value).
-fn unmarshal_build_options(
-    dec: &mut JsonDecoder<'_>,
-    o: &mut crate::execute::build::BuildOptions,
-) -> Result<(), JsonError> {
-    unmarshal_struct_fields(dec, "core.BuildOptions", |name, dec| {
-        match name {
-            "dry" => o.dry.unmarshal_json(dec.read_value()?),
-            "force" => o.force.unmarshal_json(dec.read_value()?),
-            "verbose" => o.verbose.unmarshal_json(dec.read_value()?),
-            "builders" => crate::options_json::unmarshal_go_int_ptr(dec, &mut o.builders)?,
-            "stopBuildOnErrors" => o.stop_build_on_errors.unmarshal_json(dec.read_value()?),
-            "clean" => o.clean.unmarshal_json(dec.read_value()?),
-            _ => return Ok(false),
-        }
-        Ok(true)
-    })?;
-    Ok(())
-}
+json_struct!("api" CreateBuildOrchestratorParams {
+    root_names: "rootNames" plain,
+    cwd: "cwd" omitempty,
+    build_options: "buildOptions" omitempty,
+    compiler_options: "compilerOptions" omitempty,
+});
 
 // Go: proto.go CreateBuildOrchestratorResponse (ts#64158)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2985,7 +2479,7 @@ pub struct CreateBuildOrchestratorResponse {
     pub build_orchestrator_id: BuildOrchestratorID,
 }
 
-proto_json!(marshal CreateBuildOrchestratorResponse {
+json_struct!("api" CreateBuildOrchestratorResponse {
     build_orchestrator_id: "buildOrchestratorID" plain,
 });
 
@@ -2995,7 +2489,7 @@ pub struct DisposeBuildOrchestratorParams {
     pub build_orchestrator_id: BuildOrchestratorID,
 }
 
-proto_json!(both DisposeBuildOrchestratorParams {
+json_struct!("api" DisposeBuildOrchestratorParams {
     build_orchestrator_id: "buildOrchestratorID" plain,
 });
 
@@ -3006,31 +2500,10 @@ pub struct BuildParams {
     pub project: String,
 }
 
-proto_json!(both BuildParams {
+json_struct!("api" BuildParams {
     build_orchestrator_id: "buildOrchestratorID" plain,
     project: "project" omitempty,
 });
-
-/// Go v2 marshal of `tsc.Statistics` (by reflection: the exported fields
-/// `Projects`, `ProjectsBuilt` and `TimestampUpdates`, with their Go names).
-pub struct StatisticsJSON<'a>(pub &'a crate::execute::tsc::statistics::Statistics);
-
-impl MarshalerTo for StatisticsJSON<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "Projects", &self.0.projects)?;
-        marshal_field(enc, &mut first, "ProjectsBuilt", &self.0.projects_built)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "TimestampUpdates",
-            &self.0.timestamp_updates,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
 
 // Go: proto.go BuildResponse (ts#64158)
 // PORT: Go `tsc.ExitStatus` is a Go int type; it writes as a number.
@@ -3041,22 +2514,11 @@ pub struct BuildResponse {
     pub statistics: crate::execute::tsc::statistics::Statistics,
 }
 
-impl MarshalerTo for BuildResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "status", &(self.status as i32))?;
-        marshal_field_omitempty(enc, &mut first, "diagnostics", &self.diagnostics)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "statistics",
-            &StatisticsJSON(&self.statistics),
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" BuildResponse {
+    status: "status" plain,
+    diagnostics: "diagnostics" omitempty,
+    statistics: "statistics" plain,
+});
 
 // Go: proto.go CleanBuildParams (ts#64158)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3065,7 +2527,7 @@ pub struct CleanBuildParams {
     pub project: String,
 }
 
-proto_json!(both CleanBuildParams {
+json_struct!("api" CleanBuildParams {
     build_orchestrator_id: "buildOrchestratorID" plain,
     project: "project" omitempty,
 });
@@ -3079,23 +2541,12 @@ pub struct CleanBuildResponse {
     pub files_deleted: Vec<String>,
 }
 
-impl MarshalerTo for CleanBuildResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "status", &(self.status as i32))?;
-        marshal_field_omitempty(enc, &mut first, "diagnostics", &self.diagnostics)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "statistics",
-            &StatisticsJSON(&self.statistics),
-        )?;
-        marshal_field_omitempty(enc, &mut first, "filesDeleted", &self.files_deleted)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" CleanBuildResponse {
+    status: "status" plain,
+    diagnostics: "diagnostics" omitempty,
+    statistics: "statistics" plain,
+    files_deleted: "filesDeleted" omitempty,
+});
 
 // PORT: Go `BuildOrchestrator` (a struct of three func fields, ts#64158)
 // is not used by any Go code; it is not ported. Go
@@ -3108,11 +2559,11 @@ pub struct ReleaseSourceFileParams {
     pub lease: SourceFileLeaseID,
 }
 
-proto_json!(both ReleaseSourceFileParams {
+json_struct!("api" ReleaseSourceFileParams {
     lease: "lease" plain,
 });
 
-// Go: proto.go:930 SourceFileDescriptor (ts#64518)
+// Go: proto.go:1031 SourceFileDescriptor (ts#64518)
 // The complete identity of an ordinary cached source file: its parse cache
 // key and the node ID of the exact AST that the client saw.
 // PORT: ts#64159 types FileName and Path (`tspath.RootedFilePath`,
@@ -3127,7 +2578,7 @@ pub struct SourceFileDescriptor {
     pub node_id: String,
 }
 
-proto_json!(both SourceFileDescriptor {
+json_struct!("api" SourceFileDescriptor {
     file_name: "fileName" plain,
     path: "path" plain,
     content_hash: "contentHash" plain,
@@ -3136,27 +2587,27 @@ proto_json!(both SourceFileDescriptor {
     node_id: "nodeId" plain,
 });
 
-// Go: proto.go:939 RetainSourceFileParams (ts#64518)
+// Go: proto.go:1040 RetainSourceFileParams (ts#64518)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RetainSourceFileParams {
     pub file: SourceFileDescriptor,
 }
 
-proto_json!(both RetainSourceFileParams {
+json_struct!("api" RetainSourceFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:943 RetainSourceFileResponse (ts#64518)
+// Go: proto.go:1044 RetainSourceFileResponse (ts#64518)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RetainSourceFileResponse {
     pub lease: SourceFileLeaseID,
 }
 
-proto_json!(marshal RetainSourceFileResponse {
+json_struct!("api" RetainSourceFileResponse {
     lease: "lease" plain,
 });
 
-// Go: proto.go:949 GetCachedSourceFileParams (ts#64518)
+// Go: proto.go:1050 GetCachedSourceFileParams (ts#64518)
 // GetCachedSourceFileParams address an ordinary cached source file by its complete identity,
 // independent of any snapshot or lease.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3164,86 +2615,86 @@ pub struct GetCachedSourceFileParams {
     pub file: SourceFileDescriptor,
 }
 
-proto_json!(both GetCachedSourceFileParams {
+json_struct!("api" GetCachedSourceFileParams {
     file: "file" plain,
 });
 
-// Go: proto.go:953 GetSymbolOfDeclarationParams (ts#64571)
+// Go: proto.go:1054 GetSymbolOfDeclarationParams (ts#64571)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolOfDeclarationParams {
     pub file: SourceFileDescriptor,
     pub index: u32,
 }
 
-proto_json!(both GetSymbolOfDeclarationParams {
+json_struct!("api" GetSymbolOfDeclarationParams {
     file: "file" plain,
     index: "index" plain,
 });
 
-// Go: proto.go:897 ProfileParams
+// Go: proto.go:1059 ProfileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProfileParams {
     pub dir: String,
 }
 
-proto_json!(both ProfileParams {
+json_struct!("api" ProfileParams {
     dir: "dir" plain,
 });
 
-// Go: proto.go:901 ProfileResult
+// Go: proto.go:1063 ProfileResult
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProfileResult {
     pub file: String,
 }
 
-proto_json!(marshal ProfileResult {
+json_struct!("api" ProfileResult {
     file: "file" plain,
 });
 
-// Go: proto.go:950 ConfigFileResponse
+// Go: proto.go:1112 ConfigFileResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConfigFileResponse {
     pub file_names: Vec<String>,
     pub options: Option<CompilerOptions>,
-    pub project_references: Vec<crate::frontend::core_ext::ProjectReference>,
+    // Nil is omitted, and an empty list is not.
+    pub project_references: Option<Vec<ProjectReference>>,
     pub type_acquisition: Option<crate::frontend::core_ext::TypeAcquisition>,
     pub compile_on_save: Option<bool>,
     pub raw: tsoptions::CompilerOptionsValue,
     pub errors: Vec<DiagnosticResponse>,
 }
 
-impl MarshalerTo for ConfigFileResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "fileNames", &self.file_names)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "options",
-            &self.options.as_ref().map(CompilerOptionsJSON),
-        )?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "projectReferences",
-            &self.project_references,
-        )?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "typeAcquisition",
-            &self.type_acquisition.as_ref().map(TypeAcquisitionJSON),
-        )?;
-        marshal_field_omitempty(enc, &mut first, "compileOnSave", &self.compile_on_save)?;
-        marshal_field_omitempty(enc, &mut first, "raw", &AnyJSON(&self.raw))?;
-        marshal_field(enc, &mut first, "errors", &self.errors)?;
-        write_object_end(enc);
-        Ok(())
-    }
+json_struct!("api" ConfigFileResponse {
+    file_names: "fileNames" plain,
+    options: "options" plain,
+    project_references: "projectReferences" omitzero,
+    type_acquisition: "typeAcquisition" omitempty,
+    compile_on_save: "compileOnSave" omitempty,
+    raw: "raw" omitempty,
+    errors: "errors" plain,
+});
+
+// Go: proto.go:1123 ProgramStatisticsResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProgramStatisticsResponse {
+    pub node_count: isize,
+    pub identifier_count: isize,
+    pub symbol_count: isize,
+    pub type_count: u32,
+    pub instantiation_count: u32,
+    pub relation_cache_sizes: RelationCacheSizes,
 }
 
-// Go: proto.go:961 ReadConfigFileResponse
+json_struct!("api" ProgramStatisticsResponse {
+    node_count: "nodeCount" plain,
+    identifier_count: "identifierCount" plain,
+    symbol_count: "symbolCount" plain,
+    type_count: "typeCount" plain,
+    instantiation_count: "instantiationCount" plain,
+    relation_cache_sizes: "relationCacheSizes" plain,
+});
+
+// Go: proto.go:1132 ReadConfigFileResponse
 // PORT: Go `Config any` is `CompilerOptionsValue` (see `json_value_to_any`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReadConfigFileResponse {
@@ -3251,45 +2702,31 @@ pub struct ReadConfigFileResponse {
     pub error: Option<DiagnosticResponse>,
 }
 
-impl MarshalerTo for ReadConfigFileResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "config", &AnyJSON(&self.config))?;
-        marshal_field_omitempty(enc, &mut first, "error", &self.error)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" ReadConfigFileResponse {
+    config: "config" plain,
+    error: "error" omitempty,
+});
 
-/// Go `any` that holds a tsoptions JSON value: the v2 marshaler of its
-/// dynamic type (`build_info::marshal_any`).
-pub struct AnyJSON<'a>(pub &'a tsoptions::CompilerOptionsValue);
-
-impl MarshalerTo for AnyJSON<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        crate::execute::incremental::build_info::marshal_any(enc, self.0)
-    }
-}
-
-// Go: proto.go:966 GetDefaultProjectForFileParams
+// Go: proto.go:1137 GetDefaultProjectForFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetDefaultProjectForFileParams {
     pub snapshot: SnapshotID,
     pub file: DocumentIdentifier,
 }
 
-proto_json!(both GetDefaultProjectForFileParams {
+json_struct!("api" GetDefaultProjectForFileParams {
     snapshot: "snapshot" plain,
     file: "file" plain,
 });
 
-// Go: proto.go:1032 ProjectResponse
+// Go: proto.go:1142 ProjectResponse
 // ts#64681: no deprecated `rootFiles` and `compilerOptions` (use
 // `parsedCommandLine.fileNames` and `parsedCommandLine.options`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectResponse {
     pub id: project::ID,
+    // Handle identifies this project's lifetime across snapshots; Id is its logical name.
+    pub handle: project::Handle,
     // ts#64159: Go `*tspath.RootedFilePath` with omitempty; only a
     // configured project has it.
     pub config_file_name: Option<String>,
@@ -3300,29 +2737,19 @@ pub struct ProjectResponse {
     pub parsed_command_line: Option<ConfigFileResponse>,
 }
 
-impl MarshalerTo for ProjectResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        marshal_field_omitempty(enc, &mut first, "configFileName", &self.config_file_name)?;
-        marshal_field(enc, &mut first, "currentDirectory", &self.current_directory)?;
-        marshal_field(enc, &mut first, "dirty", &self.dirty)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "parsedCommandLine",
-            &self.parsed_command_line,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" ProjectResponse {
+    id: "id" plain,
+    handle: "handle" plain,
+    config_file_name: "configFileName" omitempty,
+    current_directory: "currentDirectory" plain,
+    dirty: "dirty" plain,
+    parsed_command_line: "parsedCommandLine" plain,
+});
 
-// Go: proto.go:1040 NewConfigFileResponse
+// Go: proto.go:1152 NewConfigFileResponse
 // PORT: Go shares the `*core.CompilerOptions`, `*core.TypeAcquisition` and
 // project reference pointers; the response keeps copies (responses cross
-// into `Box<dyn AnyValue>`, which is `Send`). Go
+// into `AnyValue`, which is `Send`). Go
 // `Raw.(*collections.OrderedMap[string, any])` is `CompilerOptionsValue::Map`.
 pub fn new_config_file_response(
     parsed_command_line: Option<&tsoptions::ParsedCommandLine>,
@@ -3337,14 +2764,13 @@ pub fn new_config_file_response(
     }
     let compiler_options = parsed_command_line.compiler_options();
     // PORT: Go replaces a nil slice with an empty one; a `Vec` is never nil.
-    // Go `p.Errors` holds the TS6059 errors of `CommonSourceDirectory` so
-    // far (`errors_with_common_source_directory_errors`).
-    let errors =
-        new_diagnostic_responses(&parsed_command_line.errors_with_common_source_directory_errors());
+    let errors = new_diagnostic_responses(&parsed_command_line.errors);
     Some(ConfigFileResponse {
         file_names: parsed_command_line.file_names().to_vec(),
         options: Some((**compiler_options).clone()),
-        project_references: parsed_command_line.project_references().to_vec(),
+        project_references: parsed_command_line
+            .has_project_references()
+            .then(|| parsed_command_line.project_references().to_vec()),
         type_acquisition: parsed_command_line.type_acquisition().cloned(),
         compile_on_save,
         // ts#64457 (Go N' proto.go:1067). PORT: a nil list in `Raw`
@@ -3357,7 +2783,7 @@ pub fn new_config_file_response(
 // Go: proto.go:1011 toProtocolJSONValue (at 673a5f17d713; removed by
 // ts#64457 with the watch options: Go N' passes `Raw` through).
 
-// Go: proto.go:1068 NewProjectResponse
+// Go: proto.go:1180 NewProjectResponse
 pub fn new_project_response(p: &project::Project) -> ProjectResponse {
     let Some(command_line) = p.command_line.as_ref() else {
         panic!("NewProjectResponse called with unloaded project");
@@ -3370,6 +2796,7 @@ pub fn new_project_response(p: &project::Project) -> ProjectResponse {
     }
     ProjectResponse {
         id: p.id(),
+        handle: p.handle(),
         config_file_name,
         // PORT: Go `p.CurrentDirectory()` (ts#63935) returns this field.
         current_directory: p.current_directory.clone(),
@@ -3379,95 +2806,95 @@ pub fn new_project_response(p: &project::Project) -> ProjectResponse {
     }
 }
 
-// Go: proto.go:1055 GetSymbolAtPositionParams
+// Go: proto.go:1199 GetSymbolAtPositionParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolAtPositionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub position: u32,
 }
 
-proto_json!(both GetSymbolAtPositionParams {
+json_struct!("api" GetSymbolAtPositionParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
     position: "position" plain,
 });
 
-// Go: proto.go:1062 GetSymbolsAtPositionsParams
+// Go: proto.go:1206 GetSymbolsAtPositionsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsAtPositionsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub positions: Vec<u32>,
 }
 
-proto_json!(both GetSymbolsAtPositionsParams {
+json_struct!("api" GetSymbolsAtPositionsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
     positions: "positions" plain,
 });
 
-// Go: proto.go:1069 GetSymbolOfSourceFileParams
+// Go: proto.go:1213 GetSymbolOfSourceFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolOfSourceFileParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
 }
 
-proto_json!(both GetSymbolOfSourceFileParams {
+json_struct!("api" GetSymbolOfSourceFileParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
 });
 
-// Go: proto.go:1075 GetSymbolsOfSourceFilesParams
+// Go: proto.go:1219 GetSymbolsOfSourceFilesParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsOfSourceFilesParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub files: Vec<DocumentIdentifier>,
 }
 
-proto_json!(both GetSymbolsOfSourceFilesParams {
+json_struct!("api" GetSymbolsOfSourceFilesParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     files: "files" plain,
 });
 
-// Go: proto.go:1081 GetSymbolAtLocationParams
+// Go: proto.go:1225 GetSymbolAtLocationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolAtLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
-proto_json!(both GetSymbolAtLocationParams {
+json_struct!("api" GetSymbolAtLocationParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" plain,
 });
 
-// Go: proto.go:1087 GetSymbolsAtLocationsParams
+// Go: proto.go:1231 GetSymbolsAtLocationsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsAtLocationsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub locations: Vec<NodeHandle>,
 }
 
-proto_json!(both GetSymbolsAtLocationsParams {
+json_struct!("api" GetSymbolsAtLocationsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     locations: "locations" plain,
 });
 
-// Go: proto.go:1124 SymbolResponse
+// Go: proto.go:1237 SymbolResponse
 // ts#64518: `reference` names the symbol and its owner; `parent` and
 // `exportSymbol` are compact references.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3482,18 +2909,18 @@ pub struct SymbolResponse {
     pub export_symbol: Option<CompactSymbolReference>,
 }
 
-proto_json!(marshal SymbolResponse {
+json_struct!("api" SymbolResponse {
     reference: "reference" plain,
     name: "name" plain,
     flags: "flags" plain,
-    check_flags: "checkFlags" plain,
+    check_flags: "checkFlags" omitzero,
     declarations: "declarations" omitempty,
     value_declaration: "valueDeclaration" omitempty,
     parent: "parent" omitempty,
     export_symbol: "exportSymbol" omitempty,
 });
 
-// Go: proto.go:1135 SymbolOwnerKind (ts#64518)
+// Go: proto.go:1248 SymbolOwnerKind (ts#64518)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SymbolOwnerKind(pub u32);
 
@@ -3503,9 +2930,9 @@ impl SymbolOwnerKind {
     pub const SNAPSHOT: SymbolOwnerKind = SymbolOwnerKind(1);
 }
 
-handle_json!(uint: SymbolOwnerKind);
+handle_json!(SymbolOwnerKind "api.SymbolOwnerKind");
 
-// Go: proto.go:1142 SymbolOwner and proto.go:1150 SymbolReference (ts#64518)
+// Go: proto.go:1255 SymbolOwner and proto.go:1263 SymbolReference (ts#64518)
 // SymbolReference identifies a symbol and its server-resolvable owner.
 // PORT: Go `SymbolReference` embeds `SymbolOwner`, whose fields JSON v2
 // inlines (`kind`, `file`, `snapshot`, `project`, then `id`). Nothing else
@@ -3515,19 +2942,19 @@ pub struct SymbolReference {
     pub kind: SymbolOwnerKind,
     pub file: Option<SourceFileDescriptor>,
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub id: SymbolID,
 }
 
-proto_json!(both SymbolReference {
+json_struct!("api" SymbolReference {
     kind: "kind" plain,
     file: "file" omitempty,
     snapshot: "snapshot" omitzero,
-    project: "project" omitempty,
+    project: "project" omitzero,
     id: "id" plain,
 });
 
-// Go: proto.go:1159 CompactSymbolReference (ts#64518)
+// Go: proto.go:1272 CompactSymbolReference (ts#64518)
 // CompactSymbolReference is embedded in other responses. It identifies a cached
 // symbol without repeating its owning file's full descriptor: File is the owning source file's
 // node ID, or empty for a symbol owned by the response's snapshot. When the client has not cached
@@ -3538,44 +2965,77 @@ pub struct CompactSymbolReference {
     pub file: String,
 }
 
-proto_json!(marshal CompactSymbolReference {
+json_struct!("api" CompactSymbolReference {
     id: "id" plain,
     file: "file" omitempty,
 });
 
 // Go: proto.go:1107 symbolHandles (at 673a5f17d713; removed by ts#64518)
 
-// Go: proto.go:1164 GetTypeOfSymbolParams
+// Go: proto.go:1277 GetTypeOfSymbolParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeOfSymbolParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     // ts#64518
     pub symbol: SymbolReference,
 }
 
-proto_json!(both GetTypeOfSymbolParams {
+json_struct!("api" GetTypeOfSymbolParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     symbol: "symbol" plain,
 });
 
-// Go: proto.go:1170 GetTypesOfSymbolsParams
+// Go: proto.go:1283 GetTypesOfSymbolsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypesOfSymbolsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     // ts#64518
     pub symbols: Vec<SymbolReference>,
 }
 
-proto_json!(both GetTypesOfSymbolsParams {
+json_struct!("api" GetTypesOfSymbolsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     symbols: "symbols" plain,
 });
 
-// Go: proto.go:1176 TypeResponse
+// Go: proto.go:1289 ConditionalTypeRootResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConditionalTypeRootResponse {
+    // PORT: Go has values here, and no pointer of these two is nil.
+    pub check_type: Option<TypeResponse>,
+    pub extends_type: Option<TypeResponse>,
+    pub is_distributive: bool,
+    pub infer_type_parameters: Vec<Option<TypeResponse>>,
+    pub outer_type_parameters: Vec<Option<TypeResponse>>,
+    pub alias: Option<TypeAliasResponse>,
+}
+
+json_struct!("api" ConditionalTypeRootResponse {
+    check_type: "checkType" plain,
+    extends_type: "extendsType" plain,
+    is_distributive: "isDistributive" plain,
+    infer_type_parameters: "inferTypeParameters" omitempty,
+    outer_type_parameters: "outerTypeParameters" omitempty,
+    alias: "alias" omitempty,
+});
+
+// Go: proto.go:1298 TypeAliasResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TypeAliasResponse {
+    pub symbol: Option<SymbolResponse>,
+    pub type_arguments: Vec<Option<TypeResponse>>,
+}
+
+json_struct!("api" TypeAliasResponse {
+    symbol: "symbol" plain,
+    type_arguments: "typeArguments" omitempty,
+});
+
+// Go: proto.go:1303 TypeResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypeResponse {
     pub id: TypeID,
@@ -3585,8 +3045,14 @@ pub struct TypeResponse {
     pub is_tuple_type: bool,
 
     // Value is literal type data. BigInt literals are encoded as signed decimal
-    // strings because JSON cannot represent bigint; absent values are null.
+    // strings because JSON cannot represent bigint; absent values are omitted.
     pub value: LspAny,
+
+    // UniqueESSymbolType data
+    pub escaped_name: String,
+
+    // UnionType data
+    pub origin: TypeID,
 
     // ObjectType / TypeReference / StringMappingType / IndexType target
     pub target: TypeID,
@@ -3610,6 +3076,7 @@ pub struct TypeResponse {
     // ConditionalType data
     pub check_type: TypeID,
     pub extends_type: TypeID,
+    pub conditional_root_node: NodeHandle,
 
     // SubstitutionType data
     pub base_type: TypeID,
@@ -3646,162 +3113,139 @@ pub struct TypeResponse {
     pub symbol: Option<CompactSymbolReference>,
 }
 
-impl MarshalerTo for TypeResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        // PORT: `checker.ElementFlags` is a Go uint32 type; it writes as a number.
-        let element_flags: Vec<u32> = self.element_flags.iter().map(|f| f.0).collect();
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        marshal_field(enc, &mut first, "flags", &self.flags)?;
-        marshal_field_omitempty(enc, &mut first, "objectFlags", &self.object_flags)?;
-        marshal_field_omitempty(enc, &mut first, "isTupleType", &self.is_tuple_type)?;
-        marshal_field(enc, &mut first, "value", &self.value)?;
-        marshal_field_omitzero(enc, &mut first, "target", &self.target)?;
-        marshal_field_omitempty(enc, &mut first, "typeParameters", &self.type_parameters)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "outerTypeParameters",
-            &self.outer_type_parameters,
-        )?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "localTypeParameters",
-            &self.local_type_parameters,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "elementFlags", &element_flags)?;
-        marshal_field_omitempty(enc, &mut first, "fixedLength", &self.fixed_length)?;
-        marshal_field_omitempty(enc, &mut first, "readonly", &self.tuple_readonly)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "labeledElementDeclarations",
-            &self.labeled_element_declarations,
-        )?;
-        marshal_field_omitzero(enc, &mut first, "objectType", &self.object_type)?;
-        marshal_field_omitzero(enc, &mut first, "indexType", &self.index_type)?;
-        marshal_field_omitzero(enc, &mut first, "checkType", &self.check_type)?;
-        marshal_field_omitzero(enc, &mut first, "extendsType", &self.extends_type)?;
-        marshal_field_omitzero(enc, &mut first, "baseType", &self.base_type)?;
-        marshal_field_omitzero(enc, &mut first, "substConstraint", &self.subst_constraint)?;
-        marshal_field_omitzero(enc, &mut first, "typeParameter", &self.type_parameter)?;
-        marshal_field_omitzero(enc, &mut first, "constraintType", &self.constraint_type)?;
-        marshal_field_omitzero(enc, &mut first, "nameType", &self.name_type)?;
-        marshal_field_omitzero(enc, &mut first, "templateType", &self.template_type)?;
-        marshal_field_omitempty(enc, &mut first, "texts", &self.texts)?;
-        marshal_field_omitzero(enc, &mut first, "freshType", &self.fresh_type)?;
-        marshal_field_omitzero(enc, &mut first, "regularType", &self.regular_type)?;
-        marshal_field_omitempty(enc, &mut first, "isThisType", &self.is_this_type)?;
-        marshal_field_omitzero(enc, &mut first, "thisType", &self.this_type)?;
-        marshal_field_omitempty(enc, &mut first, "intrinsicName", &self.intrinsic_name)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "aliasTypeArguments",
-            &self.alias_type_arguments,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "aliasSymbol", &self.alias_symbol)?;
-        marshal_field_omitempty(enc, &mut first, "symbol", &self.symbol)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" TypeResponse {
+    id: "id" plain,
+    flags: "flags" plain,
+    object_flags: "objectFlags" omitzero,
+    is_tuple_type: "isTupleType" omitzero,
+    value: "value" omitzero,
+    escaped_name: "escapedName" omitempty,
+    origin: "origin" omitzero,
+    target: "target" omitzero,
+    type_parameters: "typeParameters" omitempty,
+    outer_type_parameters: "outerTypeParameters" omitempty,
+    local_type_parameters: "localTypeParameters" omitempty,
+    element_flags: "elementFlags" omitempty,
+    fixed_length: "fixedLength" omitempty,
+    tuple_readonly: "readonly" omitempty,
+    labeled_element_declarations: "labeledElementDeclarations" omitempty,
+    object_type: "objectType" omitzero,
+    index_type: "indexType" omitzero,
+    check_type: "checkType" omitzero,
+    extends_type: "extendsType" omitzero,
+    conditional_root_node: "conditionalRootNode" omitempty,
+    base_type: "baseType" omitzero,
+    subst_constraint: "substConstraint" omitzero,
+    type_parameter: "typeParameter" omitzero,
+    constraint_type: "constraintType" omitzero,
+    name_type: "nameType" omitzero,
+    template_type: "templateType" omitzero,
+    texts: "texts" omitempty,
+    fresh_type: "freshType" omitzero,
+    regular_type: "regularType" omitzero,
+    is_this_type: "isThisType" omitzero,
+    this_type: "thisType" omitzero,
+    intrinsic_name: "intrinsicName" omitempty,
+    alias_type_arguments: "aliasTypeArguments" omitempty,
+    alias_symbol: "aliasSymbol" omitempty,
+    symbol: "symbol" omitempty,
+});
 
-// Go: proto.go:1242 newTypeResponse
-// PORT: Go reads the type through its pointer; the port reads it from the
-// checker arena that owns `t`.
+// Go: proto.go:1376 newTypeResponse
+// PORT: Go `checker.IsTupleType` and `checker.IsTupleTypeTarget` are
+// methods of the checker here, so this takes `c`.
 pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
-    let ty = c.ty(t);
     let mut resp = TypeResponse {
         id,
-        flags: ty.flags().0,
+        flags: t.flags().0,
         ..TypeResponse::default()
     };
 
     // ts#64518: the symbol and alias symbol references are set by
     // `SnapshotData::new_type_response`.
-    if let Some(alias) = ty.alias() {
-        resp.alias_type_arguments = type_handles(alias.type_arguments());
+    if t.alias().is_some() {
+        resp.alias_type_arguments = type_handles(&t.alias().type_arguments());
     }
 
-    let flags = ty.flags();
+    let flags = t.flags();
     if flags.intersects(TypeFlags::FRESHABLE) {
-        let lit = ty.as_literal_type();
+        let lit = t.as_literal_type();
         if flags.intersects(TypeFlags::LITERAL) {
-            resp.value = literal_value_to_json(lit.value());
+            resp.value = literal_value_to_json(lit.literal_value().as_ref());
         }
-        if lit.fresh_type().is_some() {
-            resp.fresh_type = type_handle(lit.fresh_type());
+        if lit.fresh_type().plain().is_some() {
+            resp.fresh_type = type_handle(lit.fresh_type().plain());
         }
         if lit.regular_type().is_some() {
             resp.regular_type = type_handle(lit.regular_type());
         }
+    } else if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+        resp.escaped_name = escape_all_internal_symbol_names(&t.as_unique_es_symbol_type().name());
     } else if flags.intersects(TypeFlags::OBJECT) {
-        resp.object_flags = ty.object_flags().0;
+        resp.object_flags = t.object_flags().0;
         // ts#64080
         resp.is_tuple_type = c.is_tuple_type_exported(t);
-        let object_flags = ty.object_flags();
+        let object_flags = t.object_flags();
         if object_flags.intersects(ObjectFlags::REFERENCE) {
-            // PORT: Go takes `ref := t.AsTypeReference()` and calls the
-            // promoted `Type.Target()` of the same type.
-            let _ = ty.as_type_reference();
+            let reference = t.as_type_reference();
             if c.is_tuple_type_target(t) {
-                let tuple = ty.as_tuple_type();
-                resp.element_flags = tuple.element_flags();
-                let fixed_len = tuple.fixed_length();
-                resp.fixed_length = Some(fixed_len);
-                let is_readonly = tuple.is_readonly();
-                resp.tuple_readonly = Some(is_readonly);
+                let tuple = t.as_tuple_type();
+                resp.element_flags = tuple.element_flags().to_vec();
+                resp.fixed_length = Some(tuple.fixed_length());
+                resp.tuple_readonly = Some(tuple.is_readonly());
             }
-            if ty.target().is_some() {
-                resp.target = type_handle(ty.target());
+            if reference.target().is_some() {
+                resp.target = type_handle(reference.target());
             }
         }
         if object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE) {
-            let iface = ty.as_interface_type();
-            resp.type_parameters = type_handles(iface.type_parameters());
-            resp.outer_type_parameters = type_handles(iface.outer_type_parameters());
-            resp.local_type_parameters = type_handles(iface.local_type_parameters());
+            let iface = t.as_interface_type();
+            resp.type_parameters = type_handles(&iface.type_parameters());
+            resp.outer_type_parameters = type_handles(&iface.outer_type_parameters());
+            resp.local_type_parameters = type_handles(&iface.local_type_parameters());
             // ts#64264
-            // PORT: Go `iface.ThisType()` returns this field.
-            if iface.this_type.is_some() {
-                resp.this_type = type_handle(iface.this_type);
+            if iface.this_type().is_some() {
+                resp.this_type = type_handle(iface.this_type());
             }
         }
     } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
         // types omitted; fetched via separate request
+        if flags.intersects(TypeFlags::UNION) {
+            let origin = t.as_union_type().origin();
+            if origin.is_some() {
+                resp.origin = type_handle(origin);
+            }
+        }
     } else if flags.intersects(TypeFlags::INDEX) {
-        resp.target = type_handle(ty.as_index_type().target());
+        resp.target = type_handle(t.as_index_type().target());
     } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-        let data = ty.as_indexed_access_type();
+        let data = t.as_indexed_access_type();
         resp.object_type = type_handle(data.object_type());
         resp.index_type = type_handle(data.index_type());
     } else if flags.intersects(TypeFlags::CONDITIONAL) {
-        let data = ty.as_conditional_type();
+        let data = t.as_conditional_type();
         resp.check_type = type_handle(data.check_type());
         resp.extends_type = type_handle(data.extends_type());
     } else if flags.intersects(TypeFlags::SUBSTITUTION) {
-        let data = ty.as_substitution_type();
+        let data = t.as_substitution_type();
         resp.base_type = type_handle(data.base_type());
-        resp.subst_constraint = type_handle(data.subst_constraint());
+        resp.subst_constraint = type_handle(data.constraint());
     } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-        let tl = ty.as_template_literal_type();
-        resp.texts = tl.texts().to_vec();
+        let tl = t.as_template_literal_type();
+        resp.texts = tl.texts().into_iter().map(|s| s.to_string()).collect();
         // types omitted; fetched via separate request
     } else if flags.intersects(TypeFlags::STRING_MAPPING) {
-        resp.target = type_handle(ty.as_string_mapping_type().target());
+        resp.target = type_handle(t.as_string_mapping_type().target());
     } else if flags.intersects(TypeFlags::TYPE_PARAMETER) {
-        resp.is_this_type = ty.as_type_parameter().is_this_type();
+        resp.is_this_type = t.as_type_parameter().is_this_type();
     } else if flags.intersects(TypeFlags::INTRINSIC) {
-        resp.intrinsic_name = ty.as_intrinsic_type().intrinsic_name().to_string();
+        resp.intrinsic_name = t.as_intrinsic_type().name().to_string();
     }
 
     resp
 }
 
-// Go: proto.go:1283 typeHandles
+// Go: proto.go:1463 typeHandles
 pub fn type_handles(types: &[TypeId]) -> Vec<TypeID> {
     if types.is_empty() {
         return Vec::new();
@@ -3813,12 +3257,12 @@ pub fn type_handles(types: &[TypeId]) -> Vec<TypeID> {
     handles
 }
 
-// Go: proto.go:1294 literalValueToJSON
+// Go: proto.go:1474 literalValueToJSON
 // PORT: the Go `any` value is `Option<&LiteralValue>` (nil is `None`); the
 // result holds the same JSON primitive as `LspAny`.
 pub fn literal_value_to_json(value: Option<&LiteralValue>) -> LspAny {
     match value {
-        Some(LiteralValue::String(v)) => LspAny::String(v.clone()),
+        Some(LiteralValue::String(v)) => LspAny::String(v.to_string()),
         Some(LiteralValue::Number(v)) => {
             // ts#64241
             if v.is_infinite() {
@@ -3840,6 +3284,73 @@ pub fn literal_value_to_json(value: Option<&LiteralValue>) -> LspAny {
     }
 }
 
+// Go: proto.go:1503 numberLiteralValueFromJSON
+// numberLiteralValueFromJSON decodes a request-direction number literal value
+// encoded by the API client, reversing literalValueToJSON's NaN/Infinity string
+// encoding for the number case (JSON itself cannot represent those values).
+pub fn number_literal_value_from_json(value: &LspAny) -> Result<Number, GoError> {
+    let invalid = |value: &str| {
+        errors::errorf(
+            format!(
+                "{}: invalid number literal value {value}",
+                *ERR_INVALID_REQUEST
+            ),
+            vec![ERR_INVALID_REQUEST.clone()],
+        )
+    };
+    match value {
+        LspAny::Number(v) => Ok(Number(*v)),
+        LspAny::String(v) => match v.as_str() {
+            "+Infinity" => Ok(Number(f64::INFINITY)),
+            "-Infinity" => Ok(Number(f64::NEG_INFINITY)),
+            "NaN" => Ok(Number(f64::NAN)),
+            _ => Err(invalid(&strconv::quote(v))),
+        },
+        _ => {
+            let mut text = String::new();
+            write_go_value(&mut text, value);
+            Err(invalid(&text))
+        }
+    }
+}
+
+/// Writes Go `%v` of a decoded JSON value.
+// PORT: Go writes a number below 0.0001 as `1e-05`.
+fn write_go_value(out: &mut String, value: &LspAny) {
+    let number;
+    let text = match value {
+        LspAny::Null => "<nil>",
+        LspAny::Bool(true) => "true",
+        LspAny::Bool(false) => "false",
+        LspAny::Number(v) => {
+            number = Number(*v).to_string();
+            &number
+        }
+        LspAny::String(v) => v,
+        LspAny::Array(v) => {
+            out.push_str("[");
+            for (i, element) in v.iter().enumerate() {
+                out.push_str(if i == 0 { "" } else { " " });
+                write_go_value(out, element);
+            }
+            "]"
+        }
+        LspAny::Object(v) => {
+            let mut entries: Vec<(&String, &LspAny)> = v.iter().collect();
+            crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.0.cmp(b.0));
+            out.push_str("map[");
+            for (i, (key, element)) in entries.into_iter().enumerate() {
+                out.push_str(if i == 0 { "" } else { " " });
+                out.push_str(key);
+                out.push_str(":");
+                write_go_value(out, element);
+            }
+            "]"
+        }
+    };
+    out.push_str(text);
+}
+
 // Go: proto.go ConstantValueResponse (ts#64241)
 // PORT: Go `Value any` holds a JSON primitive (`literalValueToJSON`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3848,12 +3359,12 @@ pub struct ConstantValueResponse {
     pub value: LspAny,
 }
 
-proto_json!(marshal ConstantValueResponse {
+json_struct!("api" ConstantValueResponse {
     is_number: "isNumber" plain,
     value: "value" plain,
 });
 
-// Go: proto.go:1364 SignatureResponse
+// Go: proto.go:1528 SignatureResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignatureResponse {
     pub id: SignatureID,
@@ -3866,9 +3377,9 @@ pub struct SignatureResponse {
     pub target: SignatureID,
 }
 
-proto_json!(marshal SignatureResponse {
+json_struct!("api" SignatureResponse {
     id: "id" plain,
-    flags: "flags" plain,
+    flags: "flags" omitzero,
     declaration: "declaration" omitempty,
     type_parameters: "typeParameters" omitempty,
     parameters: "parameters" omitempty,
@@ -3876,28 +3387,28 @@ proto_json!(marshal SignatureResponse {
     target: "target" omitzero,
 });
 
-// Go: proto.go:1335 GetSourceFileParams
+// Go: proto.go:1538 GetSourceFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSourceFileParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
 }
 
-proto_json!(both GetSourceFileParams {
+json_struct!("api" GetSourceFileParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
 });
 
-// Go: proto.go:1341 GetSourceFileNamesParams
+// Go: proto.go:1544 GetSourceFileNamesParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSourceFileNamesParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
 }
 
-proto_json!(both GetSourceFileNamesParams {
+json_struct!("api" GetSourceFileNamesParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
 });
@@ -3906,12 +3417,12 @@ proto_json!(both GetSourceFileNamesParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetModeForUsageLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub usage: NodeHandle,
 }
 
-proto_json!(both GetModeForUsageLocationParams {
+json_struct!("api" GetModeForUsageLocationParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
@@ -3922,29 +3433,29 @@ proto_json!(both GetModeForUsageLocationParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetModeForResolutionAtIndexParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
-    pub index: i32,
+    pub index: i64, // Go int
 }
 
-proto_json!(both GetModeForResolutionAtIndexParams {
+json_struct!("api" GetModeForResolutionAtIndexParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
-    index: "index" plain,
+    index: "index" goint,
 });
 
 // Go: proto.go GetResolvedModuleParams (ts#64247)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedModuleParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub module_name: String,
     pub mode: ModuleKind, // Go core.ResolutionMode
 }
 
-proto_json!(both GetResolvedModuleParams {
+json_struct!("api" GetResolvedModuleParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
@@ -3956,12 +3467,12 @@ proto_json!(both GetResolvedModuleParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedModuleFromModuleSpecifierParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub module_specifier: NodeHandle,
     pub source_file: Option<DocumentIdentifier>,
 }
 
-proto_json!(both GetResolvedModuleFromModuleSpecifierParams {
+json_struct!("api" GetResolvedModuleFromModuleSpecifierParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     module_specifier: "moduleSpecifier" plain,
@@ -3972,13 +3483,13 @@ proto_json!(both GetResolvedModuleFromModuleSpecifierParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedTypeReferenceDirectiveParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub type_directive_name: String,
     pub mode: ModuleKind, // Go core.ResolutionMode
 }
 
-proto_json!(both GetResolvedTypeReferenceDirectiveParams {
+json_struct!("api" GetResolvedTypeReferenceDirectiveParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
@@ -3990,13 +3501,13 @@ proto_json!(both GetResolvedTypeReferenceDirectiveParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedTypeReferenceDirectiveFromReferenceParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub source_file: DocumentIdentifier,
     pub type_directive_name: String,
     pub resolution_mode: ModuleKind, // Go core.ResolutionMode
 }
 
-proto_json!(both GetResolvedTypeReferenceDirectiveFromReferenceParams {
+json_struct!("api" GetResolvedTypeReferenceDirectiveFromReferenceParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     source_file: "sourceFile" plain,
@@ -4015,7 +3526,7 @@ pub struct PackageId {
     pub peer_dependencies: String,
 }
 
-proto_json!(both PackageId {
+json_struct!("api" PackageId {
     name: "name" plain,
     sub_module_name: "subModuleName" plain,
     version: "version" plain,
@@ -4050,7 +3561,7 @@ pub struct ResolvedModule {
     pub alternate_result: String,
 }
 
-proto_json!(marshal ResolvedModule {
+json_struct!("api" ResolvedModule {
     resolved_file_name: "resolvedFileName" plain,
     original_path: "originalPath" omitempty,
     extension: "extension" plain,
@@ -4071,7 +3582,7 @@ pub struct ResolvedTypeReferenceDirective {
     pub is_external_library_import: bool,
 }
 
-proto_json!(marshal ResolvedTypeReferenceDirective {
+json_struct!("api" ResolvedTypeReferenceDirective {
     primary: "primary" plain,
     resolved_file_name: "resolvedFileName" plain,
     original_path: "originalPath" omitempty,
@@ -4080,7 +3591,7 @@ proto_json!(marshal ResolvedTypeReferenceDirective {
 });
 
 // SourceFileMetadata carries program-stored metadata about a single source file.
-// Go: proto.go:1430 SourceFileMetadata
+// Go: proto.go:1633 SourceFileMetadata
 // PORT: Go `core.ResolutionMode` marshals as its int32 value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceFileMetadata {
@@ -4091,7 +3602,7 @@ pub struct SourceFileMetadata {
     pub implied_node_format: i32,
 }
 
-proto_json!(marshal SourceFileMetadata {
+json_struct!("api" SourceFileMetadata {
     is_default_library: "isDefaultLibrary" plain,
     is_from_external_library: "isFromExternalLibrary" plain,
     package_json_type: "packageJsonType" plain,
@@ -4099,11 +3610,11 @@ proto_json!(marshal SourceFileMetadata {
     implied_node_format: "impliedNodeFormat" plain,
 });
 
-// Go: proto.go:1438 ResolveNameParams
+// Go: proto.go:1641 ResolveNameParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolveNameParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub name: String,
     pub location: NodeHandle, // Optional: node handle for location context
     pub file: Option<DocumentIdentifier>, // Optional: file for location context (alternative to Location)
@@ -4112,7 +3623,7 @@ pub struct ResolveNameParams {
     pub exclude_globals: bool, // Whether to exclude global symbols
 }
 
-proto_json!(both ResolveNameParams {
+json_struct!("api" ResolveNameParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     name: "name" plain,
@@ -4125,18 +3636,18 @@ proto_json!(both ResolveNameParams {
 
 // GetSymbolsInScopeParams are parameters for getSymbolsInScope, which returns
 // all symbols visible at a given location.
-// Go: proto.go:1451 GetSymbolsInScopeParams
+// Go: proto.go:1654 GetSymbolsInScopeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsInScopeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle, // Optional: node handle for location context
     pub file: Option<DocumentIdentifier>, // Optional: file for location context (alternative to Location)
     pub position: Option<u32>, // Optional: position in file for location context (with File)
     pub meaning: u32,          // SymbolFlags for what kind of symbols to find
 }
 
-proto_json!(both GetSymbolsInScopeParams {
+json_struct!("api" GetSymbolsInScopeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" omitempty,
@@ -4146,57 +3657,57 @@ proto_json!(both GetSymbolsInScopeParams {
 });
 
 // GetTypePropertyParams is used for all type sub-property endpoints.
-// Go: proto.go:1461 GetTypePropertyParams
+// Go: proto.go:1664 GetTypePropertyParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypePropertyParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
-proto_json!(both GetTypePropertyParams {
+json_struct!("api" GetTypePropertyParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "objectId" plain,
 });
 
 // GetSymbolPropertyParams is used for all symbol sub-property endpoints.
-// Go: proto.go:1507 GetSymbolPropertyParams
+// Go: proto.go:1671 GetSymbolPropertyParams
 #[derive(Clone, Debug, Default, PartialEq)]
 // ts#64518: only the symbol reference, which names its snapshot and project.
 pub struct GetSymbolPropertyParams {
     pub symbol: SymbolReference,
 }
 
-proto_json!(both GetSymbolPropertyParams {
+json_struct!("api" GetSymbolPropertyParams {
     symbol: "symbol" plain,
 });
 
 // GetSignaturePropertyParams is used for all signature sub-property endpoints.
-// Go: proto.go:1475 GetSignaturePropertyParams
+// Go: proto.go:1676 GetSignaturePropertyParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignaturePropertyParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
 }
 
-proto_json!(both GetSignaturePropertyParams {
+json_struct!("api" GetSignaturePropertyParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     signature: "objectId" plain,
 });
 
 // GetContextualTypeParams returns the contextual type for a node.
-// Go: proto.go:1482 GetContextualTypeParams
+// Go: proto.go:1683 GetContextualTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetContextualTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
-proto_json!(both GetContextualTypeParams {
+json_struct!("api" GetContextualTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" plain,
@@ -4206,12 +3717,12 @@ proto_json!(both GetContextualTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetContextualTypeForArgumentParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
     pub index: i32,
 }
 
-proto_json!(both GetContextualTypeForArgumentParams {
+json_struct!("api" GetContextualTypeForArgumentParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" plain,
@@ -4219,16 +3730,16 @@ proto_json!(both GetContextualTypeForArgumentParams {
 });
 
 // GetTypeOfSymbolAtLocationParams returns the narrowed type of a symbol at a specific location.
-// Go: proto.go:1533 GetTypeOfSymbolAtLocationParams
+// Go: proto.go:1697 GetTypeOfSymbolAtLocationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeOfSymbolAtLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub symbol: SymbolReference,
     pub location: NodeHandle,
 }
 
-proto_json!(both GetTypeOfSymbolAtLocationParams {
+json_struct!("api" GetTypeOfSymbolAtLocationParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     symbol: "symbol" plain,
@@ -4236,16 +3747,16 @@ proto_json!(both GetTypeOfSymbolAtLocationParams {
 });
 
 // GetReferencesToSymbolInFileParams are the parameters for the getReferencesToSymbolInFile method.
-// Go: proto.go:1541 GetReferencesToSymbolInFileParams
+// Go: proto.go:1705 GetReferencesToSymbolInFileParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetReferencesToSymbolInFileParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub symbol: SymbolReference,
 }
 
-proto_json!(both GetReferencesToSymbolInFileParams {
+json_struct!("api" GetReferencesToSymbolInFileParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
@@ -4253,24 +3764,24 @@ proto_json!(both GetReferencesToSymbolInFileParams {
 });
 
 // GetReferencedSymbolsForNodeParams are the parameters for the getReferencedSymbolsForNode method.
-// Go: proto.go:1512 GetReferencedSymbolsForNodeParams
+// Go: proto.go:1713 GetReferencedSymbolsForNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetReferencedSymbolsForNodeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub node: NodeHandle,
-    pub position: i32,
+    pub position: i64, // Go int
 }
 
-proto_json!(both GetReferencedSymbolsForNodeParams {
+json_struct!("api" GetReferencedSymbolsForNodeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     node: "node" plain,
-    position: "position" plain,
+    position: "position" goint,
 });
 
 // ReferencedSymbolEntry represents a symbol definition and its references.
-// Go: proto.go:1520 ReferencedSymbolEntry
+// Go: proto.go:1721 ReferencedSymbolEntry
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReferencedSymbolEntry {
     pub definition: NodeHandle,
@@ -4278,53 +3789,53 @@ pub struct ReferencedSymbolEntry {
     pub references: Vec<NodeHandle>,
 }
 
-proto_json!(marshal ReferencedSymbolEntry {
+json_struct!("api" ReferencedSymbolEntry {
     definition: "definition" plain,
     symbol: "symbol" omitempty,
     references: "references" plain,
 });
 
 // GetSignatureUsagesParams are the parameters for the getSignatureUsages method.
-// Go: proto.go:1527 GetSignatureUsagesParams
+// Go: proto.go:1728 GetSignatureUsagesParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignatureUsagesParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature_decl: NodeHandle,
 }
 
-proto_json!(both GetSignatureUsagesParams {
+json_struct!("api" GetSignatureUsagesParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     signature_decl: "signatureDecl" plain,
 });
 
 // SignatureUsageResponse represents a single usage of a signature as a name-call pair.
-// Go: proto.go:1534 SignatureUsageResponse
+// Go: proto.go:1735 SignatureUsageResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignatureUsageResponse {
     pub name: NodeHandle,
     pub call: NodeHandle,
 }
 
-proto_json!(marshal SignatureUsageResponse {
+json_struct!("api" SignatureUsageResponse {
     name: "name" plain,
     call: "call" omitempty,
 });
 
 // GetCompletionsAtPositionParams are the parameters for the getCompletionsAtPosition method.
-// Go: proto.go:1577 GetCompletionsAtPositionParams
+// Go: proto.go:1741 GetCompletionsAtPositionParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetCompletionsAtPositionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub position: u32,
     pub trigger_character: Option<String>,
     pub include_symbol: bool,
 }
 
-proto_json!(both GetCompletionsAtPositionParams {
+json_struct!("api" GetCompletionsAtPositionParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
@@ -4334,17 +3845,17 @@ proto_json!(both GetCompletionsAtPositionParams {
 });
 
 // FormatNodeForInsertionParams are the parameters for the formatNodeForInsertion method.
-// Go: proto.go:1587 FormatNodeForInsertionParams (ts#64681)
+// Go: proto.go:1751 FormatNodeForInsertionParams (ts#64681)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormatNodeForInsertionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier, // target file where the node will be inserted
     pub position: u32, // UTF-16 code-unit offset of the insertion position in the target file
     pub data: String,  // base64-encoded binary AST data for the synthesized node
 }
 
-proto_json!(both FormatNodeForInsertionParams {
+json_struct!("api" FormatNodeForInsertionParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
@@ -4353,20 +3864,20 @@ proto_json!(both FormatNodeForInsertionParams {
 });
 
 // CompletionEntryLabelDetailsResponse holds additional label display text for a completion entry.
-// Go: proto.go:1550 CompletionEntryLabelDetailsResponse
+// Go: proto.go:1760 CompletionEntryLabelDetailsResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionEntryLabelDetailsResponse {
     pub detail: Option<String>,
     pub description: Option<String>,
 }
 
-proto_json!(marshal CompletionEntryLabelDetailsResponse {
+json_struct!("api" CompletionEntryLabelDetailsResponse {
     detail: "detail" omitempty,
     description: "description" omitempty,
 });
 
 // CompletionEntryResponse represents a single completion item.
-// Go: proto.go:1556 CompletionEntryResponse
+// Go: proto.go:1766 CompletionEntryResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionEntryResponse {
     pub name: String,
@@ -4379,7 +3890,7 @@ pub struct CompletionEntryResponse {
     pub symbol: Option<SymbolResponse>,
 }
 
-proto_json!(marshal CompletionEntryResponse {
+json_struct!("api" CompletionEntryResponse {
     name: "name" plain,
     kind: "kind" omitempty,
     sort_text: "sortText" omitempty,
@@ -4391,27 +3902,27 @@ proto_json!(marshal CompletionEntryResponse {
 });
 
 // CompletionInfoResponse wraps a list of completion entries.
-// Go: proto.go:1568 CompletionInfoResponse
+// Go: proto.go:1778 CompletionInfoResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompletionInfoResponse {
     pub is_incomplete: bool,
     pub entries: Vec<CompletionEntryResponse>,
 }
 
-proto_json!(marshal CompletionInfoResponse {
+json_struct!("api" CompletionInfoResponse {
     is_incomplete: "isIncomplete" plain,
     entries: "entries" plain,
 });
 
 // GetIntrinsicTypeParams is used for intrinsic type getters (anyType, stringType, etc.).
-// Go: proto.go:1574 GetIntrinsicTypeParams
+// Go: proto.go:1784 GetIntrinsicTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetIntrinsicTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
 }
 
-proto_json!(both GetIntrinsicTypeParams {
+json_struct!("api" GetIntrinsicTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
 });
@@ -4419,7 +3930,7 @@ proto_json!(both GetIntrinsicTypeParams {
 // WellKnownSymbolsResponse carries the handle ids of the per-checker singleton
 // symbols (unknown, undefined, arguments) so the client can identify them by id
 // without a round-trip on every check.
-// Go: proto.go:1582 WellKnownSymbolsResponse
+// Go: proto.go:1792 WellKnownSymbolsResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WellKnownSymbolsResponse {
     pub unknown: SymbolID,
@@ -4427,7 +3938,7 @@ pub struct WellKnownSymbolsResponse {
     pub arguments: SymbolID,
 }
 
-proto_json!(marshal WellKnownSymbolsResponse {
+json_struct!("api" WellKnownSymbolsResponse {
     unknown: "unknown" plain,
     undefined: "undefined" plain,
     arguments: "arguments" plain,
@@ -4436,87 +3947,169 @@ proto_json!(marshal WellKnownSymbolsResponse {
 // WellKnownSignaturesResponse carries the handle id of the per-checker singleton
 // unknown signature (the signature the checker yields when a call cannot be
 // resolved) so the client can identify it by id without a round-trip on every check.
-// Go: proto.go:1591 WellKnownSignaturesResponse
+// Go: proto.go:1801 WellKnownSignaturesResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WellKnownSignaturesResponse {
     pub unknown: SignatureID,
 }
 
-proto_json!(marshal WellKnownSignaturesResponse {
+json_struct!("api" WellKnownSignaturesResponse {
     unknown: "unknown" plain,
 });
 
 // GetBaseTypeOfLiteralTypeParams returns the base type of a literal type.
-// Go: proto.go:1596 GetBaseTypeOfLiteralTypeParams
+// Go: proto.go:1806 GetBaseTypeOfLiteralTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetBaseTypeOfLiteralTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
-proto_json!(both GetBaseTypeOfLiteralTypeParams {
+json_struct!("api" GetBaseTypeOfLiteralTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
 });
 
 // GetNonNullableTypeParams are the parameters for the getNonNullableType method.
-// Go: proto.go:1603 GetNonNullableTypeParams
+// Go: proto.go:1813 GetNonNullableTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetNonNullableTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
-proto_json!(both GetNonNullableTypeParams {
+json_struct!("api" GetNonNullableTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
 });
 
-// GetTypeFromTypeNodeParams are the parameters for the getTypeFromTypeNode method.
-// Go: proto.go:1610 GetTypeFromTypeNodeParams
+// Go: proto.go:1819 GetNullableTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct GetTypeFromTypeNodeParams {
+pub struct GetNullableTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
+    pub type_: TypeID,
+    pub flags: i32,
+}
+
+json_struct!("api" GetNullableTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    type_: "type" plain,
+    flags: "flags" plain,
+});
+
+// Go: proto.go:1826 GetStringLiteralTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetStringLiteralTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub value: String,
+}
+
+json_struct!("api" GetStringLiteralTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    value: "value" plain,
+});
+
+// Go: proto.go:1832 GetNumberLiteralTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetNumberLiteralTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    // Value is a JSON number, except JSON cannot represent NaN/Infinity/-Infinity,
+    // so the client encodes those as the strings "NaN"/"+Infinity"/"-Infinity"
+    // (mirroring literalValueToJSON's response-direction encoding).
+    pub value: LspAny,
+}
+
+json_struct!("api" GetNumberLiteralTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    value: "value" plain,
+});
+
+// Base10Value is the absolute value in base 10 with no leading zeros (empty for zero).
+// Go: proto.go:1842 GetBigIntLiteralTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetBigIntLiteralTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub negative: bool,
+    pub base10_value: String,
+}
+
+json_struct!("api" GetBigIntLiteralTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    negative: "negative" omitempty,
+    base10_value: "base10Value" omitempty,
+});
+
+// Go: proto.go:1849 GetPrivateIdentifierPropertyOfTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetPrivateIdentifierPropertyOfTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub type_: TypeID,
+    pub name: String,
     pub location: NodeHandle,
 }
 
-proto_json!(both GetTypeFromTypeNodeParams {
+json_struct!("api" GetPrivateIdentifierPropertyOfTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    type_: "type" plain,
+    name: "name" plain,
+    location: "location" plain,
+});
+
+// GetTypeFromTypeNodeParams are the parameters for the getTypeFromTypeNode method.
+// Go: proto.go:1857 GetTypeFromTypeNodeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetTypeFromTypeNodeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub location: NodeHandle,
+}
+
+json_struct!("api" GetTypeFromTypeNodeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" plain,
 });
 
 // GetWidenedTypeParams are the parameters for the getWidenedType method.
-// Go: proto.go:1617 GetWidenedTypeParams
+// Go: proto.go:1863 GetWidenedTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetWidenedTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
-proto_json!(both GetWidenedTypeParams {
+json_struct!("api" GetWidenedTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
 });
 
 // GetParameterTypeParams are the parameters for the getParameterType method.
-// Go: proto.go:1624 GetParameterTypeParams
+// Go: proto.go:1869 GetParameterTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetParameterTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
     pub index: i32,
 }
 
-proto_json!(both GetParameterTypeParams {
+json_struct!("api" GetParameterTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     signature: "signature" plain,
@@ -4524,138 +4117,138 @@ proto_json!(both GetParameterTypeParams {
 });
 
 // IsArrayLikeTypeParams checks whether a type is array-like.
-// Go: proto.go:1632 IsArrayLikeTypeParams
+// Go: proto.go:1876 IsArrayLikeTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IsArrayLikeTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
-proto_json!(both IsArrayLikeTypeParams {
+json_struct!("api" IsArrayLikeTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
 });
 
 // IsTypeAssignableToParams checks assignability between two types.
-// Go: proto.go:1639 IsTypeAssignableToParams
+// Go: proto.go:1882 IsTypeAssignableToParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IsTypeAssignableToParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub source: TypeID,
     pub target: TypeID,
 }
 
-proto_json!(both IsTypeAssignableToParams {
+json_struct!("api" IsTypeAssignableToParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     source: "source" plain,
     target: "target" plain,
 });
 
-// Go: proto.go:1646 GetSignaturesOfTypeParams
+// Go: proto.go:1889 GetSignaturesOfTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignaturesOfTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub kind: i32,
 }
 
-proto_json!(both GetSignaturesOfTypeParams {
+json_struct!("api" GetSignaturesOfTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
     kind: "kind" plain,
 });
 
-// Go: proto.go:1653 GetResolvedSignatureParams
+// Go: proto.go:1896 GetResolvedSignatureParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedSignatureParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
-proto_json!(both GetResolvedSignatureParams {
+json_struct!("api" GetResolvedSignatureParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" plain,
 });
 
-// Go: proto.go:1659 GetTypeAtLocationParams
+// Go: proto.go:1902 GetTypeAtLocationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
-proto_json!(both GetTypeAtLocationParams {
+json_struct!("api" GetTypeAtLocationParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" plain,
 });
 
-// Go: proto.go:1665 GetTypeAtLocationsParams
+// Go: proto.go:1908 GetTypeAtLocationsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtLocationsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub locations: Vec<NodeHandle>,
 }
 
-proto_json!(both GetTypeAtLocationsParams {
+json_struct!("api" GetTypeAtLocationsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     locations: "locations" plain,
 });
 
-// Go: proto.go:1671 GetTypeAtPositionParams
+// Go: proto.go:1914 GetTypeAtPositionParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtPositionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub position: u32,
 }
 
-proto_json!(both GetTypeAtPositionParams {
+json_struct!("api" GetTypeAtPositionParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
     position: "position" plain,
 });
 
-// Go: proto.go:1678 GetTypesAtPositionsParams
+// Go: proto.go:1921 GetTypesAtPositionsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypesAtPositionsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub positions: Vec<u32>,
 }
 
-proto_json!(both GetTypesAtPositionsParams {
+json_struct!("api" GetTypesAtPositionsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
     positions: "positions" plain,
 });
 
-// Go: proto.go:1685 ImportAdderActionKind (tsgo#3881)
+// Go: proto.go:1928 ImportAdderActionKind (tsgo#3881)
 // PORT: a Go string type, a newtype as the handles are (see `handle_json!`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ImportAdderActionKind(pub String);
 
-handle_json!(string: ImportAdderActionKind);
+handle_json!(ImportAdderActionKind "api.ImportAdderActionKind");
 
-// Go: proto.go:1688 ImportAdderActionKindImportSymbol (tsgo#3881)
+// Go: proto.go:1931 ImportAdderActionKindImportSymbol (tsgo#3881)
 pub const IMPORT_ADDER_ACTION_KIND_IMPORT_SYMBOL: &str = "importSymbol";
 
-// Go: proto.go:1737 ImportAdderAction (tsgo#3881)
+// Go: proto.go:1934 ImportAdderAction (tsgo#3881)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImportAdderAction {
     pub kind: ImportAdderActionKind,
@@ -4664,29 +4257,29 @@ pub struct ImportAdderAction {
     pub is_valid_type_only_use_site: Option<bool>,
 }
 
-proto_json!(both ImportAdderAction {
+json_struct!("api" ImportAdderAction {
     kind: "kind" plain,
     symbol: "symbol" omitempty,
     is_valid_type_only_use_site: "isValidTypeOnlyUseSite" omitempty,
 });
 
-// Go: proto.go:1697 GetImportAdderEditsParams (tsgo#3881)
+// Go: proto.go:1940 GetImportAdderEditsParams (tsgo#3881)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetImportAdderEditsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub actions: Vec<ImportAdderAction>,
 }
 
-proto_json!(both GetImportAdderEditsParams {
+json_struct!("api" GetImportAdderEditsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
     actions: "actions" plain,
 });
 
-// Go: proto.go:1704 TextEdit (tsgo#3881)
+// Go: proto.go:1947 TextEdit (tsgo#3881)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEdit {
     pub pos: i32,
@@ -4694,24 +4287,24 @@ pub struct TextEdit {
     pub new_text: String,
 }
 
-proto_json!(marshal TextEdit {
+json_struct!("api" TextEdit {
     pos: "pos" plain,
     end: "end" plain,
     new_text: "newText" plain,
 });
 
 // TypeToTypeNodeParams are the parameters for the typeToTypeNode method.
-// Go: proto.go:1711 TypeToTypeNodeParams
+// Go: proto.go:1954 TypeToTypeNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypeToTypeNodeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub location: NodeHandle,
     pub flags: i32,
 }
 
-proto_json!(both TypeToTypeNodeParams {
+json_struct!("api" TypeToTypeNodeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
@@ -4719,19 +4312,143 @@ proto_json!(both TypeToTypeNodeParams {
     flags: "flags" omitempty,
 });
 
+// Go: proto.go:1962 SymbolToStringParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SymbolToStringParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub symbol: SymbolReference,
+    pub location: NodeHandle,
+    pub meaning: Option<u32>,
+    pub flags: Option<u32>,
+}
+
+json_struct!("api" SymbolToStringParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    symbol: "symbol" plain,
+    location: "location" omitempty,
+    meaning: "meaning" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1971 SymbolToNodeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SymbolToNodeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub symbol: SymbolReference,
+    pub meaning: u32,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" SymbolToNodeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    symbol: "symbol" plain,
+    meaning: "meaning" plain,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1980 SignatureToStringParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SignatureToStringParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub signature: SignatureID,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" SignatureToStringParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    signature: "signature" plain,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1988 SymbolToDeclarationParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SymbolToDeclarationParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub symbol: SymbolReference,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" SymbolToDeclarationParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    symbol: "symbol" plain,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1996 IndexInfoToIndexSignatureDeclarationParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IndexInfoToIndexSignatureDeclarationParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub key_type: TypeID,
+    pub value_type: TypeID,
+    pub is_readonly: bool,
+    pub declaration: NodeHandle,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" IndexInfoToIndexSignatureDeclarationParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    key_type: "keyType" plain,
+    value_type: "valueType" plain,
+    is_readonly: "isReadonly" omitempty,
+    declaration: "declaration" omitempty,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:2007 TypePredicateToStringParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TypePredicateToStringParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub kind: i32,
+    pub parameter_name: String,
+    pub parameter_index: i32,
+    pub type_: TypeID,
+    pub location: NodeHandle,
+    pub flags: Option<u32>,
+}
+
+json_struct!("api" TypePredicateToStringParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    kind: "kind" plain,
+    parameter_name: "parameterName" omitempty,
+    parameter_index: "parameterIndex" omitempty,
+    type_: "type" omitempty,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
 // SignatureToSignatureDeclarationParams are the parameters for the signatureToSignatureDeclaration method.
-// Go: proto.go:1720 SignatureToSignatureDeclarationParams
+// Go: proto.go:2019 SignatureToSignatureDeclarationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignatureToSignatureDeclarationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
     pub kind: i32,
     pub location: NodeHandle,
     pub flags: i32,
 }
 
-proto_json!(both SignatureToSignatureDeclarationParams {
+json_struct!("api" SignatureToSignatureDeclarationParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     signature: "signature" plain,
@@ -4741,54 +4458,111 @@ proto_json!(both SignatureToSignatureDeclarationParams {
 });
 
 // PrintNodeParams are the parameters for the printNode method.
-// Go: proto.go:1730 PrintNodeParams
+// Go: proto.go:2045 PrintNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PrintNodeParams {
     pub data: String, // base64-encoded binary AST data
     pub preserve_source_newlines: bool,
     pub never_ascii_escape: bool,
     pub terminate_unterminated_literals: bool,
+    // PORT: Go `map[int]*T`. A name that is no number is an error in
+    // `node_index_map`, not in the JSON reader.
+    pub emit_nodes: IndexMap<String, Option<PrintEmitNode>>,
+    // OriginalFiles are the source files containing the nodes referenced by OriginalNodes.
+    pub original_files: Vec<SourceFileDescriptor>,
+    // OriginalNodes maps encoded node indices to the parsed nodes they were created from.
+    pub original_nodes: IndexMap<String, Option<PrintOriginalNode>>,
 }
 
-proto_json!(both PrintNodeParams {
+json_struct!("api" PrintNodeParams {
     data: "data" plain,
     preserve_source_newlines: "preserveSourceNewlines" omitempty,
     never_ascii_escape: "neverAsciiEscape" omitempty,
     terminate_unterminated_literals: "terminateUnterminatedLiterals" omitempty,
+    emit_nodes: "emitNodes" omitempty,
+    original_files: "originalFiles" omitempty,
+    original_nodes: "originalNodes" omitempty,
 });
 
-// Go: proto.go:1737 EmitParams (tsgo#4699)
+// PrintOriginalNode identifies a parsed node by the index of its source file in
+// PrintNodeParams.OriginalFiles and its index within that file.
+// Go: proto.go:2059 PrintOriginalNode
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintOriginalNode {
+    pub file: u32,
+    pub index: u32,
+}
+
+json_struct!("api" PrintOriginalNode {
+    file: "file" plain,
+    index: "index" plain,
+});
+
+// PrintEmitNode carries the EmitFlags and synthetic comments a client attaches to a
+// specific node (by index) via EmitContext before printing.
+// Go: proto.go:2030 PrintEmitNode
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintEmitNode {
+    pub emit_flags: u32,
+    pub leading_comments: Vec<PrintSynthesizedComment>,
+    pub trailing_comments: Vec<PrintSynthesizedComment>,
+}
+
+json_struct!("api" PrintEmitNode {
+    emit_flags: "emitFlags" omitempty,
+    leading_comments: "leadingComments" omitempty,
+    trailing_comments: "trailingComments" omitempty,
+});
+
+// PrintSynthesizedComment is a synthetic comment attached to a node via EmitContext
+// Go: proto.go:2037 PrintSynthesizedComment
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintSynthesizedComment {
+    pub kind: i32,
+    pub text: String,
+    pub has_trailing_new_line: bool,
+    pub has_leading_new_line: bool,
+}
+
+json_struct!("api" PrintSynthesizedComment {
+    kind: "kind" plain,
+    text: "text" plain,
+    has_trailing_new_line: "hasTrailingNewLine" omitempty,
+    has_leading_new_line: "hasLeadingNewLine" omitempty,
+});
+
+// Go: proto.go:2064 EmitParams (tsgo#4699)
 // PORT: Go `*uint32` is `Option<u32>`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub emit_only: Option<u32>,
 }
 
-proto_json!(both EmitParams {
+json_struct!("api" EmitParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     emit_only: "emitOnly" omitempty,
 });
 
-// Go: proto.go:1743 SelectedFilesEmitParams (tsgo#4699)
+// Go: proto.go:2070 SelectedFilesEmitParams (tsgo#4699)
 // PORT: Go tells a nil `Files` (absent or `null`) from an empty one, so it
 // is `Option<Vec>`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SelectedFilesEmitParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub files: Option<Vec<DocumentIdentifier>>,
 }
 
-proto_json!(both SelectedFilesEmitParams {
+json_struct!("api" SelectedFilesEmitParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     files: "files" plain,
 });
 
-// Go: proto.go:1749 EmitResponse (tsgo#4699)
+// Go: proto.go:2076 EmitResponse (tsgo#4699)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitResponse {
     pub emit_skipped: bool,
@@ -4800,14 +4574,14 @@ pub struct EmitResponse {
     pub emitted_files_contents: Vec<String>,
 }
 
-proto_json!(marshal EmitResponse {
+json_struct!("api" EmitResponse {
     emit_skipped: "emitSkipped" plain,
     diagnostics: "diagnostics" plain,
     emitted_files: "emittedFiles" plain,
     emitted_files_contents: "emittedFilesContents" plain,
 });
 
-// Go: proto.go:1758 EmitOutputFile (tsgo#4699)
+// Go: proto.go:2085 EmitOutputFile (tsgo#4699)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitOutputFile {
     pub file_name: String,
@@ -4815,13 +4589,13 @@ pub struct EmitOutputFile {
     pub source_file_name: Option<String>,
 }
 
-proto_json!(marshal EmitOutputFile {
+json_struct!("api" EmitOutputFile {
     file_name: "fileName" plain,
     text: "text" plain,
     source_file_name: "sourceFileName" omitempty,
 });
 
-// Go: proto.go:1764 EmitOutputResponse (tsgo#4699)
+// Go: proto.go:2091 EmitOutputResponse (tsgo#4699)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitOutputResponse {
     pub emit_skipped: bool,
@@ -4829,38 +4603,38 @@ pub struct EmitOutputResponse {
     pub output_files: Vec<EmitOutputFile>,
 }
 
-proto_json!(marshal EmitOutputResponse {
+json_struct!("api" EmitOutputResponse {
     emit_skipped: "emitSkipped" plain,
     diagnostics: "diagnostics" plain,
     output_files: "outputFiles" plain,
 });
 
 // CheckerTypeParams are parameters for checker methods that operate on a type.
-// Go: proto.go:1780 CheckerTypeParams
+// Go: proto.go:2098 CheckerTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
-proto_json!(both CheckerTypeParams {
+json_struct!("api" CheckerTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
 });
 
 // GetPropertyOfTypeParams are parameters for getPropertyOfType (a named property of a type).
-// Go: proto.go:1787 GetPropertyOfTypeParams
+// Go: proto.go:2105 GetPropertyOfTypeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetPropertyOfTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub name: String,
 }
 
-proto_json!(both GetPropertyOfTypeParams {
+json_struct!("api" GetPropertyOfTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
@@ -4871,12 +4645,12 @@ proto_json!(both GetPropertyOfTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetIndexInfoOfTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub kind: i32,
 }
 
-proto_json!(both GetIndexInfoOfTypeParams {
+json_struct!("api" GetIndexInfoOfTypeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     type_: "type" plain,
@@ -4884,31 +4658,59 @@ proto_json!(both GetIndexInfoOfTypeParams {
 });
 
 // CheckerNodeParams are parameters for checker methods that operate on a node location.
-// Go: proto.go:1810 CheckerNodeParams
+// Go: proto.go:2128 CheckerNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerNodeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
-proto_json!(both CheckerNodeParams {
+json_struct!("api" CheckerNodeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     location: "location" plain,
 });
 
+// Go: proto.go:2134 IsValidPropertyAccessParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IsValidPropertyAccessParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub location: NodeHandle,
+    pub property_name: String,
+}
+
+json_struct!("api" IsValidPropertyAccessParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    location: "location" plain,
+    property_name: "propertyName" plain,
+});
+
+// Go: proto.go:2141 ParameterPropertySymbolsResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParameterPropertySymbolsResponse {
+    pub parameter: Option<SymbolResponse>,
+    pub property: Option<SymbolResponse>,
+}
+
+json_struct!("api" ParameterPropertySymbolsResponse {
+    parameter: "parameter" plain,
+    property: "property" plain,
+});
+
 // GetMemberInModuleExportsParams are parameters for getMemberInModuleExports.
-// Go: proto.go:1839 GetMemberInModuleExportsParams
+// Go: proto.go:2120 GetMemberInModuleExportsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetMemberInModuleExportsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub symbol: SymbolReference,
     pub name: String,
 }
 
-proto_json!(both GetMemberInModuleExportsParams {
+json_struct!("api" GetMemberInModuleExportsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     symbol: "symbol" plain,
@@ -4916,15 +4718,15 @@ proto_json!(both GetMemberInModuleExportsParams {
 });
 
 // CheckerSymbolParams are parameters for checker methods that operate on a symbol.
-// Go: proto.go:1854 CheckerSymbolParams
+// Go: proto.go:2147 CheckerSymbolParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerSymbolParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub symbol: SymbolReference,
 }
 
-proto_json!(both CheckerSymbolParams {
+json_struct!("api" CheckerSymbolParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     symbol: "symbol" plain,
@@ -4932,35 +4734,35 @@ proto_json!(both CheckerSymbolParams {
 
 // JSDocTagInfo is a single JSDoc tag, mirroring Strada's JSDocTagInfo but with the tag text
 // rendered as a plain string rather than SymbolDisplayPart[].
-// Go: proto.go:1825 JSDocTagInfo
+// Go: proto.go:2155 JSDocTagInfo
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JSDocTagInfo {
     pub name: String,
     pub text: String,
 }
 
-proto_json!(marshal JSDocTagInfo {
+json_struct!("api" JSDocTagInfo {
     name: "name" plain,
     text: "text" omitempty,
 });
 
 // CheckerSignatureParams are parameters for checker methods that operate on a signature.
-// Go: proto.go:1831 CheckerSignatureParams
+// Go: proto.go:2161 CheckerSignatureParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerSignatureParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
 }
 
-proto_json!(both CheckerSignatureParams {
+json_struct!("api" CheckerSignatureParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     signature: "signature" plain,
 });
 
 // TypePredicateResponse is the response for getTypePredicateOfSignature.
-// Go: proto.go:1838 TypePredicateResponse
+// Go: proto.go:2168 TypePredicateResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypePredicateResponse {
     pub kind: i32,
@@ -4969,7 +4771,7 @@ pub struct TypePredicateResponse {
     pub type_: Option<TypeResponse>,
 }
 
-proto_json!(marshal TypePredicateResponse {
+json_struct!("api" TypePredicateResponse {
     kind: "kind" plain,
     parameter_index: "parameterIndex" plain,
     parameter_name: "parameterName" omitempty,
@@ -4977,7 +4779,7 @@ proto_json!(marshal TypePredicateResponse {
 });
 
 // IndexInfoResponse represents a single index signature.
-// Go: proto.go:1846 IndexInfoResponse
+// Go: proto.go:2176 IndexInfoResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IndexInfoResponse {
     pub key_type: TypeResponse,
@@ -4986,7 +4788,7 @@ pub struct IndexInfoResponse {
     pub declaration: NodeHandle,
 }
 
-proto_json!(marshal IndexInfoResponse {
+json_struct!("api" IndexInfoResponse {
     key_type: "keyType" plain,
     value_type: "valueType" plain,
     is_readonly: "isReadonly" omitempty,
@@ -4995,90 +4797,53 @@ proto_json!(marshal IndexInfoResponse {
 
 // SourceFileResponse contains the binary-encoded AST data for a source file.
 // The Data field is base64-encoded binary data in the encoder's format.
-// Go: proto.go:1855 SourceFileResponse
+// Go: proto.go:2185 SourceFileResponse
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceFileResponse {
     // Data is the base64-encoded binary AST data in the encoder's format.
     pub data: String,
 }
 
-// Go: the v2 default struct marshal (`data` is `plain`).
-// PERF: (apiperf1) `data` is base64 text, which has no byte that JSON
-// escapes, so `PlainJsonText` copies it as it is. The string marshal of
-// each char was 12% of an API createSourceFile loop of a 260 KB file.
-impl MarshalerTo for SourceFileResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "data", &PlainJsonText(&self.data))?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-/// PERF: (apiperf1) the string marshal of a text that may need no JSON
-/// escape (`SourceFileResponse.data`). When every byte is ASCII and none is
-/// a control character, `"` or `\`, the string marshal writes the text as
-/// it is between quotes, so this copies it at once. Other text takes the
-/// string marshal.
-struct PlainJsonText<'a>(&'a str);
-
-impl MarshalerTo for PlainJsonText<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        // A fold over each chunk, with no early exit inside it, so the test
-        // is vector code.
-        let plain = self.0.as_bytes().chunks(64).all(|chunk| {
-            chunk.iter().fold(true, |plain, &b| {
-                plain & (b >= 0x20) & (b < 0x80) & (b != b'"') & (b != b'\\')
-            })
-        });
-        if !plain {
-            return self.0.marshal_json_to(enc);
-        }
-        enc.reserve(self.0.len() + 2);
-        enc.push('"');
-        enc.push_str(self.0);
-        enc.push('"');
-        Ok(())
-    }
-}
+json_struct!("api" SourceFileResponse {
+    data: "data" plain,
+});
 
 // GetDiagnosticsParams are parameters for per-file diagnostic methods.
-// Go: proto.go:1861 GetDiagnosticsParams
+// Go: proto.go:2191 GetDiagnosticsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 // PORT: Go `Files []DocumentIdentifier` is `Option`: `None` is a nil slice
 // (no `files`, or `null`) and `Some(vec![])` is `[]`. `getDiagnostics`
 // tells them apart.
 pub struct GetDiagnosticsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub files: Option<Vec<DocumentIdentifier>>,
 }
 
-proto_json!(both GetDiagnosticsParams {
+json_struct!("api" GetDiagnosticsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     files: "files" omitempty,
 });
 
 // GetProjectDiagnosticsParams are parameters for project-wide diagnostic methods.
-// Go: proto.go:1868 GetProjectDiagnosticsParams
+// Go: proto.go:2198 GetProjectDiagnosticsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetProjectDiagnosticsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
 }
 
-proto_json!(both GetProjectDiagnosticsParams {
+json_struct!("api" GetProjectDiagnosticsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
 });
 
 // DiagnosticResponse is the API response for a single diagnostic.
-// Go: proto.go:1874 DiagnosticResponse
+// Go: proto.go:2204 DiagnosticResponse
 // PORT: `Default` is written below; `diagnostics.Category` has none in the
 // port.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DiagnosticResponse {
     // FileName is the path of the file this diagnostic belongs to, if any.
     pub file_name: String,
@@ -5110,113 +4875,22 @@ pub struct DiagnosticResponse {
     pub related_information: Vec<DiagnosticResponse>,
 }
 
-impl MarshalerTo for DiagnosticResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field_omitempty(enc, &mut first, "fileName", &self.file_name)?;
-        marshal_field(enc, &mut first, "pos", &self.pos)?;
-        marshal_field(enc, &mut first, "end", &self.end)?;
-        marshal_field_omitempty(enc, &mut first, "startPosition", &self.start_position)?;
-        marshal_field_omitempty(enc, &mut first, "endPosition", &self.end_position)?;
-        marshal_field_omitempty(enc, &mut first, "sourceLines", &self.source_lines)?;
-        marshal_field(enc, &mut first, "code", &self.code)?;
-        // PORT: `diagnostics.Category` is a Go int32 type; it writes as a number.
-        marshal_field(enc, &mut first, "category", &self.category.0)?;
-        marshal_field_omitempty(enc, &mut first, "source", &self.source)?;
-        marshal_field(enc, &mut first, "text", &self.text)?;
-        marshal_field_omitzero(
-            enc,
-            &mut first,
-            "reportsUnnecessary",
-            &self.reports_unnecessary,
-        )?;
-        marshal_field_omitzero(
-            enc,
-            &mut first,
-            "reportsDeprecated",
-            &self.reports_deprecated,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "messageChain", &self.message_chain)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "relatedInformation",
-            &self.related_information,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-// PORT: Go `diagnostics.Category` is a Go int32 type; the Go zero value is
-// `CategoryWarning`.
-impl Default for DiagnosticResponse {
-    fn default() -> Self {
-        DiagnosticResponse {
-            file_name: String::new(),
-            pos: 0,
-            end: 0,
-            start_position: None,
-            end_position: None,
-            source_lines: Vec::new(),
-            code: 0,
-            category: crate::diagnostics::Category::Warning,
-            source: String::new(),
-            text: String::new(),
-            reports_unnecessary: false,
-            reports_deprecated: false,
-            message_chain: Vec::new(),
-            related_information: Vec::new(),
-        }
-    }
-}
-
-// PORT: the Go v2 default struct unmarshal of `DiagnosticResponse`
-// (`CreateProgramOptions.ConfigFileParsingDiagnostics`, ts#63950).
-impl UnmarshalerFrom for DiagnosticResponse {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.DiagnosticResponse", |name, dec| {
-            match name {
-                "fileName" => json_unmarshal_decode(dec, &mut self.file_name)?,
-                "pos" => json_unmarshal_decode(dec, &mut self.pos)?,
-                "end" => json_unmarshal_decode(dec, &mut self.end)?,
-                "startPosition" => json_unmarshal_decode(dec, &mut self.start_position)?,
-                "endPosition" => json_unmarshal_decode(dec, &mut self.end_position)?,
-                "sourceLines" => json_unmarshal_decode(dec, &mut self.source_lines)?,
-                "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                "category" => {
-                    // Go `diagnostics.Category` is an int32 type: any int32
-                    // is kept (diagnostics/diagnostics.go:18), and an error
-                    // names that type.
-                    let mut category: i32 = 0;
-                    json_unmarshal_decode(dec, &mut category).map_err(
-                        |err| match SemanticError::of(&err) {
-                            Some(mut s) => {
-                                s.go_type = "diagnostics.Category".to_string();
-                                s.into_json_error()
-                            }
-                            None => err,
-                        },
-                    )?;
-                    self.category = crate::diagnostics::Category(category);
-                }
-                "source" => json_unmarshal_decode(dec, &mut self.source)?,
-                "text" => json_unmarshal_decode(dec, &mut self.text)?,
-                "reportsUnnecessary" => json_unmarshal_decode(dec, &mut self.reports_unnecessary)?,
-                "reportsDeprecated" => json_unmarshal_decode(dec, &mut self.reports_deprecated)?,
-                "messageChain" => json_unmarshal_decode(dec, &mut self.message_chain)?,
-                "relatedInformation" => json_unmarshal_decode(dec, &mut self.related_information)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = DiagnosticResponse::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" DiagnosticResponse {
+    file_name: "fileName" omitempty,
+    pos: "pos" plain,
+    end: "end" plain,
+    start_position: "startPosition" omitempty,
+    end_position: "endPosition" omitempty,
+    source_lines: "sourceLines" omitempty,
+    code: "code" plain,
+    category: "category" plain,
+    source: "source" omitempty,
+    text: "text" plain,
+    reports_unnecessary: "reportsUnnecessary" omitzero,
+    reports_deprecated: "reportsDeprecated" omitzero,
+    message_chain: "messageChain" omitempty,
+    related_information: "relatedInformation" omitempty,
+});
 
 // Go: proto.go DiagnosticResponse.ToDiagnostic (ts#63950)
 impl DiagnosticResponse {
@@ -5249,7 +4923,7 @@ pub struct DiagnosticPositionResponse {
     pub character: i32,
 }
 
-proto_json!(both DiagnosticPositionResponse {
+json_struct!("api" DiagnosticPositionResponse {
     line: "line" plain,
     character: "character" plain,
 });
@@ -5261,7 +4935,7 @@ pub struct DiagnosticSourceLineResponse {
     pub text: String,
 }
 
-proto_json!(both DiagnosticSourceLineResponse {
+json_struct!("api" DiagnosticSourceLineResponse {
     line: "line" plain,
     text: "text" plain,
 });
@@ -5304,7 +4978,7 @@ fn diagnostic_source_lines(
     result
 }
 
-// Go: proto.go:1944 NewDiagnosticResponse
+// Go: proto.go:2274 NewDiagnosticResponse
 // NewDiagnosticResponse converts an ast.Diagnostic to a DiagnosticResponse.
 pub fn new_diagnostic_response(d: &Diagnostic) -> DiagnosticResponse {
     new_diagnostic_response_wrapped(diagnosticwriter::wrap_ast_diagnostic(d))
@@ -5387,7 +5061,7 @@ fn new_diagnostic_response_wrapped(d: diagnosticwriter::AstDiagnostic<'_>) -> Di
     resp
 }
 
-// Go: proto.go:2015 NewDiagnosticResponses
+// Go: proto.go:2345 NewDiagnosticResponses
 // NewDiagnosticResponses converts a slice of ast.Diagnostics to DiagnosticResponses.
 pub fn new_diagnostic_responses(diags: &[Diagnostic]) -> Vec<DiagnosticResponse> {
     if diags.is_empty() {
@@ -5400,66 +5074,39 @@ pub fn new_diagnostic_responses(diags: &[Diagnostic]) -> Vec<DiagnosticResponse>
     result
 }
 
-// Go: proto.go:2026 unmarshalPayload
+// Go: proto.go:2356 unmarshalPayload
 pub fn unmarshal_payload(
     method: &str,
     payload: impl AsRef<[u8]>,
-) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-    let Some(unmarshaler) = UNMARSHALERS.get(&Method(Cow::Owned(method.to_string()))) else {
+) -> Result<Option<AnyValue>, GoError> {
+    let Some((_, params)) = PARAMS.iter().find(|(m, _)| m.0 == method) else {
         return Err(errors::new(format!(
             "unknown API method {}",
             strconv::quote(method)
         )));
     };
-    unmarshaler(payload.as_ref())
+    match params {
+        Some(ty) => unmarshal_params(payload.as_ref(), ty.default_value()).map(Some),
+        None => Ok(None),
+    }
 }
 
-// Go: proto.go:2034 unmarshallerFor
+// Go: proto.go:2364 unmarshallerFor
 // `unmarshal_root` is Go `json.Unmarshal` with the v2 error text.
-// PORT: the decode and the error text are `unmarshal_params`, so each `T`
-// adds only its zero value and the box.
-pub fn unmarshaller_for<T: UnmarshalerFrom + Default + AnyValue>(
-    data: &[u8],
-) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-    let mut v = Box::new(T::default());
-    unmarshal_params(data, &mut *v, std::any::type_name::<T>())?;
-    Ok(Some(v))
-}
-
-// The body of `unmarshaller_for` for a value whose type is erased.
-// `rust_type` is the `std::any::type_name` of the value's type.
-#[inline(never)]
-fn unmarshal_params(
-    data: &[u8],
-    v: &mut dyn UnmarshalerFrom,
-    rust_type: &'static str,
-) -> Result<(), GoError> {
-    if let Err(err) = json_ext::unmarshal_root_dyn(data, v, rust_type) {
+fn unmarshal_params(data: &[u8], mut params: AnyValue) -> Result<AnyValue, GoError> {
+    if let Err(err) = unmarshal_root_dyn(data, params.as_mut()) {
         let err = errors::from_value(err);
         return Err(errors::errorf(
             format!(
                 "failed to unmarshal *{}: {}",
-                json_ext::go_type_string(rust_type),
+                json_shape::go_type(params.as_ref().shape()),
                 err.error()
             ),
             vec![err],
         ));
     }
-    Ok(())
+    Ok(params)
 }
-
-// Go: proto.go:2042 noParams
-pub fn no_params(data: &[u8]) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-    let _ = data;
-    Ok(None)
-}
-
-// PORT: the JSON form of `core.CompilerOptions` (`CompilerOptionsJSON`,
-// `TypeAcquisitionJSON` and the `CompilerOptions` decode) and
-// `marshal_field_omitempty` live in `crate::options_json`, so the compiler
-// side (content mappers) does not depend on `api`. Go keeps them in `core`
-// (struct tags) and in the json package.
-pub use crate::options_json::{CompilerOptionsJSON, TypeAcquisitionJSON, marshal_field_omitempty};
 
 #[cfg(test)]
 mod source_file_response_tests {
@@ -5485,53 +5132,12 @@ mod source_file_response_tests {
 }
 
 #[cfg(test)]
-mod config_file_response_tests {
-    use super::*;
-    use crate::frontend::tsoptions::new_parsed_command_line;
-    use crate::frontend::tspath::ComparePathsOptions;
-    use std::rc::Rc;
-
-    // Go NewConfigFileResponse reads `p.Errors` (api/proto.go:996), where
-    // checkSourceFilesBelongToPath (tsoptions/parsedcommandline.go:181)
-    // appended TS6059 when the project's program read
-    // `CommonSourceDirectory` (projfix1 skeptic: a referenced project with
-    // outDir, `rootDir: src` and a file outside src gives
-    // `parsedCommandLine.errors: [TS6059]` in Go N's createSnapshot).
-    #[test]
-    fn errors_hold_the_common_source_directory_errors_like_go() {
-        let command_line = new_parsed_command_line(
-            Rc::new(CompilerOptions {
-                root_dir: "/p/src".to_string(),
-                out_dir: "/p/out".to_string(),
-                ..Default::default()
-            }),
-            vec!["/p/src/a.ts".to_string(), "/p/extra.ts".to_string()],
-            None,
-            ComparePathsOptions {
-                use_case_sensitive_file_names: true,
-                current_directory: "/p".to_string(),
-            },
-        );
-        let codes = |command_line| {
-            new_config_file_response(Some(command_line))
-                .expect("a response")
-                .errors
-                .iter()
-                .map(|error| error.code)
-                .collect::<Vec<_>>()
-        };
-        assert!(codes(&command_line).is_empty());
-        assert_eq!(command_line.common_source_directory(), "/p/src/");
-        assert_eq!(codes(&command_line), [6059]);
-    }
-}
-
-#[cfg(test)]
 mod unmarshal_error_tests {
     use super::*;
+    use crate::frontend::json_shape::Shaped;
 
-    fn err_text<T: UnmarshalerFrom + Default + AnyValue>(data: &str) -> String {
-        unmarshaller_for::<T>(data.as_bytes())
+    fn err_text<T: Shaped<Json> + Send + 'static>(data: &str) -> String {
+        unmarshal_params(data.as_bytes(), AnyValue::default_of::<T>())
             .expect_err("want an error")
             .error()
     }
@@ -5543,6 +5149,12 @@ mod unmarshal_error_tests {
         assert_eq!(
             err_text::<GetSymbolAtPositionParams>(
                 r#"{"snapshot":1,"project":"p","file":"a.ts","position":"x"}"#
+            ),
+            r#"failed to unmarshal *api.GetSymbolAtPositionParams: json: cannot unmarshal JSON string into Go project.Handle within "/project""#
+        );
+        assert_eq!(
+            err_text::<GetSymbolAtPositionParams>(
+                r#"{"snapshot":1,"project":1,"file":"a.ts","position":"x"}"#
             ),
             r#"failed to unmarshal *api.GetSymbolAtPositionParams: json: cannot unmarshal JSON string into Go uint32 within "/position""#
         );
@@ -5574,7 +5186,7 @@ mod unmarshal_error_tests {
             let mut options = CreateProgramOptions::default();
             crate::frontend::json_ext::unmarshal_root(data.as_bytes(), &mut options)
                 .map(|()| options.config_file_parsing_diagnostics[0].category)
-                .map_err(|err| err.message)
+                .map_err(|err| err.to_string())
         };
         assert_eq!(decode("1"), Ok(crate::diagnostics::Category::Error));
         assert_eq!(decode("999"), Ok(crate::diagnostics::Category(999)));
@@ -5589,7 +5201,7 @@ mod unmarshal_error_tests {
     }
 
     // tsgo#4849: the client sends back the `compilerOptions` that the API
-    // wrote (`CompilerOptionsJSON`). Decoding them and writing them again
+    // wrote . Decoding them and writing them again
     // gives the same text. The options are those of the hono-ext traces.
     // ts#64159: they decode as `RawCompilerOptions`; the finalized options
     // (absolute paths here) also write the same text.
@@ -5599,9 +5211,11 @@ mod unmarshal_error_tests {
         let data = format!(
             r#"{{"fileName":"/p/src/a.ts","options":{{"compilerOptions":{options},"reportDiagnostics":true}}}}"#
         );
-        let parsed = unmarshaller_for::<TranspileFromFileParams>(data.as_bytes())
-            .expect("valid params")
-            .expect("params value");
+        let parsed = unmarshal_params(
+            data.as_bytes(),
+            AnyValue::default_of::<TranspileFromFileParams>(),
+        )
+        .expect("valid params");
         let params = parsed
             .downcast_ref::<TranspileFromFileParams>()
             .expect("TranspileFromFileParams");
@@ -5617,9 +5231,7 @@ mod unmarshal_error_tests {
         let compiler_options = tsoptions::finalize_raw_compiler_options(&input.values, "/cwd");
         assert_eq!(compiler_options.module, ModuleKind(6));
         assert_eq!(compiler_options.strict, Tristate::True);
-        let written =
-            crate::frontend::json::json_marshal(&CompilerOptionsJSON(&compiler_options), &[])
-                .expect("marshal");
+        let written = crate::frontend::json::json_marshal(&compiler_options, &[]).expect("marshal");
         assert_eq!(written, options);
     }
 
@@ -5668,8 +5280,7 @@ mod unmarshal_error_tests {
         let raw = decode(r#"{"plugins":[{"name":"x"},"y",5,null,[]]}"#);
         let options = tsoptions::finalize_raw_compiler_options(&raw.values, "/project");
         assert_eq!(
-            crate::frontend::json::json_marshal(&CompilerOptionsJSON(&options), &[])
-                .expect("marshal"),
+            crate::frontend::json::json_marshal(&options, &[]).expect("marshal"),
             r#"{"plugins":[{"name":""},{"name":""},{"name":""},{"name":""},{"name":""}]}"#
         );
 
@@ -5684,3 +5295,87 @@ mod unmarshal_error_tests {
         );
     }
 }
+
+// ---- the response of getDefaultFormatCodeSettings --------------------------
+
+// Go: ls/lsutil/userpreferences_generated.go:43 EditorSettings
+json_struct!("lsutil" EditorSettings {
+    base_indent_size: "baseIndentSize" omitempty goint,
+    convert_tabs_to_spaces: "convertTabsToSpaces" omitempty,
+    indent_size: "indentSize" omitempty goint,
+    indent_style: "indentStyle" omitempty,
+    new_line_character: "newLineCharacter" omitempty,
+    tab_size: "tabSize" omitempty goint,
+    trim_trailing_whitespace: "trimTrailingWhitespace" omitempty,
+});
+
+// Go: ls/lsutil/userpreferences_generated.go:53 FormatCodeSettings
+json_struct!("lsutil" FormatCodeSettings {
+    editor_settings: "" inline,
+    indent_multi_line_object_literal_beginning_on_blank_line:
+        "indentMultiLineObjectLiteralBeginningOnBlankLine" omitempty,
+    indent_switch_case: "indentSwitchCase" omitempty,
+    insert_space_after_comma_delimiter: "insertSpaceAfterCommaDelimiter" omitempty,
+    insert_space_after_constructor: "insertSpaceAfterConstructor" omitempty,
+    insert_space_after_function_keyword_for_anonymous_functions:
+        "insertSpaceAfterFunctionKeywordForAnonymousFunctions" omitempty,
+    insert_space_after_keywords_in_control_flow_statements:
+        "insertSpaceAfterKeywordsInControlFlowStatements" omitempty,
+    insert_space_after_opening_and_before_closing_empty_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingEmptyBraces" omitempty,
+    insert_space_after_opening_and_before_closing_jsx_expression_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces" omitempty,
+    insert_space_after_opening_and_before_closing_nonempty_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces" omitempty,
+    insert_space_after_opening_and_before_closing_nonempty_brackets:
+        "insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets" omitempty,
+    insert_space_after_opening_and_before_closing_nonempty_parenthesis:
+        "insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis" omitempty,
+    insert_space_after_opening_and_before_closing_template_string_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces" omitempty,
+    insert_space_after_semicolon_in_for_statements:
+        "insertSpaceAfterSemicolonInForStatements" omitempty,
+    insert_space_after_type_assertion: "insertSpaceAfterTypeAssertion" omitempty,
+    insert_space_before_and_after_binary_operators:
+        "insertSpaceBeforeAndAfterBinaryOperators" omitempty,
+    insert_space_before_function_parenthesis: "insertSpaceBeforeFunctionParenthesis" omitempty,
+    insert_space_before_type_annotation: "insertSpaceBeforeTypeAnnotation" omitempty,
+    place_open_brace_on_new_line_for_control_blocks:
+        "placeOpenBraceOnNewLineForControlBlocks" omitempty,
+    place_open_brace_on_new_line_for_functions:
+        "placeOpenBraceOnNewLineForFunctions" omitempty,
+    semicolons: "semicolons" omitempty,
+});
+
+/// A preference that Go keeps as a string. The API only writes it.
+macro_rules! written_as_text {
+    ($ty:ident, $name:literal, |$value:ident| $text:expr) => {
+        impl Custom<Json> for $ty {
+            const NAME: &'static str = $name;
+            fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+                let $value = *self;
+                append_json_quote(enc, $text);
+                Ok(())
+            }
+            fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+                dec.skip_value()
+            }
+        }
+        goport_cell::shape_custom!(Json, $ty);
+    };
+}
+
+written_as_text!(IndentStyle, "lsutil.IndentStyle", |style| {
+    if style == IndentStyle::NONE {
+        "none"
+    } else if style == IndentStyle::BLOCK {
+        "block"
+    } else {
+        "smart"
+    }
+});
+written_as_text!(
+    SemicolonPreference,
+    "lsutil.SemicolonPreference",
+    |semicolons| semicolons.0
+);

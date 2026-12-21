@@ -1,9 +1,6 @@
 //! Port of `transformers/declarations/util.go`.
-//!
-//! These helpers are used by the declaration transformer body. Most of that
-//! body is not ported yet, so some are not called yet.
-#![allow(dead_code)]
 
+use super::diagnostics::is_heritage_clause_type;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitResolver};
 
@@ -28,43 +25,36 @@ pub(crate) fn can_have_literal_initializer(resolver: &dyn EmitResolver, node: No
 }
 
 // Go: transformers/declarations/util.go:25 canProduceDiagnostics
-// PERF: Go chains 23 `ast.Is*` tests. Each one is a pure kind compare, so one
-// kind read and one match give the same result. The arms keep the Go order.
 pub(crate) fn can_produce_diagnostics(node: Node) -> bool {
-    can_produce_diagnostics_kind(node.kind())
+    is_heritage_clause_type(node)
+        || matches!(
+            node.kind(),
+            SyntaxKind::VariableDeclaration
+                | SyntaxKind::PropertyDeclaration
+                | SyntaxKind::PropertySignature
+                | SyntaxKind::BindingElement
+                | SyntaxKind::SetAccessor
+                | SyntaxKind::GetAccessor
+                | SyntaxKind::ConstructSignature
+                | SyntaxKind::CallSignature
+                | SyntaxKind::MethodDeclaration
+                | SyntaxKind::MethodSignature
+                | SyntaxKind::FunctionDeclaration
+                | SyntaxKind::Parameter
+                | SyntaxKind::TypeParameter
+                | SyntaxKind::ImportEqualsDeclaration
+                | SyntaxKind::TypeAliasDeclaration
+                | SyntaxKind::JsTypeAliasDeclaration
+                | SyntaxKind::Constructor
+                | SyntaxKind::IndexSignature
+                | SyntaxKind::PropertyAccessExpression
+                | SyntaxKind::ElementAccessExpression
+                | SyntaxKind::BinaryExpression
+                | SyntaxKind::CallExpression // !!! TODO: JSDoc support (ast.IsJSDocTypeAlias)
+        )
 }
 
-/// `can_produce_diagnostics` of a node of kind `kind`.
-pub(crate) fn can_produce_diagnostics_kind(kind: SyntaxKind) -> bool {
-    matches!(
-        kind,
-        SyntaxKind::VariableDeclaration
-            | SyntaxKind::PropertyDeclaration
-            | SyntaxKind::PropertySignature
-            | SyntaxKind::BindingElement
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::ConstructSignature
-            | SyntaxKind::CallSignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::FunctionDeclaration
-            | SyntaxKind::Parameter
-            | SyntaxKind::TypeParameter
-            | SyntaxKind::ExpressionWithTypeArguments
-            | SyntaxKind::ImportEqualsDeclaration
-            | SyntaxKind::TypeAliasDeclaration
-            | SyntaxKind::JsTypeAliasDeclaration
-            | SyntaxKind::Constructor
-            | SyntaxKind::IndexSignature
-            | SyntaxKind::PropertyAccessExpression
-            | SyntaxKind::ElementAccessExpression
-            | SyntaxKind::BinaryExpression
-            | SyntaxKind::CallExpression // !!! TODO: JSDoc support (ast.IsJSDocTypeAlias)
-    )
-}
-
-// Go: transformers/declarations/util.go:52 canReuseModifierNodes
+// Go: transformers/declarations/util.go:55 canReuseModifierNodes
 pub(crate) fn can_reuse_modifier_nodes(nodes: &[Node]) -> bool {
     for &node in nodes {
         if is_modifier(node) && node.flags().intersects(NodeFlags::REPARSED) {
@@ -74,7 +64,7 @@ pub(crate) fn can_reuse_modifier_nodes(nodes: &[Node]) -> bool {
     true
 }
 
-// Go: transformers/declarations/util.go:61 isDeclarationAndNotVisible
+// Go: transformers/declarations/util.go:64 isDeclarationAndNotVisible
 pub(crate) fn is_declaration_and_not_visible(
     emit_context: &EmitContext,
     resolver: &dyn EmitResolver,
@@ -101,7 +91,7 @@ pub(crate) fn is_declaration_and_not_visible(
     }
 }
 
-// Go: transformers/declarations/util.go:87 getBindingNameVisible
+// Go: transformers/declarations/util.go:90 getBindingNameVisible
 pub(crate) fn get_binding_name_visible(resolver: &dyn EmitResolver, elem: Node) -> bool {
     if is_omitted_expression(elem) {
         return false;
@@ -124,17 +114,10 @@ pub(crate) fn get_binding_name_visible(resolver: &dyn EmitResolver, elem: Node) 
     }
 }
 
-// Go: transformers/declarations/util.go:109 isEnclosingDeclaration
+// Go: transformers/declarations/util.go:112 isEnclosingDeclaration
 pub(crate) fn is_enclosing_declaration(node: Node) -> bool {
-    is_enclosing_declaration_kind(node.kind())
-}
-
-/// `is_enclosing_declaration` of a node of kind `kind`.
-// PERF: emitast2. Each test of Go `isEnclosingDeclaration` is a kind test, so
-// the kind is read once.
-pub(crate) fn is_enclosing_declaration_kind(kind: SyntaxKind) -> bool {
     matches!(
-        kind,
+        node.kind(),
         SyntaxKind::SourceFile
             | SyntaxKind::TypeAliasDeclaration
             | SyntaxKind::JsTypeAliasDeclaration
@@ -144,15 +127,15 @@ pub(crate) fn is_enclosing_declaration_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::IndexSignature
             | SyntaxKind::MappedType
             | SyntaxKind::VariableDeclaration
-    ) || is_function_like_kind(kind)
+    ) || is_function_like(node)
 }
 
-// Go: transformers/declarations/util.go:122 isAlwaysType
+// Go: transformers/declarations/util.go:125 isAlwaysType
 pub(crate) fn is_always_type(node: Node) -> bool {
     node.kind() == SyntaxKind::InterfaceDeclaration
 }
 
-// Go: transformers/declarations/util.go:129 maskModifierFlags
+// Go: transformers/declarations/util.go:132 maskModifierFlags
 pub(crate) fn mask_modifier_flags(
     node: Node,
     modifier_mask: ModifierFlags,
@@ -172,7 +155,7 @@ pub(crate) fn mask_modifier_flags(
     flags
 }
 
-// Go: transformers/declarations/util.go:142 unwrapParenthesizedExpression
+// Go: transformers/declarations/util.go:145 unwrapParenthesizedExpression
 pub(crate) fn unwrap_parenthesized_expression(mut o: Node) -> Node {
     while o.kind() == SyntaxKind::ParenthesizedExpression {
         o = o.expression();
@@ -180,7 +163,7 @@ pub(crate) fn unwrap_parenthesized_expression(mut o: Node) -> Node {
     o
 }
 
-// Go: transformers/declarations/util.go:149 isPrivateMethodTypeParameter
+// Go: transformers/declarations/util.go:152 isPrivateMethodTypeParameter
 // ts#64649: takes the emit resolver, not the host.
 pub(crate) fn is_private_method_type_parameter(resolver: &dyn EmitResolver, node: Node) -> bool {
     node.parent().kind() == SyntaxKind::MethodDeclaration
@@ -189,30 +172,26 @@ pub(crate) fn is_private_method_type_parameter(resolver: &dyn EmitResolver, node
             .is_empty()
 }
 
-// Go: transformers/declarations/util.go:155 shouldEmitFunctionProperties
+// Go: transformers/declarations/util.go:158 shouldEmitFunctionProperties
 // Returns true if expando properties should be emitted for this function.
 // Properties are emitted if any overload in the symbol has a body (implementation).
-// PORT: `input.Symbol.Declarations` is the binder symbol, read from the
-// program's binder symbols (`program::bound_symbols`).
 pub(crate) fn should_emit_function_properties(input: Node) -> bool {
     if input.body().is_some() {
         return true;
     }
-    !super::diagnostics::bound_symbol_declarations(input.symbol())
+    input
+        .symbol()
+        .declarations()
         .iter()
-        .all(|&decl| !is_function_declaration(decl) || decl.body().is_nil())
+        .any(|&decl| is_function_declaration(decl) && decl.body().is_some())
 }
 
-// Go: transformers/declarations/util.go:164 isScopeMarker
+// Go: transformers/declarations/util.go:167 isScopeMarker
 pub(crate) fn is_scope_marker(node: Node) -> bool {
     is_export_assignment(node) || is_export_declaration(node)
 }
 
-// Go: transformers/declarations/util.go:168 hasScopeMarker
-// PORT: Go `*ast.StatementList` (nil allowed) is `Option<&[Node]>`.
-pub(crate) fn has_scope_marker(statements: Option<&[Node]>) -> bool {
-    match statements {
-        None => false,
-        Some(nodes) => nodes.iter().any(|&n| is_scope_marker(n)),
-    }
+// Go: transformers/declarations/util.go:171 hasScopeMarker
+pub(crate) fn has_scope_marker(statements: NodeList) -> bool {
+    statements.nodes().iter().any(is_scope_marker)
 }

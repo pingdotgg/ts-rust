@@ -11,12 +11,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ts_goport::execute::build::command_line::BuildOptions;
-use ts_goport::execute::incremental::build_info::marshal_any;
 use ts_goport::execute::tsc::compile::{Writer, write_str};
 use ts_goport::execute::tsc::diagnostics::{
     FormattingOptions, format_diagnostic_with_color_and_context, write_format_diagnostics_to,
 };
-use ts_goport::frontend::json::{JsonError, MarshalerTo, json_marshal, json_marshal_indent};
+use ts_goport::frontend::json::{
+    JsonError, MarshalerTo, append_json_quote, json_marshal, json_marshal_indent,
+};
+use ts_goport::frontend::json_shape::{Custom, Json};
 use ts_goport::frontend::prelude::*;
 
 use crate::support::baseline;
@@ -136,7 +138,7 @@ pub fn get_parsed_command_line(
 // export_test.go
 // ---------------------------------------------------------------------------
 
-// Go: export_test.go:9 getTestParseCommandLineWorkerDiagnostics
+// Go: export_test.go:10 getTestParseCommandLineWorkerDiagnostics
 // PORT: `ParseCommandLineWorkerDiagnostics` values are `&'static`, as the
 // Go package-level pointers are. A custom list gets a leaked value.
 pub fn get_test_parse_command_line_worker_diagnostics(
@@ -148,7 +150,7 @@ pub fn get_test_parse_command_line_worker_diagnostics(
     Box::leak(Box::new(get_parse_command_line_worker_diagnostics(decls)))
 }
 
-// Go: export_test.go:16 ParseCommandLineTestWorker
+// Go: export_test.go:17 ParseCommandLineTestWorker
 // PORT: Go nil `decls` is an empty slice. The Rust parser does not store the
 // file system (see `CommandLineParser`); it is passed to `parse_strings`.
 pub fn parse_command_line_test_worker(
@@ -181,7 +183,7 @@ pub fn parse_command_line_test_worker(
     }
 }
 
-// Go: export_test.go:45 TestCommandLineParser
+// Go: export_test.go:46 TestCommandLineParser
 pub struct TestCommandLineParser {
     pub fs: Rc<dyn Fs>,
     pub worker_diagnostics: &'static ParseCommandLineWorkerDiagnostics,
@@ -335,7 +337,7 @@ pub fn capture_writer(f: impl FnOnce(&Writer)) -> String {
     String::from_utf8(bytes).expect("writer output is UTF-8")
 }
 
-// Go: diagnosticwriter/diagnosticwriter.go:461 WriteFormatDiagnostics
+// Go: diagnosticwriter/diagnosticwriter.go:570 WriteFormatDiagnostics
 // (with `FromASTDiagnostics`, which adds nothing in the port).
 pub fn write_format_diagnostics(
     output: &mut String,
@@ -347,7 +349,7 @@ pub fn write_format_diagnostics(
     }));
 }
 
-// Go: diagnosticwriter/diagnosticwriter.go:122 FormatDiagnosticsWithColorAndContext
+// Go: diagnosticwriter/diagnosticwriter.go:225 FormatDiagnosticsWithColorAndContext
 // PORT: the production port has only the singular writer; this is the Go
 // loop over it.
 pub fn format_diagnostics_with_color_and_context(
@@ -384,13 +386,13 @@ pub fn formatting_options(
     }
 }
 
-// Go: json/json.go:14 Marshal. Go ignores the error in the tests
+// Go: json/json.go:13 Marshal. Go ignores the error in the tests
 // (`o, _ := json.Marshal(...)`), which leaves `o` nil.
 pub fn marshal_or_empty<T: MarshalerTo>(input: &T) -> String {
     json_marshal(input, &[]).unwrap_or_default()
 }
 
-// Go: json/json.go:49 MarshalIndentWrite
+// Go: json/json.go:48 MarshalIndentWrite
 pub fn marshal_indent_write<T: MarshalerTo>(
     output: &mut String,
     input: &T,
@@ -405,17 +407,20 @@ pub fn marshal_indent_write<T: MarshalerTo>(
 /// (`*collections.OrderedMap[string, any]` and its members).
 pub struct AnyJson<'a>(pub &'a CompilerOptionsValue);
 
-impl MarshalerTo for AnyJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        marshal_any(enc, self.0)
+impl Custom<Json> for AnyJson<'_> {
+    const NAME: &'static str = "AnyJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        self.0.marshal_json_to(enc)
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} AnyJson<'a>);
 
 /// Go JSON v2 marshaling of `*collections.OrderedMap[string, any]`.
 pub struct OptionsMapJson<'a>(pub &'a IndexMap<String, CompilerOptionsValue>);
 
-impl MarshalerTo for OptionsMapJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for OptionsMapJson<'_> {
+    const NAME: &'static str = "OptionsMapJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         enc.push('{');
         for (i, (key, value)) in self.0.iter().enumerate() {
             if i > 0 {
@@ -423,12 +428,13 @@ impl MarshalerTo for OptionsMapJson<'_> {
             }
             key.marshal_json_to(enc)?;
             enc.push(':');
-            marshal_any(enc, value)?;
+            value.marshal_json_to(enc)?;
         }
         enc.push('}');
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} OptionsMapJson<'a>);
 
 /// Writes the members of a Go struct with `omitzero` fields, in field order.
 struct OmitZeroWriter<'a> {
@@ -447,20 +453,18 @@ impl<'a> OmitZeroWriter<'a> {
             self.enc.push(',');
         }
         self.first = false;
-        name.marshal_json_to(self.enc)?;
+        append_json_quote(self.enc, name);
         self.enc.push(':');
         Ok(())
     }
 
-    // Go: core/tristate.go:55 MarshalJSON; the zero value is TSUnknown.
+    // Go: core/tristate.go:54 MarshalJSON; the zero value is TSUnknown.
     fn tristate(&mut self, name: &str, v: Tristate) -> Result<(), JsonError> {
         if v == Tristate::Unknown {
             return Ok(());
         }
         self.name(name)?;
-        self.enc
-            .push_str(std::str::from_utf8(v.marshal_json()).expect("ascii"));
-        Ok(())
+        v.marshal_json_to(self.enc)
     }
 
     fn string(&mut self, name: &str, v: &str) -> Result<(), JsonError> {
@@ -468,7 +472,8 @@ impl<'a> OmitZeroWriter<'a> {
             return Ok(());
         }
         self.name(name)?;
-        v.marshal_json_to(self.enc)
+        append_json_quote(self.enc, v);
+        Ok(())
     }
 
     // Go `[]string`: only a nil slice is zero; an empty slice is `[]`.
@@ -477,7 +482,7 @@ impl<'a> OmitZeroWriter<'a> {
             return Ok(());
         };
         self.name(name)?;
-        v.marshal_json_to(self.enc)
+        v.to_vec().marshal_json_to(self.enc)
     }
 
     // Go `int32` enum types (`ModuleKind`, `ScriptTarget`, ...).
@@ -519,7 +524,7 @@ impl<'a> OmitZeroWriter<'a> {
             return Ok(());
         }
         self.name(name)?;
-        marshal_any(self.enc, &CompilerOptionsValue::Paths(v.clone()))
+        CompilerOptionsValue::Paths(v.clone()).marshal_json_to(self.enc)
     }
 
     fn end(self) -> Result<(), JsonError> {
@@ -626,6 +631,10 @@ pub const COMPILER_OPTIONS_JSON_FIELDS: &[(&str, &str)] = &[
     ("ResolvePackageJsonImports", "resolvePackageJsonImports"),
     ("RemoveComments", "removeComments"),
     (
+        "DisableDynamicImportExtensionRewriting",
+        "disableDynamicImportExtensionRewriting",
+    ),
+    (
         "RewriteRelativeImportExtensions",
         "rewriteRelativeImportExtensions",
     ),
@@ -699,8 +708,9 @@ pub const COMPILER_OPTIONS_JSON_FIELDS: &[(&str, &str)] = &[
 // the tags of `COMPILER_OPTIONS_JSON_FIELDS`.
 pub struct CompilerOptionsJson<'a>(pub &'a CompilerOptions);
 
-impl MarshalerTo for CompilerOptionsJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for CompilerOptionsJson<'_> {
+    const NAME: &'static str = "CompilerOptionsJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let o = self.0;
         let mut w = OmitZeroWriter::new(enc);
         w.tristate("allowJs", o.allow_js)?;
@@ -806,6 +816,10 @@ impl MarshalerTo for CompilerOptionsJson<'_> {
         w.tristate("resolvePackageJsonImports", o.resolve_package_json_imports)?;
         w.tristate("removeComments", o.remove_comments)?;
         w.tristate(
+            "disableDynamicImportExtensionRewriting",
+            o.disable_dynamic_import_extension_rewriting,
+        )?;
+        w.tristate(
             "rewriteRelativeImportExtensions",
             o.rewrite_relative_import_extensions,
         )?;
@@ -880,14 +894,16 @@ impl MarshalerTo for CompilerOptionsJson<'_> {
         w.end()
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} CompilerOptionsJson<'a>);
 
 /// Go JSON v2 marshaling of `core.TypeAcquisition`.
 // PORT: the Rust `include` and `exclude` are `Vec`, so an empty list is
 // written as the nil slice (omitted). No test sets an empty list.
 pub struct TypeAcquisitionJson<'a>(pub &'a TypeAcquisition);
 
-impl MarshalerTo for TypeAcquisitionJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for TypeAcquisitionJson<'_> {
+    const NAME: &'static str = "TypeAcquisitionJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let o = self.0;
         let mut w = OmitZeroWriter::new(enc);
         w.tristate("enable", o.enable)?;
@@ -900,12 +916,14 @@ impl MarshalerTo for TypeAcquisitionJson<'_> {
         w.end()
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} TypeAcquisitionJson<'a>);
 
 /// Go JSON v2 marshaling of `core.BuildOptions`.
 pub struct BuildOptionsJson<'a>(pub &'a BuildOptions);
 
-impl MarshalerTo for BuildOptionsJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for BuildOptionsJson<'_> {
+    const NAME: &'static str = "BuildOptionsJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let o = self.0;
         let mut w = OmitZeroWriter::new(enc);
         w.tristate("dry", o.dry)?;
@@ -917,3 +935,4 @@ impl MarshalerTo for BuildOptionsJson<'_> {
         w.end()
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} BuildOptionsJson<'a>);

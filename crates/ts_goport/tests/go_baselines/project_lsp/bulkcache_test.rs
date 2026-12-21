@@ -51,7 +51,7 @@ const ESNEXT_TSCONFIG: &str = r#"{
 			"include": ["src/**/*"]
 		}"#;
 
-// Go: bulkcache_test.go:44 TestBulkCacheInvalidation/large number of node_modules changes invalidates only node_modules cache (test)
+// Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large number of node_modules changes invalidates only node_modules cache (test)
 fn node_modules_changes(
     file_events: Vec<Option<lsproto::FileEvent>>,
     expect_node_modules_invalidation: bool,
@@ -112,7 +112,7 @@ fn node_modules_changes(
 }
 
 child_test! {
-    // Go: bulkcache_test.go:96 TestBulkCacheInvalidation/large number of node_modules changes invalidates only node_modules cache/with file existing in cache
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large number of node_modules changes invalidates only node_modules cache/with file existing in cache
     fn node_modules_changes_with_file_existing_in_cache() {
         let mut file_events = generate_file_events(
             1001,
@@ -135,7 +135,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: bulkcache_test.go:112 TestBulkCacheInvalidation/large number of node_modules changes invalidates only node_modules cache/without file existing in cache
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large number of node_modules changes invalidates only node_modules cache/without file existing in cache
     fn node_modules_changes_without_file_existing_in_cache() {
         let file_events = generate_file_events(
             1001,
@@ -146,7 +146,54 @@ child_test! {
     }
 }
 
-// Go: bulkcache_test.go:121 TestBulkCacheInvalidation/large number of changes outside node_modules (test)
+// Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large number of changes outside node_modules (test)
+/// Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large all-created batch reloads cached file (the body of the table)
+fn all_created_batch_reloads_cached_file(event_count: usize, event_uri: &str) {
+    const HELPER_PATH: &str = "/project/src/helper.ts";
+    let (session, utils) = projecttestutil::setup(base_files());
+
+    open(&session, INDEX_URI, INDEX);
+    let p = program(&session, INDEX_URI);
+    assert_eq!(text(&p, HELPER_PATH), r#"export const helper = "test";"#);
+
+    utils
+        .fs()
+        .write_file(HELPER_PATH, r#"export const helper = "updated";"#)
+        .unwrap();
+
+    let mut file_events =
+        generate_file_events(event_count, "file:///project/generated/file%d.ts", CREATED);
+    file_events.push(Some(lsproto::FileEvent {
+        uri: uri(event_uri),
+        type_: CREATED,
+    }));
+    session.did_change_watched_files(&bg(), &file_events);
+
+    let p = program(&session, INDEX_URI);
+    assert_eq!(text(&p, HELPER_PATH), r#"export const helper = "updated";"#);
+}
+
+child_test! {
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large all-created batch reloads cached file/single parent directory
+    fn all_created_batch_single_parent_directory() {
+        all_created_batch_reloads_cached_file(0, "file:///project/src");
+    }
+}
+
+child_test! {
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large all-created batch reloads cached file/excessive exact file
+    fn all_created_batch_excessive_exact_file() {
+        all_created_batch_reloads_cached_file(1001, "file:///project/src/helper.ts");
+    }
+}
+
+child_test! {
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large all-created batch reloads cached file/excessive parent directory
+    fn all_created_batch_excessive_parent_directory() {
+        all_created_batch_reloads_cached_file(1001, "file:///project/src");
+    }
+}
+
 fn outside_node_modules_changes(
     file_events: Vec<Option<lsproto::FileEvent>>,
     expect_config_reload: bool,
@@ -198,7 +245,7 @@ fn outside_node_modules_changes(
 }
 
 child_test! {
-    // Go: bulkcache_test.go:159 TestBulkCacheInvalidation/large number of changes outside node_modules/with event matching include glob
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large number of changes outside node_modules/with event matching include glob
     fn outside_node_modules_with_event_matching_include_glob() {
         let mut file_events = generate_file_events(1001, "file:///project/generated/file%d.ts", CREATED);
         file_events.push(Some(lsproto::FileEvent {
@@ -210,7 +257,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: bulkcache_test.go:169 TestBulkCacheInvalidation/large number of changes outside node_modules/without event matching include glob
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large number of changes outside node_modules/without event matching include glob
     fn outside_node_modules_without_event_matching_include_glob() {
         let file_events = generate_file_events(1001, "file:///project/generated/file%d.ts", CREATED);
         outside_node_modules_changes(file_events, false);
@@ -218,7 +265,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: bulkcache_test.go:176 TestBulkCacheInvalidation/large number of changes outside node_modules causes project reevaluation
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/large number of changes outside node_modules causes project reevaluation
     fn large_number_of_changes_outside_node_modules_causes_project_reevaluation() {
         let (session, utils) = projecttestutil::setup(base_files());
         let lib_uri = "file:///project/src/utils/lib.ts";
@@ -283,7 +330,7 @@ child_test! {
     }
 }
 
-// Go: bulkcache_test.go:223 TestBulkCacheInvalidation/config file names cache (test)
+// Go: bulkcache_test.go:16 TestBulkCacheInvalidation/config file names cache (test)
 fn config_file_names_cache(
     file_events: Vec<Option<lsproto::FileEvent>>,
     expect_config_discovery: bool,
@@ -361,7 +408,7 @@ fn config_file_names_cache(
 }
 
 child_test! {
-    // Go: bulkcache_test.go:266 TestBulkCacheInvalidation/config file names cache/excessive changes only in node_modules does not affect config file names cache
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/config file names cache/excessive changes only in node_modules does not affect config file names cache
     fn config_file_names_cache_excessive_changes_only_in_node_modules_does_not_affect_config_file_names_cache() {
         let file_events = generate_file_events(
             1001,
@@ -373,7 +420,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: bulkcache_test.go:272 TestBulkCacheInvalidation/config file names cache/excessive changes outside node_modules clears config file names cache
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/config file names cache/excessive changes outside node_modules clears config file names cache
     fn config_file_names_cache_excessive_changes_outside_node_modules_clears_config_file_names_cache() {
         let mut file_events = generate_file_events(1001, "file:///project/src/generated/file%d.ts", CREATED);
         // Presence of any tsconfig.json file event triggers rediscovery for config for all open files
@@ -386,7 +433,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: bulkcache_test.go:285 TestBulkCacheInvalidation/excessive changes in dist folder do not invalidate
+    // Go: bulkcache_test.go:16 TestBulkCacheInvalidation/excessive changes in dist folder do not invalidate
     fn excessive_changes_in_dist_folder_do_not_invalidate() {
         let (session, utils) = projecttestutil::setup(files(&[(
             "/project/src/index.ts",

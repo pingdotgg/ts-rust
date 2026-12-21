@@ -21,12 +21,14 @@ use ts_goport::gostd::{Context, GoError};
 use ts_goport::lsp::lsproto;
 use ts_goport::project::{self, FileHandle};
 
-use super::api_util::{doc, nil_error, no_lib, program_params, project_program, snapshot_of};
+use super::api_util::{
+    created_program, doc, nil_error, no_lib, program_params, project_program, snapshot_of,
+};
 use super::projecttestutil::{self, files};
 use super::requestfilesystem_test::{files as request_files, removed};
 use super::util::{bg, path, text, uri};
 
-// Go: session_requestfilesystem_test.go:19 updateCurrentLanguageServerSnapshot
+// Go: session_requestfilesystem_test.go:21 updateCurrentLanguageServerSnapshot
 fn update_current_language_server_snapshot(
     ctx: &Context,
     session: &api::Session,
@@ -156,7 +158,7 @@ fn open(project_session: &Rc<project::Session>, u: &str, content: &str) {
     );
 }
 
-// Go: session_requestfilesystem_test.go:37 TestEditorChangeInvalidatesRequestSymlinkAlias
+// Go: session_requestfilesystem_test.go:39 TestEditorChangeInvalidatesRequestSymlinkAlias
 child_test! {
     fn editor_change_invalidates_request_symlink_alias() {
         let ctx = bg();
@@ -205,7 +207,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:77 TestLargeRequestLayerUpdateRetainsChanges
+// Go: session_requestfilesystem_test.go:79 TestLargeRequestLayerUpdateRetainsChanges
 child_test! {
     fn large_request_layer_update_retains_changes() {
         const FILLER_COUNT: usize = 1000;
@@ -262,7 +264,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:119 TestAutoImportCloneRetainsRequestFileSystem
+// Go: session_requestfilesystem_test.go:121 TestAutoImportCloneRetainsRequestFileSystem
 child_test! {
     fn auto_import_clone_retains_request_file_system() {
         let ctx = bg();
@@ -291,7 +293,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:146 TestUnmaskedOverlayContinuesUpdating
+// Go: session_requestfilesystem_test.go:148 TestUnmaskedOverlayContinuesUpdating
 child_test! {
     fn unmasked_overlay_continues_updating() {
         let ctx = bg();
@@ -343,7 +345,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:185 TestRequestHostMountReadsEditorOverlays
+// Go: session_requestfilesystem_test.go:187 TestRequestHostMountReadsEditorOverlays
 fn request_host_mount_reads_editor_overlays(kind: Kind) {
     let ctx = bg();
     let (project_session, _) = projecttestutil::setup(files(&[("/host/index.ts", "host")]));
@@ -380,21 +382,21 @@ fn request_host_mount_reads_editor_overlays(kind: Kind) {
     project_session.close();
 }
 
-// Go: session_requestfilesystem_test.go:189 TestRequestHostMountReadsEditorOverlays/full
+// Go: session_requestfilesystem_test.go:187 TestRequestHostMountReadsEditorOverlays/full
 child_test! {
     fn request_host_mount_reads_editor_overlays_full() {
         request_host_mount_reads_editor_overlays(Kind::FULL);
     }
 }
 
-// Go: session_requestfilesystem_test.go:189 TestRequestHostMountReadsEditorOverlays/layer
+// Go: session_requestfilesystem_test.go:187 TestRequestHostMountReadsEditorOverlays/layer
 child_test! {
     fn request_host_mount_reads_editor_overlays_layer() {
         request_host_mount_reads_editor_overlays(Kind::LAYER);
     }
 }
 
-// Go: session_requestfilesystem_test.go:226 TestCreateSnapshotUsesFullFileSystem
+// Go: session_requestfilesystem_test.go:228 TestCreateSnapshotUsesFullFileSystem
 child_test! {
     fn create_snapshot_uses_full_file_system() {
         let (project_session, _) = projecttestutil::setup(files(&[("/host.ts", "host")]));
@@ -483,7 +485,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:310 TestUpdateSnapshotRequestFileOverridesOpenOverlay
+// Go: session_requestfilesystem_test.go:312 TestUpdateSnapshotRequestFileOverridesOpenOverlay
 child_test! {
     fn update_snapshot_request_file_overrides_open_overlay() {
         let (project_session, _) = projecttestutil::setup(files(&[("/index.ts", "host")]));
@@ -504,7 +506,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:337 TestUpdateSnapshotRequestTombstoneRemovesOpenOverlay
+// Go: session_requestfilesystem_test.go:339 TestUpdateSnapshotRequestTombstoneRemovesOpenOverlay
 child_test! {
     fn update_snapshot_request_tombstone_removes_open_overlay() {
         let (project_session, _) = projecttestutil::setup(files(&[("/index.ts", "host")]));
@@ -529,7 +531,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:362 TestUpdateSnapshotRequestTombstoneRemovesHostlessOpenOverlay
+// Go: session_requestfilesystem_test.go:364 TestUpdateSnapshotRequestTombstoneRemovesHostlessOpenOverlay
 child_test! {
     fn update_snapshot_request_tombstone_removes_hostless_open_overlay() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -554,7 +556,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:385 TestUpdateSnapshotRequestFileMasksHostlessOpenOverlayDirectory
+// Go: session_requestfilesystem_test.go:387 TestUpdateSnapshotRequestFileMasksHostlessOpenOverlayDirectory
 child_test! {
     fn update_snapshot_request_file_masks_hostless_open_overlay_directory() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -578,7 +580,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:411 TestUpdateSnapshotRequestMaskUpdatesOpenConfiguredProjects
+// Go: session_requestfilesystem_test.go:413 TestUpdateSnapshotRequestMaskUpdatesOpenConfiguredProjects
 child_test! {
     fn update_snapshot_request_mask_updates_open_configured_projects() {
         let (project_session, _) = projecttestutil::setup(files(&[
@@ -629,7 +631,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:457 TestUpdateSnapshotConfigChangeSkipsMaskedOpenOverlay
+// Go: session_requestfilesystem_test.go:459 TestUpdateSnapshotConfigChangeSkipsMaskedOpenOverlay
 child_test! {
     fn update_snapshot_config_change_skips_masked_open_overlay() {
         let (project_session, _) = projecttestutil::setup(files(&[("/index.ts", "host")]));
@@ -662,7 +664,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:490 TestCreateProgramRetainsFullFileSystem
+// Go: session_requestfilesystem_test.go:492 TestCreateProgramRetainsFullFileSystem
 child_test! {
     fn create_program_retains_full_file_system() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -703,16 +705,14 @@ child_test! {
         ));
 
         let snapshot = nil_error(session.get_snapshot_data(created.snapshot));
-        let program = nil_error(snapshot.get_program(
-            &created.operation.as_ref().unwrap().created_programs.as_ref().unwrap()[0].as_id(),
-        ));
+        let program = nil_error(snapshot.get_program(created_program(&session, &created)));
         assert!(program.get_source_file("/new.ts").is_some());
         session.close();
         project_session.close();
     }
 }
 
-// Go: session_requestfilesystem_test.go:530 TestSnapshotUpdateFullFileSystemIsTotal
+// Go: session_requestfilesystem_test.go:532 TestSnapshotUpdateFullFileSystemIsTotal
 child_test! {
     fn snapshot_update_full_file_system_is_total() {
         let (project_session, _) = projecttestutil::setup(files(&[("/host.ts", "host")]));
@@ -738,7 +738,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:561 TestSnapshotUpdateCarriesHostFileSystemWithoutOverride
+// Go: session_requestfilesystem_test.go:563 TestSnapshotUpdateCarriesHostFileSystemWithoutOverride
 child_test! {
     fn snapshot_update_carries_host_file_system_without_override() {
         let (project_session, _) = projecttestutil::setup(files(&[
@@ -762,7 +762,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:585 TestSnapshotFileSystemLayersPreserveIncrementalState
+// Go: session_requestfilesystem_test.go:587 TestSnapshotFileSystemLayersPreserveIncrementalState
 fn snapshot_file_system_layers_preserve_incremental_state(base_kind: Kind) {
     let file_entries = [
         (
@@ -897,28 +897,28 @@ fn snapshot_file_system_layers_preserve_incremental_state(base_kind: Kind) {
     project_session.close();
 }
 
-// Go: session_requestfilesystem_test.go:589 TestSnapshotFileSystemLayersPreserveIncrementalState/host
+// Go: session_requestfilesystem_test.go:587 TestSnapshotFileSystemLayersPreserveIncrementalState/host
 child_test! {
     fn snapshot_file_system_layers_preserve_incremental_state_host() {
         snapshot_file_system_layers_preserve_incremental_state(Kind("host".into()));
     }
 }
 
-// Go: session_requestfilesystem_test.go:589 TestSnapshotFileSystemLayersPreserveIncrementalState/full
+// Go: session_requestfilesystem_test.go:587 TestSnapshotFileSystemLayersPreserveIncrementalState/full
 child_test! {
     fn snapshot_file_system_layers_preserve_incremental_state_full() {
         snapshot_file_system_layers_preserve_incremental_state(Kind::FULL);
     }
 }
 
-// Go: session_requestfilesystem_test.go:589 TestSnapshotFileSystemLayersPreserveIncrementalState/layer
+// Go: session_requestfilesystem_test.go:587 TestSnapshotFileSystemLayersPreserveIncrementalState/layer
 child_test! {
     fn snapshot_file_system_layers_preserve_incremental_state_layer() {
         snapshot_file_system_layers_preserve_incremental_state(Kind::LAYER);
     }
 }
 
-// Go: session_requestfilesystem_test.go:691 TestSnapshotFileSystemLayerWithoutBaseUpdatesHostState
+// Go: session_requestfilesystem_test.go:708 TestSnapshotFileSystemLayerWithoutBaseUpdatesHostState
 child_test! {
     fn snapshot_file_system_layer_without_base_updates_host_state() {
         let (project_session, _) = projecttestutil::setup(files(&[
@@ -958,7 +958,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:722 TestEmitFromLayerOverFullFileSystemReturnsFileContents
+// Go: session_requestfilesystem_test.go:739 TestEmitFromLayerOverFullFileSystemReturnsFileContents
 child_test! {
     fn emit_from_layer_over_full_file_system_returns_file_contents() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -992,7 +992,7 @@ child_test! {
 
         let emit_params = EmitParams {
             snapshot: layered.snapshot,
-            project: base.projects[0].id.clone(),
+            project: base.projects[0].handle,
             ..Default::default()
         };
         let emitted = nil_error(session.handle_emit(&ctx, &emit_params));
@@ -1011,7 +1011,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:771 TestReleaseSnapshotCompactsSoleLayeredFileSystem
+// Go: session_requestfilesystem_test.go:788 TestReleaseSnapshotCompactsSoleLayeredFileSystem
 child_test! {
     fn release_snapshot_compacts_sole_layered_file_system() {
         let (project_session, _) = projecttestutil::setup(files(&[("/host.ts", "host")]));
@@ -1070,7 +1070,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:833 TestEagerSnapshotReleaseDoesNotRetainFileSystemHistory
+// Go: session_requestfilesystem_test.go:850 TestEagerSnapshotReleaseDoesNotRetainFileSystemHistory
 child_test! {
     fn eager_snapshot_release_does_not_retain_file_system_history() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -1114,7 +1114,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:881 TestSnapshotReleaseCompactsChainedFileSystems
+// Go: session_requestfilesystem_test.go:898 TestSnapshotReleaseCompactsChainedFileSystems
 child_test! {
     fn snapshot_release_compacts_chained_file_systems() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -1160,7 +1160,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:926 TestTemporarySnapshotRetainsLayeredFileSystemHistory
+// Go: session_requestfilesystem_test.go:943 TestTemporarySnapshotRetainsLayeredFileSystemHistory
 child_test! {
     fn temporary_snapshot_retains_layered_file_system_history() {
         let (project_session, _) = projecttestutil::setup(files(&[]));
@@ -1208,7 +1208,7 @@ child_test! {
     }
 }
 
-// Go: session_requestfilesystem_test.go:973 TestSnapshotReleaseCompactionSupportsConcurrentReaders
+// Go: session_requestfilesystem_test.go:990 TestSnapshotReleaseCompactionSupportsConcurrentReaders
 // PORT: the port is one thread, so there is no reader goroutine. The reader's
 // checks run on the file system before the release and again after it, on
 // the same `fileSystem` value the Go reader holds.

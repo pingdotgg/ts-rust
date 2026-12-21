@@ -4,7 +4,7 @@
 //! that Go file are in `ls_tests.rs`.
 
 use super::{Subtests, assert_equal};
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::frontend::json_ext::LspAny;
 use ts_goport::ls::lsutil::parse_user_preferences;
 use ts_goport::options::Tristate;
@@ -35,7 +35,7 @@ fn enable(value: bool) -> LspAny {
     obj(&[("enable", LspAny::Bool(value))])
 }
 
-// Go: ls/lsutil/userpreferences_test.go:459 TestUserPreferencesParseServerFeaturePreferences
+// Go: ls/lsutil/userpreferences_test.go:567 TestUserPreferencesParseServerFeaturePreferences
 #[test]
 fn test_user_preferences_parse_server_feature_preferences() {
     let mut t = Subtests::new("TestUserPreferencesParseServerFeaturePreferences");
@@ -104,7 +104,7 @@ fn suggest(section: &str, suggest: LspAny) -> (&str, LspAny) {
     (section, obj(&[("suggest", suggest)]))
 }
 
-// Go: ls/lsutil/userpreferences_test.go:514 TestUserPreferencesParseJSDocCompletionPreferences
+// Go: ls/lsutil/userpreferences_test.go:637 TestUserPreferencesParseJSDocCompletionPreferences
 #[test]
 fn test_user_preferences_parse_js_doc_completion_preferences() {
     let mut t = Subtests::new("TestUserPreferencesParseJSDocCompletionPreferences");

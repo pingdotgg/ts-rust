@@ -3,7 +3,7 @@
 //!
 //! PORT: Go's module specifier lookups read package.json files through the
 //! program's resolver, whose file system is the watcher's tracking file
-//! system (module/resolver.go:1755 getPackageJsonInfo). So a package.json
+//! system (module/resolver.go:2051 getPackageJsonInfo). So a package.json
 //! that only such a lookup read is a seen file, and a change to it starts
 //! a full build (execute/watcher.go:326). The port makes these lookups on
 //! the checker threads on the OS file system (modulespecifiers/host.rs),
@@ -100,7 +100,7 @@ fn a_package_json_that_only_a_module_specifier_reads_is_watched() {
                 r#"{ "name": "lib", "version": "1.0.0", "exports": { ".": "./dist/index.d.ts" } }"#,
             );
             send("node_modules/lib/package.json");
-            w.do_cycle();
+            w.do_cycle(&context::background());
             assert_eq!(
                 builds(w.as_ref()),
                 (full + 1, fast),
@@ -114,7 +114,7 @@ fn a_package_json_that_only_a_module_specifier_reads_is_watched() {
                 "/// <reference path=\"../node_modules/lib/dist/foo.d.ts\" />\nexport const v = makeFoo();\nexport const w = 1;\n",
             );
             send("src/index.ts");
-            w.do_cycle();
+            w.do_cycle(&context::background());
             let out = sys.output_text();
             assert!(
                 out.contains("error TS2883"),

@@ -72,7 +72,7 @@ pub fn dedent(text: &str) -> String {
     lines.join("\n")
 }
 
-// Go: stringutil/util.go:115 GuessIndentation
+// Go: stringutil/util.go:117 GuessIndentation
 /// The smallest number of leading whitespace-like bytes of the non-empty
 /// lines, or 0.
 pub fn guess_indentation(lines: &[&str]) -> usize {

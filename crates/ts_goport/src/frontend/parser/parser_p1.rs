@@ -10,14 +10,16 @@
 use crate::frontend::prelude::*;
 // PORT: explicit imports. `scanner_util` (in the prelude) still has the old
 // `Scanner` and `new_scanner`. An explicit import wins over the glob.
+use crate::frontend::scanner::names::{NameCache, Step};
 use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
-use smallvec::SmallVec;
-use std::cell::OnceCell;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
+use goport_cell::small::SmallVec;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::sync::Arc;
 
-// Go: parser.go:19 ParsingContext
+// Go: parser.go:18 ParsingContext
 /// Go `ParsingContext`. The value is the bit index in `ParsingContexts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(i32)]
@@ -84,17 +86,17 @@ impl ParsingContext {
     ];
 }
 
-// Go: parser.go:51 ParsingContexts
+// Go: parser.go:50 ParsingContexts
 pub type ParsingContexts = i32;
 
-// Go: parser.go:53 JSDocInfo
+// Go: parser.go:52 JSDocInfo
 #[derive(Clone, Debug)]
 pub struct JsDocInfo {
     pub parent: Node,
-    pub js_docs: Vec<Node>,
+    pub js_docs: NodeSlice,
 }
 
-// Go: parser.go:58 jsdocScannerInfo
+// Go: parser.go:57 jsdocScannerInfo
 pub type JsdocScannerInfo = u8;
 
 pub const JSDOC_SCANNER_INFO_HAS_JS_DOC: JsdocScannerInfo = 1 << 0;
@@ -104,47 +106,44 @@ pub const JSDOC_SCANNER_INFO_HAS_SEE_OR_LINK: JsdocScannerInfo = 1 << 2;
 /// Go `p.diagnostics` and `p.hasParseError`.
 // PORT: Go `p.scanError` is a method value that writes the parser fields.
 // Here the scanner error callback and the parser share these two fields
-// through `Rc<RefCell<..>>` (plan contract 5), so the diagnostics keep the
-// Go order and the "same position" check.
+// through an `Rc` (plan contract 5), so the diagnostics keep the Go order
+// and the "same position" check.
 #[derive(Debug, Default)]
 pub struct ParseDiagnostics {
-    pub diagnostics: Vec<Diagnostic>,
-    pub has_parse_error: bool,
+    pub diagnostics: RefCell<Vec<Diagnostic>>,
+    pub has_parse_error: Cell<bool>,
 }
 
 impl ParseDiagnostics {
-    // Go: parser.go:330 parseErrorAtRange
+    // Go: parser.go:332 parseErrorAtRange
     /// Returns the index of the new diagnostic, or `None` when Go returns nil.
     // PORT: Go returns the `*ast.Diagnostic`. Rust diagnostics are owned
     // values, so the index in `diagnostics` is returned.
+    #[cold]
     pub fn parse_error_at_range(
-        &mut self,
+        &self,
         loc: TextRange,
         message: &'static crate::diagnostics::Message,
         args: Vec<String>,
     ) -> Option<usize> {
         // Don't report another error if it would just be at the same location as the last error
         let mut result = None;
-        if self
-            .diagnostics
-            .last()
-            .is_none_or(|last| last.pos != loc.pos())
-        {
-            self.diagnostics
-                .push(new_diagnostic(Node::NIL, loc, message, args));
-            result = Some(self.diagnostics.len() - 1);
+        let mut diagnostics = self.diagnostics.borrow_mut();
+        if diagnostics.last().is_none_or(|last| last.pos != loc.pos()) {
+            diagnostics.push(new_diagnostic(Node::NIL, loc, message, args));
+            result = Some(diagnostics.len() - 1);
         }
-        self.has_parse_error = true;
+        self.has_parse_error.set(true);
         result
     }
 }
 
-// Go: parser.go:66 Parser
+// Go: parser.go:65 Parser
 // PORT: Go `nodeSliceArena` and `stringSliceArena` are allocation arenas.
 // Rust vectors own their data, so they are not ported. `hasParseError` is in
 // `ParseDiagnostics` (see there). Go `setParentFromContext` is a closure
 // field; p5 `override_parent_in_immediate_children` uses `current_parent`
-// directly. `store` is the node store of the file (Go has no store).
+// directly.
 pub struct Parser<'a> {
     pub scanner: Scanner<'a>,
     pub factory: NodeFactory,
@@ -156,7 +155,7 @@ pub struct Parser<'a> {
 
     pub script_kind: ScriptKind,
     pub language_variant: LanguageVariant,
-    pub diagnostics: Rc<RefCell<ParseDiagnostics>>,
+    pub diagnostics: Rc<ParseDiagnostics>,
     pub js_diagnostics: Vec<Diagnostic>,
     pub jsdoc_diagnostics: Vec<Diagnostic>,
 
@@ -178,14 +177,25 @@ pub struct Parser<'a> {
     pub jsdoc_tag_comments_space: Vec<std::borrow::Cow<'a, str>>,
     pub jsdoc_tag_comments_parts_space: Vec<Node>,
     pub reparse_list: Vec<Node>,
+    /// The start of the last token that began a declaration
+    /// (`is_start_of_declaration`), and the context flags of that answer.
+    pub declaration_start: (i32, NodeFlags),
 
     pub current_parent: Node,
     pub reparsed_clones: Vec<Node>,
-    /// `ParsedSourceFile::has_decorated_parameter`: set when this parse
+
+    pub common_js_module_indicator: Node,
+    pub jsdoc_has_common_js_construct: bool,
+
+    /// `SourceFileInfo::has_decorated_parameter`: set when this parse
     /// made a parameter with a decorator (`parse_parameter_ex`).
     pub has_decorated_parameter: bool,
-
-    pub store: usize,
+    /// `SourceFileInfo::has_enum_declaration`
+    pub has_enum_declaration: bool,
+    /// `SourceFileInfo::export_statements`
+    pub export_statements: usize,
+    /// `SourceFileInfo::has_arguments_identifier`
+    pub has_arguments_identifier: bool,
 
     /// The owner of a JSDoc text whose cut splits a char, given by the
     /// caller of the parse (see `parse_js_doc_comment`).
@@ -201,7 +211,7 @@ pub struct Parser<'a> {
     pub jsdoc_discards: FxHashMap<super::jsdoc::JsDocDiscardKey, super::jsdoc::JsDocDiscard>,
 }
 
-// Go: parser.go:104 newParser
+// Go: parser.go:106 newParser
 // PORT: Go keeps parsers in a `sync.Pool` (`getParser`/`putParser`). A new
 // parser is made for each parse here.
 #[must_use]
@@ -213,7 +223,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         source_text: "",
         script_kind: ScriptKind::default(),
         language_variant: LanguageVariant::default(),
-        diagnostics: Rc::new(RefCell::new(ParseDiagnostics::default())),
+        diagnostics: Rc::default(),
         js_diagnostics: Vec::new(),
         jsdoc_diagnostics: Vec::new(),
         token: SyntaxKind::Unknown,
@@ -231,10 +241,15 @@ pub fn new_parser<'a>() -> Parser<'a> {
         jsdoc_tag_comments_space: Vec::new(),
         jsdoc_tag_comments_parts_space: Vec::new(),
         reparse_list: Vec::new(),
+        declaration_start: (-1, NodeFlags::NONE),
         current_parent: Node::NIL,
         reparsed_clones: Vec::new(),
+        common_js_module_indicator: Node::NIL,
+        jsdoc_has_common_js_construct: false,
         has_decorated_parameter: false,
-        store: 0,
+        has_enum_declaration: false,
+        export_statements: 0,
+        has_arguments_identifier: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
         jsdoc_discards: FxHashMap::default(),
@@ -243,7 +258,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
     res
 }
 
-// Go: parser.go:110 viableKeywordSuggestions
+// Go: parser.go:112 viableKeywordSuggestions
 // PORT: Go calls `scanner.GetViableKeywordSuggestions()` (scanner.go:2288),
 // which ranges over the `textToKeyword` map. Go map order is random. Here the
 // order is the keyword table order.
@@ -261,215 +276,96 @@ pub fn viable_keyword_suggestions() -> &'static [String] {
     &VIABLE_KEYWORD_SUGGESTIONS
 }
 
-// Go: parser.go:116 isMissingNodeList
-// PORT: Go marks a missing list by its shared `missingListNodes` backing
-// array. Rust lists do not share backing arrays, so `create_missing_list`
-// marks the list with the astdata `has_trailing_comma` bit on an empty list.
-// The store never sets that bit (Go computes the trailing comma from the
-// list ends) and an empty list cannot have a trailing comma.
+// Go: parser.go:118 isMissingNodeList
 #[must_use]
 pub fn is_missing_node_list(list: NodeList) -> bool {
-    !list.is_nil() && list.nodes().is_empty() && list.stored_trailing_comma()
+    list.is_missing()
 }
 
-// Go: parser.go:135 ParseSourceFile
-// PORT: Go `NewSourceFile` makes a heap node. Here the parse makes a node
-// store for the file first and freezes it at the end. The store keeps the
-// file name as `&'static str`, so the name is leaked once per file. The
-// store and the result keep the text (`FileText`), and the parser borrows
-// it while it runs.
+/// A parsed file that is not in the registry yet. A parse worker can send it
+/// to the loader. Dropping it frees its nodes.
+pub struct ParsedFile {
+    pub root: Node,
+    pub info: SourceFileInfo,
+    nodes: FileNodes,
+    life: FileLife,
+}
+
+impl ParsedFile {
+    /// Makes the file readable by its nodes (`source_file`).
+    #[must_use]
+    pub fn register(self) -> Arc<SourceFile> {
+        register_source_file(self.root, self.info, self.nodes, self.life)
+    }
+}
+
+// Go: parser.go:137 ParseSourceFile
 #[must_use]
 pub fn parse_source_file(
     opts: &SourceFileParseOptions,
     source_text: impl Into<FileText>,
     script_kind: ScriptKind,
-) -> ParsedSourceFile {
-    let source_text: FileText = source_text.into();
+) -> Arc<SourceFile> {
+    parse_file(opts, source_text, script_kind).register()
+}
+
+/// `parse_source_file` without the registration.
+#[must_use]
+pub fn parse_file(
+    opts: &SourceFileParseOptions,
+    source_text: impl Into<FileText>,
+    script_kind: ScriptKind,
+) -> ParsedFile {
+    parse_text(opts, source_text.into(), script_kind)
+}
+
+fn parse_text(
+    opts: &SourceFileParseOptions,
+    source_text: FileText,
+    script_kind: ScriptKind,
+) -> ParsedFile {
     let jsdoc_cut_text = OnceCell::new();
     let mut p = new_parser();
     p.initialize_state(opts, &source_text, script_kind);
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
-    // lsshells M3c: each version of an edited file is a new parse, so a
-    // freeable parse (`crate::ast::is_freeable_parse`) interns the name,
-    // which all its versions share, instead of leaking it again.
-    let freeable = crate::ast::is_freeable_parse();
-    let file_name: &'static str = if freeable {
-        crate::core::Name::from(opts.file_name.as_str()).as_str()
+    let life = parse_life();
+    p.factory = NodeFactory::for_file(new_file_id(), life);
+    p.scanner.names = Some(NameCache::take());
+    p.next_token();
+    let (root, mut info) = if script_kind == ScriptKind::JSON {
+        p.parse_json_text()
     } else {
-        Box::leak(opts.file_name.clone().into_boxed_str())
+        p.parse_source_file_worker()
     };
-    p.store = new_file_store(file_name, source_text.clone());
-    // PERF: R3-1. A large bundled lib whose snapshot key matches is loaded
-    // into the new store from `lib_parse.bin` (`lib_parse_snapshot.rs`),
-    // with the same store and result as a parse. A lib text is static.
-    let loaded = source_text
-        .as_static()
-        .and_then(|text| super::lib_parse_snapshot::load(p.store, opts, text, script_kind));
-    let result = match loaded {
-        Some(loaded) => loaded.file,
-        None => {
-            p.skip_go_string_marker_scans();
-            p.parse_into_store()
-        }
-    };
-    // PORT: only the tsconfig parser reads this table, and it parses no
-    // file of the parse cache. A freeable parse (an edited source file)
-    // does not add to it, so an edit leaks no entry (lsshells M3c).
-    if !freeable {
-        set_source_file_diagnostics(result.root, result.diagnostics.clone());
+    let nodes = p.factory.take_file_nodes();
+    if let Some(names) = p.scanner.names.take() {
+        names.give_back();
     }
-    result
-}
-
-/// A parse that a parse worker made into a detached store
-/// (`parse_source_file_detached`).
-pub struct DetachedParse {
-    pub file: ParsedSourceFile,
-    pub store: DetachedStore,
-    /// True when the parse read `opts.external_module_indicator_options`.
-    /// When false, any options with the same file name and path give the
-    /// same parse.
-    pub read_module_indicator_options: bool,
-    /// The text of each `file.imports` node. The nodes cannot be read after
-    /// the store leaves the worker thread.
-    pub import_specifiers: Vec<String>,
-    /// True for a freeable parse (`crate::ast::is_freeable_parse` on the
-    /// worker): it interned the file name and its store owns its nodes when
-    /// owned nodes are on, as `parse_source_file` does in that scope.
-    pub freeable: bool,
-}
-
-/// `parse_source_file` on a parse worker thread. The nodes go into the
-/// detached store of this thread with a provisional id (`job`), so the
-/// parse does not take a store id. The loading thread gives the store its
-/// real id with `adopt_detached_parse`.
-// PORT: Go parses files on many goroutines (fileloader.go work group) and
-// fixes the file order afterwards. Here store ids follow the serial parse
-// order, so a worker parse gets its id only when the loader asks for it.
-#[must_use]
-pub fn parse_source_file_detached(
-    job: usize,
-    opts: &SourceFileParseOptions,
-    source_text: impl Into<FileText>,
-    script_kind: ScriptKind,
-) -> DetachedParse {
-    parse_source_file_detached_reading(job, opts, source_text, script_kind, |_| ()).0
-}
-
-/// `parse_source_file_detached`, and what `read` reads of the parse while
-/// its nodes are on this thread (the parse workers' import names,
-/// `ImportNames`).
-#[must_use]
-pub fn parse_source_file_detached_reading<R>(
-    job: usize,
-    opts: &SourceFileParseOptions,
-    source_text: impl Into<FileText>,
-    script_kind: ScriptKind,
-    read: impl FnOnce(&ParsedSourceFile) -> R,
-) -> (DetachedParse, R) {
-    let source_text: FileText = source_text.into();
-    let jsdoc_cut_text = OnceCell::new();
-    let mut p = new_parser();
-    p.initialize_state(opts, &source_text, script_kind);
-    p.jsdoc_cut_text = Some(&jsdoc_cut_text);
-    // As in `parse_source_file`.
-    let freeable = crate::ast::is_freeable_parse();
-    let file_name: &'static str = if freeable {
-        crate::core::Name::from(opts.file_name.as_str()).as_str()
-    } else {
-        Box::leak(opts.file_name.clone().into_boxed_str())
-    };
-    // Drop what a parse that panicked left on this thread.
-    let _ = take_detached_file_store();
-    p.store = new_detached_file_store(job, file_name, source_text.clone());
-    reset_module_indicator_options_read();
-    // PERF: R3-1, as in `parse_source_file`. A snapshot parse did not read
-    // the module indicator options.
-    if let Some(loaded) = source_text
-        .as_static()
-        .and_then(|text| super::lib_parse_snapshot::load(p.store, opts, text, script_kind))
-    {
-        let read = read(&loaded.file);
-        let parse = DetachedParse {
-            file: loaded.file,
-            store: take_detached_file_store().expect("the detached store of the parse"),
-            read_module_indicator_options: false,
-            import_specifiers: loaded.import_specifiers,
-            freeable,
-        };
-        return (parse, read);
+    drop(p);
+    info.text = source_text;
+    ParsedFile {
+        root,
+        info,
+        nodes,
+        life,
     }
-    p.skip_go_string_marker_scans();
-    let file = p.parse_into_store();
-    let import_specifiers = file.imports.iter().map(|n| n.text().to_string()).collect();
-    let read = read(&file);
-    let parse = DetachedParse {
-        file,
-        store: take_detached_file_store().expect("the detached store of the parse"),
-        read_module_indicator_options: module_indicator_options_read(),
-        import_specifiers,
-        freeable,
-    };
-    (parse, read)
-}
-
-/// Makes a detached parse part of the program on the loading thread, as if
-/// `parse_source_file(opts, ..)` had run here now. `opts` must have the file
-/// name and path of the parse; the parse must not have read other module
-/// indicator options than `opts` has.
-#[must_use]
-pub fn adopt_detached_parse(
-    parse: DetachedParse,
-    opts: &SourceFileParseOptions,
-) -> ParsedSourceFile {
-    let DetachedParse {
-        mut file,
-        store,
-        freeable,
-        ..
-    } = parse;
-    let remap = adopt_detached_store(store);
-    file.remap_store(remap);
-    file.parse_options = opts.clone();
-    if file.has_lazy_js_doc {
-        set_file_store_lazy_js_doc(file.store, &file.parse_options, file.script_kind);
-    }
-    // As in `parse_source_file`: a freeable parse leaks no table entry.
-    if !freeable {
-        set_source_file_diagnostics(file.root, file.diagnostics.clone());
-    }
-    file
 }
 
 impl<'a> Parser<'a> {
-    /// The part of Go `ParseSourceFile` after `initializeState`, for the
-    /// store in `self.store`. Freezes the store at the end.
-    fn parse_into_store(&mut self) -> ParsedSourceFile {
-        self.factory = NodeFactory::for_file(self.store);
-        self.next_token();
-        let result = if self.script_kind == ScriptKind::JSON {
-            self.parse_json_text()
-        } else {
-            self.parse_source_file_worker()
-        };
-        freeze_file_store(self.store);
-        result
-    }
-
-    // Go: parser.go:146 initializeClosures
+    // Go: parser.go:148 initializeClosures
     // PORT: Go sets the `setParentFromContext` closure field. Rust closures
     // cannot borrow the parser that owns them, so p5
     // `override_parent_in_immediate_children` reads `current_parent` directly.
     pub fn initialize_closures(&mut self) {}
 
-    // Go: parser.go:153 isJavaScript
+    // Go: parser.go:155 isJavaScript
     #[must_use]
     pub fn is_javascript(&self) -> bool {
         self.script_kind == ScriptKind::JS || self.script_kind == ScriptKind::JSX
     }
 
-    // Go: parser.go:157 parseJSONText
-    pub fn parse_json_text(&mut self) -> ParsedSourceFile {
+    // Go: parser.go:159 parseJSONText
+    pub fn parse_json_text(&mut self) -> (Node, SourceFileInfo) {
         let pos = self.node_pos();
         let statements;
         let eof;
@@ -531,27 +427,19 @@ impl<'a> Parser<'a> {
             statements = self.new_node_list(TextRange::new(pos, end), &[statement]);
             eof = self.parse_expected_token(SyntaxKind::EndOfFile);
         }
-        let node =
-            self.factory
-                .new_parsed_source_file(&self.opts, self.source_text, statements, eof);
+        let node = self.factory.new_parsed_source_file(statements, eof);
         let node = self.finish_node(node, pos);
-        let mut result = ParsedSourceFile::new(
-            self.store,
-            node,
-            self.opts.clone(),
-            file_store_text(self.store),
-            eof,
-        );
-        let first = result.statements().nodes();
-        if !first.is_empty() {
-            self.validate_json_value(&result, first.get(0).expression());
+        if let Some(first) = statements.nodes().first() {
+            self.validate_json_value(first.expression());
         }
-        self.finish_source_file(&mut result, false);
-        result
+        let mut info = self.finish_source_file(node, false);
+        self.move_diagnostics(node, &mut info);
+        (node, info)
     }
 
-    // Go: parser.go:235 validateJsonValue
-    pub fn validate_json_value(&mut self, source_file: &ParsedSourceFile, value_expression: Node) {
+    // Go: parser.go:237 validateJsonValue
+    // PORT: Go gives the source file. Here `finish_source_file` sets it.
+    pub fn validate_json_value(&mut self, value_expression: Node) {
         if value_expression.is_nil() {
             return;
         }
@@ -565,12 +453,12 @@ impl<'a> Parser<'a> {
             SyntaxKind::StringLiteral => {
                 if !is_double_quoted_string(value_expression) {
                     let d = new_diagnostic(
-                        source_file.root,
+                        Node::NIL,
                         get_error_span_for_node(self.source_text, value_expression),
                         diag::String_literal_with_double_quotes_expected,
                         args![],
                     );
-                    self.diagnostics.borrow_mut().diagnostics.push(d);
+                    self.diagnostics.diagnostics.borrow_mut().push(d);
                 }
                 return;
             }
@@ -583,55 +471,55 @@ impl<'a> Parser<'a> {
                 // not valid JSON syntax
             }
             SyntaxKind::ObjectLiteralExpression => {
-                self.validate_json_object_literal(source_file, value_expression);
+                self.validate_json_object_literal(value_expression);
                 return;
             }
             SyntaxKind::ArrayLiteralExpression => {
                 for element in value_expression.elements().iter() {
-                    self.validate_json_value(source_file, element);
+                    self.validate_json_value(element);
                 }
                 return;
             }
             _ => {}
         }
         let d = new_diagnostic(
-            source_file.root,
+            Node::NIL,
             get_error_span_for_node(self.source_text, value_expression),
             diag::Property_value_can_only_be_string_literal_numeric_literal_true_false_null_object_literal_or_array_literal,
             args![],
         );
-        self.diagnostics.borrow_mut().diagnostics.push(d);
+        self.diagnostics.diagnostics.borrow_mut().push(d);
     }
 
-    // Go: parser.go:269 validateJsonObjectLiteral
+    // Go: parser.go:271 validateJsonObjectLiteral
     /// validateJsonObjectLiteral validates properties of a JSON object literal.
-    pub fn validate_json_object_literal(&mut self, source_file: &ParsedSourceFile, node: Node) {
+    pub fn validate_json_object_literal(&mut self, node: Node) {
         for element in node.properties().iter() {
             if element.kind() != SyntaxKind::PropertyAssignment {
                 let d = new_diagnostic(
-                    source_file.root,
+                    Node::NIL,
                     get_error_span_for_node(self.source_text, element),
                     diag::Property_assignment_expected,
                     args![],
                 );
-                self.diagnostics.borrow_mut().diagnostics.push(d);
+                self.diagnostics.diagnostics.borrow_mut().push(d);
                 continue;
             }
             let name = element.name();
             if !name.is_nil() && !is_double_quoted_string(name) {
                 let d = new_diagnostic(
-                    source_file.root,
+                    Node::NIL,
                     get_error_span_for_node(self.source_text, name),
                     diag::String_literal_with_double_quotes_expected,
                     args![],
                 );
-                self.diagnostics.borrow_mut().diagnostics.push(d);
+                self.diagnostics.diagnostics.borrow_mut().push(d);
             }
-            self.validate_json_value(source_file, element.initializer());
+            self.validate_json_value(element.initializer());
         }
     }
 
-    // Go: parser.go:291 initializeState
+    // Go: parser.go:293 initializeState
     pub fn initialize_state(
         &mut self,
         opts: &SourceFileParseOptions,
@@ -667,22 +555,7 @@ impl<'a> Parser<'a> {
         self.scanner.set_language_variant(self.language_variant);
     }
 
-    /// Scans the whole text once for `GO_STRING_MARKER` and tells the
-    /// scanner, so string token values skip the scan of each value
-    /// (`Scanner::set_text_has_no_go_string_marker`). A whole-file parse
-    /// calls it right before `parse_into_store`, not for a lib that loads
-    /// from the snapshot: the scan would read the whole lib text, which
-    /// the snapshot load does not (2.3 MiB more RSS on query-core, mostly
-    /// lib.dom.d.ts). A lazy JSDoc parse (`parse_js_doc_for_node`) does not
-    /// call it either: it reads a few values of a file that it would scan
-    /// whole on each call.
-    // PERF: parsefast2. Go uses the slice as is.
-    fn skip_go_string_marker_scans(&mut self) {
-        let no_marker = !crate::scanner_util::contains_go_string_marker(self.source_text);
-        self.scanner.set_text_has_no_go_string_marker(no_marker);
-    }
-
-    // Go: parser.go:322 parseErrorAt
+    // Go: parser.go:324 parseErrorAt
     pub fn parse_error_at(
         &mut self,
         pos: i32,
@@ -693,7 +566,7 @@ impl<'a> Parser<'a> {
         self.parse_error_at_range(TextRange::new(pos, end), message, args)
     }
 
-    // Go: parser.go:326 parseErrorAtCurrentToken
+    // Go: parser.go:328 parseErrorAtCurrentToken
     pub fn parse_error_at_current_token(
         &mut self,
         message: &'static crate::diagnostics::Message,
@@ -703,7 +576,7 @@ impl<'a> Parser<'a> {
         self.parse_error_at_range(range, message, args)
     }
 
-    // Go: parser.go:330 parseErrorAtRange
+    // Go: parser.go:332 parseErrorAtRange
     // PORT: see `ParseDiagnostics::parse_error_at_range`.
     pub fn parse_error_at_range(
         &mut self,
@@ -711,9 +584,7 @@ impl<'a> Parser<'a> {
         message: &'static crate::diagnostics::Message,
         args: Vec<String>,
     ) -> Option<usize> {
-        self.diagnostics
-            .borrow_mut()
-            .parse_error_at_range(loc, message, args)
+        self.diagnostics.parse_error_at_range(loc, message, args)
     }
 
     /// Go `p.hasParseError`.
@@ -721,47 +592,49 @@ impl<'a> Parser<'a> {
     // callback sets it.
     #[must_use]
     pub fn has_parse_error(&self) -> bool {
-        self.diagnostics.borrow().has_parse_error
+        self.diagnostics.has_parse_error.get()
     }
 
     /// Go `p.hasParseError = value`.
     pub fn set_has_parse_error(&mut self, value: bool) {
-        self.diagnostics.borrow_mut().has_parse_error = value;
+        self.diagnostics.has_parse_error.set(value);
     }
 
-    // Go: parser.go:352 mark
+    // Go: parser.go:356 mark
     #[must_use]
     pub fn mark(&self) -> ParserState<'a> {
-        let diagnostics = self.diagnostics.borrow();
         ParserState {
             scanner_state: self.scanner.mark(),
             context_flags: self.context_flags,
-            diagnostics_len: diagnostics.diagnostics.len(),
+            diagnostics_len: self.diagnostics.diagnostics.borrow().len(),
             js_diagnostics_len: self.js_diagnostics.len(),
             jsdoc_infos_len: self.jsdoc_infos.len(),
             reparsed_clones_len: self.reparsed_clones.len(),
             statement_has_await_identifier: self.statement_has_await_identifier,
-            has_parse_error: diagnostics.has_parse_error,
+            has_parse_error: self.has_parse_error(),
+            common_js_module_indicator: self.common_js_module_indicator,
+            jsdoc_has_common_js_construct: self.jsdoc_has_common_js_construct,
         }
     }
 
-    // Go: parser.go:365 rewind
+    // Go: parser.go:371 rewind
     pub fn rewind(&mut self, state: ParserState<'a>) {
         self.scanner.rewind(state.scanner_state);
         self.token = self.scanner.token();
         self.context_flags = state.context_flags;
-        {
-            let mut diagnostics = self.diagnostics.borrow_mut();
-            diagnostics.diagnostics.truncate(state.diagnostics_len);
-            diagnostics.has_parse_error = state.has_parse_error;
-        }
+        let mut diagnostics = self.diagnostics.diagnostics.borrow_mut();
+        diagnostics.truncate(state.diagnostics_len);
+        drop(diagnostics);
+        self.set_has_parse_error(state.has_parse_error);
         self.js_diagnostics.truncate(state.js_diagnostics_len);
         self.jsdoc_infos.truncate(state.jsdoc_infos_len);
         self.reparsed_clones.truncate(state.reparsed_clones_len);
         self.statement_has_await_identifier = state.statement_has_await_identifier;
+        self.common_js_module_indicator = state.common_js_module_indicator;
+        self.jsdoc_has_common_js_construct = state.jsdoc_has_common_js_construct;
     }
 
-    // Go: parser.go:377 lookAhead
+    // Go: parser.go:385 lookAhead
     pub fn look_ahead(&mut self, callback: impl FnOnce(&mut Parser<'a>) -> bool) -> bool {
         let state = self.mark();
         let result = callback(self);
@@ -769,56 +642,79 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:384 nextToken
+    // Go: parser.go:392 nextToken
+    // PERF: not inlined, also not by a build with a profile: it has 500 call
+    // sites, and copies of it cost more misses in the instruction cache than
+    // they save. The rare paths are calls at the end (tail calls), so the
+    // path of most tokens saves no register.
+    #[inline(never)]
     pub fn next_token(&mut self) -> SyntaxKind {
-        // if the keyword had an escape
-        // PERF: U1 (c). The escape flags are tested first. Both tests are
-        // pure, so the result is the same, and most tokens skip the load of
-        // `self.token` that was just stored.
-        if (self.scanner.has_unicode_escape() || self.scanner.has_extended_unicode_escape())
-            && is_keyword(self.token)
+        if self
+            .scanner
+            .token_flags()
+            .intersects(TokenFlags::UNICODE_ESCAPE | TokenFlags::EXTENDED_UNICODE_ESCAPE)
         {
+            return self.next_token_after_escape();
+        }
+        self.next_token_without_check()
+    }
+
+    #[cold]
+    fn next_token_after_escape(&mut self) -> SyntaxKind {
+        // if the keyword had an escape
+        if is_keyword(self.token) {
             // issue a parse error for the escape
             self.parse_error_at_current_token(
                 diag::Keywords_cannot_contain_escape_characters,
                 args![],
             );
         }
-        self.token = self.scanner.scan();
-        self.token
+        self.next_token_without_check()
     }
 
-    // Go: parser.go:394 nextTokenWithoutCheck
+    // Go: parser.go:402 nextTokenWithoutCheck
+    #[inline(always)]
     pub fn next_token_without_check(&mut self) -> SyntaxKind {
-        self.token = self.scanner.scan();
+        match self.scanner.scan_first() {
+            Step::Token(token) => {
+                self.token = token;
+                token
+            }
+            step => self.finish_token(step),
+        }
+    }
+
+    #[inline(never)]
+    fn finish_token(&mut self, step: Step) -> SyntaxKind {
+        self.token = self.scanner.scan_rest(step);
         self.token
     }
 
-    // Go: parser.go:399 nextTokenJSDoc
+    // Go: parser.go:407 nextTokenJSDoc
     pub fn next_token_js_doc(&mut self) -> SyntaxKind {
         self.token = self.scanner.scan_js_doc_token();
         self.token
     }
 
-    // Go: parser.go:404 nextJSDocCommentTextToken
+    // Go: parser.go:412 nextJSDocCommentTextToken
     pub fn next_js_doc_comment_text_token(&mut self, in_backticks: bool) -> SyntaxKind {
         self.token = self.scanner.scan_js_doc_comment_text_token(in_backticks);
         self.token
     }
 
-    // Go: parser.go:409 nodePos
+    // Go: parser.go:417 nodePos
     #[must_use]
     pub fn node_pos(&self) -> i32 {
         self.scanner.token_full_start()
     }
 
-    // Go: parser.go:413 hasPrecedingLineBreak
+    // Go: parser.go:421 hasPrecedingLineBreak
     #[must_use]
     pub fn has_preceding_line_break(&self) -> bool {
         self.scanner.has_preceding_line_break()
     }
 
-    // Go: parser.go:417 jsdocScannerInfo
+    // Go: parser.go:57 jsdocScannerInfo
     #[must_use]
     pub fn jsdoc_scanner_info(&self) -> JsdocScannerInfo {
         if !self.scanner.has_preceding_js_doc_comment() {
@@ -834,8 +730,8 @@ impl<'a> Parser<'a> {
         info
     }
 
-    // Go: parser.go:431 parseSourceFileWorker
-    pub fn parse_source_file_worker(&mut self) -> ParsedSourceFile {
+    // Go: parser.go:439 parseSourceFileWorker
+    pub fn parse_source_file_worker(&mut self) -> (Node, SourceFileInfo) {
         let is_declaration_file = is_declaration_file_name(&self.opts.file_name);
         if is_declaration_file {
             self.context_flags |= NodeFlags::AMBIENT;
@@ -856,94 +752,124 @@ impl<'a> Parser<'a> {
             statements.extend(self.reparse_list.drain(..));
         }
         let list = self.new_node_list(TextRange::new(pos, end), &statements);
-        let node = self
-            .factory
-            .new_parsed_source_file(&self.opts, self.source_text, list, eof);
+        let node = self.factory.new_parsed_source_file(list, eof);
         let node = self.finish_node(node, pos);
-        let mut result = ParsedSourceFile::new(
-            self.store,
-            node,
-            self.opts.clone(),
-            file_store_text(self.store),
-            eof,
-        );
-        self.finish_source_file(&mut result, is_declaration_file);
-        if !result.is_declaration_file
-            && !result.external_module_indicator.is_nil()
+        let mut root = node;
+        let mut info = self.finish_source_file(node, is_declaration_file);
+        if !is_declaration_file
+            && info.external_module_indicator.is_some()
             && !self.possible_await_spans.is_empty()
         {
-            let reparse = self.reparse_top_level_await(&result);
+            let reparse = self.reparse_top_level_await(node);
             let reparse = self.finish_node(reparse, pos);
             if node != reparse {
-                result = ParsedSourceFile::new(
-                    self.store,
-                    reparse,
-                    self.opts.clone(),
-                    result.text.clone(),
-                    result.end_of_file_token,
-                );
-                self.finish_source_file(&mut result, is_declaration_file);
+                // Reparsing can change which CommonJS constructs exist, so recompute from the final tree.
+                if self.context_flags.intersects(NodeFlags::JAVA_SCRIPT_FILE) {
+                    self.common_js_module_indicator =
+                        super::utilities::find_child_node(reparse, is_common_js_module_indicator);
+                }
+                root = reparse;
+                info = self.finish_source_file(root, is_declaration_file);
             }
         }
-        collect_external_module_references(&mut result);
-        if is_in_js_file(node) {
-            result.js_diagnostics =
-                attach_file_to_diagnostics(self.js_diagnostics.clone(), result.root);
-        }
-        result
+        collect_external_module_references(&self.factory, self.source_text, root, &mut info);
+        self.move_diagnostics(root, &mut info);
+        (root, info)
     }
 
-    // Go: parser.go:466 finishSourceFile
-    pub fn finish_source_file(&mut self, result: &mut ParsedSourceFile, is_declaration_file: bool) {
-        result.comment_directives = self.scanner.comment_directives().to_vec();
-        result.pragmas = get_comment_pragmas(&self.factory, self.source_text);
-        self.process_pragmas_into_fields(result);
-        let diagnostics = self.diagnostics.borrow().diagnostics.clone();
-        result.diagnostics = attach_file_to_diagnostics(diagnostics, result.root);
-        result.jsdoc_diagnostics =
-            attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), result.root);
-        result.is_declaration_file = is_declaration_file;
-        result.language_variant = self.language_variant;
-        result.script_kind = self.script_kind;
-        result.has_decorated_parameter = self.has_decorated_parameter;
-        set_node_flags(result.root, result.root.flags() | self.source_flags);
-        result.node_count = self.factory.node_count();
-        result.text_count = self.factory.text_count();
-        result.identifier_count = self.identifier_count;
-        result.jsdoc_cache = self.create_js_doc_cache();
-        set_file_store_js_doc_cache(result.store, &result.jsdoc_cache);
-        set_file_store_parse_fields(result.store, result.language_variant, &result.diagnostics);
-        // For non-JS files, enable lazy JSDoc parsing on demand
-        if !self.is_javascript() {
-            result.has_lazy_js_doc = true;
-            // PORT: node reads before a program use the store (see
-            // `resolve_file_store_js_doc`).
-            set_file_store_lazy_js_doc(result.store, &result.parse_options, result.script_kind);
+    /// The last step of a parse: gives `info` the vectors that a second
+    /// `finish_source_file` still needs. Go does it in `finishSourceFile`,
+    /// which shares the slices.
+    fn move_diagnostics(&mut self, root: Node, info: &mut SourceFileInfo) {
+        use std::mem::take;
+        let attach = |diagnostics: Vec<Diagnostic>| {
+            attach_file_to_diagnostics(diagnostics, root, &self.opts.file_name)
+        };
+        info.diagnostics = attach(self.diagnostics.diagnostics.take());
+        info.jsdoc_diagnostics = attach(take(&mut self.jsdoc_diagnostics));
+        if self.is_javascript() {
+            info.js_diagnostics = attach(take(&mut self.js_diagnostics));
         }
+        info.reparsed_clones = take(&mut self.reparsed_clones);
+    }
+
+    // Go: parser.go:478 finishSourceFile
+    fn finish_source_file(&mut self, root: Node, is_declaration_file: bool) -> SourceFileInfo {
+        let mut info = SourceFileInfo {
+            parse_options: self.opts.clone(),
+            comment_directives: self.scanner.comment_directives().to_vec(),
+            pragmas: get_comment_pragmas(&self.factory, self.source_text),
+            is_declaration_file,
+            language_variant: self.language_variant,
+            script_kind: self.script_kind,
+            has_decorated_parameter: self.has_decorated_parameter,
+            has_enum_declaration: self.has_enum_declaration,
+            export_statements: self.export_statements,
+            has_arguments_identifier: self.has_arguments_identifier,
+            node_count: self.factory.node_count(),
+            text_count: self.factory.text_count(),
+            identifier_count: self.identifier_count,
+            jsdoc_cache: self.create_js_doc_cache(),
+            // For non-JS files, enable lazy JSDoc parsing on demand
+            has_lazy_js_doc: !self.is_javascript(),
+            ..SourceFileInfo::default()
+        };
+        self.process_pragmas_into_fields(&mut info);
+        set_node_flags(root, root.flags() | self.source_flags);
         // Go: parser/parser.go:484 slices.SortFunc(p.reparsedClones, ast.CompareNodePositions)
         crate::gostd::slices::sort_func(&mut self.reparsed_clones, |a, b| {
             compare_node_positions(*a, *b)
         });
-        result.reparsed_clones = self.reparsed_clones.clone();
-        set_external_module_indicator(result, self.opts.external_module_indicator_options);
+        set_external_module_indicator(root, &mut info, self.opts.external_module_indicator_options);
+        // CommonJS constructs only make a file a module when it has no ES module syntax.
+        if info.external_module_indicator.is_nil() || info.external_module_indicator == root {
+            if self.common_js_module_indicator.is_nil() && self.jsdoc_has_common_js_construct {
+                // Only reparsed JSDoc clones that survive into the tree are bound.
+                self.common_js_module_indicator =
+                    super::utilities::find_child_node(root, is_common_js_module_indicator);
+            }
+            info.common_js_module_indicator = self.common_js_module_indicator;
+        }
+        info
     }
 
-    // Go: parser.go:489 createJSDocCache
+    // Go: parser.go:515 checkCommonJSModuleIndicator
+    /// Records the first CommonJS construct in a JavaScript file (a require
+    /// call, or an assignment or Object.defineProperty on exports or
+    /// module.exports). The binder binds the same constructs as CommonJS
+    /// exports. Nodes parsed within JSDoc are only bound if reparsed, so for
+    /// those we just note that the final tree needs checking.
+    #[inline]
+    pub fn check_common_js_module_indicator(&mut self, node: Node) -> Node {
+        if self.context_flags.intersects(NodeFlags::JAVA_SCRIPT_FILE)
+            && self.common_js_module_indicator.is_nil()
+            && is_common_js_module_indicator(node)
+        {
+            if node.flags().intersects(NodeFlags::JS_DOC) {
+                self.jsdoc_has_common_js_construct = true;
+            } else {
+                self.common_js_module_indicator = node;
+            }
+        }
+        node
+    }
+
+    // Go: parser.go:548 createJSDocCache
     // PORT: Go returns a nil map when there is no JSDoc. An empty map here.
     #[must_use]
-    pub fn create_js_doc_cache(&self) -> FxHashMap<Node, Vec<Node>> {
+    pub fn create_js_doc_cache(&self) -> JsDocCache {
         let mut result = FxHashMap::default();
         if self.jsdoc_infos.is_empty() {
             return result;
         }
         result.reserve(self.jsdoc_infos.len());
         for info in &self.jsdoc_infos {
-            result.insert(info.parent, info.js_docs.clone());
+            result.insert(info.parent, info.js_docs);
         }
         result
     }
 
-    // Go: parser.go:500 parseToplevelStatement
+    // Go: parser.go:559 parseToplevelStatement
     pub fn parse_toplevel_statement(&mut self, i: i32) -> Node {
         self.statement_has_await_identifier = false;
         let statement = self.parse_statement();
@@ -964,15 +890,14 @@ impl<'a> Parser<'a> {
         statement
     }
 
-    // Go: parser.go:517 reparseTopLevelAwait
-    pub fn reparse_top_level_await(&mut self, source_file: &ParsedSourceFile) -> Node {
+    // Go: parser.go:576 reparseTopLevelAwait
+    pub fn reparse_top_level_await(&mut self, source_file: Node) -> Node {
         if self.possible_await_spans.len() % 2 == 1 {
             panic!("possibleAwaitSpans malformed: odd number of indices, not paired into spans.");
         }
-        let source_statements = source_file.statements().nodes().to_vec();
+        let source_statements = source_file.statement_list().nodes();
         let mut statements: Vec<Node> = Vec::new();
-        let saved_parse_diagnostics =
-            std::mem::take(&mut self.diagnostics.borrow_mut().diagnostics);
+        let saved_parse_diagnostics = self.diagnostics.diagnostics.take();
 
         let mut after_await_statement: usize = 0;
         let mut i = 0;
@@ -1000,8 +925,8 @@ impl<'a> Parser<'a> {
                     None => &saved_parse_diagnostics[diagnostic_start..],
                 };
                 self.diagnostics
-                    .borrow_mut()
                     .diagnostics
+                    .borrow_mut()
                     .extend_from_slice(slice);
             }
 
@@ -1038,7 +963,7 @@ impl<'a> Parser<'a> {
             }
 
             // Keep diagnostics from the reparse
-            state.diagnostics_len = self.diagnostics.borrow().diagnostics.len();
+            state.diagnostics_len = self.diagnostics.diagnostics.borrow().len();
             self.rewind(state);
             i += 2;
         }
@@ -1054,30 +979,37 @@ impl<'a> Parser<'a> {
                 .position(|d| d.pos >= prev_statement.pos());
             if let Some(diagnostic_start) = diagnostic_start {
                 self.diagnostics
-                    .borrow_mut()
                     .diagnostics
+                    .borrow_mut()
                     .extend_from_slice(&saved_parse_diagnostics[diagnostic_start..]);
             }
         }
 
-        let loc = source_file.statements().loc();
+        let loc = source_file.statement_list().loc();
         let list = self.new_node_list(loc, &statements);
-        let result = self.factory.new_parsed_source_file(
-            source_file.parse_options(),
-            self.source_text,
-            list,
-            source_file.end_of_file_token,
-        );
+        let result = self
+            .factory
+            .new_parsed_source_file(list, source_file.end_of_file_token());
         for s in statements {
             set_node_parent(s, result); // force (re)set parent to reparsed source file
         }
         result
     }
 
-    // Go: parser.go:613 parseListIndex
-    // PERF: identparse1. Go's `make([]*ast.Node, 0, 16)` stays on the stack
-    // (the list is cloned into the arena at the end), so the scratch list is
-    // a `SmallVec` of 16, not a heap `Vec` per list.
+    /// `is_list_element(kind, false)`.
+    #[inline(always)]
+    fn starts_element(&mut self, kind: ParsingContext) -> bool {
+        // PERF: a name starts an element of each of these lists.
+        const NAME: u32 = !(1 << ParsingContext::SwitchClauses as u32
+            | 1 << ParsingContext::TypeMembers as u32
+            | 1 << ParsingContext::HeritageClauses as u32);
+        self.token == SyntaxKind::Identifier && NAME >> kind as u32 & 1 != 0
+            || self.is_list_element(kind, false /*inErrorRecovery*/)
+    }
+
+    // Go: parser.go:672 parseListIndex
+    // PORT: Go's `make([]*ast.Node, 0, 16)` stays on the stack, as the
+    // `SmallVec` does.
     pub fn parse_list_index(
         &mut self,
         kind: ParsingContext,
@@ -1088,7 +1020,7 @@ impl<'a> Parser<'a> {
         let mut outer_reparse_list = std::mem::take(&mut self.reparse_list);
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         while !self.is_list_terminator(kind) {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let elt = parse_element(self, list.len() as i32);
                 if !self.reparse_list.is_empty() {
                     for e in std::mem::take(&mut self.reparse_list) {
@@ -1115,7 +1047,7 @@ impl<'a> Parser<'a> {
         list
     }
 
-    // Go: parser.go:645 parseList
+    // Go: parser.go:704 parseList
     pub fn parse_list(
         &mut self,
         kind: ParsingContext,
@@ -1127,7 +1059,7 @@ impl<'a> Parser<'a> {
         self.new_node_list(TextRange::new(pos, end), &nodes)
     }
 
-    // Go: parser.go:652 parseDelimitedList
+    // Go: parser.go:711 parseDelimitedList
     /// Return a non-nil (but possibly empty) list if parsing was successful, or nil if parseElement returned nil
     pub fn parse_delimited_list(
         &mut self,
@@ -1137,11 +1069,9 @@ impl<'a> Parser<'a> {
         let pos = self.node_pos();
         let save_parsing_contexts = self.parsing_contexts;
         self.parsing_contexts |= 1 << (kind as i32);
-        // PERF: `new_node_list` copies the nodes out, so the scratch list
-        // stays on the stack. Most lists hold 16 nodes or fewer.
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let start_pos = self.node_pos();
                 let element = parse_element(self);
                 if element.is_nil() {
@@ -1200,7 +1130,7 @@ impl<'a> Parser<'a> {
         self.new_node_list(TextRange::new(pos, end), &list)
     }
 
-    // Go: parser.go:711 parseBracketedList
+    // Go: parser.go:770 parseBracketedList
     /// Return a non-nil (but possibly empty) NodeList if parsing was successful, a missing NodeList if the opening
     /// token wasn't found, or nil if parseElement returned nil.
     pub fn parse_bracketed_list(
@@ -1218,21 +1148,19 @@ impl<'a> Parser<'a> {
         self.create_missing_list()
     }
 
-    // Go: parser.go:720 parseEmptyNodeList
+    // Go: parser.go:779 parseEmptyNodeList
     pub fn parse_empty_node_list(&mut self) -> NodeList {
         let pos = self.node_pos();
         self.new_node_list(TextRange::new(pos, pos), &[])
     }
 
-    // Go: parser.go:724 createMissingList
-    // PORT: see `is_missing_node_list`. The empty list is copied with the
-    // marker bit set and leaked like every other list
-    // (`NodeList::with_missing_marker`).
+    // Go: parser.go:783 createMissingList
     pub fn create_missing_list(&mut self) -> NodeList {
-        self.parse_empty_node_list().with_missing_marker()
+        let pos = self.node_pos();
+        self.factory.new_missing_node_list(TextRange::new(pos, pos))
     }
 
-    // Go: parser.go:731 abortParsingListOrMoveToNextToken
+    // Go: parser.go:790 abortParsingListOrMoveToNextToken
     /// Returns true if we should abort parsing.
     pub fn abort_parsing_list_or_move_to_next_token(&mut self, kind: ParsingContext) -> bool {
         self.parsing_context_errors(kind);
@@ -1243,7 +1171,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:741 isInSomeParsingContext
+    // Go: parser.go:800 isInSomeParsingContext
     /// True if positioned at element or terminator of the current list or any enclosing list
     pub fn is_in_some_parsing_context(&mut self) -> bool {
         // We should be in at least one parsing context, be it SourceElements while parsing
@@ -1260,7 +1188,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:755 parsingContextErrors
+    // Go: parser.go:814 parsingContextErrors
     pub fn parsing_context_errors(&mut self, context: ParsingContext) {
         use ParsingContext as PC;
         match context {
@@ -1380,7 +1308,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:824 isListElement
+    // Go: parser.go:883 isListElement
     pub fn is_list_element(
         &mut self,
         parsing_context: ParsingContext,
@@ -1401,13 +1329,16 @@ impl<'a> Parser<'a> {
             PC::SwitchClauses => {
                 self.token == SyntaxKind::CaseKeyword || self.token == SyntaxKind::DefaultKeyword
             }
-            PC::TypeMembers => self.look_ahead(Parser::scan_type_member_start),
+            PC::TypeMembers => {
+                self.is_plain_type_member() || self.look_ahead(Parser::scan_type_member_start)
+            }
             PC::ClassMembers => {
                 // We allow semicolons as class elements (as specified by ES6) as long as we're
                 // not in error recovery.  If we're in error recovery, we don't want an errant
                 // semicolon to be treated as a class member (since they're almost always used
                 // for statements.
-                self.look_ahead(Parser::scan_class_member_start)
+                self.is_plain_class_member()
+                    || self.look_ahead(Parser::scan_class_member_start)
                     || self.token == SyntaxKind::SemicolonToken && !in_error_recovery
             }
             PC::EnumMembers => {
@@ -1498,7 +1429,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:916 isListTerminator
+    // Go: parser.go:975 isListTerminator
     pub fn is_list_terminator(&mut self, kind: ParsingContext) -> bool {
         use ParsingContext as PC;
         if self.token == SyntaxKind::EndOfFile {
@@ -1578,7 +1509,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:962 parseExpectedJSDoc
+    // Go: parser.go:1021 parseExpectedJSDoc
     pub fn parse_expected_js_doc(&mut self, kind: SyntaxKind) -> bool {
         if self.token == kind {
             self.next_token_js_doc();
@@ -1591,7 +1522,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:974 parseExpectedMatchingBrackets
+    // Go: parser.go:1033 parseExpectedMatchingBrackets
     pub fn parse_expected_matching_brackets(
         &mut self,
         open_kind: SyntaxKind,
@@ -1615,11 +1546,11 @@ impl<'a> Parser<'a> {
                 diag::The_parser_expected_to_find_a_1_to_match_the_0_token_here,
                 args![token_to_string(open_kind), token_to_string(close_kind)],
             );
-            self.diagnostics.borrow_mut().diagnostics[last_error].add_related_info(Some(related));
+            self.diagnostics.diagnostics.borrow_mut()[last_error].add_related_info(Some(related));
         }
     }
 
-    // Go: parser.go:989 parseOptional
+    // Go: parser.go:1048 parseOptional
     pub fn parse_optional(&mut self, token: SyntaxKind) -> bool {
         if self.token == token {
             self.next_token();
@@ -1628,19 +1559,18 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:997 parseExpected
+    // Go: parser.go:1056 parseExpected
     pub fn parse_expected(&mut self, kind: SyntaxKind) -> bool {
         self.parse_expected_with_diagnostic(kind, None, true)
     }
 
-    // Go: parser.go:1001 parseExpectedWithoutAdvancing
+    // Go: parser.go:1060 parseExpectedWithoutAdvancing
     pub fn parse_expected_without_advancing(&mut self, kind: SyntaxKind) -> bool {
         self.parse_expected_with_diagnostic(kind, None, false)
     }
 
-    // Go: parser.go:1005 parseExpectedWithDiagnostic
-    // PERF: parsefast2. The matched token is inline; the error is out of
-    // line (`parse_expected_failed`).
+    // Go: parser.go:1064 parseExpectedWithDiagnostic
+    // PERF: the matched token is inline, the error is out of line.
     #[inline]
     pub fn parse_expected_with_diagnostic(
         &mut self,
@@ -1676,7 +1606,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: parser.go:1021 parseTokenNode
+    // Go: parser.go:1080 parseTokenNode
     pub fn parse_token_node(&mut self) -> Node {
         let pos = self.node_pos();
         let kind = self.token;
@@ -1685,7 +1615,7 @@ impl<'a> Parser<'a> {
         self.finish_node(token, pos)
     }
 
-    // Go: parser.go:1028 parseExpectedToken
+    // Go: parser.go:1087 parseExpectedToken
     pub fn parse_expected_token(&mut self, kind: SyntaxKind) -> Node {
         let mut token = self.parse_optional_token(kind);
         if token.is_nil() {
@@ -1697,7 +1627,7 @@ impl<'a> Parser<'a> {
         token
     }
 
-    // Go: parser.go:1037 parseOptionalToken
+    // Go: parser.go:1096 parseOptionalToken
     pub fn parse_optional_token(&mut self, kind: SyntaxKind) -> Node {
         if self.token == kind {
             return self.parse_token_node();
@@ -1705,7 +1635,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser.go:1044 parseExpectedTokenJSDoc
+    // Go: parser.go:1103 parseExpectedTokenJSDoc
     pub fn parse_expected_token_js_doc(&mut self, kind: SyntaxKind) -> Node {
         let mut optional = self.parse_optional_token_js_doc(kind);
         if optional.is_nil() {
@@ -1720,7 +1650,7 @@ impl<'a> Parser<'a> {
         optional
     }
 
-    // Go: parser.go:1056 parseOptionalTokenJSDoc
+    // Go: parser.go:1115 parseOptionalTokenJSDoc
     pub fn parse_optional_token_js_doc(&mut self, kind: SyntaxKind) -> Node {
         if self.token == kind {
             return self.parse_token_node();
@@ -1728,7 +1658,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser.go:1063 parseStatement
+    // Go: parser.go:1122 parseStatement
     pub fn parse_statement(&mut self) -> Node {
         match self.token {
             SyntaxKind::SemicolonToken => return self.parse_empty_statement(),
@@ -1831,7 +1761,7 @@ impl<'a> Parser<'a> {
         self.parse_expression_or_labeled_statement()
     }
 
-    // Go: parser.go:1124 parseDeclaration
+    // Go: parser.go:1183 parseDeclaration
     pub fn parse_declaration(&mut self) -> Node {
         // `parseListElement` attempted to get the reused node at this position,
         // but the ambient context flag was not yet set, so the node appeared
@@ -1863,7 +1793,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser.go:1151 parseDeclarationWorker
+    // Go: parser.go:1210 parseDeclarationWorker
     pub fn parse_declaration_worker(
         &mut self,
         pos: i32,
@@ -1927,14 +1857,14 @@ impl<'a> Parser<'a> {
         panic!("Unhandled case in parseDeclarationWorker");
     }
 
-    // Go: parser.go:1197 isLetDeclaration
+    // Go: parser.go:1256 isLetDeclaration
     pub fn is_let_declaration(&mut self) -> bool {
         // In ES6 'let' always starts a lexical declaration if followed by an identifier or {
         // or [.
         self.look_ahead(Parser::next_token_is_binding_identifier_or_start_of_destructuring)
     }
 
-    // Go: parser.go:1203 nextTokenIsBindingIdentifierOrStartOfDestructuring
+    // Go: parser.go:1262 nextTokenIsBindingIdentifierOrStartOfDestructuring
     pub fn next_token_is_binding_identifier_or_start_of_destructuring(&mut self) -> bool {
         self.next_token();
         self.is_binding_identifier()
@@ -1942,7 +1872,7 @@ impl<'a> Parser<'a> {
             || self.token == SyntaxKind::OpenBracketToken
     }
 
-    // Go: parser.go:1208 parseBlock
+    // Go: parser.go:1267 parseBlock
     pub fn parse_block(
         &mut self,
         ignore_missing_open_brace: bool,
@@ -1983,7 +1913,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1231 parseEmptyStatement
+    // Go: parser.go:1290 parseEmptyStatement
     pub fn parse_empty_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -1994,7 +1924,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1240 parseIfStatement
+    // Go: parser.go:1299 parseIfStatement
     pub fn parse_if_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2021,7 +1951,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1258 parseDoStatement
+    // Go: parser.go:1317 parseDoStatement
     pub fn parse_do_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2048,7 +1978,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1278 parseWhileStatement
+    // Go: parser.go:1337 parseWhileStatement
     pub fn parse_while_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2069,7 +1999,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1292 parseForOrForInOrForOfStatement
+    // Go: parser.go:1351 parseForOrForInOrForOfStatement
     pub fn parse_for_or_for_in_or_for_of_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2144,7 +2074,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1338 parseBreakStatement
+    // Go: parser.go:1397 parseBreakStatement
     pub fn parse_break_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2157,7 +2087,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1349 parseContinueStatement
+    // Go: parser.go:1408 parseContinueStatement
     pub fn parse_continue_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2170,7 +2100,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1360 parseIdentifierUnlessAtSemicolon
+    // Go: parser.go:1419 parseIdentifierUnlessAtSemicolon
     pub fn parse_identifier_unless_at_semicolon(&mut self) -> Node {
         if !self.can_parse_semicolon() {
             return self.parse_identifier();
@@ -2178,7 +2108,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser.go:1367 parseReturnStatement
+    // Go: parser.go:1426 parseReturnStatement
     pub fn parse_return_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2194,7 +2124,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1381 parseWithStatement
+    // Go: parser.go:1440 parseWithStatement
     pub fn parse_with_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2216,7 +2146,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1395 parseCaseClause
+    // Go: parser.go:1454 parseCaseClause
     pub fn parse_case_clause(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2227,31 +2157,27 @@ impl<'a> Parser<'a> {
             ParsingContext::SwitchClauseStatements,
             Parser::parse_statement,
         );
-        let node =
-            self.factory
-                .new_case_or_default_clause(SyntaxKind::CaseClause, expression, statements);
+        let node = self.factory.new_case_clause(expression, statements);
         let result = self.finish_node(node, pos);
         self.with_js_doc(result, jsdoc);
         result
     }
 }
 
-// Go: parser.go:318 scanError
+// Go: parser.go:320 scanError
 // PORT: Go `p.scanError` is a method. The scanner callback cannot borrow the
 // parser, so it writes the shared `ParseDiagnostics` (see there).
 fn scan_error(
-    diagnostics: &Rc<RefCell<ParseDiagnostics>>,
+    diagnostics: &ParseDiagnostics,
     message: &'static crate::diagnostics::Message,
     pos: i32,
     length: i32,
     args: Vec<String>,
 ) {
-    diagnostics
-        .borrow_mut()
-        .parse_error_at_range(TextRange::new(pos, pos + length), message, args);
+    diagnostics.parse_error_at_range(TextRange::new(pos, pos + length), message, args);
 }
 
-// Go: parser.go:227 getErrorSpanForNode
+// Go: parser.go:229 getErrorSpanForNode
 #[must_use]
 pub fn get_error_span_for_node(source_text: &str, node: Node) -> TextRange {
     let mut pos = node.pos();
@@ -2261,13 +2187,13 @@ pub fn get_error_span_for_node(source_text: &str, node: Node) -> TextRange {
     TextRange::new(pos, node.end())
 }
 
-// Go: parser.go:264 isDoubleQuotedString
+// Go: parser.go:266 isDoubleQuotedString
 #[must_use]
 pub fn is_double_quoted_string(node: Node) -> bool {
     is_string_literal(node) && !node.token_flags().intersects(TokenFlags::SINGLE_QUOTE)
 }
 
-// Go: parser.go:282 ParseIsolatedEntityName
+// Go: parser.go:284 ParseIsolatedEntityName
 // PORT: the nodes use the synthetic factory of `new_parser`, as there is
 // no source file.
 #[must_use]
@@ -2276,14 +2202,14 @@ pub fn parse_isolated_entity_name(text: &str) -> Node {
     p.initialize_state(&SourceFileParseOptions::default(), text, ScriptKind::JS);
     p.next_token();
     let entity_name = p.parse_entity_name(true, false, None);
-    if p.token == SyntaxKind::EndOfFile && p.diagnostics.borrow().diagnostics.is_empty() {
+    if p.token == SyntaxKind::EndOfFile && p.diagnostics.diagnostics.borrow().is_empty() {
         entity_name
     } else {
         Node::NIL
     }
 }
 
-// Go: parser.go:341 ParserState
+// Go: parser.go:343 ParserState
 #[derive(Clone, Copy, Debug)]
 pub struct ParserState<'a> {
     pub scanner_state: ScannerState<'a>,
@@ -2294,9 +2220,21 @@ pub struct ParserState<'a> {
     pub reparsed_clones_len: usize,
     pub statement_has_await_identifier: bool,
     pub has_parse_error: bool,
+    pub common_js_module_indicator: Node,
+    pub jsdoc_has_common_js_construct: bool,
 }
 
-// Go: parser.go:1193 isDeclareModifier
+// Go: parser.go:540 isCommonJSModuleIndicator
+fn is_common_js_module_indicator(node: Node) -> bool {
+    matches!(
+        get_assignment_declaration_kind(node),
+        JSDeclarationKind::MODULE_EXPORTS
+            | JSDeclarationKind::EXPORTS_PROPERTY
+            | JSDeclarationKind::OBJECT_DEFINE_PROPERTY_EXPORTS
+    ) || is_require_call(node, false /*requireStringLiteralLikeArgument*/)
+}
+
+// Go: parser.go:1252 isDeclareModifier
 #[must_use]
 pub fn is_declare_modifier(modifier: Node) -> bool {
     modifier.kind() == SyntaxKind::DeclareKeyword
@@ -2318,5 +2256,70 @@ mod debug_site_tests {
             text,
             "Debug failure. False expression: Missing parsing context"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SourceFileParseOptions, parse_source_file};
+    use crate::frontend::prelude::*;
+
+    /// The parser looks at the next bytes, or keeps the last token, where Go
+    /// scans. Go's scan goes past the `*` of a JSDoc line and past a conflict
+    /// marker (error 1185). The errors (start, end, code) are Go's.
+    #[test]
+    fn a_shortcut_finds_the_token_that_go_scans() {
+        let cases: [(ScriptKind, &str, &[(i32, i32, i32)]); 6] = [
+            (
+                ScriptKind::JS,
+                "/**\n * @typedef {{\n *   [K in keyof T]?: T[K]\n * }} M\n */\n",
+                &[],
+            ),
+            (
+                ScriptKind::JS,
+                "/** @type {typeof\n * import('a')} */\nlet x;\n",
+                &[],
+            ),
+            (
+                ScriptKind::TS,
+                "type T = typeof\n<<<<<<< a\nimport('a');\n",
+                &[(16, 23, 1185)],
+            ),
+            (
+                ScriptKind::TS,
+                "type T = {\n<<<<<<< a\n[K in keyof U]: K };\n",
+                &[(11, 18, 1185)],
+            ),
+            (
+                ScriptKind::TS,
+                "async () => { await\n<<<<<<< a\nusing x = y; };\n",
+                &[(20, 27, 1185)],
+            ),
+            (
+                ScriptKind::TSX,
+                "<>{class {}\nclass D extends M\n<<<<<<< a\n.C {}\n",
+                &[
+                    (12, 17, 1005),
+                    (30, 37, 1185),
+                    (11, 39, 1005),
+                    (40, 41, 1128),
+                    (41, 42, 1434),
+                ],
+            ),
+        ];
+        for (kind, text, errors) in cases {
+            let options = SourceFileParseOptions {
+                file_name: "/a".to_string(),
+                path: "/a".into(),
+                ..Default::default()
+            };
+            let file = parse_source_file(&options, text, kind);
+            let found: Vec<_> = [&file.diagnostics, &file.jsdoc_diagnostics]
+                .into_iter()
+                .flatten()
+                .map(|d| (d.pos, d.end, d.code))
+                .collect();
+            assert_eq!(found, errors, "{text}");
+        }
     }
 }

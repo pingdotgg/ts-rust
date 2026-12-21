@@ -13,8 +13,8 @@ path = "../../src/goport_lsproto_root.rs"
 
 [dependencies]
 goport_util = { path = "../goport_util" }
+goport_cell = { path = "../goport_cell" }
 rustc-hash = "=2.1.2"
-indexmap = "=2.14.0"
 
 [lints]
 workspace = true

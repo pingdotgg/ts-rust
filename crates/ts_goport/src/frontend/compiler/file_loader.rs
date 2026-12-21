@@ -4,35 +4,34 @@
 //! PORT: Go `opts.Tracing` is the process tracing session
 //! (`crate::tracing::get`).
 
-use super::files_parser::{
-    TakenParse, count_prep, free_prep_off_loader, note_commit, note_names_own, note_prep_taken,
-};
 use crate::contentmapper::{
-    ConcurrentTransform, DiagnosticDirectiveError, DiagnosticDirectiveErrorKind, InitializeError,
-    InitializeErrorKind, InvalidVirtualExtensionError, Mapper, ProjectError, ProjectErrorKind,
-    SupplementalFileCollisionError, TransformError, TransformErrorKind,
+    ConcurrentTransform, DiagnosticDirectiveError, DiagnosticDirectiveErrorKind, FileMatcher,
+    InitializeError, InitializeErrorKind, InvalidVirtualExtensionError, Mapper, ProjectError,
+    ProjectErrorKind, SupplementalFileCollisionError, TransformError, TransformErrorKind,
 };
 use crate::frontend::prelude::*;
+use crate::gostd::context::Context;
 use crate::gostd::{GoError, errors};
 use crate::spanmap::{MappingError, MappingErrorKind};
+use crate::switch::{OfThreads, THREADS};
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-// Go: fileloader.go:36 maxContentMapperFailures (tsgo#4712)
+// Go: fileloader.go:37 maxContentMapperFailures (tsgo#4712)
 // maxContentMapperFailures is the number of transform failures a single content mapper may accumulate
 // before it is disabled for the rest of the program.
 const MAX_CONTENT_MAPPER_FAILURES: i32 = 5;
 
-// Go: fileloader.go:28 libResolution
+// Go: fileloader.go:29 libResolution
 pub struct LibResolution {
     pub library_name: String,
     pub resolution: Arc<ResolvedModule>,
     pub trace: Vec<DiagAndArgs>,
 }
 
-// Go: fileloader.go:38 LibFile
-#[derive(Clone, Debug, Default)]
+// Go: fileloader.go:39 LibFile
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LibFile {
     pub name: String,
     pub path: String,
@@ -41,20 +40,22 @@ pub struct LibFile {
     pub replaced: bool,
 }
 
-// Go: fileloader.go:45 sourceFileFromReferenceDiagnostic
+// Go: fileloader.go:46 sourceFileFromReferenceDiagnostic
 pub struct SourceFileFromReferenceDiagnostic {
     pub message: &'static Message,
     pub args: Vec<String>,
 }
 
-// Go: fileloader.go:50 fileLoader
+// Go: fileloader.go:51 fileLoader
 // PORT: the Go loader is shared by the parse work group. The port is single
 // threaded (contract 10), so the atomics and sync maps are `Cell` and
 // `RefCell`, and `factoryMu` is not needed. `resolver` is `None` only until
 // `process_all_program_files` sets it, as in Go.
-// Go: fileloader.go:50 fileLoader (ts#64519: `opts ProgramConfig`, `host`,
+// Go: fileloader.go:51 fileLoader (ts#64519: `opts ProgramConfig`, `host`,
 // `tracing`). PORT: `tracing` is the process session.
 pub struct FileLoader {
+    /// The context of the load (Go passes it as a parameter, ts#64085).
+    pub ctx: Context,
     pub opts: ProgramConfig,
     pub host: Rc<dyn CompilerHost>,
     /// The program has a `create_module_resolver` factory.
@@ -66,36 +67,34 @@ pub struct FileLoader {
     pub compare_paths_options: ComparePathsOptions,
     pub supported_extensions: Vec<Vec<String>>,
     pub supported_extensions_with_json_if_resolve_json_module: Vec<Vec<String>>,
-    // tsgo#4712
-    pub content_mapper_extensions: Vec<String>,
+    /// ts#65047: which files the content mappers take. `None`: there are no content mappers.
+    pub content_mapper_file_matcher: Option<Arc<FileMatcher>>,
 
-    pub files_parser: RefCell<FilesParser>,
-    pub root_tasks: Vec<ParseTaskRef>,
+    pub root_tasks: Vec<SubTask>,
+    /// The diagnostics of the root files that failed (`TaskKind::FailedLookup`).
+    pub root_diagnostics: Vec<Rc<ProcessingDiagnostic>>,
+    /// The root files from this index on got no stat (`missing_listed_root`).
+    first_listed_root: usize,
 
     pub total_file_count: Cell<i32>,
     pub lib_file_count: Cell<i32>,
 
+    /// Makes the synthetic imports, in a memory of its own.
     pub factory: NodeFactory,
-    pub synthetic_owner: Rc<crate::ast::LoadSyntheticOwner>,
 
     pub project_reference_file_mapper: Rc<RefCell<ProjectReferenceFileMapper>>,
-    pub dts_directories: FxHashSet<Path>,
 
-    pub path_for_lib_file_cache: RefCell<FxHashMap<String, Rc<LibFile>>>,
+    pub path_for_lib_file_cache: RefCell<FxHashMap<String, Arc<LibFile>>>,
     pub path_for_lib_file_resolutions: RefCell<FxHashMap<Path, Rc<LibResolution>>>,
 
     /// The resolution cache that `resolver` shares with the parse workers
     /// (`SharedResolutionCache`), when the program shares one.
-    pub shared_resolution: Option<Arc<SharedResolutionCache>>,
-    /// A language server load that resolves ahead: the module names of each
-    /// parse are kept for the next loads (`import_names`).
-    // PORT: not in Go (perf).
-    pub keeps_import_names: bool,
-    /// The lookup logs of the worker answers that the load took from a
-    /// prep (`FilePrep`, `WorkerMeta`), by the address of each log: each
-    /// is noted once (`note_worker_logs`). The shared cache holds every
-    /// such log during the load, so no address is used twice.
-    // PORT: not in Go (loadpar1).
+    pub shared_resolution: Option<OfThreads<SharedResolutionCache>>,
+    /// The lookup logs of the worker answers that the load took
+    /// (`FileLoad`), by the address of each log: each is noted once
+    /// (`note_worker_logs`). The shared cache holds every such log during the
+    /// load, so no address is used twice.
+    // PORT: not in Go.
     pub noted_worker_logs: RefCell<FxHashSet<usize>>,
 
     // contentMapperMu guards the content-mapper bookkeeping below, which is written concurrently as
@@ -136,7 +135,7 @@ pub struct RedirectsFile {
 // Go: fileloader.go:93 DuplicateSourceFile
 // PORT: Go keeps `Hash xxh3.Uint128` for the language server parse cache.
 // Here `hash` is the hash that a parse cache set on the file
-// (`ParsedSourceFile::hash`), and `text` is kept so the language server can
+// (`SourceFile::hash`), and `text` is kept so the language server can
 // hash it when none was set (`source_hash`), as Go `fh.Hash()`.
 #[derive(Clone, Debug)]
 pub struct DuplicateSourceFile {
@@ -159,7 +158,7 @@ pub struct DuplicateSourceFile {
 
 impl DuplicateSourceFile {
     /// Go `file.Hash`: `hash`, else the xxh3-128 of the text (see
-    /// `ParsedSourceFile::source_hash`).
+    /// `SourceFile::source_hash`).
     #[must_use]
     pub fn source_hash(&self) -> u128 {
         self.hash
@@ -167,57 +166,115 @@ impl DuplicateSourceFile {
     }
 }
 
-impl RedirectsFile {
-    // Go: fileloader.go:109 (*redirectsFile).FileName
-    pub fn file_name(&self) -> String {
-        self.file_name.clone()
+// Go: fileloader.go:109 (*redirectsFile).FileName, fileloader.go:113 (*redirectsFile).PathKey
+impl HasFileName for RedirectsFile {
+    fn file_name(&self) -> &str {
+        &self.file_name
+    }
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// The program files that each program file imports, by their positions in
+/// `ProcessedFiles::files`. Not in Go: the queue of a store asks for it
+/// (`fast_check`).
+#[derive(Default)]
+pub struct ImportGraph {
+    /// The end of the part of each file in `imports`.
+    pub(super) ends: Vec<u32>,
+    pub(super) imports: Vec<u32>,
+}
+
+impl ImportGraph {
+    pub fn of(&self, file: usize) -> &[u32] {
+        let Some(&end) = self.ends.get(file) else {
+            return &[];
+        };
+        let start = if file == 0 { 0 } else { self.ends[file - 1] };
+        &self.imports[start as usize..end as usize]
+    }
+}
+
+/// The memory of the synthetic imports of a program.
+// PORT: not in Go, whose garbage collector owns them.
+#[derive(Clone)]
+pub struct SyntheticImportMemory {
+    loaded: Arc<Mutex<NodeMemory>>,
+    /// That of each file that `NewProgram::reuse_program` replaced. A later
+    /// program with a newer version of the file does not keep it.
+    replaced: FxHashMap<Path, Arc<Mutex<NodeMemory>>>,
+}
+
+impl SyntheticImportMemory {
+    /// The memory of the synthetic imports that the loader made.
+    pub(super) fn of(factory: &NodeFactory) -> Self {
+        Self {
+            loaded: Self::take(factory),
+            replaced: FxHashMap::default(),
+        }
     }
 
-    // Go: fileloader.go:109 (*redirectsFile).Path (at 673a5f17d713; ts#64159 renames it PathKey, compiler/fileloader.go:113)
-    pub fn path(&self) -> Path {
-        self.path.clone()
+    /// `factory` made the synthetic imports of a new version of the file `path`.
+    pub(super) fn replace(&mut self, path: &Path, factory: &NodeFactory) {
+        self.replaced.insert(path.clone(), Self::take(factory));
+    }
+
+    fn take(factory: &NodeFactory) -> Arc<Mutex<NodeMemory>> {
+        let memory = factory.memory().map(NodeMemory::take);
+        Arc::new(Mutex::new(memory.unwrap_or_default()))
     }
 }
 
 // Go: fileloader.go:117 processedFiles
 // PORT: Go nil maps that stay nil until first use are `Option`. Go
 // `*includeProcessor` is owned by value. Go `UpdateProgram` copies this
-// struct and so shares its maps with the old program. The maps that stay
-// the same after loading are behind `Rc`, so a clone shares them too; a
-// deep copy would cost time and memory once per edit. The module
-// resolutions are behind `Arc`, because checker threads read the same map
-// (`GoSharedState`) with no copy.
+// struct and so shares its maps with the old program; the shared pointers
+// do the same. `files` and `files_by_path` are copied before the write of a
+// changed file (`Arc::make_mut`, Go `slices.Clone` and `maps.Clone`). The
+// checker threads read the maps that are behind `Arc`.
 #[derive(Clone)]
 pub struct ProcessedFiles {
+    /// The loader's resolver, only for the package.json lookups of the parse
+    /// workers (`NewProgram::package_json_cache_entries`). A program makes its
+    /// resolvers from its `resolution_data`.
+    // PORT: not in Go since ts#64519.
     pub resolver: Option<Rc<dyn Resolver>>,
-    pub files: Vec<Rc<ParsedSourceFile>>,
+    /// The source files outside the root directory, in the order of `files`
+    /// (`is_outside_root`).
+    pub(super) outside_root: Vec<Path>,
+    pub files: Arc<Vec<Arc<SourceFile>>>,
     // duplicateSourceFiles tracks parsed files loaded during program construction
     // that were later dropped from the final program, such as losing filename
     // casing variants for the same path or files hidden behind package redirect
     // deduplication. Their parse-cache acquires still need to be balanced when
     // the program is disposed.
     pub duplicate_source_files: Vec<DuplicateSourceFile>,
-    pub files_by_path: FxHashMap<Path, Rc<ParsedSourceFile>>,
+    pub files_by_path: Arc<FxHashMap<Path, Arc<SourceFile>>>,
     pub project_reference_file_mapper: Option<Rc<RefCell<ProjectReferenceFileMapper>>>,
     pub missing_files: Vec<String>,
     pub resolved_modules: Arc<FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>>,
+    /// The values of `resolved_modules` that have a symlink or a diagnostic.
+    // PERF: Go walks the whole map for each of these two (VS Code: 3 ms each).
+    pub noted_resolutions: Arc<Vec<Arc<ResolvedModule>>>,
     pub type_resolutions_in_file:
         Rc<FxHashMap<Path, ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>>>,
-    pub source_file_meta_datas: Rc<FxHashMap<Path, SourceFileMetaData>>,
-    pub jsx_runtime_import_specifiers: Option<Rc<FxHashMap<Path, Rc<JsxRuntimeImportSpecifier>>>>,
-    pub import_helpers_import_specifiers: Option<Rc<FxHashMap<Path, Node>>>,
-    /// Keeps the nodes of jsx_runtime_import_specifiers and import_helpers_import_specifiers alive.
-    /// A clone (update_program, program_new.rs:706; Go program.go:336 shares processedFiles) shares it.
-    pub synthetic_owner: Option<Rc<crate::ast::LoadSyntheticOwner>>,
-    pub lib_files: Rc<FxHashMap<Path, Rc<LibFile>>>,
+    pub source_file_meta_datas: Arc<FxHashMap<Path, SourceFileMetaData>>,
+    pub jsx_runtime_import_specifiers: Option<Arc<FxHashMap<Path, JsxRuntimeImportSpecifier>>>,
+    pub import_helpers_import_specifiers: Option<Arc<FxHashMap<Path, Node>>>,
+    /// Keeps the nodes of the two maps above alive. Whoever shares the maps shares it too.
+    pub synthetic_imports: SyntheticImportMemory,
+    pub lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
+    /// Empty without fast mode.
+    pub import_graph: Arc<ImportGraph>,
     // List of present unsupported extensions
-    pub source_files_found_searching_node_modules: Rc<FxHashSet<Path>>,
+    pub source_files_found_searching_node_modules: Arc<FxHashSet<Path>>,
     pub include_processor: IncludeProcessor,
     // if file was included using source file and its output is actually part of program
     // this contains mapping from output to source file
-    pub output_file_to_project_reference_source: Option<Rc<FxHashMap<Path, String>>>,
+    pub output_file_to_project_reference_source: Option<Arc<FxHashMap<Path, String>>>,
     // Key is a file path. Value is the list of files that redirect to it (same package, different install location)
-    pub redirect_targets_map: Option<Rc<FxHashMap<Path, Vec<String>>>>,
+    pub redirect_targets_map: Option<Arc<FxHashMap<Path, Vec<String>>>>,
     // filesByPath for redirect files
     pub redirect_files_by_path: Option<Rc<FxHashMap<Path, RedirectsFile>>>,
     // Program-level diagnostics reported when a content mapper fails fatally (reported once per mapper).
@@ -239,17 +296,16 @@ pub struct JsxRuntimeImportSpecifier {
     pub specifier: Node,
 }
 
-// Go: fileloader.go:167 processAllProgramFiles
-// PORT: Go ts#64519 returns the processed files, the resolver's
-// `ResolutionData` and the module resolution error. The module part of
-// ts#64519 is not ported, so the processed files keep the resolver and
-// this returns the files and the error.
+// Go: fileloader.go:167 processAllProgramFiles (ts#64085)
+// PORT: when `ctx` is done, Go returns its error as the module resolution
+// error; here it is `Err`.
 pub fn process_all_program_files(
+    ctx: &Context,
     opts: ProgramConfig,
     hosts: ProgramHosts,
     factories: ProgramFactories,
     single_threaded: bool,
-) -> (ProcessedFiles, Option<GoError>) {
+) -> Result<(ProcessedFiles, Rc<ResolutionData>, Option<GoError>), GoError> {
     let ProgramHosts { host } = hosts;
     let compiler_options = opts.config.compiler_options().clone();
     // PERF (buildprog1): the root names are read from the config, as Go
@@ -272,6 +328,7 @@ pub fn process_all_program_files(
     }
     let current_directory = host.get_current_directory();
     let mut loader = FileLoader {
+        ctx: ctx.clone(),
         default_library_path: get_normalized_absolute_path(
             &host.default_library_path(),
             &current_directory,
@@ -280,34 +337,27 @@ pub fn process_all_program_files(
             use_case_sensitive_file_names: host.fs().use_case_sensitive_file_names(),
             current_directory: current_directory.clone(),
         },
-        files_parser: RefCell::new(FilesParser {
-            queue: Vec::new(),
-            task_data_by_path: Default::default(),
-            max_depth: max_node_module_js_depth,
-            single_threaded,
-            load_stats: Cell::new(None),
-        }),
         root_tasks: Vec::with_capacity(
             root_files.len() + compiler_options.lib.as_ref().map_or(0, Vec::len),
         ),
+        root_diagnostics: Vec::new(),
+        first_listed_root: root_files.len(),
         supported_extensions,
         supported_extensions_with_json_if_resolve_json_module,
-        content_mapper_extensions: opts.config.content_mapper_extensions(),
+        content_mapper_file_matcher: (!opts.config.content_mappers().is_empty())
+            .then(|| opts.config.content_mapper_file_matcher().clone()),
         resolver: None,
         total_file_count: Cell::new(0),
         lib_file_count: Cell::new(0),
         // PORT: Go uses the zero `ast.NodeFactory`, which makes synthetic nodes.
-        factory: NodeFactory::new(),
-        synthetic_owner: Rc::new(crate::ast::LoadSyntheticOwner::new()),
+        factory: NodeFactory::with_memory(NodeMemory::default()),
         project_reference_file_mapper: Rc::new(RefCell::new(ProjectReferenceFileMapper::new(
             &opts,
             host.clone(),
         ))),
-        dts_directories: FxHashSet::default(),
         path_for_lib_file_cache: RefCell::new(FxHashMap::default()),
         path_for_lib_file_resolutions: RefCell::new(FxHashMap::default()),
         shared_resolution: None,
-        keeps_import_names: false,
         noted_worker_logs: RefCell::new(FxHashSet::default()),
         content_mapper_failures: RefCell::new(FxHashMap::default()),
         content_mapper_init_failed: RefCell::new(FxHashSet::default()),
@@ -320,6 +370,9 @@ pub fn process_all_program_files(
         host,
     };
     loader.add_project_reference_tasks(single_threaded);
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
     let resolver_host: Rc<dyn ResolutionHost> = loader
         .project_reference_file_mapper
         .borrow()
@@ -327,12 +380,14 @@ pub fn process_all_program_files(
         .clone()
         .expect("projectReferenceFileMapper.host is set until processing ends");
     let mut resolve_ahead = None;
+    let mut roots_are_listed = false;
     let resolver_options = ResolverOptions {
         host: Some(resolver_host),
         compiler_options: Some(compiler_options.clone()),
         typings_location: loader.opts.typings_location.clone(),
         project_name: loader.opts.project_name.clone(),
         extra_extensions: loader.opts.config.content_mapper_extensions(),
+        content_mapper_file_matcher: loader.content_mapper_file_matcher.clone(),
         package_json_cache: None,
     };
     if let Some(create_module_resolver) = factories.create_module_resolver {
@@ -350,7 +405,7 @@ pub fn process_all_program_files(
         // source file, as the loader does (Go `getRedirectForResolution`,
         // `WorkerResolveConfig::redirects`); the redirect is part of the
         // cache key, and the loader takes a file's answers only when the
-        // worker used its redirect and containing file (`FilePrep::fits`).
+        // worker used its redirect and containing file (`FileLoad::redirect`).
         // Only for the default resolver: a parse worker cannot run a
         // `create_module_resolver` one.
         // PORT: with `skip_module_resolution` the loader resolves nothing
@@ -365,13 +420,26 @@ pub fn process_all_program_files(
         {
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.
-            let shared = super::files_parser::early_shared_resolution(&loader).unwrap_or_default();
+            let early = super::files_parser::early_shared_resolution(&loader);
+            // A redirect of a project reference comes after Go's stat.
+            roots_are_listed = early.is_some()
+                && loader
+                    .opts
+                    .config
+                    .resolved_project_reference_paths()
+                    .is_empty();
+            let shared = early.unwrap_or_default();
+            resolver
+                .package_json_info_cache
+                .share(shared.package_jsons.clone());
             resolver.caches.shared = Some(SharedResolutionLink {
                 cache: shared.clone(),
                 publish: false,
+                by_root: loader.host.stat_cache().is_none(),
             });
             loader.shared_resolution = Some(shared);
-        } else if !single_threaded
+        } else if !cfg!(target_family = "wasm")
+            && !single_threaded
             && super::resolve_ahead::mode() != super::resolve_ahead::Mode::Off
             && workers_resolve_imports(&compiler_options)
             && !loader.opts.skip_module_resolution
@@ -390,8 +458,6 @@ pub fn process_all_program_files(
             // answer before the loader takes it. No project references, so
             // no key has a redirect and the resolver host fakes no file.
             resolve_ahead = Some(super::resolve_ahead::ResolveAhead::start(host, &resolver));
-            loader.keeps_import_names = true;
-            drop_dead_import_names();
         }
         loader.resolver = Some(Rc::new(resolver));
     }
@@ -403,13 +469,24 @@ pub fn process_all_program_files(
             false,
         )
     });
+    // PERF: an early pool starts right after the config parse. So the glob
+    // listed its files just now, and a file that can be read needs no stat.
+    // The others get it later (`missing_listed_root`). VS Code has 7,000
+    // files: 10 ms.
+    if roots_are_listed {
+        loader.first_listed_root -= config.globbed_file_names().len();
+    }
     for (index, root_file) in root_files.iter().enumerate() {
+        if loader.is_cancelled() {
+            break;
+        }
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
         let reference_text = config.root_file_name_for_diagnostic(index);
         loader.add_root_file_task(
             root_file,
             reference_text,
+            index >= loader.first_listed_root,
             None,
             new_file_include_reason(
                 FileIncludeKind::ROOT_FILE,
@@ -449,8 +526,9 @@ pub fn process_all_program_files(
         loader.add_automatic_type_directive_tasks();
     }
 
-    let root_tasks = loader.root_tasks.clone();
-    loader.files_parser.borrow_mut().parse(&loader, &root_tasks);
+    let root_tasks = std::mem::take(&mut loader.root_tasks);
+    let mut files_parser = FilesParser::new(max_node_module_js_depth, single_threaded);
+    files_parser.parse(&loader, root_tasks);
     if let Some(resolve_ahead) = resolve_ahead
         && let Some(resolver) = loader
             .resolver
@@ -475,15 +553,13 @@ pub fn process_all_program_files(
     }
 
     // The parse workers have ended: the program resolver's package.json
-    // cache keeps the package.json texts that they read first and the
-    // loader did not take, and parses one only when a lookup asks for it.
-    if let Some(shared) = &loader.shared_resolution
-        && let Some(resolver) = loader
-            .resolver
-            .as_ref()
-            .and_then(|resolver| resolver.as_default_resolver())
+    // cache keeps what only they read.
+    if let Some(resolver) = loader
+        .resolver
+        .as_ref()
+        .and_then(|resolver| resolver.as_default_resolver())
     {
-        shared.end_package_json_reads(&resolver.package_json_info_cache);
+        resolver.package_json_info_cache.end_load();
     }
 
     // PORT: Go ts#64519 keeps the loader and the host in a
@@ -494,47 +570,40 @@ pub fn process_all_program_files(
         mapper.loader = None;
         mapper.host = None;
     }
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
 
-    let files_parser = loader.files_parser.borrow();
     let processed_files = files_parser.get_processed_files(&loader);
+    let resolution_data = loader.resolver().get_resolution_data();
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
-    drop(files_parser);
-    drop(root_tasks);
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before
     // the bind. Go leaves it to the garbage collector.
-    if FORGET_LOADER_STATE.with(Cell::get) {
-        std::mem::forget(loader);
+    if keeps_loader_state() {
+        std::mem::forget((loader, files_parser));
     }
-    (processed_files, module_resolution_error)
+    Ok((processed_files, resolution_data, module_resolution_error))
 }
 
 /// `process_all_program_files` of the flat options, for the tests.
 #[cfg(test)]
 fn process_all_program_files_of(opts: ProgramOptions, single_threaded: bool) -> ProcessedFiles {
     let (config, hosts, factories) = opts.split();
-    process_all_program_files(config, hosts, factories, single_threaded).0
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Each worker prep that the loads on this thread looked at: the file
-    /// name and whether the loader could use it (`FilePrep::fits`).
-    static PREP_FITS: std::cell::RefCell<Vec<(String, bool)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    /// Each file whose taken prep gave the worker's import names
-    /// (`FilePrep::names`), in the loads on this thread.
-    static PREPS_NAMED: std::cell::RefCell<Vec<String>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    /// Each file whose taken prep gave the worker's commit
-    /// (`FilePrep::commit`), in the loads on this thread.
-    static PREPS_COMMITTED: std::cell::RefCell<Vec<String>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    let ctx = crate::gostd::context::background();
+    process_all_program_files(&ctx, config, hosts, factories, single_threaded)
+        .expect("nothing cancels the load")
+        .0
 }
 
 thread_local! {
     /// Set while `with_loader_state_forgotten` runs.
     static FORGET_LOADER_STATE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread loads the program of a one-program process.
+pub(super) fn keeps_loader_state() -> bool {
+    FORGET_LOADER_STATE.with(Cell::get)
 }
 
 /// Runs `f`, in which `process_all_program_files` does not free the loader
@@ -551,12 +620,14 @@ pub fn with_loader_state_forgotten<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-// Go: fileloader.go:466 contentMapperTransformDiagnostic (tsgo#4712)
+// Go: fileloader.go:483 contentMapperTransformDiagnostic (tsgo#4712)
 // PORT: Go `*ast.SourceFile` is the file's SourceFile node. Go
 // `errors.AsType` on a found `*TransformError` searches that error and the
 // errors it wraps (`TransformError::to_go_error`).
+// `THREADS`: no mapper runs on wasm, so only the errors of a project that
+// did not open come there.
 fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -> Diagnostic {
-    if let Some(collision) = errors::as_type::<SupplementalFileCollisionError>(err) {
+    if THREADS && let Some(collision) = errors::as_type::<SupplementalFileCollisionError>(err) {
         return content_mapper_transform_diagnostic_chain(
             file,
             label,
@@ -567,6 +638,15 @@ fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -
     if let Some(transform_error) = errors::as_type::<TransformError>(err) {
         let transform_err = transform_error.to_go_error();
         match transform_error.kind {
+            TransformErrorKind::PROJECT => {
+                return content_mapper_transform_diagnostic_chain(
+                    file,
+                    label,
+                    content_mapper_project_error_diagnostic(&transform_err),
+                    args![],
+                );
+            }
+            _ if !THREADS => {}
             TransformErrorKind::INITIALIZE => {
                 if let Some(initialize_error) = errors::as_type::<InitializeError>(&transform_err) {
                     match initialize_error.kind {
@@ -601,14 +681,6 @@ fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -
                     file,
                     label,
                     diag::The_content_mapper_process_could_not_be_started_or_initialized,
-                    args![],
-                );
-            }
-            TransformErrorKind::PROJECT => {
-                return content_mapper_transform_diagnostic_chain(
-                    file,
-                    label,
-                    content_mapper_project_error_diagnostic(&transform_err),
                     args![],
                 );
             }
@@ -700,10 +772,10 @@ fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -
     )
 }
 
-// Go: fileloader.go:522 ContentMapperProjectErrorDiagnostic (tsgo#4712)
+// Go: fileloader.go:539 ContentMapperProjectErrorDiagnostic (tsgo#4712)
 // ContentMapperProjectErrorDiagnostic returns the localized diagnostic message for a project setup error.
 pub fn content_mapper_project_error_diagnostic(err: &GoError) -> &'static Message {
-    if let Some(project_error) = errors::as_type::<ProjectError>(err) {
+    if THREADS && let Some(project_error) = errors::as_type::<ProjectError>(err) {
         match project_error.kind {
             ProjectErrorKind::MALFORMED_RESPONSE => {
                 return diag::The_content_mapper_returned_a_project_response_that_could_not_be_decoded;
@@ -726,7 +798,7 @@ pub fn content_mapper_project_error_diagnostic(err: &GoError) -> &'static Messag
     diag::The_content_mapper_process_failed_while_handling_the_project_request
 }
 
-// Go: fileloader.go:540 contentMapperTransformDiagnosticChain (tsgo#4712)
+// Go: fileloader.go:557 contentMapperTransformDiagnosticChain (tsgo#4712)
 fn content_mapper_transform_diagnostic_chain(
     file: Node,
     label: &str,
@@ -740,7 +812,7 @@ fn content_mapper_transform_diagnostic_chain(
     )
 }
 
-// Go: fileloader.go:544 contentMapperTransformDiagnosticWithDetail (tsgo#4712)
+// Go: fileloader.go:561 contentMapperTransformDiagnosticWithDetail (tsgo#4712)
 fn content_mapper_transform_diagnostic_with_detail(
     file: Node,
     label: &str,
@@ -756,7 +828,7 @@ fn content_mapper_transform_diagnostic_with_detail(
     diagnostic
 }
 
-// Go: fileloader.go:555 contentMapperMappingDiagnostic (tsgo#4712)
+// Go: fileloader.go:572 contentMapperMappingDiagnostic (tsgo#4712)
 // contentMapperMappingDiagnostic builds the diagnostic reported against a mapper that produced an
 // invalid span map, including the offsets involved so the mapper's author can locate the problem.
 fn content_mapper_mapping_diagnostic(
@@ -805,7 +877,7 @@ fn content_mapper_mapping_diagnostic(
     }
 }
 
-// Go: fileloader.go:600 ContentMapperInitializationDiagnostic (tsgo#4712)
+// Go: fileloader.go:617 ContentMapperInitializationDiagnostic (tsgo#4712)
 // ContentMapperInitializationDiagnostic returns a fileless diagnostic for a mapper initialization failure.
 pub fn content_mapper_initialization_diagnostic(label: &str, err: &GoError) -> Diagnostic {
     let initialize_error = errors::as_type::<InitializeError>(err);
@@ -822,6 +894,7 @@ pub fn content_mapper_initialization_diagnostic(label: &str, err: &GoError) -> D
             diag::The_content_mapper_command_0_could_not_be_started_Colon_1,
             args![initialize_error.command, initialize_error.detail],
         )),
+        _ if !THREADS => None,
         InitializeErrorKind::PROCESS_EXIT => Some(new_compiler_diagnostic(
             diag::The_content_mapper_process_exited_before_responding_to_the_initialize_request_exit_code_0,
             args![initialize_error.exit_code],
@@ -862,7 +935,7 @@ pub fn content_mapper_initialization_diagnostic(label: &str, err: &GoError) -> D
     diagnostic
 }
 
-// Go: fileloader.go:629 ContentMapperProjectDiagnostic (tsgo#4712)
+// Go: fileloader.go:646 ContentMapperProjectDiagnostic (tsgo#4712)
 // ContentMapperProjectDiagnostic returns a fileless diagnostic for project setup or mapper initialization.
 pub fn content_mapper_project_diagnostic(err: &GoError) -> Diagnostic {
     if errors::as_type::<InitializeError>(err).is_some() {
@@ -872,7 +945,7 @@ pub fn content_mapper_project_diagnostic(err: &GoError) -> Diagnostic {
 }
 
 impl FileLoader {
-    // Go: fileloader.go:239 (*fileLoader).toPath
+    // Go: fileloader.go:249 (*fileLoader).toPath
     pub fn to_path(&self, file: &str) -> Path {
         to_path(
             file,
@@ -893,12 +966,12 @@ impl FileLoader {
         &resolved.resolved_path
     }
 
-    // Go: fileloader.go:243 (*fileLoader).addRootTask
+    // Go: fileloader.go:253 (*fileLoader).addRootTask
     pub fn add_root_task(
         &mut self,
         file_name: &str,
-        lib_file: Option<Rc<LibFile>>,
-        include_reason: Rc<FileIncludeReason>,
+        lib_file: Option<Arc<LibFile>>,
+        include_reason: FileIncludeReason,
     ) {
         let abs_path = get_normalized_absolute_path(file_name, &self.host.get_current_directory());
         if self
@@ -909,54 +982,89 @@ impl FileLoader {
             .is_true()
             || has_extension(&abs_path)
         {
-            self.root_tasks.push(Rc::new(RefCell::new(ParseTask {
-                normalized_file_path: abs_path,
+            self.root_tasks.push(SubTask {
                 lib_file,
-                include_reason: Some(include_reason),
-                ..Default::default()
-            })));
+                ..SubTask::new(&abs_path, &self.to_path(&abs_path), include_reason)
+            });
         }
     }
 
-    // Go: fileloader.go:254 (*fileLoader).addRootFileTask
+    // Go: fileloader.go:264 (*fileLoader).addRootFileTask
     // ts#64159: `reference_text` is the diagnostic text of the root file.
     pub fn add_root_file_task(
         &mut self,
         file_name: &str,
         reference_text: &str,
-        lib_file: Option<Rc<LibFile>>,
-        include_reason: Rc<FileIncludeReason>,
+        exists: bool,
+        lib_file: Option<Arc<LibFile>>,
+        include_reason: FileIncludeReason,
     ) {
         // PERF (buildprog1): the loader's copy of the host's directory
         // (`set_task_path`), not a copy for each root file.
         let abs_path =
             get_normalized_absolute_path(file_name, &self.compare_paths_options.current_directory);
         let (resolved_file, diagnostic) =
-            self.get_source_file_from_reference(&abs_path, reference_text);
+            self.get_source_file_from_reference(&abs_path, reference_text, exists);
         // A borrowed result is `abs_path` itself (or empty with a
         // diagnostic), so the task takes `abs_path` and no copy is made.
         let resolved_file = match resolved_file {
             Cow::Owned(resolved_file) if diagnostic.is_none() => Some(resolved_file),
             _ => None,
         };
-        let mut root_task = ParseTask {
-            normalized_file_path: resolved_file.unwrap_or(abs_path),
+        let file_name = resolved_file.unwrap_or(abs_path);
+        let path = to_path(
+            &file_name,
+            &self.compare_paths_options.current_directory,
+            self.compare_paths_options.use_case_sensitive_file_names,
+        );
+        let mut root_task = SubTask {
             lib_file,
-            include_reason: Some(include_reason.clone()),
-            ..Default::default()
+            ..SubTask::new(&file_name, &path, include_reason)
         };
         if let Some(diagnostic) = diagnostic {
-            root_task.failed_lookup = true;
-            root_task.processing_diagnostics = vec![new_explaining_processing_diagnostic(
-                Some(include_reason),
-                diagnostic.message,
-                diagnostic.args,
-            )];
+            root_task.kind = TaskKind::FailedLookup(self.root_diagnostics.len() as u32);
+            self.root_diagnostics
+                .push(new_explaining_processing_diagnostic(
+                    root_task.include_reason.clone(),
+                    diagnostic.message,
+                    diagnostic.args,
+                ));
         }
-        self.root_tasks.push(Rc::new(RefCell::new(root_task)));
+        self.root_tasks.push(root_task);
     }
 
-    // Go: fileloader.go:278 (*fileLoader).addAutomaticTypeDirectiveTasks
+    /// The diagnostic of `task`, which has no file, when it is a root file
+    /// that got no stat (`first_listed_root`): the stat of
+    /// `add_root_file_task` comes now. A listed file is not always there: its
+    /// name can have a backslash or bytes that are not UTF-8, or its
+    /// directory allows no access.
+    // PORT: not in Go.
+    pub fn missing_listed_root(&self, task: &ParseTask) -> Option<Rc<ProcessingDiagnostic>> {
+        let reason = task.include_reason.as_ref()?;
+        let FileIncludeData::Index(index) = reason.data else {
+            return None;
+        };
+        let index = index as usize;
+        // A `FailedLookup` has its diagnostic already.
+        if task.kind != TaskKind::File
+            || reason.kind != FileIncludeKind::ROOT_FILE
+            || index < self.first_listed_root
+        {
+            return None;
+        }
+        let reference_text = self.opts.config.root_file_name_for_diagnostic(index);
+        let (_, diagnostic) =
+            self.get_source_file_from_reference(&task.normalized_file_path, reference_text, false);
+        diagnostic.map(|diagnostic| {
+            new_explaining_processing_diagnostic(
+                task.include_reason.clone(),
+                diagnostic.message,
+                diagnostic.args,
+            )
+        })
+    }
+
+    // Go: fileloader.go:289 (*fileLoader).addAutomaticTypeDirectiveTasks
     pub fn add_automatic_type_directive_tasks(&mut self) {
         let containing_directory;
         let compiler_options = self.opts.config.compiler_options();
@@ -967,25 +1075,25 @@ impl FileLoader {
         }
         let containing_file_name =
             combine_paths(&containing_directory, &[INFERRED_TYPES_CONTAINING_FILE]);
-        self.root_tasks.push(Rc::new(RefCell::new(ParseTask {
-            normalized_file_path: containing_file_name,
-            is_for_automatic_type_directive: true,
-            ..Default::default()
-        })));
+        self.root_tasks.push(SubTask {
+            file_name: Path::from(containing_file_name),
+            kind: TaskKind::TypeDirectives,
+            ..SubTask::default()
+        });
     }
 
-    // Go: fileloader.go:287 (*fileLoader).resolveAutomaticTypeDirectives
+    // Go: fileloader.go:298 (*fileLoader).resolveAutomaticTypeDirectives
     #[allow(clippy::type_complexity)]
     pub fn resolve_automatic_type_directives(
         &self,
         containing_file_name: &str,
     ) -> (
-        Vec<ResolvedRef>,
+        Vec<SubTask>,
         ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>,
         Vec<DiagAndArgs>,
         Vec<Rc<ProcessingDiagnostic>>,
     ) {
-        let mut to_parse: Vec<ResolvedRef> = Vec::new();
+        let mut to_parse: Vec<SubTask> = Vec::new();
         let mut type_resolutions_in_file: ModeAwareCache<Rc<ResolvedTypeReferenceDirective>> =
             ModeAwareCache::default();
         let mut type_resolutions_trace: Vec<DiagAndArgs> = Vec::new();
@@ -998,6 +1106,9 @@ impl FileLoader {
         if !automatic_type_directive_names.is_empty() {
             to_parse.reserve(automatic_type_directive_names.len());
             for name in &automatic_type_directive_names {
+                if self.is_cancelled() {
+                    break;
+                }
                 // Under node16/nodenext module resolution, load `types`/ata include names as cjs resolution results by passing an `undefined` mode.
                 // Under bundler module resolution, this also triggers the "import" condition to be used.
                 let resolution_mode = RESOLUTION_MODE_NONE;
@@ -1031,32 +1142,28 @@ impl FileLoader {
                 );
                 type_resolutions_trace.extend(trace);
                 if resolved.is_resolved() {
-                    to_parse.push(ResolvedRef {
-                        file_name: resolved.resolved_file_name.clone(),
-                        path: resolved.resolved_path.clone(),
-                        increase_depth: resolved.is_external_library_import,
-                        elide_on_depth: false,
-                        include_reason: Some(new_file_include_reason(
+                    to_parse.push(sub_task_of_type_reference(
+                        &resolved,
+                        new_file_include_reason(
                             FileIncludeKind::AUTOMATIC_TYPE_DIRECTIVE_FILE,
-                            FileIncludeData::AutomaticTypeDirectiveFile(
+                            FileIncludeData::AutomaticTypeDirectiveFile(Box::new(
                                 AutomaticTypeDirectiveFileData {
                                     type_reference: name.clone(),
                                     package_id: resolved.package_id.clone(),
                                 },
-                            ),
-                        )),
-                        package_id: resolved.package_id.clone(),
-                    });
+                            )),
+                        ),
+                    ));
                 } else {
                     p_diagnostics.push(new_explaining_processing_diagnostic(
                         Some(new_file_include_reason(
                             FileIncludeKind::AUTOMATIC_TYPE_DIRECTIVE_FILE,
-                            FileIncludeData::AutomaticTypeDirectiveFile(
+                            FileIncludeData::AutomaticTypeDirectiveFile(Box::new(
                                 AutomaticTypeDirectiveFileData {
                                     type_reference: name.clone(),
                                     package_id: PackageId::default(),
                                 },
-                            ),
+                            )),
                         )),
                         diag::Cannot_find_type_definition_file_for_0,
                         args![name],
@@ -1073,7 +1180,7 @@ impl FileLoader {
         )
     }
 
-    // Go: fileloader.go:341 (*fileLoader).addProjectReferenceTasks
+    // Go: fileloader.go:355 (*fileLoader).addProjectReferenceTasks
     // PORT: Go makes the project reference file mapper here. The port makes
     // it in `process_all_program_files`, because the loader struct needs a
     // value for the field. It is made from the same `opts` and host, so the
@@ -1089,10 +1196,15 @@ impl FileLoader {
         parser.parse(root_tasks);
     }
 
-    // Go: fileloader.go:362 (*fileLoader).sortLibs
+    /// Go `ctx.Err() != nil` (ts#64085).
+    pub fn is_cancelled(&self) -> bool {
+        self.ctx.err().is_some()
+    }
+
+    // Go: fileloader.go:376 (*fileLoader).sortLibs
     // ts#64693: a stable sort, so libs with the same priority (a lib
     // replacement and the libs it replaces) keep their order.
-    pub fn sort_libs(&self, lib_files: &mut [Rc<ParsedSourceFile>]) {
+    pub fn sort_libs(&self, lib_files: &mut [Arc<SourceFile>]) {
         // Go: fileloader.go:363 slices.SortStableFunc(libFiles, cmp.Compare on the priorities)
         crate::gostd::slices::sort_stable_func(lib_files, |f1, f2| {
             self.get_default_lib_file_priority(f1)
@@ -1100,8 +1212,8 @@ impl FileLoader {
         });
     }
 
-    // Go: fileloader.go:368 (*fileLoader).getDefaultLibFilePriority
-    pub fn get_default_lib_file_priority(&self, a: &ParsedSourceFile) -> usize {
+    // Go: fileloader.go:382 (*fileLoader).getDefaultLibFilePriority
+    pub fn get_default_lib_file_priority(&self, a: &SourceFile) -> usize {
         // defaultLibraryPath and a.FileName() are absolute and normalized; a prefix check should suffice.
         let default_library_path = remove_trailing_directory_separator(&self.default_library_path);
         let a_file_name = a.file_name();
@@ -1121,14 +1233,14 @@ impl FileLoader {
             let name = without_prefix
                 .strip_suffix(".d.ts")
                 .unwrap_or(without_prefix);
-            if let Some(index) = LIBS.iter().position(|lib| lib == name) {
+            if let Some(index) = libs().position(|lib| lib == name) {
                 return index + 1;
             }
         }
-        LIBS.len() + 2
+        libs().len() + 2
     }
 
-    // Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData
+    // Go: fileloader.go:397 (*fileLoader).loadSourceFileMetaData
     pub fn load_source_file_meta_data(&self, file_name: &str) -> SourceFileMetaData {
         if self.opts.skip_module_resolution {
             return SourceFileMetaData {
@@ -1144,24 +1256,24 @@ impl FileLoader {
         )
     }
 
-    // Go: fileloader.go:413 (*fileLoader).parseSourceFile
-    pub fn parse_source_file(&self, t: &ParseTask) -> Option<Rc<ParsedSourceFile>> {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Parse,
-                "createSourceFile",
-                vec![("path", t.normalized_file_path.clone().into())],
-                true,
-            )
-        });
-        let path = self.to_path(&t.normalized_file_path);
+    // Go: fileloader.go:427 (*fileLoader).parseSourceFile
+    pub fn parse_source_file(&self, t: &ParseTask) -> Option<Arc<SourceFile>> {
+        if self.is_cancelled() {
+            return None;
+        }
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Parse,
+            "createSourceFile",
+            &[("path", t.normalized_file_path.as_str())],
+            true,
+        );
         let options = self
             .project_reference_file_mapper
             .borrow()
-            .get_compiler_options_for_file(&new_has_file_name(&t.normalized_file_path, &t.path));
+            .get_compiler_options_for_file(t);
         let parse_options = SourceFileParseOptions {
-            file_name: t.normalized_file_path.clone(),
-            path,
+            file_name: t.normalized_file_path.as_str().to_string(),
+            path: t.path.clone(),
             external_module_indicator_options: get_external_module_indicator_options(
                 &t.normalized_file_path,
                 &options,
@@ -1169,24 +1281,21 @@ impl FileLoader {
             ),
         };
         // tsgo#4712
-        // PERF: with no content mappers (most programs) the list is empty,
-        // so the check makes no list.
-        if !self.content_mapper_extensions.is_empty()
-            && file_extension_is_one_of(
-                &t.normalized_file_path,
-                &self
-                    .content_mapper_extensions
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-            )
-        {
+        if self.is_content_mapped_file(&t.normalized_file_path) {
             return self.parse_content_mapped_file(parse_options);
         }
         self.host.get_source_file(&parse_options)
     }
 
-    // Go: fileloader.go:437 (*fileLoader).parseContentMappedFile (tsgo#4712)
+    /// A content mapper takes the file: Go `GetContentMapperForFileName(fileName) != nil`
+    /// (ts#65047).
+    pub fn is_content_mapped_file(&self, file_name: &str) -> bool {
+        self.content_mapper_file_matcher
+            .as_ref()
+            .is_some_and(|matcher| matcher.find(file_name).is_some())
+    }
+
+    // Go: fileloader.go:454 (*fileLoader).parseContentMappedFile (tsgo#4712)
     // parseContentMappedFile produces a content-mapped virtual source file via the host's content
     // mapper, preserving the original file name and retaining the untransformed text on the
     // source file. Content mapper extensions only reach the parser when content mappers are configured.
@@ -1203,7 +1312,7 @@ impl FileLoader {
     pub fn parse_content_mapped_file(
         &self,
         opts: SourceFileParseOptions,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         // PORT: Go calls methods on the (never nil) mapper, which panics
         // for nil.
         let mapper = self
@@ -1215,53 +1324,51 @@ impl FileLoader {
         let transform_identity = self.get_content_mapper_transform_identity(&mapper);
         if self.content_mapper_unavailable(Some(&mapper)) {
             // The mapper failed initialization or exceeded its failure budget; add the file empty without re-reporting.
-            return Some(Rc::new(self.empty_content_mapped_file(
+            return Some(self.empty_content_mapped_file(
                 &opts,
                 &mapper.identity(),
                 &transform_identity,
-            )));
+                || None,
+            ));
         }
         let files = self.host.get_content_mapped_source_files(&opts, &mapper);
         self.note_content_mapper_transform(&mapper);
-        match files {
-            Ok(files) => files.canonical,
-            Err(err) => {
-                let mut source_file =
-                    self.empty_content_mapped_file(&opts, &mapper.identity(), &transform_identity);
-                if let Some(transform_error) = errors::as_type::<TransformError>(&err)
-                    && transform_error.kind == TransformErrorKind::INITIALIZE
-                {
-                    self.record_content_mapper_initialization_failure(
-                        &mapper,
-                        &label,
-                        &transform_error.to_go_error(),
-                    );
-                    return Some(Rc::new(source_file));
-                }
-                if self.record_content_mapper_failure(&mapper, &label) {
-                    let diagnostic = if let Some(problem) = errors::as_type::<MappingError>(&err) {
-                        content_mapper_mapping_diagnostic(source_file.root, &label, &problem)
-                    } else {
-                        content_mapper_transform_diagnostic(source_file.root, &label, &err)
-                    };
-                    // PORT: Go `sourceFile.SetDiagnostics(append(sourceFile.Diagnostics(), diagnostic))`.
-                    // The parsed file keeps its diagnostics in its `diagnostics`
-                    // field and in the table that `parse_source_file` fills;
-                    // both change.
-                    let mut diagnostics = source_file.diagnostics.clone();
-                    diagnostics.push(diagnostic);
-                    source_file.diagnostics = diagnostics.clone();
-                    crate::frontend::parser::source_file::set_source_file_diagnostics(
-                        source_file.root,
-                        diagnostics,
-                    );
-                }
-                Some(Rc::new(source_file))
+        let err = match files {
+            Ok(files) => return files.canonical,
+            Err(err) => err,
+        };
+        let diagnostic = || {
+            if let Some(transform_error) = errors::as_type::<TransformError>(&err)
+                && transform_error.kind == TransformErrorKind::INITIALIZE
+            {
+                self.record_content_mapper_initialization_failure(
+                    &mapper,
+                    &label,
+                    &transform_error.to_go_error(),
+                );
+                return None;
             }
-        }
+            if !self.record_content_mapper_failure(&mapper, &label) {
+                return None;
+            }
+            if THREADS && let Some(problem) = errors::as_type::<MappingError>(&err) {
+                return Some(content_mapper_mapping_diagnostic(
+                    Node::NIL,
+                    &label,
+                    &problem,
+                ));
+            }
+            Some(content_mapper_transform_diagnostic(Node::NIL, &label, &err))
+        };
+        Some(self.empty_content_mapped_file(
+            &opts,
+            &mapper.identity(),
+            &transform_identity,
+            diagnostic,
+        ))
     }
 
-    // Go: fileloader.go:577 (*fileLoader).getContentMapperTransformIdentity (tsgo#4712)
+    // Go: fileloader.go:594 (*fileLoader).getContentMapperTransformIdentity (tsgo#4712)
     // PORT: Go `fmt.Sprintf("%x", u.Bytes())` of the `xxh3.Uint128` is the
     // 32 hex digits of the `u128`.
     fn get_content_mapper_transform_identity(&self, mapper: &Rc<Mapper>) -> String {
@@ -1276,22 +1383,28 @@ impl FileLoader {
         )
     }
 
-    // Go: fileloader.go:586 (*fileLoader).emptyContentMappedFile (tsgo#4712)
+    // Go: fileloader.go:603 (*fileLoader).emptyContentMappedFile (tsgo#4712)
     // emptyContentMappedFile produces an empty TypeScript source file for a content-mapped file whose
     // transform could not be used, retaining the original content for diagnostics. Importers see it as an
     // empty module rather than triggering a "cannot find module" error. It is still marked as content-mapped
     // so it is excluded from emit like a successfully mapped file.
     // (Go has this comment above getContentMapperTransformIdentity.)
-    // PORT: returns the file before it goes in an `Rc`, so the caller can
-    // still add a diagnostic (Go `SetDiagnostics` after the call).
+    // PORT: Go adds the diagnostic after the call (`SetDiagnostics`). Here
+    // `diagnostic` makes it without a file, before the file is registered.
     fn empty_content_mapped_file(
         &self,
         opts: &SourceFileParseOptions,
         mapper_identity: &str,
         transform_identity: &str,
-    ) -> ParsedSourceFile {
+        diagnostic: impl FnOnce() -> Option<Diagnostic>,
+    ) -> Arc<SourceFile> {
         let (content, _) = self.host.fs().read_file(&opts.file_name);
-        let source_file = parse_source_file(opts, "", ScriptKind::TS);
+        let mut source_file = parse_file(opts, "", ScriptKind::TS);
+        if let Some(mut diagnostic) = diagnostic() {
+            diagnostic.set_file(source_file.root, Name::from(&opts.file_name).as_str());
+            source_file.info.diagnostics.push(diagnostic);
+        }
+        let source_file = source_file.register();
         source_file.set_content_mapper_info(crate::ast::ContentMapperSourceFileInfo {
             content_mapper: mapper_identity.to_string(),
             transform_identity: transform_identity.to_string(),
@@ -1338,9 +1451,10 @@ impl FileLoader {
     // PORT: not in Go (see `concurrent_transforms`).
     fn note_content_mapper_transform(&self, mapper: &Rc<Mapper>) {
         let key = Rc::as_ptr(mapper);
-        if self.concurrent_transforms.borrow().contains_key(&key)
+        if !THREADS
+            || self.concurrent_transforms.borrow().contains_key(&key)
             || !self.host.prefetch_content_mapped()
-            || std::env::var_os("GOPORT_MAPPED_PREFETCH").is_some_and(|value| value == "0")
+            || crate::switch::var("GOPORT_MAPPED_PREFETCH").is_some_and(|value| value == "0")
         {
             return;
         }
@@ -1360,12 +1474,14 @@ impl FileLoader {
     /// Stops the worker transforms of a mapper that the loader disabled.
     // PORT: not in Go (see `concurrent_transforms`).
     fn disable_concurrent_transform(&self, mapper: &Rc<Mapper>) {
-        if let Some(transform) = self.concurrent_transforms.borrow().get(&Rc::as_ptr(mapper)) {
+        if THREADS
+            && let Some(transform) = self.concurrent_transforms.borrow().get(&Rc::as_ptr(mapper))
+        {
             transform.disable();
         }
     }
 
-    // Go: fileloader.go:637 (*fileLoader).contentMapperUnavailable (tsgo#4712)
+    // Go: fileloader.go:654 (*fileLoader).contentMapperUnavailable (tsgo#4712)
     // contentMapperUnavailable reports whether mapper failed initialization or exceeded its failure budget.
     fn content_mapper_unavailable(&self, mapper: Option<&Rc<Mapper>>) -> bool {
         let Some(mapper) = mapper else {
@@ -1382,7 +1498,7 @@ impl FileLoader {
                 >= MAX_CONTENT_MAPPER_FAILURES
     }
 
-    // Go: fileloader.go:646 (*fileLoader).recordContentMapperInitializationFailure (tsgo#4712)
+    // Go: fileloader.go:663 (*fileLoader).recordContentMapperInitializationFailure (tsgo#4712)
     fn record_content_mapper_initialization_failure(
         &self,
         mapper: &Rc<Mapper>,
@@ -1402,7 +1518,7 @@ impl FileLoader {
         self.disable_concurrent_transform(mapper);
     }
 
-    // Go: fileloader.go:659 (*fileLoader).recordContentMapperFailure (tsgo#4712)
+    // Go: fileloader.go:676 (*fileLoader).recordContentMapperFailure (tsgo#4712)
     // recordContentMapperFailure counts a transform failure for mapper. It returns whether the failure
     // should be reported for this file (false once the mapper is already disabled). On the failure that
     // reaches maxContentMapperFailures it appends a single program diagnostic disabling the mapper.
@@ -1426,7 +1542,7 @@ impl FileLoader {
         true
     }
 
-    // Go: fileloader.go:679 (*fileLoader).isSupportedExtension
+    // Go: fileloader.go:696 (*fileLoader).isSupportedExtension
     pub fn is_supported_extension(&self, canonical_file_name: &str) -> bool {
         // PERF (buildprog1): Go `ExtensionIsOneOf` on each group, with no
         // list of borrowed names made for each group.
@@ -1439,7 +1555,7 @@ impl FileLoader {
             })
     }
 
-    // Go: fileloader.go:683 (*fileLoader).getSourceFileFromReference
+    // Go: fileloader.go:700 (*fileLoader).getSourceFileFromReference
     // ts#64159: the "A file cannot have a reference to itself" check moved
     // to `resolve_tripleslash_path_reference`, after the extension lookup.
     // PERF (buildprog1): the file is `file_name` itself (borrowed) or a
@@ -1447,10 +1563,12 @@ impl FileLoader {
     // a diagnostic, so a caller that owns `file_name` copies no name (Go
     // returns its string).
     // The canonical name and the diagnostic text are made only when read.
+    // `exists`: the caller knows that `file_name` exists.
     pub fn get_source_file_from_reference<'a>(
         &self,
         file_name: &'a str,
         reference_text: &str,
+        exists: bool,
     ) -> (Cow<'a, str>, Option<SourceFileFromReferenceDiagnostic>) {
         let options = self.opts.config.compiler_options();
         let allow_non_ts_extensions = options.allow_non_ts_extensions.is_true();
@@ -1490,7 +1608,7 @@ impl FileLoader {
                 });
             }
 
-            if !fs.file_exists(file_name) {
+            if !exists && !fs.file_exists(file_name) {
                 return failed(SourceFileFromReferenceDiagnostic {
                     message: diag::File_0_not_found,
                     args: args![diagnostic_file_name()],
@@ -1529,13 +1647,13 @@ impl FileLoader {
         })
     }
 
-    // Go: fileloader.go:728 (*fileLoader).resolveTripleslashPathReference
+    // Go: fileloader.go:745 (*fileLoader).resolveTripleslashPathReference
     pub fn resolve_tripleslash_path_reference(
         &self,
         module_name: &str,
         containing_file: &str,
         index: i32,
-    ) -> (Option<ResolvedRef>, Option<Rc<ProcessingDiagnostic>>) {
+    ) -> (Option<SubTask>, Option<Rc<ProcessingDiagnostic>>) {
         // ts#64159 (fileloader.go:724): Go
         // `containingFile.Directory().ResolveFile(moduleName)` normalizes the
         // name and drops a trailing separator, so `/// <reference
@@ -1550,12 +1668,12 @@ impl FileLoader {
             FileIncludeData::ReferencedFile(ReferencedFileData {
                 file: containing_path.clone(),
                 index,
-                synthetic: Node::NIL,
+                synthetic: SyntheticImportKind::None,
             }),
         );
 
         let (resolved_file_name, diagnostic) =
-            self.get_source_file_from_reference(&normalized_file_name, module_name);
+            self.get_source_file_from_reference(&normalized_file_name, module_name, false);
         if let Some(diagnostic) = diagnostic {
             return (
                 None,
@@ -1583,17 +1701,16 @@ impl FileLoader {
         }
 
         (
-            Some(ResolvedRef {
-                file_name: resolved_file_name,
-                path: resolved_path,
-                include_reason: Some(include_reason),
-                ..Default::default()
-            }),
+            Some(SubTask::new(
+                &resolved_file_name,
+                &resolved_path,
+                include_reason,
+            )),
             None,
         )
     }
 
-    // Go: fileloader.go:770 (*fileLoader).resolveTypeReferenceDirectives
+    // Go: fileloader.go:781 (*fileLoader).resolveTypeReferenceDirectives
     pub fn resolve_type_reference_directives(&self, t: &mut ParseTask) {
         let file = t
             .file
@@ -1602,14 +1719,12 @@ impl FileLoader {
         if file.type_reference_directives.is_empty() {
             return;
         }
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveTypeReferenceDirectiveNamesWorker",
-                vec![("containingFileName", file.file_name().to_string().into())],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveTypeReferenceDirectiveNamesWorker",
+            &[("containingFileName", file.file_name())],
+            false,
+        );
         let meta = t.metadata.clone();
 
         let mut type_resolutions_in_file: ModeAwareCache<Rc<ResolvedTypeReferenceDirective>> =
@@ -1617,10 +1732,13 @@ impl FileLoader {
         type_resolutions_in_file.reserve(file.type_reference_directives.len());
         let mut type_resolutions_trace: Vec<DiagAndArgs> = Vec::new();
         for (index, ref_) in file.type_reference_directives.iter().enumerate() {
+            if self.is_cancelled() {
+                break;
+            }
             let (redirect, file_name) = self
                 .project_reference_file_mapper
                 .borrow()
-                .get_redirect_for_resolution(&new_has_file_name(file.file_name(), file.path()));
+                .get_redirect_for_resolution(&*file);
             let redirect_ref = redirect
                 .as_deref()
                 .map(|r| r as &dyn ModuleResolvedProjectReference);
@@ -1650,7 +1768,7 @@ impl FileLoader {
                             "refKind",
                             FileIncludeKind::TYPE_REFERENCE_DIRECTIVE.0.into(),
                         ),
-                        ("refPath", t.path.0.clone().into()),
+                        ("refPath", t.path.to_string().into()),
                     ],
                     false,
                 )
@@ -1667,23 +1785,14 @@ impl FileLoader {
                 FileIncludeData::ReferencedFile(ReferencedFileData {
                     file: t.path.clone(),
                     index: index as i32,
-                    synthetic: Node::NIL,
+                    synthetic: SyntheticImportKind::None,
                 }),
             );
             type_resolutions_trace.extend(trace);
 
             if resolved.is_resolved() {
-                t.add_sub_task(
-                    ResolvedRef {
-                        file_name: resolved.resolved_file_name.clone(),
-                        path: resolved.resolved_path.clone(),
-                        increase_depth: resolved.is_external_library_import,
-                        elide_on_depth: false,
-                        include_reason: Some(include_reason),
-                        package_id: resolved.package_id.clone(),
-                    },
-                    None,
-                );
+                t.sub_tasks
+                    .push(sub_task_of_type_reference(&resolved, include_reason));
             } else {
                 t.processing_diagnostics
                     .push(new_unknown_reference_processing_diagnostic(include_reason));
@@ -1695,34 +1804,22 @@ impl FileLoader {
         t.type_resolutions_trace = type_resolutions_trace;
     }
 
-    // Go: fileloader.go:824 externalHelpersModuleNameText
+    // Go: fileloader.go:832 externalHelpersModuleNameText
     // PORT: the Go constant is `EXTERNAL_HELPERS_MODULE_NAME_TEXT` in
     // checker/types.rs. It is reused here.
 
-    // Go: fileloader.go:826 (*fileLoader).resolveImportsAndModuleAugmentations
-    pub(crate) fn resolve_imports_and_module_augmentations(
-        &self,
-        t: &mut ParseTask,
-        prep: Option<TakenParse>,
-    ) {
-        let _trace = crate::tracing::get().map(|tr| {
-            let containing_file_name = t
-                .file
-                .as_ref()
-                .expect("resolveImportsAndModuleAugmentations runs on a parsed file")
-                .file_name()
-                .to_string();
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveModuleNamesWorker",
-                vec![("containingFileName", containing_file_name.into())],
-                false,
-            )
-        });
+    // Go: fileloader.go:834 (*fileLoader).resolveImportsAndModuleAugmentations
+    pub(crate) fn resolve_imports_and_module_augmentations(&self, t: &mut ParseTask) {
         let file = t
             .file
             .clone()
             .expect("resolveImportsAndModuleAugmentations runs on a parsed file");
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveModuleNamesWorker",
+            &[("containingFileName", file.file_name())],
+            false,
+        );
         let meta = t.metadata.clone();
 
         let mut module_names: Vec<Node> =
@@ -1731,34 +1828,21 @@ impl FileLoader {
         let (redirect, file_name) = self
             .project_reference_file_mapper
             .borrow()
-            .get_redirect_for_resolution(&new_has_file_name(file.file_name(), file.path()));
+            .get_redirect_for_resolution(&*file);
         let redirect_ref = redirect
             .as_deref()
             .map(|r| r as &dyn ModuleResolvedProjectReference);
         let options_for_file =
             get_compiler_options_with_redirect(self.opts.config.compiler_options(), redirect_ref);
         let synthetic = SyntheticImports::of(&file, &options_for_file);
-        if synthetic.helpers {
-            let specifier = self.create_synthetic_import(EXTERNAL_HELPERS_MODULE_NAME_TEXT, &file);
-            module_names.push(specifier);
-            t.import_helpers_import_specifier = specifier;
-        }
-
-        if !synthetic.jsx.is_empty() {
-            let specifier = self.create_synthetic_import(&synthetic.jsx, &file);
-            module_names.push(specifier);
-            t.jsx_runtime_import_specifier = Some(Rc::new(JsxRuntimeImportSpecifier {
-                module_reference: synthetic.jsx.clone(),
-                specifier,
-            }));
-        }
+        module_names.extend(self.make_synthetic_imports(t, &synthetic, &file));
 
         let imports_start = module_names.len() as i32;
 
-        module_names.extend(file.imports.iter().copied());
-        for imp in &file.module_augmentations {
+        module_names.extend_from_slice(&file.imports);
+        for imp in file.module_augmentations {
             if imp.kind() == SyntaxKind::StringLiteral {
-                module_names.push(*imp);
+                module_names.push(imp);
             }
             // Do nothing if it's an Identifier; we don't need to do module resolution for `declare global`.
         }
@@ -1768,262 +1852,32 @@ impl FileLoader {
         }
 
         if !module_names.is_empty() {
-            // PERF (loadpar1): the answers that the parse worker of this
-            // file resolved, when it resolved for this loader. Else every
-            // name resolves here, as in Go.
-            let mut prep = prep
-                .filter(|_| self.shared_resolution.is_some() && crate::tracing::get().is_none())
-                .and_then(TakenParse::take_prep)
-                .and_then(|prep| {
-                    let usable = prep.fits(
-                        &meta,
-                        redirect_ref.map_or("", |r| r.config_name()),
-                        &file_name,
-                        &synthetic,
-                        file.imports.len(),
-                    );
-                    #[cfg(test)]
-                    PREP_FITS.with(|fits| {
-                        fits.borrow_mut()
-                            .push((file.file_name().to_string(), usable));
-                    });
-                    if usable {
-                        return Some(prep);
-                    }
-                    count_prep(|c| c.preps_unfit += 1);
-                    free_prep_off_loader(prep);
-                    None
-                });
-            let (mut names_taken, mut names_own) = (0, 0);
-            let mut resolutions_trace: Vec<DiagAndArgs> = Vec::new();
-            // PERF: the names, usages and JSDoc flags of the imports and
-            // module augmentations of a parse that the loads keep
-            // (`import_names`), or that the parse worker read (parload1,
-            // `FilePrep::names`), and the file's emit format, once per file.
-            let kept_shared = self.keeps_import_names.then(|| import_names(&file));
-            // The worker's names go back to the prep, which frees off the
-            // loader (`free_prep_off_loader`).
-            let worker_names = prep
-                .as_mut()
-                .filter(|_| !self.keeps_import_names)
-                .and_then(|prep| prep.names.take());
-            let kept = kept_shared
-                .as_deref()
-                .or(worker_names.as_deref())
-                .filter(|kept| kept.len() == module_names.len() - imports_start as usize);
-            // The load reads the worker's names (`preps_named`).
-            let named = !self.keeps_import_names && kept.is_some();
-            let mut file_emit_mode = None;
-            let name_at = move |index: usize, entry: Node| match (
-                kept,
-                index.checked_sub(imports_start as usize),
-            ) {
-                (Some(kept), Some(kept_index)) => kept.get(kept_index),
-                _ => (entry.text(), import_usage(entry), None, None),
-            };
-
-            // loadpar3b: the worker's commit of the synthetic imports and
-            // imports (`PrepCommit`), when the loader takes its names: the
-            // worker's modes are the loader's (the same usages, metadata
-            // and options; `FilePrep::fits`). Not when the file's options
-            // trace resolutions (a project reference's own
-            // `traceResolution`): the loader writes the ambient module
-            // traces (fileloader.go:888).
-            let commit = prep
-                .as_mut()
-                .filter(|_| named && !options_for_file.trace_resolution.is_true())
-                .and_then(|prep| prep.commit.take());
-            if named {
-                note_commit(commit.is_some());
-            }
-            #[cfg(test)]
-            if commit.is_some() {
-                PREPS_COMMITTED.with(|files| files.borrow_mut().push(file_name.to_string()));
-            }
-            // The first name that the loop below resolves.
-            let mut first_name = 0;
-            let mut resolutions_in_file: ModeAwareCache<Arc<ResolvedModule>> = match commit {
-                Some(mut commit) => {
-                    let taken_prep = prep.as_mut().expect("a commit comes with its prep");
-                    let prep = &**taken_prep;
-                    first_name = imports_start as usize + file.imports.len();
-                    // Debug builds check the commit against the loader's
-                    // own decisions (the loop below).
-                    #[cfg(debug_assertions)]
-                    {
-                        let mut adds = Vec::new();
-                        for (index, entry) in module_names[..first_name].iter().copied().enumerate()
-                        {
-                            let (module_name, usage, add, source_phase) = name_at(index, entry);
-                            if module_name.is_empty()
-                                || source_phase
-                                    .unwrap_or_else(|| is_source_phase_import(entry.parent()))
-                            {
-                                continue;
-                            }
-                            let mode = mode_for_import_usage(
-                                usage,
-                                file.file_name(),
-                                &meta,
-                                Some(&options_for_file),
-                                &mut file_emit_mode,
-                            );
-                            assert_eq!(
-                                prep.mode(index),
-                                Some(mode),
-                                "worker mode of {module_name} in {}",
-                                file.file_name()
-                            );
-                            let Some(answer) = prep.answer(index, mode) else {
-                                continue;
-                            };
-                            let resolved = &answer.value;
-                            // No JS file: the commit asks no mapper.
-                            assert!(
-                                !resolved.is_resolved()
-                                    || file_extension_is_one_of(
-                                        &resolved.resolved_file_name,
-                                        SUPPORTED_TS_EXTENSIONS_WITH_JSON_FLAT,
-                                    ),
-                                "commit of {}",
-                                file.file_name()
-                            );
-                            let key = ModeAwareCacheKey {
-                                name: module_name.to_string(),
-                                mode,
-                            };
-                            assert!(
-                                commit
-                                    .resolutions
-                                    .get(&key)
-                                    .is_some_and(|value| Arc::ptr_eq(value, resolved)),
-                                "commit answer of {module_name} in {}",
-                                file.file_name()
-                            );
-                            if resolved.is_resolved()
-                                && get_resolution_diagnostic(&options_for_file, resolved, &file)
-                                    .is_none()
-                                && (index < imports_start as usize || add != Some(false))
-                            {
-                                adds.push(index);
-                            }
-                        }
-                        let committed: Vec<usize> =
-                            commit.adds.iter().map(|add| add.index).collect();
-                        assert_eq!(adds, committed, "commit of {}", file.file_name());
-                    }
-                    for answer in prep.answers().iter().flatten() {
-                        self.note_worker_logs(&answer.package_jsons, &answer.lookups);
-                        names_taken += 1;
-                    }
-                    for add in commit.adds.drain(..) {
-                        let import_index = add.index as i32 - imports_start;
-                        t.add_normalized_sub_task(
-                            ResolvedRef {
-                                file_name: add.file_name,
-                                path: add.path,
-                                increase_depth: add.increase_depth,
-                                elide_on_depth: false,
-                                include_reason: Some(new_file_include_reason(
-                                    FileIncludeKind::IMPORT,
-                                    FileIncludeData::ReferencedFile(ReferencedFileData {
-                                        file: t.path.clone(),
-                                        index: import_index,
-                                        synthetic: if import_index < 0 {
-                                            module_names[add.index]
-                                        } else {
-                                            Node::NIL
-                                        },
-                                    }),
-                                )),
-                                package_id: add.package_id,
-                            },
-                            None,
-                            add.path_hash,
-                        );
-                    }
-                    let resolutions = std::mem::take(&mut commit.resolutions);
-                    // The commit box and its `adds` buffer go back to the
-                    // prep, which frees off the loader.
-                    taken_prep.commit = Some(commit);
-                    resolutions
-                }
-                None => {
-                    let mut resolutions = ModeAwareCache::default();
-                    resolutions.reserve(module_names.len());
-                    resolutions
-                }
-            };
-
-            // PERF (loadcost): with no prep, the file's parse worker may
-            // still resolve these names, first to last. Going the same way,
-            // the loader waited at each lookup for the worker's load of the
-            // same path, so the whole resolution sat on the loader (with
-            // ts#64491 the 114 names of @types/node `process.d.ts` are
-            // cold: no other file resolves them first). The loader resolves
-            // them last to first here, so the two threads meet halfway; the
-            // pass below takes the answers in name order. The order changes
-            // no answer: the loader has worker answers (`shared_resolution`)
-            // only with the default resolver and no resolution trace.
-            // PORT: not in Go, where each parse task resolves on its own
-            // goroutine.
-            #[allow(clippy::type_complexity)]
-            let mut resolved_ahead: Vec<
-                Option<(
-                    Option<Arc<ResolvedModule>>,
-                    Vec<DiagAndArgs>,
-                    Option<GoError>,
-                )>,
-            > = Vec::new();
-            if prep.is_none()
-                && self.shared_resolution.is_some()
-                && crate::tracing::get().is_none()
-                && !options_for_file.trace_resolution.is_true()
+            if t.lib_file.is_some()
+                && let Some(resolver) = self.resolver().as_default_resolver()
             {
-                resolved_ahead.resize_with(module_names.len(), || None);
-                for (index, entry) in module_names.iter().copied().enumerate().rev() {
-                    let (module_name, usage, _, source_phase) = name_at(index, entry);
-                    if module_name.is_empty()
-                        || source_phase.unwrap_or_else(|| is_source_phase_import(entry.parent()))
-                    {
-                        continue;
-                    }
-                    let mode = mode_for_import_usage(
-                        usage,
-                        file.file_name(),
-                        &meta,
-                        Some(&options_for_file),
-                        &mut file_emit_mode,
-                    );
-                    if file
-                        .ambient_module_names
-                        .iter()
-                        .any(|name| name == module_name)
-                    {
-                        continue;
-                    }
-                    resolved_ahead[index] = Some(self.resolver().resolve_module_name(
-                        module_name,
-                        &file_name,
-                        mode,
-                        redirect_ref,
-                    ));
-                }
+                resolver.resolve_from_own_directory(&get_directory_path(&file_name));
             }
+            let mut resolutions_trace: Vec<DiagAndArgs> = Vec::new();
+            let mut file_emit_mode = None;
+            let mut resolutions_in_file = ModeAwareCache::default();
+            resolutions_in_file.reserve(module_names.len());
 
-            for (index, entry) in module_names.iter().copied().enumerate().skip(first_name) {
-                let (module_name, usage, adds, source_phase) = name_at(index, entry);
+            for (index, entry) in module_names.iter().copied().enumerate() {
+                if self.is_cancelled() {
+                    break;
+                }
+                let module_name = entry.text();
                 // ts#63915: a source phase import is not resolved
                 // (fileloader.go:880).
-                if module_name.is_empty()
-                    || source_phase.unwrap_or_else(|| is_source_phase_import(entry.parent()))
-                {
+                if module_name.is_empty() || is_source_phase_import(entry.parent()) {
                     continue;
                 }
 
+                // Go `getModeForUsageLocation(getModuleFormatFileName(file), meta, entry,
+                // optionsForFile)`. The emit format of the file is found once.
                 let mode = mode_for_import_usage(
-                    usage,
-                    file.file_name(),
+                    import_usage(entry),
+                    file.module_format_file_name(),
                     &meta,
                     Some(&options_for_file),
                     &mut file_emit_mode,
@@ -2052,43 +1906,18 @@ impl FileLoader {
                     );
                     continue;
                 }
-                // The worker resolved name `index` with the mode of the
-                // usage it read (`FilePrep::names`), or with the mode of a
-                // plain import (`guess_import_mode`) for a synthetic import
-                // or without the names. `answer` gives it only when that
-                // mode is `mode`.
-                let taken = prep
-                    .as_ref()
-                    .and_then(|prep| prep.answer(index, mode))
-                    .map(|answer| {
-                        self.note_worker_logs(&answer.package_jsons, &answer.lookups);
-                        answer.value.clone()
-                    });
-                let resolved_module = match taken {
-                    Some(resolved_module) => {
-                        names_taken += 1;
-                        resolved_module
-                    }
-                    None => {
-                        names_own += 1;
-                        let (resolved_module, trace, err) = resolved_ahead
-                            .get_mut(index)
-                            .and_then(Option::take)
-                            .unwrap_or_else(|| {
-                                self.resolver().resolve_module_name(
-                                    module_name,
-                                    &file_name,
-                                    mode,
-                                    redirect_ref,
-                                )
-                            });
-                        if let Some(err) = err {
-                            self.note_module_resolution_error(err);
-                        }
-                        resolutions_trace.extend(trace);
-                        resolved_module.unwrap_or_else(|| Arc::new(ResolvedModule::default()))
-                    }
-                };
+                let (resolved_module, trace, err) = self.resolver().resolve_module_name(
+                    module_name,
+                    &file_name,
+                    mode,
+                    redirect_ref,
+                );
+                if let Some(err) = err {
+                    self.note_module_resolution_error(err);
+                }
+                resolutions_trace.extend(trace);
+                let resolved_module =
+                    resolved_module.unwrap_or_else(|| Arc::new(ResolvedModule::default()));
                 resolutions_in_file.insert(
                     ModeAwareCacheKey {
                         name: module_name.to_string(),
@@ -2133,72 +1962,77 @@ impl FileLoader {
                 let import_index = index as i32 - imports_start;
 
                 let should_add_file = !module_name.is_empty()
-                    && get_resolution_diagnostic(&options_for_file, &resolved_module, &file)
-                        .is_none()
+                    && get_resolution_diagnostic(
+                        &options_for_file,
+                        &resolved_module,
+                        file.is_declaration_file,
+                    )
+                    .is_none()
                     && !options_for_file.no_resolve.is_true()
                     && !(is_js_file && !options_for_file.get_allow_js())
                     && (import_index < 0
-                        || ((import_index as usize) < file.imports.len()
-                            && adds.unwrap_or_else(|| {
-                                import_adds_file(file.imports[import_index as usize])
-                            })));
+                        || (import_index as usize) < file.imports.len() && import_adds_file(entry));
 
                 if should_add_file {
-                    t.add_sub_task(
-                        ResolvedRef {
-                            file_name: resolved_file_name.clone(),
-                            path: resolved_path.clone(),
-                            increase_depth: resolved_module.is_external_library_import,
-                            elide_on_depth: is_js_file_from_node_modules,
-                            include_reason: Some(new_file_include_reason(
+                    t.sub_tasks.push(SubTask {
+                        elide_on_depth: is_js_file_from_node_modules,
+                        ..SubTask::of_resolution(
+                            &resolved_module,
+                            new_file_include_reason(
                                 FileIncludeKind::IMPORT,
                                 FileIncludeData::ReferencedFile(ReferencedFileData {
                                     file: t.path.clone(),
                                     index: import_index,
-                                    synthetic: if import_index < 0 { entry } else { Node::NIL },
+                                    synthetic: synthetic.kind_of(import_index),
                                 }),
-                            )),
-                            package_id: resolved_module.package_id.clone(),
-                        },
-                        None,
-                    );
+                            ),
+                        )
+                    });
                 }
             }
 
-            if prep.is_some() {
-                #[cfg(test)]
-                if named {
-                    PREPS_NAMED.with(|files| files.borrow_mut().push(file_name.to_string()));
-                }
-                note_prep_taken();
-                note_names_own(names_own);
-                count_prep(|c| {
-                    c.preps_taken += 1;
-                    c.preps_named += usize::from(named);
-                    c.names_taken += names_taken;
-                    c.names_own += names_own;
-                });
-            }
+            t.noted = super::files_parser::noted(&resolutions_in_file);
             t.resolutions_in_file = resolutions_in_file;
             t.resolutions_trace = resolutions_trace;
-            // PERF (loadfree1): the worker's prep, with its names and
-            // commit, frees off the loader.
-            if let Some(mut prep) = prep {
-                prep.names = worker_names;
-                free_prep_off_loader(prep);
-            }
         }
     }
 
-    /// Notes the lookup logs of a worker answer that the load took from a
-    /// prep, once per log (`noted_worker_logs`): the package.json lookups
-    /// for the build info, and the `tsc -b` stat lookups for the build
-    /// host's cache, as the resolver notes a shared answer that it reads.
-    // PORT: not in Go (loadpar1).
-    pub(crate) fn note_worker_logs(
+    /// Makes the synthetic imports of `file` for `t`.
+    // Go: fileloader.go:834 (*fileLoader).resolveImportsAndModuleAugmentations
+    // (the first part)
+    pub(crate) fn make_synthetic_imports(
         &self,
-        package_jsons: &Arc<[PackageJsonLookup]>,
-        lookups: &Option<Arc<[StatLookup]>>,
+        t: &mut ParseTask,
+        synthetic: &SyntheticImports,
+        file: &SourceFile,
+    ) -> Vec<Node> {
+        let mut specifiers = Vec::new();
+        if synthetic.helpers {
+            let specifier = self.create_synthetic_import(EXTERNAL_HELPERS_MODULE_NAME_TEXT, file);
+            specifiers.push(specifier);
+            t.import_helpers_import_specifier = specifier;
+        }
+        if !synthetic.jsx.is_empty() {
+            let specifier = self.create_synthetic_import(&synthetic.jsx, file);
+            specifiers.push(specifier);
+            t.jsx_runtime_import_specifier = Some(JsxRuntimeImportSpecifier {
+                module_reference: synthetic.jsx.clone(),
+                specifier,
+            });
+        }
+        specifiers
+    }
+
+    /// Notes the lookup logs of a worker answer that the loader uses
+    /// (`FileLoad`), once per log (`noted_worker_logs`): the
+    /// package.json lookups for the build info, and the `tsc -b` stat
+    /// lookups for the build host's cache, as the resolver notes a shared
+    /// answer that it reads. Go makes no lookup for an answer that it does
+    /// not use, so do not note one.
+    // PORT: not in Go (loadpar1).
+    pub(super) fn note_worker_logs(
+        &self,
+        (package_jsons, lookups): &super::files_parser::LookupLogs,
     ) {
         let Some(resolver) = self
             .resolver
@@ -2207,54 +2041,32 @@ impl FileLoader {
         else {
             return;
         };
-        let mut noted = self.noted_worker_logs.borrow_mut();
-        if !package_jsons.is_empty()
-            && noted.insert(Arc::as_ptr(package_jsons) as *const () as usize)
-        {
-            resolver.caches.note_worker_package_jsons(package_jsons);
-        }
-        if let Some(lookups) = lookups.as_ref().filter(|lookups| !lookups.is_empty())
-            && noted.insert(Arc::as_ptr(lookups) as *const () as usize)
+        let new = |logs: *const ()| self.noted_worker_logs.borrow_mut().insert(logs as usize);
+        if let Some(lookups) = lookups
+            && !lookups.is_empty()
+            && new(Arc::as_ptr(lookups).cast())
         {
             resolver.caches.note_worker_lookups(&Some(lookups.clone()));
         }
-    }
-
-    /// Keeps the package.json reads of the package scope walk of a file's
-    /// metadata that a parse worker made in the program resolver's cache
-    /// (`Caches::adopt_worker_package_jsons`), when the load takes the
-    /// metadata (`take_prefetched_meta`). The cache parses a read only when
-    /// a lookup asks for it.
-    // PORT: not in Go (loadpar1). Go finds the metadata with the program's
-    // resolver (fileloader.go:389).
-    pub(crate) fn adopt_worker_package_jsons(&self, package_jsons: &[PackageJsonLookup]) {
-        if let Some(resolver) = self
-            .resolver
-            .as_ref()
-            .and_then(|resolver| resolver.as_default_resolver())
-        {
-            resolver.adopt_worker_package_jsons(package_jsons);
+        if !package_jsons.is_empty() && new(Arc::as_ptr(package_jsons).cast()) {
+            resolver.caches.note_worker_package_jsons(package_jsons);
         }
     }
 
-    // Go: fileloader.go:960 (*fileLoader).createSyntheticImport
-    pub fn create_synthetic_import(&self, text: &str, file: &ParsedSourceFile) -> Node {
-        let _owner = self.synthetic_owner.enter();
-        let external_helpers_module_reference =
-            self.factory.new_string_literal(text, TokenFlags::NONE);
-        let import_decl = self.factory.new_import_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            external_helpers_module_reference,
-            Node::NIL,
-        );
-        set_node_parent(external_helpers_module_reference, import_decl);
-        set_node_parent(import_decl, file.root);
-        external_helpers_module_reference
+    /// Counts a file of the program (Go totalFileCount, libFileCount).
+    pub(crate) fn count_file(&self, is_lib: bool) {
+        self.total_file_count.set(self.total_file_count.get() + 1);
+        self.lib_file_count
+            .set(self.lib_file_count.get() + i32::from(is_lib));
     }
 
-    // Go: fileloader.go:970 (*fileLoader).pathForLibFile
-    pub fn path_for_lib_file(&self, name: &str) -> Rc<LibFile> {
+    // Go: fileloader.go:968 (*fileLoader).createSyntheticImport (ts#65104)
+    pub fn create_synthetic_import(&self, text: &str, file: &SourceFile) -> Node {
+        new_synthetic_import(&self.factory, text, file)
+    }
+
+    // Go: fileloader.go:982 (*fileLoader).pathForLibFile
+    pub fn path_for_lib_file(&self, name: &str) -> Arc<LibFile> {
         if let Some(cached) = self.path_for_lib_file_cache.borrow().get(name) {
             return cached.clone();
         }
@@ -2299,7 +2111,7 @@ impl FileLoader {
             .borrow_mut()
             .entry(name.to_string())
             .or_insert_with(|| {
-                Rc::new(LibFile {
+                Arc::new(LibFile {
                     name: name.to_string(),
                     path_key: path_key.unwrap_or_else(|| self.to_path(&path)),
                     path,
@@ -2309,20 +2121,21 @@ impl FileLoader {
             .clone()
     }
 
-    // Go: fileloader.go:998 (*fileLoader).resolveLibrary
+    // Go: fileloader.go:1010 (*fileLoader).resolveLibrary
     pub fn resolve_library(
         &self,
         library_name: &str,
         resolve_from: &str,
     ) -> (Arc<ResolvedModule>, Vec<DiagAndArgs>) {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveLibrary",
-                vec![("resolveFrom", resolve_from.to_string().into())],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveLibrary",
+            &[("resolveFrom", resolve_from)],
+            false,
+        );
+        if let Some(resolver) = self.resolver().as_default_resolver() {
+            resolver.resolve_from_own_directory(&get_directory_path(resolve_from));
+        }
         let (resolved, trace, err) = self.resolver().resolve_module_name(
             library_name,
             resolve_from,
@@ -2377,7 +2190,7 @@ pub fn package_json_type_applies(
 /// The body of Go `(*fileLoader).loadSourceFileMetaData` with the loader's
 /// resolver and options as parameters, so a parse worker can run it with
 /// its own resolver (`files_parser.rs`).
-// Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData
+// Go: fileloader.go:397 (*fileLoader).loadSourceFileMetaData
 // PORT: the scope is the parts of it that this function reads
 // (`PackageScope`). In a resolve-ahead load, the loader takes the scope that
 // the workers found, or the scope that it found for the directory before
@@ -2391,15 +2204,20 @@ pub(crate) fn source_file_meta_data(
     let find = || PackageScope::of(resolver.get_package_scope_for_path(&directory).as_deref());
     let package_json_scope = resolver
         .as_default_resolver()
-        .and_then(|default| default.caches.package_scope_ahead(&directory, find))
+        .and_then(|default| {
+            let package_jsons = &default.package_json_info_cache;
+            default
+                .caches
+                .package_scope_ahead(&directory, package_jsons, find)
+        })
         .unwrap_or_else(find);
     meta_of_package_scope(package_json_scope, options, file_name)
 }
 
 /// The metadata of `file_name` in the package scope `package_json_scope`
 /// (`source_file_meta_data` after its scope lookup). A parse worker finds
-/// the scope of a directory once for all its files (`FilePrep`).
-// Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData
+/// the scope of a directory once for all its files (`WorkerResolver::meta`).
+// Go: fileloader.go:397 (*fileLoader).loadSourceFileMetaData
 pub(crate) fn meta_of_package_scope(
     package_json_scope: Option<PackageScope>,
     options: &CompilerOptions,
@@ -2408,7 +2226,7 @@ pub(crate) fn meta_of_package_scope(
     let module_resolution_kind = options.get_module_resolution_kind();
 
     let mut package_json_type = String::new();
-    let mut package_json_directory = String::new();
+    let mut package_json_directory = Arc::default();
     if let Some(scope) = package_json_scope {
         package_json_directory = scope.package_directory;
         if let Some(value) = scope.type_
@@ -2438,7 +2256,7 @@ pub(crate) fn workers_resolve_imports(options: &CompilerOptions) -> bool {
             || kind == ModuleResolutionKind::BUNDLER)
 }
 
-// Go: fileloader.go:1011 getLibraryNameFromLibFileName
+// Go: fileloader.go:1023 getLibraryNameFromLibFileName
 pub fn get_library_name_from_lib_file_name(lib_file_name: &str) -> String {
     // Support resolving to lib.dom.d.ts -> @typescript/lib-dom, and
     //                      lib.dom.iterable.d.ts -> @typescript/lib-dom/iterable
@@ -2461,7 +2279,7 @@ pub fn get_library_name_from_lib_file_name(lib_file_name: &str) -> String {
     path
 }
 
-// Go: fileloader.go:1034 getInferredLibraryNameResolveFrom
+// Go: fileloader.go:1046 getInferredLibraryNameResolveFrom
 pub fn get_inferred_library_name_resolve_from(
     options: &CompilerOptions,
     current_directory: &str,
@@ -2478,21 +2296,21 @@ pub fn get_inferred_library_name_resolve_from(
     )
 }
 
-// Go: fileloader.go:1038 getModeForTypeReferenceDirectiveInFile
+// Go: fileloader.go:1050 getModeForTypeReferenceDirectiveInFile (ts#65432)
 pub fn get_mode_for_type_reference_directive_in_file(
     ref_: &FileReference,
-    file: &ParsedSourceFile,
+    file: &SourceFile,
     meta: &SourceFileMetaData,
     options: &CompilerOptions,
 ) -> ResolutionMode {
     if ref_.resolution_mode != RESOLUTION_MODE_NONE {
         ref_.resolution_mode
     } else {
-        get_default_resolution_mode_for_file(file.file_name(), meta, options)
+        get_default_resolution_mode_for_file(file.module_format_file_name(), meta, options)
     }
 }
 
-// Go: fileloader.go:1046 getDefaultResolutionModeForFile
+// Go: fileloader.go:1067 getDefaultResolutionModeForFile
 // PORT: private, because program.rs has a public
 // `get_default_resolution_mode_for_file` (Go program.go) with another shape.
 pub(crate) fn get_default_resolution_mode_for_file(
@@ -2507,11 +2325,12 @@ pub(crate) fn get_default_resolution_mode_for_file(
     }
 }
 
-// Go: fileloader.go:1054 getModeForUsageLocation
+// Go: fileloader.go:1075 getModeForUsageLocation
 // PORT: private, because program.rs has a public `get_mode_for_usage_location`
 // (Go program.go) with another shape. Go `options` can be nil (`None`). The
-// node reads are `import_usage`, and the rest is `mode_for_import_usage`,
-// so the loader can keep the node reads of a parse (`import_names`).
+// node reads are `import_usage`, and the rest is `mode_for_import_usage`:
+// a parse worker needs the mode of a synthetic import, which has no node
+// there (`WorkerResolver::resolve`).
 pub(crate) fn get_mode_for_usage_location(
     file_name: &str,
     meta: &SourceFileMetaData,
@@ -2542,8 +2361,8 @@ pub(crate) enum ImportUsage {
 /// The node reads of Go `getModeForUsageLocation` for the module name
 /// `usage`, in their order, and those of
 /// `getEmitSyntaxForUsageLocationWorker` (`emit_usage`).
-// Go: fileloader.go:1054 getModeForUsageLocation
-fn import_usage(usage: Node) -> ImportUsage {
+// Go: fileloader.go:1075 getModeForUsageLocation
+pub(super) fn import_usage(usage: Node) -> ImportUsage {
     let parent = usage.parent();
     if is_import_declaration(parent)
         || parent.kind() == SyntaxKind::JsImportDeclaration
@@ -2583,7 +2402,7 @@ fn import_usage(usage: Node) -> ImportUsage {
 
 /// The node reads of Go `getEmitSyntaxForUsageLocationWorker` for a module
 /// name whose parent is `parent`.
-// Go: fileloader.go:1092 getEmitSyntaxForUsageLocationWorker
+// Go: fileloader.go:1113 getEmitSyntaxForUsageLocationWorker
 fn emit_usage(parent: Node) -> ImportUsage {
     if is_require_call(parent, false /*requireStringLiteralLikeArgument*/)
         || is_external_module_reference(parent) && is_import_equals_declaration(parent.parent())
@@ -2604,7 +2423,7 @@ fn emit_usage(parent: Node) -> ImportUsage {
 /// Go `getModeForUsageLocation` for a module name of `usage` in
 /// `file_name`. `file_emit_mode` keeps the file's emit format for the other
 /// names of the file (`emit_syntax_for_usage`).
-// Go: fileloader.go:1054 getModeForUsageLocation
+// Go: fileloader.go:1075 getModeForUsageLocation
 pub(crate) fn mode_for_import_usage(
     usage: ImportUsage,
     file_name: &str,
@@ -2623,115 +2442,17 @@ pub(crate) fn mode_for_import_usage(
 
     RESOLUTION_MODE_NONE
 }
+
 /// Whether an import adds its file to the program, as far as the node
 /// tells (Go `resolveImportsAndModuleAugmentations`: a JSDoc import of a TS
 /// file adds no file).
 // Go: fileloader.go (*fileLoader).resolveImportsAndModuleAugmentations, the
 // importIndex condition (fileloader.go:934)
-fn import_adds_file(import: Node) -> bool {
+pub(super) fn import_adds_file(import: Node) -> bool {
     is_in_js_file(import) || !import.flags().intersects(NodeFlags::JS_DOC)
 }
 
-/// The module names of the imports and string module augmentations of a
-/// parse, in the order of `resolveImportsAndModuleAugmentations` after its
-/// synthetic imports, with each name's `ImportUsage`, for an import
-/// `import_adds_file`, and whether it is a source phase import. The
-/// language server keeps them with a parse (`import_names`), and a parse
-/// worker reads them while the nodes are on its thread (`FilePrep`).
-// PORT: not in Go (perf, `import_names`).
-pub(crate) struct ImportNames {
-    /// The names, one after another.
-    text: String,
-    /// Per name: its end in `text`, its usage, whether it adds its file
-    /// (false for a module augmentation, which adds none), and
-    /// `is_source_phase_import` of its parent.
-    names: Vec<(usize, ImportUsage, bool, bool)>,
-}
-
-impl ImportNames {
-    pub(crate) fn of(file: &ParsedSourceFile) -> ImportNames {
-        let augmentations = file
-            .module_augmentations
-            .iter()
-            .filter(|augmentation| augmentation.kind() == SyntaxKind::StringLiteral);
-        let count = file.imports.len() + augmentations.clone().count();
-        let mut names = ImportNames {
-            text: String::new(),
-            names: Vec::with_capacity(count),
-        };
-        for &import in &file.imports {
-            names.push(import, import_adds_file(import));
-        }
-        for &augmentation in augmentations {
-            names.push(augmentation, false);
-        }
-        names
-    }
-
-    fn push(&mut self, name: Node, adds: bool) {
-        self.text.push_str(name.text());
-        let source_phase = is_source_phase_import(name.parent());
-        self.names
-            .push((self.text.len(), import_usage(name), adds, source_phase));
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.names.len()
-    }
-
-    /// The name, usage, `import_adds_file` and source phase flag of name
-    /// `index`.
-    pub(crate) fn get(&self, index: usize) -> (&str, ImportUsage, Option<bool>, Option<bool>) {
-        let (end, usage, adds, source_phase) = self.names[index];
-        let start = index
-            .checked_sub(1)
-            .map_or(0, |before| self.names[before].0);
-        (
-            &self.text[start..end],
-            usage,
-            Some(adds),
-            Some(source_phase),
-        )
-    }
-}
-
-thread_local! {
-    /// The `ImportNames` of the parses that the language server loads on
-    /// this thread read, by the address of the parse. The weak link keeps
-    /// the address from a new parse while the entry is here.
-    static IMPORT_NAMES: RefCell<FxHashMap<usize, (std::rc::Weak<ParsedSourceFile>, Rc<ImportNames>)>> =
-        RefCell::default();
-}
-
-/// The `ImportNames` of `file`, kept with the parse for the next loads. A
-/// language server load reads the parses of the unchanged files of the
-/// last load again, and `Node::text` of their module names is slow there
-/// (lspedit1: 0.72 ms per effect load).
-// PORT: not in Go (perf). Go reads `entry.Text()` and the usage nodes in
-// each load.
-fn import_names(file: &Rc<ParsedSourceFile>) -> Rc<ImportNames> {
-    let key = Rc::as_ptr(file) as usize;
-    IMPORT_NAMES.with(|kept| {
-        if let Some((_, names)) = kept.borrow().get(&key) {
-            return names.clone();
-        }
-        let names = Rc::new(ImportNames::of(file));
-        kept.borrow_mut()
-            .insert(key, (Rc::downgrade(file), names.clone()));
-        names
-    })
-}
-
-/// Drops the `ImportNames` of the parses that no one holds now (at the
-/// start of each language server load).
-fn drop_dead_import_names() {
-    IMPORT_NAMES.with(|kept| {
-        kept.borrow_mut()
-            .retain(|_, (file, _)| file.strong_count() > 0);
-    });
-}
-
-// Go: fileloader.go:1086 importSyntaxAffectsModuleResolution
+// Go: fileloader.go:1107 importSyntaxAffectsModuleResolution
 fn import_syntax_affects_module_resolution(options: &CompilerOptions) -> bool {
     let module_resolution = options.get_module_resolution_kind();
     ModuleResolutionKind::NODE16 <= module_resolution
@@ -2740,7 +2461,7 @@ fn import_syntax_affects_module_resolution(options: &CompilerOptions) -> bool {
         || options.get_resolve_package_json_imports()
 }
 
-// Go: fileloader.go:1092 getEmitSyntaxForUsageLocationWorker
+// Go: fileloader.go:1113 getEmitSyntaxForUsageLocationWorker
 pub(crate) fn get_emit_syntax_for_usage_location_worker(
     file_name: &str,
     meta: &SourceFileMetaData,
@@ -2760,7 +2481,7 @@ pub(crate) fn get_emit_syntax_for_usage_location_worker(
 /// (`emit_usage`). `file_emit_mode` keeps Go `GetEmitModuleFormatOfFileWorker`
 /// of the file, which reads only the file name, the options and the
 /// metadata, for the other names of the file.
-// Go: fileloader.go:1092 getEmitSyntaxForUsageLocationWorker
+// Go: fileloader.go:1113 getEmitSyntaxForUsageLocationWorker
 fn emit_syntax_for_usage(
     usage: ImportUsage,
     file_name: &str,
@@ -2799,37 +2520,41 @@ fn emit_syntax_for_usage(
     ModuleKind::NONE
 }
 
-/// Go `getModeForUsageLocation` (with `options`) for a plain `import ..
-/// from` or `export .. from` in `file_name`, the most common form. A parse
-/// worker resolves the synthetic imports with this mode. It resolves the
-/// imports with it too when it has no usages that fit them: a job without
-/// a prep (`GOPORT_LOAD_PREP=0`, a cached file, a bundled lib, or no
-/// metadata), `GOPORT_LOAD_NAMES=0`, or names that are not those of its
-/// references. A wrong guess only resolves another cache key: the loader
-/// resolves each import with its real mode, and takes a worker answer only
-/// when the answer has that mode (`FilePrep::answer`).
-pub(crate) fn guess_import_mode(
-    file_name: &str,
-    meta: &SourceFileMetaData,
-    options: &CompilerOptions,
-) -> ResolutionMode {
-    if !import_syntax_affects_module_resolution(options) {
-        return RESOLUTION_MODE_NONE;
+/// The reference to the file of a type reference directive.
+fn sub_task_of_type_reference(
+    resolved: &ResolvedTypeReferenceDirective,
+    include_reason: FileIncludeReason,
+) -> SubTask {
+    SubTask {
+        increase_depth: resolved.is_external_library_import,
+        // A package id comes with a module (`SubTask::package`).
+        package: (!resolved.package_id.name.is_empty()).then(|| {
+            Arc::new(ResolvedModule {
+                package_id: resolved.package_id.clone(),
+                ..ResolvedModule::default()
+            })
+        }),
+        ..SubTask::new(
+            &resolved.resolved_file_name,
+            &resolved.resolved_path,
+            include_reason,
+        )
     }
-    // Go: fileloader.go:1092 getEmitSyntaxForUsageLocationWorker, for a
-    // usage that is not a require or an import call.
-    let file_emit_mode = get_emit_module_format_of_file_worker(file_name, options, meta);
-    if file_emit_mode == ModuleKind::COMMON_JS {
-        return ModuleKind::COMMON_JS;
-    } else if file_emit_mode.is_non_node_esm() || file_emit_mode == ModuleKind::PRESERVE {
-        return ModuleKind::ES_NEXT;
-    }
-    ModuleKind::NONE
+}
+
+// Go: fileloader.go:974 newSyntheticImport (ts#65104)
+pub(crate) fn new_synthetic_import(factory: &NodeFactory, text: &str, file: &SourceFile) -> Node {
+    let module_reference = factory.new_string_literal(text, TokenFlags::NONE);
+    let import_decl =
+        factory.new_import_declaration(ModifierList::NIL, Node::NIL, module_reference, Node::NIL);
+    set_node_parent(module_reference, import_decl);
+    set_node_parent(import_decl, file.root);
+    module_reference
 }
 
 /// The synthetic imports of a file (Go `resolveImportsAndModuleAugmentations`,
 /// before its imports): `tslib` for `importHelpers`, then the JSX runtime
-/// import. The parse worker of the file resolves them too (`FilePrep`).
+/// import. The parse worker of the file resolves them too (`FileLoad`).
 // Go: fileloader.go:835 to :858 (resolveImportsAndModuleAugmentations)
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SyntheticImports {
@@ -2842,11 +2567,7 @@ pub(crate) struct SyntheticImports {
 impl SyntheticImports {
     /// The synthetic imports of `file` with the options of the file
     /// (with its project reference redirect).
-    pub(crate) fn of(file: &ParsedSourceFile, options_for_file: &CompilerOptions) -> Self {
-        // PORT: Go `ast.IsSourceFileJS(file)` and `ast.IsExternalModule(file)`
-        // read the `ast.SourceFile` fields. The crate versions read
-        // `source_file_info`, which does not exist during load, so the
-        // fields of `ParsedSourceFile` are read here.
+    pub(crate) fn of(file: &SourceFileInfo, options_for_file: &CompilerOptions) -> Self {
         let is_java_script_file = file.is_js();
         let is_external_module_file = file.external_module_indicator.is_some();
         let helpers = (is_java_script_file
@@ -2855,13 +2576,25 @@ impl SyntheticImports {
             && options_for_file.import_helpers.is_true();
         let jsx = if is_java_script_file || file.script_kind == ScriptKind::TSX {
             get_jsx_runtime_import(
-                &get_jsx_implicit_import_base_of_file(options_for_file, file),
+                &get_jsx_implicit_import_base(options_for_file, file),
                 options_for_file,
             )
         } else {
             String::new()
         };
         SyntheticImports { helpers, jsx }
+    }
+
+    /// The kind of the import `index` of an include reason: those of the
+    /// synthetic imports are less than 0, in the order of `names`.
+    pub(crate) fn kind_of(&self, index: i32) -> SyntheticImportKind {
+        if index >= 0 {
+            SyntheticImportKind::None
+        } else if self.helpers && index == -(self.names().count() as i32) {
+            SyntheticImportKind::Helpers
+        } else {
+            SyntheticImportKind::JsxRuntime
+        }
     }
 
     /// The module names, in their order.
@@ -2873,46 +2606,10 @@ impl SyntheticImports {
     }
 }
 
-/// Go `ast.GetJSXImplicitImportBase(options, file)` for a file that is still
-/// loading.
-// PORT: the crate `get_jsx_implicit_import_base` reads the pragmas through
-// `source_file_info`, which does not exist during load. This is the same Go
-// logic (ast/utilities.go GetJSXImplicitImportBase and
-// GetPragmaFromSourceFile) on the `ParsedSourceFile` pragmas.
-pub(crate) fn get_jsx_implicit_import_base_of_file(
-    compiler_options: &CompilerOptions,
-    file: &ParsedSourceFile,
-) -> String {
-    // Go: GetPragmaFromSourceFile, the last one wins.
-    let pragma = |name: &str| file.pragmas.iter().rev().find(|pragma| pragma.name == name);
-    let jsx_import_source_pragma = pragma("jsximportsource");
-    let jsx_runtime_pragma = pragma("jsxruntime");
-    if get_pragma_argument(jsx_runtime_pragma, "factory") == "classic" {
-        return String::new();
-    }
-    if compiler_options.jsx == JsxEmit::REACT_JSX
-        || compiler_options.jsx == JsxEmit::REACT_JSX_DEV
-        || !compiler_options.jsx_import_source.is_empty()
-        || jsx_import_source_pragma.is_some()
-        || get_pragma_argument(jsx_runtime_pragma, "factory") == "automatic"
-    {
-        let mut result = get_pragma_argument(jsx_import_source_pragma, "factory");
-        if result.is_empty() {
-            result = compiler_options.jsx_import_source.clone();
-        }
-        if result.is_empty() {
-            result = "react".to_string();
-        }
-        return result;
-    }
-    String::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::files_parser::{
-        early_pools_taken, names_own, preps_taken, set_job_map, set_load_commit, set_load_names,
-        set_load_prep, set_meta_wait, set_move_up, set_prep_wait, start_default_lib_prefetch,
+        LOADS_TAKEN, early_pools_taken, set_load_prep, start_default_lib_prefetch,
     };
     use super::*;
     use crate::frontend::bundled;
@@ -3081,20 +2778,20 @@ mod tests {
         // The include reasons name files by path (Go `tspath.Path`), which
         // is in lower case on a case-insensitive file system (macOS).
         let case_sensitive = osvfs_fs().use_case_sensitive_file_names();
-        let cwd_path = to_path(&cwd, "", case_sensitive).0;
+        let cwd_path = to_path(&cwd, "", case_sensitive).as_str();
         // A node_modules file is named by its real path (Go
         // `resolutionState.realPath`, module/resolver.go:1859). On macOS the
         // temp dir is under /var, a symlink to /private/var, and the real
         // path contains the plain one, so it is replaced first.
-        let real_path = to_path(&real, "", case_sensitive).0;
+        let real_path = to_path(&real, "", case_sensitive).as_str();
         let name = |file_name: &str| {
             file_name
                 .replace(&real, "<dir>")
-                .replace(&real_path, "<dir>")
+                .replace(real_path, "<dir>")
                 .replace(&cwd, "<dir>")
-                .replace(&cwd_path, "<dir>")
+                .replace(cwd_path, "<dir>")
         };
-        for file in &processed.files {
+        for file in processed.files.iter() {
             let path = file.path();
             writeln!(out, "file {}", name(file.file_name())).unwrap();
             let meta = format!("{:?}", processed.source_file_meta_datas.get(path));
@@ -3137,9 +2834,9 @@ mod tests {
                 let data = match &reason.data {
                     FileIncludeData::ReferencedFile(data) => format!(
                         "{} #{} synthetic {}",
-                        name(&data.file.0),
+                        name(&data.file),
                         data.index,
-                        data.synthetic.is_some()
+                        data.synthetic != SyntheticImportKind::None
                     ),
                     other => format!("{other:?}"),
                 };
@@ -3166,7 +2863,7 @@ mod tests {
             .as_ref()
             .and_then(|resolver| resolver.as_default_resolver())
         {
-            resolver.package_json_cache_entries(|_, entry| {
+            resolver.package_json_cache_entries(&resolver.resolution_data, |_, entry| {
                 package_jsons.push(format!(
                     "{} {} {}",
                     name(entry.package_directory),
@@ -3187,7 +2884,7 @@ mod tests {
     }
 
     // loadpar1: the parse workers resolve each file's synthetic imports and
-    // imports for the loader (`FilePrep`). A load that takes their answers
+    // imports for the loader (`FileLoad`). A load that takes their answers
     // finds what a load that resolves every name itself finds, in the same
     // order: node16 modes from package.json `type`, `.cts` and `.mts`,
     // `require`, `import()` (another mode than the worker's), type-only
@@ -3282,9 +2979,9 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
             ),
         ];
         set_load_prep(Some(true));
-        let before = preps_taken();
+        take_loads();
         let with_prep = parallel_load("prep_on", tsconfig, &files);
-        let taken = preps_taken() - before;
+        let taken = take_loads();
         set_load_prep(Some(false));
         let without_prep = parallel_load("prep_off", tsconfig, &files);
         set_load_prep(None);
@@ -3293,25 +2990,166 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
         // With no parse workers (one CPU, or `GOPORT_PARSE_THREADS=0`) the
         // loader resolves every name itself.
         if super::super::files_parser::parse_workers_enabled() {
-            assert!(taken > 0, "no prep taken:\n{with_prep}");
+            assert!(!taken.is_empty(), "no load taken:\n{with_prep}");
         }
     }
 
-    // parload1: the parse workers read each parse's import names, usages
-    // and flags (`FilePrep::names`) and resolve each import with the mode of
-    // its usage. A load that takes them finds what a load that reads the
-    // nodes itself finds, and what a load with no prep finds: mixed modes in
-    // one file (`require`, `import()`, `import type` with `resolution-mode`
-    // both ways, `export .. from`) in node16 CJS and ESM files, JSDoc imports
-    // in TS and JS files, a source phase import, synthetic imports and a
-    // module augmentation. With the names, the loader resolves no import of
-    // a file whose prep it took (only the module augmentation). The load
-    // with names waits for each worker's metadata and prep, so a.ts and
-    // b.ts always take the worker's names.
-    // loadpar3b: the workers also make the commit of the answers
-    // (`FilePrep::commit`): a load that takes it finds the same, with `.tsx`
+    /// The worker loads that this thread took since the last call: the file
+    /// name, and whether the load was complete.
+    fn take_loads() -> Vec<(String, bool)> {
+        LOADS_TAKEN.with(|loads| std::mem::take(&mut *loads.borrow_mut()))
+    }
+
+    // The order of the references decides these programs (`FilesParser`): a
+    // file that the depth limit drops in one place only, a file with two
+    // package ids, and the output of a project reference that has more
+    // references. Go gives other answers from run to run. Each load here gives
+    // the one of `--singleThreaded`: these files, with so many include reasons.
+    #[test]
+    fn each_load_gives_the_program_of_a_single_threaded_load() {
+        let index_d_ts = r#"{ "name": "pkg", "version": "1.0.0", "types": "index.d.ts" }"#;
+        let inner = r#"{ "name": "inner", "version": "1.0.0", "types": "index.d.ts" }"#;
+        let class = "export declare class C { private x: number; }";
+        let reference = r#"{ "compilerOptions": { "composite": true, "outDir": "dist",
+            "rootDir": ".", "noLib": true, "types": [] }, "files": ["index.ts", "two.ts"] }"#;
+        let a_and_reference = r#"{ "compilerOptions": { "noLib": true, "types": [] },
+            "references": [{ "path": "./ref" }], "files": ["a.ts"] }"#;
+        let all_and_reference = r#"{ "compilerOptions": { "noLib": true, "types": [] },
+            "references": [{ "path": "./ref" }] }"#;
+        let root = r#"{ "compilerOptions": { "allowJs": true, "noLib": true, "types": [] },
+            "files": ["a.ts"] }"#;
+        type Program<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [(&'a str, usize)]);
+        let programs: [Program; 5] = [
+            (
+                root,
+                &[
+                    ("a.ts", "import 'pkg'; import 'other/impl.js';"),
+                    ("node_modules/other/impl.js", "require('./dep');"),
+                    ("node_modules/other/dep.d.ts", "declare const dep: 1;"),
+                    ("node_modules/pkg/package.json", index_d_ts),
+                    (
+                        "node_modules/pkg/index.d.ts",
+                        "/// <reference path='../other/impl.js' />",
+                    ),
+                ],
+                // The references of `impl.js` never start.
+                &[
+                    ("node_modules/other/impl.js", 2),
+                    ("node_modules/pkg/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                root,
+                &[
+                    ("a.ts", "import 'pkg';"),
+                    ("node_modules/pkg/package.json", index_d_ts),
+                    (
+                        "node_modules/pkg/index.d.ts",
+                        "import './impl.js'; import './other';",
+                    ),
+                    (
+                        "node_modules/pkg/other.d.ts",
+                        "/// <reference path='./impl.js' />",
+                    ),
+                    ("node_modules/pkg/impl.js", "require('./dep');"),
+                    ("node_modules/pkg/dep.d.ts", "export declare const d: 1;"),
+                ],
+                &[
+                    ("node_modules/pkg/dep.d.ts", 1),
+                    ("node_modules/pkg/impl.js", 2),
+                    ("node_modules/pkg/other.d.ts", 1),
+                    ("node_modules/pkg/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                root,
+                &[
+                    (
+                        "a.ts",
+                        "import 'pkg/sub/index'; import 'pkg/sub'; import 'other';",
+                    ),
+                    ("node_modules/pkg/package.json", index_d_ts),
+                    ("node_modules/pkg/sub/package.json", inner),
+                    ("node_modules/pkg/sub/index.d.ts", class),
+                    ("node_modules/other/index.d.ts", "import 'inner';"),
+                    ("node_modules/other/node_modules/inner/package.json", inner),
+                    ("node_modules/other/node_modules/inner/index.d.ts", class),
+                ],
+                // The second `inner` is the first one: `pkg/sub` gave the id.
+                &[
+                    ("node_modules/pkg/sub/index.d.ts", 2),
+                    ("node_modules/other/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                a_and_reference,
+                &[
+                    ("a.ts", "import './c'; import './ref/index';"),
+                    ("c.ts", "import './d';"),
+                    ("d.ts", "import './e'; import './ref/two';"),
+                    ("e.ts", "import './ref/two';"),
+                    ("ref/tsconfig.json", reference),
+                    ("ref/index.ts", "export * from './two';"),
+                    ("ref/two.ts", "export const two = 2;"),
+                    ("ref/dist/index.d.ts", "export * from './two';"),
+                    ("ref/dist/two.d.ts", "export declare const two = 2;"),
+                ],
+                &[
+                    ("ref/dist/two.d.ts", 3),
+                    ("e.ts", 1),
+                    ("d.ts", 1),
+                    ("c.ts", 1),
+                    ("ref/dist/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                all_and_reference,
+                &[
+                    ("ref/tsconfig.json", reference),
+                    ("ref/index.ts", "export * from './two';"),
+                    ("ref/two.ts", "export const two = 2;"),
+                    ("ref/dist/index.d.ts", "export * from './two';"),
+                    ("ref/dist/two.d.ts", "export declare const two = 2;"),
+                ],
+                &[("ref/dist/two.d.ts", 2), ("ref/dist/index.d.ts", 2)],
+            ),
+        ];
+        for (index, (tsconfig, files, expected)) in programs.iter().enumerate() {
+            let label = format!("order_{index}");
+            let single_threaded = load_text(&label, tsconfig, files, true, None);
+            let mut found: Vec<(&str, usize)> = Vec::new();
+            for line in single_threaded.lines() {
+                if let Some(name) = line.strip_prefix("file <dir>/") {
+                    found.push((name, 0));
+                } else if line.starts_with("  reason ") {
+                    found.last_mut().unwrap().1 += 1;
+                }
+            }
+            assert_eq!(found, *expected, "{single_threaded}");
+            for _ in 0..4 {
+                assert_eq!(
+                    parallel_load(&label, tsconfig, files),
+                    single_threaded,
+                    "program {index}"
+                );
+            }
+        }
+    }
+
+    // The parse workers read the import names, usages and flags of each parse,
+    // resolve each import with the mode of its usage, and make the references
+    // of the file (`FileLoad`). A load that takes them finds what a load that
+    // makes them itself finds: mixed modes in one file (`require`,
+    // `import()`, `import type` with `resolution-mode` both ways, `export ..
+    // from`) in node16 CJS and ESM files, JSDoc imports in TS and JS files, a
+    // source phase import, synthetic imports, a module augmentation, `.tsx`
     // and `.json` answers, an ambient module name (ts#64491) and a name
-    // imported twice. A file with a JS answer (l.ts) gets no commit.
+    // imported twice. The loader makes the load of a file with a JS answer
+    // (l.ts).
     #[test]
     fn worker_names_give_the_same_load() {
         let tsconfig = r#"{ "compilerOptions": { "module": "nodenext", "allowJs": true,
@@ -3417,38 +3255,12 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
         // With no parse workers the loader reads every file itself.
         let workers = super::super::files_parser::parse_workers_enabled();
         set_load_prep(Some(true));
-        set_load_names(Some(true));
-        set_meta_wait(workers);
-        set_prep_wait(workers);
-        PREPS_NAMED.with(|files| files.borrow_mut().clear());
-        PREPS_COMMITTED.with(|files| files.borrow_mut().clear());
-        let (taken, own) = (preps_taken(), names_own());
+        take_loads();
         let with_names = parallel_load("names_on", tsconfig, &files);
-        let (taken, own) = (preps_taken() - taken, names_own() - own);
-        let named = PREPS_NAMED.with(|files| std::mem::take(&mut *files.borrow_mut()));
-        let committed = PREPS_COMMITTED.with(|files| std::mem::take(&mut *files.borrow_mut()));
-        set_load_commit(Some(false));
-        let without_commit = parallel_load("names_commit_off", tsconfig, &files);
-        set_load_commit(None);
-        assert!(
-            PREPS_COMMITTED.with(|files| files.borrow().is_empty()),
-            "a commit with GOPORT_LOAD_COMMIT=0"
-        );
-        // loadpar3b step A: the loader finds the jobs under the queue lock.
-        set_job_map(Some(false));
-        let without_job_map = parallel_load("names_job_map_off", tsconfig, &files);
-        set_job_map(None);
-        set_meta_wait(false);
-        set_prep_wait(false);
-        set_load_names(Some(false));
-        let without_names = parallel_load("names_off", tsconfig, &files);
-        set_load_names(None);
+        let taken = take_loads();
         set_load_prep(Some(false));
         let without_prep = parallel_load("names_prep_off", tsconfig, &files);
         set_load_prep(None);
-        assert_eq!(with_names, without_commit);
-        assert_eq!(with_names, without_job_map);
-        assert_eq!(with_names, without_names);
         assert_eq!(with_names, without_prep);
         assert!(
             with_names.contains(r#"module "lib" ModuleKind(1)"#),
@@ -3466,26 +3278,19 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
             "{with_names}"
         );
         if workers {
-            assert!(taken > 0, "no prep taken:\n{with_names}");
-            for file in ["/src/esm/a.ts", "/src/b.ts"] {
+            for (file, complete) in [
+                ("/src/esm/a.ts", true),
+                ("/src/b.ts", true),
+                ("/src/amb.d.ts", true),
+                ("/src/l.ts", false),
+            ] {
                 assert!(
-                    named.iter().any(|name| name.ends_with(file)),
-                    "{file} took no named prep: {named:?}"
+                    taken
+                        .iter()
+                        .any(|(name, taken)| name.ends_with(file) && *taken == complete),
+                    "{file}: {taken:?}"
                 );
             }
-            // Only the module augmentation of b.ts: the workers resolve the
-            // synthetic imports and the imports.
-            assert_eq!(own, 1, "names resolved on the loader:\n{with_names}");
-            for file in ["/src/esm/a.ts", "/src/b.ts", "/src/amb.d.ts"] {
-                assert!(
-                    committed.iter().any(|name| name.ends_with(file)),
-                    "{file} took no commit: {committed:?}"
-                );
-            }
-            assert!(
-                !committed.iter().any(|name| name.ends_with("/src/l.ts")),
-                "{committed:?}"
-            );
         }
     }
 
@@ -3543,7 +3348,6 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
         let single = load_text("early_st", tsconfig, &files, true, None);
         assert_eq!(parallel_load("early_off", tsconfig, &files), single);
         let before = early_pools_taken();
-        set_meta_wait(true);
         let early = load_text(
             "early_on",
             tsconfig,
@@ -3551,7 +3355,6 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
             false,
             Some(&bundled::lib_path()),
         );
-        set_meta_wait(false);
         assert_eq!(early, single);
         for name in [
             "lib/cjs.d.cts",
@@ -3580,19 +3383,6 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
         );
         assert_eq!(other, single);
         assert_eq!(early_pools_taken() - before, 0);
-        // The move-up of queued jobs (`GOPORT_PREFETCH_MOVE_UP`) changes only
-        // the order of the worker parses: the load with it off, in this
-        // process, finds the same.
-        set_move_up(Some(false));
-        let no_move_up = load_text(
-            "early_no_move_up",
-            tsconfig,
-            &files,
-            false,
-            Some(&bundled::lib_path()),
-        );
-        set_move_up(None);
-        assert_eq!(no_move_up, single);
     }
 
     /// A program with a project reference (`lib`) that it loads by the
@@ -3655,14 +3445,13 @@ export const a: T | Dep | number = x + (h as never);
     // file of a reference with the reference's options, from its source
     // file, as the loader does (Go `getRedirectForResolution`,
     // fileloader.go:833): the output `.d.ts` files and a `.d.ts` source.
-    // The loader takes their preps (`FilePrep::fits`), and the load finds
+    // The loader takes their loads (`FileLoad::redirect`), and the load finds
     // what a load that resolves every name itself finds, and what a single
     // threaded load finds.
     #[test]
     fn workers_resolve_with_the_reference_redirect_of_the_loader() {
         let load = |label: &str, prep: bool, single_threaded: bool| {
             set_load_prep(Some(prep));
-            set_meta_wait(prep && !single_threaded);
             let text = load_text(
                 label,
                 REFERENCE_TSCONFIG,
@@ -3671,7 +3460,6 @@ export const a: T | Dep | number = x + (h as never);
                 None,
             );
             set_load_prep(None);
-            set_meta_wait(false);
             text
         };
         let single = load("refs_st", false, true);
@@ -3689,30 +3477,22 @@ export const a: T | Dep | number = x + (h as never);
                 "{single}"
             );
         }
-        // A worker publishes its prep after the parse that the loader
-        // waits for, so the loader may resolve a file itself before it.
-        // Each redirected file's prep fits in some load, and no prep is
-        // unfit.
-        let redirected = [
-            "/lib/out/index.d.ts",
-            "/lib/out/helper.d.ts",
-            "/lib/src/types.d.ts",
-        ];
-        let mut fitted = [false; 3];
-        for run in 0..20 {
-            PREP_FITS.with(|fits| fits.borrow_mut().clear());
-            assert_eq!(load(&format!("refs_prep_on_{run}"), true, false), single);
-            let fits = PREP_FITS.with(|fits| std::mem::take(&mut *fits.borrow_mut()));
-            assert!(fits.iter().all(|(_, fit)| *fit), "unfit preps: {fits:?}");
-            for (index, name) in redirected.iter().enumerate() {
-                fitted[index] |= fits.iter().any(|(file, _)| file.ends_with(name));
-            }
-            if !super::super::files_parser::parse_workers_enabled() || fitted.iter().all(|f| *f) {
-                break;
-            }
-        }
+        take_loads();
+        assert_eq!(load("refs_prep_on", true, false), single);
+        let taken = take_loads();
         if super::super::files_parser::parse_workers_enabled() {
-            assert_eq!(fitted, [true; 3], "{redirected:?}");
+            for file in [
+                "/lib/out/index.d.ts",
+                "/lib/out/helper.d.ts",
+                "/lib/src/types.d.ts",
+            ] {
+                assert!(
+                    taken
+                        .iter()
+                        .any(|(name, complete)| name.ends_with(file) && *complete),
+                    "{file}: {taken:?}"
+                );
+            }
         }
     }
 
@@ -3720,7 +3500,7 @@ export const a: T | Dep | number = x + (h as never);
     // `traceResolution` traces the ambient module names of its files: Go
     // reads the options of the file's redirect (fileloader.go:888). The
     // root options do not trace, so the workers resolve for the loader; the
-    // loader takes no commit for such a file and writes the trace.
+    // loader makes the load of such a file and writes the trace.
     #[test]
     fn reference_trace_keeps_the_ambient_module_trace() {
         const AMBIENT: &str = r#"declare module "amb" { export const x: number; }
@@ -3739,12 +3519,8 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         ]);
         let load = |label: &str, prep: bool, single_threaded: bool| {
             set_load_prep(Some(prep));
-            set_meta_wait(prep && !single_threaded);
-            set_prep_wait(prep && !single_threaded);
             let text = load_text(label, REFERENCE_TSCONFIG, &files, single_threaded, None);
             set_load_prep(None);
-            set_meta_wait(false);
-            set_prep_wait(false);
             text
         };
         let single = load("ambient_trace_st", false, true);
@@ -3753,15 +3529,50 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             diag::Module_0_was_resolved_as_locally_declared_ambient_module_in_file_1.code()
         );
         assert!(single.contains(&trace), "{single}");
-        PREPS_COMMITTED.with(|files| files.borrow_mut().clear());
+        take_loads();
         assert_eq!(load("ambient_trace_prep_on", true, false), single);
-        let committed = PREPS_COMMITTED.with(|files| std::mem::take(&mut *files.borrow_mut()));
+        let taken = take_loads();
         assert!(
-            !committed
+            !taken
                 .iter()
-                .any(|name| name.ends_with("/lib/out/amb.d.ts")),
-            "{committed:?}"
+                .any(|(name, complete)| name.ends_with("/lib/out/amb.d.ts") && *complete),
+            "{taken:?}"
         );
+    }
+
+    // Only `lib` has `allowJs`, so one of its files finds a JS file that the
+    // program does not support. Go gives an error for that file and reads
+    // nothing of it (filesparser.go:129). The loader does the same when a
+    // worker has the load of the file: `other`, which the JS file imports, is
+    // not in the package.json lookups of the build info.
+    #[test]
+    fn a_file_that_only_a_referenced_project_supports_is_an_error() {
+        let lib_tsconfig = REFERENCE_FILES[0].1.replace(
+            r#""composite": true,"#,
+            r#""composite": true, "allowJs": true,"#,
+        );
+        let mut files = REFERENCE_FILES.to_vec();
+        files[0].1 = &lib_tsconfig;
+        files.extend([
+            ("lib/src/js.d.ts", "import \"../../js/impl.js\";\n"),
+            ("js/impl.js", "import \"other\";\n"),
+            (
+                "node_modules/other/package.json",
+                r#"{ "name": "other", "version": "1.0.0", "types": "index.d.ts" }"#,
+            ),
+            ("node_modules/other/index.d.ts", "export {};\n"),
+            ("src/z.ts", "import \"../lib/src/js\";\n"),
+        ]);
+        let load = |prep: bool, single_threaded: bool| {
+            set_load_prep(Some(prep));
+            let text = load_text("refused", REFERENCE_TSCONFIG, &files, single_threaded, None);
+            set_load_prep(None);
+            text
+        };
+        let single = load(false, true);
+        assert!(single.contains("processing diagnostic"), "{single}");
+        assert!(!single.contains("node_modules/other"), "{single}");
+        assert_eq!(load(true, false), single);
     }
 
     /// Loads a one-file project with `compilerOptions` and returns the base
@@ -3919,18 +3730,15 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     }
 
     // The parse workers find the package scope of each file for its
-    // metadata, and the loader keeps the package.json reads of that walk
-    // in the program resolver's cache when it takes the metadata
-    // (`Caches::adopt_worker_package_jsons`), as the Go loader finds the
-    // metadata with the program's resolver (fileloader.go:389,
-    // module/resolver.go:1755 getPackageJsonInfo, packagejson/cache.go:190
+    // metadata, and the program resolver's cache finds the package.json
+    // files that this walk read (`InfoCache::share`), as the Go loader finds
+    // the metadata with the program's resolver (fileloader.go:389,
+    // module/resolver.go:2051 getPackageJsonInfo, packagejson/cache.go:190
     // Set keeps the first). A lookup on the loading thread after the load
     // (Go `Program.GetPackageJsonInfo`, compiler/program.go:157) finds what
     // the load read, also when the files changed on disk since: the
     // project's package.json (the scope of `src/a.ts`) and the package
-    // that `src/a.ts` imports (the scope of its `index.d.ts`). With the prep
-    // on, the loader waits for the worker of each file (`set_meta_wait`), so
-    // it takes the worker's metadata whatever the timing.
+    // that `src/a.ts` imports (the scope of its `index.d.ts`).
     #[test]
     fn the_loader_keeps_the_package_json_files_that_workers_read() {
         let tsconfig = r#"{ "compilerOptions": { "module": "nodenext", "types": [],
@@ -3955,8 +3763,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let workers = super::super::files_parser::parse_workers_enabled();
         for prep in [true, false] {
             set_load_prep(Some(prep));
-            set_meta_wait(prep && workers);
-            let before = crate::frontend::module::cache::adopted_package_jsons();
+            let before = crate::frontend::packagejson::found_shared();
             let (processed, dir, cwd) =
                 load_with_workers(&format!("keeps_package_jsons_{prep}"), tsconfig, &files);
             for path in ["package.json", "node_modules/lib/package.json"] {
@@ -3983,7 +3790,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 name(&format!("{cwd}/src")),
                 name(&format!("{real}/node_modules/lib")),
             );
-            let adopted = crate::frontend::module::cache::adopted_package_jsons() - before;
+            let found = crate::frontend::packagejson::found_shared() - before;
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(
                 names,
@@ -3991,28 +3798,20 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 "prep {prep}"
             );
             if prep && workers {
-                assert!(adopted > 0, "no worker package.json taken");
+                assert!(found > 0, "no worker package.json taken");
             }
         }
         set_load_prep(None);
-        set_meta_wait(false);
     }
 
-    // followups32: when the loader takes a file's metadata from its parse
-    // worker, it keeps the package.json reads of the worker's package scope
-    // walk in the program resolver's cache (`Caches::adopt_worker_package_jsons`),
-    // so its own lookups later in the load find them and do not read the
-    // files again, as the Go loader finds the metadata with the program's
-    // resolver (fileloader.go:389, module/resolver.go:1755
-    // getPackageJsonInfo, packagejson/cache.go:190 Set). No worker resolves
-    // the module augmentation "aug" (the workers resolve imports), so the
-    // loader resolves it while it loads `src/a.ts`, after it took that
-    // file's metadata, and its self-name lookup (module/resolver.go:576
-    // loadModuleFromSelfNameReference) asks for the package scope of `src`,
-    // which the worker's walk read. The loader waits for the worker's
-    // metadata (`set_meta_wait`), so this holds whatever the timing. Without
-    // the take-time adoption the loader reads the project's package.json
-    // itself, and the end of the load does not change that.
+    // followups32: the program resolver's cache finds what a worker's package
+    // scope walk read for the metadata of a file (`InfoCache::share`), so the
+    // loader's own lookups later in the load do not read the files again, as
+    // the Go loader finds the metadata with the program's resolver
+    // (fileloader.go:389, module/resolver.go:2051 getPackageJsonInfo,
+    // packagejson/cache.go:268 Set). The loader takes the
+    // package scope of `src` with the load of `src/a.ts`. Its own lookup of
+    // the scope after the load reads no file.
     #[test]
     fn the_loader_reads_no_package_json_that_a_taken_metadata_walk_read() {
         if !super::super::files_parser::parse_workers_enabled() {
@@ -4047,13 +3846,10 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             },
         );
         set_load_prep(Some(true));
-        set_meta_wait(true);
-        let before = crate::frontend::module::cache::adopted_package_jsons();
+        let before = crate::frontend::packagejson::found_shared();
         let (processed, dir, cwd) =
             load_with_workers_on("no_package_json_reads", tsconfig, &files, fs);
-        let adopted = crate::frontend::module::cache::adopted_package_jsons() - before;
         set_load_prep(None);
-        set_meta_wait(false);
         let _ = std::fs::remove_dir_all(&dir);
         let resolver = processed
             .resolver
@@ -4061,21 +3857,20 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             .and_then(|resolver| resolver.as_default_resolver())
             .expect("the default resolver");
         let cache = &resolver.package_json_info_cache;
-        assert!(adopted > 0, "no worker package.json taken");
-        // A lookup of the load asked for the entry (a read that no lookup
-        // asks for stays a pending read, which `contains_key` does not see).
+        let entry = cache.get(&format!("{cwd}/package.json"));
+        let found = crate::frontend::packagejson::found_shared() - before;
+        assert!(found > 0, "no worker package.json taken");
         assert!(
-            cache.contains_key(&cache.key(&format!("{cwd}/package.json"))),
-            "the loader did not look up the package scope of src"
+            entry.is_some_and(|entry| entry.exists()),
+            "the loader's cache has no package scope of src"
         );
         assert_eq!(*reads.borrow(), Vec::<String>::new());
     }
 
     // A parse worker that panics after it starts a job ends the job
-    // (`RunningJob`), so the loader that waits for it finds the metadata and
-    // parses the file itself, and the load ends with the file. The loader
-    // waits for the worker of each file (`set_meta_wait`), so without the
-    // guard it would wait forever: the test fails after 60 s. Go has no
+    // (`run_prefetch_worker`), so the loader that waits for it finds the
+    // metadata and parses the file itself, and the load ends with the file.
+    // Without that it would wait forever: the test fails after 60 s. Go has no
     // parse worker; its loader finds the metadata (fileloader.go:389).
     #[test]
     fn a_worker_panic_leaves_no_loader_waiting() {
@@ -4090,10 +3885,9 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         ));
         let a = format!("{}/src/a.ts", dir.to_string_lossy().replace('\\', "/"));
         *PANIC_IN_JOB.lock().unwrap() = Some(a.clone());
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             set_load_prep(Some(true));
-            set_meta_wait(true);
             let tsconfig = r#"{ "compilerOptions": { "module": "nodenext", "types": [],
                  "noEmit": true }, "include": ["src"] }"#;
             let files = [
@@ -4121,16 +3915,11 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     // and resolves with the reference's redirect. When its worker panics
     // after it starts the job, the loader that waits for it still loads the
     // file and resolves its names with the redirect. Without the wake the
-    // test fails after 60 s. The panic ends its worker, and the loader also
-    // waits for the jobs that no worker has started (`set_meta_wait`), so
-    // the test needs a second worker to run them: with one
-    // (`GOPORT_PARSE_THREADS=1`, two CPUs) it does not run.
+    // test fails after 60 s.
     #[test]
     fn a_worker_panic_in_a_redirected_job_leaves_no_loader_waiting() {
-        use super::super::files_parser::{
-            PANIC_IN_JOB, parse_workers_enabled, prefetch_worker_count,
-        };
-        if !parse_workers_enabled() || prefetch_worker_count() < 2 {
+        use super::super::files_parser::{PANIC_IN_JOB, parse_workers_enabled};
+        if !parse_workers_enabled() {
             return;
         }
         let label = "worker_panic_redirect";
@@ -4143,10 +3932,9 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             dir.to_string_lossy().replace('\\', "/")
         );
         *PANIC_IN_JOB.lock().unwrap() = Some(output.clone());
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             set_load_prep(Some(true));
-            set_meta_wait(true);
             let (processed, dir, _) =
                 load_with_workers(label, REFERENCE_TSCONFIG, &REFERENCE_FILES);
             let _ = std::fs::remove_dir_all(&dir);
@@ -4171,19 +3959,16 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     }
 
     // lazypj1: the parse workers also read package.json files for the
-    // module answers that the loader takes. At the end of the load those
-    // reads go into the program resolver's cache, which parses one only
-    // when a lookup asks for it (`SharedResolutionCache::end_package_json_reads`,
-    // `InfoCache::get`), as Go's parse tasks put every read into the
-    // resolver's one cache (module/resolver.go:1755 getPackageJsonInfo,
+    // module answers that the loader takes. The program resolver's cache
+    // finds those too, also after the load (`InfoCache::end_load`), as Go's
+    // parse tasks put every read into the resolver's one cache
+    // (module/resolver.go:2051 getPackageJsonInfo,
     // packagejson/cache.go:190 Set keeps the first). The package.json of
     // `lib` is in no file's package scope (its types are under `sub`, which
     // has its own package.json), so only the answer for "lib" reads it. A
     // lookup on the loading thread after the load finds what the load
     // read, also when the file changed on disk since. With the prep on, the
-    // loader waits for the worker's metadata (`set_meta_wait`) and answer
-    // (`set_answer_wait`), so it takes the answer for "lib" and does not
-    // read the file, whatever the timing.
+    // loader takes the answer for "lib" and does not read the file.
     #[test]
     fn the_loader_keeps_the_package_json_files_of_worker_module_answers() {
         let tsconfig = r#"{ "compilerOptions": { "module": "nodenext", "types": [],
@@ -4208,7 +3993,6 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let workers = super::super::files_parser::parse_workers_enabled();
         for prep in [true, false] {
             set_load_prep(Some(prep));
-            set_meta_wait(prep && workers);
             set_answer_wait(prep && workers);
             let (processed, dir, cwd) = load_with_workers(
                 &format!("keeps_answer_package_jsons_{prep}"),
@@ -4240,7 +4024,6 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             }
         }
         set_load_prep(None);
-        set_meta_wait(false);
         set_answer_wait(false);
     }
 
@@ -4321,7 +4104,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             let queue: Queue = Arc::default();
             let answer = {
                 let (server, write) = (server.clone(), write.clone());
-                move |msg: &Message, result: Option<Box<dyn AnyValue>>| {
+                move |msg: &Message, result: Option<AnyValue>| {
                     let _write = write.lock().unwrap();
                     let _ = ipc::new_jsonrpc_protocol(server.clone())
                         .write_response(msg.id.as_ref(), result);
@@ -4370,13 +4153,13 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                     match msg.method.as_str() {
                         "initialize" => answer(
                             &msg,
-                            Some(Box::new(InitializeResult {
+                            Some(AnyValue::new(InitializeResult {
                                 position_encoding: PositionEncoding::UTF8,
                                 diagnostic_source: "fake".to_string(),
                             })),
                         ),
                         "openProject" => {
-                            answer(&msg, Some(Box::new(OpenProjectResult::default())));
+                            answer(&msg, Some(AnyValue::new(OpenProjectResult::default())));
                         }
                         "closeProject" => answer(&msg, None),
                         "transform" => {
@@ -4410,17 +4193,16 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 kind: crate::spanmap::Kind::VERBATIM,
                 ..Default::default()
             }])
-            .marshal()
-            .unwrap();
+            .tuples();
             MappedOutput {
                 text: text.to_string(),
                 extension: extension.to_string(),
-                mappings: JsonValue(mappings),
+                mappings,
                 diagnostic_directives: None,
             }
         }
 
-        fn transform(params: &TransformParams) -> Box<dyn AnyValue> {
+        fn transform(params: &TransformParams) -> AnyValue {
             // `@badmap`: the verbatim mapping ends one byte before the
             // virtual text, so its two lengths differ. The decode of the
             // answer takes it, and `SpanMap::validate` fails it.
@@ -4442,12 +4224,12 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                     mapped_output: MappedOutput {
                         text: "export const supplemental = 1;\n".to_string(),
                         extension: ".ts".to_string(),
-                        mappings: JsonValue(b"[]".to_vec()),
+                        mappings: Vec::new(),
                         diagnostic_directives: None,
                     },
                 });
             }
-            Box::new(result)
+            AnyValue::new(result)
         }
     }
 
@@ -4775,7 +4557,9 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             std::fs::write(path, text).unwrap();
         }
         std::fs::write(dir.join("tsconfig.json"), tsconfig).unwrap();
-        let cwd = dir.to_string_lossy().replace('\\', "/");
+        // The real path, as the resolver gives it: the temp dir of macOS is behind a symlink.
+        let cwd = osvfs_fs().realpath(&dir.to_string_lossy().replace('\\', "/"));
+        let dir = std::path::PathBuf::from(&cwd);
         let sys = System {
             fs: bundled::wrap_fs(osvfs_fs()),
             current_directory: cwd.clone(),
@@ -4872,32 +4656,12 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         fn get_resolution_data(&self) -> Rc<ResolutionData> {
             self.0.get_resolution_data()
         }
-        fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+        fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
             self.0.get_package_scope_for_path(directory)
-        }
-        fn package_json_cache_entries(
-            &self,
-            f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
-        ) {
-            self.0.package_json_cache_entries(f);
-        }
-        fn resolve_package_directory(
-            &self,
-            module_name: &str,
-            containing_file: &str,
-            resolution_mode: ResolutionMode,
-            redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-        ) -> Option<ResolvedModule> {
-            self.0.resolve_package_directory(
-                module_name,
-                containing_file,
-                resolution_mode,
-                redirected_reference,
-            )
         }
     }
 
-    // Go: compiler/program_test.go:80 TestIncludeReasonDiagnosticsAreProgramLocal
+    // Go: compiler/program_test.go:122 TestIncludeReasonDiagnosticsAreProgramLocal
     // (ts#64519). PORT: Go compares the cached pointers of two programs; a
     // reused program here shares the reason, and each program caches its own
     // diagnostics.
@@ -4940,6 +4704,67 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // ts#65104: an edit of a file with synthetic imports keeps the program,
+    // and the new imports have the new file as their parent. Go tests the
+    // reuse in project/project_test.go (TestProjectProgramUpdateKind).
+    #[test]
+    fn an_edit_keeps_a_program_with_synthetic_imports() {
+        let runtimes = ["react/jsx-runtime", "preact/jsx-runtime"];
+        let (dir, cwd, config) = ts64519_project(
+            "synthetic_imports",
+            r#"{"compilerOptions":{"noLib":true,"jsx":"react-jsx","importHelpers":true,"module":"esnext","moduleResolution":"bundler","types":[]},"files":["app.tsx"]}"#,
+            &[
+                ("app.tsx", "export const a = <div/>;"),
+                ("node_modules/react/jsx-runtime.d.ts", "export {};"),
+                ("node_modules/preact/jsx-runtime.d.ts", "export {};"),
+                ("node_modules/tslib/index.d.ts", "export {};"),
+            ],
+        );
+        let _scope = crate::core::enter_program(None);
+        let app = format!("{cwd}/app.tsx");
+        let case_sensitive = osvfs_fs().use_case_sensitive_file_names();
+        let path = to_path(&app, &cwd, case_sensitive);
+        let check = |program: &NewProgram, runtime: &str| {
+            let file = program.get_source_file(&app).unwrap();
+            let helpers = program.get_import_helpers_import_specifier(&path);
+            let (jsx_name, jsx) = program.get_jsx_runtime_import_specifier(&path);
+            assert_eq!(jsx_name, runtime);
+            for (specifier, name, import_file) in [
+                (helpers, "tslib", "tslib/index.d.ts"),
+                (jsx, runtime, &*format!("{runtime}.d.ts")),
+            ] {
+                assert_eq!(specifier.text(), name);
+                assert_eq!(specifier.parent().parent(), file.root);
+                let import = format!("{cwd}/node_modules/{import_file}");
+                let reasons =
+                    &program.get_include_reasons()[&to_path(&import, &cwd, case_sensitive)];
+                let location = reasons[0].get_referenced_location(program);
+                assert!(location.is_synthetic);
+                assert_eq!(location.node, specifier);
+                assert!(Arc::ptr_eq(&location.file, &file));
+            }
+        };
+        let first = new_program(ts64519_options(ts64519_host(&cwd), &config, None));
+        check(&first, runtimes[0]);
+
+        std::fs::write(dir.join("app.tsx"), "export const a = <div>2</div>;").unwrap();
+        let (second, _, reused) = first.update_program(&path, ts64519_host(&cwd), None);
+        assert!(reused);
+        check(&second, runtimes[0]);
+        check(&first, runtimes[0]);
+        let (third, _, reused) = second.update_program(&path, ts64519_host(&cwd), None);
+        assert!(reused);
+        drop(second);
+        check(&third, runtimes[0]);
+
+        let preact = "/** @jsxImportSource preact */ export const a = <div>2</div>;";
+        std::fs::write(dir.join("app.tsx"), preact).unwrap();
+        let (fourth, _, reused) = third.update_program(&path, ts64519_host(&cwd), None);
+        assert!(!reused);
+        check(&fourth, runtimes[1]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // Go: compiler/program.go:397 (ts#64519): a program whose module resolver
     // failed is never reused; it is built again.
     #[test]
@@ -4976,9 +4801,10 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Go: compiler/program_test.go:95 TestProgramHostsAndFactories (ts#64519):
+    // Go: compiler/program_test.go:137 TestProgramHostsAndFactories (ts#64519):
     // a program does not keep its factories. A reuse calls none of them, and
-    // an update that builds again uses only the factory that it is given.
+    // an update that builds again uses only the factory that it is given. A
+    // clone has its own package.json cache and reads its own host.
     // PORT: the checker pool factory is `ls_program`'s; this checks the
     // module resolver factory.
     #[test]
@@ -5019,7 +4845,14 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let (cloned, _, reused) = p.reuse_program(&path, new_host.clone(), Some(counting.clone()));
         assert!(reused);
         assert_eq!(resolvers.get(), 1);
-        assert!(Rc::ptr_eq(cloned.unwrap().host(), &new_host));
+        let cloned = cloned.unwrap();
+        assert!(Rc::ptr_eq(cloned.host(), &new_host));
+        let probe = format!("{cwd}/probe/package.json");
+        assert!(p.get_package_json_info(&probe).is_none());
+        std::fs::create_dir(dir.join("probe")).unwrap();
+        std::fs::write(dir.join("probe/package.json"), r#"{"name":"new"}"#).unwrap();
+        assert!(cloned.get_package_json_info(&probe).is_some());
+        assert!(p.get_package_json_info(&probe).is_none());
         // An import change builds the program again.
         std::fs::write(dir.join("index.ts"), "export const a = 2;").unwrap();
         let (rebuilt, _, reused) = p.update_program(&path, ts64519_host(&cwd), None);
@@ -5035,7 +4868,62 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Go: compiler/program_test.go:483 TestImportSourceProgram (ts#63915)
+    // Go: compiler/program_test.go:247 TestClonedProgramProjectReferenceResolution
+    // (ts#64519): a resolver of a cloned program shows the output files of
+    // the references too.
+    #[cfg(unix)]
+    #[test]
+    fn cloned_program_project_reference_resolution() {
+        for preserve_symlinks in [false, true] {
+            let (dir, cwd, config) = ts64519_project(
+                &format!("reference_{preserve_symlinks}"),
+                &format!(
+                    r#"{{"compilerOptions":{{"noLib":true,"module":"nodenext","types":[],"preserveSymlinks":{preserve_symlinks}}},"files":["src/index.ts"],"references":[{{"path":"reference"}}]}}"#
+                ),
+                &[
+                    (
+                        "src/index.ts",
+                        r#"import { value } from "reference"; export const result = value;"#,
+                    ),
+                    (
+                        "reference/tsconfig.json",
+                        r#"{"compilerOptions":{"composite":true,"outDir":"dist"},"files":["index.ts"]}"#,
+                    ),
+                    (
+                        "reference/package.json",
+                        r#"{"name":"reference","version":"1.0.0","types":"dist/index.d.ts"}"#,
+                    ),
+                    ("reference/index.ts", "export const value = 1;"),
+                    ("node_modules/keep.txt", ""),
+                ],
+            );
+            std::os::unix::fs::symlink("../reference", dir.join("node_modules/reference")).unwrap();
+            let _scope = crate::core::enter_program(None);
+            let mut options = ts64519_options(ts64519_host(&cwd), &config, None);
+            options.use_source_of_project_reference = true;
+            let p = new_program(options);
+            let reference = format!("{cwd}/reference/index.ts");
+            assert!(p.get_source_file(&reference).is_some());
+            let case_sensitive = osvfs_fs().use_case_sensitive_file_names();
+            let index = to_path(&format!("{cwd}/src/index.ts"), &cwd, case_sensitive);
+            let (cloned, _, reused) = p.reuse_program(&index, ts64519_host(&cwd), None);
+            assert!(reused);
+            let cloned = cloned.unwrap();
+            assert!(cloned.get_source_file(&reference).is_some());
+            let (resolved, _, err) = cloned.new_resolver().resolve_module_name(
+                "reference",
+                &format!("{cwd}/src/nested/probe.ts"),
+                ModuleKind::COMMON_JS,
+                None,
+            );
+            assert!(err.is_none());
+            let file_name = &resolved.resolved_file_name;
+            assert!(file_name.ends_with("/dist/index.d.ts"), "{file_name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    // Go: compiler/program_test.go:537 TestImportSourceProgram (ts#63915)
     #[test]
     fn import_source_program() {
         for (name, source, evaluation) in [
@@ -5073,8 +4961,8 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             assert!(program.get_unresolved_imports().is_empty(), "{name}");
             assert!(program.unresolved_package_names().is_empty(), "{name}");
             let path = file.path().clone();
-            let assert_resolutions = |program: &NewProgram, file: &ParsedSourceFile| {
-                for &specifier in &file.imports {
+            let assert_resolutions = |program: &NewProgram, file: &SourceFile| {
+                for specifier in file.imports {
                     let resolved =
                         program.get_resolved_module_from_module_specifier(file, specifier);
                     assert_eq!(

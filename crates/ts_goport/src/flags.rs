@@ -1,6 +1,7 @@
-// The Go integer flag and enum consts of microsoft/TypeScript 673a5f17d713
-// (tsc/internal: ast, binder, checker and core), ported 1:1. The file is kept
-// in step with Go by hand at each pin bump. Change a value only to follow Go.
+// The Go integer flag and enum consts of microsoft/TypeScript (tsc/internal:
+// ast, binder, checker and core), ported 1:1. UPSTREAM.md names the pin. The
+// file is kept in step with Go by hand at each pin bump. Change a value only
+// to follow Go.
 // scripts/goport/genflags.py made the first copy; it cannot parse the Go
 // source at this pin (multi-line const expressions).
 
@@ -35,6 +36,17 @@ go_flags!(CheckFlags, u32 {
     IS_DISCRIMINANT_COMPUTED = 0x1000000; // CheckFlagsIsDiscriminantComputed
     IS_DISCRIMINANT = 0x2000000; // CheckFlagsIsDiscriminant
     INDEX_SYMBOL = 0x4000000; // CheckFlagsIndexSymbol
+    // PORT: not in Go. Property of a union: each object constituent that has
+    // it accepts `undefined` (`get_optional_discriminants`).
+    ACCEPTS_UNDEFINED = 0x8000000;
+    // Not in Go: what the binder knows of all declarations of a symbol. A symbol
+    // without the bit can still have such declarations only.
+    NO_MODIFIERS = 0x10000000; // no declaration has combined modifier flags or a private name
+    NO_DEPRECATION = 0x20000000; // no declaration has NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG
+    PLAIN_DECLARATIONS = 0x30000000;
+    HAS_ID = 0x40000000; // not in Go: `get_merged_symbol` saw the symbol, so it has an id
+    MAYBE_MERGED = 0x80000000; // not in Go: a checker merged the symbol into another one
+    NOT_IN_GO = 0xf8000000;
     SYNTHETIC = 6; // CheckFlagsSynthetic
     NON_UNIFORM_AND_LITERAL = 0xc0; // CheckFlagsNonUniformAndLiteral
     PARTIAL = 0x30; // CheckFlagsPartial
@@ -54,6 +66,7 @@ go_flags!(FlowFlags, u32 {
     REDUCE_LABEL = 0x400; // FlowFlagsReduceLabel
     REFERENCED = 0x800; // FlowFlagsReferenced
     SHARED = 0x1000; // FlowFlagsShared
+    NON_NULLISH = 0x2000; // FlowFlagsNonNullish
     LABEL = 0xc; // FlowFlagsLabel
     CONDITION = 0x60; // FlowFlagsCondition
 });
@@ -139,6 +152,13 @@ go_flags!(NodeFlags, u32 {
     POSSIBLY_CONTAINS_DEPRECATED_TAG = 0x4000000; // NodeFlagsPossiblyContainsDeprecatedTag
     UNREACHABLE = 0x8000000; // NodeFlagsUnreachable
     REPARSER_TRANSFORMED_LITERAL = 0x10000000; // NodeFlagsReparserTransformedLiteral
+    // PERF (not in Go): parser context of the nodes in a type literal, an interface, a type
+    // alias, a class property, a static block, a computed name or a decorator.
+    IN_TYPE_OR_PROPERTY = 0x20000000;
+    // PERF (not in Go): parser context of the true type of a conditional type and of the type of
+    // a mapped type.
+    IN_TRUE_OR_MAPPED_TYPE = 0x40000000;
+    NOT_IN_GO = 0x60000000;
     BLOCK_SCOPED = 7; // NodeFlagsBlockScoped
     CONSTANT = 6; // NodeFlagsConstant
     AWAIT_USING = 6; // NodeFlagsAwaitUsing
@@ -215,6 +235,7 @@ go_flags!(SymbolFlags, u32 {
     CONST_ENUM_ONLY_MODULE = 0x10000000; // SymbolFlagsConstEnumOnlyModule
     REPLACEABLE_BY_METHOD = 0x20000000; // SymbolFlagsReplaceableByMethod
     GLOBAL_LOOKUP = 0x40000000; // SymbolFlagsGlobalLookup
+    NAME_PROXY = 0x40000000; // SymbolFlagsNameProxy
     ALL = 0x3fffffff; // SymbolFlagsAll
     ENUM = 0x180; // SymbolFlagsEnum
     VARIABLE = 3; // SymbolFlagsVariable
@@ -456,6 +477,9 @@ go_enum!(CachedTypeKind, i32 {
     DECORATOR_CONTEXT_STATIC = 19; // CachedTypeKindDecoratorContextStatic
     DECORATOR_CONTEXT_PRIVATE = 20; // CachedTypeKindDecoratorContextPrivate
     DECORATOR_CONTEXT_PRIVATE_STATIC = 21; // CachedTypeKindDecoratorContextPrivateStatic
+    NON_DISTRIBUTED_CONDITIONAL_TYPE = 22; // CachedTypeKindNonDistributedConditionalType
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_READING = 23; // CachedTypeKindSimplifiedConditionalTypeForReading
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING = 24; // CachedTypeKindSimplifiedConditionalTypeForWriting
 });
 
 go_flags!(InferenceFlags, u32 {

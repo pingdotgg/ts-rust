@@ -37,7 +37,7 @@ fn concat_args(args: &[String], extra: &[&str]) -> Vec<String> {
         .collect()
 }
 
-// Go: tsc_test.go:2380 TestTscModuleResolution
+// Go: tsc_test.go:2947 TestTscModuleResolution
 fn tsc_module_resolution_inputs() -> Vec<TscInput> {
     fn get_build_module_resolution_in_project_ref_test_case(preserve_symlinks: bool) -> TscInput {
         TscInput {
@@ -1038,7 +1038,7 @@ fn tsc_module_resolution_watch() {
     );
 }
 
-// Go: tsc_test.go:3150 TestTscNoCheck
+// Go: tsc_test.go:3783 TestTscNoCheck
 fn tsc_no_check_inputs() -> Vec<TscInput> {
     struct NoCheckScenario {
         sub_scenario: &'static str,
@@ -1152,7 +1152,7 @@ fn tsc_no_check() {
     run_tsc_inputs("noCheck", tsc_no_check_inputs(), WatchFilter::NonWatch);
 }
 
-// Go: tsc_test.go:3233 TestTscNoEmit
+// Go: tsc_test.go:3866 TestTscNoEmit
 fn tsc_no_emit_inputs() -> Vec<TscInput> {
     struct TscNoEmitScenario {
         sub_scenario: &'static str,
@@ -1763,7 +1763,7 @@ fn tsc_no_emit_watch() {
     run_tsc_inputs("noEmit", tsc_no_emit_inputs(), WatchFilter::WatchOnly);
 }
 
-// Go: tsc_test.go:3703 TestTscNoEmitOnError
+// Go: tsc_test.go:4336 TestTscNoEmitOnError
 fn tsc_no_emit_on_error_inputs() -> Vec<TscInput> {
     struct TscNoEmitOnErrorScenario {
         sub_scenario: &'static str,
@@ -2088,7 +2088,7 @@ fn tsc_no_emit_on_error_watch() {
     );
 }
 
-// Go: tsc_test.go:3947 TestTscProjectReferences
+// Go: tsc_test.go:4580 TestTscProjectReferences
 fn tsc_project_references_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -2782,7 +2782,7 @@ fn tsc_project_references() {
     );
 }
 
-// Go: tsc_test.go:4538 TestTypeAcquisition
+// Go: tsc_test.go:5237 TestTypeAcquisition
 #[test]
 fn type_acquisition() {
     run_tsc_inputs(
@@ -2811,7 +2811,7 @@ fn type_acquisition() {
     );
 }
 
-// Go: tsc_test.go:4561 TestGenerateTrace
+// Go: tsc_test.go:5260 TestGenerateTrace
 fn generate_trace_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -2832,11 +2832,7 @@ fn generate_trace_inputs() -> Vec<TscInput> {
 				const p: Person = { name: "Alice", age: 30 };
 				"#),
             },
-            command_line_args: argv(&[
-                "--generateTrace",
-                "/home/src/workspaces/project/trace",
-                "--singleThreaded",
-            ]),
+            command_line_args: trace_args(),
             ..Default::default()
         },
         TscInput {
@@ -2862,14 +2858,211 @@ fn generate_trace_inputs() -> Vec<TscInput> {
 				const n: Nullable<string> = "hello";
 				"#),
             },
-            command_line_args: argv(&[
-                "--generateTrace",
-                "/home/src/workspaces/project/trace",
-                "--singleThreaded",
-            ]),
+            command_line_args: trace_args(),
+            ..Default::default()
+        },
+        TscInput {
+            // Display text is only computed for anonymous object types and literal types.
+            // Printing other types, such as a template literal type over a deferred
+            // conditional type, makes the checker resolve types that checking never needed.
+            sub_scenario:
+                "generateTrace computes display text only for anonymous and literal types"
+                    .to_string(),
+            files: files! {
+                "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+				{
+					"compilerOptions": {
+						"strict": true,
+						"noEmit": true
+					}
+				}"#),
+                "/home/src/workspaces/project/a.ts" => dedent(r#"
+				type Unwrap<T> = T extends infer U & { readonly brand: unknown } ? U : T;
+				export type Absolute<N extends number | bigint> = AbsoluteWorker<N extends object ? Unwrap<N> : N>;
+				type AbsoluteWorker<N extends number | bigint> = N extends bigint
+					? `${N}` extends `-${infer Magnitude extends bigint}` ? Magnitude : N
+					: `${N}` extends `-${infer Magnitude extends number}` ? Magnitude : N;
+				export type Result = Absolute<-5>;
+				export const literal = "text";
+				export const anonymous = { a: 1 };
+				"#),
+            },
+            command_line_args: trace_args(),
+            ..Default::default()
+        },
+        TscInput {
+            // Type ids are creation order. Each part of this project makes the checker create
+            // types while it iterates a symbol table with more than eight entries (whose
+            // iteration order varies from run to run in Go): the infer type parameters of a
+            // conditional type in a declaration file, a namespace import whose members are
+            // aliases of namespace imports, and declaration emit of a type no import of
+            // main.ts exports, which resolves the `export =` re-exports of every module.
+            sub_scenario: "generateTrace creates types in a stable order".to_string(),
+            files: generate_trace_stable_order_files(),
+            command_line_args: trace_args(),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario: "generateTrace creates index signature sibling types in a stable order"
+                .to_string(),
+            files: files! {
+                "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+				{
+					"compilerOptions": {
+						"strict": true,
+						"skipLibCheck": true,
+						"declaration": true,
+						"emitDeclarationOnly": true,
+						"outDir": "out"
+					},
+					"files": ["main.ts", "ambient.d.ts"]
+				}"#),
+                "/home/src/workspaces/project/ambient.d.ts" => dedent(r"
+				declare const k1: string;
+				declare class C {
+					[k1]: { a: 1 };
+					m1: { p1: 1 };
+					m2: { p2: 2 };
+					m3: { p3: 3 };
+					m4: { p4: 4 };
+					m5: { p5: 5 };
+					m6: { p6: 6 };
+					m7: { p7: 7 };
+					m8: { p8: 8 };
+					m9: { p9: 9 };
+					m10: { p10: 10 };
+				}
+				"),
+                "/home/src/workspaces/project/main.ts" => dedent(r"
+				declare function expand<X>(): { [K in keyof X]: X[K] };
+				export const w = expand<C>();
+				"),
+            },
+            command_line_args: trace_args(),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario:
+                "generateTrace creates static index signature sibling types in a stable order"
+                    .to_string(),
+            files: files! {
+                "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+				{
+					"compilerOptions": {
+						"strict": true,
+						"skipLibCheck": true,
+						"declaration": true,
+						"emitDeclarationOnly": true,
+						"outDir": "out"
+					},
+					"files": ["main.ts", "ambient.d.ts"]
+				}"#),
+                "/home/src/workspaces/project/ambient.d.ts" => dedent(r"
+				declare const k1: string;
+				declare class C {
+					static [k1]: { a: 1 };
+					static m1: { p1: 1 };
+					static m2: { p2: 2 };
+					static m3: { p3: 3 };
+					static m4: { p4: 4 };
+					static m5: { p5: 5 };
+					static m6: { p6: 6 };
+					static m7: { p7: 7 };
+					static m8: { p8: 8 };
+					static m9: { p9: 9 };
+					static m10: { p10: 10 };
+				}
+				"),
+                "/home/src/workspaces/project/main.ts" => dedent(r"
+				declare function expand<X>(): { [K in keyof X]: X[K] };
+				export const w = expand<typeof C>();
+				"),
+            },
+            command_line_args: trace_args(),
             ..Default::default()
         },
     ]
+}
+
+/// The command line of each `TestGenerateTrace` input.
+fn trace_args() -> Vec<String> {
+    argv(&[
+        "--generateTrace",
+        "/home/src/workspaces/project/trace",
+        "--singleThreaded",
+    ])
+}
+
+// Go: tsc_test.go:5425 generateTraceStableOrderFiles
+fn generate_trace_stable_order_files() -> FileMap {
+    let mut files = files! {
+        "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+		{
+			"compilerOptions": {
+				"strict": true,
+				"skipLibCheck": true,
+				"declaration": true,
+				"emitDeclarationOnly": true,
+				"outDir": "out"
+			},
+			"files": ["main.ts", "locales/index.d.ts"]
+		}"#),
+        "/home/src/workspaces/project/fields.d.ts" => dedent(r"
+		export type Fields<T> = T extends { a: infer A; b: infer B; c: infer C; d: infer D; e: infer E; f: infer F; g: infer G; h: infer H; i: infer I; j: infer J; k: infer K; l: infer L } ? [A, B, C, D, E, F, G, H, I, J, K, L] : never;
+		"),
+        "/home/src/workspaces/project/gadget.d.ts" => dedent(r"
+		export interface Gadget {
+			id: number;
+		}
+		"),
+        "/home/src/workspaces/project/widget.d.ts" => dedent(r#"
+		import { Gadget } from "./gadget";
+		export declare function makeWidget(): Gadget;
+		"#),
+        "/home/src/workspaces/project/main.ts" => dedent(r#"
+		import * as parts from "./parts/index";
+		import { Fields } from "./fields";
+		import { makeWidget } from "./widget";
+
+		export const fields: Fields<{ a: 1; b: 2; c: 3; d: 4; e: 5; f: 6; g: 7; h: 8; i: 9; j: 10; k: 11; l: 12 }> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+		export const allParts = parts;
+		export const widget = makeWidget();
+		"#),
+    };
+    let (mut locales_index, mut parts_index) = (String::new(), String::new());
+    let parts = [
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+        "lambda", "mu",
+    ];
+    for locale in [
+        "ar", "de", "en", "es", "fr", "he", "it", "ja", "ko", "nl", "pl", "pt",
+    ] {
+        files.insert(
+            format!("/home/src/workspaces/project/locales/{locale}.d.ts"),
+            format!(
+                "declare const _default: () => {{ locale: \"{locale}\" }};\nexport = _default;\n"
+            )
+            .into(),
+        );
+        locales_index += &format!("export {{ default as {locale} }} from \"./{locale}\";\n");
+    }
+    for part in parts {
+        files.insert(
+            format!("/home/src/workspaces/project/parts/{part}.d.ts"),
+            format!("export declare const {part}: {{ name: \"{part}\" }};\n").into(),
+        );
+        parts_index += &format!("import * as {part} from \"./{part}\";\n");
+    }
+    parts_index += &format!("export {{ {} }};\n", parts.join(", "));
+    files.insert(
+        "/home/src/workspaces/project/locales/index.d.ts".to_string(),
+        locales_index.into(),
+    );
+    files.insert(
+        "/home/src/workspaces/project/parts/index.d.ts".to_string(),
+        parts_index.into(),
+    );
+    files
 }
 
 #[test]

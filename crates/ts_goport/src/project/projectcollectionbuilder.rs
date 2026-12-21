@@ -17,7 +17,6 @@ use crate::contentmapper;
 use crate::frontend::core_ext::{ProjectReference, get_script_kind_from_file_name};
 use crate::frontend::{core_bfs, core_ls_ext, core_workgroup};
 use std::cell::Cell;
-use std::collections::VecDeque;
 use std::time::Instant;
 
 // Go: project/projectcollectionbuilder.go:26 projectLoadKind
@@ -53,7 +52,7 @@ pub struct ProjectCollectionBuilder {
     // ts#64291
     pub overlays: Rc<IndexMap<tspath::Path, Rc<Overlay>>>,
     pub base: Rc<ProjectCollection>,
-    pub compiler_options_for_inferred_projects: Option<Rc<CompilerOptions>>,
+    pub compiler_options_for_inferred_projects: Option<Arc<CompilerOptions>>,
     pub inferred_content_mappers: Vec<Rc<contentmapper::Mapper>>,
     pub inferred_content_mapper_extensions: Vec<String>,
     pub config_file_registry_builder: Rc<ConfigFileRegistryBuilder>,
@@ -106,7 +105,7 @@ pub fn new_project_collection_builder(
     old_project_collection: Rc<ProjectCollection>,
     old_config_file_registry: Rc<ConfigFileRegistry>,
     old_api_state: &APIState,
-    compiler_options_for_inferred_projects: Option<Rc<CompilerOptions>>,
+    compiler_options_for_inferred_projects: Option<Arc<CompilerOptions>>,
     inferred_content_mappers: Vec<Rc<contentmapper::Mapper>>,
     inferred_content_mapper_extensions: Vec<String>,
     session_options: Rc<SessionOptions>,
@@ -396,6 +395,17 @@ impl ProjectCollectionBuilder {
             }
         }
 
+        // Projects that are still the default for API-opened files must be retained.
+        // ts#65160
+        for (path, file_name) in self.api_opened_files() {
+            if let Some(entry) = self.find_default_configured_project(&file_name, &path) {
+                let project = entry
+                    .value()
+                    .unwrap_or_else(|| crate::core::go_nil_dereference());
+                projects_to_close.remove(&project.borrow().config_file_path);
+            }
+        }
+
         for project_path in &projects_to_close {
             if let (Some(entry), true) = self
                 .configured_projects
@@ -497,14 +507,12 @@ impl ProjectCollectionBuilder {
         let mut created_entries: Vec<
             Rc<dirty::SyncMapEntry<SyntheticProjectID, Rc<RefCell<Project>>>>,
         > = Vec::with_capacity(api_request.create_programs.len());
-        // PORT: an empty `project_references` is the Go nil slice.
         for request in &api_request.create_programs {
             let entry = self.update_or_create_synthetic_project(
                 self.next_synthetic_project_id(),
                 request.root_file_names.clone(),
                 Some(request.compiler_options.clone()),
-                (!request.project_references.is_empty())
-                    .then(|| request.project_references.clone()),
+                request.project_references.clone(),
                 request.config_file_parsing_diagnostics.clone(),
                 // ts#64299
                 request.module_resolver_factory.clone(),
@@ -519,21 +527,18 @@ impl ProjectCollectionBuilder {
         > = Vec::with_capacity(api_request.reconfigure_programs.len());
         for request in &api_request.reconfigure_programs {
             let create_request = &request.api_create_program_request;
-            reconfigured_entries.push(
-                self.update_or_create_synthetic_project(
-                    request.program_id.clone(),
-                    create_request.root_file_names.clone(),
-                    Some(create_request.compiler_options.clone()),
-                    (!create_request.project_references.is_empty())
-                        .then(|| create_request.project_references.clone()),
-                    create_request.config_file_parsing_diagnostics.clone(),
-                    // ts#64299
-                    create_request.module_resolver_factory.clone(),
-                    create_request.module_resolver_id,
-                    self.inferred_content_mappers.clone(),
-                    logger.clone(),
-                ),
-            );
+            reconfigured_entries.push(self.update_or_create_synthetic_project(
+                request.program_id.clone(),
+                create_request.root_file_names.clone(),
+                Some(create_request.compiler_options.clone()),
+                create_request.project_references.clone(),
+                create_request.config_file_parsing_diagnostics.clone(),
+                // ts#64299
+                create_request.module_resolver_factory.clone(),
+                create_request.module_resolver_id,
+                self.inferred_content_mappers.clone(),
+                logger.clone(),
+            ));
         }
         // PORT: Go runs each update on its own goroutine (`sync.WaitGroup`);
         // the port runs them serially in Go start order (PORTING "Threads").
@@ -619,7 +624,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:388 nextSyntheticProjectID (ts#64319: was nextSyntheticProjectName)
+    // Go: project/projectcollectionbuilder.go:395 nextSyntheticProjectID (ts#64319: was nextSyntheticProjectName)
     pub fn next_synthetic_project_id(&self) -> SyntheticProjectID {
         let mut id = 1;
         loop {
@@ -644,7 +649,7 @@ impl ProjectCollectionBuilder {
             .collect()
     }
 
-    // Go: project/projectcollectionbuilder.go:397 DidChangeFiles
+    // Go: project/projectcollectionbuilder.go:404 DidChangeFiles
     // PORT: Go passes the summary by value; here by reference.
     pub fn did_change_files(
         self: &Rc<Self>,
@@ -668,18 +673,24 @@ impl ProjectCollectionBuilder {
         let deleted_files = to_paths(&summary.deleted);
         let created_files = to_paths(&summary.created);
         if self.content_mapper_host.is_some() {
-            let all_watch_changes: Vec<tspath::Path> = changed_files
-                .iter()
-                .chain(&deleted_files)
-                .chain(&created_files)
-                .cloned()
-                .collect();
+            // Mapper processes read from disk, so overlay-only changes cannot affect their configuration.
+            // ts#65446
+            let mut all_watch_changes = to_paths(&summary.disk_changed);
+            for (uri, path) in summary.changed.iter().zip(&changed_files) {
+                if !self.overlays.contains_key(path) && !summary.disk_changed.contains(uri) {
+                    all_watch_changes.push(path.clone());
+                }
+            }
+            all_watch_changes.extend_from_slice(&deleted_files);
+            let refresh_all = summary.invalidate_all
+                || all_watch_changes.len() as i32 > EXCESSIVE_CHANGE_THRESHOLD;
+            all_watch_changes.extend_from_slice(&created_files);
             self.for_each_project(
                 &mut |entry: &dyn dirty::Value<Rc<RefCell<Project>>>| -> bool {
                     self.refresh_content_mapper_project_for_changes(
                         entry,
                         &all_watch_changes,
-                        summary.has_excessive_non_create_watch_events(),
+                        refresh_all,
                         logger.clone(),
                     );
                     true
@@ -797,7 +808,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:474 refreshContentMapperProjectForChanges (tsgo#4712)
+    // Go: project/projectcollectionbuilder.go:491 refreshContentMapperProjectForChanges (tsgo#4712)
     pub fn refresh_content_mapper_project_for_changes(
         &self,
         entry: &dyn dirty::Value<Rc<RefCell<Project>>>,
@@ -847,7 +858,7 @@ impl ProjectCollectionBuilder {
         });
     }
 
-    // Go: project/projectcollectionbuilder.go:509 cleanupConfiguredProjects
+    // Go: project/projectcollectionbuilder.go:526 cleanupConfiguredProjects
     // cleanupConfiguredProjects sweeps the loaded configured projects and unloads those
     // that are no longer needed. Starting from the set of all configured projects, it
     // retains any project that is the default project (along with its references and
@@ -856,7 +867,7 @@ impl ProjectCollectionBuilder {
     // solution tree built for a freshly opened overlay file). Every other configured
     // project is deleted, the inferred project roots are recomputed, and the config file
     // registry is cleaned up. This is the shared mechanism that keeps the set of loaded
-    // projects minimal for both LSP file opens and API file opens/closes.
+    // projects minimal for LSP file opens, idle cleanup, and API file opens/closes.
     pub fn cleanup_configured_projects(
         self: &Rc<Self>,
         retain: &FxHashSet<tspath::Path>,
@@ -982,25 +993,7 @@ impl ProjectCollectionBuilder {
         self.config_file_registry_builder.cleanup();
     }
 
-    // Go: project/projectcollectionbuilder.go:579 cleanupAllConfiguredProjects (ts#63950)
-    // cleanupAllConfiguredProjects removes all configured projects unconditionally.
-    // PORT: Go deletes entries inside `Range`; the port copies the keys first
-    // and loads each one again, as Go does.
-    pub fn cleanup_all_configured_projects(self: &Rc<Self>, logger: Option<Rc<logging::LogTree>>) {
-        let mut keys: Vec<ConfiguredProjectID> = Vec::new();
-        self.configured_projects.range(&mut |entry| {
-            keys.push(entry.key());
-            true
-        });
-        for key in &keys {
-            if let (Some(p), true) = self.configured_projects.load(key) {
-                self.delete_project(&*p, logger.clone());
-            }
-        }
-        self.config_file_registry_builder.cleanup();
-    }
-
-    // Go: project/projectcollectionbuilder.go:598 collectInferredProjectRoots
+    // Go: project/projectcollectionbuilder.go:615 collectInferredProjectRoots
     fn collect_inferred_project_roots(self: &Rc<Self>) -> Vec<String> {
         let mut inferred_project_files: Vec<String> = Vec::new();
         for (path, overlay) in self.overlays.iter() {
@@ -1014,7 +1007,7 @@ impl ProjectCollectionBuilder {
         self.append_api_opened_inferred_roots(inferred_project_files)
     }
 
-    // Go: project/projectcollectionbuilder.go:611 appendAPIOpenedInferredRoots
+    // Go: project/projectcollectionbuilder.go:628 appendAPIOpenedInferredRoots
     // appendAPIOpenedInferredRoots appends API-opened files that aren't open in an
     // overlay and have no configured project, so they're kept as inferred project
     // roots and persist across snapshots.
@@ -1036,12 +1029,12 @@ impl ProjectCollectionBuilder {
         inferred_project_files
     }
 
-    // Go: project/projectcollectionbuilder.go:623 cleanupInferredProject
+    // Go: project/projectcollectionbuilder.go:640 cleanupInferredProject
     pub fn cleanup_inferred_project(self: &Rc<Self>, logger: Option<Rc<logging::LogTree>>) {
         self.update_inferred_project_roots(self.collect_inferred_project_roots(), logger);
     }
 
-    // Go: project/projectcollectionbuilder.go:627 DidChangeContentMapperContributions (tsgo#4712)
+    // Go: project/projectcollectionbuilder.go:644 DidChangeContentMapperContributions (tsgo#4712)
     pub fn did_change_content_mapper_contributions(
         self: &Rc<Self>,
         logger: Option<Rc<logging::LogTree>>,
@@ -1052,7 +1045,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:634 ensureInferredProjectIncludesClosedFile
+    // Go: project/projectcollectionbuilder.go:651 ensureInferredProjectIncludesClosedFile
     pub fn ensure_inferred_project_includes_closed_file(
         self: &Rc<Self>,
         file_name: &str,
@@ -1068,7 +1061,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:647 DidRequestFile
+    // Go: project/projectcollectionbuilder.go:664 DidRequestFile
     // DidRequestFile ensures projects are loaded for the given URI.
     // If configuredProjectsOnly is true, only configured projects are loaded; no inferred project is created
     // and it is not guaranteed that there will be any project containing the file in the resulting snapshot.
@@ -1085,7 +1078,7 @@ impl ProjectCollectionBuilder {
         self.did_request_file(&file_name, &path, configured_projects_only, logger);
     }
 
-    // Go: project/projectcollectionbuilder.go:653 didRequestFile (ts#64391)
+    // Go: project/projectcollectionbuilder.go:670 didRequestFile (ts#64391)
     pub fn did_request_file(
         self: &Rc<Self>,
         file_name: &str,
@@ -1170,7 +1163,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:715 DidRequestProject (ts#64319: takes the project ID)
+    // Go: project/projectcollectionbuilder.go:732 DidRequestProject (ts#64319: takes the project ID)
     pub fn did_request_project(
         self: &Rc<Self>,
         project_id: &ID,
@@ -1201,7 +1194,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:738 DidRequestProjectTrees
+    // Go: project/projectcollectionbuilder.go:755 DidRequestProjectTrees
     pub fn did_request_project_trees(
         self: &Rc<Self>,
         project_tree_request: &ProjectTreeRequest,
@@ -1217,15 +1210,9 @@ impl ProjectCollectionBuilder {
 
         let seen_projects: RefCell<FxHashSet<ConfiguredProjectID>> =
             RefCell::new(FxHashSet::default());
-        // PORT: Go `core.NewWorkGroup(false)` is the parallel group, which
-        // starts every queued function at once. On the dispatch thread the
-        // port runs them serially in queue order (first in, first out), so
-        // it builds the port's FIFO group, not `new_work_group` (LIFO).
-        let wg: Rc<dyn core_workgroup::WorkGroup<'_> + '_> =
-            Rc::new(core_workgroup::ParallelWorkGroup {
-                done: Cell::new(false),
-                wg: RefCell::new(VecDeque::new()),
-            });
+        // PORT: Go starts every queued function at once. On the dispatch
+        // thread they run one by one in queue order.
+        let wg = core_workgroup::new_work_group(0);
         for project_id in current_projects {
             let b = self;
             let wg_inner = wg.clone();
@@ -1274,7 +1261,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:776 ensureProjectTree
+    // Go: project/projectcollectionbuilder.go:793 ensureProjectTree
     pub fn ensure_project_tree<'a>(
         self: &'a Rc<Self>,
         wg: &Rc<dyn core_workgroup::WorkGroup<'a> + 'a>,
@@ -1332,11 +1319,12 @@ impl ProjectCollectionBuilder {
                 }
 
                 // Load this child project since this is referenced
-                let child_config_path = child_config
+                let child_config_file = child_config
                     .config_file
                     .as_ref()
-                    .unwrap_or_else(|| crate::core::go_nil_dereference())
-                    .path
+                    .unwrap_or_else(|| crate::core::go_nil_dereference());
+                let child_config_path = source_file_info(child_config_file.source_file)
+                    .path()
                     .clone();
                 let child_project_entry = self
                     .find_or_create_project(
@@ -1360,7 +1348,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:830 DidUpdateATAState
+    // Go: project/projectcollectionbuilder.go:847 DidUpdateATAState
     // PORT: Go map order is random; FxHashMap order here (log order only).
     pub fn did_update_ata_state(
         self: &Rc<Self>,
@@ -1436,7 +1424,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:881 DidChangeCustomConfigFileName
+    // Go: project/projectcollectionbuilder.go:898 DidChangeCustomConfigFileName
     // if customConfigFileName changes, invalidate default projects.
     pub fn did_change_custom_config_file_name(
         self: &Rc<Self>,
@@ -1455,7 +1443,7 @@ impl ProjectCollectionBuilder {
         self.program_structure_changed.set(true);
     }
 
-    // Go: project/projectcollectionbuilder.go:891 DidChangeUserPreferences (tsgo#4712)
+    // Go: project/projectcollectionbuilder.go:908 DidChangeUserPreferences (tsgo#4712)
     pub fn did_change_user_preferences(
         self: &Rc<Self>,
         old_preferences: &lsutil::UserPreferences,
@@ -1483,7 +1471,7 @@ impl ProjectCollectionBuilder {
         );
     }
 
-    // Go: project/projectcollectionbuilder.go:907 markProjectsAffectedByConfigChanges
+    // Go: project/projectcollectionbuilder.go:924 markProjectsAffectedByConfigChanges
     pub fn mark_projects_affected_by_config_changes(
         self: &Rc<Self>,
         config_change_result: &ChangeFileResult,
@@ -1569,7 +1557,7 @@ impl ProjectCollectionBuilder {
         has_changes
     }
 
-    // Go: project/projectcollectionbuilder.go:958 findDefaultProject
+    // Go: project/projectcollectionbuilder.go:975 findDefaultProject
     pub fn find_default_project(
         self: &Rc<Self>,
         file_name: &str,
@@ -1602,7 +1590,7 @@ impl ProjectCollectionBuilder {
         None
     }
 
-    // Go: project/projectcollectionbuilder.go:977 findDefaultConfiguredProject
+    // Go: project/projectcollectionbuilder.go:994 findDefaultConfiguredProject
     pub fn find_default_configured_project(
         self: &Rc<Self>,
         file_name: &str,
@@ -1659,7 +1647,7 @@ impl ProjectCollectionBuilder {
         configured_projects.get(&project).cloned()
     }
 
-    // Go: project/projectcollectionbuilder.go:1009 ensureConfiguredProjectAndAncestorsForFile
+    // Go: project/projectcollectionbuilder.go:1026 ensureConfiguredProjectAndAncestorsForFile
     pub fn ensure_configured_project_and_ancestors_for_file(
         self: &Rc<Self>,
         file_name: &str,
@@ -1678,7 +1666,7 @@ impl ProjectCollectionBuilder {
         result
     }
 
-    // Go: project/projectcollectionbuilder.go:1017 createAncestorTree
+    // Go: project/projectcollectionbuilder.go:1034 createAncestorTree
     pub fn create_ancestor_tree(
         self: &Rc<Self>,
         file_name: &str,
@@ -1761,7 +1749,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:1072 findOrCreateDefaultConfiguredProjectWorker
+    // Go: project/projectcollectionbuilder.go:1131 findOrCreateDefaultConfiguredProjectWorker (ts#64936)
     // PORT: Go `*collections.SyncSet[searchNodeKey]` is a `RefCell<FxHashSet>`
     // and Go `collections.SyncMap` of configs is a `RefCell<FxHashMap>`.
     #[allow(clippy::too_many_arguments)]
@@ -1787,6 +1775,95 @@ impl ProjectCollectionBuilder {
             }
         };
 
+        // A nil LogTree suppresses logging during cached-match checks.
+        let config_may_contain_file =
+            |config: &tsoptions::ParsedCommandLine, logger: &Option<Rc<logging::LogTree>>| {
+                if config.file_names().is_empty() {
+                    // A solution config can still lead to a match through its references.
+                    logger.log("Project does not contain file (no root files)");
+                    return false;
+                }
+                // !!! what about declaration files in node_modules? wouldn't it be better to
+                //     check project inclusion if the project is already loaded?
+                if config.compiler_options().composite.is_true()
+                    && !config.file_names_by_path().contains_key(path)
+                {
+                    logger.log("Project does not contain file (by composite config inclusion)");
+                    return false;
+                }
+                true
+            };
+
+        // PORT: the results are Go's named results `included` and `direct`.
+        let file_inclusion = |project: &Project, logger: &Option<Rc<logging::LogTree>>| {
+            if !project.contains_file(path) {
+                logger.log("Project does not contain file");
+                return (false, false);
+            }
+            let direct = !project.is_source_from_project_reference(path);
+            if logger.is_some() {
+                logger.logf(&format!(
+                    "Project contains file {}",
+                    if direct {
+                        "directly"
+                    } else {
+                        "as a source of a referenced project"
+                    }
+                ));
+            }
+            (true, direct)
+        };
+
+        let visit = |node: &SearchNode| -> (bool, bool) {
+            let config_file_path = (self.to_path)(&node.config_file_name);
+            let config = self
+                .config_file_registry_builder
+                .find_or_acquire_config_for_file(
+                    &node.config_file_name,
+                    &config_file_path,
+                    path,
+                    node.load_kind,
+                    node.logger.fork("Acquiring config for open file"),
+                );
+            let Some(config) = config else {
+                node.logger
+                    .log("Config file for project does not already exist");
+                return (false, false);
+            };
+            configs
+                .borrow_mut()
+                .insert(config_file_path.clone(), config.clone());
+            if !config_may_contain_file(&config, &node.logger) {
+                return (false, false);
+            }
+
+            let Some(project) = self.find_or_create_project(
+                &node.config_file_name,
+                &config_file_path,
+                node.load_kind,
+                node.logger.clone(),
+            ) else {
+                node.logger.log("Project does not already exist");
+                return (false, false);
+            };
+
+            if node.load_kind == ProjectLoadKind::CREATE {
+                // Ensure project is up to date before checking for file inclusion
+                self.update_program(&*project, node.logger.clone());
+            }
+
+            let project = project
+                .value()
+                .unwrap_or_else(|| crate::core::go_nil_dereference());
+            let project = project.borrow();
+            file_inclusion(&project, &node.logger)
+        };
+
+        // PreprocessLevel sets up the shared visits before the workers for each level start.
+        // PORT: Go `sync.OnceValues(func() { return visit(node) })` is the node with its result.
+        type SharedVisit = Rc<(SearchNode, Cell<Option<(bool, bool)>>)>;
+        let mixed_visits: RefCell<FxHashMap<String, SharedVisit>> =
+            RefCell::new(FxHashMap::default());
         let search = core_bfs::breadth_first_search_parallel_ex(
             SearchNode {
                 config_file_name: config_file_name.to_string(),
@@ -1834,78 +1911,15 @@ impl ProjectCollectionBuilder {
                 Vec::new()
             },
             &mut |node: &SearchNode| -> (bool, bool) {
-                let config_file_path = (self.to_path)(&node.config_file_name);
-                let config = self
-                    .config_file_registry_builder
-                    .find_or_acquire_config_for_file(
-                        &node.config_file_name,
-                        &config_file_path,
-                        path,
-                        node.load_kind,
-                        node.logger.fork("Acquiring config for open file"),
-                    );
-                let Some(config) = config else {
-                    node.logger
-                        .log("Config file for project does not already exist");
-                    return (false, false);
+                let shared = mixed_visits.borrow().get(&node.config_file_name).cloned();
+                let Some(shared) = shared else {
+                    return visit(node);
                 };
-                configs
-                    .borrow_mut()
-                    .insert(config_file_path.clone(), config.clone());
-                if config.file_names().is_empty() {
-                    // Likely a solution tsconfig.json - the search will fan out to its references.
-                    node.logger
-                        .log("Project does not contain file (no root files)");
-                    return (false, false);
+                let (node, result) = &*shared;
+                if result.get().is_none() {
+                    result.set(Some(visit(node)));
                 }
-
-                if config.compiler_options().composite == Tristate::True {
-                    // For composite projects, we can get an early negative result.
-                    // !!! what about declaration files in node_modules? wouldn't it be better to
-                    //     check project inclusion if the project is already loaded?
-                    if !config.file_names_by_path().contains_key(path) {
-                        node.logger
-                            .log("Project does not contain file (by composite config inclusion)");
-                        return (false, false);
-                    }
-                }
-
-                let Some(project) = self.find_or_create_project(
-                    &node.config_file_name,
-                    &config_file_path,
-                    node.load_kind,
-                    node.logger.clone(),
-                ) else {
-                    node.logger.log("Project does not already exist");
-                    return (false, false);
-                };
-
-                if node.load_kind == ProjectLoadKind::CREATE {
-                    // Ensure project is up to date before checking for file inclusion
-                    self.update_program(&*project, node.logger.clone());
-                }
-
-                let value = project
-                    .value()
-                    .unwrap_or_else(|| crate::core::go_nil_dereference());
-                if value.borrow().contains_file(path) {
-                    let is_direct_inclusion =
-                        !value.borrow().is_source_from_project_reference(path);
-                    if node.logger.is_some() {
-                        node.logger.logf(&format!(
-                            "Project contains file {}",
-                            if is_direct_inclusion {
-                                "directly"
-                            } else {
-                                "as a source of a referenced project"
-                            }
-                        ));
-                    }
-                    return (true, is_direct_inclusion);
-                }
-
-                node.logger.log("Project does not contain file");
-                (false, false)
+                result.get().expect("set above")
             },
             core_bfs::BreadthFirstSearchOptions {
                 visited: Some(visited),
@@ -1913,20 +1927,63 @@ impl ProjectCollectionBuilder {
                     SearchNodeKey,
                     SearchNode,
                 >| {
-                    level.range(&mut |node: &SearchNode| -> bool {
-                        if node.load_kind == ProjectLoadKind::FIND
-                            && level.has(&SearchNodeKey {
-                                config_file_name: node.config_file_name.clone(),
-                                load_kind: ProjectLoadKind::CREATE,
-                            })
-                        {
-                            // Remove find requests when a create request for the same project is already present.
-                            level.delete(&SearchNodeKey {
-                                config_file_name: node.config_file_name.clone(),
-                                load_kind: node.load_kind,
-                            });
+                    mixed_visits.borrow_mut().clear();
+                    remove_redundant_find_requests(level, &mut |node: &SearchNode| -> bool {
+                        let config_path = (self.to_path)(&node.config_file_name);
+                        let (entry, _) = self
+                            .configured_projects
+                            .load(&ConfiguredProjectID(config_path));
+                        let project = entry.and_then(|entry| entry.value());
+                        if project.is_none_or(|project| project.borrow().program.is_none()) {
+                            return false;
+                        }
+                        let create_key = SearchNodeKey {
+                            config_file_name: node.config_file_name.clone(),
+                            load_kind: ProjectLoadKind::CREATE,
+                        };
+                        if !visited.borrow().contains(&create_key) {
+                            // Share the refresh while preserving each job's position and reference load kind.
+                            let mut node = node.clone();
+                            node.load_kind = ProjectLoadKind::CREATE;
+                            mixed_visits.borrow_mut().insert(
+                                create_key.config_file_name,
+                                Rc::new((node, Cell::new(None))),
+                            );
                         }
                         true
+                    });
+                    prune_after_cached_match(level, &mut |key: &SearchNodeKey| -> bool {
+                        if visited.borrow().contains(key) {
+                            return false;
+                        }
+                        let config_path = (self.to_path)(&key.config_file_name);
+                        let (entry, _) = self
+                            .configured_projects
+                            .load(&ConfiguredProjectID(config_path.clone()));
+                        let Some(project) = entry.and_then(|entry| entry.value()) else {
+                            return false;
+                        };
+                        let project = project.borrow();
+                        if project.is_dirty() {
+                            return false;
+                        }
+                        let (entry, _) =
+                            self.config_file_registry_builder.configs.load(&config_path);
+                        let Some(cached_config) = entry.and_then(|entry| entry.value()) else {
+                            return false;
+                        };
+                        let cached_config = cached_config.borrow();
+                        if cached_config.pending_reload != PendingReload::NONE {
+                            return false;
+                        }
+                        let (Some(config), Some(command_line)) =
+                            (&cached_config.command_line, &project.command_line)
+                        else {
+                            return false;
+                        };
+                        Rc::ptr_eq(config, command_line)
+                            && config_may_contain_file(config, &None)
+                            && file_inclusion(&project, &None).1
                     });
                 }),
             },
@@ -2015,7 +2072,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:1230 findOrCreateDefaultConfiguredProjectForFile
+    // Go: project/projectcollectionbuilder.go:1343 findOrCreateDefaultConfiguredProjectForFile
     pub fn find_or_create_default_configured_project_for_file(
         self: &Rc<Self>,
         file_name: &str,
@@ -2089,7 +2146,7 @@ impl ProjectCollectionBuilder {
         SearchResult::default()
     }
 
-    // Go: project/projectcollectionbuilder.go:1275 findOrCreateProject
+    // Go: project/projectcollectionbuilder.go:1388 findOrCreateProject
     pub fn find_or_create_project(
         self: &Rc<Self>,
         config_file_name: &str,
@@ -2112,35 +2169,7 @@ impl ProjectCollectionBuilder {
         entry
     }
 
-    // Go: project/projectcollectionbuilder.go:1289 updateInferredProjectRoots
-    // PORT: Go reads `CommandLine.Errors` of an inferred or synthetic
-    // project here, in `update_or_create_synthetic_project`, in
-    // `update_or_create_inferred_project` and in snapshot.rs
-    // `Snapshot::clone_body`. The port form of Go `Errors` is
-    // `errors_with_common_source_directory_errors`, and these readers read
-    // the plain `errors`, which are the same on these command lines:
-    // - Go adds TS6059 to `Errors` only in `checkSourceFilesBelongToPath`
-    //   (tsoptions/parsedcommandline.go:181). Only
-    //   `(*ParsedCommandLine).CommonSourceDirectory` (:157) calls it. Its
-    //   callers:
-    //   - checker.go:15605, on `redirect`, the command line of a project
-    //     reference (compiler/projectreferencefilemapper.go:90);
-    //   - outputpaths (outputpaths.go:141, :167, :191), with the command
-    //     line as its `OutputPathsHost` (parsedcommandline.go:117), from
-    //     `getOutputDeclarationAndSourceFileNames` (:197) and
-    //     `GetOutputFileNames` (:211). Only `ParseInputOutputNames` (:135)
-    //     calls the first, on a reference
-    //     (compiler/projectreferenceparser.go:28, ls/autoimport/util.go:189).
-    //     Only tsc -b calls the second, on the command line of a config
-    //     file (execute/build/buildtask.go:290, :520, :782, :797, :824,
-    //     orchestrator.go:399).
-    // - An inferred or synthetic command line comes from
-    //   `newInferredProjectCommandLine` (project/project.go:258), not from a
-    //   config file, so it is never a reference of a program. Its `Errors`
-    //   hold only the `configFileParsingDiagnostics` that this builder sets.
-    // - In the port, only the command line of a reference gets the flag
-    //   that records the errors (program/go_frontend.rs
-    //   `ProjectReferenceCopies`).
+    // Go: project/projectcollectionbuilder.go:1402 updateInferredProjectRoots
     // PORT: Go filters into a new slice; the port takes the `Vec` by value.
     pub fn update_inferred_project_roots(
         self: &Rc<Self>,
@@ -2176,7 +2205,7 @@ impl ProjectCollectionBuilder {
         )
     }
 
-    // Go: project/projectcollectionbuilder.go:1302 updateOrCreateSyntheticProject (ts#64204)
+    // Go: project/projectcollectionbuilder.go:1415 updateOrCreateSyntheticProject (ts#64204)
     #[allow(clippy::too_many_arguments)]
     // ts#64319: keyed by SyntheticProjectID. ts#64299: the module resolver
     // factory and its ID.
@@ -2184,7 +2213,7 @@ impl ProjectCollectionBuilder {
         self: &Rc<Self>,
         project_id: SyntheticProjectID,
         root_file_names: Vec<String>,
-        compiler_options: Option<Rc<CompilerOptions>>,
+        compiler_options: Option<Arc<CompilerOptions>>,
         project_references: Option<Vec<ProjectReference>>,
         config_file_parsing_diagnostics: Vec<Diagnostic>,
         module_resolver_factory: Option<Rc<dyn ModuleResolverFactory>>,
@@ -2294,13 +2323,13 @@ impl ProjectCollectionBuilder {
         project
     }
 
-    // Go: project/projectcollectionbuilder.go:1357 updateInferredProject (ts#63950)
+    // Go: project/projectcollectionbuilder.go:1470 updateInferredProject (ts#63950)
     // updateInferredProject preserves the current command line when roots/options are unchanged.
     #[allow(clippy::too_many_arguments)]
     pub fn update_inferred_project(
         self: &Rc<Self>,
         root_file_names: Vec<String>,
-        compiler_options: Option<Rc<CompilerOptions>>,
+        compiler_options: Option<Arc<CompilerOptions>>,
         project_references: Option<Vec<ProjectReference>>,
         config_file_parsing_diagnostics: Vec<Diagnostic>,
         content_mappers: Vec<Rc<contentmapper::Mapper>>,
@@ -2322,7 +2351,7 @@ impl ProjectCollectionBuilder {
         )
     }
 
-    // Go: project/projectcollectionbuilder.go:1373 deleteInferredProject (ts#64204)
+    // Go: project/projectcollectionbuilder.go:1486 deleteInferredProject (ts#64204)
     pub fn delete_inferred_project(self: &Rc<Self>, logger: Option<Rc<logging::LogTree>>) -> bool {
         let Some(project) = self.inferred_project.value() else {
             return false;
@@ -2347,14 +2376,14 @@ impl ProjectCollectionBuilder {
         true
     }
 
-    // Go: project/projectcollectionbuilder.go:1393 updateOrCreateInferredProject (ts#63950)
+    // Go: project/projectcollectionbuilder.go:1506 updateOrCreateInferredProject (ts#63950)
     // updateOrCreateInferredProject always retains an inferred project, including when rootFileNames is empty.
     // The caller transfers ownership of rootFileNames.
     #[allow(clippy::too_many_arguments)]
     pub fn update_or_create_inferred_project(
         self: &Rc<Self>,
         root_file_names: Vec<String>,
-        compiler_options: Option<Rc<CompilerOptions>>,
+        compiler_options: Option<Arc<CompilerOptions>>,
         project_references: Option<Vec<ProjectReference>>,
         config_file_parsing_diagnostics: Vec<Diagnostic>,
         content_mappers: Vec<Rc<contentmapper::Mapper>>,
@@ -2452,7 +2481,7 @@ impl ProjectCollectionBuilder {
         true
     }
 
-    // Go: project/projectcollectionbuilder.go:1451 isSupportedInInferredProject (tsgo#4712)
+    // Go: project/projectcollectionbuilder.go:1564 isSupportedInInferredProject (tsgo#4712)
     pub fn is_supported_in_inferred_project(&self, file_name: &str) -> bool {
         if tspath::is_dynamic_file_name(file_name)
             || get_script_kind_from_file_name(file_name) != ScriptKind::UNKNOWN
@@ -2473,7 +2502,7 @@ impl ProjectCollectionBuilder {
         tspath::file_extension_is_one_of(file_name, &extensions)
     }
 
-    // Go: project/projectcollectionbuilder.go:1463 updateProgram
+    // Go: project/projectcollectionbuilder.go:1576 updateProgram
     // updateProgram updates the program for the given project entry if necessary. It returns
     // a boolean indicating whether the update could have caused any structure-affecting changes.
     pub fn update_program(
@@ -2539,7 +2568,7 @@ impl ProjectCollectionBuilder {
         });
         if notified_loading {
             if let Some(client) = &self.client {
-                client.progress_start(diag::Project_0, args![display_name]);
+                client.progress_start(diag::Project_0, args![&display_name]);
             }
         }
         if delete_project {
@@ -2566,7 +2595,7 @@ impl ProjectCollectionBuilder {
                     project.borrow_mut().host = Some(host);
                     // PORT: no mutable borrow is held while the program is
                     // built (the compiler host reads the project).
-                    let result = project.borrow().create_program();
+                    let result = project.borrow().create_program(&self.ctx);
                     // tsgo#4712
                     let (new_host, content_mappers) = {
                         let p = project.borrow();
@@ -2697,7 +2726,7 @@ impl ProjectCollectionBuilder {
         files_changed
     }
 
-    // Go: project/projectcollectionbuilder.go:1566 markFilesChanged
+    // Go: project/projectcollectionbuilder.go:1679 markFilesChanged
     // PORT: the two Go closures share `dirty` and `dirtyFilePath`, so they
     // are a `Cell` and a `RefCell`.
     pub fn mark_files_changed(
@@ -2774,7 +2803,7 @@ impl ProjectCollectionBuilder {
         );
     }
 
-    // Go: project/projectcollectionbuilder.go:1620 deleteProject (ts#64204: was deleteConfiguredProject)
+    // Go: project/projectcollectionbuilder.go:1733 deleteProject (ts#64204: was deleteConfiguredProject)
     pub fn delete_project(
         self: &Rc<Self>,
         project: &dyn dirty::Value<Rc<RefCell<Project>>>,
@@ -2817,7 +2846,7 @@ impl ProjectCollectionBuilder {
         project.delete();
     }
 
-    // Go: project/projectcollectionbuilder.go:1642 releaseDroppedProjectReferences
+    // Go: project/projectcollectionbuilder.go:1755 releaseDroppedProjectReferences
     // releaseDroppedProjectReferences releases the config entries for project references
     // that were present in oldProgram but are no longer referenced by newProgram. Creating
     // newProgram already re-acquires the config for every reference it still resolves, so
@@ -2855,7 +2884,7 @@ impl ProjectCollectionBuilder {
     }
 }
 
-// Go: project/projectcollectionbuilder.go:1442 projectReferencesEqual (ts#63950)
+// Go: project/projectcollectionbuilder.go:1555 projectReferencesEqual (ts#63950)
 // PORT: Go `[]*core.ProjectReference` elements are never nil here.
 pub fn project_references_equal(a: &[ProjectReference], b: &[ProjectReference]) -> bool {
     a.len() == b.len()
@@ -2900,56 +2929,7 @@ pub fn diagnostics_deep_equal(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
         })
 }
 
-// Go: project/projectcollectionbuilder.go:271 isReferencedBy (closure in DidChangeFiles)
-// PORT: Go defines this closure and never calls it (it only calls itself);
-// it is kept for the literal port. Go `*collections.Set[*Project]` is a set
-// of project addresses.
-fn is_referenced_by(
-    b: &Rc<ProjectCollectionBuilder>,
-    project: &Rc<RefCell<Project>>,
-    ref_path: &tspath::Path,
-    seen_projects: &mut FxHashSet<usize>,
-) -> bool {
-    if !seen_projects.insert(Rc::as_ptr(project) as usize) {
-        return false;
-    }
-
-    let project = project.borrow();
-    if let Some(potential_project_references) = &project.potential_project_references {
-        for potential_ref in potential_project_references.iter() {
-            if potential_ref == ref_path {
-                return true;
-            }
-        }
-        for potential_ref in potential_project_references.iter() {
-            if let (Some(ref_project), true) = b
-                .configured_projects
-                .load(&ConfiguredProjectID(potential_ref.clone()))
-            {
-                if is_referenced_by(
-                    b,
-                    &ref_project
-                        .value()
-                        .unwrap_or_else(|| crate::core::go_nil_dereference()),
-                    ref_path,
-                    seen_projects,
-                ) {
-                    return true;
-                }
-            }
-        }
-    } else if let Some(program) = &project.program {
-        // PORT: Go `project.GetProgram()` is the field read.
-        if !program.range_resolved_project_reference(
-            |reference_path: &tspath::Path, _, _, _| -> bool { reference_path != ref_path },
-        ) {
-            return true;
-        }
-    }
-    false
-}
-
-// Go: project/projectcollectionbuilder.go:589 logChangeFileResult
+// Go: project/projectcollectionbuilder.go:606 logChangeFileResult
 // PORT: Go passes the result by value; here by reference.
 pub fn log_change_file_result(result: &ChangeFileResult, logger: &Option<Rc<logging::LogTree>>) {
     if !result.affected_projects.is_empty() {
@@ -2966,7 +2946,7 @@ pub fn log_change_file_result(result: &ChangeFileResult, logger: &Option<Rc<logg
     }
 }
 
-// Go: project/projectcollectionbuilder.go:1056 searchNode
+// Go: project/projectcollectionbuilder.go:1073 searchNode
 #[derive(Clone)]
 pub struct SearchNode {
     pub config_file_name: String,
@@ -2974,14 +2954,61 @@ pub struct SearchNode {
     pub logger: Option<Rc<logging::LogTree>>,
 }
 
-// Go: project/projectcollectionbuilder.go:1062 searchNodeKey
+// Go: project/projectcollectionbuilder.go:1079 searchNodeKey
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SearchNodeKey {
     pub config_file_name: String,
     pub load_kind: ProjectLoadKind,
 }
 
-// Go: project/projectcollectionbuilder.go:1067 searchResult
+// Go: project/projectcollectionbuilder.go:1089 removeRedundantFindRequests (ts#64936)
+pub fn remove_redundant_find_requests(
+    level: &core_bfs::BreadthFirstSearchLevel<SearchNodeKey, SearchNode>,
+    keep_find: &mut dyn FnMut(&SearchNode) -> bool,
+) {
+    let mut redundant_keys: Vec<SearchNodeKey> = Vec::new();
+    level.range(&mut |key, node| {
+        if key.load_kind != ProjectLoadKind::FIND {
+            return true;
+        }
+        let create_key = SearchNodeKey {
+            config_file_name: key.config_file_name.clone(),
+            load_kind: ProjectLoadKind::CREATE,
+        };
+        // Built projects can match at their earlier Find position.
+        if level.has(&create_key) && !keep_find(node) {
+            redundant_keys.push(key.clone());
+        }
+        true
+    });
+    for key in &redundant_keys {
+        level.delete(key);
+    }
+}
+
+// Go: project/projectcollectionbuilder.go:1111 pruneAfterCachedMatch (ts#64936)
+// Keep earlier candidates in the parallel search so they can still win.
+pub fn prune_after_cached_match(
+    level: &core_bfs::BreadthFirstSearchLevel<SearchNodeKey, SearchNode>,
+    is_cached_match: &mut dyn FnMut(&SearchNodeKey) -> bool,
+) {
+    let mut found_match = false;
+    let mut trailing_keys: Vec<SearchNodeKey> = Vec::new();
+    level.range(&mut |key, _| {
+        if found_match {
+            trailing_keys.push(key.clone());
+        } else {
+            found_match = is_cached_match(key);
+        }
+        true
+    });
+    // Collect before deleting to avoid skipping entries. Tail deletion keeps pruning linear.
+    for key in trailing_keys.iter().rev() {
+        level.delete(key);
+    }
+}
+
+// Go: project/projectcollectionbuilder.go:1084 searchResult
 #[derive(Clone, Default)]
 pub struct SearchResult {
     pub project: Option<Rc<dirty::SyncMapEntry<ConfiguredProjectID, Rc<RefCell<Project>>>>>,

@@ -25,6 +25,7 @@ pub mod configraw;
 pub mod diag;
 pub mod directives;
 pub mod etscore;
+pub mod flow_types;
 pub mod graph;
 pub mod keybuilder;
 pub mod layergraph;
@@ -58,21 +59,17 @@ pub fn after_check_source_file(ctx: &Context, c: &mut Checker, source_file: Node
     let Some(effect_config) = c.compiler_options.effect.clone() else {
         return;
     };
+    // In a store the values of a file can end with its job, and those of a lost
+    // statement are gone when it runs again.
+    if c.has_frames()
+        && let Some(links) = &mut c.effect_links
+    {
+        links.forget_file();
+    }
     let min = rulerunner::min_visible_severity(Some(&effect_config));
     let program = c.program;
-    let Ok(diagnostics) = rulerunner::run(
-        ctx,
-        program,
-        c,
-        source_file,
-        Some(&effect_config),
-        None,
-        min,
-    ) else {
-        return;
-    };
-    for diag in diagnostics {
-        c.diagnostics.add(diag);
+    for diag in rulerunner::run(ctx, program, c, source_file, &effect_config, min) {
+        c.add_error(diag);
     }
 }
 
@@ -81,7 +78,7 @@ impl Checker {
     /// The relation errors collected while checking `sf`. Checks the file
     /// first when it is not checked yet.
     pub fn get_relation_errors(&mut self, sf: Node) -> Vec<RelationError> {
-        if !self.source_file_links.get(sf).type_checked {
+        if !self.source_file_links(sf).type_checked {
             // Go passes `c.ctx`, which can be nil; the file is checked either way.
             let ctx = self
                 .ctx
@@ -89,7 +86,8 @@ impl Checker {
                 .unwrap_or_else(crate::gostd::context::background);
             self.get_diagnostics(&ctx, sf, false);
         }
-        self.effect_relation_errors
+        self.job
+            .relation_errors
             .get(&sf)
             .cloned()
             .unwrap_or_default()
@@ -123,10 +121,11 @@ fn should_ignore_for_exit_code(
     category: crate::diagnostics::Category,
 ) -> bool {
     use crate::diagnostics::Category;
+    use etscore::Switch;
     match category {
-        Category::Suggestion | Category::Message => opts.ignore_effect_suggestions_in_tsc_exit_code,
-        Category::Warning => opts.ignore_effect_warnings_in_tsc_exit_code,
-        Category::Error => opts.ignore_effect_errors_in_tsc_exit_code,
+        Category::Suggestion | Category::Message => opts.is_on(Switch::IgnoreSuggestionsInExitCode),
+        Category::Warning => opts.is_on(Switch::IgnoreWarningsInExitCode),
+        Category::Error => opts.is_on(Switch::IgnoreErrorsInExitCode),
         _ => false,
     }
 }

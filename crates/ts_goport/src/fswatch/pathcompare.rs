@@ -281,63 +281,10 @@ impl PathComparer {
     }
 }
 
-/// Go `strings.EqualFold`.
-// PORT: the same approach as the tspath, vfsmatch and stringutil private
-// helpers: two runes match when they are equal, ASCII case equal, or in the
-// same simple fold orbit (see `simple_fold_key`), as in the Go loop over
-// `unicode.SimpleFold`. The runes are Go's (`go_runes`: an invalid byte is
-// U+FFFD). Public for the fswatch tests, which compare with Go
-// `strings.EqualFold`.
+/// Go `strings.EqualFold` on the Go bytes of two port forms (`go_runes`: an
+/// invalid byte is U+FFFD). Public for the fswatch tests, which compare with
+/// Go.
 pub fn equal_fold(s: &str, t: &str) -> bool {
-    let (s, t) = (
-        crate::scanner_util::go_runes(s),
-        crate::scanner_util::go_runes(t),
-    );
-    let (mut s, mut t) = (s.into_iter(), t.into_iter());
-    loop {
-        let (sr, tr) = match (s.next(), t.next()) {
-            (None, None) => return true,
-            (Some(sr), Some(tr)) => (sr, tr),
-            _ => return false,
-        };
-        if sr == tr {
-            continue;
-        }
-        // Make sr < tr to simplify what follows.
-        let (sr, tr) = if tr < sr { (tr, sr) } else { (sr, tr) };
-        if (tr as u32) < 0x80 {
-            // ASCII only, sr/tr must be upper/lower case
-            if sr.is_ascii_uppercase() && tr as u32 == sr as u32 + ('a' as u32 - 'A' as u32) {
-                continue;
-            }
-            return false;
-        }
-        // General case.
-        if simple_fold_key(sr) == simple_fold_key(tr) {
-            continue;
-        }
-        return false;
-    }
-}
-
-/// Simple case fold key. Two runes are in the same Go `unicode.SimpleFold`
-/// orbit when their keys are equal.
-// PORT: the key is lower(upper(c)) with single-char mappings. U+0131
-// (dotless i) has only a Turkic fold entry, so its orbit is itself, as in Go.
-// Rust and Go can use different Unicode versions; this matters only for runes
-// added between those versions.
-fn simple_fold_key(c: char) -> char {
-    if c == '\u{0131}' {
-        return c;
-    }
-    let mut upper = c.to_uppercase();
-    let u = match (upper.next(), upper.next()) {
-        (Some(single), None) => single,
-        _ => c,
-    };
-    let mut lower = u.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(single), None) => single,
-        _ => u,
-    }
+    use crate::scanner_util::go_runes;
+    crate::gostd::strings::equal_fold_runes(go_runes(s), go_runes(t))
 }

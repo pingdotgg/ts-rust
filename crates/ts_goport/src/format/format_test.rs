@@ -73,7 +73,7 @@ fn test_format_no_trailing_space() {
         let source_file = parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/test.ts".to_string(),
-                path: Path("/test.ts".to_string()),
+                path: Path::from("/test.ts"),
                 ..Default::default()
             },
             tc.text,

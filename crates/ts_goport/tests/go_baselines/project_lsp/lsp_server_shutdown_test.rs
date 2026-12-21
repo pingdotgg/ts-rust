@@ -1,4 +1,4 @@
-//! Port of Go `internal/lsp/server_shutdown_test.go`.
+//! Port of Go `internal/lsp/server_test.go` (before: `server_shutdown_test.go`).
 
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -49,7 +49,56 @@ fn server_options(
         spawn: None,
         progress_delay: Duration::ZERO,
         set_parent_process_id: None,
+        run_external_code: false,
     }
+}
+
+/// Go `lsproto.DocumentUriOrNull{DocumentUri: new(lsproto.DocumentUri(uri))}`.
+fn root_uri(uri: &str) -> lsproto::DocumentUriOrNull {
+    lsproto::DocumentUriOrNull {
+        document_uri: Some(lsproto::DocumentUri(uri.to_string())),
+    }
+}
+
+// Go: server_test.go:43 TestGetContentMapperWorkspaceRoots/no workspace (ts#64837)
+#[test]
+fn content_mapper_workspace_roots_no_workspace() {
+    let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams::default());
+    assert!(roots.is_empty(), "{roots:?}");
+}
+
+// Go: server_test.go:43 TestGetContentMapperWorkspaceRoots/all file workspace folders (ts#64837)
+#[test]
+fn content_mapper_workspace_roots_all_file_workspace_folders() {
+    let folders = [
+        ("file:///home/first", "first"),
+        ("untitled:ignored", "ignored"),
+        ("file:///home/second", "second"),
+    ]
+    .map(|(uri, name)| {
+        Some(lsproto::WorkspaceFolder {
+            uri: lsproto::URI(uri.to_string()),
+            name: name.to_string(),
+        })
+    });
+    let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: root_uri("file:///fallback"),
+        workspace_folders: Some(lsproto::WorkspaceFoldersOrNull {
+            workspace_folders: Some(folders.into()),
+        }),
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/first", "/home/second"]);
+}
+
+// Go: server_test.go:43 TestGetContentMapperWorkspaceRoots/root URI fallback (ts#64837)
+#[test]
+fn content_mapper_workspace_roots_root_uri_fallback() {
+    let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: root_uri("file:///home/root"),
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/root"]);
 }
 
 child_test! {
@@ -170,7 +219,7 @@ fn server_outgoing_queue_does_not_block_without_writer() {
     }
 }
 
-// Go: server_test.go:150 TestWriteLoopRecoversFromUnserializableResponse
+// Go: server_test.go:184 TestWriteLoopRecoversFromUnserializableResponse
 // PORT: Go renamed `server_shutdown_test.go` to `server_test.go` (#4896);
 // this file keeps its name. The Go bad result is a selection range 20000
 // levels deep, which the Go JSON encoder rejects (jsontext
@@ -180,18 +229,19 @@ fn server_outgoing_queue_does_not_block_without_writer() {
 #[derive(Debug)]
 struct UnserializableResult;
 
-impl ts_goport::frontend::json::MarshalerTo for UnserializableResult {
-    fn marshal_json_to(
-        &self,
-        _enc: &mut String,
-    ) -> Result<(), ts_goport::frontend::json::JsonError> {
-        Err(ts_goport::frontend::json::JsonError {
-            message: "exceeded max depth".to_string(),
-        })
+impl ts_goport::frontend::json_shape::Custom<ts_goport::frontend::json_shape::Json>
+    for UnserializableResult
+{
+    const NAME: &'static str = "UnserializableResult";
+    fn write(&self, _enc: &mut String) -> Result<(), ts_goport::frontend::json::JsonError> {
+        Err(ts_goport::frontend::json::JsonError::new(
+            "exceeded max depth",
+        ))
     }
 }
+goport_cell::shape_custom!(ts_goport::frontend::json_shape::Json, text_only UnserializableResult);
 
-// Go: server_test.go:24 cancelingTestWriter (ts#64215)
+// Go: server_test.go:26 cancelingTestWriter (ts#64215)
 // PORT: `lsproto::Message` is not `Clone`, so the writer records what the
 // checks read from each written response: its id and its error code.
 struct CancelingTestWriter {
@@ -204,7 +254,7 @@ struct CancelingTestWriter {
 type RecordedResponse = (Option<ts_goport::jsonrpc::ID>, Option<i32>);
 
 impl lsp::Writer for CancelingTestWriter {
-    // Go: server_test.go:30 cancelingTestWriter.Write
+    // Go: server_test.go:32 cancelingTestWriter.Write
     fn write(&mut self, msg: &lsproto::Message) -> Result<(), GoError> {
         self.writer.write(msg)?;
         let resp = msg.as_response();
@@ -243,7 +293,9 @@ fn write_loop_recovers_from_unserializable_response() {
     if let Err(err) = server.shared.send(
         lsproto::ResponseMessage {
             id: Some(bad_id.clone()),
-            result: Some(Box::new(UnserializableResult)),
+            result: Some(ts_goport::frontend::json_ext::AnyValue::new(
+                UnserializableResult,
+            )),
             ..Default::default()
         }
         .message(),
@@ -256,7 +308,9 @@ fn write_loop_recovers_from_unserializable_response() {
     if let Err(err) = server.shared.send(
         lsproto::ResponseMessage {
             id: Some(good_id.clone()),
-            result: Some(Box::new(lsproto::SelectionRangesOrNull::default())),
+            result: Some(ts_goport::frontend::json_ext::AnyValue::new(
+                lsproto::SelectionRangesOrNull::default(),
+            )),
             ..Default::default()
         }
         .message(),

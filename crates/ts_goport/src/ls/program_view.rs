@@ -8,9 +8,9 @@
 //! `Sync` (it holds `Rc` and `RefCell` values), so a search thread
 //! (`search_thread.rs`) cannot read it. The search code is generic over
 //! `ProgramView` instead. `NewProgram` implements it on the dispatch
-//! thread. `SearchView` implements it on a search thread with a copy of the
-//! data it reads, and asks the dispatch thread for the rare reads that the
-//! copy does not hold. `LanguageService<P>` has the type parameter
+//! thread. `SearchView` implements it on a search thread with the tables of
+//! the program that threads can share, and asks the dispatch thread for the
+//! rare other reads. `LanguageService<P>` has the type parameter
 //! `P = NewProgram`, so code outside the search path does not change. The
 //! search code takes the program as `&P`.
 
@@ -23,20 +23,16 @@ pub trait ProgramView {
     /// because a freed program's address can be used again.
     fn identity(&self) -> usize;
 
-    // Go: compiler/program.go:127 (*Program).GetCurrentDirectory
+    // Go: compiler/program.go:161 (*Program).GetCurrentDirectory
     fn get_current_directory(&self) -> String;
 
-    /// Go `program.GetSourceFile(fileName)` as the file root, or
-    /// `Node::NIL` for nil.
-    fn source_file_root(&self, file_name: &str) -> Node;
+    // Go: compiler/program.go (*Program).GetSourceFile
+    fn get_source_file(&self, file_name: &str) -> Option<Arc<SourceFile>>;
 
-    /// Go `program.GetSourceFiles()` as file roots, in program order.
-    fn source_file_roots(&self) -> Vec<Node>;
+    // Go: compiler/program.go (*Program).GetSourceFiles
+    fn get_source_files(&self) -> &[Arc<SourceFile>];
 
-    /// The index of `file` in `program.GetSourceFiles()`, or -1.
-    fn source_file_index(&self, file: Node) -> i32;
-
-    // Go: compiler/program.go:178 (*Program).IsSourceFromProjectReference
+    // Go: compiler/program.go:226 (*Program).IsSourceFromProjectReference
     fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool;
 
     // Go: compiler/program.go (*Program).IsSourceFileDefaultLibrary
@@ -45,7 +41,7 @@ pub trait ProgramView {
     /// Go `program.GetJSXRuntimeImportSpecifier(path)`, the specifier node.
     fn jsx_runtime_import_specifier(&self, path: &tspath::Path) -> Node;
 
-    // Go: compiler/program.go:1922 (*Program).GetImportHelpersImportSpecifier
+    // Go: compiler/program.go:2521 (*Program).GetImportHelpersImportSpecifier
     fn import_helpers_import_specifier(&self, path: &tspath::Path) -> Node;
 
     /// The `<reference path>` directives, then the `<reference types>`
@@ -69,23 +65,12 @@ impl ProgramView for compiler::NewProgram {
         compiler::NewProgram::get_current_directory(self)
     }
 
-    fn source_file_root(&self, file_name: &str) -> Node {
-        self.get_source_file(file_name)
-            .map_or(Node::NIL, |file| file.root)
+    fn get_source_file(&self, file_name: &str) -> Option<Arc<SourceFile>> {
+        compiler::NewProgram::get_source_file(self, file_name)
     }
 
-    fn source_file_roots(&self) -> Vec<Node> {
-        self.get_source_files()
-            .iter()
-            .map(|file| file.root)
-            .collect()
-    }
-
-    fn source_file_index(&self, file: Node) -> i32 {
-        self.source_files()
-            .iter()
-            .position(|f| f.root == file)
-            .map_or(-1, |i| i as i32)
+    fn get_source_files(&self) -> &[Arc<SourceFile>] {
+        compiler::NewProgram::get_source_files(self)
     }
 
     fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool {
@@ -104,21 +89,10 @@ impl ProgramView for compiler::NewProgram {
         self.get_import_helpers_import_specifier(path)
     }
 
-    // Go: ls/importTracker.go:716 findModuleReferences (the `<reference>` part)
-    // PORT: Go passes the `*ast.SourceFile` to the program methods.
-    // `NewProgram` takes its parsed file, found here by the file's path, or
-    // in another program that has the file (`ls_program::parsed_source_file`).
+    // Go: ls/importTracker.go:717 findModuleReferences (the `<reference>` part)
     fn references_to_file(&self, referencing_file: Node, target: Node) -> Vec<FileReference> {
         let mut refs: Vec<FileReference> = Vec::new();
-        let referencing_parsed_file = self
-            .get_source_file_by_path(&tspath::Path(
-                source_file_info(referencing_file).path.clone(),
-            ))
-            .filter(|parsed| parsed.root == referencing_file)
-            .or_else(|| ls_program::parsed_source_file(referencing_file))
-            // PORT: a port-only lookup (Go passes the file itself), so a miss
-            // is a port panic, not a Go nil read.
-            .expect("invalid memory address or nil pointer dereference");
+        let referencing_parsed_file = source_file(referencing_file);
 
         // Check <reference path> directives
         for ref_ in &referencing_parsed_file.referenced_files {

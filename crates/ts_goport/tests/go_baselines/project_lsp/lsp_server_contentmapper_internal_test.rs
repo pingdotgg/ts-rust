@@ -1,5 +1,5 @@
 //! Port of Go `internal/lsp/server_contentmapper_internal_test.go`
-//! (tsgo#4712, ts#64581).
+//! (tsgo#4712, ts#64581, ts#65047).
 //!
 //! PORT: Go tests package `lsp` from inside. The functions are `pub` in the
 //! port. Go `&Server{stderr: &output}` is `lsp::new_server` with a stderr
@@ -10,12 +10,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::json_ext::LspAny;
 use ts_goport::frontend::tspath;
 use ts_goport::gostd::{GoError, errors};
 use ts_goport::lsp::{self, lsproto};
+use ts_goport::project;
 
 use crate::support::vfstest::{MapFile, MapFs};
 
@@ -72,6 +73,7 @@ fn manifest(name: &str, exec: &[&str]) -> lsproto::ContentMapperManifest {
         compiler_options: None,
         dynamic_config: None,
         output_extensions: None,
+        extensions: None,
     }
 }
 
@@ -87,8 +89,45 @@ fn assert_error_contains(
     }
 }
 
+// Go: server_contentmapper_internal_test.go:16 TestContentMapperDocumentPattern (ts#65047)
+#[test]
+fn content_mapper_document_pattern() {
+    for (base, base_uri, pattern) in [
+        ("/project/local", "file:///project/local", "**/*.toml"),
+        ("c:/shared/src", "file:///c%3A/shared/src", "**/*.toml"),
+        ("/project", "file:///project", "file.toml"),
+        ("/", "file:///", "**/*.toml"),
+    ] {
+        let selector = project::ContentMapperSelector {
+            base: base.to_string(),
+            pattern: pattern.to_string(),
+            ..Default::default()
+        };
+        let got = lsp::content_mapper_document_pattern(&selector, true);
+        assert_eq!(got.pattern, None);
+        let relative_pattern = got.relative_pattern.expect("a relative pattern");
+        assert_eq!(
+            relative_pattern.base_uri.uri.expect("a base URI").0,
+            base_uri
+        );
+        assert_eq!(relative_pattern.pattern, pattern);
+        let got = lsp::content_mapper_document_pattern(&selector, false);
+        assert!(got.relative_pattern.is_none());
+        assert_eq!(got.pattern, Some(tspath::combine_paths(base, &[pattern])));
+    }
+    for supported in [false, true] {
+        let selector = project::ContentMapperSelector {
+            pattern: "**/*.toml".to_string(),
+            ..Default::default()
+        };
+        let got = lsp::content_mapper_document_pattern(&selector, supported);
+        assert_eq!(got.pattern.as_deref(), Some("**/*.toml"));
+        assert!(got.relative_pattern.is_none());
+    }
+}
+
 child_test! {
-    // Go: server_contentmapper_internal_test.go:13 TestContentMapperLoggerRequiresTrace
+    // Go: server_contentmapper_internal_test.go:43 TestContentMapperLoggerRequiresTrace
     fn content_mapper_logger_requires_trace() {
         let output = Output::default();
         let server = lsp::new_server(lsp::ServerOptions {
@@ -104,6 +143,7 @@ child_test! {
             spawn: None,
             progress_delay: Duration::ZERO,
             set_parent_process_id: None,
+            run_external_code: false,
         });
         let logger = server.content_mapper_logger();
         logger("hidden");
@@ -115,7 +155,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_contentmapper_internal_test.go:26 TestParseContentMapperContributions (ts#64581)
+    // Go: server_contentmapper_internal_test.go:56 TestParseContentMapperContributions (ts#64581)
     fn parse_content_mapper_contributions() {
         let version = "2.3.4";
         let cwd = "/workspace/mapper";
@@ -128,7 +168,7 @@ child_test! {
         let mut values = [
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "publisher.extension".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(lsproto::InferredProjectContentMapperContribution {
                     options: Some(options),
                     manifest: Some(lsproto::ContentMapperManifest {
@@ -139,12 +179,13 @@ child_test! {
                         compiler_options: Some(vec!["strict".to_string()]),
                         dynamic_config: None,
                         output_extensions: Some(output_extensions),
+                        extensions: Some(vec![".toml".to_string()]),
                     }),
                 }),
             }),
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "publisher.extension".to_string(),
-                extensions: vec![".svelte".to_string()],
+                extensions: Some(vec![".svelte".to_string()]),
                 inferred_project_contribution: None,
             }),
         ];
@@ -155,6 +196,8 @@ child_test! {
         let mapper = Rc::get_mut(&mut contributions.mappers[0]).expect("one reference to the mapper");
         assert_eq!(mapper.identity(), "publisher.extension[0] (Vue mapper@2.3.4)");
         assert_eq!(mapper.package_directory, cwd);
+        assert_eq!(mapper.manifest.default_extensions, Some(vec![".toml".to_string()]));
+        assert_eq!(mapper.definition.extensions, [".vue"]);
         let want = Some([(".vue".to_string(), ".js".to_string())].into_iter().collect());
         assert_eq!(mapper.manifest.default_output_extensions, want);
         assert_eq!(mapper.definition.output_extensions, want);
@@ -181,7 +224,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_contentmapper_internal_test.go:69 TestParseContentMapperContributionsRejectsConflictingInlineMappers
+    // Go: server_contentmapper_internal_test.go:102 TestParseContentMapperContributionsRejectsConflictingInlineMappers
     fn parse_content_mapper_contributions_rejects_conflicting_inline_mappers() {
         let inferred_project_contribution = |name: &str| lsproto::InferredProjectContentMapperContribution {
             options: None,
@@ -190,12 +233,12 @@ child_test! {
         let result = lsp::parse_content_mapper_contributions(&[
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "first".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("first")),
             }),
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "second".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("second")),
             }),
         ]);
@@ -211,7 +254,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_contentmapper_internal_test.go:81 TestParseContentMapperContributionsUsesCaseInsensitiveExtensions (ts#63936)
+    // Go: server_contentmapper_internal_test.go:114 TestParseContentMapperContributionsUsesCaseInsensitiveExtensions (ts#63936)
     fn parse_content_mapper_contributions_uses_case_insensitive_extensions() {
         let inferred_project_contribution = |name: &str| lsproto::InferredProjectContentMapperContribution {
             options: None,
@@ -220,12 +263,12 @@ child_test! {
         let result = lsp::parse_content_mapper_contributions(&[
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "first".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("first")),
             }),
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "second".to_string(),
-                extensions: vec![".VUE".to_string()],
+                extensions: Some(vec![".VUE".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("second")),
             }),
         ]);
@@ -240,7 +283,7 @@ child_test! {
 
         let result = lsp::parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
             contributor_id: "built-in".to_string(),
-            extensions: vec![".TS".to_string()],
+            extensions: Some(vec![".TS".to_string()]),
             inferred_project_contribution: None,
         })]);
         match result {
@@ -255,11 +298,11 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_contentmapper_internal_test.go:99 TestParseContentMapperContributionsDefaultsOptionsToObject
+    // Go: server_contentmapper_internal_test.go:132 TestParseContentMapperContributionsDefaultsOptionsToObject
     fn parse_content_mapper_contributions_defaults_options_to_object() {
         let contributions = lsp::parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
             contributor_id: "publisher.extension".to_string(),
-            extensions: vec![".vue".to_string()],
+            extensions: Some(vec![".vue".to_string()]),
             inferred_project_contribution: Some(lsproto::InferredProjectContentMapperContribution {
                 options: None,
                 manifest: Some(manifest("mapper", &["mapper"])),
@@ -269,6 +312,30 @@ child_test! {
         assert_eq!(
             String::from_utf8_lossy(&contributions.mappers[0].definition.options.0),
             "{}"
+        );
+    }
+}
+
+child_test! {
+    // Go: server_contentmapper_internal_test.go:145 TestParseContentMapperContributionsUsesManifestExtensions (ts#65047)
+    fn parse_content_mapper_contributions_uses_manifest_extensions() {
+        let contributions = lsp::parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
+            contributor_id: "mapper".to_string(),
+            extensions: None,
+            inferred_project_contribution: Some(lsproto::InferredProjectContentMapperContribution {
+                options: None,
+                manifest: Some(lsproto::ContentMapperManifest {
+                    extensions: Some(vec![".toml".to_string()]),
+                    ..manifest("mapper", &["mapper"])
+                }),
+            }),
+        })])
+        .unwrap_or_else(|err| panic!("parseContentMapperContributions: {}", err.error()));
+        assert_eq!(contributions.extensions, [".toml"]);
+        assert_eq!(contributions.mappers[0].definition.extensions, [".toml"]);
+        assert_eq!(
+            contributions.mappers[0].manifest.default_extensions,
+            Some(vec![".toml".to_string()])
         );
     }
 }
@@ -288,13 +355,13 @@ fn output_extension<'a>(mapper: &'a ts_goport::contentmapper::Mapper, source: &s
 fn contribution(id: &str, extension: &str) -> Option<lsproto::ContentMapperContribution> {
     Some(lsproto::ContentMapperContribution {
         contributor_id: id.to_string(),
-        extensions: vec![extension.to_string()],
+        extensions: Some(vec![extension.to_string()]),
         inferred_project_contribution: None,
     })
 }
 
 child_test! {
-    // Go: server_contentmapper_internal_test.go:112 TestParseContentMapperContributionsCompoundExtensions (ts#64581)
+    // Go: server_contentmapper_internal_test.go:161 TestParseContentMapperContributionsCompoundExtensions (ts#64581)
     fn parse_content_mapper_contributions_compound_extensions() {
         for extension in [".y.z", ".component.tsx.vue"] {
             let mut value = contribution("mapper", extension);
@@ -324,18 +391,19 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_contentmapper_internal_test.go:135 TestParseContentMapperContributionsRejectsInvalidOutputExtensions (ts#64581)
+    // Go: server_contentmapper_internal_test.go:184 TestParseContentMapperContributionsRejectsInvalidOutputExtensions (ts#64581)
     fn parse_content_mapper_contributions_rejects_invalid_output_extensions() {
         for compiler_options in [None, Some(Vec::new()), Some(vec!["strict".to_string()])] {
             let output_extensions = IndexMap::from([(".vue".to_string(), "js".to_string())]);
             let result = lsp::parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
                 contributor_id: "publisher.extension".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(lsproto::InferredProjectContentMapperContribution {
                     options: None,
                     manifest: Some(lsproto::ContentMapperManifest {
                         compiler_options,
                         output_extensions: Some(output_extensions),
+                        extensions: None,
                         ..manifest("mapper", &["mapper"])
                     }),
                 }),
@@ -346,7 +414,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_contentmapper_internal_test.go:153 TestParseContentMapperContributionsRejectsExtensionPaths (ts#64581)
+    // Go: server_contentmapper_internal_test.go:202 TestParseContentMapperContributionsRejectsExtensionPaths (ts#64581)
     fn parse_content_mapper_contributions_rejects_extension_paths() {
         for extension in [".vue/foo", r".vue\foo"] {
             assert_error_contains(

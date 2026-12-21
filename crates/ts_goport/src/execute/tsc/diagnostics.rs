@@ -11,9 +11,9 @@
 
 use crate::prelude::*;
 
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use super::compile::{System, Writer, write_str};
@@ -21,7 +21,8 @@ use super::compile::{System, Writer, write_str};
 use super::compile::CommandLineTesting;
 use crate::diagnostics::Category;
 use crate::diagnostics_loc::message_localize;
-use crate::frontend::tspath::{ComparePathsOptions, convert_to_relative_path, path_is_absolute};
+use crate::frontend::tspath::{ComparePathsOptions, relative_name_from_directory};
+use crate::gostd::local_time::local_clock;
 use crate::locale::Locale;
 
 // Go: diagnosticwriter/diagnosticwriter.go:203 FormattingOptions
@@ -120,7 +121,7 @@ pub fn create_colors(sys: &dyn System) -> Colors {
     }
 
     let (os, _) = sys.get_environment_variable("OS");
-    let is_windows = os.to_lowercase().contains("windows");
+    let is_windows = crate::gostd::strings::to_lower(&os).contains("windows");
     let (wt_session, _) = sys.get_environment_variable("WT_SESSION");
     let (term_program, _) = sys.get_environment_variable("TERM_PROGRAM");
     let (color_term, _) = sys.get_environment_variable("COLORTERM");
@@ -247,7 +248,7 @@ pub fn create_builder_status_reporter(
 pub fn create_watch_status_reporter(
     sys: Rc<dyn System>,
     locale: &Locale,
-    options: Rc<CompilerOptions>,
+    options: Arc<CompilerOptions>,
     testing: Option<Rc<dyn CommandLineTesting>>,
 ) -> DiagnosticReporter {
     let format_opts = get_format_opts_of_sys(sys.as_ref(), locale);
@@ -284,176 +285,15 @@ pub fn create_watch_status_reporter(
 // Go (go1.27.1, the oracle toolchain): time/format.go:667
 // (Time).appendFormat, the stdZeroHour12 (:756), stdZeroMinute (:765),
 // stdZeroSecond (:769) and stdPM (:771) cases.
-// PORT: jiff converts the time to the zone's civil time (Go
-// `Time.locabs`). A time outside the jiff range (years -9999 to 9999) is
-// not ported.
 pub fn format_status_time(now: SystemTime) -> String {
-    let Ok(timestamp) = jiff::Timestamp::try_from(now) else {
-        unported!("Time.Format of a time outside years -9999 to 9999");
-    };
-    let datetime = local_location().to_datetime(timestamp);
-    let hour = datetime.hour();
+    let clock = local_clock(now);
     // Noon is 12PM, midnight is 12AM.
-    let mut hr = hour % 12;
-    if hr == 0 {
-        hr = 12;
-    }
-    let pm = if hour >= 12 { "PM" } else { "AM" };
-    format!(
-        "{hr:02}:{:02}:{:02} {pm}",
-        datetime.minute(),
-        datetime.second()
-    )
-}
-
-// ---------------------------------------------------------------------------
-// Go time.Local (go1.27.1 time/zoneinfo_unix.go and zoneinfo_windows.go),
-// for the status clock
-// ---------------------------------------------------------------------------
-// PORT: Go `time.Location` is a `jiff::tz::TimeZone`. On Unix, Go parses
-// zone files with `LoadLocationFromTZData`; jiff parses the same TZif data
-// (the transitions and the POSIX TZ footer) with `TimeZone::tzif`. Windows
-// has its own `init_local` (below).
-
-// Go: time/zoneinfo.go:88 localLoc, :89 localOnce, :91 (*Location).get
-static LOCAL_LOC: OnceLock<jiff::tz::TimeZone> = OnceLock::new();
-
-/// Go `time.Local`.
-pub fn local_location() -> &'static jiff::tz::TimeZone {
-    LOCAL_LOC.get_or_init(init_local)
-}
-
-// Go: time/zoneinfo_unix.go:21 platformZoneSources
-// Many systems use /usr/share/zoneinfo, Solaris 2 has
-// /usr/share/lib/zoneinfo, IRIX 6 has /usr/lib/locale/TZ,
-// NixOS has /etc/zoneinfo.
-const PLATFORM_ZONE_SOURCES: &[&str] = &[
-    "/usr/share/zoneinfo/",
-    "/usr/share/lib/zoneinfo/",
-    "/usr/lib/locale/TZ/",
-    "/etc/zoneinfo",
-];
-
-// Go: time/zoneinfo_unix.go:28 initLocal
-// PORT: Go `syscall.Getenv` gives the raw bytes of the value; so does
-// `as_encoded_bytes` on Unix.
-#[cfg(not(windows))]
-fn init_local() -> jiff::tz::TimeZone {
-    // consult $TZ to find the time zone to use.
-    // no $TZ means use the system default /etc/localtime.
-    // $TZ="" means use UTC.
-    // $TZ="foo" or $TZ=":foo" if foo is an absolute path, then the file pointed
-    // by foo will be used to initialize timezone; otherwise, file
-    // /usr/share/zoneinfo/foo will be used.
-
-    let tz = std::env::var_os("TZ");
-    match tz.as_ref().map(|tz| tz.as_encoded_bytes()) {
-        None => {
-            if let Some(z) = load_location(b"localtime", &["/etc"]) {
-                return z;
-            }
-        }
-        Some(tz) if !tz.is_empty() => {
-            let tz = tz.strip_prefix(b":").unwrap_or(tz);
-            if tz.first() == Some(&b'/') {
-                if let Some(z) = load_location(tz, &[""]) {
-                    return z;
-                }
-            } else if !tz.is_empty() && tz != b"UTC" {
-                if let Some(z) = load_location(tz, PLATFORM_ZONE_SOURCES) {
-                    return z;
-                }
-            }
-        }
-        Some(_) => {}
-    }
-
-    // Fall back to UTC.
-    jiff::tz::TimeZone::UTC
-}
-
-// Go: time/zoneinfo_windows.go:230 initLocal
-// PORT: Go calls `GetTimeZoneInformation` and makes the zone from the
-// Windows standard and daylight rules. jiff asks Windows for the zone key
-// name (`GetDynamicTimeZoneInformation`), maps it to an IANA name (CLDR
-// windowsZones) and takes that zone from the zone data in the binary. For a
-// mapped zone, both give the same civil time now. On failure both fall back
-// to UTC.
-// DIVERGES: jiff reads `TZ` first; Go on Windows does not read it. The
-// logger test `log_time_is_local_time` sets `TZ`, so on Windows it needs
-// this. A Windows zone with no IANA name in jiff's table gives UTC, and jiff
-// does not read the Windows setting that turns off daylight saving time.
-// Go's exact path needs `unsafe` FFI, which the workspace forbids.
-#[cfg(windows)]
-fn init_local() -> jiff::tz::TimeZone {
-    jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC)
-}
-
-// Go: time/zoneinfo_read.go:531 loadLocation
-// PORT: `initLocal` reads only whether it failed, so the Go first-error
-// bookkeeping is dropped. After the sources Go tries the embedded
-// `time/tzdata`, which tsgo does not import, and
-// `runtime.GOROOT()/lib/time/zoneinfo.zip`. The port has no Go root, so
-// that zip is not ported. It changes the result only for a zone name that
-// no system source has.
-fn load_location(name: &[u8], sources: &[&str]) -> Option<jiff::tz::TimeZone> {
-    for source in sources {
-        if let Some(zone_data) = load_tzinfo(name, source) {
-            // Go: time/zoneinfo_read.go:118 LoadLocationFromTZData
-            if let Ok(z) = jiff::tz::TimeZone::tzif(&String::from_utf8_lossy(name), &zone_data) {
-                return Some(z);
-            }
-        }
-    }
-    None
-}
-
-// Go: time/zoneinfo_read.go:520 loadTzinfo
-// Go: time/zoneinfo_read.go:367 loadTzinfoFromDirOrZip
-// PORT: Go reads a source that ends in "tzdata" (Android) or ".zip" as an
-// archive. No source in `initLocal` does, so only the directory case is
-// ported.
-fn load_tzinfo(name: &[u8], source: &str) -> Option<Vec<u8>> {
-    let mut path = Vec::new();
-    if !source.is_empty() {
-        path.extend_from_slice(source.as_bytes());
-        path.push(b'/');
-    }
-    path.extend_from_slice(name);
-    read_file(&path)
-}
-
-// Go: time/zoneinfo_read.go:37 maxFileSize
-const MAX_FILE_SIZE: usize = 10 << 20;
-
-// Go: time/zoneinfo_read.go:575 readFile
-// PORT: the path is raw bytes, as in Go. Go stops reading past
-// `maxFileSize` and fails; this reads the file and then checks the size.
-// Off unix a path must be UTF-8; another path fails, as a missing file.
-#[cfg(not(target_family = "wasm"))]
-fn read_file(name: &[u8]) -> Option<Vec<u8>> {
-    #[cfg(unix)]
-    let path = {
-        use std::os::unix::ffi::OsStrExt;
-        std::ffi::OsStr::from_bytes(name)
+    let hr = match clock.hour % 12 {
+        0 => 12,
+        hr => hr,
     };
-    #[cfg(not(unix))]
-    let path = std::str::from_utf8(name).ok()?;
-    let data = std::fs::read(path).ok()?;
-    if data.len() > MAX_FILE_SIZE {
-        return None;
-    }
-    Some(data)
-}
-
-/// The wasm build reads no zone file: its hosts (npm/wasm/core.js) give the
-/// module no preopened directory (`fd_prestat_get`), so `std::fs` cannot
-/// open one, and `time.Local` is UTC, as in Go when no zone file is found.
-/// This leaves the zone file parser out of the wasm module.
-// PORT: not in Go.
-#[cfg(target_family = "wasm")]
-fn read_file(_name: &[u8]) -> Option<Vec<u8>> {
-    None
+    let pm = if clock.hour >= 12 { "PM" } else { "AM" };
+    format!("{hr:02}:{:02}:{:02} {pm}", clock.minute, clock.second)
 }
 
 // ---------------------------------------------------------------------------
@@ -507,8 +347,8 @@ impl FileLike {
     }
 }
 
-/// The line map of a `FileLike`: the guard of a source file's map (it pins a
-/// freeable file version, lsshells M3b) or the map of an original text file.
+/// The line map of a `FileLike`: the guard of a source file's map, or the map
+/// of an original text file.
 pub enum LineMapRef<'a> {
     File(FileRef<[i32]>),
     Original(&'a [i32]),
@@ -716,14 +556,14 @@ pub struct RenamedFile {
     file_name: &'static str,
 }
 
-// Go: scanner/scanner.go:2677 GetECMALineOfPosition
+// Go: scanner/scanner.go:2756 GetECMALineOfPosition
 // PORT: Go takes an `ast.SourceFileLike`. The Rust scanner function takes a
 // file node, so this is its code on a `FileLike`.
 fn get_ecma_line_of_file_position(file: &FileLike, pos: i32) -> i32 {
     compute_line_of_position(&file.ecma_line_map(), pos)
 }
 
-// Go: scanner/scanner.go:2685 GetECMALineAndUTF16CharacterOfPosition
+// Go: scanner/scanner.go:2764 GetECMALineAndUTF16CharacterOfPosition
 // PORT: Go takes an `ast.SourceFileLike`. The code is
 // `scanner_util::ecma_line_and_utf16_character_of_text_position` (a `pos`
 // inside a char, and the Go panics for a `pos` out of the text) on a
@@ -894,6 +734,13 @@ fn write_code_snippet(
     if has_more_than_five_lines {
         gutter_width = (ELLIPSIS.len() as i32).max(gutter_width);
     }
+    let write_gutter = |text: &str| {
+        write_str(writer, indent);
+        write_str(writer, GUTTER_STYLE_SEQUENCE);
+        write_str(writer, &go_pad(text, gutter_width, false));
+        write_str(writer, RESET_ESCAPE_SEQUENCE);
+        write_str(writer, GUTTER_SEPARATOR);
+    };
 
     let mut i = first_line;
     while i <= last_line {
@@ -902,11 +749,7 @@ fn write_code_snippet(
         // If the error spans over 5 lines, we'll only show the first 2 and last 2 lines,
         // so we'll skip ahead to the second-to-last line.
         if has_more_than_five_lines && first_line + 1 < i && i < last_line - 1 {
-            write_str(writer, indent);
-            write_str(writer, GUTTER_STYLE_SEQUENCE);
-            write_str(writer, &go_pad(ELLIPSIS, gutter_width, false));
-            write_str(writer, RESET_ESCAPE_SEQUENCE);
-            write_str(writer, GUTTER_SEPARATOR);
+            write_gutter(ELLIPSIS);
             write_str(writer, &format_opts.new_line);
             i = last_line - 1;
         }
@@ -927,20 +770,12 @@ fn write_code_snippet(
         let line_content = line_content.replace('\t', " "); // convert tabs to single spaces
 
         // Output the gutter and the actual contents of the line.
-        write_str(writer, indent);
-        write_str(writer, GUTTER_STYLE_SEQUENCE);
-        write_str(writer, &go_pad(&(i + 1).to_string(), gutter_width, false));
-        write_str(writer, RESET_ESCAPE_SEQUENCE);
-        write_str(writer, GUTTER_SEPARATOR);
+        write_gutter(&(i + 1).to_string());
         write_str(writer, &line_content);
         write_str(writer, &format_opts.new_line);
 
         // Output the gutter and the error span for the line using tildes.
-        write_str(writer, indent);
-        write_str(writer, GUTTER_STYLE_SEQUENCE);
-        write_str(writer, &go_pad("", gutter_width, false));
-        write_str(writer, RESET_ESCAPE_SEQUENCE);
-        write_str(writer, GUTTER_SEPARATOR);
+        write_gutter("");
         write_str(writer, squiggle_color);
         if i == first_line {
             // If we're on the last line, then limit it to the last character of the last line.
@@ -1038,6 +873,16 @@ fn write_with_style_and_reset(output: &Writer, text: &str, format_style: &str) {
     write_str(output, RESET_ESCAPE_SEQUENCE);
 }
 
+// Go: diagnosticwriter/diagnosticwriter.go:27 formatFileNameRelativeTo
+fn format_file_name_relative_to(file_name: &str, format_opts: &FormattingOptions) -> String {
+    let options = &format_opts.compare_paths_options;
+    relative_name_from_directory(
+        &options.current_directory,
+        file_name,
+        options.use_case_sensitive_file_names,
+    )
+}
+
 // Go: diagnosticwriter/diagnosticwriter.go:417 WriteLocation
 // PORT: `file` is a `FileLike` or a source file node.
 pub fn write_location(
@@ -1050,9 +895,7 @@ pub fn write_location(
     let file = file.into();
     let (first_line, first_char) = get_ecma_line_and_utf16_character_of_file_position(&file, pos);
     let relative_file_name = match format_opts {
-        Some(format_opts) => {
-            convert_to_relative_path(file.file_name(), &format_opts.compare_paths_options)
-        }
+        Some(format_opts) => format_file_name_relative_to(file.file_name(), format_opts),
         None => file.file_name().to_string(),
     };
 
@@ -1251,12 +1094,7 @@ fn pretty_path_for_file_error(
         return String::new();
     }
     let line = get_ecma_line_of_file_position(file, AstDiagnostic(file_errors[0]).pos());
-    let mut file_name = file.file_name().to_string();
-    if path_is_absolute(&file_name)
-        && path_is_absolute(&format_opts.compare_paths_options.current_directory)
-    {
-        file_name = convert_to_relative_path(file.file_name(), &format_opts.compare_paths_options);
-    }
+    let file_name = format_file_name_relative_to(file.file_name(), format_opts);
     format!(
         "{}{}:{}{}",
         file_name,
@@ -1276,9 +1114,7 @@ pub fn write_format_diagnostic(
     if let Some(file) = wrapped.file() {
         let (line, character) =
             get_ecma_line_and_utf16_character_of_file_position(&file, wrapped.pos());
-        let file_name = file.file_name();
-        let relative_file_name =
-            convert_to_relative_path(file_name, &format_opts.compare_paths_options);
+        let relative_file_name = format_file_name_relative_to(file.file_name(), format_opts);
         write_str(
             output,
             &format!("{}({},{}): ", relative_file_name, line + 1, character + 1),
@@ -1340,7 +1176,7 @@ pub fn format_diagnostics_status_and_time(
 
 // Go: diagnosticwriter/diagnosticwriter.go:606 TryClearScreen
 pub fn try_clear_screen(output: &Writer, diag: &Diagnostic, options: &CompilerOptions) -> bool {
-    // Go: diagnosticwriter/diagnosticwriter.go:596 ScreenStartingCodes
+    // Go: diagnosticwriter/diagnosticwriter.go:601 ScreenStartingCodes
     let screen_starting_codes = [
         diag::Starting_compilation_in_watch_mode.code() as i32,
         diag::File_change_detected_Starting_incremental_compilation.code() as i32,

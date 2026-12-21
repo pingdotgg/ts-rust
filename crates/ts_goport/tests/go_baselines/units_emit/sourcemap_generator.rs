@@ -3,6 +3,9 @@
 //! PORT: Go `gen` is `generator` (`gen` is a Rust keyword). Go
 //! `assert.NilError(t, err)` is `.unwrap()`, and Go `assert.Error(t, err,
 //! msg)` compares the `Err` text.
+//!
+//! Go removed some of these tests in ts#65813, because its baselines have the
+//! same cases. They stay here.
 
 use ts_goport::frontend::tspath::ComparePathsOptions;
 use ts_goport::sourcemap::generator::{RawSourceMap, new_generator};
@@ -107,7 +110,7 @@ fn source_map_generator_set_source_content_for_second_source_only() {
     );
 }
 
-// Go: sourcemap/generator_test.go:89 TestSourceMapGenerator_SetSourceContent_SourceIndexOutOfRange
+// Go: sourcemap/generator_test.go:10 TestSourceMapGenerator_SetSourceContent_SourceIndexOutOfRange
 #[test]
 fn source_map_generator_set_source_content_source_index_out_of_range() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -121,7 +124,7 @@ fn source_map_generator_set_source_content_source_index_out_of_range() {
     );
 }
 
-// Go: sourcemap/generator_test.go:96 TestSourceMapGenerator_SetSourceContent_ForSecondSourceOnly_Serialized
+// Go: sourcemap/generator_test.go:17 TestSourceMapGenerator_SetSourceContent_ForSecondSourceOnly_Serialized
 #[test]
 fn source_map_generator_set_source_content_for_second_source_only_serialized() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -146,7 +149,7 @@ fn source_map_generator_add_name() {
     assert_eq!(source_map, raw("main.js", "/", &[], "", &["foo"], None));
 }
 
-// Go: sourcemap/generator_test.go:125 TestSourceMapGenerator_AddGeneratedMapping
+// Go: sourcemap/generator_test.go:29 TestSourceMapGenerator_AddGeneratedMapping
 #[test]
 fn source_map_generator_add_generated_mapping() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -155,7 +158,7 @@ fn source_map_generator_add_generated_mapping() {
     assert_eq!(source_map, raw("main.js", "/", &[], "A", &[], None));
 }
 
-// Go: sourcemap/generator_test.go:141 TestSourceMapGenerator_AddGeneratedMapping_ReplacesPendingSourceMapping
+// Go: sourcemap/generator_test.go:45 TestSourceMapGenerator_AddGeneratedMapping_ReplacesPendingSourceMapping
 #[test]
 fn source_map_generator_add_generated_mapping_replaces_pending_source_mapping() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -168,7 +171,7 @@ fn source_map_generator_add_generated_mapping_replaces_pending_source_mapping() 
     assert_eq!(source_map.mappings, "A");
 }
 
-// Go: sourcemap/generator_test.go:151 TestSourceMapGenerator_AddGeneratedMapping_IsNotReplacedBySourceMapping
+// Go: sourcemap/generator_test.go:55 TestSourceMapGenerator_AddGeneratedMapping_IsNotReplacedBySourceMapping
 #[test]
 fn source_map_generator_add_generated_mapping_is_not_replaced_by_source_mapping() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -277,7 +280,7 @@ fn source_map_generator_add_source_mapping_previous_source_character() {
     );
 }
 
-// Go: sourcemap/generator_test.go:246 TestSourceMapGenerator_AddNamedSourceMapping
+// Go: sourcemap/generator_test.go:65 TestSourceMapGenerator_AddNamedSourceMapping
 #[test]
 fn source_map_generator_add_named_source_mapping() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -293,7 +296,7 @@ fn source_map_generator_add_named_source_mapping() {
     );
 }
 
-// Go: sourcemap/generator_test.go:264 TestSourceMapGenerator_AddNamedSourceMapping_WithPreviousName
+// Go: sourcemap/generator_test.go:83 TestSourceMapGenerator_AddNamedSourceMapping_WithPreviousName
 #[test]
 fn source_map_generator_add_named_source_mapping_with_previous_name() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -320,7 +323,7 @@ fn source_map_generator_add_named_source_mapping_with_previous_name() {
     );
 }
 
-// Go: sourcemap/generator_test.go:284 TestSourceMapGenerator_AddGeneratedMapping_GeneratedLineCannotBacktrack
+// Go: sourcemap/generator_test.go:103 TestSourceMapGenerator_AddGeneratedMapping_GeneratedLineCannotBacktrack
 #[test]
 fn source_map_generator_add_generated_mapping_generated_line_cannot_backtrack() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -331,7 +334,7 @@ fn source_map_generator_add_generated_mapping_generated_line_cannot_backtrack() 
     );
 }
 
-// Go: sourcemap/generator_test.go:291 TestSourceMapGenerator_AddGeneratedMapping_GeneratedCharacterCannotBeNegative
+// Go: sourcemap/generator_test.go:110 TestSourceMapGenerator_AddGeneratedMapping_GeneratedCharacterCannotBeNegative
 #[test]
 fn source_map_generator_add_generated_mapping_generated_character_cannot_be_negative() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -342,7 +345,7 @@ fn source_map_generator_add_generated_mapping_generated_character_cannot_be_nega
     );
 }
 
-// Go: sourcemap/generator_test.go:298 TestSourceMapGenerator_AddSourceMapping_GeneratedLineCannotBacktrack
+// Go: sourcemap/generator_test.go:117 TestSourceMapGenerator_AddSourceMapping_GeneratedLineCannotBacktrack
 #[test]
 fn source_map_generator_add_source_mapping_generated_line_cannot_backtrack() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -356,7 +359,7 @@ fn source_map_generator_add_source_mapping_generated_line_cannot_backtrack() {
     );
 }
 
-// Go: sourcemap/generator_test.go:306 TestSourceMapGenerator_AddSourceMapping_GeneratedCharacterCannotBeNegative
+// Go: sourcemap/generator_test.go:125 TestSourceMapGenerator_AddSourceMapping_GeneratedCharacterCannotBeNegative
 #[test]
 fn source_map_generator_add_source_mapping_generated_character_cannot_be_negative() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -370,7 +373,7 @@ fn source_map_generator_add_source_mapping_generated_character_cannot_be_negativ
     );
 }
 
-// Go: sourcemap/generator_test.go:314 TestSourceMapGenerator_AddSourceMapping_SourceIndexIsOutOfRange
+// Go: sourcemap/generator_test.go:133 TestSourceMapGenerator_AddSourceMapping_SourceIndexIsOutOfRange
 #[test]
 fn source_map_generator_add_source_mapping_source_index_is_out_of_range() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -384,7 +387,7 @@ fn source_map_generator_add_source_mapping_source_index_is_out_of_range() {
     );
 }
 
-// Go: sourcemap/generator_test.go:321 TestSourceMapGenerator_AddSourceMapping_SourceLineCannotBeNegative
+// Go: sourcemap/generator_test.go:140 TestSourceMapGenerator_AddSourceMapping_SourceLineCannotBeNegative
 #[test]
 fn source_map_generator_add_source_mapping_source_line_cannot_be_negative() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -395,7 +398,7 @@ fn source_map_generator_add_source_mapping_source_line_cannot_be_negative() {
     );
 }
 
-// Go: sourcemap/generator_test.go:328 TestSourceMapGenerator_AddSourceMapping_SourceCharacterCannotBeNegative
+// Go: sourcemap/generator_test.go:147 TestSourceMapGenerator_AddSourceMapping_SourceCharacterCannotBeNegative
 #[test]
 fn source_map_generator_add_source_mapping_source_character_cannot_be_negative() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -406,7 +409,7 @@ fn source_map_generator_add_source_mapping_source_character_cannot_be_negative()
     );
 }
 
-// Go: sourcemap/generator_test.go:335 TestSourceMapGenerator_AddNamedSourceMapping_GeneratedLineCannotBacktrack
+// Go: sourcemap/generator_test.go:154 TestSourceMapGenerator_AddNamedSourceMapping_GeneratedLineCannotBacktrack
 #[test]
 fn source_map_generator_add_named_source_mapping_generated_line_cannot_backtrack() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -421,7 +424,7 @@ fn source_map_generator_add_named_source_mapping_generated_line_cannot_backtrack
     );
 }
 
-// Go: sourcemap/generator_test.go:344 TestSourceMapGenerator_AddNamedSourceMapping_GeneratedCharacterCannotBeNegative
+// Go: sourcemap/generator_test.go:163 TestSourceMapGenerator_AddNamedSourceMapping_GeneratedCharacterCannotBeNegative
 #[test]
 fn source_map_generator_add_named_source_mapping_generated_character_cannot_be_negative() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -436,7 +439,7 @@ fn source_map_generator_add_named_source_mapping_generated_character_cannot_be_n
     );
 }
 
-// Go: sourcemap/generator_test.go:353 TestSourceMapGenerator_AddNamedSourceMapping_SourceIndexIsOutOfRange
+// Go: sourcemap/generator_test.go:172 TestSourceMapGenerator_AddNamedSourceMapping_SourceIndexIsOutOfRange
 #[test]
 fn source_map_generator_add_named_source_mapping_source_index_is_out_of_range() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -451,7 +454,7 @@ fn source_map_generator_add_named_source_mapping_source_index_is_out_of_range() 
     );
 }
 
-// Go: sourcemap/generator_test.go:361 TestSourceMapGenerator_AddNamedSourceMapping_SourceLineCannotBeNegative
+// Go: sourcemap/generator_test.go:180 TestSourceMapGenerator_AddNamedSourceMapping_SourceLineCannotBeNegative
 #[test]
 fn source_map_generator_add_named_source_mapping_source_line_cannot_be_negative() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -463,7 +466,7 @@ fn source_map_generator_add_named_source_mapping_source_line_cannot_be_negative(
     );
 }
 
-// Go: sourcemap/generator_test.go:369 TestSourceMapGenerator_AddNamedSourceMapping_SourceCharacterCannotBeNegative
+// Go: sourcemap/generator_test.go:188 TestSourceMapGenerator_AddNamedSourceMapping_SourceCharacterCannotBeNegative
 #[test]
 fn source_map_generator_add_named_source_mapping_source_character_cannot_be_negative() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -475,7 +478,7 @@ fn source_map_generator_add_named_source_mapping_source_character_cannot_be_nega
     );
 }
 
-// Go: sourcemap/generator_test.go:377 TestSourceMapGenerator_AddNamedSourceMapping_NameIndexIsOutOfRange
+// Go: sourcemap/generator_test.go:196 TestSourceMapGenerator_AddNamedSourceMapping_NameIndexIsOutOfRange
 #[test]
 fn source_map_generator_add_named_source_mapping_name_index_is_out_of_range() {
     let mut generator = new_generator("main.js", "/", "/", ComparePathsOptions::default());

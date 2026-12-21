@@ -1,14 +1,9 @@
 //! Port of Go `transformers/estransforms/async.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{
-    SuperAccessState, TxVisitors, impl_es_transformer, source_file_is_declaration_file,
-};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
+use super::utilities::{SuperAccessState, optimistic_file_level, reserved_in_nested_scopes};
 use crate::prelude::*;
-use crate::printer::{
-    ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, AutoGenerateOptions, EmitContext, EmitFlags,
-    GeneratedIdentifierFlags,
-};
+use crate::printer::{ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, EmitContext, EmitFlags};
 use crate::transformers::utilities::convert_binding_pattern_to_assignment_pattern;
 
 // Go: transformers/estransforms/async.go:12 asyncContextFlags
@@ -34,10 +29,10 @@ impl Default for LexicalArgumentsInfo {
 }
 
 // Go: transformers/estransforms/async.go:24 asyncTransformer
-pub struct AsyncTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct AsyncTransformer<'a> {
+    emit_context: &'a EmitContext,
     /// Go embedded `superAccessState`.
-    super_access: SuperAccessState,
+    super_access: SuperAccessState<'a>,
 
     context_flags: AsyncContextFlags,
 
@@ -46,40 +41,31 @@ pub struct AsyncTransformer {
     lexical_arguments: LexicalArgumentsInfo,
 }
 
-impl_es_transformer!(AsyncTransformer);
+impl_transformer!(AsyncTransformer);
 
 // Go: transformers/estransforms/async.go:37 newAsyncTransformer
-pub fn new_async_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_async_transformer<'a>(opts: &TransformOptions<'a>) -> Option<TransformerBox<'a>> {
     let mut tx = AsyncTransformer {
-        emit_context: opts.context.clone(),
-        super_access: SuperAccessState::default(),
+        emit_context: opts.context,
+        super_access: SuperAccessState::new(opts.context),
         context_flags: 0,
         enclosing_function_parameter_names: None,
         lexical_arguments: LexicalArgumentsInfo::default(),
     };
-    tx.super_access.init_super_access_visitor(&opts.context);
     Some(Box::new(tx))
 }
 
-/// Go `printer.AutoGenerateOptions{Flags: Optimistic | FileLevel}`.
-fn optimistic_file_level() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
-        ..Default::default()
-    }
-}
-
-impl AsyncTransformer {
+impl AsyncTransformer<'_> {
     // Go: transformers/estransforms/async.go:46 asyncTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if source_file_is_declaration_file(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
 
         self.set_context_flag(ASYNC_CONTEXT_NON_TOP_LEVEL, false);
         self.set_context_flag(ASYNC_CONTEXT_HAS_LEXICAL_THIS, false);
         let visited = self.visit_each_child(node);
-        let ec = self.ec();
+        let ec = self.emit_context;
         ec.add_emit_helper(visited, &ec.read_emit_helpers());
         visited
     }
@@ -162,7 +148,7 @@ impl AsyncTransformer {
             }
             _ => {}
         }
-        self.with_visitor(Self::visit_fallback, |v| v.visit_each_child(node))
+        self.with(Self::visit_fallback).visit_each_child(node)
     }
 
     // Go: transformers/estransforms/async.go:122 asyncTransformer.visitFallback
@@ -172,7 +158,7 @@ impl AsyncTransformer {
 
     // Go: transformers/estransforms/async.go:126 asyncTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         if ec.emit_flags(node).intersects(EmitFlags::NO_LEXICAL_THIS)
             && self.in_has_lexical_this_context()
         {
@@ -198,39 +184,17 @@ impl AsyncTransformer {
             SyntaxKind::AsyncKeyword => Node::NIL,
             SyntaxKind::SourceFile => self.visit_source_file(node),
             SyntaxKind::AwaitExpression => self.visit_await_expression(node),
-            SyntaxKind::MethodDeclaration => self.do_with_context(
-                non_top_level_with_this,
-                Self::visit_method_declaration,
-                node,
-            ),
-            SyntaxKind::FunctionDeclaration => self.do_with_context(
-                non_top_level_with_this,
-                Self::visit_function_declaration,
-                node,
-            ),
-            SyntaxKind::FunctionExpression => self.do_with_context(
-                non_top_level_with_this,
-                Self::visit_function_expression,
-                node,
-            ),
+            SyntaxKind::MethodDeclaration
+            | SyntaxKind::FunctionDeclaration
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::Constructor => {
+                self.do_with_context(non_top_level_with_this, Self::visit_function_like, node)
+            }
             SyntaxKind::ArrowFunction => self.do_with_context(
                 ASYNC_CONTEXT_NON_TOP_LEVEL,
                 Self::visit_arrow_function,
-                node,
-            ),
-            SyntaxKind::GetAccessor => self.do_with_context(
-                non_top_level_with_this,
-                Self::visit_get_accessor_declaration,
-                node,
-            ),
-            SyntaxKind::SetAccessor => self.do_with_context(
-                non_top_level_with_this,
-                Self::visit_set_accessor_declaration,
-                node,
-            ),
-            SyntaxKind::Constructor => self.do_with_context(
-                non_top_level_with_this,
-                Self::visit_constructor_declaration,
                 node,
             ),
             SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
@@ -242,14 +206,14 @@ impl AsyncTransformer {
 
     /// Go `tx.asyncBodyVisitor.VisitEachChild(node)`.
     fn async_body_visit_each_child(&mut self, node: Node) -> Node {
-        self.with_visitor(Self::visit_async_body_node, |v| v.visit_each_child(node))
+        self.with(Self::visit_async_body_node)
+            .visit_each_child(node)
     }
 
     /// Go `tx.asyncBodyVisitor.VisitEmbeddedStatement(node)`.
     fn async_body_visit_embedded_statement(&mut self, node: Node) -> Node {
-        self.with_visitor(Self::visit_async_body_node, |v| {
-            v.visit_embedded_statement(node)
-        })
+        self.with(Self::visit_async_body_node)
+            .visit_embedded_statement(node)
     }
 
     // Go: transformers/estransforms/async.go:165 asyncTransformer.visitAsyncBodyNode
@@ -325,7 +289,10 @@ impl AsyncTransformer {
             let expression =
                 self.visit_variable_declaration_list_with_colliding_names(decl_list, false);
             if expression.is_some() {
-                return self.ec().factory().new_expression_statement(expression);
+                return self
+                    .emit_context
+                    .factory()
+                    .new_expression_statement(expression);
             }
             return Node::NIL;
         }
@@ -343,7 +310,7 @@ impl AsyncTransformer {
 
         let expression = self.visit_node(node.expression());
         let statement = self.async_body_visit_embedded_statement(node.statement());
-        self.ec().factory().update_for_in_or_of_statement(
+        self.emit_context.factory().update_for_in_or_of_statement(
             node,
             Node::NIL, /*awaitModifier*/
             visited_initializer,
@@ -364,7 +331,7 @@ impl AsyncTransformer {
         let await_modifier = self.visit_node(node.await_modifier());
         let expression = self.visit_node(node.expression());
         let statement = self.async_body_visit_embedded_statement(node.statement());
-        self.ec().factory().update_for_in_or_of_statement(
+        self.emit_context.factory().update_for_in_or_of_statement(
             node,
             await_modifier,
             visited_initializer,
@@ -387,7 +354,7 @@ impl AsyncTransformer {
         let condition = self.visit_node(node.condition());
         let incrementor = self.visit_node(node.incrementor());
         let statement = self.async_body_visit_embedded_statement(node.statement());
-        self.ec().factory().update_for_statement(
+        self.emit_context.factory().update_for_statement(
             node,
             visited_initializer,
             condition,
@@ -406,7 +373,7 @@ impl AsyncTransformer {
             return self.visit_each_child(node);
         }
         let expression = self.visit_node(node.expression());
-        let ec = self.ec();
+        let ec = self.emit_context;
         let yield_expr = ec
             .factory()
             .new_yield_expression(Node::NIL /*asteriskToken*/, expression);
@@ -416,176 +383,53 @@ impl AsyncTransformer {
     }
 
     // Go: transformers/estransforms/async.go:303 asyncTransformer.visitConstructorDeclaration
-    fn visit_constructor_declaration(&mut self, node: Node) -> Node {
-        let saved_lexical_arguments = self.lexical_arguments;
-        self.lexical_arguments = LexicalArgumentsInfo::default();
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let parameters = self.visit_parameters(node.parameter_list());
-        let body = self.transform_method_body(node);
-        let updated = self.ec().factory().update_constructor_declaration(
-            node,
-            modifiers,
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.lexical_arguments = saved_lexical_arguments;
-        updated
-    }
-
     // Go: transformers/estransforms/async.go:324 asyncTransformer.visitMethodDeclaration
-    /// visitMethodDeclaration visits a MethodDeclaration node.
-    ///
-    /// This function will be called when one of the following conditions are met:
-    /// - The node is marked as async
-    fn visit_method_declaration(&mut self, node: Node) -> Node {
-        let function_flags = get_function_flags(node);
-        let saved_lexical_arguments = self.lexical_arguments;
-        self.lexical_arguments = LexicalArgumentsInfo::default();
-
-        let parameters;
-        let body;
-        if function_flags.intersects(FunctionFlags::ASYNC) {
-            parameters = self.transform_async_function_parameter_list(node);
-            body = self.transform_async_function_body(node, parameters);
-        } else {
-            parameters = self.visit_parameters(node.parameter_list());
-            body = self.transform_method_body(node);
-        }
-
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let updated = self.ec().factory().update_method_declaration(
-            node,
-            modifiers,
-            node.asterisk_token(),
-            node.name(),
-            Node::NIL,     /*postfixToken*/
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.lexical_arguments = saved_lexical_arguments;
-        updated
-    }
-
     // Go: transformers/estransforms/async.go:356 asyncTransformer.visitGetAccessorDeclaration
-    fn visit_get_accessor_declaration(&mut self, node: Node) -> Node {
-        let saved_lexical_arguments = self.lexical_arguments;
-        self.lexical_arguments = LexicalArgumentsInfo::default();
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let parameters = self.visit_parameters(node.parameter_list());
-        let body = self.transform_method_body(node);
-        let updated = self.ec().factory().update_get_accessor_declaration(
-            node,
-            modifiers,
-            node.name(),
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.lexical_arguments = saved_lexical_arguments;
-        updated
-    }
-
     // Go: transformers/estransforms/async.go:374 asyncTransformer.visitSetAccessorDeclaration
-    fn visit_set_accessor_declaration(&mut self, node: Node) -> Node {
-        let saved_lexical_arguments = self.lexical_arguments;
-        self.lexical_arguments = LexicalArgumentsInfo::default();
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let parameters = self.visit_parameters(node.parameter_list());
-        let body = self.transform_method_body(node);
-        let updated = self.ec().factory().update_set_accessor_declaration(
-            node,
-            modifiers,
-            node.name(),
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.lexical_arguments = saved_lexical_arguments;
-        updated
-    }
-
     // Go: transformers/estransforms/async.go:396 asyncTransformer.visitFunctionDeclaration
-    /// visitFunctionDeclaration visits a FunctionDeclaration node.
-    ///
-    /// This function will be called when one of the following conditions are met:
-    /// - The node is marked async
-    fn visit_function_declaration(&mut self, node: Node) -> Node {
-        let function_flags = get_function_flags(node);
+    // Go: transformers/estransforms/async.go:431 asyncTransformer.visitFunctionExpression
+    fn visit_function_like(&mut self, node: Node) -> Node {
         let saved_lexical_arguments = self.lexical_arguments;
         self.lexical_arguments = LexicalArgumentsInfo::default();
-
-        let parameters;
-        let body;
-        if function_flags.intersects(FunctionFlags::ASYNC) {
-            parameters = self.transform_async_function_parameter_list(node);
-            body = self.transform_async_function_body(node, parameters);
-        } else {
-            parameters = self.visit_parameters(node.parameter_list());
-            body = self.visit_function_body(node.body());
-        }
-
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_node(node.name());
-        let updated = self.ec().factory().update_function_declaration(
-            node,
-            modifiers,
-            node.asterisk_token(),
-            name,
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
+        let updated = self.update_function_like(node);
         self.lexical_arguments = saved_lexical_arguments;
         updated
     }
 
-    // Go: transformers/estransforms/async.go:431 asyncTransformer.visitFunctionExpression
-    /// visitFunctionExpression visits a FunctionExpression node.
-    ///
-    /// This function will be called when one of the following conditions are met:
-    /// - The node is marked async
-    fn visit_function_expression(&mut self, node: Node) -> Node {
-        let function_flags = get_function_flags(node);
-        let saved_lexical_arguments = self.lexical_arguments;
-        self.lexical_arguments = LexicalArgumentsInfo::default();
-
+    /// The body of the functions above and of `visit_arrow_function`, without
+    /// the restore of the lexical arguments.
+    fn update_function_like(&mut self, node: Node) -> Node {
+        let is_function = is_function_expression_or_arrow_function(node)
+            || node.kind() == SyntaxKind::FunctionDeclaration;
         let parameters;
         let body;
-        if function_flags.intersects(FunctionFlags::ASYNC) {
+        if get_function_flags(node).intersects(FunctionFlags::ASYNC) {
             parameters = self.transform_async_function_parameter_list(node);
             body = self.transform_async_function_body(node, parameters);
         } else {
             parameters = self.visit_parameters(node.parameter_list());
-            body = self.visit_function_body(node.body());
+            body = if is_function {
+                self.visit_function_body(node.body())
+            } else {
+                self.transform_method_body(node)
+            };
         }
 
         let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_node(node.name());
-        let updated = self.ec().factory().update_function_expression(
+        // The name of a class element is not visited.
+        let name = if is_function {
+            self.visit_node(node.name())
+        } else {
+            node.name()
+        };
+        self.emit_context.factory().update_function_like(
             node,
             modifiers,
             node.asterisk_token(),
             name,
-            NodeList::NIL, /*typeParameters*/
             parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
             body,
-        );
-        self.lexical_arguments = saved_lexical_arguments;
-        updated
+        )
     }
 
     // Go: transformers/estransforms/async.go:466 asyncTransformer.visitArrowFunction
@@ -599,44 +443,13 @@ impl AsyncTransformer {
         // returns false for `arguments` in static blocks (since the binding doesn't exist due to
         // the error), so the async transform leaves them untouched.
         if self
-            .ec()
+            .emit_context
             .emit_flags(node)
             .intersects(EmitFlags::NO_LEXICAL_ARGUMENTS)
         {
-            let saved_lexical_arguments = self.lexical_arguments;
-            self.lexical_arguments = LexicalArgumentsInfo::default();
-            let result = self.visit_arrow_function_worker(node);
-            self.lexical_arguments = saved_lexical_arguments;
-            return result;
+            return self.visit_function_like(node);
         }
-        self.visit_arrow_function_worker(node)
-    }
-
-    /// The body of Go `visitArrowFunction` after the deferred restore.
-    fn visit_arrow_function_worker(&mut self, node: Node) -> Node {
-        let function_flags = get_function_flags(node);
-
-        let parameters;
-        let body;
-        if function_flags.intersects(FunctionFlags::ASYNC) {
-            parameters = self.transform_async_function_parameter_list(node);
-            body = self.transform_async_function_body(node, parameters);
-        } else {
-            parameters = self.visit_parameters(node.parameter_list());
-            body = self.visit_function_body(node.body());
-        }
-
-        let modifiers = self.visit_modifiers(node.modifiers());
-        self.ec().factory().update_arrow_function(
-            node,
-            modifiers,
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            node.equals_greater_than_token(),
-            body,
-        )
+        self.update_function_like(node)
     }
 
     // Go: transformers/estransforms/async.go:502 asyncTransformer.recordDeclarationName
@@ -674,12 +487,13 @@ impl AsyncTransformer {
         node: Node,
         has_receiver: bool,
     ) -> Node {
+        let f = self.emit_context.factory();
         self.hoist_variable_declaration_list(node);
 
-        let mut variables: Vec<Node> = Vec::new();
+        let mut variables = Nodes::new();
         for decl in node.declarations().nodes().iter() {
             if decl.initializer().is_some() {
-                variables.push(decl);
+                variables.push(f, decl);
             }
         }
 
@@ -687,7 +501,7 @@ impl AsyncTransformer {
             if has_receiver {
                 let name = node.declarations().nodes().get(0).name();
                 let target = if is_binding_pattern(name) {
-                    convert_binding_pattern_to_assignment_pattern(&self.ec(), name)
+                    convert_binding_pattern_to_assignment_pattern(self.emit_context, name)
                 } else {
                     name
                 };
@@ -696,11 +510,11 @@ impl AsyncTransformer {
             return Node::NIL;
         }
 
-        let mut expressions: Vec<Node> = Vec::new();
+        let mut expressions = Nodes::new();
         for variable in variables {
-            expressions.push(self.transform_initialized_variable(variable));
+            expressions.push(f, self.transform_initialized_variable(variable));
         }
-        self.ec().factory().inline_expressions(&expressions)
+        f.inline_expressions(&expressions)
     }
 
     // Go: transformers/estransforms/async.go:556 asyncTransformer.hoistVariableDeclarationList
@@ -729,9 +543,9 @@ impl AsyncTransformer {
 
     // Go: transformers/estransforms/async.go:578 asyncTransformer.transformInitializedVariable
     fn transform_initialized_variable(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let target = if is_binding_pattern(node.name()) {
-            convert_binding_pattern_to_assignment_pattern(&ec, node.name())
+            convert_binding_pattern_to_assignment_pattern(ec, node.name())
         } else {
             node.name()
         };
@@ -811,7 +625,7 @@ impl AsyncTransformer {
         let saved = self.save_super_access();
         self.reset_super_access();
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         ec.start_variable_environment();
         let mut updated = self.visit_function_body(node.body());
@@ -854,12 +668,10 @@ impl AsyncTransformer {
 
     // Go: transformers/estransforms/async.go:658 asyncTransformer.createCaptureArgumentsStatement
     fn create_capture_arguments_statement(&self) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
-        let variable = f.new_variable_declaration(
+        let variable = f.new_plain_variable(
             self.lexical_arguments.binding,
-            Node::NIL,
-            Node::NIL,
             f.new_identifier("arguments"),
         );
         let decl_list =
@@ -874,12 +686,12 @@ impl AsyncTransformer {
 
     // Go: transformers/estransforms/async.go:671 asyncTransformer.transformAsyncFunctionParameterList
     fn transform_async_function_parameter_list(&mut self, node: Node) -> NodeList {
-        if is_simple_parameter_list(&node.parameters().to_vec()) {
+        if is_simple_parameter_list(&node.parameters()) {
             return self.visit_parameters(node.parameter_list());
         }
 
         let f = self.emit_context.factory();
-        let mut new_parameters: Vec<Node> = Vec::new();
+        let mut new_parameters = Nodes::new();
         for param in node.parameters().iter() {
             if param.initializer().is_some() || param.dot_dot_dot_token().is_some() {
                 // for an arrow function, capture the remaining arguments in a rest parameter.
@@ -888,45 +700,28 @@ impl AsyncTransformer {
                     let rest_parameter = f.new_parameter_declaration(
                         ModifierList::NIL,
                         f.new_token(SyntaxKind::DotDotDotToken),
-                        f.new_unique_name_ex(
-                            "args",
-                            AutoGenerateOptions {
-                                flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-                                ..Default::default()
-                            },
-                        ),
+                        f.new_unique_name_ex("args", reserved_in_nested_scopes()),
                         Node::NIL,
                         Node::NIL,
                         Node::NIL,
                     );
-                    new_parameters.push(rest_parameter);
+                    new_parameters.push(f, rest_parameter);
                 }
                 break;
             }
             // for arrow functions we capture fixed parameters to forward to `__awaiter`. For all other functions
             // we add fixed parameters to preserve the function's `length` property.
-            let new_parameter = f.new_parameter_declaration(
-                ModifierList::NIL,
-                Node::NIL,
-                f.new_generated_name_for_node_ex(
-                    param.name(),
-                    AutoGenerateOptions {
-                        flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-                        ..Default::default()
-                    },
-                ),
-                Node::NIL,
-                Node::NIL,
-                Node::NIL,
+            let new_parameter = f.new_plain_parameter(
+                f.new_generated_name_for_node_ex(param.name(), reserved_in_nested_scopes()),
             );
-            new_parameters.push(new_parameter);
+            new_parameters.push(f, new_parameter);
         }
         f.new_node_list_with_loc(&new_parameters, node.parameter_list().loc())
     }
 
     // Go: transformers/estransforms/async.go:712 asyncTransformer.transformAsyncFunctionBody
     fn transform_async_function_body(&mut self, node: Node, outer_parameters: NodeList) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let is_arrow = node.kind() == SyntaxKind::ArrowFunction;
         let saved = self.save_super_access();
@@ -935,7 +730,7 @@ impl AsyncTransformer {
         }
 
         let mut inner_parameters = NodeList::NIL;
-        if !is_simple_parameter_list(&node.parameters().to_vec()) {
+        if !is_simple_parameter_list(&node.parameters()) {
             inner_parameters = self.visit_parameters(node.parameter_list());
         }
 
@@ -953,7 +748,7 @@ impl AsyncTransformer {
             if is_arrow {
                 // `node` does not have a simple parameter list, so `outerParameters` refers to placeholders that are
                 // forwarded to `innerParameters`, matching how they are introduced in `transformAsyncFunctionParameterList`.
-                let mut parameter_bindings: Vec<Node> = Vec::new();
+                let mut parameter_bindings = Nodes::new();
                 let outer_nodes = outer_parameters.nodes();
                 let outer_len = outer_nodes.len();
                 for (i, original_parameter) in node.parameters().iter().enumerate() {
@@ -964,13 +759,12 @@ impl AsyncTransformer {
                     if original_parameter.initializer().is_some()
                         || original_parameter.dot_dot_dot_token().is_some()
                     {
-                        parameter_bindings.push(f.new_spread_element(outer_parameter.name()));
+                        parameter_bindings.push(f, f.new_spread_element(outer_parameter.name()));
                         break;
                     }
-                    parameter_bindings.push(outer_parameter.name());
+                    parameter_bindings.push(f, outer_parameter.name());
                 }
-                arguments_expression =
-                    f.new_array_literal_expression(f.new_node_list(&parameter_bindings), false);
+                arguments_expression = f.new_array_of(&parameter_bindings, false);
             } else {
                 arguments_expression = f.new_identifier("arguments");
             }
@@ -1004,7 +798,7 @@ impl AsyncTransformer {
             && (self.captured_super_properties_len() > 0
                 || self.super_access.has_super_element_access);
         if emit_super_helpers {
-            inner_parameters = self.super_access.super_access_visit_nodes(inner_parameters);
+            inner_parameters = self.super_access.visit_nodes(inner_parameters);
             async_body = self
                 .super_access
                 .substitute_super_accesses_in_body(async_body);
@@ -1090,16 +884,16 @@ impl AsyncTransformer {
 
     // Go: transformers/estransforms/async.go:876 asyncTransformer.transformAsyncFunctionBodyWorker
     fn transform_async_function_body_worker(&mut self, body: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_block(body) {
-            let statements = self.with_visitor(Self::visit_async_body_node, |v| {
-                v.visit_nodes(body.statement_list())
-            });
+            let statements = self
+                .with(Self::visit_async_body_node)
+                .visit_nodes(body.statement_list());
             return f.update_block(body, statements, body.multi_line());
         }
         // Convert expression body to block body with return statement
-        let visited = self.with_visitor(Self::visit_async_body_node, |v| v.visit_node(body));
+        let visited = self.with(Self::visit_async_body_node).visit_node(body);
         let ret = f.new_return_statement(visited);
         set_node_loc(ret, body.loc());
         let list = f.new_node_list_with_loc(&[ret], body.loc());

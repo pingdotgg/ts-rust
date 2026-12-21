@@ -2,16 +2,12 @@
 
 use crate::api::prelude::*;
 
-use crate::frontend::json::{
-    JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_unmarshal_decode,
-};
-use crate::frontend::json_ext::{
-    AnyValue, JsonValue, marshal_field, unmarshal_int_as, unmarshal_root, unmarshal_struct_fields,
-    write_object_end, write_object_start,
-};
+use crate::frontend::json::UnmarshalerFrom;
+use crate::frontend::json_ext::{AnyValue, JsonValue, unmarshal_root};
 use crate::frontend::vfs::{Entries, FileInfo, FileMode, Fs, FsError};
 use crate::gostd::{Context, GoError, errors};
 use crate::ipc::Conn;
+use goport_util::json_struct;
 use std::time::{Duration, SystemTime};
 
 // Go: callbackfs.go:24 callbackFS
@@ -130,22 +126,10 @@ struct CallbackResponse {
     value: JsonValue,
 }
 
-impl UnmarshalerFrom for CallbackResponse {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.callbackResponse", |name, dec| {
-            match name {
-                "kind" => json_unmarshal_decode(dec, &mut self.kind)?,
-                "value" => json_unmarshal_decode(dec, &mut self.value)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = CallbackResponse::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" "callbackResponse" CallbackResponse {
+    kind: "kind" plain,
+    value: "value" plain,
+});
 
 // Go: callbackfs.go:132 decodeCallbackResponse (ts#64447)
 fn decode_callback_response(name: &str, result: &[u8]) -> CallbackResponse {
@@ -191,27 +175,11 @@ struct RawEntries {
     symlinks: Option<Vec<String>>,
 }
 
-impl UnmarshalerFrom for RawEntries {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(
-            dec,
-            r#"struct { Files []string "json:\"files\""; Directories []string "json:\"directories\""; Symlinks []string "json:\"symlinks\"" }"#,
-            |name, dec| {
-                match name {
-                    "files" => json_unmarshal_decode(dec, &mut self.files)?,
-                    "directories" => json_unmarshal_decode(dec, &mut self.directories)?,
-                    "symlinks" => json_unmarshal_decode(dec, &mut self.symlinks)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            },
-        )?;
-        if !is_object {
-            *self = RawEntries::default();
-        }
-        Ok(())
-    }
-}
+json_struct!(struct r#"struct { Files []string "json:\"files\""; Directories []string "json:\"directories\""; Symlinks []string "json:\"symlinks\"" }"# RawEntries {
+    files: "files" plain,
+    directories: "directories" plain,
+    symlinks: "symlinks" plain,
+});
 
 // Go: the anonymous `struct { Mode uint32; Size int64; MTime string }`
 // (with JSON tags) in Stat (ts#64447).
@@ -222,27 +190,11 @@ struct RawStat {
     mtime: String,
 }
 
-impl UnmarshalerFrom for RawStat {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(
-            dec,
-            r#"struct { Mode uint32 "json:\"mode\""; Size int64 "json:\"size\""; MTime string "json:\"mtime\"" }"#,
-            |name, dec| {
-                match name {
-                    "mode" => json_unmarshal_decode(dec, &mut self.mode)?,
-                    "size" => self.size = unmarshal_int_as(dec, "int64")?,
-                    "mtime" => json_unmarshal_decode(dec, &mut self.mtime)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            },
-        )?;
-        if !is_object {
-            *self = RawStat::default();
-        }
-        Ok(())
-    }
-}
+json_struct!(struct r#"struct { Mode uint32 "json:\"mode\""; Size int64 "json:\"size\""; MTime string "json:\"mtime\"" }"# RawStat {
+    mode: "mode" plain,
+    size: "size" plain,
+    mtime: "mtime" plain,
+});
 
 // Go: the anonymous `struct { Path string; Data string }` in WriteFile
 // (tsgo#4699).
@@ -252,16 +204,10 @@ struct WriteFilePayload {
     data: String,
 }
 
-impl MarshalerTo for WriteFilePayload {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "path", &self.path)?;
-        marshal_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!(struct WriteFilePayload {
+    path: "path" plain,
+    data: "data" plain,
+});
 
 impl CallbackFS {
     // Go: callbackfs.go:104 SetConnection
@@ -282,7 +228,7 @@ impl CallbackFS {
     // Go: callbackfs.go:115 call
     // call invokes a callback on the client and returns the result.
     // PORT: Go `arg any` is any value that marshals (`AnyValue`).
-    fn call(&self, name: &str, arg: impl AnyValue) -> Result<Vec<u8>, GoError> {
+    fn call(&self, name: &str, arg: AnyValue) -> Result<Vec<u8>, GoError> {
         let conn = self.conn.borrow().clone();
         let Some(conn) = conn else {
             return Err(errors::new(format!(
@@ -297,14 +243,14 @@ impl CallbackFS {
             .borrow()
             .clone()
             .expect("CallbackFS: ctx is set with conn");
-        let result = conn.call(&ctx, name, Some(Box::new(arg)))?;
+        let result = conn.call(&ctx, name, Some(arg))?;
         Ok(result.0)
     }
 
     // Go `fs.call(name, arg)` then `decodeCallbackResponse`, panicking on a
     // call error (every read operation does this).
     fn call_decoded(&self, name: &str, path: &str) -> CallbackResponse {
-        let result = match self.call(name, path.to_string()) {
+        let result = match self.call(name, AnyValue::new(path.to_string())) {
             Ok(result) => result,
             Err(err) => panic_error(&err),
         };
@@ -617,7 +563,7 @@ impl Fs for CallbackFS {
                 data: data.to_string(),
             };
 
-            let result = match self.call(CALLBACK_WRITE_FILE, payload) {
+            let result = match self.call(CALLBACK_WRITE_FILE, AnyValue::new(payload)) {
                 Ok(result) => result,
                 Err(err) => return Err(FsError::Other(err.error())),
             };
@@ -657,7 +603,7 @@ impl Fs for CallbackFS {
         self.panic_if_error(CALLBACK_REMOVE_FILE);
         // ts#64158
         if self.is_enabled(CALLBACK_REMOVE_FILE) {
-            let result = match self.call(CALLBACK_REMOVE_FILE, path.to_string()) {
+            let result = match self.call(CALLBACK_REMOVE_FILE, AnyValue::new(path.to_string())) {
                 Ok(result) => result,
                 Err(err) => return Err(FsError::Other(err.error())),
             };
@@ -827,7 +773,7 @@ mod callbackfs_tests {
             &self,
             _ctx: &Context,
             method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<JsonValue, GoError> {
             let response = self.responses.borrow().get(method).copied();
             Ok(JsonValue(response.unwrap_or("").as_bytes().to_vec()))
@@ -836,7 +782,7 @@ mod callbackfs_tests {
             &self,
             _ctx: &Context,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -920,7 +866,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:105 TestNodeFileModeToGoFileMode
+    // Go: callbackfs_test.go:102 TestNodeFileModeToGoFileMode
     fn check_node_file_mode(node: u32, go_mode: FileMode) {
         let got = node_file_mode_to_go_file_mode(node);
         assert_eq!(
@@ -960,7 +906,7 @@ mod callbackfs_tests {
         check_node_file_mode(0o104755, FileMode::SETUID | FileMode(0o755));
     }
 
-    // Go: callbackfs_test.go:131 TestCallbackFSWriteFilePassthrough
+    // Go: callbackfs_test.go:127 TestCallbackFSWriteFilePassthrough
     #[test]
     fn test_callback_fs_write_file_passthrough() {
         let base = MapFs::new(&[], true);
@@ -990,7 +936,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:161 TestCallbackFSWriteFileNoop
+    // Go: callbackfs_test.go:159 TestCallbackFSWriteFileNoop
     #[test]
     fn test_callback_fs_write_file_noop() {
         let base = MapFs::new(&[], true);
@@ -1003,7 +949,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:175 TestCallbackFSPerCallFakeStat
+    // Go: callbackfs_test.go:173 TestCallbackFSPerCallFakeStat
     #[test]
     fn test_callback_fs_per_call_fake_stat() {
         let base = MapFs::new(&[], true);
@@ -1028,7 +974,7 @@ mod callbackfs_tests {
         assert!(!info.is_dir(), "{info:?}");
     }
 
-    // Go: callbackfs_test.go:194 TestCallbackFSPerCallIdentityRealpath
+    // Go: callbackfs_test.go:192 TestCallbackFSPerCallIdentityRealpath
     #[test]
     fn test_callback_fs_per_call_identity_realpath() {
         let base = MapFs::new(&[], true);
@@ -1041,7 +987,7 @@ mod callbackfs_tests {
         assert_eq!(fs.realpath("/virtual.ts"), "/virtual.ts", "want identity");
     }
 
-    // Go: callbackfs_test.go:209 TestCallbackFSError
+    // Go: callbackfs_test.go:208 TestCallbackFSError
     #[test]
     fn test_callback_fs_error() {
         let names = [
@@ -1087,7 +1033,7 @@ mod callbackfs_tests {
         );
     }
 
-    // Go: callbackfs_test.go:249 TestCallbackFSRemoveFileNoop
+    // Go: callbackfs_test.go:248 TestCallbackFSRemoveFileNoop
     #[test]
     fn test_callback_fs_remove_file_noop() {
         let base = MapFs::new(&[("/retained.ts", "content")], true);

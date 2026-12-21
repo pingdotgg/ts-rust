@@ -42,7 +42,7 @@ pub struct InheritanceInfo {
 }
 
 impl Checker {
-    // Go: checker/checker.go:4916 checkIndexConstraintForProperty
+    // Go: checker/checker.go:4936 checkIndexConstraintForProperty
     pub fn check_index_constraint_for_property(
         &mut self,
         t: TypeId,
@@ -50,7 +50,7 @@ impl Checker {
         prop_name_type: TypeId,
         prop_type: TypeId,
     ) {
-        let declaration = self.sym(prop).value_declaration;
+        let declaration = prop.value_declaration();
         let name = get_name_of_declaration(declaration);
         if name.is_some() && is_private_identifier(name) {
             return;
@@ -59,11 +59,11 @@ impl Checker {
         if index_infos.is_empty() {
             return;
         }
-        let t_symbol = self.ty(t).symbol;
+        let t_symbol = t.symbol();
         let mut interface_declaration = Node::NIL;
-        if self.ty(t).object_flags.intersects(ObjectFlags::INTERFACE) {
+        if t.object_flags().intersects(ObjectFlags::INTERFACE) {
             interface_declaration =
-                get_declaration_of_kind(&self.symbols, t_symbol, SyntaxKind::InterfaceDeclaration);
+                get_declaration_of_kind(t_symbol, SyntaxKind::InterfaceDeclaration);
         }
         let mut prop_declaration = Node::NIL;
         if declaration.is_some() && is_binary_expression(declaration)
@@ -76,9 +76,9 @@ impl Checker {
             local_prop_declaration = declaration;
         }
         for info in index_infos {
-            let info_declaration = self.index_info(info).declaration;
-            let info_key_type = self.index_info(info).key_type;
-            let info_value_type = self.index_info(info).value_type;
+            let info_declaration = info.declaration();
+            let info_key_type = info.key_type();
+            let info_value_type = info.value_type();
             let mut local_index_declaration = Node::NIL;
             if info_declaration.is_some() {
                 let decl_symbol = self.get_symbol_of_declaration(info_declaration);
@@ -95,10 +95,10 @@ impl Checker {
                 local_index_declaration
             };
             if error_node.is_nil() && interface_declaration.is_some() {
-                let prop_name = self.sym(prop).name.clone();
+                let prop_name = prop.name();
                 let mut some = false;
                 for base in self.get_base_types(t) {
-                    if self.get_property_of_object_type(base, &prop_name).is_some()
+                    if self.get_property_of_object_type(base, prop_name).is_some()
                         && self.get_index_type_of_type(base, info_key_type).is_some()
                     {
                         some = true;
@@ -132,24 +132,24 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:4962 checkIndexConstraintForIndexSignature
+    // Go: checker/checker.go:4982 checkIndexConstraintForIndexSignature
     pub fn check_index_constraint_for_index_signature(
         &mut self,
         t: TypeId,
         check_info: IndexInfoId,
     ) {
-        let declaration = self.index_info(check_info).declaration;
-        let check_key_type = self.index_info(check_info).key_type;
-        let check_value_type = self.index_info(check_info).value_type;
+        let declaration = check_info.declaration();
+        let check_key_type = check_info.key_type();
+        let check_value_type = check_info.value_type();
         let index_infos = self.get_applicable_index_infos(t, check_key_type);
         if index_infos.is_empty() {
             return;
         }
-        let t_symbol = self.ty(t).symbol;
+        let t_symbol = t.symbol();
         let mut interface_declaration = Node::NIL;
-        if self.ty(t).object_flags.intersects(ObjectFlags::INTERFACE) {
+        if t.object_flags().intersects(ObjectFlags::INTERFACE) {
             interface_declaration =
-                get_declaration_of_kind(&self.symbols, t_symbol, SyntaxKind::InterfaceDeclaration);
+                get_declaration_of_kind(t_symbol, SyntaxKind::InterfaceDeclaration);
         }
         let mut local_check_declaration = Node::NIL;
         if declaration.is_some() {
@@ -162,9 +162,9 @@ impl Checker {
             if info == check_info {
                 continue;
             }
-            let info_declaration = self.index_info(info).declaration;
-            let info_key_type = self.index_info(info).key_type;
-            let info_value_type = self.index_info(info).value_type;
+            let info_declaration = info.declaration();
+            let info_key_type = info.key_type();
+            let info_value_type = info.value_type();
             let mut local_index_declaration = Node::NIL;
             if info_declaration.is_some() {
                 let decl_symbol = self.get_symbol_of_declaration(info_declaration);
@@ -210,41 +210,33 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:4999 checkClassOrInterfaceForDuplicateIndexSignatures
+    // Go: checker/checker.go:5019 checkClassOrInterfaceForDuplicateIndexSignatures
     pub fn check_class_or_interface_for_duplicate_index_signatures(&mut self, node: Node) {
         // Only check the type once
         let symbol = self.get_symbol_of_declaration(node);
-        if !self
-            .declared_type_links
-            .get(symbol)
-            .index_signatures_checked
-        {
-            self.declared_type_links
-                .get(symbol)
-                .index_signatures_checked = true;
+        if self.first_check(Once::IndexSignatures, symbol) {
             self.check_type_for_duplicate_index_signatures(node);
         }
     }
 
-    // Go: checker/checker.go:5007 checkTypeForDuplicateIndexSignatures
+    // Go: checker/checker.go:5027 checkTypeForDuplicateIndexSignatures
     pub fn check_type_for_duplicate_index_signatures(&mut self, node: Node) {
         // TypeScript 1.0 spec (April 2014)
         // 3.7.4: An object type can contain at most one string index signature and one numeric index signature.
         // 8.5: A class declaration can have at most one string index member declaration and one numeric index member declaration
         let node_symbol = self.get_symbol_of_declaration(node);
         let index_symbol = self.get_index_symbol(node_symbol);
-        if index_symbol.is_nil() || self.sym(index_symbol).declarations.len() <= 1 {
+        if index_symbol.is_nil() || index_symbol.declarations().len() <= 1 {
             return;
         }
         // PORT: Go map iteration order is random; IndexMap keeps first-seen order.
         let mut index_signature_map: IndexMap<TypeId, Vec<Node>> = IndexMap::new();
-        for declaration in self.sym(index_symbol).declarations.clone() {
+        for declaration in index_symbol.declarations() {
             if is_index_signature_declaration(declaration) {
                 let parameters = declaration.parameters();
                 if parameters.len() == 1 && parameters.get(0).type_().is_some() {
                     let param_type = self.get_type_from_type_node(parameters.get(0).type_());
-                    let distributed = self.ty(param_type).distributed();
-                    for t in distributed {
+                    for t in param_type.distributed() {
                         index_signature_map.entry(t).or_default().push(declaration);
                     }
                 }
@@ -265,7 +257,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5036 checkPropertyInitialization
+    // Go: checker/checker.go:5056 checkPropertyInitialization
     pub fn check_property_initialization(&mut self, node: Node) {
         if !self.strict_null_checks
             || !self.strict_property_initialization
@@ -286,7 +278,7 @@ impl Checker {
                 {
                     let member_symbol = self.get_symbol_of_declaration(member);
                     let t = self.get_type_of_symbol(member_symbol);
-                    if !(self.ty(t).flags.intersects(TypeFlags::ANY_OR_UNKNOWN)
+                    if !(t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
                         || self.contains_undefined_type(t))
                     {
                         if constructor.is_nil()
@@ -308,7 +300,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5059 isPropertyWithoutInitializer
+    // Go: checker/checker.go:5079 isPropertyWithoutInitializer
     pub fn is_property_without_initializer(&self, node: Node) -> bool {
         is_property_declaration(node)
             && !has_abstract_modifier(node)
@@ -316,7 +308,7 @@ impl Checker {
             && node.initializer().is_nil()
     }
 
-    // Go: checker/checker.go:5063 isPropertyInitializedInStaticBlocks
+    // Go: checker/checker.go:5083 isPropertyInitializedInStaticBlocks
     pub fn is_property_initialized_in_static_blocks(
         &mut self,
         prop_name: Node,
@@ -337,7 +329,7 @@ impl Checker {
                 );
                 set_node_parent(reference.expression(), reference);
                 set_node_parent(reference, static_block);
-                set_node_flow_node(reference, static_block.return_flow_node());
+                reference.set_flow_node(static_block.return_flow_node());
                 let optional_type = self.get_optional_type(prop_type, false);
                 let flow_type = self.get_flow_type_of_reference_ex(
                     reference,
@@ -354,7 +346,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:5080 isPropertyInitializedInConstructor
+    // Go: checker/checker.go:5100 isPropertyInitializedInConstructor
     pub fn is_property_initialized_in_constructor(
         &mut self,
         prop_name: Node,
@@ -380,7 +372,7 @@ impl Checker {
         };
         set_node_parent(reference.expression(), reference);
         set_node_parent(reference, constructor);
-        set_node_flow_node(reference, constructor.return_flow_node());
+        reference.set_flow_node(constructor.return_flow_node());
         let optional_type = self.get_optional_type(prop_type, false);
         let flow_type = self.get_flow_type_of_reference_ex(
             reference,
@@ -392,7 +384,7 @@ impl Checker {
         !self.contains_undefined_type(flow_type)
     }
 
-    // Go: checker/checker.go:5094 checkInterfaceDeclaration
+    // Go: checker/checker.go:5114 checkInterfaceDeclaration
     pub fn check_interface_declaration(&mut self, node: Node) {
         if !self.check_grammar_modifiers(node) {
             self.check_grammar_interface_declaration(node);
@@ -412,24 +404,27 @@ impl Checker {
         // Check once per checker, but report on the first interface declaration,
         // independently of which declaration is checked first.
         // (ts#64566, Go N' checker.go:5110)
-        if !self.declared_type_links.get(symbol).interface_checked {
-            self.declared_type_links.get(symbol).interface_checked = true;
+        if self.first_check(Once::Interface, symbol) {
             let first_interface_declaration =
-                get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::InterfaceDeclaration);
+                get_declaration_of_kind(symbol, SyntaxKind::InterfaceDeclaration);
             let t = self.get_declared_type_of_symbol(symbol);
             let type_with_this = self.get_type_with_this_argument(t, TypeId::NIL, false);
             // run subsequent checks only if first set succeeded
             if self.check_inherited_properties_are_identical(t, first_interface_declaration.name())
             {
                 for base_type in self.get_base_types(t) {
-                    let this_type = self.ty(t).as_interface_type().this_type;
                     let base_with_this =
-                        self.get_type_with_this_argument(base_type, this_type, false);
+                        self.get_type_with_this_argument(base_type, t.this_type(), false);
+                    let message = if base_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+                        diag::Interface_0_cannot_extend_type_parameter_1
+                    } else {
+                        diag::Interface_0_incorrectly_extends_interface_1
+                    };
                     self.check_type_assignable_to(
                         type_with_this,
                         base_with_this,
                         first_interface_declaration.name(),
-                        Some(diag::Interface_0_incorrectly_extends_interface_1),
+                        Some(message),
                     );
                 }
                 self.check_index_constraints(t, symbol, false /*isStaticIndex*/);
@@ -450,22 +445,17 @@ impl Checker {
         self.register_for_unused_identifiers_check(node);
     }
 
-    // Go: checker/checker.go:5141 checkInheritedPropertiesAreIdentical
+    // Go: checker/checker.go:5165 checkInheritedPropertiesAreIdentical
     pub fn check_inherited_properties_are_identical(&mut self, t: TypeId, type_node: Node) -> bool {
         let base_types = self.get_base_types(t);
         if base_types.len() < 2 {
             return true;
         }
-        let mut seen: FxHashMap<String, InheritanceInfo> = FxHashMap::default();
-        // PORT: Go `c.resolveDeclaredMembers(t)` returns `t.AsInterfaceType()`;
-        // the declared members are read back from `t` after the call.
-        self.resolve_declared_members(t);
-        let declared_members = self.ty(t).as_interface_type().declared_members;
-        for (id, p) in self.symbols.entries(declared_members) {
+        let mut seen: FxHashMap<Name, InheritanceInfo> = FxHashMap::default();
+        for (id, p) in self.resolve_declared_members(t).members() {
             if self.is_named_member(p, &id) {
-                let name = self.sym(p).name.to_string();
                 seen.insert(
-                    name,
+                    p.name(),
                     InheritanceInfo {
                         prop: p,
                         containing_type: t,
@@ -475,15 +465,12 @@ impl Checker {
         }
         let mut identical = true;
         for base in base_types {
-            let this_type = self.ty(t).as_interface_type().this_type;
-            let base_with_this = self.get_type_with_this_argument(base, this_type, false);
-            let properties = self.get_properties_of_type(base_with_this);
-            for prop in properties {
-                let prop_name = self.sym(prop).name.to_string();
-                match seen.get(&prop_name).copied() {
+            let base_with_this = self.get_type_with_this_argument(base, t.this_type(), false);
+            for prop in self.get_properties_of_type(base_with_this) {
+                match seen.get(&prop.name()).copied() {
                     None => {
                         seen.insert(
-                            prop_name,
+                            prop.name(),
                             InheritanceInfo {
                                 prop,
                                 containing_type: base,
@@ -501,7 +488,7 @@ impl Checker {
                             let error_info = new_diagnostic_for_node(
                                 type_node,
                                 diag::Named_property_0_of_types_1_and_2_are_not_identical,
-                                args![self.symbol_to_string(prop), type_name1, type_name2],
+                                args![self.symbol_to_string(prop), &type_name1, &type_name2],
                             );
                             let t_name = self.type_to_string(t);
                             self.add_diagnostic(new_diagnostic_chain(
@@ -517,7 +504,7 @@ impl Checker {
         identical
     }
 
-    // Go: checker/checker.go:5173 isPropertyIdenticalTo
+    // Go: checker/checker.go:5197 isPropertyIdenticalTo
     pub fn is_property_identical_to(
         &mut self,
         source_prop: SymbolId,
@@ -530,7 +517,7 @@ impl Checker {
         ) != Ternary::FALSE
     }
 
-    // Go: checker/checker.go:5177 checkEnumDeclaration
+    // Go: checker/checker.go:5201 checkEnumDeclaration
     pub fn check_enum_declaration(&mut self, node: Node) {
         self.check_grammar_modifiers(node);
         self.check_collisions_for_declaration_name(node, node.name());
@@ -553,16 +540,12 @@ impl Checker {
         //
         // Only perform this check once per symbol
         let enum_symbol = self.get_symbol_of_declaration(node);
-        if !self.declared_type_links.get(enum_symbol).enum_checked {
-            self.declared_type_links.get(enum_symbol).enum_checked = true;
-            let declarations = self.sym(enum_symbol).declarations.clone();
+        if self.first_check(Once::Enum, enum_symbol) {
+            let declarations = enum_symbol.declarations();
             if declarations.len() > 1 {
                 // ts#64566 (Go N' checker.go:5202): the const test of the first enum declaration.
-                let first_enum_declaration = get_declaration_of_kind(
-                    &self.symbols,
-                    enum_symbol,
-                    SyntaxKind::EnumDeclaration,
-                );
+                let first_enum_declaration =
+                    get_declaration_of_kind(enum_symbol, SyntaxKind::EnumDeclaration);
                 let enum_is_const = is_enum_const(first_enum_declaration);
                 // check that const is placed\omitted on all enum declarations
                 for &decl in &declarations {
@@ -601,7 +584,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5229 checkEnumMember
+    // Go: checker/checker.go:5253 checkEnumMember
     pub fn check_enum_member(&mut self, node: Node) {
         if is_private_identifier(node.name()) {
             self.error(
@@ -620,7 +603,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5241 checkModuleDeclaration
+    // Go: checker/checker.go:5265 checkModuleDeclaration
     pub fn check_module_declaration(&mut self, node: Node) {
         let body = node.body();
         if body.is_some() {
@@ -674,7 +657,7 @@ impl Checker {
         self.check_exports_on_merged_declarations(node);
         let symbol = self.get_symbol_of_declaration(node);
         // The following checks only apply on a non-ambient instantiated module declaration.
-        if self.sym(symbol).flags.intersects(SymbolFlags::VALUE_MODULE)
+        if symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
             && !in_ambient_context
             && is_instantiated_module(node, self.compiler_options.should_preserve_const_enums())
         {
@@ -701,7 +684,14 @@ impl Checker {
                     args![flag_name],
                 );
             }
-            if self.sym(symbol).declarations.len() > 1 {
+            // PERF: a namespace can have a declaration in each file, so the
+            // flags of the symbol say first if there can be a class or function
+            // (`EXPORT_VALUE` stands for an exported one in the local symbol).
+            if symbol.declarations().len() > 1
+                && symbol.flags().intersects(
+                    SymbolFlags::CLASS | SymbolFlags::FUNCTION | SymbolFlags::EXPORT_VALUE,
+                )
+            {
                 let first_non_ambient_class_or_func =
                     self.get_first_non_ambient_class_or_function_declaration(symbol);
                 if first_non_ambient_class_or_func.is_some() {
@@ -755,7 +745,7 @@ impl Checker {
                 // - augmentation for some external module is applied if symbol for augmentation is merged (it was combined with target module).
                 let check_body = is_global_augmentation || {
                     let s = self.get_symbol_of_declaration(node);
-                    self.sym(s).flags.intersects(SymbolFlags::TRANSIENT)
+                    s.flags().intersects(SymbolFlags::TRANSIENT)
                 };
                 if check_body && node.body().is_some() {
                     for statement in node.body().statements() {
@@ -796,7 +786,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5338 checkImportAttributesType
+    // Go: checker/checker.go:5362 checkImportAttributesType
     pub fn check_import_attributes_type(&mut self, attributes: Node) {
         self.check_grammar_import_attributes_type(attributes);
         self.check_source_element(attributes);
@@ -813,7 +803,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5348 getTypeOfModuleDeclarationImportAttributes
+    // Go: checker/checker.go:5372 getTypeOfModuleDeclarationImportAttributes
     pub fn get_type_of_module_declaration_import_attributes(&mut self, attributes: Node) -> TypeId {
         if attributes.is_nil() {
             return self.empty_object_type;
@@ -821,17 +811,16 @@ impl Checker {
         self.get_type_from_type_node(attributes)
     }
 
-    // Go: checker/checker.go:5355 getTypeOfModuleImportAttributes
+    // Go: checker/checker.go:5379 getTypeOfModuleImportAttributes
     pub fn get_type_of_module_import_attributes(&mut self, symbol: SymbolId) -> TypeId {
-        if let Some(&t) = self.module_import_attributes_types.get(&symbol) {
-            return t;
+        let mut result = self.get(ModuleImportAttributes(symbol));
+        if result.is_some() {
+            return result;
         }
-        let result;
-        let module_decl = self
-            .sym(symbol)
-            .declarations
-            .iter()
-            .copied()
+        let frame = self.begin_fact(ModuleImportAttributes(symbol));
+        let module_decl = symbol
+            .declarations()
+            .into_iter()
             .find(|&d| is_module_with_string_literal_name(d))
             .unwrap_or(Node::NIL);
         if module_decl.is_nil() {
@@ -840,17 +829,15 @@ impl Checker {
             result =
                 self.get_type_of_module_declaration_import_attributes(module_decl.attributes());
         }
-        self.module_import_attributes_types.insert(symbol, result);
-        result
+        self.finish(frame, ModuleImportAttributes(symbol), result)
     }
 }
 
 impl Checker {
-    // Go: checker/checker.go:5375 getFirstNonAmbientClassOrFunctionDeclaration
-    // PORT: package-level Go function that reads symbol data, so it is a
-    // `Checker` method per the contract.
+    // Go: checker/checker.go:5399 getFirstNonAmbientClassOrFunctionDeclaration
+    // PORT: a Go package function.
     pub fn get_first_non_ambient_class_or_function_declaration(&self, symbol: SymbolId) -> Node {
-        for &declaration in &self.sym(symbol).declarations {
+        for declaration in symbol.declarations() {
             if (is_class_declaration(declaration)
                 || is_function_declaration(declaration) && node_is_present(declaration.body()))
                 && !declaration.flags().intersects(NodeFlags::AMBIENT)
@@ -861,7 +848,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:5384 getIsolatedModulesLikeFlagName
+    // Go: checker/checker.go:5408 getIsolatedModulesLikeFlagName
     pub fn get_isolated_modules_like_flag_name(&self) -> String {
         if self.compiler_options.verbatim_module_syntax.is_true() {
             "verbatimModuleSyntax".to_string()
@@ -870,7 +857,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5388 checkModuleAugmentationElement
+    // Go: checker/checker.go:5412 checkModuleAugmentationElement
     pub fn check_module_augmentation_element(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::VariableStatement => {
@@ -904,6 +891,10 @@ impl Checker {
             }
             SyntaxKind::BindingElement | SyntaxKind::VariableDeclaration => {
                 let name = node.name();
+                if name.is_nil() {
+                    // An empty place in an array pattern. Go reads `name.Kind`.
+                    crate::core::go_nil_dereference_at(0x0);
+                }
                 if is_binding_pattern(name) {
                     for el in name.elements() {
                         // mark individual names in binding pattern
@@ -915,7 +906,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5416 checkImportDeclaration
+    // Go: checker/checker.go:5440 checkImportDeclaration
     pub fn check_import_declaration(&mut self, node: Node) {
         // Grammar checking
         let diagnostic = if is_in_js_file(node) {
@@ -1032,7 +1023,7 @@ impl Checker {
         self.check_import_attributes(node);
     }
 
-    // Go: checker/checker.go:5485 checkExternalImportOrExportDeclaration
+    // Go: checker/checker.go:5509 checkExternalImportOrExportDeclaration
     pub fn check_external_import_or_export_declaration(&mut self, node: Node) -> bool {
         let module_name = get_external_module_name(node);
         if module_name.is_nil() || node_is_missing(module_name) {
@@ -1043,35 +1034,9 @@ impl Checker {
             self.error(module_name, diag::String_literal_expected, args![]);
             return false;
         }
-        let in_ambient_external_module =
-            is_module_block(node.parent()) && is_ambient_module(node.parent().parent());
-        if !is_source_file(node.parent()) && !in_ambient_external_module {
-            self.error(
-                module_name,
-                if is_export_declaration(node) {
-                    diag::Export_declarations_are_not_permitted_in_a_namespace
-                } else {
-                    diag::Import_declarations_in_a_namespace_cannot_reference_a_module
-                },
-                args![],
-            );
+        if let Some((location, message)) = misplaced_module_error(node, module_name) {
+            self.error(location, message, args![]);
             return false;
-        }
-        if in_ambient_external_module && is_external_module_name_relative(module_name.text()) {
-            // we have already reported errors on top level imports/exports in external module augmentations in checkModuleDeclaration
-            // no need to do this again.
-            if !is_top_level_in_external_module_augmentation(node) {
-                // TypeScript 1.0 spec (April 2013): 12.1.6
-                // An ExternalImportDeclaration in an AmbientExternalModuleDeclaration may reference
-                // other external modules only through top - level external module names.
-                // Relative external module names are not permitted.
-                self.error(
-                    node,
-                    diag::Import_or_export_declaration_in_an_ambient_module_declaration_cannot_reference_module_through_relative_module_name,
-                    args![],
-                );
-                return false;
-            }
         }
         if !is_import_equals_declaration(node) {
             let attributes = get_import_attributes(node);
@@ -1084,8 +1049,8 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:5523 checkImportBinding
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per import
+    // Go: checker/checker.go:5547 checkImportBinding
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs once per import
     // binding.
     #[inline(never)]
     pub fn check_import_binding(&mut self, node: Node) {
@@ -1102,7 +1067,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5535 checkModuleExportName
+    // Go: checker/checker.go:5559 checkModuleExportName
     pub fn check_module_export_name(&mut self, name: Node, allow_string_literal: bool) {
         if name.is_nil() || name.kind() != SyntaxKind::StringLiteral {
             return;
@@ -1123,7 +1088,80 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:5548 hasTypeJsonImportAttribute
+/// The part of Go `checkExternalImportOrExportDeclaration` that looks at the
+/// place of an import or export of `module_name`: its error, or none.
+fn misplaced_module_error(node: Node, module_name: Node) -> Option<(Node, &'static Message)> {
+    let in_ambient_external_module =
+        is_module_block(node.parent()) && is_ambient_module(node.parent().parent());
+    if !is_source_file(node.parent()) && !in_ambient_external_module {
+        let message = if is_export_declaration(node) {
+            diag::Export_declarations_are_not_permitted_in_a_namespace
+        } else {
+            diag::Import_declarations_in_a_namespace_cannot_reference_a_module
+        };
+        return Some((module_name, message));
+    }
+    // we have already reported errors on top level imports/exports in external module augmentations in checkModuleDeclaration
+    // no need to do this again.
+    if in_ambient_external_module
+        && is_external_module_name_relative(module_name.text())
+        && !is_top_level_in_external_module_augmentation(node)
+    {
+        // TypeScript 1.0 spec (April 2013): 12.1.6
+        // An ExternalImportDeclaration in an AmbientExternalModuleDeclaration may reference
+        // other external modules only through top - level external module names.
+        // Relative external module names are not permitted.
+        let message = diag::Import_or_export_declaration_in_an_ambient_module_declaration_cannot_reference_module_through_relative_module_name;
+        return Some((node, message));
+    }
+    None
+}
+
+/// True when the check of its file stops at an error before it looks for the
+/// target of `alias`, or for the module of an `export *`. So only who uses it
+/// finds the errors of that, and that a name is used.
+pub(crate) fn is_misplaced_alias(alias: Node) -> bool {
+    let mut statement = alias;
+    while matches!(
+        statement.kind(),
+        SyntaxKind::ImportSpecifier
+            | SyntaxKind::NamedImports
+            | SyntaxKind::NamespaceImport
+            | SyntaxKind::ImportClause
+            | SyntaxKind::ExportSpecifier
+            | SyntaxKind::NamedExports
+            | SyntaxKind::NamespaceExport
+    ) {
+        statement = statement.parent();
+    }
+    let module_name = match statement.kind() {
+        SyntaxKind::ImportDeclaration
+        | SyntaxKind::ImportEqualsDeclaration
+        | SyntaxKind::ExportDeclaration => get_external_module_name(statement),
+        SyntaxKind::ExportAssignment => Node::NIL,
+        _ => return false,
+    };
+    !is_place_of_module_element(statement)
+        || module_name.is_some()
+            && (!is_string_literal(module_name)
+                || is_module_block(statement.parent())
+                    && misplaced_module_error(statement, module_name).is_some()
+                || has_wrong_attribute_value(statement))
+}
+
+/// True when Go `checkGrammarImportAttributeValues` finds an error.
+fn has_wrong_attribute_value(statement: Node) -> bool {
+    if is_import_equals_declaration(statement) {
+        return false;
+    }
+    let attributes = get_import_attributes(statement);
+    attributes.is_some()
+        && import_attributes_list_p06(attributes)
+            .into_iter()
+            .any(|attribute| !is_string_literal(attribute.value()))
+}
+
+// Go: checker/checker.go:5572 hasTypeJsonImportAttribute
 pub fn has_type_json_import_attribute(node: Node) -> bool {
     // PORT: Go reads `node.AsImportDeclaration().Attributes`; for the
     // ImportDeclaration kinds this is exactly `ast.GetImportAttributes(node)`.
@@ -1139,7 +1177,7 @@ pub fn has_type_json_import_attribute(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:5555 checkImportAttributes
+    // Go: checker/checker.go:5579 checkImportAttributes
     pub fn check_import_attributes(&mut self, declaration: Node) {
         let node = get_import_attributes(declaration);
         if node.is_nil() {
@@ -1190,7 +1228,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5587 getTypeFromImportAttributes
+    // Go: checker/checker.go:5611 getTypeFromImportAttributes
     pub fn get_type_from_import_attributes(&mut self, node: Node) -> TypeId {
         if node.is_nil() {
             return TypeId::NIL;
@@ -1201,35 +1239,36 @@ impl Checker {
         self.check_expression_cached(node)
     }
 
-    // Go: checker/checker.go:5597 checkImportAttributesExpression
+    // Go: checker/checker.go:5621 checkImportAttributesExpression
     pub fn check_import_attributes_expression(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
+            let frame = self.begin_fact(NodeType(node));
             let symbol = self.new_symbol(
                 SymbolFlags::OBJECT_LITERAL,
                 INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES,
             );
-            let members = self.symbols.new_table();
+            let members = SymbolTable::new(&self.heap);
             for attribute in import_attributes_list_p06(node) {
                 let member = self.new_symbol(SymbolFlags::PROPERTY, attribute.name().text());
                 // Go reads the links (and gives the id) before the right side.
-                self.value_symbol_links.get_by_id(&self.symbols, member);
+                let member_links = self.value_symbol_links(member);
                 let value_type = self.check_expression_cached(attribute.value());
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
-                self.value_symbol_links
-                    .get_by_id(&self.symbols, member)
-                    .resolved_type = resolved_type;
-                let member_name = self.sym(member).name.clone();
-                self.symbols.set(members, member_name, member);
+                member_links.resolved_type().init(resolved_type);
+                members.set(&self.heap, member.name(), member);
             }
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
-            self.ty_mut(t).object_flags |=
-                ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE;
-            self.type_node_links.get(node).resolved_type = t;
+            t.set_object_flags(
+                t.object_flags() | ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE,
+            );
+            linked = t;
+            linked = self.finish(frame, NodeType(node), linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
-    // Go: checker/checker.go:5614 getImportAttributesTypeForModuleSpecifier
+    // Go: checker/checker.go:5638 getImportAttributesTypeForModuleSpecifier
     pub fn get_import_attributes_type_for_module_specifier(
         &mut self,
         module_specifier: Node,
@@ -1249,7 +1288,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:5628 checkImportEqualsDeclaration
+    // Go: checker/checker.go:5652 checkImportEqualsDeclaration
     pub fn check_import_equals_declaration(&mut self, node: Node) {
         let diagnostic = if is_in_js_file(node) {
             diag::An_import_declaration_can_only_be_used_at_the_top_level_of_a_module
@@ -1294,7 +1333,7 @@ impl Checker {
                             false,
                             Node::NIL,
                         );
-                        if !self.sym(resolved).flags.intersects(SymbolFlags::NAMESPACE) {
+                        if !resolved.flags().intersects(SymbolFlags::NAMESPACE) {
                             self.error(
                                 module_name,
                                 diag::Module_0_is_hidden_by_a_local_declaration_with_the_same_name,
@@ -1333,7 +1372,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5671 checkExportDeclaration
+    // Go: checker/checker.go:5695 checkExportDeclaration
     pub fn check_export_declaration(&mut self, node: Node) {
         let diagnostic = if is_in_js_file(node) {
             diag::An_export_declaration_can_only_be_used_at_the_top_level_of_a_module
@@ -1418,7 +1457,7 @@ impl Checker {
         self.check_import_attributes(node);
     }
 
-    // Go: checker/checker.go:5720 checkExternalModuleNameInGlobalScope
+    // Go: checker/checker.go:5744 checkExternalModuleNameInGlobalScope
     pub fn check_external_module_name_in_global_scope(&mut self, node: Node) {
         if get_enclosing_container(node).kind() != SyntaxKind::SourceFile
             || (is_import_declaration_or_js_import_declaration(node)
@@ -1437,7 +1476,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:5734 checkExportSpecifier
+    // Go: checker/checker.go:5758 checkExportSpecifier
     pub fn check_export_specifier(&mut self, node: Node) {
         self.check_alias_symbol(node);
         let has_module_specifier = node.parent().parent().module_specifier().is_some();
@@ -1452,7 +1491,7 @@ impl Checker {
             // find immediate value referenced by exported name (SymbolFlags.Alias is set so we don't chase down aliases)
             let symbol = self.resolve_name(
                 exported_name,
-                exported_name.text(),
+                exported_name.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE
@@ -1464,9 +1503,9 @@ impl Checker {
             if symbol.is_some()
                 && (symbol == self.undefined_symbol
                     || symbol == self.global_this_symbol
-                    || !self.sym(symbol).declarations.is_empty()
+                    || !symbol.declarations().is_empty()
                         && is_global_source_file(get_declaration_container(
-                            self.sym(symbol).declarations[0],
+                            symbol.declarations()[0],
                         )))
             {
                 self.error(
@@ -1491,7 +1530,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:5758 isContainedByNamespace
+// Go: checker/checker.go:5782 isContainedByNamespace
 pub fn is_contained_by_namespace(node: Node) -> bool {
     let mut container = node.parent();
     if !is_source_file(container) {
@@ -1501,7 +1540,7 @@ pub fn is_contained_by_namespace(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:5766 checkExportAssignment
+    // Go: checker/checker.go:5790 checkExportAssignment
     pub fn check_export_assignment(&mut self, node: Node) {
         let is_export_equals = node.is_export_equals();
         // Always check the exported expression so its identifiers are resolved even when the
@@ -1606,13 +1645,13 @@ impl Checker {
                 if !is_illegal_export_default_in_cjs
                     && !node.flags().intersects(NodeFlags::AMBIENT)
                     && self.compiler_options.get_isolated_modules()
-                    && !self.sym(sym).flags.intersects(SymbolFlags::VALUE)
+                    && !sym.flags().intersects(SymbolFlags::VALUE)
                 {
                     let non_local_meanings = self.get_symbol_flags_ex(
                         sym, false, /*excludeTypeOnlyMeanings*/
                         true,  /*excludeLocalMeanings*/
                     );
-                    if self.sym(sym).flags.intersects(SymbolFlags::ALIAS)
+                    if sym.flags().intersects(SymbolFlags::ALIAS)
                         && non_local_meanings.intersects(SymbolFlags::TYPE)
                         && !non_local_meanings.intersects(SymbolFlags::VALUE)
                         && (type_only_declaration.is_nil()
@@ -1651,7 +1690,7 @@ impl Checker {
                             type_only_declaration,
                             id.text(),
                         );
-                        self.add_diagnostic(diagnostic);
+                        self.add_diagnostic_then_related(diagnostic);
                     }
                 }
             }
@@ -1720,7 +1759,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:5864 getVerbatimModuleSyntaxErrorMessage
+// Go: checker/checker.go:5888 getVerbatimModuleSyntaxErrorMessage
 pub fn get_verbatim_module_syntax_error_message(node: Node) -> &'static Message {
     let source_file = get_source_file_of_node(node);
     let file_name = source_file_file_name(source_file);
@@ -1734,14 +1773,13 @@ pub fn get_verbatim_module_syntax_error_message(node: Node) -> &'static Message 
 }
 
 impl Checker {
-    // Go: checker/checker.go:5876 checkExternalModuleExports
+    // Go: checker/checker.go:5900 checkExternalModuleExports
     pub fn check_external_module_exports(&mut self, node: Node) {
         let module_symbol = self.get_symbol_of_declaration(node);
-        if !self.module_symbol_links.get(module_symbol).exports_checked {
-            let module_exports = self.sym(module_symbol).exports;
-            let export_equals_symbol = self
-                .symbols
-                .get(module_exports, INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+        if self.first_check(Once::Exports, module_symbol) {
+            let export_equals_symbol = module_symbol
+                .exports()
+                .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             // An export assignment is in error if (a) the module exports value members or (b) if the module exports type or
             // namespace members and the exported entity also exports type or namespace members.
             if export_equals_symbol.is_some()
@@ -1752,7 +1790,7 @@ impl Checker {
                 let declaration = if alias_declaration.is_some() {
                     alias_declaration
                 } else {
-                    self.sym(export_equals_symbol).value_declaration
+                    export_equals_symbol.value_declaration()
                 };
                 if declaration.is_some()
                     && !is_top_level_in_external_module_augmentation(declaration)
@@ -1762,28 +1800,26 @@ impl Checker {
             }
             // Checks for export * conflicts
             let exports = self.get_exports_of_module(module_symbol);
-            // PORT: Go map iteration order is random; this uses table insertion order.
-            for (id, symbol) in self.symbols.entries(exports) {
+            for (id, symbol) in exports.iter() {
                 if id == INTERNAL_SYMBOL_NAME_EXPORT_STAR {
                     continue;
                 }
                 // ECMA262: 15.2.1.1 It is a Syntax Error if the ExportedNames of ModuleItemList contains any duplicate entries.
                 // (TS Exceptions: namespaces, function overloads, enums, and interfaces)
-                if self
-                    .sym(symbol)
-                    .flags
+                if symbol
+                    .flags()
                     .intersects(SymbolFlags::NAMESPACE | SymbolFlags::ENUM)
                 {
                     continue;
                 }
-                let declarations = self.sym(symbol).declarations.clone();
+                let declarations = symbol.declarations();
                 let exported_declarations_count = declarations
                     .iter()
                     .filter(|&&d| {
                         is_not_overload(d) && !is_accessor(d) && !is_interface_declaration(d)
                     })
                     .count();
-                if self.sym(symbol).flags.intersects(SymbolFlags::TYPE_ALIAS)
+                if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS)
                     && exported_declarations_count <= 2
                 {
                     // it is legal to merge type alias with other values
@@ -1806,7 +1842,6 @@ impl Checker {
                     }
                 }
             }
-            self.module_symbol_links.get(module_symbol).exports_checked = true;
         }
     }
 }

@@ -4,10 +4,8 @@
 //! PORT: Go makes a program of one file over a `transpileFS` file system
 //! (fs.go, ts#64009) and emits it. Here that program is a program version of the
 //! process (`program::new_program_version`, as the compiler runner makes
-//! its programs). It is read inside `core::enter_program`, and its checker
-//! and emit pools are freed after the emit (`program::release_program`).
-//! Its file versions stay leaked, like those of every program version, so
-//! the file nodes of the result diagnostics stay valid.
+//! its programs). It is read inside `core::enter_program`, and it is
+//! released after the emit (`program::release_program`).
 
 use crate::prelude::*;
 
@@ -62,6 +60,10 @@ pub struct Output {
     pub output_text: String,
     pub diagnostics: Vec<Diagnostic>,
     pub source_map_text: String,
+    /// The files that `diagnostics` point at, when the last holder frees them.
+    // PORT: in Go the diagnostics keep them. The program is released when the
+    // caller reads the diagnostics.
+    _files: Vec<Arc<SourceFile>>,
 }
 
 // Go: transpile/transpile.go:46 inputDirectory
@@ -203,7 +205,7 @@ fn transpile_worker(
     // case sensitivity (`tsoptions.NewParsedCommandLine`). N left both
     // unset.
     let config = Rc::new(new_parsed_command_line(
-        Rc::new(opts),
+        Arc::new(opts),
         vec![input_file_name.clone()],
         None,
         ComparePathsOptions {
@@ -211,6 +213,10 @@ fn transpile_worker(
             current_directory: INPUT_DIRECTORY.to_string(),
         },
     ));
+    // Go: `NewProgram` returns the error of the context (ts#64085).
+    if ctx.err().is_some() {
+        return None;
+    }
     // PORT: Go `compiler.NewProgram`. The frontend program parses with no
     // current program and then becomes a program version.
     let np: Rc<NewProgram> = {
@@ -270,20 +276,19 @@ fn transpile_worker(
                 },
             )
         };
-        // PORT: Go `Program.Emit` returns nil when the emit is not forced
-        // and ctx is canceled (after `HandleNoEmitOptions`, which returns
-        // nil here: noEmit and noEmitOnError are cleared above). The port's
-        // `program_emit::emit` has no context, so the check is here.
-        if !declaration && ctx.err().is_some() {
-            None
-        } else {
-            let result = program_emit::emit(EmitOptions {
+        // PORT: Go `Program.Emit` returns nil when ctx is cancelled before the
+        // emit or in it (ts#64085). The program of the port does not know
+        // `ctx`, so the checks are here.
+        let is_cancelled = || ctx.err().is_some();
+        let result = (!is_cancelled()).then(|| {
+            program_emit::emit(EmitOptions {
                 emit_only,
                 force_emit: declaration,
                 write_file: Some(write_file),
                 ..EmitOptions::default()
-            });
-
+            })
+        });
+        result.filter(|_| !is_cancelled()).map(|result| {
             // Diagnostics produced during emit (e.g. isolated declaration errors) are
             // always included, regardless of ReportDiagnostics.
             all_diagnostics.extend(result.diagnostics);
@@ -292,12 +297,13 @@ fn transpile_worker(
                 std::mem::take(&mut *written.lock().unwrap_or_else(PoisonError::into_inner));
             go_assert!(written.output_text.is_some(), "Output generation failed");
 
-            Some(Output {
+            Output {
                 output_text: written.output_text.unwrap_or_default(),
+                _files: crate::ast::diagnostic_file_versions(&all_diagnostics),
                 diagnostics: all_diagnostics,
                 source_map_text: written.source_map_text.unwrap_or_default(),
-            })
-        }
+            }
+        })
     };
     program::release_program(version);
     output
@@ -478,7 +484,7 @@ mod tests {
 
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    // Go: internal/testutil/testutil.go:14 AssertPanics
+    // Go: internal/testutil/testutil.go:17 AssertPanics
     fn assert_panics(f: impl FnOnce(), expected: &str) {
         let payload = catch_unwind(AssertUnwindSafe(f)).expect_err("expected a panic");
         let got = payload

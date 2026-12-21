@@ -15,11 +15,13 @@ use crate::prelude::*;
 
 use crate::diagnostics::Message;
 use crate::frontend::json::json_unmarshal;
+use crate::gostd::compress::gunzip;
 use crate::locale::{Locale, language};
+use goport_cell::once::{LazyLock, OnceLock};
 use std::io::Read;
-use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
-// Go: diagnostics/diagnostics.go:44 Key
+// Go: diagnostics/diagnostics.go:41 Key
 // PORT: a key is a `&str` (`Message::key`); catalogs map `String` keys.
 
 /// A localized message catalog: message key to localized text.
@@ -64,17 +66,9 @@ static LOCALE_FUNCS: [Option<fn() -> &'static LocaleMessages>; 14] = [
 ];
 
 // Go: diagnostics/loc_generated.go:49 loadLocaleData
-/// PORT: Go creates the gzip reader first and panics if the header is bad.
-/// `flate2` reads the header lazily, so a bad header panics with the first
-/// message. Go `gzip.Reader` reads concatenated members, like
-/// `MultiGzDecoder`. The embedded data is valid, so neither panic happens.
 /// The error is Go's panic text; the embed build panics with it.
 fn load_locale_data(data: &[u8]) -> Result<LocaleMessages, String> {
-    let mut gr = flate2::read::MultiGzDecoder::new(data);
-    let mut decoded = Vec::new();
-    if let Err(err) = gr.read_to_end(&mut decoded) {
-        return Err(format!("failed to create gzip reader: {err}"));
-    }
+    let decoded = gunzip(data).map_err(|err| format!("failed to create gzip reader: {err}"))?;
     let mut result = LocaleMessages::default();
     if let Err(err) = json_unmarshal(&decoded, &mut result, &[]) {
         return Err(format!("failed to unmarshal locale data: {err}"));
@@ -218,7 +212,7 @@ locale_data!(RU_RU_DATA, ru_ru, "ru-RU.json.gz");
 // Go: diagnostics/loc_generated.go:147 trTRData, trTR
 locale_data!(TR_TR_DATA, tr_tr, "tr-TR.json.gz");
 
-// Go: diagnostics/diagnostics.go:67 (*Message).Localize
+// Go: diagnostics/diagnostics.go:65 (*Message).Localize
 /// PORT: Go takes `...any` and stringifies them (`StringifyArgs`); Rust
 /// callers pass the strings.
 pub fn message_localize(m: &'static Message, locale: &Locale, args: &[String]) -> String {

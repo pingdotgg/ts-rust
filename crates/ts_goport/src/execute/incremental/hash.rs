@@ -53,7 +53,14 @@ impl FileInfo {
 // `scanner_util::GO_STRING_MARKER`).
 #[must_use]
 pub fn compute_hash(text: &str, hash_with_text: bool) -> String {
-    let hash_bytes = xxhash_rust::xxh3::xxh3_128(&crate::scanner_util::go_string_bytes(text));
+    #[cfg(not(target_family = "wasm"))]
+    let known = None;
+    // PORT: the libs in the wasm module have no comments.
+    #[cfg(target_family = "wasm")]
+    let known = crate::frontend::bundled::original_lib_hash(text);
+    let hash_bytes = known.unwrap_or_else(|| {
+        xxhash_rust::xxh3::xxh3_128(&crate::scanner_util::go_string_bytes(text))
+    });
     let mut hash = format!("{hash_bytes:032x}");
     if hash_with_text {
         hash.push('-');
@@ -142,14 +149,26 @@ pub fn get_pending_emit_kind(emit_kind: FileEmitKind, old_emit_kind: FileEmitKin
 // Signature (Hash of d.ts emitted), is string if it was emitted using same d.ts.map option as what compilerOptions indicate,
 // otherwise tuple of string
 // PORT: Go `*emitSignature` values are never mutated after creation, so the
-// Rust value is cloned. Go nil `signatureWithDifferentOptions` is `None`.
+// Rust value is cloned. Go has either `signature` or the one element of
+// `signatureWithDifferentOptions`; here `with_different_options` tells which
+// one `signature` is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EmitSignature {
     pub signature: String,
-    pub signature_with_different_options: Option<Vec<String>>,
+    pub with_different_options: bool,
 }
 
 impl EmitSignature {
+    /// Go `emitSignature.signature`: empty for a signature with other options.
+    #[must_use]
+    pub fn same_options_signature(&self) -> &str {
+        if self.with_different_options {
+            ""
+        } else {
+            &self.signature
+        }
+    }
+
     // Go: incremental/snapshot.go:118 getNewEmitSignature
     // Covert to Emit signature based on oldOptions and EmitSignature format
     // If d.ts map options differ then swap the format, otherwise use as is
@@ -159,18 +178,10 @@ impl EmitSignature {
         old_options: &CompilerOptions,
         new_options: &CompilerOptions,
     ) -> EmitSignature {
-        if old_options.declaration_map.is_true() == new_options.declaration_map.is_true() {
-            return self.clone();
-        }
-        match &self.signature_with_different_options {
-            None => EmitSignature {
-                signature: String::new(),
-                signature_with_different_options: Some(vec![self.signature.clone()]),
-            },
-            Some(list) => EmitSignature {
-                signature: list[0].clone(),
-                signature_with_different_options: None,
-            },
+        let swap = old_options.declaration_map.is_true() != new_options.declaration_map.is_true();
+        EmitSignature {
+            signature: self.signature.clone(),
+            with_different_options: self.with_different_options != swap,
         }
     }
 }

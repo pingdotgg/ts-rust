@@ -12,7 +12,7 @@ use super::tsoptionstest::{
     Subtests, file_map, get_parsed_command_line, new_vfs_parse_config_host, vfs_from_map,
 };
 
-// Go: parsedcommandline_test.go:13 TestParsedCommandLine
+// Go: parsedcommandline_test.go:15 TestParsedCommandLine
 #[test]
 fn parsed_command_line() {
     let mut t = Subtests::new("TestParsedCommandLine");
@@ -160,7 +160,7 @@ fn parsed_command_line() {
             let tsconfig_source_file = || {
                 new_tsconfig_source_file_from_file_path(
                     config_file_name,
-                    Path("/dev/tsconfig.json".to_string()),
+                    Path::from("/dev/tsconfig.json"),
                     json_text,
                 )
             };
@@ -205,7 +205,7 @@ fn parsed_command_line() {
             let config_file_name = "/dev/tsconfig.json";
             let tsconfig_source_file = new_tsconfig_source_file_from_file_path(
                 config_file_name,
-                Path(config_file_name.to_string()),
+                Path::from(config_file_name.to_string()),
                 "{}",
             );
             let parsed_command_line = parse_json_source_file_config_file_content(
@@ -235,10 +235,32 @@ fn parsed_command_line() {
         },
     );
 
+    // Go: t.Run("CommonSourceDirectory does not mutate errors", ...) (ts#64193)
+    t.run("CommonSourceDirectory does not mutate errors", || {
+        // "other/outside.ts" is not under rootDir, but this gives no error here.
+        let command_line = get_parsed_command_line(
+            r#"{
+                "compilerOptions": { "rootDir": "./src" },
+                "files": ["src/index.ts", "other/outside.ts"]
+            }"#,
+            &file_map(&[("/dev/src/index.ts", ""), ("/dev/other/outside.ts", "")]),
+            "/dev",
+            true,
+        );
+        let errors_before = command_line.errors.len();
+        assert_eq!(command_line.common_source_directory(), "/dev/src/");
+        assert_eq!(command_line.errors.len(), errors_before);
+        assert_eq!(
+            command_line.get_config_file_parsing_diagnostics().len(),
+            errors_before
+        );
+        Ok(())
+    });
+
     t.finish();
 }
 
-// Go: parsedcommandline_test.go:47 assertMatches (closure in TestParsedCommandLine)
+// Go: parsedcommandline_test.go:49 assertMatches (closure in TestParsedCommandLine)
 // PORT: Go `assert.Equal` is fatal, so the first mismatch panics.
 fn assert_matches(
     parsed_command_line: &ParsedCommandLine,

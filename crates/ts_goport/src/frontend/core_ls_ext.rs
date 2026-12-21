@@ -5,11 +5,11 @@
 //! collections/ordered_map.go `DiffOrderedMaps`, `DiffOrderedMapsFunc`.
 
 use crate::frontend::prelude::*;
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash};
+use std::hash::Hash;
+use std::sync::Arc;
 
 // PORT: Go `==` on a `comparable` value. Go compares pointers by address, so
-// `Rc` compares with `Rc::ptr_eq` (map-project decision 2), while strings,
+// `Rc` and `Arc` compare with `ptr_eq` (map-project decision 2), while strings,
 // numbers and handles compare by value. `DiffMaps` and `DiffOrderedMaps`
 // use it for their values.
 pub trait GoComparable {
@@ -41,12 +41,18 @@ go_comparable_by_value!(
     crate::frontend::tspath::Path,
     crate::core::Node,
     crate::core::SymbolId,
-    crate::core::TypeId,
+    crate::checker::TypeId,
 );
 
 impl<T: ?Sized> GoComparable for Rc<T> {
     fn go_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(self, other)
+    }
+}
+
+impl<T: ?Sized> GoComparable for Arc<T> {
+    fn go_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self, other)
     }
 }
 
@@ -69,7 +75,7 @@ pub trait GoMap<K, V> {
     fn go_range(&self, f: &mut dyn FnMut(&K, &V));
 }
 
-impl<K: Eq + Hash, V, S: BuildHasher> GoMap<K, V> for HashMap<K, V, S> {
+impl<K: Eq + Hash, V> GoMap<K, V> for FxHashMap<K, V> {
     fn go_get(&self, key: &K) -> Option<&V> {
         self.get(key)
     }
@@ -81,7 +87,7 @@ impl<K: Eq + Hash, V, S: BuildHasher> GoMap<K, V> for HashMap<K, V, S> {
     }
 }
 
-impl<K: Eq + Hash, V, S: BuildHasher> GoMap<K, V> for IndexMap<K, V, S> {
+impl<K: Eq + Hash, V> GoMap<K, V> for IndexMap<K, V> {
     fn go_get(&self, key: &K) -> Option<&V> {
         self.get(key)
     }
@@ -108,7 +114,7 @@ impl<K, V, M: GoMap<K, V>> GoMap<K, V> for Option<M> {
     }
 }
 
-// Go: core/core.go:117 MapNonNil
+// Go: core/core.go:135 MapNonNil
 // PORT: Go keeps each result that is not the zero value of `U`. Every Go
 // caller maps to a pointer, so `f` returns `Option<U>` and `None` is nil
 // (handles: `.get()`). Go returns a nil slice when nothing is kept; the port
@@ -127,7 +133,7 @@ pub fn map_non_nil<T, U>(
     result
 }
 
-// Go: core/core.go:295 FirstNonZero
+// Go: core/core.go:313 FirstNonZero
 // PORT: the Go zero value is `T::default()`.
 pub fn first_non_zero<T: Default + PartialEq>(values: impl IntoIterator<Item = T>) -> T {
     let zero = T::default();
@@ -139,7 +145,7 @@ pub fn first_non_zero<T: Default + PartialEq>(values: impl IntoIterator<Item = T
     zero
 }
 
-// Go: core/core.go:357 MinAllFunc
+// Go: core/core.go:375 MinAllFunc
 // MinAllFunc returns all minimum elements from xs according to the comparison function cmp.
 pub fn min_all_func<T: Clone>(xs: &[T], mut cmp: impl FnMut(&T, &T) -> i32) -> Vec<T> {
     if xs.is_empty() {
@@ -163,12 +169,12 @@ pub fn min_all_func<T: Clone>(xs: &[T], mut cmp: impl FnMut(&T, &T) -> i32) -> V
     mins
 }
 
-// Go: core/core.go:763 comparableValuesEqual
+// Go: core/core.go:776 comparableValuesEqual
 pub fn comparable_values_equal<T: GoComparable>(a: &T, b: &T) -> bool {
     a.go_eq(b)
 }
 
-// Go: core/core.go:771 DiffMaps
+// Go: core/core.go:784 DiffMaps
 // DiffMaps compares two maps m1 and m2 and calls the provided callbacks for added, removed, and changed entries.
 // onAdded is called for each key-value pair that is in m2 but not in m1.
 // onRemoved is called for each key-value pair that is in m1 but not in m2.
@@ -190,7 +196,7 @@ pub fn diff_maps<K, V: GoComparable>(
     );
 }
 
-// Go: core/core.go:779 DiffMapsFunc
+// Go: core/core.go:792 DiffMapsFunc
 // DiffMapsFunc compares two maps m1 and m2 and calls the provided callbacks for added, removed, and changed entries.
 // onAdded is called for each key-value pair that is in m2 but not in m1.
 // onRemoved is called for each key-value pair that is in m1 but not in m2.
@@ -233,7 +239,7 @@ pub fn diff_maps_func<K, V1, V2>(
     });
 }
 
-// Go: core/core.go:803 CopyMapInto
+// Go: core/core.go:816 CopyMapInto
 // CopyMapInto is maps.Copy, unless dst is nil, in which case it clones and returns src.
 // Use CopyMapInto anywhere you would use maps.Copy preceded by a nil check and map initialization.
 // PORT: a nil `dst` is `None`. `M` is any owned map or set (`FxHashMap`,
@@ -252,7 +258,7 @@ where
     }
 }
 
-// Go: core/core.go:812 UnorderedEqual
+// Go: core/core.go:825 UnorderedEqual
 // UnorderedEqual returns true if s1 and s2 contain the same elements, regardless of order.
 pub fn unordered_equal<T: Eq + Hash>(s1: &[T], s2: &[T]) -> bool {
     if s1.len() != s2.len() {
@@ -272,7 +278,7 @@ pub fn unordered_equal<T: Eq + Hash>(s1: &[T], s2: &[T]) -> bool {
     true
 }
 
-// Go: core/core.go:867 CompareBooleans
+// Go: core/core.go:881 CompareBooleans
 // CompareBooleans treats true as greater than false.
 pub fn compare_booleans(a: bool, b: bool) -> i32 {
     if a && !b {
@@ -284,7 +290,7 @@ pub fn compare_booleans(a: bool, b: bool) -> i32 {
 }
 
 impl crate::frontend::core_ext::TypeAcquisition {
-    // Go: core/typeacquisition.go:12 Equals
+    // Go: core/typeacquisition.go:5 Equals
     // PORT: Go has a nil-able pointer receiver and argument, so both are
     // `Option` (as PORTING maps `(v *X) resolve()` to
     // `X::resolve(v: Option<&X>)`). Call it as
@@ -309,12 +315,12 @@ impl crate::frontend::core_ext::TypeAcquisition {
     }
 }
 
-// Go: collections/ordered_map.go:295 DiffOrderedMaps
+// Go: collections/ordered_map.go:312 DiffOrderedMaps
 // PORT: Go `*OrderedMap` is `IndexMap`. Values compare with Go `==`
 // (`GoComparable`: `Rc` by pointer).
-pub fn diff_ordered_maps<K: Eq + Hash, V: GoComparable, S: BuildHasher>(
-    m1: &IndexMap<K, V, S>,
-    m2: &IndexMap<K, V, S>,
+pub fn diff_ordered_maps<K: Eq + Hash, V: GoComparable>(
+    m1: &IndexMap<K, V>,
+    m2: &IndexMap<K, V>,
     on_added: impl FnMut(&K, &V),
     on_removed: impl FnMut(&K, &V),
     on_modified: impl FnMut(&K, &V, &V),
@@ -322,12 +328,12 @@ pub fn diff_ordered_maps<K: Eq + Hash, V: GoComparable, S: BuildHasher>(
     diff_ordered_maps_func(m1, m2, |a, b| a.go_eq(b), on_added, on_removed, on_modified);
 }
 
-// Go: collections/ordered_map.go:301 DiffOrderedMapsFunc
+// Go: collections/ordered_map.go:318 DiffOrderedMapsFunc
 // PORT: the callbacks can not change `m1` or `m2` while they are borrowed,
 // so the Go re-read of the key count on each step changes nothing.
-pub fn diff_ordered_maps_func<K: Eq + Hash, V, S: BuildHasher>(
-    m1: &IndexMap<K, V, S>,
-    m2: &IndexMap<K, V, S>,
+pub fn diff_ordered_maps_func<K: Eq + Hash, V>(
+    m1: &IndexMap<K, V>,
+    m2: &IndexMap<K, V>,
     mut equal_values: impl FnMut(&V, &V) -> bool,
     mut on_added: impl FnMut(&K, &V),
     mut on_removed: impl FnMut(&K, &V),

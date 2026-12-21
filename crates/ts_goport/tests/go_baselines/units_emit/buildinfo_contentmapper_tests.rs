@@ -2,7 +2,7 @@
 //! (tsgo#4712, package `incremental_test`).
 
 use crate::support::vfstest::{self, MapFile};
-use std::collections::BTreeMap;
+use goport_cell::sorted_map::SortedMap;
 use std::rc::Rc;
 use ts_goport::contentmapper::{self, Definition, Manifest, Mapper};
 use ts_goport::core::version;
@@ -20,7 +20,7 @@ use ts_goport::prelude::*;
 fn config_with_mappers(mappers: Vec<Rc<Mapper>>) -> ParsedCommandLine {
     ParsedCommandLine {
         parsed_config: ParsedOptions {
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: Arc::new(CompilerOptions::default()),
             content_mappers: mappers,
             ..Default::default()
         },
@@ -108,7 +108,7 @@ fn test_content_mapper_output_extensions_affect_identity() {
             entries
                 .iter()
                 .map(|&(source, target)| (source.to_string(), target.to_string()))
-                .collect::<BTreeMap<String, String>>(),
+                .collect::<SortedMap<String, String>>(),
         )
     };
     let identity_of =
@@ -157,7 +157,45 @@ fn test_content_mapper_output_extensions_affect_identity() {
     }
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:72 fakeBuildInfoReader
+// Go: incremental/buildinfo_contentmapper_test.go:72 TestContentMapperIncludeAffectsIdentity (ts#65047)
+#[test]
+fn test_content_mapper_include_affects_identity() {
+    let include = |specs: &[&str]| Some(specs.iter().map(|spec| spec.to_string()).collect());
+    let identity_of =
+        |mapper: &Mapper| mapper.transform_identity(Some(&CompilerOptions::default()));
+    let mut mapper = Mapper {
+        definition: Definition {
+            extensions: vec![".toml".to_string()],
+            output_extensions: Some(SortedMap::from_iter([(
+                ".toml".to_string(),
+                ".js".to_string(),
+            )])),
+            ..Default::default()
+        },
+        manifest: Manifest {
+            name: "mapper".to_string(),
+            version: "1.0.0".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let unfiltered = identity_of(&mapper);
+    mapper.definition.include = include(&[]);
+    let empty = identity_of(&mapper);
+    assert_ne!(empty, unfiltered);
+    mapper.definition.include = include(&["**/*.toml"]);
+    let all = identity_of(&mapper);
+    assert_ne!(all, unfiltered);
+    assert_ne!(all, empty);
+    mapper.definition.include = include(&["src/**/*.toml"]);
+    assert_ne!(identity_of(&mapper), all);
+    mapper.definition.include = include(&["**/*.toml"]);
+    assert_eq!(identity_of(&mapper), all);
+    mapper.definition.include = None;
+    assert_eq!(identity_of(&mapper), unfiltered);
+}
+
+// Go: incremental/buildinfo_contentmapper_test.go:95 fakeBuildInfoReader
 struct FakeBuildInfoReader {
     build_info: Option<BuildInfo>,
 }
@@ -168,7 +206,7 @@ impl BuildInfoReader for FakeBuildInfoReader {
     }
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:80 fakeContentMapperProject
+// Go: incremental/buildinfo_contentmapper_test.go:103 fakeContentMapperProject
 // PORT: Go returns `p.identities, p.err`; with an error, the port returns
 // only the error.
 #[derive(Clone, Default)]
@@ -220,7 +258,7 @@ fn host_with_project(project: &FakeContentMapperProject) -> Rc<dyn CompilerHost>
     )
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:100 TestDynamicContentMapperIdentities
+// Go: incremental/buildinfo_contentmapper_test.go:123 TestDynamicContentMapperIdentities
 #[test]
 fn test_dynamic_content_mapper_identities() {
     let config = config_with_mappers(vec![Rc::new(Mapper {
@@ -263,7 +301,7 @@ fn test_dynamic_content_mapper_identities() {
     );
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:121 TestContentMapperIdentityError
+// Go: incremental/buildinfo_contentmapper_test.go:144 TestContentMapperIdentityError
 #[test]
 fn test_content_mapper_identity_error() {
     let want = errors::new("identity failed");
@@ -276,7 +314,7 @@ fn test_content_mapper_identity_error() {
     }
 }
 
-// Go: incremental/buildinfo_contentmapper_test.go:129 TestReadBuildInfoProgramContentMapperIdentityMismatch
+// Go: incremental/buildinfo_contentmapper_test.go:152 TestReadBuildInfoProgramContentMapperIdentityMismatch
 #[test]
 fn test_read_build_info_program_content_mapper_identity_mismatch() {
     // An otherwise-valid, incremental build info whose recorded mapper identity differs from the current

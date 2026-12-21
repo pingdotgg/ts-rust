@@ -5,19 +5,13 @@
 //! `look_ahead`, `finish_node`, `new_node_list`, the error helpers) are in
 //! the other parser units.
 //!
-//! PORT: Go reuses slices across calls (`nodeSliceArena`, `stringSliceArena`,
-//! `jsdocCommentsSpace`, `jsdocCommentRangesSpace`, `jsdocTagCommentsSpace`,
-//! `jsdocTagCommentsPartsSpace`). They only save allocations. Here the
-//! comment text parsers reuse `jsdoc_comments_space`,
-//! `jsdoc_tag_comments_space` and `jsdoc_tag_comments_parts_space` as Go
-//! does, and the other calls use a new `Vec`.
-//!
-//! PERF: the comment text parts are slices of the scanner text, as Go's
-//! substrings, not a `String` per token (jsdocstr1; astchunks0 section 7).
-
-use std::borrow::Cow;
+//! PORT: Go keeps the parts of a JSDoc text and joins them in `Text()`
+//! (`ast.go:300`). The nodes here keep the joined text.
 
 use crate::frontend::prelude::*;
+use goport_cell::small::SmallVec;
+use goport_cell::window;
+use std::borrow::Cow;
 
 // Go: jsdoc.go:13 init
 // PORT: Go registers `parseJSDocForNode` with `ast.SetParseJSDocForNode`.
@@ -27,26 +21,15 @@ use crate::frontend::prelude::*;
 // Go: jsdoc.go:19 parseJSDocForNode
 /// Lazily parses the JSDoc of `node` in a TS file. Go calls it on the first
 /// `Node.JSDoc()` access for a non-JS source file.
-// PORT: Go reads the parse options, text and script kind from `sourceFile`.
-// The caller passes them, because the Rust source file data is not a Go
-// `ast.SourceFile`. The file store is frozen after the parse, so the parser
-// uses the synthetic factory target for these nodes (Go allocates them on
-// the heap like any other node). Go `getParser`/`putParser` pooling is not
-// ported.
-pub fn parse_js_doc_for_node(
-    opts: &SourceFileParseOptions,
-    source_text: &str,
-    script_kind: ScriptKind,
-    node: Node,
-) -> Vec<Node> {
+// PORT: Go `getParser`/`putParser` pooling is not ported.
+pub fn parse_js_doc_for_node(file: &SourceFile, node: Node) -> NodeSlice {
     let jsdoc_cut_text = std::cell::OnceCell::new();
     let mut p = new_parser();
-    p.initialize_state(opts, source_text, script_kind);
+    p.initialize_state(&file.parse_options, &file.text, file.script_kind);
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
-    p.factory = NodeFactory::new();
     let ranges = get_js_doc_comment_ranges(&p.factory, Vec::new(), node, p.source_text);
     if ranges.is_empty() {
-        return Vec::new();
+        return NodeSlice::NIL;
     }
     let mut jsdoc: Vec<Node> = Vec::with_capacity(ranges.len());
     let mut pos = node.pos();
@@ -58,7 +41,7 @@ pub fn parse_js_doc_for_node(
             pos = parsed.end();
         }
     }
-    jsdoc
+    p.factory.new_node_slice(&jsdoc)
 }
 
 /// Go `jsdocState`.
@@ -88,19 +71,6 @@ fn byte_suffix(s: &str, i: usize) -> Cow<'_, str> {
         None => Cow::Owned(crate::scanner_util::go_string_from_bytes(
             s.as_bytes()[i..].to_vec(),
         )),
-    }
-}
-
-/// The text of a JSDocText or JSDocLink node made of its parts.
-// PORT: Go keeps the parts (substrings of the comment) and joins them in
-// `Text()` (`ast.go:300`). The port node data owns `Vec<String>`, and every
-// reader joins it (`Node::text`), so the parser joins the parts once here
-// and the node keeps one part, as the API decoder makes it.
-fn joined_parts<S: std::borrow::Borrow<str>>(parts: &[S]) -> Vec<String> {
-    if parts.is_empty() {
-        Vec::new()
-    } else {
-        vec![parts.concat()]
     }
 }
 
@@ -172,7 +142,7 @@ pub enum JsDocSpeculation {
 ///
 /// A tag can parse an arrow function (a `[x = (a) => b]` default, a computed
 /// key in a type literal), and that parse reads `notParenthesizedArrow` (Go
-/// parser.go:4570 `parsePossibleParenthesizedArrowFunctionExpression`).
+/// parser.go:4647 `parsePossibleParenthesizedArrowFunctionExpression`).
 /// That set only grows during a parse (its only write is the `Add` at
 /// parser.go:4577), so its size is a version of it: an equal size is an
 /// equal set.
@@ -222,6 +192,7 @@ fn is_other_child_tag(child: Node, name: Node) -> bool {
         && !name.is_nil()
         && (child.kind() == SyntaxKind::JsDocParameterTag
             || child.kind() == SyntaxKind::JsDocPropertyTag)
+        && !node_is_missing(child.name())
         && (is_identifier(child.name()) || !texts_equal(name, child.name().left()))
 }
 
@@ -247,9 +218,10 @@ impl<'a> Parser<'a> {
     }
 
     // Go: jsdoc.go:56 withJSDoc
-    pub(crate) fn with_js_doc(&mut self, node: Node, info: JsdocScannerInfo) -> Vec<Node> {
+    // PORT: Go returns the JSDoc too, and no caller reads it.
+    pub(crate) fn with_js_doc(&mut self, node: Node, info: JsdocScannerInfo) {
         if info & JSDOC_SCANNER_INFO_HAS_JS_DOC == 0 {
-            return Vec::new();
+            return;
         }
 
         // For TS/TSX files, defer JSDoc parsing to first access, unless the comment
@@ -257,26 +229,24 @@ impl<'a> Parser<'a> {
         // @deprecated is detected via cheap text scan to set PossiblyContainsDeprecatedTag;
         // callers must confirm via JSDoc lookup.
         if !self.is_javascript() {
-            set_node_flags(node, node.flags() | NodeFlags::HAS_JS_DOC);
+            add_node_flags(node, NodeFlags::HAS_JS_DOC);
             if info & JSDOC_SCANNER_INFO_HAS_DEPRECATED != 0 {
-                set_node_flags(
-                    node,
-                    node.flags() | NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG,
-                );
+                add_node_flags(node, NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG);
             }
             if info & JSDOC_SCANNER_INFO_HAS_SEE_OR_LINK == 0 {
-                return Vec::new();
+                return;
             }
             // Fall through to eager parse for @see/@link
         }
 
-        let ranges = get_js_doc_comment_ranges(&self.factory, Vec::new(), node, self.source_text);
+        let space = std::mem::take(&mut self.jsdoc_comment_ranges_space);
+        let mut ranges = get_js_doc_comment_ranges(&self.factory, space, node, self.source_text);
 
         // Should only be called once per node
         self.has_deprecated_tag = false;
-        let mut jsdoc: Vec<Node> = Vec::with_capacity(ranges.len());
+        let mut jsdoc: SmallVec<[Node; 4]> = SmallVec::new();
         let mut pos = node.pos();
-        for comment in &ranges {
+        for comment in ranges.drain(..) {
             let parsed = self.parse_js_doc_comment(node, comment.pos(), comment.end(), pos);
             if !parsed.is_nil() {
                 set_node_parent(parsed, node);
@@ -284,27 +254,21 @@ impl<'a> Parser<'a> {
                 pos = parsed.end();
             }
         }
+        self.jsdoc_comment_ranges_space = ranges;
         if !jsdoc.is_empty() {
-            if !node.flags().intersects(NodeFlags::HAS_JS_DOC) {
-                set_node_flags(node, node.flags() | NodeFlags::HAS_JS_DOC);
-            }
+            add_node_flags(node, NodeFlags::HAS_JS_DOC);
             if self.has_deprecated_tag {
                 self.has_deprecated_tag = false;
-                set_node_flags(
-                    node,
-                    node.flags() | NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG,
-                );
+                add_node_flags(node, NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG);
             }
             if self.is_javascript() {
                 self.reparse_tags(node, &jsdoc);
             }
             self.jsdoc_infos.push(JsDocInfo {
                 parent: node,
-                js_docs: jsdoc.clone(),
+                js_docs: self.factory.new_node_slice(&jsdoc),
             });
-            return jsdoc;
         }
-        Vec::new()
     }
 
     // Go: jsdoc.go:107 parseJSDocTypeExpression
@@ -368,8 +332,6 @@ impl<'a> Parser<'a> {
         let save_context_flags = self.context_flags;
         let save_parsing_contexts = self.parsing_contexts;
         let save_scanner_state = self.scanner.mark();
-        // Not in Go (parsefast2): `set_text` clears it.
-        let save_text_has_no_go_string_marker = self.scanner.text_has_no_go_string_marker;
         // Go: jsdoc.go:153 Mark saves the `commentDirectives` slice header,
         // SetText (jsdoc.go:164, scanner.go:400) starts a nil slice, so the
         // JSDoc scan appends to a new array, and Rewind (jsdoc.go:181) gives
@@ -377,17 +339,18 @@ impl<'a> Parser<'a> {
         // dropped. PORT: the scanner state keeps only a length into the
         // scanner's one `Vec`, so the save also takes that `Vec` (issue #49).
         let save_comment_directives = std::mem::take(&mut self.scanner.comment_directives);
-        let save_diagnostics_length = self.diagnostics.borrow().diagnostics.len();
+        let save_diagnostics_length = self.diagnostics.diagnostics.borrow().len();
         let save_has_parse_error = self.has_parse_error();
         let save_has_await_identifier = self.statement_has_await_identifier;
 
         // initial indent is start+4 to account for leading `/** `
         // + 1 because \n is one character before the first character in the line and,
         // if there is no \n before start, -1 is one index before the first character in the string
-        let last_newline = self.source_text[..start as usize]
+        // PORT: `go_len` counts an invalid byte once, as Go.
+        let line_start = self.source_text[..start as usize]
             .rfind('\n')
-            .map_or(-1, |i| i as i32);
-        let initial_indent = start + 4 - (last_newline + 1);
+            .map_or(0, |i| i + 1);
+        let initial_indent = 4 + go_len(&self.source_text[line_start..start as usize]) as i32;
         // -2 for trailing `*/`
         // PORT: see `jsdoc_text_cut`. A text that ends in the kept bytes of
         // a split char is a new string, with one invalid byte unit for each
@@ -395,7 +358,6 @@ impl<'a> Parser<'a> {
         // parse. The positions after the split char differ from Go's, so
         // the nodes, lists and diagnostics map them (`jsdoc_tail_pos`).
         let (cut, kept) = jsdoc_text_cut(save_source_text, end as usize);
-        let cut_has_no_tail = kept.is_empty();
         self.source_text = if kept.is_empty() {
             &save_source_text[..cut]
         } else {
@@ -414,10 +376,6 @@ impl<'a> Parser<'a> {
             }
         };
         self.scanner.set_text(self.source_text);
-        // A cut of the text with no kept tail is a prefix of the text; a
-        // tail holds invalid byte units, which are markers.
-        self.scanner
-            .set_text_has_no_go_string_marker(cut_has_no_tail && save_text_has_no_go_string_marker);
         // +3 for leading `/**`
         self.scanner.reset_pos(start + 3);
         self.set_context_flags(NodeFlags::JS_DOC, true);
@@ -427,8 +385,8 @@ impl<'a> Parser<'a> {
         // move jsdoc diagnostics to jsdocDiagnostics -- for JS files only
         let mut moved = self
             .diagnostics
-            .borrow_mut()
             .diagnostics
+            .borrow_mut()
             .split_off(save_diagnostics_length);
         if self.jsdoc_tail_first != i32::MAX {
             for d in &mut moved {
@@ -443,8 +401,6 @@ impl<'a> Parser<'a> {
 
         self.source_text = save_source_text;
         self.scanner.set_text(self.source_text);
-        self.scanner
-            .set_text_has_no_go_string_marker(save_text_has_no_go_string_marker);
         self.parsing_contexts = save_parsing_contexts;
         self.context_flags = save_context_flags;
         self.scanner.comment_directives = save_comment_directives;
@@ -547,20 +503,20 @@ impl<'a> Parser<'a> {
                         state = JsdocState::SavingComments;
                         push_comment!(asterisk);
                     } else {
-                        assert!(
-                            state == JsdocState::BeginningOfLine,
-                            "state must be BeginningOfLine"
-                        );
+                        if state != JsdocState::BeginningOfLine {
+                            panic!("state must be BeginningOfLine");
+                        }
                         // Ignore the first asterisk on a line
                         state = JsdocState::SawAsterisk;
                         indent += asterisk.len() as i32;
                     }
                 }
                 SyntaxKind::WhitespaceTrivia => {
-                    assert!(
-                        state != JsdocState::SavingComments && state != JsdocState::SavingBackticks,
-                        "whitespace shouldn't come from the scanner while saving top-level comment text"
-                    );
+                    if state == JsdocState::SavingComments || state == JsdocState::SavingBackticks {
+                        panic!(
+                            "whitespace shouldn't come from the scanner while saving top-level comment text"
+                        );
+                    }
                     // only collect whitespace if we're already saving comments or have just crossed the comment indent margin
                     let whitespace = self.scanner.token_text();
                     let len = whitespace.len() as i32;
@@ -614,7 +570,7 @@ impl<'a> Parser<'a> {
                                 if link_end == start {
                                     remove_leading_newlines(&mut comments);
                                 }
-                                let text = self.factory.new_js_doc_text(joined_parts(&comments));
+                                let text = self.factory.new_js_doc_text(comments.concat());
                                 comments.clear();
                                 let jsdoc_text =
                                     self.finish_node_with_end(text, link_end, comment_end);
@@ -653,7 +609,7 @@ impl<'a> Parser<'a> {
 
         if let Some(last) = comments.last_mut() {
             trim_part_end(last, char::is_whitespace);
-            let text = self.factory.new_js_doc_text(joined_parts(&comments));
+            let text = self.factory.new_js_doc_text(comments.concat());
             let jsdoc_text = self.finish_node_with_end(text, link_end, comments_pos);
             comment_parts.push(jsdoc_text);
         }
@@ -661,10 +617,9 @@ impl<'a> Parser<'a> {
         comments.clear();
         self.jsdoc_comments_space = comments;
 
-        assert!(
-            !(!comment_parts.is_empty() && !tags.is_empty() && comments_pos == -1),
-            "having parsed tags implies that the end of the comment span should be set"
-        );
+        if !comment_parts.is_empty() && !tags.is_empty() && comments_pos == -1 {
+            panic!("having parsed tags implies that the end of the comment span should be set");
+        }
 
         let tags_node_list = if tags_pos != -1 {
             self.new_node_list(TextRange::new(tags_pos, tags_end), &tags)
@@ -698,10 +653,22 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `look_ahead` of `is_next_nonwhitespace_token_end_of_file`.
+    // PERF: the text tells it when it is ASCII.
+    fn only_whitespace_left(&mut self) -> bool {
+        let text = self.scanner.text.as_bytes();
+        let next = window::skip_blanks(text, self.scanner.token_end() as usize);
+        match text.get(next) {
+            None => true,
+            Some(byte) if byte.is_ascii() => false,
+            Some(_) => self.look_ahead(Self::is_next_nonwhitespace_token_end_of_file),
+        }
+    }
+
     // Go: jsdoc.go:419 skipWhitespace
     pub(crate) fn skip_whitespace(&mut self) {
         if (self.token == SyntaxKind::WhitespaceTrivia || self.token == SyntaxKind::NewLineTrivia)
-            && self.look_ahead(Self::is_next_nonwhitespace_token_end_of_file)
+            && self.only_whitespace_left()
         {
             // Don't skip whitespace prior to EoF (or end of comment) - that shouldn't be included in any node's range
             return;
@@ -713,14 +680,12 @@ impl<'a> Parser<'a> {
     }
 
     // Go: jsdoc.go:431 skipWhitespaceOrAsterisk
-    // PERF: Go joins the texts of the tokens after the last newline. The
-    // JSDoc tokens after it are contiguous (`scan_js_doc_token` starts each
-    // one at the end of the one before), so the join is the slice of the
-    // scanner text from the end of that newline to the full start of the
-    // current token: no allocation.
+    // PERF: Go joins the texts of the tokens after the last newline. Each
+    // JSDoc token starts at the end of the one before, so the join is a
+    // slice of the scanner text.
     pub(crate) fn skip_whitespace_or_asterisk(&mut self) -> &'a str {
         if (self.token == SyntaxKind::WhitespaceTrivia || self.token == SyntaxKind::NewLineTrivia)
-            && self.look_ahead(Self::is_next_nonwhitespace_token_end_of_file)
+            && self.only_whitespace_left()
         {
             // Don't skip whitespace prior to EoF (or end of comment) - that shouldn't be included in any node's range
             return "";
@@ -752,10 +717,9 @@ impl<'a> Parser<'a> {
 
     // Go: jsdoc.go:460 parseTag
     pub(crate) fn parse_tag(&mut self, tags: &[Node], margin: i32) -> Node {
-        assert!(
-            self.token == SyntaxKind::AtToken,
-            "should be called only at the start of a tag"
-        );
+        if self.token != SyntaxKind::AtToken {
+            panic!("should be called only at the start of a tag");
+        }
         let start = self.scanner.token_start();
         self.next_token_js_doc();
 
@@ -831,7 +795,9 @@ impl<'a> Parser<'a> {
             "import" => self.parse_import_tag(start, tag_name, margin, indent_text),
             _ => self.parse_unknown_tag(start, tag_name, margin, indent_text),
         };
-        assert!(!tag.is_nil(), "tag should not be nil");
+        if tag.is_nil() {
+            panic!("tag should not be nil");
+        }
         tag
     }
 
@@ -870,7 +836,9 @@ impl<'a> Parser<'a> {
         let mut state = JsdocState::BeginningOfLine;
         let mut backtick_count = 0;
         let mut in_fenced_code_block = false;
-        assert!(indent >= 0, "indent must be a natural number");
+        if indent < 0 {
+            panic!("indent must be a natural number");
+        }
         let mut margin = -1;
         // PORT: Go `pushComment` closure, as a macro (see parseJSDocCommentWorker).
         macro_rules! push_comment {
@@ -926,10 +894,11 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 SyntaxKind::WhitespaceTrivia => {
-                    assert!(
-                        state != JsdocState::SavingComments && state != JsdocState::SavingBackticks,
-                        "whitespace shouldn't come from the scanner while saving comment text"
-                    );
+                    if state == JsdocState::SavingComments || state == JsdocState::SavingBackticks {
+                        panic!(
+                            "whitespace shouldn't come from the scanner while saving comment text"
+                        );
+                    }
                     let whitespace = self.scanner.token_text();
                     let len = whitespace.len() as i32;
                     // if the whitespace crosses the margin, take only the whitespace that passes the margin
@@ -958,7 +927,7 @@ impl<'a> Parser<'a> {
                             } else {
                                 comments_pos
                             };
-                            let t = self.factory.new_js_doc_text(joined_parts(&comments));
+                            let t = self.factory.new_js_doc_text(comments.concat());
                             comments.clear();
                             let text = self.finish_node_with_end(t, comment_start, comment_end);
                             parts.push(text);
@@ -1023,7 +992,7 @@ impl<'a> Parser<'a> {
             } else {
                 comments_pos
             };
-            let t = self.factory.new_js_doc_text(joined_parts(&comments));
+            let t = self.factory.new_js_doc_text(comments.concat());
             let text = self.finish_node(t, comment_start);
             parts.push(text);
         }
@@ -1054,10 +1023,8 @@ impl<'a> Parser<'a> {
         // start at token after link, then skip any whitespace
         self.skip_whitespace();
         let name = self.parse_js_doc_link_name();
-        // PERF: Go appends each token text. The tokens after the first are
-        // JSDoc tokens, which start at the end of the one before, so the
-        // parts are the slice of the text from the start of the first token
-        // to the end of the last one.
+        // PERF: Go appends each token text. They are contiguous (see
+        // `skip_whitespace_or_asterisk`).
         let text_start = self.scanner.token_start();
         let mut text_end = text_start;
         while self.token != SyntaxKind::CloseBraceToken
@@ -1067,13 +1034,7 @@ impl<'a> Parser<'a> {
             text_end = self.scanner.token_end();
             self.next_token_js_doc(); // Couldn't this be nextTokenCommentJSDoc?
         }
-        // The one-part node text (see `joined_parts`), or no part when the
-        // loop took no token.
-        let text = if text_end > text_start {
-            vec![self.scanner.text[text_start as usize..text_end as usize].to_string()]
-        } else {
-            Vec::new()
-        };
+        let text = &self.scanner.text[text_start as usize..text_end as usize];
         let create = match link_type {
             "link" => self.factory.new_js_doc_link(name, text),
             "linkcode" => self.factory.new_js_doc_link_code(name, text),
@@ -1142,14 +1103,17 @@ impl<'a> Parser<'a> {
     // Go: jsdoc.go:784 tryParseTypeExpression
     fn try_parse_type_expression(&mut self) -> Node {
         self.skip_whitespace_or_asterisk();
-        if self.token == SyntaxKind::OpenBraceToken {
+        // An inline link starts the tag's description, not a type annotation.
+        if self.token == SyntaxKind::OpenBraceToken
+            && self.look_ahead(|p: &mut Parser<'a>| p.parse_js_doc_link_prefix().is_none())
+        {
             self.parse_js_doc_type_expression(false /*mayOmitBraces*/)
         } else {
             Node::NIL
         }
     }
 
-    // Go: jsdoc.go:793 parseBracketNameInPropertyAndParamTag
+    // Go: jsdoc.go:794 parseBracketNameInPropertyAndParamTag
     /// Returns `(name, is_bracketed)`.
     fn parse_bracket_name_in_property_and_param_tag(
         &mut self,
@@ -1183,7 +1147,7 @@ impl<'a> Parser<'a> {
         (name, is_bracketed)
     }
 
-    // Go: jsdoc.go:833 parseParameterOrPropertyTag
+    // Go: jsdoc.go:834 parseParameterOrPropertyTag
     fn parse_parameter_or_property_tag(
         &mut self,
         start: i32,
@@ -1198,9 +1162,7 @@ impl<'a> Parser<'a> {
         let (name, is_bracketed) = self.parse_bracket_name_in_property_and_param_tag(target);
         let indent_text = self.skip_whitespace_or_asterisk();
 
-        if is_name_first
-            && self.look_ahead(|p: &mut Parser<'a>| p.parse_js_doc_link_prefix().is_none())
-        {
+        if is_name_first {
             type_expression = self.try_parse_type_expression();
         }
 
@@ -1230,7 +1192,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, start)
     }
 
-    // Go: jsdoc.go:858 parseNestedTypeLiteral
+    // Go: jsdoc.go:859 parseNestedTypeLiteral
     fn parse_nested_type_literal(
         &mut self,
         type_expression: Node,
@@ -1278,7 +1240,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: jsdoc.go:884 parseReturnTag
+    // Go: jsdoc.go:885 parseReturnTag
     fn parse_return_tag(
         &mut self,
         previous_tags: &[Node],
@@ -1306,7 +1268,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:894 parseTypeTag
+    // Go: jsdoc.go:895 parseTypeTag
     /// Pass `indent = -1` to skip parsing trailing comments (as when a type tag
     /// is nested in a typedef).
     fn parse_type_tag(
@@ -1339,7 +1301,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:907 parseSeeTag
+    // Go: jsdoc.go:908 parseSeeTag
     fn parse_see_tag(
         &mut self,
         start: i32,
@@ -1363,7 +1325,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:918 parseImplementsTag
+    // Go: jsdoc.go:919 parseImplementsTag
     fn parse_implements_tag(
         &mut self,
         start: i32,
@@ -1371,7 +1333,7 @@ impl<'a> Parser<'a> {
         margin: i32,
         indent_text: &'a str,
     ) -> Node {
-        let class_name = self.parse_expression_with_type_arguments_for_augments();
+        let class_name = self.parse_js_doc_heritage_type_reference();
         let pos = self.node_pos();
         let comment = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
         let n = self
@@ -1380,7 +1342,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:923 parseAugmentsTag
+    // Go: jsdoc.go:924 parseAugmentsTag
     fn parse_augments_tag(
         &mut self,
         start: i32,
@@ -1388,7 +1350,7 @@ impl<'a> Parser<'a> {
         margin: i32,
         indent_text: &'a str,
     ) -> Node {
-        let class_name = self.parse_expression_with_type_arguments_for_augments();
+        let class_name = self.parse_js_doc_heritage_type_reference();
         let pos = self.node_pos();
         let comment = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
         let n = self
@@ -1397,7 +1359,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:928 parseSatisfiesTag
+    // Go: jsdoc.go:929 parseSatisfiesTag
     fn parse_satisfies_tag(
         &mut self,
         start: i32,
@@ -1414,7 +1376,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:934 parseThrowsTag
+    // Go: jsdoc.go:935 parseThrowsTag
     fn parse_throws_tag(
         &mut self,
         start: i32,
@@ -1431,7 +1393,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:940 parseImportTag
+    // Go: jsdoc.go:941 parseImportTag
     fn parse_import_tag(
         &mut self,
         start: i32,
@@ -1467,17 +1429,22 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:956 parseExpressionWithTypeArgumentsForAugments
-    fn parse_expression_with_type_arguments_for_augments(&mut self) -> Node {
+    // Go: jsdoc.go:957 parseJSDocHeritageTypeReference
+    fn parse_js_doc_heritage_type_reference(&mut self) -> Node {
         let used_brace = self.parse_optional(SyntaxKind::OpenBraceToken);
         let pos = self.node_pos();
-        let expression = self.parse_property_access_entity_name_expression();
+        let mut type_name = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
+        while self.parse_optional(SyntaxKind::DotToken) {
+            let name = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
+            let n = self.factory.new_qualified_name(type_name, name);
+            type_name = self.finish_node(n, pos);
+        }
         self.scanner.set_skip_js_doc_leading_asterisks(true);
         let type_arguments = self.parse_type_arguments();
         self.scanner.set_skip_js_doc_leading_asterisks(false);
         let n = self
             .factory
-            .new_expression_with_type_arguments(expression, type_arguments);
+            .new_type_reference_node(type_name, type_arguments);
         let node = self.finish_node(n, pos);
         if used_brace {
             self.skip_whitespace();
@@ -1486,21 +1453,7 @@ impl<'a> Parser<'a> {
         node
     }
 
-    // Go: jsdoc.go:971 parsePropertyAccessEntityNameExpression
-    fn parse_property_access_entity_name_expression(&mut self) -> Node {
-        let pos = self.node_pos();
-        let mut node = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
-        while self.parse_optional(SyntaxKind::DotToken) {
-            let name = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
-            let n =
-                self.factory
-                    .new_property_access_expression(node, Node::NIL, name, NodeFlags::NONE);
-            node = self.finish_node(n, pos);
-        }
-        node
-    }
-
-    // Go: jsdoc.go:981 parseSimpleTag
+    // Go: jsdoc.go:976 parseSimpleTag
     // PORT: Go passes a closure over `p.factory`. Here `create_tag` is a
     // `NodeFactory` method, called with `self.factory`.
     fn parse_simple_tag(
@@ -1517,7 +1470,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:985 parseThisTag
+    // Go: jsdoc.go:980 parseThisTag
     fn parse_this_tag(
         &mut self,
         start: i32,
@@ -1535,7 +1488,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, start)
     }
 
-    // Go: jsdoc.go:992 parseJSDocTypeNameWithNamespace
+    // Go: jsdoc.go:987 parseJSDocTypeNameWithNamespace
     fn parse_js_doc_type_name_with_namespace(&mut self, nested: bool) -> Node {
         let start = self.scanner.token_start();
         if !token_is_identifier_or_keyword(self.token) {
@@ -1568,7 +1521,7 @@ impl<'a> Parser<'a> {
         type_name_or_namespace_name
     }
 
-    // Go: jsdoc.go:1018 parseTypedefTag
+    // Go: jsdoc.go:1013 parseTypedefTag
     fn parse_typedef_tag(
         &mut self,
         start: i32,
@@ -1615,20 +1568,20 @@ impl<'a> Parser<'a> {
                             // PORT: Go gets the appended `*Diagnostic` back and
                             // adds related info through the pointer. Here the
                             // new diagnostic is the last one in the shared sink.
-                            let before = self.diagnostics.borrow().diagnostics.len();
+                            let before = self.diagnostics.diagnostics.borrow().len();
                             self.parse_error_at_current_token(
                                 diag::A_JSDoc_typedef_comment_may_not_contain_multiple_type_tags,
                                 vec![],
                             );
-                            let mut sink = self.diagnostics.borrow_mut();
-                            if sink.diagnostics.len() > before {
+                            let mut sink = self.diagnostics.diagnostics.borrow_mut();
+                            if sink.len() > before {
                                 let related = new_diagnostic(
                                     Node::NIL,
                                     TextRange::new(0, 0),
                                     diag::The_tag_was_first_specified_here,
                                     vec![],
                                 );
-                                if let Some(last_error) = sink.diagnostics.last_mut() {
+                                if let Some(last_error) = sink.last_mut() {
                                     last_error.add_related_info(Some(related));
                                 }
                             }
@@ -1693,7 +1646,7 @@ impl<'a> Parser<'a> {
         typedef_tag
     }
 
-    // Go: jsdoc.go:1102 parseCallbackTagParameters
+    // Go: jsdoc.go:1097 parseCallbackTagParameters
     fn parse_callback_tag_parameters(&mut self, indent: i32) -> NodeList {
         let mut parameters: Vec<Node> = Vec::new();
         let pos = self.node_pos();
@@ -1731,8 +1684,7 @@ impl<'a> Parser<'a> {
     // (`parseChildParameterOrPropertyTag`) speculatively, and that parse
     // does the same for the tag after it. So a comment with N such tags
     // parses O(N^2) tags. Go's GC frees the discarded nodes, but here they
-    // stay in the file's store and the AST arena (2.8 GB for 4,000
-    // `@overload` tags, Go 14 MB). The first parse at a state is real. When
+    // stay in the memory of the file. The first parse at a state is real. When
     // its result is discarded, its counts are kept here, and a later parse
     // at the same state adds the counts and gives the same discarded
     // result, without new nodes. The nodes, lists, positions and
@@ -1744,9 +1696,7 @@ impl<'a> Parser<'a> {
     // kept: a later Go parse at that state reads the cache and can make
     // fewer nodes. The key holds the size of `notParenthesizedArrow`, so a
     // record is not replayed after another parse (other context flags) adds
-    // to it. Out of line, so the rest of the JSDoc parser compiles as
-    // before.
-    #[inline(never)]
+    // to it.
     fn speculate_js_doc_tag(&mut self, site: JsDocSpeculation, indent: i32, name: Node) -> Node {
         let scanner = self.scanner.mark();
         let key = JsDocDiscardKey {
@@ -1809,7 +1759,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: jsdoc.go:1122 parseJSDocSignature
+    // Go: jsdoc.go:1117 parseJSDocSignature
     fn parse_js_doc_signature(&mut self, start: i32, indent: i32) -> Node {
         let parameters = self.parse_callback_tag_parameters(indent);
         let mut return_tag = Node::NIL;
@@ -1829,7 +1779,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:1138 parseCallbackTag
+    // Go: jsdoc.go:1133 parseCallbackTag
     fn parse_callback_tag(
         &mut self,
         start: i32,
@@ -1860,7 +1810,7 @@ impl<'a> Parser<'a> {
         self.finish_node_with_end(n, start, end)
     }
 
-    // Go: jsdoc.go:1158 parseOverloadTag
+    // Go: jsdoc.go:1153 parseOverloadTag
     fn parse_overload_tag(
         &mut self,
         start: i32,
@@ -1886,12 +1836,12 @@ impl<'a> Parser<'a> {
         self.finish_node_with_end(n, start, end)
     }
 
-    // Go: jsdoc.go:1186 parseChildPropertyTag
+    // Go: jsdoc.go:1181 parseChildPropertyTag
     fn parse_child_property_tag(&mut self, indent: i32) -> Node {
         self.parse_child_parameter_or_property_tag(PROPERTY_LIKE_PARSE_PROPERTY, indent, Node::NIL)
     }
 
-    // Go: jsdoc.go:1190 parseChildParameterOrPropertyTag
+    // Go: jsdoc.go:1185 parseChildParameterOrPropertyTag
     fn parse_child_parameter_or_property_tag(
         &mut self,
         target: PropertyLikeParse,
@@ -1938,12 +1888,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: jsdoc.go:1222 tryParseChildTag
+    // Go: jsdoc.go:1218 tryParseChildTag
     fn try_parse_child_tag(&mut self, target: PropertyLikeParse, indent: i32) -> Node {
-        assert!(
-            self.token == SyntaxKind::AtToken,
-            "should only be called when at @"
-        );
+        if self.token != SyntaxKind::AtToken {
+            panic!("should only be called when at @");
+        }
         let start = self.scanner.token_full_start();
         self.next_token_js_doc();
 
@@ -1972,7 +1921,7 @@ impl<'a> Parser<'a> {
         self.parse_parameter_or_property_tag(start, tag_name, target, indent)
     }
 
-    // Go: jsdoc.go:1254 parseTemplateTagTypeParameter
+    // Go: jsdoc.go:1250 parseTemplateTagTypeParameter
     fn parse_template_tag_type_parameter(&mut self) -> Node {
         let type_parameter_pos = self.node_pos();
         let is_bracketed = self.parse_optional_jsdoc(SyntaxKind::OpenBracketToken);
@@ -2008,7 +1957,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, type_parameter_pos)
     }
 
-    // Go: jsdoc.go:1280 parseTemplateTagTypeParameters
+    // Go: jsdoc.go:1276 parseTemplateTagTypeParameters
     // PORT: Go builds a zero-value `ast.TypeParameterList{}` (not through the
     // factory), so its `Loc` is {0, 0}. The list is made at the end with that
     // range.
@@ -2029,7 +1978,7 @@ impl<'a> Parser<'a> {
         self.new_node_list(TextRange::new(0, 0), &nodes)
     }
 
-    // Go: jsdoc.go:1293 parseTemplateTag
+    // Go: jsdoc.go:1289 parseTemplateTag
     fn parse_template_tag(
         &mut self,
         start: i32,
@@ -2061,7 +2010,7 @@ impl<'a> Parser<'a> {
         self.finish_node(result, start)
     }
 
-    // Go: jsdoc.go:1314 parseOptionalJsdoc
+    // Go: jsdoc.go:1310 parseOptionalJsdoc
     pub(crate) fn parse_optional_jsdoc(&mut self, t: SyntaxKind) -> bool {
         if self.token == t {
             self.next_token_js_doc();
@@ -2070,7 +2019,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Go: jsdoc.go:1322 parseJSDocEntityName
+    // Go: jsdoc.go:1318 parseJSDocEntityName
     fn parse_js_doc_entity_name(&mut self, diagnostic_message: Option<&'static Message>) -> Node {
         let mut entity = self.parse_js_doc_identifier_name(diagnostic_message);
         if self.parse_optional(SyntaxKind::OpenBracketToken) {
@@ -2091,7 +2040,7 @@ impl<'a> Parser<'a> {
         entity
     }
 
-    // Go: jsdoc.go:1341 parseJSDocIdentifierName
+    // Go: jsdoc.go:1337 parseJSDocIdentifierName
     fn parse_js_doc_identifier_name(
         &mut self,
         diagnostic_message: Option<&'static Message>,
@@ -2106,13 +2055,13 @@ impl<'a> Parser<'a> {
                     args![text],
                 );
             }
-            let n = self.new_identifier("");
+            let n = self.new_identifier(Name::EMPTY);
             let pos = self.node_pos();
             return self.finish_node(n, pos);
         }
         let pos = self.scanner.token_start();
         let end = self.scanner.token_end();
-        let text = self.scanner.token_value();
+        let text = self.scanner.token_value_name();
         self.next_token_js_doc();
         let n = self.new_identifier(text);
         self.finish_node_with_end(n, pos, end)
@@ -2151,7 +2100,7 @@ fn is_js_doc_link_tag(kind: &str) -> bool {
     kind == "link" || kind == "linkcode" || kind == "linkplain"
 }
 
-// Go: jsdoc.go:818 isObjectOrObjectArrayTypeReference
+// Go: jsdoc.go:819 isObjectOrObjectArrayTypeReference
 fn is_object_or_object_array_type_reference(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::ObjectKeyword => true,
@@ -2168,7 +2117,7 @@ fn is_object_or_object_array_type_reference(node: Node) -> bool {
     }
 }
 
-// Go: jsdoc.go:1174 textsEqual
+// Go: jsdoc.go:1169 textsEqual
 fn texts_equal(mut a: Node, mut b: Node) -> bool {
     while !is_identifier(a) || !is_identifier(b) {
         if !is_identifier(a) && !is_identifier(b) && a.right().text() == b.right().text() {
@@ -2184,7 +2133,7 @@ fn texts_equal(mut a: Node, mut b: Node) -> bool {
 #[cfg(test)]
 mod tests {
     use super::jsdoc_text_cut;
-    use crate::frontend::parser::{ParsedSourceFile, SourceFileParseOptions, parse_source_file};
+    use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
     use crate::frontend::prelude::*;
     use crate::frontend::tspath::Path;
     use crate::scanner_util::go_string_from_bytes;
@@ -2197,7 +2146,7 @@ mod tests {
 
     /// The node tree of `n` (kind, range, flags, lists) with its eager
     /// JSDoc, as the astdump tool writes it.
-    fn dump(file: &ParsedSourceFile, n: Node, depth: usize, out: &mut String) {
+    fn dump(file: &SourceFile, n: Node, depth: usize, out: &mut String) {
         let mut lists = String::new();
         let mut children = Vec::new();
         n.for_each_child_and_lists(
@@ -2213,7 +2162,7 @@ mod tests {
         );
         let (pos, end, flags) = (n.pos(), n.end(), n.flags().0);
         *out += &format!("{depth} {:?} {pos} {end} {flags:x}{lists}\n", n.kind());
-        for &j in file.jsdoc_cache.get(&n).into_iter().flatten() {
+        for j in file.jsdoc_cache.get(&n).copied().unwrap_or(NodeSlice::NIL) {
             *out += "@";
             dump(file, j, depth + 1, out);
         }
@@ -2228,7 +2177,7 @@ mod tests {
         let file = parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/a.js".to_string(),
-                path: Path("/a.js".to_string()),
+                path: Path::from("/a.js"),
                 ..Default::default()
             },
             &*Box::leak(text.into()),

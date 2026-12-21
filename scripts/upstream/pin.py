@@ -4,6 +4,9 @@
 UPSTREAM.json (repo root) records the typescript-go pins. The default paths hold the
 current pin: the oracle ~/.local/bin/tsgo-oracle, the Go checkout
 ~/.explore/repos/microsoft__typescript-go and the oracle caches listed in "caches".
+"target" is the pin that the code of the tree follows. The tools of scripts/goal use it when GOPORT_PIN is not
+set: `pin.py show "${GOPORT_PIN:-target}"`. Its "npm" is the version of `typescript` on npm with the same commit,
+and its "boat" is the end of the names of its Boat snapshots.
 
 A pin names a repo and a commit. microsoft/typescript-go pins (layout "typescript-go") have the Go
 module at the checkout root and the TypeScript submodule in _submodules/TypeScript.
@@ -27,7 +30,7 @@ pin, the command runs unchanged (no namespace). Inside a pin run GOPORT_PIN_ACTI
 and GOPORT_PIN_ORACLE_SHA256=<the pin oracle sha256> are set.
 
 usage:
-  pin.py show [KEY]               the pin record as JSON (default: GOPORT_PIN, else current)
+  pin.py show [KEY]               the pin record as JSON (default: GOPORT_PIN, else current). KEY: also `target`
   pin.py path FIELD [KEY]         oracle | goCheckout | root | commit | dumper | cache:<entry>
   pin.py exec -- COMMAND...       run COMMAND under GOPORT_PIN
   pin.py binds [KEY]              the binds that exec makes ("src -> dest [ro]")
@@ -75,8 +78,9 @@ def sha256(path):
 
 
 def resolve(cfg, value=None):
-    """Pin key for value (default GOPORT_PIN, else current). Accepts a unique prefix."""
+    """Pin key for value (default GOPORT_PIN, else current). Accepts a unique prefix, `current` and `target`."""
     value = (value or os.environ.get('GOPORT_PIN') or cfg['current']).strip().lower()
+    value = cfg[value] if value in ('current', 'target') else value
     if value in cfg['pins']:
         return value
     hits = [k for k, p in cfg['pins'].items() if len(value) >= 7 and p['commit'].startswith(value)]

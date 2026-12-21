@@ -15,82 +15,82 @@ enum ModuleIDKind {
     Ambient, // moduleIDKindAmbient
 }
 
-// Go: ls/autoimport/export.go:22 ModuleID (ts#64159)
+// Go: ls/autoimport/export.go:23 ModuleID (ts#64159, ts#64877)
 // ModuleID uniquely identifies either a file module or an ambient module.
-// PORT: ts#64159 behavior only: Go `tspath.PathKey` is `tspath::Path` and Go
-// `tspath.ModuleSpecifier` is `String`. Before ts#64159 a ModuleID was a
-// string, and a name was ambient when it was not a relative or rooted name;
-// the kind now says it. A module augmentation of a relative name is a file
-// module (its resolved or unresolved file), an ambient module declaration is
-// ambient whatever its name.
+// For file modules, value is a tspath.PathKey; for ambient modules, a tspath.ModuleSpecifier.
+// PORT: ts#64159 behavior only: Go `tspath.PathKey` is `tspath::Path`. Before
+// ts#64159 a ModuleID was a string, and a name was ambient when it was not a
+// relative or rooted name; the kind now says it. A module augmentation of a
+// relative name is a file module (its resolved or unresolved file), an ambient
+// module declaration is ambient whatever its name. The value is an interned
+// text, also for an ambient module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModuleID {
-    path: tspath::Path,
-    specifier: String,
+    value: tspath::Path,
     kind: ModuleIDKind,
 }
 
 // Go: ls/autoimport/export.go:28 fileModuleID (ts#64159)
 pub fn file_module_id(path: tspath::Path) -> ModuleID {
     ModuleID {
-        path,
+        value: path,
         kind: ModuleIDKind::File,
-        ..Default::default()
     }
 }
 
 // Go: ls/autoimport/export.go:32 ambientModuleID (ts#64159)
 pub fn ambient_module_id(specifier: &str) -> ModuleID {
     ModuleID {
-        specifier: specifier.to_string(),
+        value: tspath::Path::from(specifier),
         kind: ModuleIDKind::Ambient,
-        ..Default::default()
     }
 }
 
 impl ModuleID {
     // Go: ls/autoimport/export.go:36 AsString (ts#64159)
     pub fn as_string(&self) -> &str {
-        match self.kind {
-            ModuleIDKind::File => &self.path.0,
-            ModuleIDKind::Ambient => &self.specifier,
-            ModuleIDKind::Invalid => "",
-        }
+        &self.value
     }
 
-    // Go: ls/autoimport/export.go:47 IsAmbient (ts#64159)
+    // Go: ls/autoimport/export.go:40 IsAmbient (ts#64159)
     pub fn is_ambient(&self) -> bool {
         self.kind == ModuleIDKind::Ambient
     }
 
-    // Go: ls/autoimport/export.go:51 AsPathKey (ts#64159)
+    // Go: ls/autoimport/export.go:44 AsPathKey (ts#64159)
     // PORT: Go `(PathKey, bool)` is `Option`.
     pub fn as_path_key(&self) -> Option<&tspath::Path> {
         if self.kind != ModuleIDKind::File {
             return None;
         }
-        Some(&self.path)
+        Some(&self.value)
     }
 
-    // Go: ls/autoimport/export.go:58 AsModuleSpecifier (ts#64159)
+    // Go: ls/autoimport/export.go:52 IsFile
+    // IsFile reports whether m identifies the file module at path.
+    pub fn is_file(&self, path: &tspath::Path) -> bool {
+        self.kind == ModuleIDKind::File && self.value == *path
+    }
+
+    // Go: ls/autoimport/export.go:56 AsModuleSpecifier (ts#64159)
     // PORT: Go `(ModuleSpecifier, bool)` is `Option`.
     pub fn as_module_specifier(&self) -> Option<&str> {
         if self.kind != ModuleIDKind::Ambient {
             return None;
         }
-        Some(&self.specifier)
+        Some(&self.value)
     }
 }
 
-// Go: ls/autoimport/export.go:65 ExportID
+// Go: ls/autoimport/export.go:63 ExportID
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExportID {
     pub module_id: ModuleID,
     pub export_name: String,
 }
 
-// Go: ls/autoimport/export.go:24 ExportSyntax
-go_enum!(ExportSyntax, i32 {
+// Go: ls/autoimport/export.go:68 ExportSyntax
+go_enum!(ExportSyntax, u8 {
     NONE = 0; // ExportSyntaxNone
     // export const x = {}
     MODIFIER = 1; // ExportSyntaxModifier
@@ -112,7 +112,7 @@ go_enum!(ExportSyntax, i32 {
     COMMON_JS_EXPORTS_PROPERTY = 9; // ExportSyntaxCommonJSExportsProperty
 });
 
-// Go: ls/autoimport/export.go:94 Export
+// Go: ls/autoimport/export.go:92 Export
 // PORT: Go embeds `ExportID`; it is the nested `export_id` field, and `Deref`
 // promotes its fields (`export.module_id`, `export.export_name`) as Go does.
 // Go `*Export` values are shared (`Rc<Export>`) once they are complete.
@@ -156,24 +156,24 @@ impl std::ops::DerefMut for Export {
 }
 
 impl Export {
-    // Go: ls/autoimport/export.go:71 Name
+    // Go: ls/autoimport/export.go:116 Name
     pub fn name(&self) -> String {
         if !self.local_name.is_empty() {
             return self.local_name.clone();
         }
-        if self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
+        if self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str() {
             return self.target.export_name.clone();
         }
         self.export_id.export_name.clone()
     }
 
-    // Go: ls/autoimport/export.go:81 IsRenameable
+    // Go: ls/autoimport/export.go:126 IsRenameable
     pub fn is_renameable(&self) -> bool {
-        self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-            || self.export_id.export_name == INTERNAL_SYMBOL_NAME_DEFAULT
+        self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
+            || self.export_id.export_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     }
 
-    // Go: ls/autoimport/export.go:132 AmbientModuleName
+    // Go: ls/autoimport/export.go:130 AmbientModuleName
     pub fn ambient_module_name(&self) -> String {
         // ts#64159: the module ID kind, not the shape of the name.
         if self.export_id.module_id.is_ambient() {
@@ -182,33 +182,28 @@ impl Export {
         String::new()
     }
 
-    // Go: ls/autoimport/export.go:92 IsUnresolvedAlias
+    // Go: ls/autoimport/export.go:137 IsUnresolvedAlias
     pub fn is_unresolved_alias(&self) -> bool {
         self.flags == SymbolFlags::ALIAS
     }
 }
 
-// Go: ls/autoimport/export.go:96 SymbolToExport
+// Go: ls/autoimport/export.go:141 SymbolToExport
 // PORT: Go `*Export` result; nil is `None`.
 pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>> {
-    let parent = ch.sym(symbol).parent;
+    let parent = symbol.parent();
     if parent.is_some() && ch.is_external_module_symbol(parent) {
         let (module_id, module_file_name, ok) =
-            try_get_module_id_and_file_name_of_module_symbol(&ch.symbols, parent);
+            try_get_module_id_and_file_name_of_module_symbol(parent);
         if ok {
-            let file = get_source_file_of_module(&ch.symbols, parent);
+            let file = get_source_file_of_module(parent);
             return extract_first_export(symbol, ch, &module_id, &module_file_name, file);
         }
         return None;
     }
 
     // Go: core.FirstOrNil(symbol.Declarations)
-    let declaration = ch
-        .sym(symbol)
-        .declarations
-        .first()
-        .copied()
-        .unwrap_or(Node::NIL);
+    let declaration = symbol.declarations().first().copied().unwrap_or(Node::NIL);
     if declaration.is_nil() {
         return None;
     }
@@ -219,13 +214,13 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     }
 
     let module_symbol = ch.get_merged_symbol_exported(file.symbol());
-    let module_id = file_module_id(tspath::Path(source_file_info(file).path.clone()));
+    let module_id = file_module_id(source_file_info(file).path().clone());
     let module_file_name = source_file_file_name(file).to_string();
     let skipped = ch.skip_alias_exported(symbol);
     let target = ch.get_merged_symbol_exported(skipped);
 
     if let Some(export) = try_get_module_export(
-        INTERNAL_SYMBOL_NAME_DEFAULT,
+        INTERNAL_SYMBOL_NAME_DEFAULT.as_str(),
         target,
         module_symbol,
         ch,
@@ -236,7 +231,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
         return Some(export);
     }
     if let Some(export) = try_get_module_export(
-        INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
+        INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str(),
         target,
         module_symbol,
         ch,
@@ -246,7 +241,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     ) {
         return Some(export);
     }
-    let name = ch.sym(symbol).name.to_string();
+    let name = symbol.name().to_string();
     try_get_module_export(
         &name,
         target,
@@ -258,7 +253,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     )
 }
 
-// Go: ls/autoimport/export.go:128 tryGetModuleExport
+// Go: ls/autoimport/export.go:173 tryGetModuleExport
 pub fn try_get_module_export(
     export_name: &str,
     target: SymbolId,
@@ -278,7 +273,7 @@ pub fn try_get_module_export(
     None
 }
 
-// Go: ls/autoimport/export.go:136 extractFirstExport
+// Go: ls/autoimport/export.go:181 extractFirstExport
 pub fn extract_first_export(
     symbol: SymbolId,
     ch: &mut Checker,
@@ -287,7 +282,7 @@ pub fn extract_first_export(
     file: Node,
 ) -> Option<Rc<Export>> {
     let mut exports: Vec<Rc<Export>> = Vec::new();
-    let name = ch.sym(symbol).name.to_string();
+    let name = symbol.name().to_string();
     let mut extractor = new_symbol_extractor("", ch, None, None);
     extractor.extract_from_symbol(
         &name,
@@ -314,11 +309,10 @@ const EXPORT_SYNTAX_INDEX: [u8; 11] = [0, 16, 36, 53, 80, 110, 128, 143, 159, 19
 impl ExportSyntax {
     // Go: ls/autoimport/export_stringer_generated.go:27 String
     pub fn string(self) -> String {
-        let idx = self.0 - 0;
-        if self.0 < 0 || idx as usize >= EXPORT_SYNTAX_INDEX.len() - 1 {
+        let idx = self.0 as usize;
+        if idx >= EXPORT_SYNTAX_INDEX.len() - 1 {
             return format!("ExportSyntax({})", self.0);
         }
-        let idx = idx as usize;
         EXPORT_SYNTAX_NAME[EXPORT_SYNTAX_INDEX[idx] as usize..EXPORT_SYNTAX_INDEX[idx + 1] as usize]
             .to_string()
     }
@@ -344,10 +338,10 @@ mod export_tests {
         assert_eq!(zero.as_string(), "");
         assert!(!zero.is_ambient());
 
-        let path = tspath::Path("/project/src/a.ts".to_string());
+        let path = tspath::Path::from("/project/src/a.ts");
         let file = file_module_id(path.clone());
         assert_eq!(file.as_path_key(), Some(&path));
-        assert_eq!(file.as_string(), path.0);
+        assert_eq!(file.as_string(), path.as_str());
         assert!(!file.is_ambient());
 
         let ambient = ambient_module_id("node:fs");

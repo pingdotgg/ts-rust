@@ -13,7 +13,7 @@ use std::sync::Mutex;
 /// EventKind classifies a filesystem change.
 ///
 /// PORT: Go `type EventKind int` with the consts `EventUpdate` (1) and
-/// `EventDelete` (2). The shared contract (map-watch-api U1) makes it an
+/// `EventDelete` (2). It is an
 /// enum with the same values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EventKind {

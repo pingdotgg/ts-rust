@@ -37,8 +37,7 @@
 //! only for the first release after a client pause (`note_message_gap`),
 //! and only when the client has not sent its next edit yet
 //! (`set_stream_check`). It drops at once otherwise, so only the releases
-//! of one message wait (of one pipelined burst on an API connection: see
-//! `drop_after_pause`).
+//! of one message wait.
 //!
 //! The queues are per thread: `go`, `post_later`, `go_idle`, `after_func`,
 //! `run_pending`, `run_idle`, `drop_later` and `drop_garbage` act on the
@@ -46,9 +45,10 @@
 
 use crate::prelude::*;
 
+use goport_cell::sorted_map::SortedMap;
 use std::any::Any;
 use std::cell::Cell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -91,7 +91,7 @@ struct Timers {
     /// Go `t.when` of each armed timer, by id.
     when: FxHashMap<u64, Instant>,
     /// The armed timers by `when`, then id.
-    due: BTreeSet<(Instant, u64)>,
+    due: SortedMap<(Instant, u64), ()>,
     /// Due entries of each timer in the queue that have not run yet.
     queued: FxHashMap<u64, u32>,
     /// Whether the timer thread runs.
@@ -107,7 +107,7 @@ impl Timers {
         if let Some(old) = old {
             self.due.remove(&(old, id));
         }
-        self.due.insert((when, id));
+        self.due.insert((when, id), ());
         old.is_some()
     }
 
@@ -159,6 +159,8 @@ struct LocalState {
     pause: Cell<Pause>,
     /// Whether the client sent more than its burst (`set_stream_check`).
     stream: RefCell<Option<Box<dyn Fn() -> bool>>>,
+    /// Whether `drop_garbage` trims (`trim_later`).
+    trim: Cell<bool>,
 }
 
 /// The state of `drop_after_pause` on one thread.
@@ -199,6 +201,7 @@ thread_local! {
         garbage: RefCell::new(None),
         pause: Cell::new(Pause::None),
         stream: RefCell::new(None),
+        trim: Cell::new(false),
     };
 }
 
@@ -323,6 +326,10 @@ pub fn keep_garbage() {
 /// thread did not call `keep_garbage`. No Go counterpart: Go's garbage
 /// collector frees old data in the background, never in a request.
 pub fn drop_later(value: Box<dyn Any>) {
+    // No dispatch loop runs on wasm.
+    if cfg!(target_family = "wasm") {
+        return;
+    }
     let value = LOCAL.with(|l| match l.garbage.borrow_mut().as_mut() {
         Some(garbage) => {
             garbage.push_back(value);
@@ -374,14 +381,9 @@ pub fn set_stream_check(f: Box<dyn Fn() -> bool>) {
 /// (`note_message_gap`) when the client has not sent its next edit yet
 /// (`set_stream_check`): then `value` and the other values of that message
 /// wait for `drop_garbage` (`drop_later`). So only the releases of one
-/// message wait. An API connection of the LSP server reads its messages
-/// from its inbox and runs the dispatch loop, and with it `drop_garbage`,
-/// only when the inbox is empty (lsp/server.rs `ApiConnProtocol`). Its
-/// messages do not call `note_message_gap`, and the stream check sees only
-/// LSP notifications. So when the pause state lets an API message keep its
-/// release, the releases of the rest of a pipelined API burst wait too,
-/// until the inbox is empty. No Go counterpart: Go's garbage collector
-/// frees old data in the background.
+/// message wait. The messages of an API connection of the LSP server do not
+/// call `note_message_gap`, and the stream check sees only LSP notifications.
+/// No Go counterpart: Go's garbage collector frees old data in the background.
 // PERF (freecheck1): use it for a large free on the answer path that the
 // next check would otherwise reuse (the checkers of a released program).
 // In a stream of messages, a free now is cheap (hot memory) and the next
@@ -422,10 +424,18 @@ pub fn garbage_len() -> usize {
     LOCAL.with(|l| l.garbage.borrow().as_ref().map_or(0, VecDeque::len))
 }
 
+/// Makes `drop_garbage` give the free memory of the process back to the
+/// system, when no value is left (`alloc::trim`). For a time without work.
+pub fn trim_later() {
+    LOCAL.with(|l| l.trim.set(true));
+}
+
 /// Drops the values of `drop_later`, oldest first, until none is left or
 /// `busy()` is true (a message waits). While more than `GARBAGE_LIMIT`
 /// values wait, it drops them even when busy. It ends the message of a
-/// release that `drop_after_pause` kept: later releases drop at once.
+/// release that `drop_after_pause` kept: later releases drop at once. A
+/// trim (`trim_later`) also ends when a message waits, and starts again
+/// after that message.
 pub fn drop_garbage(busy: impl Fn() -> bool) {
     LOCAL.with(|l| {
         if l.pause.get() == Pause::Kept {
@@ -443,10 +453,11 @@ pub fn drop_garbage(busy: impl Fn() -> bool) {
             garbage.pop_front()
         });
         let Some(value) = value else {
-            return;
+            break;
         };
         drop(value);
     }
+    LOCAL.with(|l| l.trim.set(l.trim.get() && !goport_cell::alloc::trim(&busy)));
 }
 
 /// Installs the function that timer threads call when a `LocalTimer` of this
@@ -616,7 +627,7 @@ impl LocalTimerInner {
                 .name("local-timer".to_string())
                 .spawn(move || run_local_timers(shared));
             lock(&self.shared.timers).thread_running = true;
-        } else if timers.due.first() == Some(&(when, self.id)) {
+        } else if timers.due.first() == Some(&((when, self.id), ())) {
             self.shared.timers_changed.notify_all();
         }
         pending
@@ -644,7 +655,7 @@ fn run_local_timers(shared: Arc<LocalShared>) {
             timers.thread_running = false;
             return;
         }
-        let Some(&(w, id)) = timers.due.first() else {
+        let Some(&((w, id), ())) = timers.due.first() else {
             timers = shared
                 .timers_changed
                 .wait(timers)

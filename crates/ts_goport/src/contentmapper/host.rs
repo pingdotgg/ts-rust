@@ -10,6 +10,8 @@ use crate::contentmapper::prelude::*;
 
 use crate::flags_macros::go_enum;
 use crate::locale::Locale;
+use crate::switch::THREADS;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -264,6 +266,7 @@ impl InitializeError {
                 gostd::strconv::quote(&self.command),
                 self.detail
             ),
+            _ if !THREADS => unreachable!("wasm starts no process"),
             InitializeErrorKind::PROCESS_EXIT => format!(
                 "content mapper process exited before initialization with code {}",
                 self.exit_code
@@ -330,7 +333,7 @@ pub struct Result {
     pub supplemental: Vec<MappedResult>,
 }
 
-// Go: contentmapper/host.go:185 MappedResult
+// Go: contentmapper/host.go:186 MappedResult
 // MappedResult is one virtual source file and its mapping to the original input.
 #[derive(Clone, Default)]
 pub struct MappedResult {
@@ -340,7 +343,7 @@ pub struct MappedResult {
     pub diagnostic_directives: Vec<ast::MappedDiagnosticDirective>,
 }
 
-// Go: contentmapper/host.go:193 Request
+// Go: contentmapper/host.go:194 Request
 // Request carries the inputs for transforming one content-mapped source file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Request {
@@ -350,9 +353,9 @@ pub struct Request {
     pub content: String,
 }
 
-// Go: contentmapper/host.go:201 ProjectSpec
+// Go: contentmapper/host.go:202 ProjectSpec
 // ProjectSpec describes the project configuration visible to its content mappers.
-// PORT: Go `*core.CompilerOptions` is `Option<Rc<CompilerOptions>>` (nil is
+// PORT: Go `*core.CompilerOptions` is `Option<Arc<CompilerOptions>>` (nil is
 // `None`); the host keys projects by its pointer, as Go does.
 #[derive(Clone, Default)]
 pub struct ProjectSpec {
@@ -361,10 +364,10 @@ pub struct ProjectSpec {
     // Mappers are the resolved content mapper entries configured for the project.
     pub mappers: Vec<Rc<Mapper>>,
     // CompilerOptions are the project's effective compiler options.
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
 }
 
-// Go: contentmapper/host.go:210 OptionPathSegment
+// Go: contentmapper/host.go:211 OptionPathSegment
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OptionPathSegment {
     pub property: String,
@@ -372,7 +375,7 @@ pub struct OptionPathSegment {
     pub is_index: bool,
 }
 
-// Go: contentmapper/host.go:216 OptionDiagnostic
+// Go: contentmapper/host.go:217 OptionDiagnostic
 #[derive(Clone, Debug)]
 pub struct OptionDiagnostic {
     pub mapper: Rc<Mapper>,
@@ -382,7 +385,7 @@ pub struct OptionDiagnostic {
     pub message_text: String,
 }
 
-// Go: contentmapper/host.go:225 OperationTiming
+// Go: contentmapper/host.go:226 OperationTiming
 // OperationTiming is the cumulative wall time and invocation count for one mapper operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OperationTiming {
@@ -390,7 +393,7 @@ pub struct OperationTiming {
     pub duration: Duration,
 }
 
-// Go: contentmapper/host.go:231 MapperTimings
+// Go: contentmapper/host.go:232 MapperTimings
 // MapperTimings is cumulative process and protocol activity for one resolved mapper identity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MapperTimings {
@@ -401,7 +404,7 @@ pub struct MapperTimings {
     pub transform: OperationTiming,
 }
 
-// Go: contentmapper/host.go:240 Timings
+// Go: contentmapper/host.go:241 Timings
 // Timings is a cumulative snapshot of content mapper process and protocol activity.
 // PORT: Go `map[string]MapperTimings` is an `IndexMap` (Go map order is
 // random; readers sort or look up by identity).
@@ -412,7 +415,7 @@ pub struct Timings {
 }
 
 impl Timings {
-    // Go: contentmapper/host.go:246 Timings.Since
+    // Go: contentmapper/host.go:247 Timings.Since
     // Since returns the non-negative operation delta since previous.
     #[must_use]
     pub fn since(&self, previous: &Timings) -> Timings {
@@ -441,7 +444,7 @@ impl Timings {
     }
 }
 
-// Go: contentmapper/host.go:264 operationTimingSince
+// Go: contentmapper/host.go:265 operationTimingSince
 fn operation_timing_since(current: OperationTiming, previous: OperationTiming) -> OperationTiming {
     OperationTiming {
         count: current.count - current.count.min(previous.count),
@@ -449,7 +452,7 @@ fn operation_timing_since(current: OperationTiming, previous: OperationTiming) -
     }
 }
 
-// Go: contentmapper/host.go:274 Project
+// Go: contentmapper/host.go:275 Project
 // Project is the project-scoped view of a Host. It owns mapper configuration handles and provides the
 // identities and watch dependencies needed for caching and incremental builds. Mapper projects are opened
 // lazily when a transform is requested, or earlier when dynamic configuration is needed.
@@ -485,7 +488,7 @@ pub trait Project {
     }
 }
 
-// Go: contentmapper/host.go:296 Host
+// Go: contentmapper/host.go:297 Host
 // Host transforms otherwise unsupported file content into virtual TypeScript during program construction, by driving the
 // configured content mappers. Create one with NewHost; Close tears down every mapper it spawned.
 pub trait Host {
@@ -495,24 +498,63 @@ pub trait Host {
     // configuration state; the caller must close the returned Project.
     // PORT: Go returns a nil Project after Close; that is `None`.
     fn project(&self, spec: ProjectSpec) -> Option<Rc<dyn Project>>;
-    // Acquire retains the processes for the given mapper identities until the returned lease is released.
-    // Acquiring a mapper does not start its process; processes remain lazy until Transform is called.
-    // PORT: Go returns a `sync.OnceFunc`; the release can be called again
-    // and only its first call releases.
-    fn acquire(&self, mappers: &[Rc<Mapper>]) -> Rc<dyn Fn()>;
     // SetLocale updates the locale used to initialize mapper processes. Existing processes are stopped
     // and respawned lazily so subsequent transforms use the new locale.
     fn set_locale(&self, locale: Locale);
+    // Close shuts down every mapper process the host spawned.
+    fn close(&self) -> std::result::Result<(), GoError>;
+}
+
+/// The methods of Go `Host` that only its tests call. They use the other
+/// methods, so a program without them has no code for them.
+impl dyn Host {
+    // Go: contentmapper/hostimpl.go:556 host.Acquire
+    // Acquire retains the processes for the given mapper identities until the returned lease is released.
+    // Acquiring a mapper does not start its process; processes remain lazy until Transform is called.
+    // PORT: Go counts the references of the identities; here a project that
+    // is never opened holds them. Go returns a `sync.OnceFunc`; the release
+    // can be called again and only its first call releases.
+    #[must_use]
+    pub fn acquire(&self, mappers: &[Rc<Mapper>]) -> Rc<dyn Fn()> {
+        let mut unique: IndexMap<String, Rc<Mapper>> = IndexMap::new();
+        for mapper in mappers {
+            unique
+                .entry(mapper.identity())
+                .or_insert_with(|| mapper.clone());
+        }
+        let project = Cell::new(self.project(ProjectSpec {
+            mappers: unique.into_values().collect(),
+            ..Default::default()
+        }));
+        Rc::new(move || {
+            if let Some(project) = project.take() {
+                let _ = project.close();
+            }
+        })
+    }
+
+    // Go: contentmapper/hostimpl.go:581 host.Transform
     // Transform maps a content-mapped source file to virtual TypeScript using the given content mapper
     // in a short-lived project with default compiler options.
     //
     // A non-nil error indicates the mapper itself failed to produce a result — for example the
     // host hit a broken pipe, a process crash, or could not deserialize the mapper's response.
-    fn transform(
+    pub fn transform(
         &self,
         mapper: &Rc<Mapper>,
         request: Request,
-    ) -> std::result::Result<Result, GoError>;
-    // Close shuts down every mapper process the host spawned.
-    fn close(&self) -> std::result::Result<(), GoError>;
+    ) -> std::result::Result<Result, GoError> {
+        // Go calls a method on the nil interface that a closed host returns.
+        let project = self
+            .project(ProjectSpec {
+                config_file_name: String::new(),
+                mappers: vec![mapper.clone()],
+                compiler_options: Some(Arc::new(CompilerOptions::default())),
+            })
+            .expect("runtime error: invalid memory address or nil pointer dereference");
+        let result = project.transform(mapper, request);
+        // Go: defer project.Close()
+        let _ = project.close();
+        result
+    }
 }

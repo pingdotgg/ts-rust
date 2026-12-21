@@ -1,18 +1,17 @@
 //! Port of Go `transformers/estransforms/exponentiation.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
 // Go: transformers/estransforms/exponentiation.go:8 exponentiationTransformer
-pub struct ExponentiationTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct ExponentiationTransformer<'a> {
+    emit_context: &'a EmitContext,
 }
 
-impl_es_transformer!(ExponentiationTransformer);
+impl_transformer!(ExponentiationTransformer);
 
-impl ExponentiationTransformer {
+impl ExponentiationTransformer<'_> {
     // Go: transformers/estransforms/exponentiation.go:12 exponentiationTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -40,21 +39,33 @@ impl ExponentiationTransformer {
 
     // Go: transformers/estransforms/exponentiation.go:34 exponentiationTransformer.visitExponentiationAssignmentExpression
     fn visit_exponentiation_assignment_expression(&mut self, node: Node) -> Node {
-        let left = self.visit_node(node.left());
+        let left = skip_outer_expressions(
+            self.visit_node(node.left()),
+            OuterExpressionKinds::OEK_PARENTHESES
+                | OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS,
+        );
         let right = self.visit_node(node.right());
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let target;
         let value;
+        let mut expression_temp = Node::NIL;
+        let mut obj_expr = Node::NIL;
+        if is_access_expression(left) {
+            expression_temp = left.expression();
+            obj_expr = expression_temp;
+            if expression_temp.kind() != SyntaxKind::SuperKeyword {
+                expression_temp = f.new_temp_variable();
+                ec.add_variable_declaration(expression_temp);
+                obj_expr = f.new_assignment_expression(expression_temp, left.expression());
+                set_node_loc(obj_expr, left.expression().loc());
+            }
+        }
         if is_element_access_expression(left) {
             // Transforms `a[x] **= b` into `(_a = a)[_x = x] = Math.pow(_a[_x], b)`
-            let expression_temp = f.new_temp_variable();
-            ec.add_variable_declaration(expression_temp);
             let argument_expression_temp = f.new_temp_variable();
             ec.add_variable_declaration(argument_expression_temp);
 
-            let obj_expr = f.new_assignment_expression(expression_temp, left.expression());
-            set_node_loc(obj_expr, left.expression().loc());
             let access_expr =
                 f.new_assignment_expression(argument_expression_temp, left.argument_expression());
             set_node_loc(access_expr, left.argument_expression().loc());
@@ -71,16 +82,8 @@ impl ExponentiationTransformer {
             set_node_loc(value, left.loc());
         } else if is_property_access_expression(left) {
             // Transforms `a.x **= b` into `(_a = a).x = Math.pow(_a.x, b)`
-            let expression_temp = f.new_temp_variable();
-            ec.add_variable_declaration(expression_temp);
-            let assignment = f.new_assignment_expression(expression_temp, left.expression());
-            set_node_loc(assignment, left.expression().loc());
-            target = f.new_property_access_expression(
-                assignment,
-                Node::NIL,
-                left.name(),
-                NodeFlags::NONE,
-            );
+            target =
+                f.new_property_access_expression(obj_expr, Node::NIL, left.name(), NodeFlags::NONE);
             set_node_loc(target, left.loc());
 
             value = f.new_property_access_expression(
@@ -103,11 +106,11 @@ impl ExponentiationTransformer {
         result
     }
 
-    // Go: transformers/estransforms/exponentiation.go:79 exponentiationTransformer.visitExponentiationExpression
+    // Go: transformers/estransforms/exponentiation.go:83 exponentiationTransformer.visitExponentiationExpression
     fn visit_exponentiation_expression(&mut self, node: Node) -> Node {
         let left = self.visit_node(node.left());
         let right = self.visit_node(node.right());
-        let ec = self.ec();
+        let ec = self.emit_context;
         let result = ec
             .factory()
             .new_global_method_call("Math", "pow", &[left, right]);
@@ -116,9 +119,11 @@ impl ExponentiationTransformer {
     }
 }
 
-// Go: transformers/estransforms/exponentiation.go:87 newExponentiationTransformer
-pub fn new_exponentiation_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+// Go: transformers/estransforms/exponentiation.go:91 newExponentiationTransformer
+pub fn new_exponentiation_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(ExponentiationTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
     }))
 }

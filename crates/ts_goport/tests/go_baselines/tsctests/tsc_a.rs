@@ -20,7 +20,7 @@ use crate::support::vfstest::symlink;
 #[allow(unused_imports)]
 use crate::*;
 
-// Go: sys.go:37 tscDefaultLibContent
+// Go: sys.go:38 tscDefaultLibContent
 // PORT: the shared support contract does not export this value, so this file keeps
 // a byte-identical copy.
 fn tsc_default_lib_content() -> String {
@@ -439,7 +439,7 @@ fn tsc_commandline_watch() {
     );
 }
 
-// Go: tsc_test.go:251 TestTscMissingFiles
+// Go: tsc_test.go:370 TestTscMissingFiles
 fn tsc_missing_files_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -508,7 +508,7 @@ fn tsc_missing_files() {
     );
 }
 
-// Go: tsc_test.go:300 TestTscComposite
+// Go: tsc_test.go:438 TestTscComposite
 fn tsc_composite_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -676,9 +676,9 @@ fn tsc_composite() {
     run_tsc_inputs("composite", tsc_composite_inputs(), WatchFilter::NonWatch);
 }
 
-// Go: tsc_test.go:459 TestTscDeclarationEmit
+// Go: tsc_test.go:597 TestTscDeclarationEmit
 fn tsc_declaration_emit_inputs() -> Vec<TscInput> {
-    // Go: tsc_test.go:461 getBuildDeclarationEmitDtsReferenceAsTrippleSlashMap
+    // Go: tsc_test.go:599 getBuildDeclarationEmitDtsReferenceAsTrippleSlashMap
     fn get_build_declaration_emit_dts_reference_as_tripple_slash_map(use_no_ref: bool) -> FileMap {
         let mut files = file_map! {
             "/home/src/workspaces/solution/tsconfig.base.json" => dedent(r#"
@@ -756,7 +756,7 @@ fn tsc_declaration_emit_inputs() -> Vec<TscInput> {
         files
     }
 
-    // Go: tsc_test.go:532 getTscDeclarationEmitDtsErrorsFileMap
+    // Go: tsc_test.go:670 getTscDeclarationEmitDtsErrorsFileMap
     fn get_tsc_declaration_emit_dts_errors_file_map(composite: bool, incremental: bool) -> FileMap {
         file_map! {
             "/home/src/workspaces/project/tsconfig.json" => dedent(&go_sprintf(r#"
@@ -796,7 +796,7 @@ fn tsc_declaration_emit_inputs() -> Vec<TscInput> {
         }
     }
 
-    // Go: tsc_test.go:571 pluginOneConfig
+    // Go: tsc_test.go:709 pluginOneConfig
     fn plugin_one_config() -> String {
         dedent(
             r#"
@@ -810,12 +810,12 @@ fn tsc_declaration_emit_inputs() -> Vec<TscInput> {
         )
     }
 
-    // Go: tsc_test.go:582 pluginOneIndex
+    // Go: tsc_test.go:720 pluginOneIndex
     fn plugin_one_index() -> String {
         r#"import pluginTwo from "plugin-two"; // include this to add reference to symlink"#.into()
     }
 
-    // Go: tsc_test.go:586 pluginOneAction
+    // Go: tsc_test.go:724 pluginOneAction
     fn plugin_one_action() -> String {
         dedent(
             r#"
@@ -826,7 +826,7 @@ fn tsc_declaration_emit_inputs() -> Vec<TscInput> {
         )
     }
 
-    // Go: tsc_test.go:594 pluginTwoDts
+    // Go: tsc_test.go:732 pluginTwoDts
     fn plugin_two_dts() -> String {
         dedent(
             r#"
@@ -854,7 +854,7 @@ fn tsc_declaration_emit_inputs() -> Vec<TscInput> {
         )
     }
 
-    // Go: tsc_test.go:619 fsaPackageJson
+    // Go: tsc_test.go:757 fsaPackageJson
     fn fsa_package_json() -> String {
         dedent(
             r#"
@@ -865,7 +865,7 @@ fn tsc_declaration_emit_inputs() -> Vec<TscInput> {
         )
     }
 
-    // Go: tsc_test.go:627 fsaIndex
+    // Go: tsc_test.go:765 fsaIndex
     fn fsa_index() -> String {
         dedent(
             r"
@@ -1214,9 +1214,9 @@ fn tsc_declaration_emit() {
     );
 }
 
-// Go: tsc_test.go:952 TestTscExtends
+// Go: tsc_test.go:1090 TestTscExtends
 fn tsc_extends_inputs() -> Vec<TscInput> {
-    // Go: tsc_test.go:954 getBuildConfigFileExtendsFileMap
+    // Go: tsc_test.go:1092 getBuildConfigFileExtendsFileMap
     fn get_build_config_file_extends_file_map() -> FileMap {
         file_map! {
             "/home/src/workspaces/solution/tsconfig.json" => dedent(r#"
@@ -1258,7 +1258,7 @@ fn tsc_extends_inputs() -> Vec<TscInput> {
         }
     }
 
-    // Go: tsc_test.go:994 getTscExtendsWithSymlinkTestCase
+    // Go: tsc_test.go:1132 getTscExtendsWithSymlinkTestCase
     fn get_tsc_extends_with_symlink_test_case(built_type: &str) -> TscInput {
         TscInput {
             sub_scenario: "resolves the symlink path".into(),
@@ -1296,7 +1296,7 @@ fn tsc_extends_inputs() -> Vec<TscInput> {
         }
     }
 
-    // Go: tsc_test.go:1025 getTscExtendsConfigDirTestCase
+    // Go: tsc_test.go:1163 getTscExtendsConfigDirTestCase
     fn get_tsc_extends_config_dir_test_case(
         sub_scenario_sufix: &str,
         command_line_args: Vec<String>,
@@ -1349,7 +1349,7 @@ fn tsc_extends_inputs() -> Vec<TscInput> {
         }
     }
 
-    // Go: tsc_test.go:1074 getTscExtendsNonStringPathTestCase (tsgo#4384)
+    // Go: tsc_test.go:1209 getTscExtendsNonStringPathTestCase (tsgo#4384)
     fn get_tsc_extends_non_string_path_test_case(property_name: &str) -> TscInput {
         TscInput {
             sub_scenario: format!("extends config with non-string {property_name}"),
@@ -1370,7 +1370,7 @@ fn tsc_extends_inputs() -> Vec<TscInput> {
         }
     }
 
-    // Go: tsc_test.go:1092 getTscExtendsBase (tsgo#4384)
+    // Go: tsc_test.go:1227 getTscExtendsBase (tsgo#4384)
     fn get_tsc_extends_base(base_contents: &str) -> FileMap {
         file_map! {
             "/home/src/projects/project/tsconfig.json" => dedent(r#"
@@ -1460,7 +1460,7 @@ fn tsc_extends_watch() {
     run_tsc_inputs("extends", tsc_extends_inputs(), WatchFilter::WatchOnly);
 }
 
-// Go: tsc_test.go:1119 TestForceConsistentCasingInFileNames
+// Go: tsc_test.go:1294 TestForceConsistentCasingInFileNames
 fn force_consistent_casing_in_file_names_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -1567,9 +1567,9 @@ fn force_consistent_casing_in_file_names() {
     );
 }
 
-// Go: tsc_test.go:1206 TestTscIgnoreConfig
+// Go: tsc_test.go:1381 TestTscIgnoreConfig
 fn tsc_ignore_config_inputs() -> Vec<TscInput> {
-    // Go: tsc_test.go:1208 filesWithoutConfig
+    // Go: tsc_test.go:1383 filesWithoutConfig
     fn files_without_config() -> FileMap {
         file_map! {
             "/home/src/workspaces/project/src/a.ts" => "export const a = 10;",
@@ -1578,7 +1578,7 @@ fn tsc_ignore_config_inputs() -> Vec<TscInput> {
         }
     }
 
-    // Go: tsc_test.go:1215 filesWithConfig
+    // Go: tsc_test.go:1390 filesWithConfig
     fn files_with_config() -> FileMap {
         let mut files = files_without_config();
         files.insert(
@@ -1594,7 +1594,7 @@ fn tsc_ignore_config_inputs() -> Vec<TscInput> {
         files
     }
 
-    // Go: tsc_test.go:1223 getScenarios
+    // Go: tsc_test.go:1398 getScenarios
     fn get_scenarios(sub_scenario: &str, command_line_args: Vec<String>) -> Vec<TscInput> {
         let command_line_args_ignore_config =
             [command_line_args.clone(), args!["--ignoreConfig"]].concat();
@@ -1650,7 +1650,7 @@ fn tsc_ignore_config() {
     );
 }
 
-// Go: tsc_test.go:1259 TestTscIncremental
+// Go: tsc_test.go:1434 TestTscIncremental
 fn tsc_incremental_inputs() -> Vec<TscInput> {
     // Go: tsc_test.go:1359 libWithReadonlyArray (ts#64452)
     let lib_with_readonly_array = tsc_default_lib_content().replacen(
@@ -1658,7 +1658,7 @@ fn tsc_incremental_inputs() -> Vec<TscInput> {
         "interface ReadonlyArray<T> { readonly length: number; readonly [n: number]: T; }",
         1,
     );
-    // Go: tsc_test.go:1360 getRecursiveTypeTest (ts#64452)
+    // Go: tsc_test.go:1437 getRecursiveTypeTest (ts#64452)
     let get_recursive_type_test = |name: &str, source: &str| -> TscInput {
         TscInput {
             sub_scenario: format!("{name} after comment only edit"),
@@ -1694,7 +1694,7 @@ fn tsc_incremental_inputs() -> Vec<TscInput> {
             ..Default::default()
         }
     };
-    // Go: tsc_test.go:1386 getConstEnumTest
+    // Go: tsc_test.go:1463 getConstEnumTest
     fn get_const_enum_test(
         bds_contents: &str,
         change_enum_file: &str,
@@ -3162,9 +3162,9 @@ fn tsc_incremental_deletion() {
     );
 }
 
-// Go: tsc_test.go:2189 TestTscLibraryResolution
+// Go: tsc_test.go:2756 TestTscLibraryResolution
 fn tsc_library_resolution_inputs() -> Vec<TscInput> {
-    // Go: tsc_test.go:2191 getTscLibraryResolutionFileMap
+    // Go: tsc_test.go:2758 getTscLibraryResolutionFileMap
     fn get_tsc_library_resolution_file_map(lib_replacement: bool) -> FileMap {
         let mut files = file_map! {
             "/home/src/workspace/projects/project1/utils.d.ts" => "export const y = 10;",
@@ -3257,7 +3257,7 @@ fn tsc_library_resolution_inputs() -> Vec<TscInput> {
         files
     }
 
-    // Go: tsc_test.go:2264 getTscLibResolutionTestCases
+    // Go: tsc_test.go:2831 getTscLibResolutionTestCases
     fn get_tsc_lib_resolution_test_cases(command_line_args: Vec<String>) -> Vec<TscInput> {
         vec![
             TscInput {
@@ -3277,7 +3277,7 @@ fn tsc_library_resolution_inputs() -> Vec<TscInput> {
         ]
     }
 
-    // Go: tsc_test.go:2280 getTscLibraryResolutionUnknown
+    // Go: tsc_test.go:2847 getTscLibraryResolutionUnknown
     fn get_tsc_library_resolution_unknown() -> FileMap {
         file_map! {
             "/home/src/workspace/projects/project1/utils.d.ts" => "export const y = 10;",
@@ -3376,7 +3376,7 @@ fn tsc_library_resolution_watch() {
     );
 }
 
-// Go: tsc_test.go:2344 TestTscListFilesOnly
+// Go: tsc_test.go:2911 TestTscListFilesOnly
 fn tsc_list_files_only_inputs() -> Vec<TscInput> {
     vec![
         TscInput {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compiles memfast.c (lust's memcpy, memmove, memcmp, bcmp and memchr; MIT, see its header) for
 # the static musl linux-x64 tsc, checks the object, and prints the rustc flags that link it in
-# place of musl's functions. release.yml passes them to build-pgo.sh (PGO_RUSTFLAGS).
+# place of musl's functions (build-release.sh).
 #
 # Usage: memfast.sh <out.o>
 #   CC  the C compiler (default musl-gcc)

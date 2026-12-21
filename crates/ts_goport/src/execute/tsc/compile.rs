@@ -18,10 +18,14 @@ use crate::contentmapper::{
 };
 use crate::emitter::program_emit::EmitResult;
 use crate::execute::tsc::stdio;
+use crate::frontend::json::JsonError;
+use crate::frontend::json_ext::append_int;
+use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::tsoptions::ParseConfigHost;
 use crate::frontend::vfs::Fs;
 use crate::fswatch::syscall::io_error_text;
 use crate::gostd::{Context, GoError};
+use crate::switch::THREADS;
 // PORT: testing (`CommandLineTesting`)
 use crate::frontend::compiler::TraceFn;
 use crate::frontend::tspath::Path;
@@ -144,7 +148,8 @@ pub trait System {
 // Go `fmt.Fprintln(writer, message)` is one write of the line.
 pub(crate) fn new_content_mapper_logger(sys: &dyn System) -> Option<ContentMapperLogger> {
     let (value, _) = sys.get_environment_variable("TS_CONTENT_MAPPER_DEBUG");
-    if value.is_empty() {
+    // On wasm no mapper starts, so there is nothing to log.
+    if value.is_empty() || !THREADS {
         return None;
     }
     let writer = sys.error_writer();
@@ -169,7 +174,7 @@ impl ContentMapperSpawner for SystemSpawner {
     }
 }
 
-// Go: execute/tsc/compile.go:89 NewContentMapperHost
+// Go: execute/tsc/compile.go:90 NewContentMapperHost
 // NewContentMapperHost creates a content mapper host when content mappers are enabled via the
 // --runExternalCode flag, spawning mapper processes through the system's Spawn. It returns
 // nil otherwise, in which case no content-mapped files can be loaded. The caller owns the host and must
@@ -221,7 +226,18 @@ pub enum ExitStatus {
     InvalidProjectOutputsSkipped = 3,
     ProjectReferenceCycleOutputsSkipped = 4,
     NotImplemented = 5,
+    Cancelled = 6,
 }
+
+// A Go int type.
+impl Custom<Json> for ExitStatus {
+    const NAME: &'static str = "tsc.ExitStatus";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        append_int(enc, i64::from(self.code()));
+        Ok(())
+    }
+}
+goport_cell::shape_custom!(Json, ExitStatus);
 
 impl ExitStatus {
     /// The process exit code (Go `os.Exit(int(status))`).
@@ -239,6 +255,7 @@ impl ExitStatus {
             3 => ExitStatus::InvalidProjectOutputsSkipped,
             4 => ExitStatus::ProjectReferenceCycleOutputsSkipped,
             5 => ExitStatus::NotImplemented,
+            6 => ExitStatus::Cancelled,
             _ => return None,
         })
     }
@@ -269,23 +286,23 @@ pub fn go_crash(payload: Box<dyn std::any::Any + Send>) -> ! {
     std::process::exit(EXIT_UNPORTED);
 }
 
-// Go: execute/tsc/compile.go:61 Watcher
+// Go: execute/tsc/compile.go:62 Watcher
 pub trait Watcher {
-    fn do_cycle(&mut self);
+    fn do_cycle(&mut self, ctx: &Context);
 
     /// PORT: not in Go. Go tests assert the concrete type
     /// (`result.Watcher.(*execute.Watcher)`); a Rust test downcasts this.
     fn as_any(&self) -> &dyn std::any::Any;
 }
 
-// Go: execute/tsc/compile.go:65 CommandLineResult
+// Go: execute/tsc/compile.go:66 CommandLineResult
 #[derive(Default)]
 pub struct CommandLineResult {
     pub status: ExitStatus,
     pub watcher: Option<Box<dyn Watcher>>,
 }
 
-// Go: execute/tsc/compile.go:70 CommandLineTesting
+// Go: execute/tsc/compile.go:71 CommandLineTesting
 // PORT: testing. The Go test harness hook (tsctests/sys.go `TestSys`).
 // Every real run passes `None` (Go nil), so it takes the Go nil paths. Go
 // `io.Writer` is `Writer`. Go `*collections.SyncMap[tspath.Path,
@@ -310,7 +327,7 @@ pub trait CommandLineTesting {
     fn on_program(&self, program: &crate::execute::incremental::program::Program);
 }
 
-// Go: execute/tsc/compile.go:99 CompileTimes
+// Go: execute/tsc/compile.go:100 CompileTimes
 // PORT: Go keeps `bindTime`, `checkTime`, `totalTime` and `emitTime`
 // unexported; the bins set them, so all fields are public.
 #[derive(Clone, Debug, Default)]
@@ -326,7 +343,7 @@ pub struct CompileTimes {
     pub changes_compute_time: Duration,
 }
 
-// Go: execute/tsc/compile.go:110 CompileAndEmitResult
+// Go: execute/tsc/compile.go:111 CompileAndEmitResult
 // PORT: Go `*compiler.EmitResult` is never nil after `EmitFilesAndReportErrors`,
 // so it is a value here (`Default` for the Go zero result). Go `times` is a
 // pointer shared with the caller's `CompileTimes`.
@@ -416,6 +433,11 @@ impl System for OsSystem {
         self.cwd.clone()
     }
     // Go: cmd/tsc/sys.go:55 WriteOutputIsTTY
+    #[cfg(windows)]
+    fn write_output_is_tty(&self) -> bool {
+        goport_cell::windows::is_console()
+    }
+    #[cfg(not(windows))]
     fn write_output_is_tty(&self) -> bool {
         use std::io::IsTerminal;
         std::io::stdout().is_terminal()
@@ -424,10 +446,9 @@ impl System for OsSystem {
     // Go `term.GetSize(int(os.Stdout.Fd()))` is the TIOCGWINSZ ioctl on
     // stdout, and gives width 0 on error (golang.org/x/term v0.44.0
     // term_unix.go:59 getSize).
+    // On Windows it is `GetConsoleScreenBufferInfo` (term_windows.go).
     // PORT: `rustix::termios::tcgetwinsize` makes the same ioctl, so this
-    // crate needs no unsafe code. Off unix (Go: the Windows console call in
-    // term_windows.go) the port has no size call and gives 0, as Go does on
-    // an error.
+    // crate needs no unsafe code. wasm has no terminal.
     #[cfg(unix)]
     fn get_width_of_terminal(&self) -> i32 {
         match rustix::termios::tcgetwinsize(std::io::stdout()) {
@@ -435,7 +456,11 @@ impl System for OsSystem {
             Err(_) => 0,
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    fn get_width_of_terminal(&self) -> i32 {
+        goport_cell::windows::console_width()
+    }
+    #[cfg(not(any(unix, windows)))]
     fn get_width_of_terminal(&self) -> i32 {
         0
     }
@@ -554,7 +579,7 @@ pub fn spawn_process(
     })?;
     // Go copies a non-file `cmd.Stderr` on a goroutine.
     let stderr = stderr_copy.map(|(stream, reader, mut writer)| {
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = goport_cell::channel::channel();
         crate::core::GoThread::new().spawn(move || {
             let _ = std::io::copy(&mut &reader, &mut writer);
             let _ = done_tx.send(());
@@ -588,7 +613,7 @@ struct ChildProcess {
 #[cfg(unix)]
 struct ChildStderr {
     stream: std::os::unix::net::UnixStream,
-    done: std::sync::mpsc::Receiver<()>,
+    done: goport_cell::channel::Receiver<()>,
 }
 
 #[cfg(unix)]
@@ -889,7 +914,7 @@ pub fn spawn_process(
     let child = spawned.map_err(|err| fork_exec_error(io_error_text(&err)))?;
     // Go copies a non-file `cmd.Stderr` on a goroutine.
     let stderr_done = stderr_copy.map(|(mut reader, mut writer)| {
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = goport_cell::channel::channel();
         crate::core::GoThread::new().spawn(move || {
             let _ = std::io::copy(&mut reader, &mut writer);
             let _ = done_tx.send(());
@@ -914,7 +939,7 @@ struct ChildProcess {
     child: Mutex<Option<std::process::Child>>,
     stdin: Mutex<Option<Arc<std::io::PipeWriter>>>,
     stdout: std::io::PipeReader,
-    stderr_done: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    stderr_done: Mutex<Option<goport_cell::channel::Receiver<()>>>,
     exit_code: Mutex<Option<i32>>,
 }
 
@@ -1103,8 +1128,7 @@ mod win_exec {
     // Go: lp_windows.go pathExt
     fn path_ext() -> Vec<String> {
         match std::env::var("PATHEXT") {
-            Ok(x) if !x.is_empty() => x
-                .to_lowercase()
+            Ok(x) if !x.is_empty() => crate::gostd::strings::to_lower(&x)
                 .split(';')
                 .filter(|e| !e.is_empty())
                 .map(|e| {
@@ -1323,20 +1347,30 @@ mod win_exec {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::Cell;
 
-    // Go: execute/tsc/emit_test.go:22 contentMapperLoggingTestSystem (tsgo#4712)
-    // PORT: Go embeds `timingTestSystem`. The logger reads only
-    // `GetEnvironmentVariable` and `ErrorWriter`; the file system is Go's
-    // nil `fs` there, and here a call to it fails the test.
-    struct ContentMapperLoggingTestSystem {
+    // Go: execute/tsc/emit_test.go:257 timingTestSystem, with the fields of
+    // :184 contentMapperLoggingTestSystem (tsgo#4712). Its clock stands still.
+    // PORT: a test that sets no file system fails when something reads it.
+    #[derive(Default)]
+    pub(crate) struct TimingTestSystem {
+        fs: Option<Rc<dyn Fs>>,
         enabled: Cell<bool>,
         stderr: Arc<Mutex<Vec<u8>>>,
     }
 
-    impl System for ContentMapperLoggingTestSystem {
+    impl TimingTestSystem {
+        pub(crate) fn new(fs: Rc<dyn Fs>) -> Self {
+            TimingTestSystem {
+                fs: Some(fs),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl System for TimingTestSystem {
         fn writer(&self) -> Writer {
             Rc::new(RefCell::new(std::io::sink()))
         }
@@ -1344,7 +1378,7 @@ mod tests {
             self.stderr.clone()
         }
         fn fs(&self) -> Rc<dyn Fs> {
-            unreachable!("the content mapper logger reads no file system")
+            self.fs.clone().expect("the test has a file system")
         }
         fn default_library_path(&self) -> String {
             "/lib".to_string()
@@ -1382,13 +1416,10 @@ mod tests {
         }
     }
 
-    // Go: execute/tsc/emit_test.go:39 TestContentMapperLoggerEnvironmentVariable (tsgo#4712)
+    // Go: execute/tsc/emit_test.go:192 TestContentMapperLoggerEnvironmentVariable (tsgo#4712)
     #[test]
     fn test_content_mapper_logger_environment_variable() {
-        let sys = ContentMapperLoggingTestSystem {
-            enabled: Cell::new(false),
-            stderr: Arc::default(),
-        };
+        let sys = TimingTestSystem::default();
         assert!(new_content_mapper_logger(&sys).is_none());
         sys.enabled.set(true);
         let logger = new_content_mapper_logger(&sys).expect("logger");
@@ -1402,7 +1433,7 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&stderr), "mapper log\n".repeat(10));
     }
 
-    // Go: cmd/tsc/sys_unix_test.go:20 TestChildProcessCloseDoesNotWaitForLauncherDescendants (tsgo#4712, ts#64082)
+    // Go: cmd/tsc/sys_unix_test.go:91 TestChildProcessCloseDoesNotWaitForLauncherDescendants (tsgo#4712, ts#64082)
     // PORT: Go reads the first line with `bufio.Reader`; this reads bytes
     // up to the newline. Go `syscall.Kill` is rustix `kill_process`.
     // PORT: Go N (ts#64082) runs the test binary itself as the launcher and
@@ -1450,7 +1481,7 @@ mod tests {
                 let _ = kill_process(pid, Signal::KILL);
             }
         };
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = goport_cell::channel::channel();
         {
             let process = process.clone();
             std::thread::spawn(move || {

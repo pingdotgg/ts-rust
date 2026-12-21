@@ -39,7 +39,8 @@
 //!   as `baseline\t<relative path>`.
 //! - `COMPILER_RUNNER_TMP` (default `tests2/S1/tmp`, both runners): request,
 //!   response and stderr files, deleted after use unless
-//!   `COMPILER_RUNNER_KEEP=1`.
+//!   `COMPILER_RUNNER_KEEP=1`. With `RUST_BACKTRACE=1` the stderr file has
+//!   the backtrace of a panic.
 //! - `TS_TEST_PROGRAM_SINGLE_THREADED=false` (the Go variable, read by
 //!   `harness::create_program`): programs use more than one checker, as in
 //!   the Go CI job "concurrent test programs". The references are the same.
@@ -187,6 +188,9 @@ pub fn child_entry() {
             .map(|l| format!(" at {}:{}", l.file(), l.line()))
             .unwrap_or_default();
         eprintln!("panic{location}: {}", payload_text(info.payload()));
+        if std::env::var_os("RUST_BACKTRACE").is_some() {
+            eprintln!("{}", std::backtrace::Backtrace::force_capture());
+        }
     }));
 
     let handle = std::thread::Builder::new()
@@ -447,7 +451,7 @@ fn shard(prefix: &str) -> Option<(usize, usize)> {
     (n > 0 && i < n).then_some((i, n))
 }
 
-// Go: compiler_runner_test.go:20 runCompilerTests
+// Go: compiler_runner_test.go:14 runCompilerTests
 // At the merged layout Go has only `TestLocal`, which runs every case.
 pub fn run_compiler_tests(is_submodule: bool) {
     if is_submodule && crate::support::baseline::is_merged_layout() {

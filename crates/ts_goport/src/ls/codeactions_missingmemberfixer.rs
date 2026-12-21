@@ -10,23 +10,19 @@ use crate::ls::prelude::*;
 // - Go `autoimport.ImportAdder` is an interface value that can be nil. The
 //   caller owns an `Option<Box<dyn autoimport::ImportAdder>>` (w3 shape) and
 //   the fixer borrows it as `Option<&mut dyn autoimport::ImportAdder>`.
-// - Go `NewNodeBuilderEx` shares its `idToSymbol` map with the caller. The
-//   Rust builder owns the map; the fixer reads it back from
-//   `nb.impl_.borrow().id_to_symbol` after each build (PORTING "Programs and
-//   checkers").
-// - Go reads `*ast.Symbol` fields directly. Here they are read from the
-//   checker's symbol arena (`type_checker.sym(s)`).
+// - Go `NewNodeBuilderEx` shares its `idToSymbol` map with the caller. Here
+//   the builder owns the map, and `import_type_node` reads it there.
 
 use crate::flags_macros::go_flags;
 
-// Go: ls/codeactions_missingmemberfixer.go:18 preserveOptionalFlags
+// Go: ls/codeactions_missingmemberfixer.go:20 preserveOptionalFlags
 go_flags!(PreserveOptionalFlags, i32 {
     METHOD = 1 << 0; // preserveOptionalFlagsMethod
     PROPERTY = 1 << 1; // preserveOptionalFlagsProperty
     ALL = (1 << 0) | (1 << 1); // preserveOptionalFlagsAll
 });
 
-// Go: ls/codeactions_missingmemberfixer.go:26 missingMemberFixer
+// Go: ls/codeactions_missingmemberfixer.go:28 missingMemberFixer
 pub struct MissingMemberFixer<'a> {
     pub change_tracker: &'a mut change::Tracker,
     pub type_checker: &'a mut Checker,
@@ -36,7 +32,7 @@ pub struct MissingMemberFixer<'a> {
     pub locale: locale::Locale,
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:35 newMissingMemberFixer
+// Go: ls/codeactions_missingmemberfixer.go:37 newMissingMemberFixer
 pub fn new_missing_member_fixer<'a>(
     change_tracker: &'a mut change::Tracker,
     program: &'a compiler::NewProgram,
@@ -55,28 +51,18 @@ pub fn new_missing_member_fixer<'a>(
     }
 }
 
-/// The `idToSymbol` map that a node builder filled so far.
-// PORT: Go shares the map between the builder and the caller. The Rust
-// builder owns it, so this copies it out of `nb.impl_` (PORTING "Programs and
-// checkers"). Not a Go function.
-fn read_id_to_symbol(node_builder: &Rc<RefCell<NodeBuilder>>) -> FxHashMap<Node, SymbolId> {
-    node_builder.borrow().impl_.borrow().id_to_symbol.clone()
-}
-
 impl<'a> MissingMemberFixer<'a> {
-    // Go: ls/codeactions_missingmemberfixer.go:46 createNodeBuilder
-    // PORT: Go returns `(nodeBuilder, idToSymbol)`. The builder owns the
-    // map here; callers read it with `read_id_to_symbol` after each build.
+    // Go: ls/codeactions_missingmemberfixer.go:48 createNodeBuilder
+    // PORT: Go returns `(nodeBuilder, idToSymbol)`. The builder has the map.
     fn create_node_builder(&self) -> Rc<RefCell<NodeBuilder>> {
-        let id_to_symbol: FxHashMap<Node, SymbolId> = FxHashMap::default();
         Rc::new(RefCell::new(new_node_builder_ex(
             &*self.type_checker,
             Rc::clone(&self.change_tracker.emit_context),
-            Some(id_to_symbol),
+            Some(FxHashMap::default()),
         )))
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:52 createMemberFromSymbol
+    // Go: ls/codeactions_missingmemberfixer.go:54 createMemberFromSymbol
     pub fn create_member_from_symbol(
         &mut self,
         symbol: SymbolId,
@@ -86,17 +72,13 @@ impl<'a> MissingMemberFixer<'a> {
         preserve_optional: PreserveOptionalFlags,
         abstract_: bool,
     ) -> Vec<Node> {
-        let declarations: Vec<Node> = self.type_checker.sym(symbol).declarations.to_vec();
+        let declarations = symbol.declarations();
         let declaration = declarations.first().copied().unwrap_or(Node::NIL);
 
         let quote_preference = lsutil::get_quote_preference(source_file, &self.preferences);
         let ambient = enclosing_declaration.flags().intersects(NodeFlags::AMBIENT);
         let signature_only = ambient || abstract_;
-        let optional = self
-            .type_checker
-            .sym(symbol)
-            .flags
-            .intersects(SymbolFlags::OPTIONAL);
+        let optional = symbol.flags().intersects(SymbolFlags::OPTIONAL);
         let mut kind = SyntaxKind::PropertySignature;
         if declaration.is_some() {
             kind = declaration.kind();
@@ -106,6 +88,7 @@ impl<'a> MissingMemberFixer<'a> {
             self.type_checker,
             symbol,
             declaration,
+            quote_preference,
         );
         let modifiers = self.create_modifiers(symbol, declaration);
 
@@ -257,7 +240,7 @@ impl<'a> MissingMemberFixer<'a> {
                 }
 
                 for &signature in &signatures {
-                    let signature_declaration = self.type_checker.sig(signature).declaration();
+                    let signature_declaration = signature.declaration();
                     if signature_declaration.is_some()
                         && signature_declaration.flags().intersects(NodeFlags::AMBIENT)
                     {
@@ -323,13 +306,12 @@ impl<'a> MissingMemberFixer<'a> {
         }
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:170 getCallSignatures
+    // Go: ls/codeactions_missingmemberfixer.go:172 getCallSignatures
     fn get_call_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
-        if self.type_checker.ty(t).is_union() {
+        if t.is_union() {
             // PORT: Go `core.FlatMap` over `t.Types()`.
-            let types = self.type_checker.ty(t).types().to_vec();
             let mut result: Vec<SignatureId> = Vec::new();
-            for member in types {
+            for member in t.types() {
                 result.extend(self.type_checker.get_call_signatures(member));
             }
             return result;
@@ -337,9 +319,8 @@ impl<'a> MissingMemberFixer<'a> {
         self.type_checker.get_call_signatures(t)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:177 createTypeNode
-    // PORT: Go also takes `idToSymbol`; it is read back from the builder
-    // after the build.
+    // Go: ls/codeactions_missingmemberfixer.go:179 createTypeNode
+    // PORT: Go also takes `idToSymbol`, which the builder has here.
     fn create_type_node(
         &mut self,
         t: TypeId,
@@ -355,11 +336,10 @@ impl<'a> MissingMemberFixer<'a> {
             InternalNodeBuilderFlags::NONE,
             None, /*tracker*/
         );
-        let id_to_symbol = read_id_to_symbol(node_builder);
-        self.import_type_node(type_node, &id_to_symbol)
+        self.import_type_node(type_node, node_builder)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:181 createModifiers
+    // Go: ls/codeactions_missingmemberfixer.go:183 createModifiers
     fn create_modifiers(&self, symbol: SymbolId, declaration: Node) -> ModifierList {
         let mut modifier_flags = ModifierFlags::NONE;
         if declaration.is_some() {
@@ -383,21 +363,17 @@ impl<'a> MissingMemberFixer<'a> {
             return ModifierList::NIL;
         }
         let factory = self.change_tracker.node_factory();
-        let modifiers =
-            create_modifiers_from_modifier_flags(modifier_flags, &mut |kind: SyntaxKind| {
-                factory.new_modifier(kind)
-            });
-        factory.new_modifier_list(&modifiers)
+        factory.new_modifier_list(&factory.new_modifiers(modifier_flags))
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:204 shouldAddOverrideKeyword
+    // Go: ls/codeactions_missingmemberfixer.go:206 shouldAddOverrideKeyword
     fn should_add_override_keyword(&self, declaration: Node) -> bool {
         declaration.is_some()
             && self.program.options().no_implicit_override.is_true()
             && has_abstract_modifier(declaration)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:208 createSignatureDeclarationFromSignature
+    // Go: ls/codeactions_missingmemberfixer.go:210 createSignatureDeclarationFromSignature
     fn create_signature_declaration_from_signature(
         &mut self,
         signature: SignatureId,
@@ -432,9 +408,6 @@ impl<'a> MissingMemberFixer<'a> {
         if signature_declaration.is_nil() {
             return Node::NIL;
         }
-        // PORT: Go reads the shared `idToSymbol` map below; the builder is not
-        // used again, so one read-back sees the same entries.
-        let id_to_symbol = read_id_to_symbol(&node_builder);
 
         let is_js = is_in_js_file(enclosing_declaration);
         let mut parameters = signature_declaration.parameter_list();
@@ -457,27 +430,25 @@ impl<'a> MissingMemberFixer<'a> {
                 }
 
                 if is_type_parameter_declaration(tp) {
-                    let type_parameter = tp;
-
-                    let mut constraint = type_parameter.constraint();
+                    let mut constraint = tp.constraint();
                     if constraint.is_some() {
-                        constraint = self.import_type_node(constraint, &id_to_symbol);
+                        constraint = self.import_type_node(constraint, &node_builder);
                     }
 
-                    let mut default_type = type_parameter.default_type();
+                    let mut default_type = tp.default_type();
                     if default_type.is_some() {
-                        default_type = self.import_type_node(default_type, &id_to_symbol);
+                        default_type = self.import_type_node(default_type, &node_builder);
                     }
 
                     nodes.push(
                         self.change_tracker
                             .node_factory()
                             .update_type_parameter_declaration(
-                                type_parameter,
-                                type_parameter.modifiers(),
-                                type_parameter.name(),
+                                tp,
+                                tp.modifiers(),
+                                tp.name(),
                                 constraint,
-                                type_parameter.expression(),
+                                tp.expression(),
                                 default_type,
                             ),
                     );
@@ -495,27 +466,22 @@ impl<'a> MissingMemberFixer<'a> {
                     continue;
                 }
 
-                let parameter = p;
-                let mut parameter_type_node = parameter.type_();
+                let mut parameter_type_node = p.type_();
                 if parameter_type_node.is_some() {
-                    parameter_type_node = self.import_type_node(parameter_type_node, &id_to_symbol);
+                    parameter_type_node = self.import_type_node(parameter_type_node, &node_builder);
                 }
 
                 nodes.push(
                     self.change_tracker
                         .node_factory()
                         .update_parameter_declaration(
-                            parameter,
-                            parameter.modifiers(),
-                            parameter.dot_dot_dot_token(),
-                            parameter.name(),
-                            if is_js {
-                                Node::NIL
-                            } else {
-                                parameter.question_token()
-                            },
+                            p,
+                            p.modifiers(),
+                            p.dot_dot_dot_token(),
+                            p.name(),
+                            if is_js { Node::NIL } else { p.question_token() },
                             parameter_type_node,
-                            parameter.initializer(),
+                            p.initializer(),
                         ),
                 );
             }
@@ -523,7 +489,7 @@ impl<'a> MissingMemberFixer<'a> {
         }
 
         if type_node.is_some() {
-            type_node = self.import_type_node(type_node, &id_to_symbol);
+            type_node = self.import_type_node(type_node, &node_builder);
         }
 
         let mut question_token = Node::NIL;
@@ -536,41 +502,42 @@ impl<'a> MissingMemberFixer<'a> {
 
         let factory = self.change_tracker.node_factory();
         match kind {
-            SyntaxKind::FunctionExpression => {
-                let fn_ = signature_declaration;
-                factory.update_function_expression(
-                    fn_,
-                    modifiers,
-                    fn_.asterisk_token(),
-                    if name.is_some() && is_identifier(name) {
-                        name
-                    } else {
-                        Node::NIL
-                    },
-                    type_parameters,
-                    parameters,
-                    type_node,
-                    fn_.full_signature(),
-                    if body.is_some() { body } else { fn_.body() },
-                )
-            }
+            SyntaxKind::FunctionExpression => factory.update_function_expression(
+                signature_declaration,
+                modifiers,
+                signature_declaration.asterisk_token(),
+                if name.is_some() && is_identifier(name) {
+                    name
+                } else {
+                    Node::NIL
+                },
+                type_parameters,
+                parameters,
+                type_node,
+                signature_declaration.full_signature(),
+                if body.is_some() {
+                    body
+                } else {
+                    signature_declaration.body()
+                },
+            ),
 
-            SyntaxKind::ArrowFunction => {
-                let fn_ = signature_declaration;
-                factory.update_arrow_function(
-                    fn_,
-                    modifiers,
-                    type_parameters,
-                    parameters,
-                    type_node,
-                    fn_.full_signature(),
-                    fn_.equals_greater_than_token(),
-                    if body.is_some() { body } else { fn_.body() },
-                )
-            }
+            SyntaxKind::ArrowFunction => factory.update_arrow_function(
+                signature_declaration,
+                modifiers,
+                type_parameters,
+                parameters,
+                type_node,
+                signature_declaration.full_signature(),
+                signature_declaration.equals_greater_than_token(),
+                if body.is_some() {
+                    body
+                } else {
+                    signature_declaration.body()
+                },
+            ),
 
             SyntaxKind::MethodDeclaration => {
-                let method = signature_declaration;
                 // PORT: Go `core.IfElse` evaluates both arguments, so the
                 // empty identifier is always made and `createPropertyName`
                 // always runs.
@@ -582,43 +549,44 @@ impl<'a> MissingMemberFixer<'a> {
                     property_name
                 };
                 factory.update_method_declaration(
-                    method,
+                    signature_declaration,
                     modifiers,
-                    method.asterisk_token(),
+                    signature_declaration.asterisk_token(),
                     method_name,
                     question_token,
                     type_parameters,
                     parameters,
                     type_node,
-                    method.full_signature(),
+                    signature_declaration.full_signature(),
                     body,
                 )
             }
 
-            SyntaxKind::FunctionDeclaration => {
-                let fn_ = signature_declaration;
-                factory.update_function_declaration(
-                    fn_,
-                    modifiers,
-                    fn_.asterisk_token(),
-                    if name.is_some() && is_identifier(name) {
-                        name
-                    } else {
-                        Node::NIL
-                    },
-                    type_parameters,
-                    parameters,
-                    type_node,
-                    fn_.full_signature(),
-                    if body.is_some() { body } else { fn_.body() },
-                )
-            }
+            SyntaxKind::FunctionDeclaration => factory.update_function_declaration(
+                signature_declaration,
+                modifiers,
+                signature_declaration.asterisk_token(),
+                if name.is_some() && is_identifier(name) {
+                    name
+                } else {
+                    Node::NIL
+                },
+                type_parameters,
+                parameters,
+                type_node,
+                signature_declaration.full_signature(),
+                if body.is_some() {
+                    body
+                } else {
+                    signature_declaration.body()
+                },
+            ),
 
             _ => Node::NIL,
         }
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:305 createSignatureDeclarationFromSignatures
+    // Go: ls/codeactions_missingmemberfixer.go:307 createSignatureDeclarationFromSignatures
     fn create_signature_declaration_from_signatures(
         &mut self,
         signatures: &[SignatureId],
@@ -635,30 +603,31 @@ impl<'a> MissingMemberFixer<'a> {
 
         let node_builder = self.create_node_builder();
         let mut max_args_signature = signatures[0];
-        let mut min_argument_count = self.type_checker.sig(signatures[0]).min_argument_count();
+        let mut min_argument_count = signatures[0].min_argument_count();
 
         let mut has_rest_parameter = false;
         for &signature in signatures {
-            let sig = self.type_checker.sig(signature);
-            let max_args = self.type_checker.sig(max_args_signature);
-            min_argument_count = min_argument_count.min(sig.min_argument_count());
-            if sig.has_rest_parameter() {
+            min_argument_count = min_argument_count.min(signature.min_argument_count());
+            if signature.has_rest_parameter() {
                 has_rest_parameter = true;
             }
-            if sig.parameters().len() >= max_args.parameters().len()
-                && (!sig.has_rest_parameter() || max_args.has_rest_parameter())
+            if signature.parameters().len() >= max_args_signature.parameters().len()
+                && (!signature.has_rest_parameter() || max_args_signature.has_rest_parameter())
             {
                 max_args_signature = signature;
             }
         }
 
-        let max_args = self.type_checker.sig(max_args_signature);
-        let max_non_rest_args =
-            max_args.parameters().len() as i32 - if max_args.has_rest_parameter() { 1 } else { 0 };
-        let parameter_symbols: Vec<SymbolId> = max_args.parameters().to_vec();
-        let mut parameter_names: Vec<String> = Vec::with_capacity(parameter_symbols.len());
-        for symbol in parameter_symbols {
-            parameter_names.push(self.type_checker.sym(symbol).name.as_str().to_string());
+        let max_args_parameters = max_args_signature.parameters();
+        let max_non_rest_args = max_args_parameters.len() as i32
+            - if max_args_signature.has_rest_parameter() {
+                1
+            } else {
+                0
+            };
+        let mut parameter_names: Vec<String> = Vec::with_capacity(max_args_parameters.len());
+        for symbol in max_args_parameters {
+            parameter_names.push(symbol.name().to_string());
         }
         let mut parameters = create_dummy_parameters(
             self.change_tracker.node_factory(),
@@ -683,9 +652,8 @@ impl<'a> MissingMemberFixer<'a> {
                 question_token = factory.new_token(SyntaxKind::QuestionToken);
             }
 
-            // PORT: Go appends to `parameters.Nodes` in place. A `NodeList`
-            // handle is fixed once made, so a new list with the same nodes
-            // replaces it. The list is not attached to any node yet.
+            // PORT: Go appends to `parameters.Nodes` in place. Here a new list
+            // replaces it: no node has the list yet.
             let mut parameter_nodes = parameters.nodes().to_vec();
             parameter_nodes.push(
                 factory.new_parameter_declaration(
@@ -737,9 +705,8 @@ impl<'a> MissingMemberFixer<'a> {
         )
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:359 getReturnTypeFromSignatures
-    // PORT: Go also takes `idToSymbol`; it is read back from the builder
-    // after the build.
+    // Go: ls/codeactions_missingmemberfixer.go:361 getReturnTypeFromSignatures
+    // PORT: Go also takes `idToSymbol`, which the builder has here.
     fn get_return_type_from_signatures(
         &mut self,
         signatures: &[SignatureId],
@@ -767,15 +734,14 @@ impl<'a> MissingMemberFixer<'a> {
             InternalNodeBuilderFlags::ALLOW_UNRESOLVED_NAMES,
             None, /*typeArguments*/
         );
-        let id_to_symbol = read_id_to_symbol(node_builder);
-        self.import_type_node(type_node, &id_to_symbol)
+        self.import_type_node(type_node, node_builder)
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:373 importTypeNode
+    // Go: ls/codeactions_missingmemberfixer.go:375 importTypeNode
     fn import_type_node(
         &mut self,
         type_node: Node,
-        id_to_symbol: &FxHashMap<Node, SymbolId>,
+        node_builder: &Rc<RefCell<NodeBuilder>>,
     ) -> Node {
         if type_node.is_nil() || self.import_adder.is_none() {
             return type_node;
@@ -784,11 +750,11 @@ impl<'a> MissingMemberFixer<'a> {
             return type_node;
         };
 
+        let node_builder = Rc::clone(&node_builder.borrow().impl_);
         let (imported_type_node, symbols) =
             autoimport::try_get_auto_importable_reference_from_type_node(
-                &self.type_checker.symbols,
                 type_node,
-                id_to_symbol,
+                &node_builder.borrow().id_to_symbol,
             );
         if imported_type_node.is_some() {
             for symbol in symbols {
@@ -805,14 +771,17 @@ impl<'a> MissingMemberFixer<'a> {
             return imported_type_node;
         }
 
-        let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
-        // PORT: Go map order is random. This walks the builder's
-        // `FxHashMap` in its own order; the import adder sorts its edits.
-        for &symbol in id_to_symbol.values() {
-            if symbol.is_nil() || seen.contains(&symbol) {
-                continue;
-            }
-            seen.insert(symbol);
+        // Go walks its map in random order. Here the order is fixed.
+        let mut symbols: Vec<SymbolId> = node_builder
+            .borrow()
+            .id_to_symbol
+            .values()
+            .copied()
+            .filter(|symbol| symbol.is_some())
+            .collect();
+        self.type_checker.sort_symbols(&mut symbols);
+        symbols.dedup();
+        for symbol in symbols {
             let export_symbol = Self::get_exported_symbol(self.type_checker, symbol);
             if export_symbol.is_nil() {
                 continue;
@@ -826,19 +795,19 @@ impl<'a> MissingMemberFixer<'a> {
         type_node
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:405 getExportedSymbol
+    // Go: ls/codeactions_missingmemberfixer.go:407 getExportedSymbol
     // PORT: a Go method on the fixer that reads only `f.typeChecker`. It
     // takes the checker, so `importTypeNode` can call it while it holds the
     // import adder.
     fn get_exported_symbol(type_checker: &Checker, symbol: SymbolId) -> SymbolId {
         let symbol = type_checker.get_export_symbol_of_symbol(symbol);
-        if symbol.is_nil() || type_checker.sym(symbol).parent.is_nil() {
+        if symbol.is_nil() || symbol.parent().is_nil() {
             return SymbolId::NIL;
         }
         symbol
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:413 createIndexSignatureDeclarationFromType
+    // Go: ls/codeactions_missingmemberfixer.go:415 createIndexSignatureDeclarationFromType
     pub fn create_index_signature_declaration_from_type(
         &mut self,
         class_declaration: Node,
@@ -867,7 +836,7 @@ impl<'a> MissingMemberFixer<'a> {
             )
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:423 createBody
+    // Go: ls/codeactions_missingmemberfixer.go:425 createBody
     fn create_body(
         &self,
         body: Node,
@@ -884,7 +853,7 @@ impl<'a> MissingMemberFixer<'a> {
         body
     }
 
-    // Go: ls/codeactions_missingmemberfixer.go:434 createStubbedMethodBody
+    // Go: ls/codeactions_missingmemberfixer.go:436 createStubbedMethodBody
     fn create_stubbed_method_body(&self, quote_preference: lsutil::QuotePreference) -> Node {
         let mut token_flags = TokenFlags::NONE;
         if quote_preference == lsutil::QuotePreference::SINGLE {
@@ -910,7 +879,7 @@ impl<'a> MissingMemberFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:451 createDummyParameters
+// Go: ls/codeactions_missingmemberfixer.go:453 createDummyParameters
 fn create_dummy_parameters(
     factory: &NodeFactory,
     arg_count: i32,
@@ -965,35 +934,62 @@ fn create_dummy_parameters(
     factory.new_node_list(&parameters)
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:489 createDeclarationName
+// Go: ls/codeactions_missingmemberfixer.go:491 createDeclarationName
 fn create_declaration_name(
     factory: &NodeFactory,
     type_checker: &mut Checker,
     symbol: SymbolId,
     declaration: Node,
+    quote_preference: lsutil::QuotePreference,
 ) -> Node {
-    if symbol.is_some()
-        && type_checker
-            .sym(symbol)
-            .check_flags
-            .intersects(CheckFlags::MAPPED)
-    {
+    if symbol.is_some() && symbol.check_flags().intersects(CheckFlags::MAPPED) {
         let name_type = type_checker.get_name_type_of_symbol(symbol);
+        if name_type.is_some() && name_type.flags().intersects(TypeFlags::NUMBER_LITERAL) {
+            // Numeric keys keep numeric syntax; a negative key needs a computed name, as in [-1].
+            let name = type_checker.get_property_name_from_type_exported(name_type);
+            if let Some(digits) = name.strip_prefix('-') {
+                return factory.new_computed_property_name(factory.new_prefix_unary_expression(
+                    SyntaxKind::MinusToken,
+                    factory.new_numeric_literal(digits, TokenFlags::NONE),
+                ));
+            }
+            return factory.new_numeric_literal(name, TokenFlags::NONE);
+        }
         if name_type.is_some() && type_checker.is_type_usable_as_property_name_exported(name_type) {
-            return factory
-                .new_identifier(type_checker.get_property_name_from_type_exported(name_type));
+            return create_property_name_from_text(
+                factory,
+                &type_checker.get_property_name_from_type_exported(name_type),
+                quote_preference,
+            );
         }
     }
     if declaration.is_some() && declaration.name().is_some() {
         return factory.clone_node(declaration.name());
     }
     if symbol.is_some() {
-        return factory.new_identifier(type_checker.sym(symbol).name.as_str());
+        return create_property_name_from_text(factory, symbol.name().as_str(), quote_preference);
     }
     Node::NIL
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:505 createPropertyName
+// Go: ls/codeactions_missingmemberfixer.go:515 createPropertyNameFromText
+fn create_property_name_from_text(
+    factory: &NodeFactory,
+    name: &str,
+    quote_preference: lsutil::QuotePreference,
+) -> Node {
+    if !is_identifier_text(name, LanguageVariant::STANDARD) {
+        let token_flags = if quote_preference == lsutil::QuotePreference::SINGLE {
+            TokenFlags::SINGLE_QUOTE
+        } else {
+            TokenFlags::NONE
+        };
+        return factory.new_string_literal(name, token_flags);
+    }
+    factory.new_identifier(name)
+}
+
+// Go: ls/codeactions_missingmemberfixer.go:522 createPropertyName
 fn create_property_name(
     factory: &NodeFactory,
     node: Node,

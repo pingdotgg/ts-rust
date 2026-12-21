@@ -11,7 +11,7 @@ use ts_goport::program::ls_program::{
     get_checker_associations_in_order, should_prioritize_source_files,
 };
 
-// Go: compiler/checkerpool_test.go:8 TestGetCheckerAssociationBaseWeight
+// Go: compiler/checkerpool_test.go:85 TestGetCheckerAssociationBaseWeight
 #[test]
 fn test_get_checker_association_base_weight() {
     let got = get_checker_association_base_weight(100, 2500);
@@ -21,7 +21,7 @@ fn test_get_checker_association_base_weight() {
     );
 }
 
-// Go: compiler/checkerpool_test.go:15 TestShouldPrioritizeSourceFiles
+// Go: compiler/checkerpool_test.go:92 TestShouldPrioritizeSourceFiles
 #[test]
 fn test_should_prioritize_source_files() {
     assert!(
@@ -38,7 +38,7 @@ fn test_should_prioritize_source_files() {
     );
 }
 
-// Go: compiler/checkerpool_test.go:28 TestGetCheckerAssociationPolicy
+// Go: compiler/checkerpool_test.go:105 TestGetCheckerAssociationPolicy
 #[test]
 fn test_get_checker_association_policy() {
     struct Test {
@@ -114,7 +114,7 @@ fn test_get_checker_association_policy() {
     t.finish();
 }
 
-// Go: compiler/checkerpool_test.go:90 TestGetCheckerAssociationOrder
+// Go: compiler/checkerpool_test.go:167 TestGetCheckerAssociationOrder
 #[test]
 fn test_get_checker_association_order() {
     let got = get_checker_association_order(&[5, 10, 7, 2], &[true, false, false, true], true);
@@ -130,7 +130,7 @@ fn test_get_checker_association_order() {
     );
 }
 
-// Go: compiler/checkerpool_test.go:100 TestGetCheckerAssociationWeights
+// Go: compiler/checkerpool_test.go:177 TestGetCheckerAssociationWeights
 #[test]
 fn test_get_checker_association_weights() {
     struct Test {
@@ -170,7 +170,7 @@ fn test_get_checker_association_weights() {
     t.finish();
 }
 
-// Go: compiler/checkerpool_test.go:134 TestGetCheckerAssociations
+// Go: compiler/checkerpool_test.go:211 TestGetCheckerAssociations
 #[test]
 fn test_get_checker_associations() {
     let mut t = Subtests::new("TestGetCheckerAssociations");

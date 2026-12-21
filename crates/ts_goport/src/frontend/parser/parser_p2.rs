@@ -15,7 +15,7 @@
 use crate::frontend::prelude::*;
 
 impl<'a> Parser<'a> {
-    // Go: parser/parser.go:1407 parseDefaultClause
+    // Go: parser/parser.go:1466 parseDefaultClause
     pub fn parse_default_clause(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -25,17 +25,13 @@ impl<'a> Parser<'a> {
             ParsingContext::SwitchClauseStatements,
             Parser::parse_statement,
         );
-        let node = self.factory.new_case_or_default_clause(
-            SyntaxKind::DefaultClause,
-            Node::NIL, /*expression*/
-            statements,
-        );
+        let node = self.factory.new_default_clause(statements);
         let result = self.finish_node(node, pos);
         self.with_js_doc(result, jsdoc);
         result
     }
 
-    // Go: parser/parser.go:1418 parseCaseOrDefaultClause
+    // Go: parser/parser.go:1477 parseCaseOrDefaultClause
     pub fn parse_case_or_default_clause(&mut self) -> Node {
         if self.token == SyntaxKind::CaseKeyword {
             return self.parse_case_clause();
@@ -43,7 +39,7 @@ impl<'a> Parser<'a> {
         self.parse_default_clause()
     }
 
-    // Go: parser/parser.go:1425 parseCaseBlock
+    // Go: parser/parser.go:1484 parseCaseBlock
     pub fn parse_case_block(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -59,7 +55,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1436 parseSwitchStatement
+    // Go: parser/parser.go:1495 parseSwitchStatement
     pub fn parse_switch_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -74,7 +70,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1449 parseThrowStatement
+    // Go: parser/parser.go:1508 parseThrowStatement
     pub fn parse_throw_statement(&mut self) -> Node {
         // ThrowStatement[Yield] :
         //      throw [no LineTerminator here]Expression[In, ?Yield];
@@ -100,7 +96,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1475 parseTryStatement
+    // Go: parser/parser.go:1534 parseTryStatement
     // TODO: Review for error recovery
     pub fn parse_try_statement(&mut self) -> Node {
         let pos = self.node_pos();
@@ -130,7 +126,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1496 parseCatchClause
+    // Go: parser/parser.go:1555 parseCatchClause
     pub fn parse_catch_clause(&mut self) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::CatchKeyword);
@@ -144,7 +140,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:1509 parseDebuggerStatement
+    // Go: parser/parser.go:1568 parseDebuggerStatement
     pub fn parse_debugger_statement(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -156,7 +152,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1519 parseExpressionOrLabeledStatement
+    // Go: parser/parser.go:1578 parseExpressionOrLabeledStatement
     pub fn parse_expression_or_labeled_statement(&mut self) -> Node {
         // Avoiding having to do the lookahead for a labeled statement by just trying to parse
         // out an expression, seeing if it is identifier and then seeing if it is followed by
@@ -188,7 +184,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1545 parseVariableStatement
+    // Go: parser/parser.go:1604 parseVariableStatement
     pub fn parse_variable_statement(
         &mut self,
         pos: i32,
@@ -207,7 +203,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1554 parseVariableDeclarationList
+    // Go: parser/parser.go:1613 parseVariableDeclarationList
     pub fn parse_variable_declaration_list(&mut self, in_for_statement_initializer: bool) -> Node {
         let pos = self.node_pos();
         let mut flags = NodeFlags::default();
@@ -258,28 +254,28 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:1598 nextIsIdentifierAndCloseParen
+    // Go: parser/parser.go:1657 nextIsIdentifierAndCloseParen
     pub fn next_is_identifier_and_close_paren(&mut self) -> bool {
         self.next_token_is_identifier() && self.next_token() == SyntaxKind::CloseParenToken
     }
 
-    // Go: parser/parser.go:1602 nextTokenIsIdentifier
+    // Go: parser/parser.go:1661 nextTokenIsIdentifier
     pub fn next_token_is_identifier(&mut self) -> bool {
         self.next_token();
         self.is_identifier()
     }
 
-    // Go: parser/parser.go:1607 parseVariableDeclaration
+    // Go: parser/parser.go:1666 parseVariableDeclaration
     pub fn parse_variable_declaration(&mut self) -> Node {
         self.parse_variable_declaration_worker(false /*allowExclamation*/)
     }
 
-    // Go: parser/parser.go:1611 parseVariableDeclarationAllowExclamation
+    // Go: parser/parser.go:1670 parseVariableDeclarationAllowExclamation
     pub fn parse_variable_declaration_allow_exclamation(&mut self) -> Node {
         self.parse_variable_declaration_worker(true /*allowExclamation*/)
     }
 
-    // Go: parser/parser.go:1615 parseVariableDeclarationWorker
+    // Go: parser/parser.go:1674 parseVariableDeclarationWorker
     pub fn parse_variable_declaration_worker(&mut self, allow_exclamation: bool) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -308,12 +304,12 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1634 parseIdentifierOrPattern
+    // Go: parser/parser.go:1693 parseIdentifierOrPattern
     pub fn parse_identifier_or_pattern(&mut self) -> Node {
         self.parse_identifier_or_pattern_with_diagnostic(None)
     }
 
-    // Go: parser/parser.go:1638 parseIdentifierOrPatternWithDiagnostic
+    // Go: parser/parser.go:1697 parseIdentifierOrPatternWithDiagnostic
     pub fn parse_identifier_or_pattern_with_diagnostic(
         &mut self,
         private_identifier_diagnostic_message: Option<&'static Message>,
@@ -327,7 +323,7 @@ impl<'a> Parser<'a> {
         self.parse_binding_identifier_with_diagnostic(private_identifier_diagnostic_message)
     }
 
-    // Go: parser/parser.go:1648 parseArrayBindingPattern
+    // Go: parser/parser.go:1707 parseArrayBindingPattern
     pub fn parse_array_binding_pattern(&mut self) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::OpenBracketToken);
@@ -345,7 +341,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:1659 parseArrayBindingElement
+    // Go: parser/parser.go:1718 parseArrayBindingElement
     pub fn parse_array_binding_element(&mut self) -> Node {
         let pos = self.node_pos();
         let mut dot_dot_dot_token = Node::NIL;
@@ -366,7 +362,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:1673 parseObjectBindingPattern
+    // Go: parser/parser.go:1732 parseObjectBindingPattern
     pub fn parse_object_binding_pattern(&mut self) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::OpenBraceToken);
@@ -384,7 +380,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:1684 parseObjectBindingElement
+    // Go: parser/parser.go:1743 parseObjectBindingElement
     pub fn parse_object_binding_element(&mut self) -> Node {
         let pos = self.node_pos();
         let dot_dot_dot_token = self.parse_optional_token(SyntaxKind::DotDotDotToken);
@@ -405,7 +401,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:1701 parseInitializer
+    // Go: parser/parser.go:1760 parseInitializer
     pub fn parse_initializer(&mut self) -> Node {
         if self.parse_optional(SyntaxKind::EqualsToken) {
             return self.parse_assignment_expression_or_higher();
@@ -413,7 +409,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:1708 parseTypeAnnotation
+    // Go: parser/parser.go:1767 parseTypeAnnotation
     pub fn parse_type_annotation(&mut self) -> Node {
         if self.parse_optional(SyntaxKind::ColonToken) {
             return self.parse_type();
@@ -421,7 +417,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:1715 parseFunctionDeclaration
+    // Go: parser/parser.go:1774 parseFunctionDeclaration
     pub fn parse_function_declaration(
         &mut self,
         pos: i32,
@@ -477,7 +473,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1739 parseClassDeclaration
+    // Go: parser/parser.go:1798 parseClassDeclaration
     pub fn parse_class_declaration(
         &mut self,
         pos: i32,
@@ -492,7 +488,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser/parser.go:1743 parseClassExpression
+    // Go: parser/parser.go:1802 parseClassExpression
     pub fn parse_class_expression(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -504,7 +500,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser/parser.go:1747 parseClassDeclarationOrExpression
+    // Go: parser/parser.go:1806 parseClassDeclarationOrExpression
     pub fn parse_class_declaration_or_expression(
         &mut self,
         pos: i32,
@@ -540,7 +536,7 @@ impl<'a> Parser<'a> {
         }
         self.context_flags = save_context_flags;
         if modifiers.is_some()
-            && modifiers_to_flags(&modifiers.nodes().to_vec()).intersects(ModifierFlags::AMBIENT)
+            && modifiers_to_flags(&modifiers.nodes()).intersects(ModifierFlags::AMBIENT)
         {
             self.statement_has_await_identifier = save_has_await_identifier;
         }
@@ -578,7 +574,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1797 parseNameOfClassDeclarationOrExpression
+    // Go: parser/parser.go:1856 parseNameOfClassDeclarationOrExpression
     pub fn parse_name_of_class_declaration_or_expression(&mut self) -> Node {
         // implements is a future reserved word so
         // 'class implements' might mean either
@@ -595,25 +591,25 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:1812 isImplementsClause
+    // Go: parser/parser.go:1871 isImplementsClause
     pub fn is_implements_clause(&mut self) -> bool {
         self.token == SyntaxKind::ImplementsKeyword
             && self.look_ahead(Parser::next_token_is_identifier_or_keyword)
     }
 }
 
-// Go: parser/parser.go:1816 isExportModifier
+// Go: parser/parser.go:1875 isExportModifier
 pub fn is_export_modifier(modifier: Node) -> bool {
     modifier.kind() == SyntaxKind::ExportKeyword
 }
 
-// Go: parser/parser.go:1820 isAsyncModifier
+// Go: parser/parser.go:1879 isAsyncModifier
 pub fn is_async_modifier(modifier: Node) -> bool {
     modifier.kind() == SyntaxKind::AsyncKeyword
 }
 
 impl<'a> Parser<'a> {
-    // Go: parser/parser.go:1824 parseHeritageClauses
+    // Go: parser/parser.go:1883 parseHeritageClauses
     pub fn parse_heritage_clauses(&mut self, is_interface: bool) -> NodeList {
         // ClassTail[Yield,Await] : (Modified) See 14.5
         //      ClassHeritage[?Yield,?Await]opt { ClassBody[?Yield,?Await]opt }
@@ -625,7 +621,7 @@ impl<'a> Parser<'a> {
         NodeList::NIL
     }
 
-    // Go: parser/parser.go:1835 parseHeritageClause
+    // Go: parser/parser.go:1894 parseHeritageClause
     pub fn parse_heritage_clause(&mut self, is_interface: bool) -> Node {
         let pos = self.node_pos();
         let kind = self.token;
@@ -642,14 +638,14 @@ impl<'a> Parser<'a> {
     }
 }
 
-// Go: parser/parser.go:1847 isTypeHeritageClause
+// Go: parser/parser.go:1906 isTypeHeritageClause
 pub fn is_type_heritage_clause(is_interface: bool, token: SyntaxKind) -> bool {
     is_interface && token == SyntaxKind::ExtendsKeyword
         || !is_interface && token == SyntaxKind::ImplementsKeyword
 }
 
 impl<'a> Parser<'a> {
-    // Go: parser/parser.go:1852 parseTypeHeritageClauseElement
+    // Go: parser/parser.go:1911 parseTypeHeritageClauseElement
     /// Go returns an `*ast.HeritageClauseElement`: a TypeReference, or the
     /// ExpressionWithTypeArguments when its expression is not an entity name.
     pub fn parse_type_heritage_clause_element(&mut self) -> Node {
@@ -670,7 +666,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-// Go: parser/parser.go:1862 isValidHeritageTypeReferenceExpression
+// Go: parser/parser.go:1921 isValidHeritageTypeReferenceExpression
 pub fn is_valid_heritage_type_reference_expression(node: Node) -> bool {
     if is_identifier(node) {
         return node_is_present(node);
@@ -682,7 +678,7 @@ pub fn is_valid_heritage_type_reference_expression(node: Node) -> bool {
 }
 
 impl<'a> Parser<'a> {
-    // Go: parser/parser.go:1872 convertEntityNameExpressionToEntityName
+    // Go: parser/parser.go:1931 convertEntityNameExpressionToEntityName
     pub fn convert_entity_name_expression_to_entity_name(&mut self, node: Node) -> Node {
         if is_identifier(node) {
             return node;
@@ -693,7 +689,7 @@ impl<'a> Parser<'a> {
         self.finish_node_with_end(result, node.pos(), node.end())
     }
 
-    // Go: parser/parser.go:1884 parseExpressionWithTypeArguments
+    // Go: parser/parser.go:1943 parseExpressionWithTypeArguments
     pub fn parse_expression_with_type_arguments(&mut self) -> Node {
         let pos = self.node_pos();
         let expression = self.parse_left_hand_side_expression_or_higher();
@@ -707,7 +703,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:1894 parseClassElement
+    // Go: parser/parser.go:1953 parseClassElement
     pub fn parse_class_element(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -798,7 +794,7 @@ impl<'a> Parser<'a> {
         panic!("Should not have attempted to parse class member declaration.");
     }
 
-    // Go: parser/parser.go:1949 parseClassStaticBlockDeclaration
+    // Go: parser/parser.go:2008 parseClassStaticBlockDeclaration
     pub fn parse_class_static_block_declaration(
         &mut self,
         pos: i32,
@@ -815,11 +811,14 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:1957 parseClassStaticBlockBody
+    // Go: parser/parser.go:2016 parseClassStaticBlockBody
     pub fn parse_class_static_block_body(&mut self) -> Node {
         let save_context_flags = self.context_flags;
         self.set_context_flags(NodeFlags::YIELD_CONTEXT, false);
-        self.set_context_flags(NodeFlags::AWAIT_CONTEXT, true);
+        self.set_context_flags(
+            NodeFlags::AWAIT_CONTEXT | NodeFlags::IN_TYPE_OR_PROPERTY,
+            true,
+        );
         let body = self.parse_block(
             false, /*ignoreMissingOpenBrace*/
             None,  /*diagnosticMessage*/
@@ -828,7 +827,7 @@ impl<'a> Parser<'a> {
         body
     }
 
-    // Go: parser/parser.go:1966 tryParseConstructorDeclaration
+    // Go: parser/parser.go:2025 tryParseConstructorDeclaration
     pub fn try_parse_constructor_declaration(
         &mut self,
         pos: i32,
@@ -864,12 +863,12 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:1983 nextTokenIsOpenParen
+    // Go: parser/parser.go:2042 nextTokenIsOpenParen
     pub fn next_token_is_open_paren(&mut self) -> bool {
         self.next_token() == SyntaxKind::OpenParenToken
     }
 
-    // Go: parser/parser.go:1987 parsePropertyOrMethodDeclaration
+    // Go: parser/parser.go:2046 parsePropertyOrMethodDeclaration
     pub fn parse_property_or_method_declaration(
         &mut self,
         pos: i32,
@@ -898,7 +897,7 @@ impl<'a> Parser<'a> {
         self.parse_property_declaration(pos, jsdoc, modifiers, name, question_token)
     }
 
-    // Go: parser/parser.go:1999 parseMethodDeclaration
+    // Go: parser/parser.go:2058 parseMethodDeclaration
     #[allow(clippy::too_many_arguments)]
     pub fn parse_method_declaration(
         &mut self,
@@ -941,13 +940,13 @@ impl<'a> Parser<'a> {
     }
 }
 
-// Go: parser/parser.go:2011 modifierListHasAsync
+// Go: parser/parser.go:2070 modifierListHasAsync
 pub fn modifier_list_has_async(modifiers: ModifierList) -> bool {
     modifiers.is_some() && modifiers.nodes().iter().any(is_async_modifier)
 }
 
 impl<'a> Parser<'a> {
-    // Go: parser/parser.go:2015 parsePropertyDeclaration
+    // Go: parser/parser.go:2074 parsePropertyDeclaration
     pub fn parse_property_declaration(
         &mut self,
         pos: i32,
@@ -960,12 +959,15 @@ impl<'a> Parser<'a> {
         if postfix_token.is_nil() && !self.has_preceding_line_break() {
             postfix_token = self.parse_optional_token(SyntaxKind::ExclamationToken);
         }
+        let save_context_flags = self.context_flags;
+        self.set_context_flags(NodeFlags::IN_TYPE_OR_PROPERTY, true);
         let type_node = self.parse_type_annotation();
         let initializer = self.do_in_context(
             NodeFlags::YIELD_CONTEXT | NodeFlags::AWAIT_CONTEXT | NodeFlags::DISALLOW_IN_CONTEXT,
             false,
             Parser::parse_initializer,
         );
+        self.context_flags = save_context_flags;
         self.parse_semicolon_after_property_name(name, type_node, initializer);
         let node = self.factory.new_property_declaration(
             modifiers,
@@ -980,7 +982,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2029 parseSemicolonAfterPropertyName
+    // Go: parser/parser.go:2088 parseSemicolonAfterPropertyName
     pub fn parse_semicolon_after_property_name(
         &mut self,
         name: Node,
@@ -1026,7 +1028,7 @@ impl<'a> Parser<'a> {
         self.parse_error_for_missing_semicolon_after(name);
     }
 
-    // Go: parser/parser.go:2057 parseErrorForMissingSemicolonAfter
+    // Go: parser/parser.go:2116 parseErrorForMissingSemicolonAfter
     pub fn parse_error_for_missing_semicolon_after(&mut self, node: Node) {
         // Tagged template literals are sometimes used in places where only simple strings are allowed, i.e.:
         //   module `M1` {
@@ -1135,7 +1137,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-// Go: parser/parser.go:2113 getSpaceSuggestion
+// Go: parser/parser.go:2172 getSpaceSuggestion
 pub fn get_space_suggestion(expression_text: &str) -> String {
     for keyword in viable_keyword_suggestions().iter() {
         if expression_text.len() > keyword.len() + 2
@@ -1148,7 +1150,7 @@ pub fn get_space_suggestion(expression_text: &str) -> String {
 }
 
 impl<'a> Parser<'a> {
-    // Go: parser/parser.go:2122 parseErrorForInvalidName
+    // Go: parser/parser.go:2181 parseErrorForInvalidName
     pub fn parse_error_for_invalid_name(
         &mut self,
         name_diagnostic: &'static Message,
@@ -1163,7 +1165,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/parser.go:2130 parseInterfaceDeclaration
+    // Go: parser/parser.go:2189 parseInterfaceDeclaration
     pub fn parse_interface_declaration(
         &mut self,
         pos: i32,
@@ -1172,9 +1174,14 @@ impl<'a> Parser<'a> {
     ) -> Node {
         self.parse_expected(SyntaxKind::InterfaceKeyword);
         let name = self.parse_identifier();
-        let type_parameters = self.parse_type_parameters();
-        let heritage_clauses = self.parse_heritage_clauses(true /*isInterface*/);
-        let members = self.parse_object_type_members();
+        let (type_parameters, heritage_clauses, members) =
+            self.do_in_context(NodeFlags::IN_TYPE_OR_PROPERTY, true, |p| {
+                (
+                    p.parse_type_parameters(),
+                    p.parse_heritage_clauses(true /*isInterface*/),
+                    p.parse_object_type_members(),
+                )
+            });
         let node = self.factory.new_interface_declaration(
             modifiers,
             name,
@@ -1188,7 +1195,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2142 parseTypeAliasDeclaration
+    // Go: parser/parser.go:2201 parseTypeAliasDeclaration
     pub fn parse_type_alias_declaration(
         &mut self,
         pos: i32,
@@ -1200,15 +1207,19 @@ impl<'a> Parser<'a> {
             self.parse_error_at_current_token(diag::Line_break_not_permitted_here, args![]);
         }
         let name = self.parse_identifier();
-        let type_parameters = self.parse_type_parameters();
-        self.parse_expected(SyntaxKind::EqualsToken);
-        let type_node = if self.token == SyntaxKind::IntrinsicKeyword
-            && self.look_ahead(Parser::next_is_not_dot)
-        {
-            self.parse_keyword_type_node()
-        } else {
-            self.parse_type()
-        };
+        let (type_parameters, type_node) =
+            self.do_in_context(NodeFlags::IN_TYPE_OR_PROPERTY, true, |p| {
+                let type_parameters = p.parse_type_parameters();
+                p.parse_expected(SyntaxKind::EqualsToken);
+                let type_node = if p.token == SyntaxKind::IntrinsicKeyword
+                    && p.look_ahead(Parser::next_is_not_dot)
+                {
+                    p.parse_keyword_type_node()
+                } else {
+                    p.parse_type()
+                };
+                (type_parameters, type_node)
+            });
         self.parse_semicolon();
         let node =
             self.factory
@@ -1219,12 +1230,12 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2163 nextIsNotDot
+    // Go: parser/parser.go:2222 nextIsNotDot
     pub fn next_is_not_dot(&mut self) -> bool {
         self.next_token() != SyntaxKind::DotToken
     }
 
-    // Go: parser/parser.go:2171 parseEnumMember
+    // Go: parser/parser.go:2230 parseEnumMember
     // In an ambient declaration, the grammar only allows integer literals as initializers.
     // In a non-ambient declaration, the grammar allows uninitialized members only in a
     // ConstantEnumMemberSection, which starts at the beginning of an enum declaration
@@ -1244,7 +1255,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2181 parseEnumDeclaration
+    // Go: parser/parser.go:2240 parseEnumDeclaration
     pub fn parse_enum_declaration(
         &mut self,
         pos: i32,
@@ -1266,6 +1277,7 @@ impl<'a> Parser<'a> {
             members = self.create_missing_list();
         }
         let node = self.factory.new_enum_declaration(modifiers, name, members);
+        self.has_enum_declaration = true;
         let result = self.finish_node(node, pos);
         self.with_js_doc(result, jsdoc);
         self.check_js_syntax(result);
@@ -1273,7 +1285,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2202 parseModuleDeclaration
+    // Go: parser/parser.go:2261 parseModuleDeclaration
     pub fn parse_module_declaration(
         &mut self,
         pos: i32,
@@ -1298,7 +1310,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser/parser.go:2218 parseAmbientExternalModuleDeclaration
+    // Go: parser/parser.go:2277 parseAmbientExternalModuleDeclaration
     pub fn parse_ambient_external_module_declaration(
         &mut self,
         pos: i32,
@@ -1335,7 +1347,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2246 parseModuleBlock
+    // Go: parser/parser.go:2305 parseModuleBlock
     pub fn parse_module_block(&mut self) -> Node {
         let pos = self.node_pos();
         let statements;
@@ -1349,7 +1361,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2258 parseModuleOrNamespaceDeclaration
+    // Go: parser/parser.go:2317 parseModuleOrNamespaceDeclaration
     pub fn parse_module_or_namespace_declaration(
         &mut self,
         pos: i32,
@@ -1394,7 +1406,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2282 parseImportDeclarationOrImportEqualsDeclaration
+    // Go: parser/parser.go:2342 parseImportDeclarationOrImportEqualsDeclaration
     pub fn parse_import_declaration_or_import_equals_declaration(
         &mut self,
         pos: i32,
@@ -1472,13 +1484,13 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2324 nextTokenIsFromKeywordOrEqualsToken
+    // Go: parser/parser.go:2384 nextTokenIsFromKeywordOrEqualsToken
     pub fn next_token_is_from_keyword_or_equals_token(&mut self) -> bool {
         self.next_token();
         self.token == SyntaxKind::FromKeyword || self.token == SyntaxKind::EqualsToken
     }
 
-    // Go: parser/parser.go:2329 shouldParseImportPhaseModifier (ts#63915)
+    // Go: parser/parser.go:2389 shouldParseImportPhaseModifier (ts#63915)
     pub fn should_parse_import_phase_modifier(&mut self) -> bool {
         match self.token {
             SyntaxKind::CommaToken | SyntaxKind::EqualsToken => return false,
@@ -1492,7 +1504,7 @@ impl<'a> Parser<'a> {
         true
     }
 
-    // Go: parser/parser.go:2341 currentImportPhaseModifier (ts#63915)
+    // Go: parser/parser.go:2401 currentImportPhaseModifier (ts#63915)
     // The token text is the raw text, so an escaped `d\u0065fer` or
     // `s\u006furce` is not a phase modifier.
     pub fn current_import_phase_modifier(&self) -> SyntaxKind {
@@ -1503,17 +1515,17 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/parser.go:2352 tokenAfterImportDefinitelyProducesImportDeclaration
+    // Go: parser/parser.go:2412 tokenAfterImportDefinitelyProducesImportDeclaration
     pub fn token_after_import_definitely_produces_import_declaration(&self) -> bool {
         self.token == SyntaxKind::AsteriskToken || self.token == SyntaxKind::OpenBraceToken
     }
 
-    // Go: parser/parser.go:2356 tokenAfterImportedIdentifierAllowsImportEqualsDeclaration (ts#63915; was tokenAfterImportedIdentifierDefinitelyProducesImportDeclaration)
+    // Go: parser/parser.go:2416 tokenAfterImportedIdentifierAllowsImportEqualsDeclaration (ts#63915; was tokenAfterImportedIdentifierDefinitelyProducesImportDeclaration)
     pub fn token_after_imported_identifier_allows_import_equals_declaration(&self) -> bool {
         !matches!(self.token, SyntaxKind::CommaToken | SyntaxKind::FromKeyword)
     }
 
-    // Go: parser/parser.go:2347 parseImportEqualsDeclaration
+    // Go: parser/parser.go:2425 parseImportEqualsDeclaration
     pub fn parse_import_equals_declaration(
         &mut self,
         pos: i32,
@@ -1536,7 +1548,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2356 parseModuleReference
+    // Go: parser/parser.go:2434 parseModuleReference
     pub fn parse_module_reference(&mut self) -> Node {
         if self.token == SyntaxKind::RequireKeyword
             && self.look_ahead(Parser::next_token_is_open_paren)
@@ -1550,7 +1562,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser/parser.go:2363 parseExternalModuleReference
+    // Go: parser/parser.go:2441 parseExternalModuleReference
     pub fn parse_external_module_reference(&mut self) -> Node {
         let save_has_await_identifier = self.statement_has_await_identifier;
         let pos = self.node_pos();
@@ -1564,7 +1576,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2375 parseModuleSpecifier
+    // Go: parser/parser.go:2453 parseModuleSpecifier
     pub fn parse_module_specifier(&mut self) -> Node {
         if self.token == SyntaxKind::StringLiteral {
             return self.parse_literal_expression();
@@ -1575,7 +1587,7 @@ impl<'a> Parser<'a> {
         self.parse_expression()
     }
 
-    // Go: parser/parser.go:2403 tryParseImportClause
+    // Go: parser/parser.go:2463 tryParseImportClause
     pub fn try_parse_import_clause(
         &mut self,
         identifier: Node,
@@ -1611,7 +1623,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:2397 parseImportClause
+    // Go: parser/parser.go:2478 parseImportClause
     pub fn parse_import_clause(
         &mut self,
         identifier: Node,
@@ -1650,7 +1662,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2426 parseNamespaceImport
+    // Go: parser/parser.go:2507 parseNamespaceImport
     pub fn parse_namespace_import(&mut self) -> Node {
         // NameSpaceImport:
         //  * as ImportedBinding
@@ -1662,7 +1674,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2436 parseNamedImports
+    // Go: parser/parser.go:2517 parseNamedImports
     pub fn parse_named_imports(&mut self) -> Node {
         let pos = self.node_pos();
         // NamedImports:
@@ -1679,7 +1691,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2446 parseImportSpecifier
+    // Go: parser/parser.go:2527 parseImportSpecifier
     pub fn parse_import_specifier(&mut self) -> Node {
         let pos = self.node_pos();
         let (is_type_only, property_name, name) =
@@ -1690,7 +1702,7 @@ impl<'a> Parser<'a> {
         } else {
             let range = self.skip_range_trivia(name.loc());
             self.parse_error_at_range(range, diag::Identifier_expected, args![]);
-            identifier_name = self.new_identifier("");
+            identifier_name = self.new_identifier(Name::EMPTY);
             self.finish_node(identifier_name, name.pos());
         }
         let node = self
@@ -1700,7 +1712,7 @@ impl<'a> Parser<'a> {
         self.check_js_syntax(node)
     }
 
-    // Go: parser/parser.go:2461 parseImportOrExportSpecifier
+    // Go: parser/parser.go:2542 parseImportOrExportSpecifier
     pub fn parse_import_or_export_specifier(&mut self, kind: SyntaxKind) -> (bool, Node, Node) {
         // ImportSpecifier:
         //   BindingIdentifier
@@ -1715,18 +1727,8 @@ impl<'a> Parser<'a> {
         let mut property_name = Node::NIL;
         let mut can_parse_as_keyword = true;
         let disallow_keywords = kind == SyntaxKind::ImportSpecifier;
-        // PERF: parsefast2. Go tests `name.Kind == KindIdentifier &&
-        // name.Text() == "type"`; both reads are store accesses here. The
-        // name is that identifier exactly when it is made from a `type`
-        // token (the token value is the text, and its keyword is the
-        // token), so the token decides with no read.
-        let name_is_type = self.token == SyntaxKind::TypeKeyword;
         let (mut name, mut name_ok) = self.parse_module_export_name(disallow_keywords);
-        debug_assert_eq!(
-            name_is_type,
-            name.kind() == SyntaxKind::Identifier && name.text() == "type"
-        );
-        if name_is_type {
+        if name.kind() == SyntaxKind::Identifier && name.text() == "type" {
             // If the first token of an import specifier is 'type', there are a lot of possibilities,
             // especially if we see 'as' afterwards:
             //
@@ -1785,12 +1787,12 @@ impl<'a> Parser<'a> {
         (is_type_only, property_name, name)
     }
 
-    // Go: parser/parser.go:2533 canParseModuleExportName
+    // Go: parser/parser.go:2614 canParseModuleExportName
     pub fn can_parse_module_export_name(&self) -> bool {
         token_is_identifier_or_keyword(self.token) || self.token == SyntaxKind::StringLiteral
     }
 
-    // Go: parser/parser.go:2537 parseModuleExportName
+    // Go: parser/parser.go:2618 parseModuleExportName
     pub fn parse_module_export_name(&mut self, disallow_keywords: bool) -> (Node, bool) {
         let mut name_ok = true;
 
@@ -1803,7 +1805,7 @@ impl<'a> Parser<'a> {
         (self.parse_identifier_name(), name_ok)
     }
 
-    // Go: parser/parser.go:2549 tryParseImportAttributes
+    // Go: parser/parser.go:2630 tryParseImportAttributes
     pub fn try_parse_import_attributes(&mut self) -> Node {
         if self.token == SyntaxKind::WithKeyword
             || (self.token == SyntaxKind::AssertKeyword && !self.has_preceding_line_break())
@@ -1820,7 +1822,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:2559 parseExportAssignment
+    // Go: parser/parser.go:2640 parseExportAssignment
     pub fn parse_export_assignment(
         &mut self,
         pos: i32,
@@ -1840,6 +1842,7 @@ impl<'a> Parser<'a> {
         self.parse_semicolon();
         self.context_flags = save_context_flags;
         self.statement_has_await_identifier = save_has_await_identifier;
+        self.export_statements += 1;
         let node = self.factory.new_export_assignment(
             modifiers,
             is_export_equals,
@@ -1852,7 +1855,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2579 parseNamespaceExportDeclaration
+    // Go: parser/parser.go:2660 parseNamespaceExportDeclaration
     pub fn parse_namespace_export_declaration(
         &mut self,
         pos: i32,
@@ -1874,7 +1877,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2592 parseExportDeclaration
+    // Go: parser/parser.go:2673 parseExportDeclaration
     pub fn parse_export_declaration(
         &mut self,
         pos: i32,
@@ -1923,6 +1926,7 @@ impl<'a> Parser<'a> {
         self.parse_semicolon();
         self.context_flags = save_context_flags;
         self.statement_has_await_identifier = save_has_await_identifier;
+        self.export_statements += 1;
         let node = self.factory.new_export_declaration(
             modifiers,
             is_type_only,
@@ -1936,14 +1940,14 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser/parser.go:2632 parseNamespaceExport
+    // Go: parser/parser.go:2713 parseNamespaceExport
     pub fn parse_namespace_export(&mut self, pos: i32) -> Node {
         let (export_name, _) = self.parse_module_export_name(false /*disallowKeywords*/);
         let node = self.factory.new_namespace_export(export_name);
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2637 parseNamedExports
+    // Go: parser/parser.go:2718 parseNamedExports
     pub fn parse_named_exports(&mut self) -> Node {
         let pos = self.node_pos();
         // NamedImports:
@@ -1960,7 +1964,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2647 parseExportSpecifier
+    // Go: parser/parser.go:2728 parseExportSpecifier
     pub fn parse_export_specifier(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -1977,7 +1981,7 @@ impl<'a> Parser<'a> {
 
     // TYPES
 
-    // Go: parser/parser.go:2659 parseType
+    // Go: parser/parser.go:2740 parseType
     pub fn parse_type(&mut self) -> Node {
         let save_context_flags = self.context_flags;
         self.set_context_flags(NodeFlags::TYPE_EXCLUDES_FLAGS, false);
@@ -1998,11 +2002,11 @@ impl<'a> Parser<'a> {
                     Parser::parse_type,
                 );
                 self.parse_expected(SyntaxKind::QuestionToken);
-                let true_type = self.do_in_context(
-                    NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT,
-                    false,
-                    Parser::parse_type,
-                );
+                let true_type =
+                    self.do_in_context(NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT, false, |p| {
+                        p.set_context_flags(NodeFlags::IN_TRUE_OR_MAPPED_TYPE, true);
+                        p.parse_type()
+                    });
                 self.parse_expected(SyntaxKind::ColonToken);
                 let false_type = self.do_in_context(
                     NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT,
@@ -2023,7 +2027,7 @@ impl<'a> Parser<'a> {
         type_node
     }
 
-    // Go: parser/parser.go:2684 parseUnionTypeOrHigher
+    // Go: parser/parser.go:2765 parseUnionTypeOrHigher
     pub fn parse_union_type_or_higher(&mut self) -> Node {
         self.parse_union_or_intersection_type(
             SyntaxKind::BarToken,
@@ -2031,7 +2035,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser/parser.go:2688 parseIntersectionTypeOrHigher
+    // Go: parser/parser.go:2769 parseIntersectionTypeOrHigher
     pub fn parse_intersection_type_or_higher(&mut self) -> Node {
         self.parse_union_or_intersection_type(
             SyntaxKind::AmpersandToken,
@@ -2039,7 +2043,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser/parser.go:2692 parseUnionOrIntersectionType
+    // Go: parser/parser.go:2773 parseUnionOrIntersectionType
     pub fn parse_union_or_intersection_type(
         &mut self,
         operator: SyntaxKind,
@@ -2063,7 +2067,6 @@ impl<'a> Parser<'a> {
                 );
                 types.push(t);
             }
-            // PORT: Go `p.nodeSliceArena.Clone(types)` copies into the arena; the list copies the slice.
             let end = self.node_pos();
             let list = self.new_node_list(TextRange::new(pos, end), &types);
             type_node = self.create_union_or_intersection_type_node(operator, list);
@@ -2072,7 +2075,7 @@ impl<'a> Parser<'a> {
         type_node
     }
 
-    // Go: parser/parser.go:2714 createUnionOrIntersectionTypeNode
+    // Go: parser/parser.go:2795 createUnionOrIntersectionTypeNode
     pub fn create_union_or_intersection_type_node(
         &mut self,
         operator: SyntaxKind,
@@ -2085,17 +2088,28 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/parser.go:2725 parseTypeOperatorOrHigher
+    // Go: parser/parser.go:2814 parseTypeOperatorOrHigher
     pub fn parse_type_operator_or_higher(&mut self) -> Node {
         let operator = self.token;
-        match operator {
-            SyntaxKind::KeyOfKeyword | SyntaxKind::UniqueKeyword | SyntaxKind::ReadonlyKeyword => {
-                return self.parse_type_operator(operator);
-            }
-            SyntaxKind::InferKeyword => {
-                return self.parse_infer_type();
-            }
-            _ => {}
+        // Go: parser/parser.go:2806 isContextualTypePrefixKeyword
+        let is_contextual_type_prefix_keyword = matches!(
+            operator,
+            SyntaxKind::KeyOfKeyword
+                | SyntaxKind::UniqueKeyword
+                | SyntaxKind::ReadonlyKeyword
+                | SyntaxKind::InferKeyword
+        );
+        // A dot after a contextual type prefix starts a qualified name.
+        // PERF: the text after the keyword answers most look-aheads.
+        if is_contextual_type_prefix_keyword
+            && !(matches!(self.scanner.peek()[0], 0 | b'.')
+                && self.look_ahead(Parser::next_token_is_dot))
+        {
+            return if operator == SyntaxKind::InferKeyword {
+                self.parse_infer_type()
+            } else {
+                self.parse_type_operator(operator)
+            };
         }
         self.do_in_context(
             NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT,
@@ -2104,7 +2118,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    // Go: parser/parser.go:2736 parseTypeOperator
+    // Go: parser/parser.go:2830 parseTypeOperator
     pub fn parse_type_operator(&mut self, operator: SyntaxKind) -> Node {
         let pos = self.node_pos();
         self.parse_expected(operator);
@@ -2113,7 +2127,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2742 parseInferType
+    // Go: parser/parser.go:2836 parseInferType
     pub fn parse_infer_type(&mut self) -> Node {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::InferKeyword);
@@ -2122,7 +2136,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2748 parseTypeParameterOfInferType
+    // Go: parser/parser.go:2842 parseTypeParameterOfInferType
     pub fn parse_type_parameter_of_infer_type(&mut self) -> Node {
         let pos = self.node_pos();
         let name = self.parse_identifier();
@@ -2137,7 +2151,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser/parser.go:2755 tryParseConstraintOfInferType
+    // Go: parser/parser.go:2849 tryParseConstraintOfInferType
     pub fn try_parse_constraint_of_infer_type(&mut self) -> Node {
         let state = self.mark();
         if self.parse_optional(SyntaxKind::ExtendsKeyword) {
@@ -2156,7 +2170,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:2767 parsePostfixTypeOrHigher
+    // Go: parser/parser.go:2861 parsePostfixTypeOrHigher
     pub fn parse_postfix_type_or_higher(&mut self) -> Node {
         let pos = self.node_pos();
         let mut type_node = self.parse_non_array_type();
@@ -2197,13 +2211,13 @@ impl<'a> Parser<'a> {
         type_node
     }
 
-    // Go: parser/parser.go:2799 nextIsStartOfType
+    // Go: parser/parser.go:2893 nextIsStartOfType
     pub fn next_is_start_of_type(&mut self) -> bool {
         self.next_token();
         self.is_start_of_type(false /*inStartOfParameter*/)
     }
 
-    // Go: parser/parser.go:2804 parseNonArrayType
+    // Go: parser/parser.go:2898 parseNonArrayType
     pub fn parse_non_array_type(&mut self) -> Node {
         match self.token {
             SyntaxKind::AnyKeyword
@@ -2262,13 +2276,19 @@ impl<'a> Parser<'a> {
                 this_keyword
             }
             SyntaxKind::TypeOfKeyword => {
-                if self.look_ahead(Parser::next_is_start_of_type_of_import_type) {
+                // PERF: most names do not start with the `i` of `import`.
+                if matches!(self.scanner.peek()[0], 0 | b'i')
+                    && self.look_ahead(Parser::next_is_start_of_type_of_import_type)
+                {
                     return self.parse_import_type();
                 }
                 self.parse_type_query()
             }
             SyntaxKind::OpenBraceToken => {
-                if self.look_ahead(Parser::next_is_start_of_mapped_type) {
+                // PERF: a mapped type starts with `[`, `+`, `-` or `readonly`.
+                if matches!(self.scanner.peek()[0], 0 | b'[' | b'+' | b'-' | b'r')
+                    && self.look_ahead(Parser::next_is_start_of_mapped_type)
+                {
                     return self.parse_mapped_type();
                 }
                 self.parse_type_literal()

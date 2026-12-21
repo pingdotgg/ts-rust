@@ -90,16 +90,13 @@ impl NodeBuilder {
 
 // Go: checker/nodebuilder.go:188 simplifyClassDeclaration
 fn simplify_class_declaration(
-    c: &Checker,
     f: &crate::ast::NodeFactory,
     mut class_decl: Node,
     symbol: SymbolId,
 ) -> Node {
-    let original_class_decl = c
-        .sym(symbol)
-        .declarations
-        .iter()
-        .copied()
+    let original_class_decl = symbol
+        .declarations()
+        .into_iter()
         .find(|&d| is_class_like(d))
         .unwrap_or(class_decl);
     let modifiers =
@@ -118,25 +115,20 @@ fn simplify_class_declaration(
     replace_modifiers(
         f,
         class_decl,
-        f.new_modifier_list(&create_modifiers_from_modifier_flags(modifiers, &mut |k| {
-            f.new_modifier(k)
-        })),
+        f.new_modifier_list(&f.new_modifiers(modifiers)),
     )
 }
 
 // Go: checker/nodebuilder.go:212 simplifyModifiers
 fn simplify_modifiers(
-    c: &Checker,
     f: &crate::ast::NodeFactory,
     new_decl: Node,
     is_decl_kind: fn(Node) -> bool,
     symbol: SymbolId,
 ) -> Node {
-    let decl_with_modifiers = c
-        .sym(symbol)
-        .declarations
-        .iter()
-        .copied()
+    let decl_with_modifiers = symbol
+        .declarations()
+        .into_iter()
         .find(|&d| is_decl_kind(d))
         .unwrap_or(new_decl);
     let modifiers =
@@ -144,9 +136,7 @@ fn simplify_modifiers(
     replace_modifiers(
         f,
         new_decl,
-        f.new_modifier_list(&create_modifiers_from_modifier_flags(modifiers, &mut |k| {
-            f.new_modifier(k)
-        })),
+        f.new_modifier_list(&f.new_modifiers(modifiers)),
     )
 }
 
@@ -369,19 +359,14 @@ impl Checker {
         for node in nodes {
             match node.kind() {
                 SyntaxKind::ClassDeclaration => {
-                    result.push(simplify_class_declaration(self, f, node, symbol))
+                    result.push(simplify_class_declaration(f, node, symbol))
                 }
-                SyntaxKind::EnumDeclaration => result.push(simplify_modifiers(
-                    self,
-                    f,
-                    node,
-                    is_enum_declaration,
-                    symbol,
-                )),
+                SyntaxKind::EnumDeclaration => {
+                    result.push(simplify_modifiers(f, node, is_enum_declaration, symbol))
+                }
                 SyntaxKind::InterfaceDeclaration => {
                     if meaning.intersects(SymbolFlags::INTERFACE) {
                         result.push(simplify_modifiers(
-                            self,
                             f,
                             node,
                             is_interface_declaration,
@@ -389,13 +374,9 @@ impl Checker {
                         ));
                     }
                 }
-                SyntaxKind::ModuleDeclaration => result.push(simplify_modifiers(
-                    self,
-                    f,
-                    node,
-                    is_module_declaration,
-                    symbol,
-                )),
+                SyntaxKind::ModuleDeclaration => {
+                    result.push(simplify_modifiers(f, node, is_module_declaration, symbol))
+                }
                 _ => {}
             }
         }
@@ -590,7 +571,32 @@ impl Checker {
         nb
     }
 
-    // Go: checker/nodebuilder.go:299 Checker.getNodeBuilderEx
+    /// A computation that began at `start` is lost, and it has printed types.
+    /// Their texts are kept for each declaration around them, and they can have
+    /// parts that nobody has now. The older texts stay: a text around the lost
+    /// computation can be open, and a type in it that has its text already is
+    /// not cut when the text gets too long (`visit_and_transform_type`).
+    pub(crate) fn forget_printed_types(&mut self, start: Time) {
+        let texts = self.take_texts(start);
+        if let Some(nb) = &self.type_to_string_nodebuilder {
+            let nb = nb.borrow();
+            let links = &mut nb.impl_.borrow_mut().links;
+            for (declaration, key) in texts {
+                if let Some(links) = links.get_mut(&declaration) {
+                    links.serialized_types.remove(&key);
+                }
+            }
+        }
+    }
+
+    /// The module specifiers of the texts.
+    pub(crate) fn forget_specifiers(&mut self) {
+        if let Some(nb) = &self.type_to_string_nodebuilder {
+            nb.borrow().impl_.borrow_mut().symbol_links.clear();
+        }
+    }
+
+    // Go: checker/nodebuilder.go:303 Checker.getNodeBuilderEx
     pub fn get_node_builder_ex(
         &mut self,
         id_to_symbol: Option<FxHashMap<Node, SymbolId>>,

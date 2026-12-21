@@ -10,20 +10,12 @@ use crate::ls::autoimport::prelude::*;
 // methods are inherent methods with the Go logic. The `program.rs`
 // functions call the lazy ones through `program::AliasResolverProgram`, and
 // give Go's constant or panic for the others.
-// PORT: the registry host parses the files outside any program. Each file
-// is published with no program and bound into the binder lineage, as
-// sourcedefinition does (`bind_alias_resolver_source_file`). A file that
-// the checker asks for is read, published and bound then, and the checker
-// catches its arena up to the lineage before it reads the file (see
-// `new_checker`).
 
 use crate::frontend::core_ext::HasFileName;
 use crate::frontend::module;
-use crate::frontend::module::ResolutionHost as _;
 use crate::frontend::packagejson;
 use crate::frontend::tsoptions;
 use crate::frontend::tspath;
-use crate::frontend::vfs::Fs as _;
 use crate::modulespecifiers::symlinks::KnownSymlinks;
 use crate::program::{AliasResolverProgram, AliasResolverProgramScope};
 use std::cell::Cell;
@@ -69,7 +61,7 @@ pub fn new_alias_resolver(
     to_path: Rc<dyn Fn(&str) -> tspath::Path>,
     on_failed_ambient_module_lookup: Rc<dyn Fn(&dyn HasFileName, &str)>,
 ) -> Rc<AliasResolver> {
-    let r = Rc::new(AliasResolver {
+    Rc::new(AliasResolver {
         to_path,
         host,
         module_resolver,
@@ -78,18 +70,7 @@ pub fn new_alias_resolver(
         on_failed_ambient_module_lookup,
         resolved_modules: RefCell::new(FxHashMap::default()),
         checker_program: Cell::new(None),
-    });
-    r
-}
-
-/// Go `binder.BindSourceFile(file)` on a file that the registry host parsed
-/// for the alias resolver. `current_directory` is the host's.
-// PORT: the file is in no program. It is published with no program
-// (`program::publish_parsed_files`) and bound into the binder lineage
-// (`program::bind_file_outside_program`, Go `BindOnce`).
-pub fn bind_alias_resolver_source_file(current_directory: &str, file: Node) {
-    crate::program::publish_parsed_files(current_directory);
-    crate::program::bind_file_outside_program(file);
+    })
 }
 
 impl AliasResolver {
@@ -99,19 +80,13 @@ impl AliasResolver {
     /// read with `get_source_file` before the checker (the second pass of
     /// the node_modules index update); the program keeps them live with the
     /// root files.
-    // PORT: a checker copies the binder lineage when it is made
-    // (`SymbolArena::for_checker`). Go binds a file when `GetSourceFile`
-    // reads it, while the checker runs, and the checker reads its symbols at
-    // once (checker.go:15531, :15639). Here `get_source_file` binds the file
-    // into the lineage, and the checker catches its arena up to the lineage
-    // before it reads the file (`program::catch_up_alias_resolver_checker`,
-    // at the one checker read site). So, as in Go, a module name resolves
-    // (`get_resolved_module`) and a file is read only when the checker asks
-    // for it, also inside `NewChecker` (`mergeModuleAugmentation`,
-    // checker.go:1458). There is one checker and one pass. The checker gets
-    // nil only when the host gives nil (aliasresolver.go:86). A file read on
-    // demand does not join the checker's files (Go `c.files`): the host's
-    // parse cache key keeps it live until the clone's `dispose`.
+    // As in Go, a module name resolves (`get_resolved_module`) and a file is
+    // read and bound (`get_source_file`) only when the checker asks for it,
+    // also inside `NewChecker` (`mergeModuleAugmentation`, checker.go:1458).
+    // The checker gets nil only when the host gives nil
+    // (aliasresolver.go:86). A file read on demand does not join the
+    // checker's files (Go `c.files`): the host's parse cache key keeps it
+    // live until the clone's `dispose`.
     // PORT: Go reads a second-pass root file from the host with no bind
     // (registry.go:1102), but Go's parse cache binds each new parse
     // (project/parsecache.go:80, ts#63952). So a root file is always bound
@@ -137,13 +112,10 @@ impl AliasResolver {
         if self.root_files.iter().any(|file| file.is_nil()) {
             crate::core::go_nil_dereference();
         }
-        let current_directory = self.get_current_directory();
-        // The registry reads the second-pass root files from its host.
-        crate::program::publish_parsed_files(&current_directory);
         let mut files: Vec<Node> = Vec::new();
-        let mut seen: FxHashSet<usize> = FxHashSet::default();
+        let mut seen: FxHashSet<Node> = FxHashSet::default();
         for &file in self.root_files.iter().chain(reads) {
-            if file.is_some() && seen.insert(file.file_index()) {
+            if file.is_some() && seen.insert(file) {
                 crate::program::bind_file_outside_program(file);
                 files.push(file);
             }
@@ -156,21 +128,13 @@ impl AliasResolver {
             self.options(),
             &self.root_files,
             &files,
-            &current_directory,
+            &self.get_current_directory(),
             self.use_case_sensitive_file_names(),
             self.clone(),
         );
         self.checker_program.set(Some(scope.program()));
         let checker = ls_program::new_checker_for_version(scope.program());
         Some((Rc::new(RefCell::new(checker)), scope))
-    }
-
-    /// Go `binder.BindSourceFile(file)` in `GetSourceFile`.
-    // PORT: the file is published and bound into the binder lineage
-    // (`bind_alias_resolver_source_file`). A checker that exists catches up
-    // before it reads the file (see `new_checker`).
-    fn bind_source_file(&self, file: Node) {
-        bind_alias_resolver_source_file(self.host.get_current_directory(), file);
     }
 
     // Go: ls/autoimport/aliasresolver.go:52 BindSourceFiles
@@ -225,7 +189,8 @@ impl AliasResolver {
         if file.is_nil() {
             return Node::NIL;
         }
-        self.bind_source_file(file);
+        // Go: binder.BindSourceFile(file)
+        crate::program::bind_file_outside_program(file);
         file
     }
 
@@ -279,7 +244,7 @@ impl AliasResolver {
         let cache = self
             .resolved_modules
             .borrow_mut()
-            .entry(current_source_file.path())
+            .entry(current_source_file.path().clone())
             .or_insert_with(|| Rc::new(RefCell::new(FxHashMap::default())))
             .clone();
         let key = module::ModeAwareCacheKey {
@@ -292,7 +257,7 @@ impl AliasResolver {
         }
         let (resolved, _, _) = self.module_resolver.resolve_module_name(
             module_reference,
-            &current_source_file.file_name(),
+            current_source_file.file_name(),
             mode,
             None,
         );
@@ -324,7 +289,7 @@ impl AliasResolver {
 
     // Go: ls/autoimport/aliasresolver.go:150 GetSymlinkCache
     // GetSymlinkCache implements checker.Program.
-    pub fn get_symlink_cache(&self) -> Rc<KnownSymlinks> {
+    pub fn get_symlink_cache(&self) -> Arc<KnownSymlinks> {
         go_panic("unimplemented".to_string())
     }
 
@@ -340,60 +305,60 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:165 ContentMapperExtensions
-    // ContentMapperExtensions implements checker.Program.
-    // PORT: the Go nil slice is an empty `Vec`.
-    pub fn content_mapper_extensions(&self) -> Vec<String> {
-        Vec::new()
+    // Go: ls/autoimport/aliasresolver.go:164 ContentMapperExtensionForFileName (ts#65047)
+    // ContentMapperExtensionForFileName implements checker.Program.
+    pub fn content_mapper_extension_for_file_name(&self, _: &str) -> String {
+        String::new()
     }
 
-    // Go: ls/autoimport/aliasresolver.go:169 ContentMapperExtensionRewrites (ts#64581)
+    // Go: ls/autoimport/aliasresolver.go:168 ContentMapperExtensionRewrites (ts#64581)
     // PORT: the Go nil slice is an empty `Vec`. As for
-    // `content_mapper_extensions`, no port code calls it on an alias resolver.
+    // `content_mapper_extension_for_file_name`, no port code calls it on an
+    // alias resolver.
     pub fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {
         Vec::new()
     }
 
-    // Go: ls/autoimport/aliasresolver.go:174 FileExists
+    // Go: ls/autoimport/aliasresolver.go:173 FileExists
     // FileExists implements checker.Program.
     pub fn file_exists(&self, file_name: &str) -> bool {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:179 GetGlobalTypingsCacheLocation
+    // Go: ls/autoimport/aliasresolver.go:178 GetGlobalTypingsCacheLocation
     // GetGlobalTypingsCacheLocation implements checker.Program.
     pub fn get_global_typings_cache_location(&self) -> String {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:184 GetImportHelpersImportSpecifier
+    // Go: ls/autoimport/aliasresolver.go:183 GetImportHelpersImportSpecifier
     // GetImportHelpersImportSpecifier implements checker.Program.
     pub fn get_import_helpers_import_specifier(&self, path: &tspath::Path) -> Node {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:189 GetJSXRuntimeImportSpecifier
+    // Go: ls/autoimport/aliasresolver.go:188 GetJSXRuntimeImportSpecifier
     // GetJSXRuntimeImportSpecifier implements checker.Program.
     pub fn get_jsx_runtime_import_specifier(&self, path: &tspath::Path) -> (String, Node) {
         (String::new(), Node::NIL)
     }
 
-    // Go: ls/autoimport/aliasresolver.go:194 GetNearestAncestorDirectoryWithPackageJson
+    // Go: ls/autoimport/aliasresolver.go:193 GetNearestAncestorDirectoryWithPackageJson
     // GetNearestAncestorDirectoryWithPackageJson implements checker.Program.
     pub fn get_nearest_ancestor_directory_with_package_json(&self, dirname: &str) -> String {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:199 GetPackageJsonInfo
+    // Go: ls/autoimport/aliasresolver.go:198 GetPackageJsonInfo
     // GetPackageJsonInfo implements checker.Program.
     pub fn get_package_json_info(
         &self,
         pkg_json_path: &str,
-    ) -> Option<Rc<packagejson::InfoCacheEntry>> {
+    ) -> Option<Arc<packagejson::InfoCacheEntry>> {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:204 GetProjectReferenceFromOutputDts
+    // Go: ls/autoimport/aliasresolver.go:203 GetProjectReferenceFromOutputDts
     // GetProjectReferenceFromOutputDts implements checker.Program.
     pub fn get_project_reference_from_output_dts(
         &self,
@@ -402,7 +367,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:209 GetProjectReferenceFromSource
+    // Go: ls/autoimport/aliasresolver.go:208 GetProjectReferenceFromSource
     // GetProjectReferenceFromSource implements checker.Program.
     pub fn get_project_reference_from_source(
         &self,
@@ -411,7 +376,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:214 GetRedirectForResolution
+    // Go: ls/autoimport/aliasresolver.go:213 GetRedirectForResolution
     // GetRedirectForResolution implements checker.Program.
     pub fn get_redirect_for_resolution(
         &self,
@@ -420,13 +385,13 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:219 GetRedirectTargets
+    // Go: ls/autoimport/aliasresolver.go:218 GetRedirectTargets
     // GetRedirectTargets implements checker.Program.
     pub fn get_redirect_targets(&self, path: &tspath::Path) -> Vec<String> {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:224 GetResolvedModuleFromModuleSpecifier
+    // Go: ls/autoimport/aliasresolver.go:223 GetResolvedModuleFromModuleSpecifier
     // GetResolvedModuleFromModuleSpecifier implements checker.Program.
     pub fn get_resolved_module_from_module_specifier(
         &self,
@@ -436,7 +401,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:229 GetSourceOfProjectReferenceIfOutputIncluded
+    // Go: ls/autoimport/aliasresolver.go:228 GetSourceOfProjectReferenceIfOutputIncluded
     // GetSourceOfProjectReferenceIfOutputIncluded implements checker.Program.
     pub fn get_source_of_project_reference_if_output_included(
         &self,
@@ -445,7 +410,7 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:234 IsSourceFileDefaultLibrary
+    // Go: ls/autoimport/aliasresolver.go:233 IsSourceFileDefaultLibrary
     // IsSourceFileDefaultLibrary implements checker.Program.
     pub fn is_source_file_default_library(&self, path: &tspath::Path) -> bool {
         false
@@ -461,19 +426,19 @@ impl AliasResolver {
         false
     }
 
-    // Go: ls/autoimport/aliasresolver.go:239 IsSourceFromProjectReference
+    // Go: ls/autoimport/aliasresolver.go:238 IsSourceFromProjectReference
     // IsSourceFromProjectReference implements checker.Program.
     pub fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:244 SourceFileMayBeEmitted
+    // Go: ls/autoimport/aliasresolver.go:243 SourceFileMayBeEmitted
     // SourceFileMayBeEmitted implements checker.Program.
     pub fn source_file_may_be_emitted(&self, source_file: Node, force_dts_emit: bool) -> bool {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:248 GetPackagesMap
+    // Go: ls/autoimport/aliasresolver.go:247 GetPackagesMap
     // PORT: the Go nil map is an empty map.
     pub fn get_packages_map(&self) -> FxHashMap<String, bool> {
         FxHashMap::default()
@@ -498,8 +463,6 @@ impl AliasResolverProgram for AliasResolver {
         module_reference: &str,
         mode: ResolutionMode,
     ) -> Arc<ResolvedModule> {
-        let info = source_file_info(file);
-        let current_source_file = new_has_file_name(&info.file_name, &info.path);
-        self.get_resolved_module(&current_source_file, module_reference, mode)
+        self.get_resolved_module(&*source_file(file), module_reference, mode)
     }
 }

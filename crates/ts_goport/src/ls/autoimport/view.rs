@@ -9,8 +9,6 @@ use crate::ls::autoimport::prelude::*;
 // - Go passes `v.program` where a `modulespecifiers.ModuleSpecifierGenerationHost`
 //   is needed. The host for the installed program is
 //   `modulespecifiers::ProgramHost` (PORT: installed program, plan D-LS1).
-// - Go `*ast.SourceFile` passed as an `ast.HasFileName` to a program method
-//   is `source_file_has_file_name(file)`.
 
 use crate::effect::ls::autoimportstyle::{self, FixTransformer};
 use crate::effect::rulerunner::enabled_options;
@@ -25,7 +23,7 @@ use crate::lsp::lsproto;
 use crate::modulespecifiers;
 use std::cell::Cell;
 
-// Go: ls/autoimport/view.go:21 View
+// Go: ls/autoimport/view.go:19 View
 // PORT: Go `checker *checker.Checker` (ts#64178) is not a field; see
 // `new_view`.
 // PORT: Go `*collections.Set[string]` `conditions` is never nil after
@@ -52,16 +50,7 @@ pub struct View {
     pub should_use_require_for_fixes: Cell<Option<bool>>,
 }
 
-/// Go passes an `*ast.SourceFile` where a program method takes an
-/// `ast.HasFileName`.
-// PORT: ts_goport program methods take `&dyn HasFileName`; a file root
-// `Node` does not implement it, so its file name and path are copied
-// (Go `ast.NewHasFileName`).
-pub fn source_file_has_file_name(file: Node) -> HasFileNameImpl {
-    new_has_file_name(source_file_file_name(file), &source_file_info(file).path)
-}
-
-// Go: ls/autoimport/view.go:37 NewView
+// Go: ls/autoimport/view.go:35 NewView
 // PORT: Go takes `typeChecker` and stores it in the view (ts#64178). The
 // Rust checker is a `RefCell` that the caller already borrows, so the view
 // does not keep it: the methods that read Go `v.checker` take `ch` (see
@@ -73,18 +62,14 @@ pub fn new_view(
     program: Rc<compiler::NewProgram>,
     preferences: modulespecifiers::UserPreferences,
 ) -> View {
-    let mut importing_file_path = tspath::Path(source_file_info(importing_file).path.clone());
-    // PORT: Go `importingFile.CanonicalSourceFile()` is read from the program's
-    // `ParsedSourceFile` for the file root `Node` (see `ls/utilities.rs`).
-    if let Some(canonical) = program
-        .get_source_file_by_path(&importing_file_path)
-        .and_then(|file| file.canonical_source_file())
-    {
-        importing_file_path = canonical.path().clone();
+    let mut importing_file_path = source_file_info(importing_file).path().clone();
+    let canonical = source_file_canonical_source_file(importing_file);
+    if canonical.is_some() {
+        importing_file_path = source_file_info(canonical).path().clone();
     }
     let conditions = module::get_conditions(
         program.options(),
-        program.get_default_resolution_mode_for_file(&source_file_has_file_name(importing_file)),
+        program.get_default_resolution_mode_for_file(&*source_file(importing_file)),
     )
     .into_iter()
     .collect();
@@ -118,14 +103,12 @@ pub fn new_view(
 }
 
 impl View {
-    // Go: ls/autoimport/view.go:58 getAllowedEndings
+    // Go: ls/autoimport/view.go:56 getAllowedEndings
     pub fn get_allowed_endings(&self) -> Vec<modulespecifiers::ModuleSpecifierEnding> {
         if self.allowed_endings.borrow().is_none() {
-            let resolution_mode =
-                self.program
-                    .get_default_resolution_mode_for_file(&source_file_has_file_name(
-                        self.importing_file,
-                    ));
+            let resolution_mode = self
+                .program
+                .get_default_resolution_mode_for_file(&*source_file(self.importing_file));
             // PORT: Go passes `v.program` as the host; see the file header.
             let allowed_endings = modulespecifiers::get_allowed_endings_in_preferred_order(
                 &self.preferences,
@@ -144,7 +127,7 @@ impl View {
     }
 }
 
-// Go: ls/autoimport/view.go:73 QueryKind
+// Go: ls/autoimport/view.go:71 QueryKind
 go_enum!(QueryKind, i32 {
     WORD_PREFIX = 0; // QueryKindWordPrefix
     EXACT_MATCH = 1; // QueryKindExactMatch
@@ -152,7 +135,7 @@ go_enum!(QueryKind, i32 {
 });
 
 impl View {
-    // Go: ls/autoimport/view.go:81 Search
+    // Go: ls/autoimport/view.go:79 Search
     // PORT: `search_exported`, because Go also has the unexported `search`.
     // Go `bucket.Index` is a pointer; a nil index panics as in Go.
     pub fn search_exported(&self, query: &str, kind: QueryKind) -> Vec<Rc<Export>> {
@@ -173,7 +156,7 @@ impl View {
         self.search(&search_fn)
     }
 
-    // Go: ls/autoimport/view.go:98 SearchByExportID
+    // Go: ls/autoimport/view.go:96 SearchByExportID
     pub fn search_by_export_id(&self, id: &ExportID) -> Vec<Rc<Export>> {
         let search = |bucket: &RegistryBucket| -> Vec<Rc<Export>> {
             let index = bucket
@@ -192,7 +175,7 @@ impl View {
         self.search(&search)
     }
 
-    // Go: ls/autoimport/view.go:108 search
+    // Go: ls/autoimport/view.go:106 search
     // PORT: Go `*collections.Set[string]` `allowedPackages` is
     // `Option<FxHashSet<String>>` (`None` is nil).
     pub fn search(
@@ -200,14 +183,14 @@ impl View {
         search_fn: &dyn Fn(&RegistryBucket) -> Vec<Rc<Export>>,
     ) -> Vec<Rc<Export>> {
         let mut results: Vec<Rc<Export>> = Vec::new();
-        let importing_file_path = tspath::Path(source_file_info(self.importing_file).path.clone());
+        let importing_file_path = source_file_info(self.importing_file).path().clone();
 
         if let Some(bucket) = self.registry.projects.get(&self.project_id) {
             let exports = search_fn(&**bucket);
             results.reserve(exports.len());
             for e in exports {
                 // ts#64159: view.go:114, only a file module is the importing file.
-                if e.module_id.as_path_key() == Some(&importing_file_path) {
+                if e.module_id.is_file(&importing_file_path) {
                     // Don't auto-import from the importing file itself
                     continue;
                 }
@@ -293,29 +276,15 @@ impl View {
     }
 }
 
-// Go: ls/autoimport/view.go:175 FixAndExport
+// Go: ls/autoimport/view.go:173 FixAndExport
 #[derive(Clone, Debug)]
 pub struct FixAndExport {
     pub fix: Rc<Fix>,
     pub export: Rc<Export>,
 }
 
-/// Go `unicode.IsUpper`: general category Lu.
-// PORT: the Rust `Uppercase` property is Lu plus `Other_Uppercase`; the
-// `Other_Uppercase` ranges are removed so the result is Go's category test
-// (the same helper as in `util.rs`, which keeps it private).
-fn unicode_is_upper(c: char) -> bool {
-    if !c.is_uppercase() {
-        return false;
-    }
-    !matches!(
-        c as u32,
-        0x2160..=0x216F | 0x24B6..=0x24CF | 0x1F130..=0x1F149 | 0x1F150..=0x1F169 | 0x1F170..=0x1F189
-    )
-}
-
 impl View {
-    // Go: ls/autoimport/view.go:180 GetCompletions
+    // Go: ls/autoimport/view.go:178 GetCompletions
     // PORT: `ch` is the request checker, Go `v.checker` (ts#64178); the
     // caller passes it (as the pinned ImportAdder decision does).
     // Go `grouped` is a map: `IndexMap` in insertion order.
@@ -363,8 +332,7 @@ impl View {
             if !is_identifier_text(&name, LanguageVariant::STANDARD) {
                 continue;
             }
-            // PORT: Go `rune(name[0])` is the first byte as a rune.
-            if for_jsx && !(unicode_is_upper(char::from(name.as_bytes()[0])) || e.is_renameable()) {
+            if for_jsx && is_intrinsic_jsx_name(&name) && !e.is_renameable() {
                 continue;
             }
             let mut target = e.export_id.clone();
@@ -379,9 +347,9 @@ impl View {
                     e.package_name.clone(),
                 ]),
             };
-            if e.package_name == "@types/node" || e.path.0.contains("/node_modules/@types/node/") {
+            if e.package_name == "@types/node" || e.path.contains("/node_modules/@types/node/") {
                 if UNPREFIXED_NODE_CORE_MODULES
-                    .contains_key(key.ambient_module_or_package_name.as_str())
+                    .contains(&key.ambient_module_or_package_name.as_str())
                 {
                     // Group URI-style and non-URI style node core modules together so the ranking logic
                     // is allowed to drop one if an explicit preference is detected.

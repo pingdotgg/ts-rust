@@ -1,19 +1,21 @@
 //! Go package `internal/contentmapper` (tsgo#4712).
 //!
 //! PORT: the host is dispatch-thread state, as the frontend values it takes
-//! (`Rc<CompilerOptions>`, `Rc<Mapper>`). Go's mutexes on host state are
+//! (`Arc<CompilerOptions>`, `Rc<Mapper>`). Go's mutexes on host state are
 //! `Cell` and `RefCell` (PORTING.md "Go runtime"). The spawned process
 //! connections (`muxconn::MuxConn`), the timing collector and the stderr
 //! logger cross threads: the parse workers send transform requests too
 //! (`hostimpl::ConcurrentTransform`), as Go's parse goroutines do.
 
 pub mod contentmapper;
+pub mod filematcher;
 pub mod host;
 pub mod hostimpl;
 pub mod muxconn;
 pub mod transform;
 
 pub use contentmapper::*;
+pub use filematcher::*;
 pub use host::*;
 pub use hostimpl::*;
 pub use transform::*;

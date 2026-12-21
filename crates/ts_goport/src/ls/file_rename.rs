@@ -1,25 +1,23 @@
 //! Port of Go `ls/file_rename.go`.
 //!
 //! PORT: Go `*compiler.Program` is `&compiler::NewProgram`. Go
-//! `*change.Tracker` is `&mut change::Tracker`. Go passes an
-//! `*ast.SourceFile` where a program method takes an `ast.HasFileName`; here
-//! that is `autoimport::source_file_has_file_name(file)`.
+//! `*change.Tracker` is `&mut change::Tracker`.
 
 use crate::ls::prelude::*;
 
-// Go: ls/file_rename.go:21 pathUpdater
+// Go: ls/file_rename.go:24 pathUpdater
 // PORT: a Go func type. `createPathUpdater` returns it boxed; other functions
 // take it as `&PathUpdater`.
 pub type PathUpdater<'a> = dyn Fn(&str) -> (String, bool) + 'a;
 
-// Go: ls/file_rename.go:23 toImport
+// Go: ls/file_rename.go:26 toImport
 #[derive(Clone, Debug, Default)]
 pub struct ToImport {
     pub new_file_name: String,
     pub updated: bool,
 }
 
-// Go: ls/file_rename.go:28 movedFile
+// Go: ls/file_rename.go:31 movedFile
 #[derive(Clone, Debug, Default)]
 pub struct MovedFile {
     pub source_file: Node,
@@ -27,7 +25,7 @@ pub struct MovedFile {
 }
 
 impl LanguageService {
-    // Go: ls/file_rename.go:33 GetEditsForFileRename
+    // Go: ls/file_rename.go:36 GetEditsForFileRename
     pub fn get_edits_for_file_rename(
         &self,
         ctx: &Context,
@@ -121,7 +119,7 @@ impl LanguageService {
         document_changes
     }
 
-    // Go: ls/file_rename.go:90 createPathUpdater
+    // Go: ls/file_rename.go:93 createPathUpdater
     // PORT: the body is `new_path_updater`, which takes Go's
     // `l.UseCaseSensitiveFileNames()` as a value. The Go closure reads it on
     // each call; the host is a snapshot, so each call gets the same value.
@@ -135,7 +133,7 @@ impl LanguageService {
         new_path_updater(self.use_case_sensitive_file_names(), old_path, new_path)
     }
 
-    // Go: ls/file_rename.go:103 updateTsconfigFiles
+    // Go: ls/file_rename.go:106 updateTsconfigFiles
     pub fn update_tsconfig_files(
         &self,
         program: &compiler::NewProgram,
@@ -268,7 +266,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/file_rename.go:172 updatePathsProperty
+// Go: ls/file_rename.go:175 updatePathsProperty
 pub fn update_paths_property(
     config_file: Node,
     config_dir: &str,
@@ -298,7 +296,7 @@ pub fn update_paths_property(
     found_exact_match
 }
 
-// Go: ls/file_rename.go:185 tryUpdateConfigString
+// Go: ls/file_rename.go:188 tryUpdateConfigString
 pub fn try_update_config_string(
     config_file: Node,
     config_dir: &str,
@@ -328,15 +326,15 @@ pub fn try_update_config_string(
     );
     let (lsp_range, fidelity) = converters.to_lsp_range(&config_file, text_range);
     crate::go_assert!(fidelity.is_exact(), "config files are not content-mapped");
-    change_tracker.replace_range_with_text(
-        config_file,
-        lsp_range,
-        &relative_path_from_directory(config_dir, &updated, use_case_sensitive_file_names),
+    let new_text = escape_json_string(
+        &tspath::relative_name_from_directory(config_dir, &updated, use_case_sensitive_file_names),
+        lsutil::quote_char_of_literal(element),
     );
+    change_tracker.replace_range_with_text(config_file, lsp_range, &new_text);
     true
 }
 
-// Go: ls/file_rename.go:90 createPathUpdater (the body, see
+// Go: ls/file_rename.go:93 createPathUpdater (the body, see
 // `LanguageService::create_path_updater`)
 // ts#64159: the file names are rooted and normalized, so they compare as
 // rooted text (`CaseSensitivity.CompareFilePaths`, rooted_path.go:508), and a
@@ -357,7 +355,10 @@ fn new_path_updater(
         if let Some(relative_path) =
             tspath::relative_path_within_directory(&old_path, path, use_case_sensitive_file_names)
         {
-            return (resolve_relative_file(&new_path, &relative_path), true);
+            return (
+                tspath::resolve_relative_file(&new_path, &relative_path),
+                true,
+            );
         }
         (String::new(), false)
     })
@@ -374,23 +375,8 @@ fn resolve_file(directory: &str, path: &str) -> String {
     tspath::get_normalized_absolute_path(path, directory)
 }
 
-// Go: tspath/rooted_path.go:746 RootedDirectoryPath.ResolveRelativeFile (ts#64159)
-fn resolve_relative_file(directory: &str, path: &str) -> String {
-    if path.is_empty() {
-        return directory.to_string();
-    }
-    if path == ".." || path.starts_with("../") || tspath::has_trailing_directory_separator(path) {
-        return tspath::get_normalized_absolute_path(path, directory);
-    }
-    if tspath::has_trailing_directory_separator(directory) {
-        format!("{directory}{path}")
-    } else {
-        format!("{directory}/{path}")
-    }
-}
-
 impl LanguageService {
-    // Go: ls/file_rename.go:203 updateRelativePath
+    // Go: ls/file_rename.go:207 updateRelativePath
     pub fn update_relative_path(
         &self,
         old_to_new: &PathUpdater<'_>,
@@ -414,7 +400,7 @@ impl LanguageService {
         )
     }
 
-    // Go: ls/file_rename.go:212 updateImportsForFileRename
+    // Go: ls/file_rename.go:216 updateImportsForFileRename
     pub fn update_imports_for_file_rename(
         &self,
         program: &compiler::NewProgram,
@@ -461,8 +447,11 @@ impl LanguageService {
                     &new_import_from_path,
                     &ref_.file_name,
                 );
-                if updated != ref_.file_name {
-                    change_tracker.replace_text_range_with_text(source_file, ref_.range, &updated);
+                if updated != ref_.file_name
+                    && let Some((text_range, new_text)) =
+                        get_reference_path_edit(source_file, ref_, &updated)
+                {
+                    change_tracker.replace_text_range_with_text(source_file, text_range, &new_text);
                 }
             }
 
@@ -482,14 +471,17 @@ impl LanguageService {
                     change_tracker.replace_text_range_with_text(
                         source_file,
                         create_string_text_range(source_file, import_string_literal),
-                        &updated,
+                        &lsutil::escape_string(
+                            &updated,
+                            lsutil::quote_char_of_literal(import_string_literal),
+                        ),
                     );
                 }
             }
         }
     }
 
-    // Go: ls/file_rename.go:253 getUpdatedImportSpecifier
+    // Go: ls/file_rename.go:259 getUpdatedImportSpecifier
     // We assume the source file did not move to a different program.
     // PORT: Go passes the program as the `ModuleSpecifierGenerationHost`;
     // here that is `modulespecifiers::ProgramHost` (the installed program).
@@ -506,7 +498,7 @@ impl LanguageService {
         user_preferences: &modulespecifiers::UserPreferences,
     ) -> String {
         let imported_module_symbol = checker.get_symbol_at_location_exported(import_literal);
-        if is_ambient_module_symbol(&checker.symbols, imported_module_symbol) {
+        if is_ambient_module_symbol(imported_module_symbol) {
             return String::new();
         }
 
@@ -555,7 +547,7 @@ impl LanguageService {
             user_preferences,
             modulespecifiers::ModuleSpecifierOptions {
                 override_import_mode: program.get_mode_for_usage_location(
-                    &autoimport::source_file_has_file_name(source_file),
+                    &*crate::ast::source_file(source_file),
                     import_literal,
                 ),
             },
@@ -563,7 +555,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/file_rename.go:303 getSourceFileToImport
+// Go: ls/file_rename.go:309 getSourceFileToImport
 // PORT: Go returns `*toImport`; nil is `None`.
 pub fn get_source_file_to_import(
     program: &compiler::NewProgram,
@@ -572,7 +564,7 @@ pub fn get_source_file_to_import(
     old_to_new: &PathUpdater<'_>,
 ) -> Option<ToImport> {
     if let Some(resolved) = program.get_resolved_module_from_module_specifier(
-        &autoimport::source_file_has_file_name(source_file),
+        &*crate::ast::source_file(source_file),
         import_literal,
     ) {
         if !resolved.resolved_file_name.is_empty() {
@@ -594,7 +586,7 @@ pub fn get_source_file_to_import(
     None
 }
 
-// Go: ls/file_rename.go:322 getUpdatedImportSpecifierFromMovedSourceFiles
+// Go: ls/file_rename.go:328 getUpdatedImportSpecifierFromMovedSourceFiles
 // As a fall back for unresolved modules, we'll check every file affected by the rename to see if any of them would match
 // the import specifier, and if so, we'll obtain the updated specifier for that file.
 // PORT: Go passes the program as the `ModuleSpecifierGenerationHost`; here
@@ -607,10 +599,8 @@ pub fn get_updated_import_specifier_from_moved_source_files(
     importing_source_file_name: &str,
     user_preferences: &modulespecifiers::UserPreferences,
 ) -> String {
-    let resolution_mode = program.get_mode_for_usage_location(
-        &autoimport::source_file_has_file_name(source_file),
-        import_literal,
-    );
+    let resolution_mode =
+        program.get_mode_for_usage_location(&*crate::ast::source_file(source_file), import_literal);
     for candidate in moved_files {
         let old_specifier = modulespecifiers::update_module_specifier(
             program.options(),
@@ -644,7 +634,7 @@ pub fn get_updated_import_specifier_from_moved_source_files(
     String::new()
 }
 
-// Go: ls/file_rename.go:357 createStringTextRange
+// Go: ls/file_rename.go:363 createStringTextRange
 // PORT: Go `End()-1` steps back one Go byte (`go_offset_before`), as in
 // `try_update_config_string`.
 pub fn create_string_text_range(source_file: Node, node: Node) -> TextRange {
@@ -654,7 +644,37 @@ pub fn create_string_text_range(source_file: Node, node: Node) -> TextRange {
     )
 }
 
-// Go: ls/file_rename.go:361 getTsConfigObjectLiteralExpression
+// Go: ls/file_rename.go:370 getReferencePathEdit
+// Reference directive paths have no escape syntax. A path containing the
+// directive's quote is written with the other quote character instead, and a
+// path containing both quotes or a line terminator cannot be written at all.
+// PORT: Go's `false` is `None`.
+fn get_reference_path_edit(
+    source_file: Node,
+    ref_: &FileReference,
+    path: &str,
+) -> Option<(TextRange, String)> {
+    if contains_line_break(path) {
+        return None;
+    }
+    let text = source_file_text(source_file);
+    let text = text.as_bytes();
+    let (pos, end) = (ref_.range.pos(), ref_.range.end());
+    let quote = text[pos as usize - 1];
+    if !path.contains(quote as char) {
+        return Some((ref_.range, path.to_string()));
+    }
+    let other_quote = if quote == b'"' { '\'' } else { '"' };
+    if path.contains(other_quote) || text.get(end as usize) != Some(&quote) {
+        return None;
+    }
+    Some((
+        TextRange::new(pos - 1, end + 1),
+        format!("{other_quote}{path}{other_quote}"),
+    ))
+}
+
+// Go: ls/file_rename.go:389 getTsConfigObjectLiteralExpression
 // PORT: Go returns `*ast.ObjectLiteralExpression`; nil is `Node::NIL`.
 pub fn get_ts_config_object_literal_expression(ts_config_source_file: Node) -> Node {
     if ts_config_source_file.is_some()
@@ -669,7 +689,7 @@ pub fn get_ts_config_object_literal_expression(ts_config_source_file: Node) -> N
     Node::NIL
 }
 
-// Go: ls/file_rename.go:371 forEachObjectProperty
+// Go: ls/file_rename.go:399 forEachObjectProperty
 // PORT: Go `cb func(property *ast.PropertyAssignment, propertyName string)`.
 pub fn for_each_object_property(object_literal: Node, cb: &mut dyn FnMut(Node, &str)) {
     if object_literal.is_nil() {
@@ -686,18 +706,7 @@ pub fn for_each_object_property(object_literal: Node, cb: &mut dyn FnMut(Node, &
     }
 }
 
-// Go: ls/file_rename.go:385 relativePathFromDirectory
-// ts#64159: the absolute name when the roots differ (R4).
-pub fn relative_path_from_directory(
-    from_directory: &str,
-    to: &str,
-    use_case_sensitive_file_names: bool,
-) -> String {
-    tspath::relative_path_from_directory(from_directory, to, use_case_sensitive_file_names)
-        .unwrap_or_else(|| to.to_string())
-}
-
-// Go: ls/file_rename.go:392 relativeImportPathFromDirectory
+// Go: ls/file_rename.go:420 relativeImportPathFromDirectory
 // ts#64159: a relative path gets "./" (`RelativePath.AsModuleSpecifier`,
 // relative_path.go:31); the absolute name when the roots differ (R4).
 pub fn relative_import_path_from_directory(
@@ -711,16 +720,13 @@ pub fn relative_import_path_from_directory(
     }
 }
 
-// Go: ls/file_rename.go:399 isAmbientModuleSymbol
-// PORT: Go reads `symbol.Declarations` without a checker; the symbol arena
-// is the first parameter, as for ast helpers that take a symbol.
-pub fn is_ambient_module_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
+// Go: ls/file_rename.go:427 isAmbientModuleSymbol
+pub fn is_ambient_module_symbol(symbol: SymbolId) -> bool {
     if symbol.is_nil() {
         return false;
     }
-    symbols
-        .sym(symbol)
-        .declarations
+    symbol
+        .declarations()
         .iter()
         .any(|&declaration| is_module_with_string_literal_name(declaration))
 }
@@ -731,7 +737,7 @@ mod tests {
     use super::new_path_updater;
     use crate::ls::rename::try_remove_index_file_name;
 
-    // Go: ls/file_rename_test.go:46 TestTryRemoveIndexFileName (ts#64159)
+    // Go: ls/file_rename_test.go:50 TestTryRemoveIndexFileName (ts#64159)
     #[test]
     fn test_try_remove_index_file_name() {
         assert_eq!(try_remove_index_file_name("/project/index.ts"), "/project");
@@ -740,7 +746,7 @@ mod tests {
         assert_eq!(try_remove_index_file_name("^/index.ts"), "");
     }
 
-    // Go: ls/file_rename_test.go:57 TestCreatePathUpdaterCaseFoldingShrinksOldPath
+    // Go: ls/file_rename_test.go:61 TestCreatePathUpdaterCaseFoldingShrinksOldPath
     // TestCreatePathUpdaterCaseFoldingShrinksOldPath verifies that a case-insensitive
     // descendant update does not depend on the byte lengths of differently-cased paths.
     // PORT: Go builds `&LanguageService{host: caseInsensitiveHost{}}`, whose

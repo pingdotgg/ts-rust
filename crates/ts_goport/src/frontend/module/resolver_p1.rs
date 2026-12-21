@@ -9,13 +9,14 @@
 //!   `None`. `shouldContinueSearching()` is `is_none()`.
 //! - Go `*tracer` is `Option<Rc<RefCell<Tracer>>>`. The resolver shares it
 //!   with the state. `trace_write!` keeps the Go `if r.tracer != nil` form.
-//! - Go `*packagejson.InfoCacheEntry` is `Option<Rc<InfoCacheEntry>>`. Go
+//! - Go `*packagejson.InfoCacheEntry` is `Option<Arc<InfoCacheEntry>>`. Go
 //!   embedding is nesting (`contents.fields.path_fields.exports.json_value`).
-//! - Go `*core.CompilerOptions` is `Rc<CompilerOptions>`. The state compares
+//! - Go `*core.CompilerOptions` is `Arc<CompilerOptions>`. The state compares
 //!   it by pointer with the resolver options.
 //! - Go `*ResolvedModule` results are owned values. The resolver caches
 //!   hold them as `Rc`.
 
+use crate::contentmapper::FileMatcher;
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
 use std::borrow::Cow;
@@ -36,11 +37,11 @@ fn resolved_is_resolved(resolved: &Option<Resolved>) -> bool {
 }
 
 /// Go `(*packagejson.InfoCacheEntry).Exists` on a possibly nil entry.
-fn entry_exists(info: &Option<Rc<InfoCacheEntry>>) -> bool {
+fn entry_exists(info: &Option<Arc<InfoCacheEntry>>) -> bool {
     info.as_ref().is_some_and(|p| p.exists())
 }
 
-// Go: module/resolver.go:20 resolved
+// Go: module/resolver.go:21 resolved
 #[derive(Clone, Debug, Default)]
 pub struct Resolved {
     pub path: String,
@@ -52,25 +53,25 @@ pub struct Resolved {
     pub resolved_using_extra_extensions: bool,
 }
 
-// Go: module/resolver.go:29 resolved.shouldContinueSearching
+// Go: module/resolver.go:30 resolved.shouldContinueSearching
 // PORT: `Option::is_none` on `Option<Resolved>`.
 
-// Go: module/resolver.go:33 resolved.isResolved
+// Go: module/resolver.go:34 resolved.isResolved
 // PORT: the private `resolved_is_resolved` helper.
 
-// Go: module/resolver.go:37 continueSearching
+// Go: module/resolver.go:38 continueSearching
 #[must_use]
 pub fn continue_searching() -> Option<Resolved> {
     None
 }
 
-// Go: module/resolver.go:41 unresolved
+// Go: module/resolver.go:42 unresolved
 #[must_use]
 pub fn unresolved() -> Option<Resolved> {
     Some(Resolved::default())
 }
 
-// Go: module/resolver.go:130 pathForDynamicResolution (ts#64544)
+// Go: module/resolver.go:138 pathForDynamicResolution (ts#64544)
 // A relative module name under an encoded dynamic directory, with its
 // segments encoded as the dynamic file names are.
 pub(crate) fn path_for_dynamic_resolution<'a>(
@@ -135,7 +136,7 @@ pub(crate) fn resolve_dynamic_logical_path(
     resolved
 }
 
-// Go: module/resolver.go:140 resolutionCandidateFromRelativePath and :100
+// Go: module/resolver.go:148 resolutionCandidateFromRelativePath and :100
 // resolutionCandidateFromDiskLogicalPath (ts#64159)
 // `path` relative to `directory`, appended as written (a rooted-looking
 // segment such as "c:" stays a segment). An empty path is the directory. A
@@ -168,7 +169,7 @@ pub(crate) fn candidate_from_relative_path(
     resolved
 }
 
-// Go: module/resolver.go:83 resolutionCandidateFromDynamicLogicalPath (ts#64159)
+// Go: module/resolver.go:84 resolutionCandidateFromDynamicLogicalPath (ts#64159)
 // `resolve_dynamic_logical_path`, except that an empty path is the directory.
 pub(crate) fn candidate_from_dynamic_logical_path(directory: &str, path: &str) -> String {
     if path.is_empty() {
@@ -195,7 +196,7 @@ pub(crate) fn dynamic_directory_candidate(candidate: &str) -> Cow<'_, str> {
     Cow::Owned(combine_paths(&directory, &[&encoded_base]))
 }
 
-// Go: module/resolver.go:48 resolutionCandidate (ts#64159)
+// Go: module/resolver.go:49 resolutionCandidate (ts#64159)
 // PORT: the port keeps a candidate as one string, and a trailing separator
 // is Go's `directoryOnly`. `candidate_path` is Go's `path` field: the name
 // without that separator (a root keeps it, resolutionCandidateFromNormalized
@@ -207,7 +208,7 @@ pub(crate) fn candidate_path(candidate: &str) -> &str {
     candidate
 }
 
-// Go: module/resolver.go:165 resolutionCandidate.AsDirectoryPath (ts#64159)
+// Go: module/resolver.go:173 resolutionCandidate.AsDirectoryPath (ts#64159)
 // A directory-only candidate is already encoded as a directory; another
 // candidate uses its dynamic directory spelling (`dynamic_directory_candidate`).
 pub(crate) fn candidate_directory_path(candidate: &str) -> Cow<'_, str> {
@@ -217,19 +218,19 @@ pub(crate) fn candidate_directory_path(candidate: &str) -> Cow<'_, str> {
     dynamic_directory_candidate(candidate)
 }
 
-// Go: module/resolver.go:223 resolutionKindSpecificLoader
+// Go: module/resolver.go:231 resolutionKindSpecificLoader
 // PORT: Go closures capture `r`. Here the loader gets the state as its first
 // argument, so the caller can keep `&mut self`.
 pub type ResolutionKindSpecificLoader<'s> =
     dyn FnMut(&mut ResolutionState<'s>, Extensions, &str) -> Option<Resolved>;
 
-// Go: module/resolver.go:225 tracer
+// Go: module/resolver.go:233 tracer
 #[derive(Clone, Debug, Default)]
 pub struct Tracer {
     pub traces: Vec<DiagAndArgs>,
 }
 
-// Go: module/resolver.go:229 DiagAndArgs
+// Go: module/resolver.go:237 DiagAndArgs
 // PORT: Go `Args []any` is `Vec<String>`. Values are formatted with
 // `ToString` when written (`args!`), like the Go `%v` formatting later.
 #[derive(Clone, Debug)]
@@ -239,7 +240,7 @@ pub struct DiagAndArgs {
 }
 
 impl Tracer {
-    // Go: module/resolver.go:234 tracer.write
+    // Go: module/resolver.go:242 tracer.write
     // PORT: the Go nil check is on the caller side (`trace_write!`).
     pub fn write(&mut self, diag: &'static crate::diagnostics::Message, args: Vec<String>) {
         self.traces.push(DiagAndArgs {
@@ -248,7 +249,7 @@ impl Tracer {
         });
     }
 
-    // Go: module/resolver.go:240 tracer.getTraces
+    // Go: module/resolver.go:248 tracer.getTraces
     // PORT: a nil tracer gives an empty `Vec` (see `traces_of`).
     #[must_use]
     pub fn get_traces(&self) -> Vec<DiagAndArgs> {
@@ -264,7 +265,7 @@ fn traces_of(tracer: &Option<Rc<RefCell<Tracer>>>) -> Vec<DiagAndArgs> {
     }
 }
 
-// Go: module/resolver.go:247 resolutionState
+// Go: module/resolver.go:255 resolutionState
 pub struct ResolutionState<'a> {
     pub resolver: &'a DefaultResolver,
     pub tracer: Option<Rc<RefCell<Tracer>>>,
@@ -277,7 +278,7 @@ pub struct ResolutionState<'a> {
     pub esm_mode: bool,
     pub conditions: Vec<String>,
     pub extensions: Extensions,
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub resolve_package_directory_only: bool,
 
     // state fields
@@ -288,6 +289,9 @@ pub struct ResolutionState<'a> {
     pub candidate_ending_is_from_config: bool,
     pub resolved_package_directory: bool,
     pub diagnostics: Vec<Diagnostic>,
+    // unclaimedCandidate is the first existing file skipped because its content mapper
+    // extension is outside every mapper's include.
+    pub unclaimed_candidate: String,
 }
 
 impl<'a> ResolutionState<'a> {
@@ -295,7 +299,7 @@ impl<'a> ResolutionState<'a> {
     // zero fields of the other composite literals.
     fn zero(
         resolver: &'a DefaultResolver,
-        compiler_options: Rc<CompilerOptions>,
+        compiler_options: Arc<CompilerOptions>,
     ) -> ResolutionState<'a> {
         ResolutionState {
             resolver,
@@ -312,11 +316,12 @@ impl<'a> ResolutionState<'a> {
             candidate_ending_is_from_config: false,
             resolved_package_directory: false,
             diagnostics: Vec::new(),
+            unclaimed_candidate: String::new(),
         }
     }
 }
 
-// Go: module/resolver.go:273 newResolutionState
+// Go: module/resolver.go:284 newResolutionState
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn new_resolution_state<'a>(
@@ -324,7 +329,7 @@ pub fn new_resolution_state<'a>(
     containing_directory: &str,
     is_type_reference_directive: bool,
     resolution_mode: ResolutionMode,
-    compiler_options: &Rc<CompilerOptions>,
+    compiler_options: &Arc<CompilerOptions>,
     redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
     resolver: &'a DefaultResolver,
     trace_builder: Option<Rc<RefCell<Tracer>>>,
@@ -366,12 +371,12 @@ pub fn new_resolution_state<'a>(
     state
 }
 
-// Go: module/resolver.go:325 GetCompilerOptionsWithRedirect
+// Go: module/resolver.go:336 GetCompilerOptionsWithRedirect
 #[must_use]
 pub fn get_compiler_options_with_redirect(
-    compiler_options: &Rc<CompilerOptions>,
+    compiler_options: &Arc<CompilerOptions>,
     redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-) -> Rc<CompilerOptions> {
+) -> Arc<CompilerOptions> {
     let Some(redirected_reference) = redirected_reference else {
         return compiler_options.clone();
     };
@@ -381,7 +386,7 @@ pub fn get_compiler_options_with_redirect(
     compiler_options.clone()
 }
 
-// Go: module/resolver.go:335 DefaultResolver (ts#64519)
+// Go: module/resolver.go:346 DefaultResolver (ts#64519)
 // PORT: Go embeds `*ResolutionData`; here it is the `resolution_data` field,
 // and `Deref` gives its fields (`resolver.compiler_options`) as Go field
 // promotion does. The Go resolution caches are the `caches` field.
@@ -400,20 +405,22 @@ impl std::ops::Deref for DefaultResolver {
     }
 }
 
-// Go: module/resolver.go:350 ResolverOptions
+// Go: module/resolver.go:361 ResolverOptions
 // PORT: the Go nil `Host` and `CompilerOptions` are `None`. Go copies the
 // struct by value; this is `Clone`.
 #[derive(Clone, Default)]
 pub struct ResolverOptions {
     pub host: Option<Rc<dyn ResolutionHost>>,
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
     pub typings_location: String,
     pub project_name: String,
     pub extra_extensions: Vec<String>,
+    /// ts#65047
+    pub content_mapper_file_matcher: Option<Arc<FileMatcher>>,
     pub package_json_cache: Option<Rc<InfoCache>>,
 }
 
-// Go: module/resolver.go:363 NewResolver (ts#64519)
+// Go: module/resolver.go:375 NewResolver (ts#64519)
 // PORT: Go keeps a nil `Host` or `CompilerOptions` and panics at the first
 // use; `DefaultResolver` has no nil for them, so this panics now.
 #[must_use]
@@ -424,7 +431,7 @@ pub fn new_resolver(opts: ResolverOptions) -> DefaultResolver {
 }
 
 impl ResolutionData {
-    // Go: module/resolver.go:371 (*ResolutionData).NewResolver (ts#64519)
+    // Go: module/resolver.go:383 (*ResolutionData).NewResolver (ts#64519)
     /// A resolver on `host` that shares this data (the options and the
     /// package.json cache), with empty resolution caches.
     // PORT: the ts#64159 checks of Go N' (a rooted base directory, the same
@@ -441,13 +448,13 @@ impl ResolutionData {
 }
 
 impl DefaultResolver {
-    // Go: module/resolver.go:367 (*DefaultResolver).GetResolutionData (ts#64519)
+    // Go: module/resolver.go:379 (*DefaultResolver).GetResolutionData (ts#64519)
     #[must_use]
     pub fn get_resolution_data(&self) -> Rc<ResolutionData> {
         self.resolution_data.clone()
     }
 
-    // Go: module/resolver.go:401 newTraceBuilder
+    // Go: module/resolver.go:413 newTraceBuilder
     #[must_use]
     pub fn new_trace_builder(&self) -> Option<Rc<RefCell<Tracer>>> {
         if self.compiler_options.trace_resolution == Tristate::True {
@@ -456,8 +463,8 @@ impl DefaultResolver {
         None
     }
 
-    // Go: module/resolver.go:408 GetPackageScopeForPath
-    pub fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    // Go: module/resolver.go:420 GetPackageScopeForPath
+    pub fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         ResolutionState::zero(self, self.compiler_options.clone())
             .get_package_scope_for_path(directory)
     }
@@ -490,8 +497,9 @@ impl DefaultResolver {
         }
     }
 
-    // Go: module/resolver.go:412 PackageJsonCacheEntries (tsgo#4301, ts#64519)
-    // PORT: the entries include the package.json lookups of the parse
+    // Go: module/cache.go:101 (*ResolutionData).PackageJsonCacheEntries (tsgo#4301, ts#64519)
+    // PORT: the entries of `data`, the resolution data of a program whose
+    // load used this resolver, and the package.json lookups of the parse
     // worker answers that this resolver took (`Caches::worker_package_jsons`),
     // so that they are what the one Go cache of all parse tasks holds: after
     // the cache's own entries, each lookup whose package.json the cache and
@@ -502,18 +510,18 @@ impl DefaultResolver {
     // entries is not defined, as in Go.
     pub fn package_json_cache_entries(
         &self,
+        data: &ResolutionData,
         mut f: impl FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
     ) {
         let mut go_on = true;
-        self.resolution_data
-            .package_json_cache_entries(|key, entry| {
-                go_on = f(key, entry);
-                go_on
-            });
+        data.package_json_cache_entries(|key, entry| {
+            go_on = f(key, entry);
+            go_on
+        });
         if !go_on {
             return;
         }
-        let cache = &self.package_json_info_cache;
+        let cache = &data.package_json_info_cache;
         let worker_package_jsons = self.caches.worker_package_jsons.borrow();
         let mut seen: FxHashSet<Path> = FxHashSet::default();
         for lookup in worker_package_jsons
@@ -544,7 +552,7 @@ impl DefaultResolver {
 }
 
 impl Tracer {
-    // Go: module/resolver.go:416 tracer.traceResolutionUsingProjectReference
+    // Go: module/resolver.go:428 tracer.traceResolutionUsingProjectReference
     pub fn trace_resolution_using_project_reference(
         &mut self,
         redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
@@ -561,7 +569,7 @@ impl Tracer {
 }
 
 impl DefaultResolver {
-    // Go: module/resolver.go:422 ResolveTypeReferenceDirective
+    // Go: module/resolver.go:434 ResolveTypeReferenceDirective
     pub fn resolve_type_reference_directive(
         &self,
         type_reference_directive_name: &str,
@@ -573,7 +581,7 @@ impl DefaultResolver {
         let trace_builder = self.new_trace_builder();
 
         let from_inferred_types_containing_file =
-            containing_file.ends_with(INFERRED_TYPES_CONTAINING_FILE);
+            get_base_file_name(containing_file) == INFERRED_TYPES_CONTAINING_FILE;
 
         let cache_key = TypeRefDirectiveResolutionCacheKey {
             containing_directory: containing_directory.clone(),
@@ -667,7 +675,7 @@ impl DefaultResolver {
         (result, traces_of(&trace_builder))
     }
 
-    // Go: module/resolver.go:467 ResolveModuleName
+    // Go: module/resolver.go:479 ResolveModuleName
     // PORT: the `module.Resolver` form is `Resolver::resolve_module_name`,
     // whose result can be nil. This one is never nil and never fails (Go
     // returns a nil error).
@@ -681,14 +689,14 @@ impl DefaultResolver {
         let (result, trace) = self.resolve_module_name_worker(
             module_name,
             containing_file,
-            &get_directory_path(containing_file),
+            get_directory_path_from_normalized(&normalize_slashes_cow(containing_file)),
             resolution_mode,
             redirected_reference,
         );
         (result, trace, None)
     }
 
-    // Go: module/resolver.go:472 ResolveModuleNameFromDirectory (ts#64299)
+    // Go: module/resolver.go:484 ResolveModuleNameFromDirectory (ts#64299)
     // PORT: see `resolve_module_name`.
     pub fn resolve_module_name_from_directory(
         &self,
@@ -706,7 +714,86 @@ impl DefaultResolver {
         (result, trace, None)
     }
 
-    // Go: module/resolver.go:477 resolveModuleName
+    /// `resolve_module_name` of a parse worker: the answer that all workers
+    /// share, with its lookup logs. `None`: the workers share none.
+    // PORT: not in Go. A worker's resolver publishes each answer.
+    // PERF: one lookup, or one lookup and one insert. The worker's own cache
+    // stays empty.
+    pub(crate) fn resolve_module_name_shared(
+        &self,
+        module_name: &str,
+        containing_file: &str,
+        resolution_mode: ResolutionMode,
+        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
+    ) -> Option<SharedResolution<Arc<ResolvedModule>>> {
+        let shared = &self.caches.shared.as_ref()?.cache;
+        let containing_file_path = normalize_slashes_cow(containing_file);
+        let directory = get_directory_path_from_normalized(&containing_file_path);
+        let directory = self.key_directory(module_name, directory);
+        let redirect = get_redirect_config_name(redirected_reference);
+        let key = (&*directory, module_name, resolution_mode, redirect.as_str());
+        shared.get_module(&key).or_else(|| {
+            let answer =
+                self.resolve_new_module_name(key, containing_file, redirected_reference, &None);
+            answer.1
+        })
+    }
+
+    /// The directory of the cache key of `module_name` from
+    /// `containing_directory`: the lookup root for a name that is not
+    /// relative, else the directory itself.
+    fn key_directory<'d>(&self, module_name: &str, containing_directory: &'d str) -> Cow<'d, str> {
+        if self
+            .caches
+            .shared
+            .as_ref()
+            .is_some_and(|shared| shared.by_root)
+            && !is_external_module_name_relative(module_name)
+        {
+            return Cow::Owned(self.lookup_root(containing_directory).to_string());
+        }
+        Cow::Borrowed(containing_directory)
+    }
+
+    /// The first directory from `directory` up that can change where a name
+    /// that is not relative resolves to: it has a package.json (package
+    /// scope) or a `node_modules`, or it is in a `node_modules`.
+    // PERF: not in Go, which resolves the name again from each directory. The
+    // CPU cycles of a load of Sentry fall by 12%, of TypeORM by 7%.
+    fn lookup_root(&self, directory: &str) -> Rc<str> {
+        if let Some(root) = self.caches.lookup_roots.borrow().get(directory) {
+            return root.clone();
+        }
+        let parent = get_directory_path(directory);
+        let fs = self.host.fs();
+        let root = if parent == directory
+            || get_base_file_name(&parent) == "node_modules"
+            || fs.directory_exists(&combine_paths(directory, &["node_modules"]))
+            || fs.file_exists(&combine_paths(directory, &["package.json"]))
+        {
+            Rc::from(directory)
+        } else {
+            self.lookup_root(&parent)
+        };
+        self.caches
+            .lookup_roots
+            .borrow_mut()
+            .insert(directory.to_string(), root.clone());
+        root
+    }
+
+    /// Makes `directory` its own lookup root. For names in a file without
+    /// metadata (a lib file): the lookup of the metadata finds the
+    /// package.json files from the directory of a file up to its lookup root,
+    /// and the build info lists them.
+    pub fn resolve_from_own_directory(&self, directory: &str) {
+        self.caches
+            .lookup_roots
+            .borrow_mut()
+            .insert(directory.to_string(), Rc::from(directory));
+    }
+
+    // Go: module/resolver.go:489 resolveModuleName
     // PORT: named `resolve_module_name_worker`; the Go names
     // `ResolveModuleName` and `resolveModuleName` share a snake name.
     // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per module name.
@@ -720,6 +807,8 @@ impl DefaultResolver {
         redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
     ) -> (Arc<ResolvedModule>, Vec<DiagAndArgs>) {
         let trace_builder = self.new_trace_builder();
+        let key_directory = self.key_directory(module_name, containing_directory);
+        let containing_directory = &*key_directory;
 
         let redirect_config_name = get_redirect_config_name(redirected_reference);
         // PORT: the cache lookups use the key's parts; the key itself is
@@ -754,7 +843,8 @@ impl DefaultResolver {
             // PERF: a resolve-ahead worker may have resolved this key
             // (compiler/resolve_ahead.rs). The loader takes the answer only
             // after it checked it on its own file system.
-            if let Some(found) = self.caches.take_resolved_ahead(key_parts) {
+            let package_jsons = &self.package_json_info_cache;
+            if let Some(found) = self.caches.take_resolved_ahead(key_parts, package_jsons) {
                 self.caches.module_resolution_cache.set(
                     ModuleResolutionCacheKey::from_parts(key_parts),
                     found.clone(),
@@ -762,12 +852,37 @@ impl DefaultResolver {
                 return (found, Vec::new());
             }
         }
-        let cache_key = ModuleResolutionCacheKey::from_parts(key_parts);
+        let (result, _) = self.resolve_new_module_name(
+            key_parts,
+            containing_file,
+            redirected_reference,
+            &trace_builder,
+        );
+        self.caches.module_resolution_cache.set(
+            ModuleResolutionCacheKey::from_parts(key_parts),
+            result.clone(),
+        );
+        (result, traces_of(&trace_builder))
+    }
 
+    /// The part of Go `resolveModuleName` after the cache lookup. A resolver
+    /// that publishes its answers gives the published one too.
+    #[inline(never)]
+    fn resolve_new_module_name(
+        &self,
+        key: ModuleKeyParts<'_>,
+        containing_file: &str,
+        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
+        trace_builder: &Option<Rc<RefCell<Tracer>>>,
+    ) -> (
+        Arc<ResolvedModule>,
+        Option<SharedResolution<Arc<ResolvedModule>>>,
+    ) {
+        let (containing_directory, module_name, resolution_mode, _) = key;
         self.caches.start_package_json_log();
         let compiler_options =
             get_compiler_options_with_redirect(&self.compiler_options, redirected_reference);
-        if let Some(trace_builder) = &trace_builder {
+        if let Some(trace_builder) = trace_builder {
             let mut trace_builder = trace_builder.borrow_mut();
             trace_builder.write(
                 diag::Resolving_module_0_from_1,
@@ -778,13 +893,13 @@ impl DefaultResolver {
 
         let module_resolution = compiler_options.get_module_resolution_kind();
         if compiler_options.module_resolution != module_resolution {
-            if let Some(trace_builder) = &trace_builder {
+            if let Some(trace_builder) = trace_builder {
                 trace_builder.borrow_mut().write(
                     diag::Module_resolution_kind_is_not_specified_using_0,
                     args![module_resolution.string()],
                 );
             }
-        } else if let Some(trace_builder) = &trace_builder {
+        } else if let Some(trace_builder) = trace_builder {
             trace_builder.borrow_mut().write(
                 diag::Explicitly_specified_module_resolution_kind_Colon_0,
                 args![module_resolution.string()],
@@ -805,12 +920,16 @@ impl DefaultResolver {
                 self,
                 trace_builder.clone(),
             );
-            state.resolve_node_like()
+            let mut result = state.resolve_node_like();
+            if !result.is_resolved() {
+                result.unclaimed_content_mapper_file = state.unclaimed_candidate;
+            }
+            result
         } else {
             panic!("Unexpected moduleResolution: {}", module_resolution.0);
         };
 
-        if let Some(trace_builder) = &trace_builder {
+        if let Some(trace_builder) = trace_builder {
             let mut trace_builder = trace_builder.borrow_mut();
             if result.is_resolved() {
                 if !result.package_id.name.is_empty() {
@@ -818,14 +937,14 @@ impl DefaultResolver {
                         diag::Module_name_0_was_successfully_resolved_to_1_with_Package_ID_2,
                         args![
                             module_name,
-                            result.resolved_file_name,
+                            &result.resolved_file_name,
                             result.package_id.string()
                         ],
                     );
                 } else {
                     trace_builder.write(
                         diag::Module_name_0_was_successfully_resolved_to_1,
-                        args![module_name, result.resolved_file_name],
+                        args![module_name, &result.resolved_file_name],
                     );
                 }
             } else {
@@ -837,38 +956,31 @@ impl DefaultResolver {
             module_name,
             containing_directory,
             result,
-            &trace_builder,
+            trace_builder,
         ));
-        if let Some(shared) = self.caches.shared.as_ref().filter(|shared| shared.publish) {
-            let package_jsons = self.caches.take_package_json_log();
-            let lookups = self.caches.take_worker_lookup_log();
-            // A resolve-ahead answer that the loader cannot check is not
-            // published (`AheadLogEnd::Unshareable`).
-            let ahead = match self.caches.take_ahead_log() {
-                AheadLogEnd::NotLogged => Some(None),
-                AheadLogEnd::Unshareable => None,
-                AheadLogEnd::Logged(calls) => Some(Some(calls)),
-            };
-            if let Some(ahead) = ahead {
-                shared.cache.set_module(
-                    cache_key.clone(),
-                    SharedResolution {
-                        value: Arc::clone(&final_result),
-                        package_jsons,
-                        lookups,
-                        ahead,
-                    },
-                );
-            }
-        }
-        self.caches
-            .module_resolution_cache
-            .set(cache_key, final_result.clone());
-
-        (final_result, traces_of(&trace_builder))
+        let Some(shared) = self.caches.shared.as_ref().filter(|shared| shared.publish) else {
+            return (final_result, None);
+        };
+        let package_jsons = self.caches.take_package_json_log();
+        let lookups = self.caches.take_worker_lookup_log();
+        // A resolve-ahead answer that the loader cannot check is not
+        // published (`AheadLogEnd::Unshareable`).
+        let ahead = match self.caches.take_ahead_log() {
+            AheadLogEnd::NotLogged => None,
+            AheadLogEnd::Unshareable => return (final_result, None),
+            AheadLogEnd::Logged(calls) => Some(calls),
+        };
+        let answer = SharedResolution {
+            value: Arc::clone(&final_result),
+            package_jsons,
+            lookups,
+            ahead,
+        };
+        let key = ModuleResolutionCacheKey::from_parts(key);
+        (final_result, Some(shared.cache.set_module(key, answer)))
     }
 
-    // Go: module/resolver.go:537 ResolvePackageDirectory
+    // Go: module/resolver.go:552 ResolvePackageDirectory (ts#65105)
     // PORT: a Go nil `*ResolvedModule` is `None`.
     pub fn resolve_package_directory(
         &self,
@@ -890,6 +1002,24 @@ impl DefaultResolver {
             self,
             None,
         );
+        if is_external_module_name_relative(module_name) {
+            let package_directory = resolve_path_without_trailing_directory_separator(
+                &containing_directory,
+                &[module_name],
+            );
+            if !self.host.fs().directory_exists(&package_directory) {
+                return None;
+            }
+            let (original_path, path) =
+                state.get_original_and_resolved_file_name(&package_directory);
+            return Some(
+                state.create_resolved_module_handling_symlink(Some(Resolved {
+                    path,
+                    original_path,
+                    ..Default::default()
+                })),
+            );
+        }
         state.resolve_package_directory_only = true;
         let result =
             state.load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);
@@ -899,7 +1029,7 @@ impl DefaultResolver {
         None
     }
 
-    // Go: module/resolver.go:548 tryResolveFromTypingsLocation
+    // Go: module/resolver.go:571 tryResolveFromTypingsLocation (ts#65340)
     // PORT: takes the original result by value and returns it or a new one.
     pub fn try_resolve_from_typings_location(
         &self,
@@ -910,6 +1040,11 @@ impl DefaultResolver {
     ) -> ResolvedModule {
         if self.typings_location.is_empty()
             || is_external_module_name_relative(module_name)
+            // Like the primary node_modules lookup, skip names containing a colon, which look like
+            // absolute URIs or scheme-prefixed specifiers (e.g. "https://esm.sh/pkg?dev", "node:fs",
+            // "jsr:@std/path"). These never map to a package directory in the typings cache; "node:"
+            // builtins are typed via ambient module declarations in @types/node instead.
+            || module_name.contains(':')
             || (!original_result.resolved_file_name.is_empty()
                 && extension_is_one_of(
                     &original_result.extension,
@@ -932,7 +1067,7 @@ impl DefaultResolver {
         if let Some(trace_builder) = trace_builder {
             trace_builder.borrow_mut().write(
                 diag::Auto_discovery_for_typings_is_enabled_in_project_0_Running_extra_resolution_pass_for_module_1_using_cache_location_2,
-                args![self.project_name, module_name, self.typings_location],
+                args![&self.project_name, module_name, &self.typings_location],
             );
         }
         let global_resolved = state.load_module_from_immediate_node_modules_directory(
@@ -950,7 +1085,7 @@ impl DefaultResolver {
         result
     }
 
-    // Go: module/resolver.go:577 resolveConfig
+    // Go: module/resolver.go:605 resolveConfig
     pub fn resolve_config(&self, module_name: &str, containing_file: &str) -> ResolvedModule {
         let containing_directory = get_directory_path(containing_file);
         let mut state = new_resolution_state(
@@ -970,7 +1105,7 @@ impl DefaultResolver {
 }
 
 impl Tracer {
-    // Go: module/resolver.go:585 tracer.traceTypeReferenceDirectiveResult
+    // Go: module/resolver.go:613 tracer.traceTypeReferenceDirectiveResult
     pub fn trace_type_reference_directive_result(
         &mut self,
         type_reference_directive_name: &str,
@@ -986,7 +1121,7 @@ impl Tracer {
                 diag::Type_reference_directive_0_was_successfully_resolved_to_1_with_Package_ID_2_primary_Colon_3,
                 args![
                     type_reference_directive_name,
-                    result.resolved_file_name,
+                    &result.resolved_file_name,
                     result.package_id.string(),
                     result.primary
                 ],
@@ -996,7 +1131,7 @@ impl Tracer {
                 diag::Type_reference_directive_0_was_successfully_resolved_to_1_primary_Colon_2,
                 args![
                     type_reference_directive_name,
-                    result.resolved_file_name,
+                    &result.resolved_file_name,
                     result.primary
                 ],
             );
@@ -1005,7 +1140,7 @@ impl Tracer {
 }
 
 impl ResolutionState<'_> {
-    // Go: module/resolver.go:606 resolveTypeReferenceDirective
+    // Go: module/resolver.go:634 resolveTypeReferenceDirective
     pub fn resolve_type_reference_directive(
         &mut self,
         type_roots: &[String],
@@ -1075,7 +1210,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Looking_up_in_node_modules_folder_initial_location_0,
-                self.containing_directory
+                &self.containing_directory
             );
             if !is_external_module_name_relative(&self.name) {
                 resolved = self
@@ -1098,7 +1233,7 @@ impl ResolutionState<'_> {
         self.create_resolved_type_reference_directive(resolved, false /*primary*/)
     }
 
-    // Go: module/resolver.go:659 getCandidateFromTypeRoot
+    // Go: module/resolver.go:687 getCandidateFromTypeRoot
     pub fn get_candidate_from_type_root(&mut self, type_root: &str) -> String {
         let mut name_for_lookup = self.name.clone();
         if type_root.ends_with("/node_modules/@types")
@@ -1116,16 +1251,16 @@ impl ResolutionState<'_> {
         )
     }
 
-    // Go: module/resolver.go:667 resolutionState.mangleScopedPackageName
+    // Go: module/resolver.go:695 resolutionState.mangleScopedPackageName
     pub fn mangle_scoped_package_name(&mut self, name: &str) -> String {
         let mangled = mangle_scoped_package_name(name);
         if self.tracer.is_some() && mangled != name {
-            trace_write!(self, diag::Scoped_package_detected_looking_in_0, mangled);
+            trace_write!(self, diag::Scoped_package_detected_looking_in_0, &mangled);
         }
         mangled
     }
 
-    // Go: module/resolver.go:678 resolveFromTypeRoot
+    // Go: module/resolver.go:706 resolveFromTypeRoot
     // resolveFromTypeRoot tries to resolve a module name from the configured typeRoots.
     // This is used as a fallback after node_modules resolution fails, for declaration file lookups.
     // Returns nil if typeRoots is not configured or if no matching module is found in any typeRoot directory.
@@ -1171,13 +1306,13 @@ impl ResolutionState<'_> {
         None
     }
 
-    // Go: module/resolver.go:707 getPackageScopeForPath
-    pub fn get_package_scope_for_path(&mut self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    // Go: module/resolver.go:735 getPackageScopeForPath
+    pub fn get_package_scope_for_path(&mut self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         let resolver = self.resolver;
         for_each_ancestor_directory_stopping_at_global_cache(
             &resolver.typings_location,
             directory,
-            |directory: &str| -> (Option<Rc<InfoCacheEntry>>, bool) {
+            |directory: &str| -> (Option<Arc<InfoCacheEntry>>, bool) {
                 let result = self.get_package_json_info(directory);
                 if result.is_some() {
                     return (result, true);
@@ -1187,7 +1322,7 @@ impl ResolutionState<'_> {
         )
     }
 
-    // Go: module/resolver.go:719 resolveNodeLike
+    // Go: module/resolver.go:747 resolveNodeLike
     pub fn resolve_node_like(&mut self) -> ResolvedModule {
         if self.tracer.is_some() {
             let conditions = self
@@ -1244,7 +1379,7 @@ impl ResolutionState<'_> {
         result
     }
 
-    // Go: module/resolver.go:752 resolveNodeLikeWorker
+    // Go: module/resolver.go:780 resolveNodeLikeWorker
     pub fn resolve_node_like_worker(&mut self) -> ResolvedModule {
         let resolved = self.try_load_module_using_optional_resolution_settings();
         if resolved.is_some() {
@@ -1270,7 +1405,7 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::Skipping_module_0_that_looks_like_an_absolute_URI_target_file_types_Colon_1,
-                    self.name,
+                    &self.name,
                     self.extensions.string()
                 );
                 return self.create_resolved_module(None, false);
@@ -1278,7 +1413,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Loading_module_0_from_node_modules_folder_target_file_types_Colon_1,
-                self.name,
+                &self.name,
                 self.extensions.string()
             );
             let resolved =
@@ -1305,7 +1440,7 @@ impl ResolutionState<'_> {
         self.create_resolved_module(None, false)
     }
 
-    // Go: module/resolver.go:796 loadModuleFromSelfNameReference
+    // Go: module/resolver.go:824 loadModuleFromSelfNameReference
     pub fn load_module_from_self_name_reference(&mut self) -> Option<Resolved> {
         let directory_path = get_normalized_absolute_path(
             &self.containing_directory,
@@ -1379,7 +1514,7 @@ impl ResolutionState<'_> {
         self.load_module_from_exports(&scope, secondary_extensions, &subpath)
     }
 
-    // Go: module/resolver.go:842 loadModuleFromImports
+    // Go: module/resolver.go:870 loadModuleFromImports
     pub fn load_module_from_imports(&mut self) -> Option<Resolved> {
         if self.name == "#"
             || (self.name.starts_with("#/")
@@ -1390,7 +1525,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Invalid_import_specifier_0_has_no_possible_resolutions,
-                self.name
+                &self.name
             );
             return continue_searching();
         }
@@ -1416,7 +1551,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::X_package_json_scope_0_has_no_imports_defined,
-                scope.package_directory
+                &scope.package_directory
             );
             return continue_searching();
         }
@@ -1437,16 +1572,16 @@ impl ResolutionState<'_> {
         trace_write!(
             self,
             diag::Import_specifier_0_does_not_exist_in_package_json_scope_at_path_1,
-            self.name,
-            scope.package_directory
+            &self.name,
+            &scope.package_directory
         );
         continue_searching()
     }
 
-    // Go: module/resolver.go:876 loadModuleFromExports
+    // Go: module/resolver.go:904 loadModuleFromExports
     pub fn load_module_from_exports(
         &mut self,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
         ext: Extensions,
         subpath: &str,
     ) -> Option<Resolved> {
@@ -1514,18 +1649,18 @@ impl ResolutionState<'_> {
             self,
             diag::Export_specifier_0_does_not_exist_in_package_json_scope_at_path_1,
             subpath,
-            package_info.package_directory
+            &package_info.package_directory
         );
         continue_searching()
     }
 
-    // Go: module/resolver.go:909 loadModuleFromExportsOrImports
+    // Go: module/resolver.go:937 loadModuleFromExportsOrImports
     pub fn load_module_from_exports_or_imports(
         &mut self,
         extensions: Extensions,
         module_name: &str,
         lookup_table: &IndexMap<String, ExportsOrImports>,
-        scope: &Rc<InfoCacheEntry>,
+        scope: &Arc<InfoCacheEntry>,
         is_imports: bool,
     ) -> Option<Resolved> {
         if !module_name.ends_with('/') && !module_name.contains('*') {
@@ -1613,13 +1748,13 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:950 loadModuleFromTargetExportOrImport
+    // Go: module/resolver.go:978 loadModuleFromTargetExportOrImport
     #[allow(clippy::too_many_arguments)]
     pub fn load_module_from_target_export_or_import(
         &mut self,
         extensions: Extensions,
         module_name: &str,
-        scope: &Rc<InfoCacheEntry>,
+        scope: &Arc<InfoCacheEntry>,
         is_imports: bool,
         target: &ExportsOrImports,
         subpath: &str,
@@ -1633,7 +1768,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1656,13 +1791,13 @@ impl ResolutionState<'_> {
                             diag::Using_0_subpath_1_with_target_2,
                             "imports",
                             key,
-                            combined_lookup
+                            &combined_lookup
                         );
                         trace_write!(
                             self,
                             diag::Resolving_module_0_from_1,
-                            combined_lookup,
-                            scope_containing_directory
+                            &combined_lookup,
+                            &scope_containing_directory
                         );
                         // PORT: Go restores `name` and `containingDirectory` with `defer`.
                         let name = std::mem::replace(&mut self.name, combined_lookup);
@@ -1688,7 +1823,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1703,7 +1838,9 @@ impl ResolutionState<'_> {
                 } else {
                     &target_parts[..]
                 };
-                let parts_after_first = &parts[1..];
+                let Some(parts_after_first) = parts.get(1..) else {
+                    go_panic("runtime error: slice bounds out of range [1:0]".to_string());
+                };
                 if parts_after_first
                     .iter()
                     .any(|p| matches!(*p, ".." | "." | "node_modules"))
@@ -1711,7 +1848,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1726,7 +1863,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1826,7 +1963,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1851,7 +1988,7 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::X_package_json_scope_0_explicitly_maps_specifier_1_to_null,
-                    scope.package_directory,
+                    &scope.package_directory,
                     module_name
                 );
                 return unresolved();
@@ -1862,13 +1999,13 @@ impl ResolutionState<'_> {
         trace_write!(
             self,
             diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-            scope.package_directory,
+            &scope.package_directory,
             module_name
         );
         continue_searching()
     }
 
-    // Go: module/resolver.go:1094 tryLoadInputFileForPath
+    // Go: module/resolver.go:1122 tryLoadInputFileForPath
     pub fn try_load_input_file_for_path(
         &mut self,
         final_path: &str,
@@ -1931,7 +2068,7 @@ impl ResolutionState<'_> {
                     use_case_sensitive_file_names,
                 ) {
                     // The matched export is looking up something in either the out declaration or js dir, now map the written path back into the source dir and source extension
-                    let possible_input_base = combine_paths(&root_dir, &[&path_fragment]);
+                    let possible_input_base = resolve_relative_file(&root_dir, &path_fragment);
                     let js_and_dts_extensions = [
                         EXTENSION_MJS,
                         EXTENSION_CJS,
@@ -1978,7 +2115,7 @@ impl ResolutionState<'_> {
     }
 
     // Go: module/resolver.go:955 getOutputDirectoriesForBaseDirectory (at 673a5f17d713;
-    // ts#64159 makes it getOutputDirectories, module/resolver.go:1165)
+    // ts#64159 makes it getOutputDirectories, module/resolver.go:1193)
     #[must_use]
     pub fn get_output_directories_for_base_directory(
         &self,
@@ -2010,7 +2147,7 @@ impl ResolutionState<'_> {
         candidate_directories
     }
 
-    // Go: module/resolver.go:1176 loadModuleFromNearestNodeModulesDirectory
+    // Go: module/resolver.go:1204 loadModuleFromNearestNodeModulesDirectory
     pub fn load_module_from_nearest_node_modules_directory(
         &mut self,
         types_scope_only: bool,
@@ -2062,7 +2199,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1208 loadModuleFromNearestNodeModulesDirectoryWorker
+    // Go: module/resolver.go:1236 loadModuleFromNearestNodeModulesDirectoryWorker
     // PORT: Go does not read `mode`.
     pub fn load_module_from_nearest_node_modules_directory_worker(
         &mut self,
@@ -2094,7 +2231,7 @@ impl ResolutionState<'_> {
         result
     }
 
-    // Go: module/resolver.go:1222 loadModuleFromImmediateNodeModulesDirectory
+    // Go: module/resolver.go:1250 loadModuleFromImmediateNodeModulesDirectory
     pub fn load_module_from_immediate_node_modules_directory(
         &mut self,
         extensions: Extensions,
@@ -2155,7 +2292,7 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1251 loadModuleFromSpecificNodeModulesDirectory
+    // Go: module/resolver.go:1279 loadModuleFromSpecificNodeModulesDirectory
     pub fn load_module_from_specific_node_modules_directory(
         &mut self,
         ext: Extensions,
@@ -2181,16 +2318,13 @@ impl ResolutionState<'_> {
             module_name,
             has_trailing_directory_separator(module_name),
         );
-        let candidate_directory = candidate_directory_path(&candidate).into_owned();
+        let candidate_directory = candidate_directory_path(&candidate);
         let (package_name, rest) = parse_package_name(module_name);
-        let mut package_directory = remove_trailing_directory_separator(&resolve_path_for_module(
-            node_modules_directory,
-            &package_name,
-            true,
-        ))
-        .to_string();
+        let mut package_directory =
+            resolve_path_for_module(node_modules_directory, &package_name, true);
+        package_directory.truncate(remove_trailing_directory_separator(&package_directory).len());
         if package_name.is_empty() {
-            package_directory = candidate_directory.clone();
+            package_directory = candidate_directory.to_string();
         }
 
         if self.resolve_package_directory_only {
@@ -2203,7 +2337,7 @@ impl ResolutionState<'_> {
             return continue_searching();
         }
 
-        let mut root_package_info: Option<Rc<InfoCacheEntry>> = None;
+        let mut root_package_info: Option<Arc<InfoCacheEntry>> = None;
         // First look for a nested package.json, as in `node_modules/foo/bar/package.json`
         let mut package_info = self.get_package_json_info(&candidate_directory);
         // But only if we're not respecting export maps (if we are, we might redirect around this location)
@@ -2340,9 +2474,9 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_has_a_typesVersions_entry_0_that_matches_compiler_version_1_looking_for_a_pattern_to_match_module_name_2,
-                        version_paths.version,
+                        &version_paths.version,
                         version(),
-                        rest
+                        &rest
                     );
                     let paths = version_paths.get_paths();
                     let path_patterns = try_parse_patterns(paths);
@@ -2406,7 +2540,7 @@ mod internal_tests {
         });
         new_resolver(ResolverOptions {
             host: Some(host),
-            compiler_options: Some(Rc::new(options)),
+            compiler_options: Some(Arc::new(options)),
             ..Default::default()
         })
     }
@@ -2500,7 +2634,7 @@ mod internal_tests {
         });
         let resolver = new_resolver(ResolverOptions {
             host: Some(host),
-            compiler_options: Some(Rc::new(CompilerOptions {
+            compiler_options: Some(Arc::new(CompilerOptions {
                 out_dir: format!("{dir}/s/dist"),
                 config_file_path: format!("{dir}/s/tsconfig.json"),
                 ..Default::default()
@@ -2549,7 +2683,7 @@ mod internal_tests {
             });
             let resolver = new_resolver(ResolverOptions {
                 host: Some(host),
-                compiler_options: Some(Rc::new(CompilerOptions {
+                compiler_options: Some(Arc::new(CompilerOptions {
                     out_dir: format!("{dir}/p/{out}"),
                     config_file_path: format!("{dir}/p/tsconfig.json"),
                     ..Default::default()

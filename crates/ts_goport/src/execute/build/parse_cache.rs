@@ -53,13 +53,19 @@ impl<K: Clone + Eq + Hash, V: Clone> ParseCache<K, V> {
     }
 
     /// Calls `f` with each key that has a stored value, and the value.
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`).
+    // PORT: not in Go (see `CompilerHost::cached_source_files`).
     pub fn for_each_stored(&self, mut f: impl FnMut(&K, &V)) {
         for (key, value) in self.entries.borrow().iter() {
             if let Some(value) = value {
                 f(key, value);
             }
         }
+    }
+
+    /// True when a key has a stored value.
+    // PORT: not in Go.
+    pub fn has_stored(&self) -> bool {
+        self.entries.borrow().values().any(Option::is_some)
     }
 
     // Go: build/parseCache.go:34 (*parseCache).store

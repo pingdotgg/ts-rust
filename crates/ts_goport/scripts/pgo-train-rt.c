@@ -1,0 +1,117 @@
+// Linked into the two instrumented tsc of build-release.sh, never into the shipped one (static musl Linux only). It takes
+// away what differs between two equal runs: random numbers, the clock, the moment at which a timed wait ends, and what the
+// kernel says about the machine and the process.
+// The linker option --wrap puts the __wrap_ functions in place of musl's (__real_).
+#include <errno.h>
+#include <linux/futex.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SECOND 1000000000LL
+
+int __real_open(const char *path, int flags, ...);
+long __real_syscall(long n, ...);
+ssize_t __real_read(int fd, void *buf, size_t len);
+int __real_clock_gettime(clockid_t id, struct timespec *t);
+
+// std seeds its hash maps from getrandom. The same bytes each time give the same map order.
+long getrandom(void *buf, unsigned long len, unsigned flags) {
+  (void)flags;
+  for (unsigned long i = 0; i < len; i++) ((volatile unsigned char *)buf)[i] = 0x5a;
+  return (long)len;
+}
+
+// Without fanotify the watcher uses inotify, which names a directory by a small number. fanotify names it by a file handle with
+// a random number of the kernel in it, so the watcher's hash tables would differ.
+int __wrap_fanotify_init(unsigned flags, unsigned event_flags) {
+  (void)flags, (void)event_flags;
+  errno = ENOSYS;
+  return -1;
+}
+
+// No file of /proc and /sys is there. They name the process id, the control group, the CPUs, the memory and the ignored signals.
+int __wrap_open(const char *path, int flags, ...) {
+  va_list args;
+  va_start(args, flags);
+  int mode = va_arg(args, int);
+  va_end(args);
+  if (strncmp(path, "/proc/", 6) && strncmp(path, "/sys/", 5)) return __real_open(path, flags, mode);
+  errno = ENOENT;
+  return -1;
+}
+
+// All clocks: they start at 2100-01-01 (later than each file) and move one microsecond with each look.
+static atomic_llong now = 4102444800 * SECOND;
+
+int __wrap_clock_gettime(clockid_t id, struct timespec *t) {
+  (void)id;
+  long long ns = atomic_fetch_add(&now, 1000);
+  *t = (struct timespec){ns / SECOND, ns % SECOND};
+  return 0;
+}
+
+// pgo-train.sh gives all threads one CPU and the FIFO scheduler, so a thread runs until it waits. Then the main thread would
+// parse all files before a parse worker starts, and the code of the workers would look cold. So a thread that wakes another
+// one, or reads a file, lets the others go first.
+ssize_t __wrap_read(int fd, void *buf, size_t len) {
+  ssize_t r = __real_read(fd, buf, len);
+  sched_yield();
+  return r;
+}
+
+// std's futex calls. A wait with an end takes as long as it asks for. But the thread gets the lowest priority for it, so it goes
+// on when no other thread can run, and never in the middle of their work.
+long __wrap_syscall(long n, ...) {
+  long a[6];
+  va_list args;
+  va_start(args, n);
+  for (int i = 0; i < 6; i++) a[i] = va_arg(args, long);
+  va_end(args);
+  int op = n == SYS_futex ? a[1] & FUTEX_CMD_MASK : -1;
+  const struct timespec *until = (void *)a[3];
+  if (op != FUTEX_WAIT_BITSET || !until) {
+    long r = __real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+    if (op == FUTEX_WAKE) sched_yield();
+    return r;
+  }
+  long long end = until->tv_sec * SECOND + until->tv_nsec, left = end > now ? end - now : 0;
+  struct timespec real;
+  __real_clock_gettime(CLOCK_MONOTONIC, &real);
+  left += real.tv_nsec;
+  real = (struct timespec){real.tv_sec + left / SECOND, left % SECOND};
+  struct sched_param low = {1}, high;
+  __real_syscall(SYS_sched_getparam, 0, &high);
+  __real_syscall(SYS_sched_setparam, 0, &low);
+  long r = __real_syscall(n, a[0], a[1], a[2], &real, a[4], a[5]);
+  __real_syscall(SYS_sched_setparam, 0, &high);
+  // A wake that came after the end, but before this thread could go on, counts too.
+  if (*(volatile int *)a[0] != (int)a[2]) return 0;
+  if (r < 0 && now < end) now = end;
+  return r;
+}
+
+// std's sleep
+int __wrap_clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *rest) {
+  (void)id, (void)flags, (void)rest;
+  int word = 0;
+  long long end = now + t->tv_sec * SECOND + t->tv_nsec;
+  struct timespec until = {end / SECOND, end % SECOND};
+  __wrap_syscall(SYS_futex, &word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &until, 0, -1);
+  return 0;
+}
+
+// The signal that stops the watch run ends the process (ts#64085). Such a process runs no exit handlers, and LLVM writes the
+// counts in one.
+int __wrap_raise(int sig) { exit(128 + sig); }
+
+#ifdef CONTEXT_SENSITIVE
+// The header of a raw profile: version 10 (LLVM 22), the counters are in the IR (bit 56), after the inliner (bit 57).
+// clang defines this variable for its context sensitive builds; rustc does not know them.
+unsigned long long __llvm_profile_raw_version = 10 | 1ull << 56 | 1ull << 57;
+#endif

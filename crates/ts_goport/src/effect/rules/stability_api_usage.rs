@@ -3,364 +3,181 @@
 //! `unstableApiUsage`, with the `allowedUnstableApis` and
 //! `allowedExperimentalApis` allow lists.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
+use super::deterministic_keys::get_package_json_directory;
+use super::prelude::*;
 use crate::frontend::tspath::path::{get_base_file_name, normalize_path};
-use crate::prelude::*;
+use goport_cell::atom::Atom;
+use goport_cell::list::Word;
 
 pub static EXPERIMENTAL_API_USAGE: Rule = Rule {
     name: "experimentalApiUsage",
-    group: "correctness",
-    description: "Warns when using an API marked @stability experimental",
     default_severity: Severity::Warning,
-    supported_effect: &["v4"],
     codes: &[377135],
-    run: run_experimental_api_usage,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::Identifier], |ctx, node| {
+        check_usage(
+            ctx,
+            node,
+            ApiStabilityLevel::Experimental,
+            ctx.options.names(NameList::AllowedExperimentalApis),
+            diag::X_0_is_an_experimental_API_effect_experimentalApiUsage,
+        );
+    }),
 };
-
-fn run_experimental_api_usage(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    run_stability_api_usage(ctx, "experimental")
-}
 
 pub static UNSTABLE_API_USAGE: Rule = Rule {
     name: "unstableApiUsage",
-    group: "correctness",
-    description: "Warns when using an API marked @stability unstable",
     default_severity: Severity::Warning,
-    supported_effect: &["v4"],
     codes: &[377136],
-    run: run_unstable_api_usage,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::Identifier], |ctx, node| {
+        check_usage(
+            ctx,
+            node,
+            ApiStabilityLevel::Unstable,
+            ctx.options.names(NameList::AllowedUnstableApis),
+            diag::X_0_is_an_unstable_API_Breaking_changes_may_happen_between_versions_effect_unstableApiUsage,
+        );
+    }),
 };
 
-fn run_unstable_api_usage(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    run_stability_api_usage(ctx, "unstable")
-}
-
-/// Go `declarationStabilityInfo`.
-#[derive(Clone, Copy, Default)]
-struct DeclarationStabilityInfo {
-    stability: &'static str,
-    declaration: Node,
-}
-
-// Declared stability is cached per checker in TypeParser, so references to the
-// same symbol or selected overload reuse one lookup across source files. The
-// selected overload's own tag always wins over the symbol-level tag.
-fn read_symbol(ctx: &mut RuleContext<'_, '_>, symbol: SymbolId) -> DeclarationStabilityInfo {
-    if symbol.is_nil() {
-        return DeclarationStabilityInfo::default();
-    }
-    let info = ctx.tp.declared_api_stability_of_symbol(symbol);
-    DeclarationStabilityInfo {
-        stability: api_stability_level_tag(info.level),
-        declaration: info.declaration,
-    }
-}
-
-fn read_signature(
-    ctx: &mut RuleContext<'_, '_>,
-    signature: SignatureId,
-) -> DeclarationStabilityInfo {
-    if signature.is_nil() {
-        return DeclarationStabilityInfo::default();
-    }
-    let info = ctx.tp.declared_api_stability_of_signature(signature);
-    DeclarationStabilityInfo {
-        stability: api_stability_level_tag(info.level),
-        declaration: info.declaration,
-    }
-}
-
 // Go: rules/stability_api_usage.go runStabilityApiUsage
-fn run_stability_api_usage(ctx: &mut RuleContext<'_, '_>, wanted: &'static str) -> Vec<Diagnostic> {
-    let mut allow = StabilityApiAllowlist::new(ctx, wanted);
-    let mut diagnostics = Vec::new();
-    let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
-    ctx.tp
-        .node_order(sf)
-        .walk_preorder(|n| visit(ctx, &mut allow, &mut diagnostics, wanted, n));
-    diagnostics
-}
-
-/// The body of Go's recursive `walk` closure, for one node.
-fn visit(
+/// Reports a use of an API with the tag `level`. The tag of the overload that
+/// a call uses comes before the tag of the symbol.
+fn check_usage(
     ctx: &mut RuleContext<'_, '_>,
-    allow: &mut StabilityApiAllowlist,
-    diagnostics: &mut Vec<Diagnostic>,
-    wanted: &'static str,
     node: Node,
-) -> Walk {
-    if node.kind() == SyntaxKind::Identifier && !is_declaration_name_or_import_property_name(node) {
-        // The selected overload is authoritative for calls. A tagged overload
-        // may differ from other declarations of the same symbol.
-        let mut stability = DeclarationStabilityInfo::default();
-        let mut selected_declaration = Node::NIL;
-        let mut callee = node;
-        let parent = node.parent();
-        if parent.is_some()
-            && parent.kind() == SyntaxKind::PropertyAccessExpression
-            && parent.name() == node
-        {
-            callee = parent;
-        }
-        let parent = callee.parent();
-        if parent.is_some()
-            && matches!(
-                parent.kind(),
-                SyntaxKind::CallExpression | SyntaxKind::NewExpression
-            )
-            && parent.expression() == callee
-        {
-            let signature = ctx.tp.checker.get_resolved_signature_exported(parent);
-            if signature.is_some() && ctx.tp.checker.sig(signature).declaration().is_some() {
-                selected_declaration = ctx.tp.checker.sig(signature).declaration();
-                stability = read_signature(ctx, signature);
-                if stability.stability.is_empty() {
-                    // A signature with no own tag still carries the selected
-                    // declaration so the symbol fallback can be suppressed for it.
-                    stability = DeclarationStabilityInfo {
-                        stability: "",
-                        declaration: selected_declaration,
-                    };
-                }
-            }
-        }
-        let symbol = ctx.tp.checker.get_symbol_at_location_exported(node);
-        let resolved_symbol = ctx.tp.reference_symbol_at_node(node);
-        let use_symbol = selected_declaration.is_nil()
-            || !symbol_has_declaration(ctx.tp.checker, symbol, selected_declaration)
-                && !symbol_has_declaration(ctx.tp.checker, resolved_symbol, selected_declaration);
-        if stability.stability.is_empty() && use_symbol {
-            stability = read_symbol(ctx, symbol);
-        }
-        if stability.stability.is_empty() && use_symbol {
-            stability = read_symbol(ctx, resolved_symbol);
-        }
-        if stability.stability == wanted {
-            let mut name = node.text().to_string();
-            let (allowed, api_name) = allow.decide(ctx, stability.declaration);
-            if allowed {
-                return Walk::SkipChildren;
-            }
-            if !api_name.is_empty() {
-                name = api_name;
-            }
-            let mut message = diag::X_0_is_an_unstable_API_Breaking_changes_may_happen_between_versions_effect_unstableApiUsage;
-            if wanted == "experimental" {
-                message = diag::X_0_is_an_experimental_API_effect_experimentalApiUsage;
-            }
-            diagnostics.push(ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(node),
-                message,
-                Vec::new(),
-                vec![name],
-            ));
+    level: ApiStabilityLevel,
+    allowed: &[&str],
+    message: &'static Message,
+) {
+    if is_declaration_name_or_import_property_name(node) {
+        return;
+    }
+    let mut callee = node;
+    let parent = node.parent();
+    if parent.kind() == SyntaxKind::PropertyAccessExpression && parent.name() == node {
+        callee = parent;
+    }
+    let call = callee.parent();
+    let mut found = ApiStabilityDependency::default();
+    let mut overload = Node::NIL;
+    if matches!(
+        call.kind(),
+        SyntaxKind::CallExpression | SyntaxKind::NewExpression
+    ) && call.expression() == callee
+    {
+        let signature = ctx.tp.checker.get_resolved_signature_exported(call);
+        overload = signature.declaration();
+        if overload.is_some() {
+            found = ctx.tp.declared_api_stability_of_signature(signature);
         }
     }
-    Walk::Descend
-}
-
-// Go: rules/stability_api_usage.go symbolHasDeclaration
-fn symbol_has_declaration(c: &Checker, symbol: SymbolId, declaration: Node) -> bool {
-    if symbol.is_nil() || declaration.is_nil() {
-        return false;
+    let symbols = [
+        ctx.tp.checker.get_symbol_at_location_exported(node),
+        ctx.tp.reference_symbol_at_node(node),
+    ];
+    if !symbols
+        .iter()
+        .any(|symbol| symbol.declarations().contains(&overload))
+    {
+        for symbol in symbols {
+            if found.level == ApiStabilityLevel::Stable {
+                found = ctx.tp.declared_api_stability_of_symbol(symbol);
+            }
+        }
     }
-    c.sym(symbol).declarations.contains(&declaration)
-}
-
-// Go: rules/stability_api_usage.go stabilitySymbolIsModuleExport
-/// stabilitySymbolIsModuleExport reports whether symbol is exported from the
-/// module under its own name.
-pub fn stability_symbol_is_module_export(
-    c: &mut Checker,
-    symbol: SymbolId,
-    module_symbol: SymbolId,
-) -> bool {
-    if symbol.is_nil() || module_symbol.is_nil() {
-        return false;
+    if found.level == level {
+        let (is_allowed, name) = find_api(ctx.tp, found.declaration, allowed);
+        if !is_allowed {
+            let name = if name.is_empty() { node.text() } else { name };
+            ctx.report_node(node, message, &[name]);
+        }
     }
-    let name = c.sym(symbol).name.clone();
-    c.try_get_member_in_module_exports_and_properties(&name, module_symbol) == symbol
 }
 
-// Go: rules/stability_api_usage.go stabilityOwningExportSymbol
-/// stabilityOwningExportSymbol walks out from a selected declaration to the
-/// nearest enclosing declaration that is exported from the module. A call or
-/// construct signature of a dual export has its own `__call` symbol, so the
-/// export it belongs to can only be found by climbing to the annotated
-/// declaration (for example the variable the object type is assigned to).
-pub fn stability_owning_export_symbol(
-    c: &mut Checker,
-    declaration: Node,
-    module_symbol: SymbolId,
-) -> SymbolId {
-    let mut node = declaration.parent();
+// Go: rules/stability_api_usage.go stabilityApiAllowlist.decide
+/// Is the API with this declaration in the list `allowed`? Gives also its
+/// name, as `effect/unstable/http/HttpClient#get`. An entry of the list is
+/// such a name, or a module with all modules in it.
+fn find_api(tp: &mut TypeParser<'_>, declaration: Node, allowed: &[&str]) -> (bool, &'static str) {
+    let source_file = get_source_file_of_node(declaration);
+    let module_name = api_module_name(tp, source_file);
+    if module_name.is_empty() {
+        return (false, "");
+    }
+    let c = &mut *tp.checker;
+    let module = c.get_symbol_of_declaration(source_file);
+    let mut name = module_name;
+    // The export that has the declaration in it. Else the declaration itself,
+    // which can have another name as an export.
+    let mut symbol = exported_symbol_of(c, declaration);
+    let mut node = declaration;
     while node.is_some() {
-        let mut symbol = c.get_symbol_of_declaration(node);
-        if symbol.is_some() {
-            if c.sym(symbol).export_symbol.is_some() {
-                symbol = c.sym(symbol).export_symbol;
-            }
-            if stability_symbol_is_module_export(c, symbol, module_symbol) {
-                return symbol;
+        let owner = exported_symbol_of(c, node);
+        if owner.is_some() && module.is_some() {
+            let owner_name = owner.name();
+            if c.try_get_member_in_module_exports_and_properties(&owner_name, module) == owner {
+                symbol = owner;
+                name = Atom::new(&[module_name, "#", &owner_name].concat()).as_str();
+                break;
             }
         }
         node = node.parent();
     }
-    SymbolId::NIL
+    let is_allowed = allowed.iter().any(|entry| {
+        let Some((entry_module, member)) = entry.split_once('#') else {
+            let rest = module_name.strip_prefix(entry);
+            return !entry.is_empty()
+                && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        };
+        if entry_module != module_name || member.is_empty() || module.is_nil() || symbol.is_nil() {
+            return false;
+        }
+        let exported = c.try_get_member_in_module_exports_and_properties(member, module);
+        exported.is_some() && (exported == symbol || is_same_api(c, exported, symbol))
+    });
+    (is_allowed, name)
 }
 
-/// Go `newStabilityApiAllowlist` (the returned closure and its maps).
-/// Decisions belong to one rule invocation: per-file overrides can change the
-/// allow-list, and the tagged declaration distinguishes overloads and reexports.
-struct StabilityApiAllowlist {
-    decisions: FxHashMap<Node, (bool, String)>,
-    modules: FxHashMap<Node, String>,
-    entries: Vec<String>,
+fn is_same_api(c: &mut Checker, exported: SymbolId, symbol: SymbolId) -> bool {
+    let left = resolve_stability_alias(c, exported);
+    let right = resolve_stability_alias(c, symbol);
+    c.get_symbol_if_same_reference(left, right).is_some()
 }
 
-impl StabilityApiAllowlist {
-    // Go: rules/stability_api_usage.go newStabilityApiAllowlist
-    fn new(ctx: &RuleContext<'_, '_>, wanted: &str) -> Self {
-        let entries = if wanted == "experimental" {
-            ctx.options.allowed_experimental_apis.clone()
-        } else {
-            ctx.options.allowed_unstable_apis.clone()
-        };
-        StabilityApiAllowlist {
-            decisions: FxHashMap::default(),
-            modules: FxHashMap::default(),
-            entries,
-        }
-    }
+fn exported_symbol_of(c: &mut Checker, declaration: Node) -> SymbolId {
+    let symbol = c.get_symbol_of_declaration(declaration);
+    let exported = symbol.export_symbol();
+    if exported.is_some() { exported } else { symbol }
+}
 
-    /// The Go closure: whether `declaration` is allowed, and the API name the
-    /// diagnostic uses ("" for the identifier text).
-    fn decide(&mut self, ctx: &mut RuleContext<'_, '_>, declaration: Node) -> (bool, String) {
-        if let Some(cached) = self.decisions.get(&declaration) {
-            return cached.clone();
+/// The name of a source file as a module of its package, or "". The checker
+/// keeps it.
+pub fn api_module_name(tp: &mut TypeParser<'_>, source_file: Node) -> &'static str {
+    let name = tp.kept(LinkKey::new(Topic::ModuleName, source_file, 0), &mut |tp| {
+        let package = tp.package_name_of(source_file);
+        if package.is_empty() {
+            return 0;
         }
-        let result = self.decide_uncached(ctx, declaration);
-        self.decisions.insert(declaration, result.clone());
-        result
-    }
-
-    fn decide_uncached(
-        &mut self,
-        ctx: &mut RuleContext<'_, '_>,
-        declaration: Node,
-    ) -> (bool, String) {
-        if declaration.is_nil() {
-            return (false, String::new());
-        }
-        let sf = get_source_file_of_node(declaration);
-        if sf.is_nil() {
-            return (false, String::new());
-        }
-        let module_name = if let Some(name) = self.modules.get(&sf) {
-            name.clone()
-        } else {
-            let mut module_name = String::new();
-            if let Some(pkg) = ctx.tp.package_json_for_source_file(sf) {
-                let (package_name, ok) = pkg.fields.name.get_value();
-                if ok && !package_name.is_empty() {
-                    let directory =
-                        super::deterministic_keys::get_package_json_directory(ctx.program, sf);
-                    module_name = stability_api_module_name(
-                        &package_name,
-                        &directory,
-                        source_file_file_name(sf),
-                    );
-                }
-            }
-            self.modules.insert(sf, module_name.clone());
-            module_name
-        };
-        if module_name.is_empty() {
-            return (false, String::new());
-        }
-        let c = &mut *ctx.tp.checker;
-        let module_symbol = c.get_symbol_of_declaration(sf);
-        let mut symbol = c.get_symbol_of_declaration(declaration);
-        if symbol.is_some() && c.sym(symbol).export_symbol.is_some() {
-            symbol = c.sym(symbol).export_symbol;
-        }
-        // A selected overload (for example a call signature of a dual export)
-        // carries its own `__call` symbol rather than the export's, so it is not
-        // a module export. Resolve the enclosing exported declaration instead so
-        // the name and the per-export allow-list match stay export-scoped.
-        if module_symbol.is_some() && !stability_symbol_is_module_export(c, symbol, module_symbol) {
-            let owner = stability_owning_export_symbol(c, declaration, module_symbol);
-            if owner.is_some() {
-                symbol = owner;
-            }
-        }
-        let mut allowed = false;
-        let mut name = module_name.clone();
-        if module_symbol.is_some() && symbol.is_some() {
-            let symbol_name = c.sym(symbol).name.clone();
-            let exported =
-                c.try_get_member_in_module_exports_and_properties(&symbol_name, module_symbol);
-            if exported == symbol {
-                name.push('#');
-                name.push_str(&symbol_name);
-            }
-        }
-        for entry in &self.entries {
-            let (module, member, has_member) = match entry.split_once('#') {
-                Some((module, member)) => (module, member, true),
-                None => (entry.as_str(), "", false),
-            };
-            if !has_member {
-                if !module.is_empty()
-                    && (module_name == module
-                        || module_name
-                            .strip_prefix(module)
-                            .is_some_and(|rest| rest.starts_with('/')))
-                {
-                    allowed = true;
-                    break;
-                }
-            } else if module == module_name
-                && !member.is_empty()
-                && module_symbol.is_some()
-                && symbol.is_some()
-            {
-                let exported =
-                    c.try_get_member_in_module_exports_and_properties(member, module_symbol);
-                if exported.is_some() {
-                    if exported == symbol {
-                        allowed = true;
-                        break;
-                    }
-                    let left = resolve_stability_alias(c, exported);
-                    let right = resolve_stability_alias(c, symbol);
-                    if c.get_symbol_if_same_reference(left, right).is_some() {
-                        allowed = true;
-                        break;
-                    }
-                }
-            }
-        }
-        (allowed, name)
-    }
+        let directory = get_package_json_directory(source_file);
+        let file_name = source_file_file_name(source_file);
+        Atom::new(stability_api_module_name(package, &directory, file_name)).to_bits()
+    });
+    Atom::from_bits(name).as_str()
 }
 
 // Go: rules/stability_api_usage.go stabilityApiModuleName
-/// This is a declaration path, not a reconstructed public import specifier.
-pub fn stability_api_module_name(package_name: &str, directory: &str, file_name: &str) -> String {
-    if directory.is_empty() {
-        return String::new();
-    }
-    let directory = format!("{}/", trim_suffix(&normalize_path(directory), "/"));
+/// `effect/http/HttpClient` for the file `dist/dts/http/HttpClient.d.ts` of the
+/// package `effect`. "" for a file that is not in `directory`.
+fn stability_api_module_name(package_name: &str, directory: &str, file_name: &str) -> &'static str {
+    let directory = normalize_path(directory);
     let file_name = normalize_path(file_name);
-    let Some(mut relative) = file_name.strip_prefix(directory.as_str()) else {
-        return String::new();
+    let relative = file_name
+        .strip_prefix(directory.strip_suffix('/').unwrap_or(&directory))
+        .and_then(|rest| rest.strip_prefix('/'));
+    let Some(mut relative) = relative.filter(|_| !directory.is_empty()) else {
+        return "";
     };
     for prefix in ["dist/dts/", "dist/esm/", "dist/cjs/", "src/", "dist/"] {
         if let Some(rest) = relative.strip_prefix(prefix) {
@@ -377,36 +194,23 @@ pub fn stability_api_module_name(package_name: &str, directory: &str, file_name:
         }
     }
     if get_base_file_name(relative) == "index" {
-        relative = trim_suffix(trim_suffix(relative, "index"), "/");
+        relative = relative.strip_suffix("index").unwrap_or(relative);
+        relative = relative.strip_suffix('/').unwrap_or(relative);
     }
-    if relative.is_empty() {
-        return package_name.to_string();
-    }
-    format!("{package_name}/{relative}")
-}
-
-/// Go `strings.TrimSuffix`: removes one copy of the suffix.
-fn trim_suffix<'a>(s: &'a str, suffix: &str) -> &'a str {
-    s.strip_suffix(suffix).unwrap_or(s)
+    let separator = if relative.is_empty() { "" } else { "/" };
+    Atom::new(&[package_name, separator, relative].concat()).as_str()
 }
 
 // Go: rules/stability_api_usage.go resolveStabilityAlias
-/// Synthetic default aliases have no alias declaration and cannot be resolved.
-pub fn resolve_stability_alias(c: &mut Checker, symbol: SymbolId) -> SymbolId {
-    let mut symbol = symbol;
-    let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
-    while symbol.is_some() && c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
-        if !seen.insert(symbol) {
+/// What an alias stands for at the end. Nil for an alias without a declaration
+/// (a synthetic default), as the checker cannot resolve it.
+pub fn resolve_stability_alias(c: &mut Checker, mut symbol: SymbolId) -> SymbolId {
+    let mut seen = Vec::new();
+    while symbol.flags().intersects(SymbolFlags::ALIAS) {
+        if seen.contains(&symbol) {
             return SymbolId::NIL;
         }
-        if !c
-            .sym(symbol)
-            .declarations
-            .iter()
-            .any(|&declaration| is_alias_symbol_declaration(declaration))
-        {
-            return SymbolId::NIL;
-        }
+        seen.push(symbol);
         let next = api_stability_immediate_aliased_symbol(c, symbol);
         if next == symbol {
             break;

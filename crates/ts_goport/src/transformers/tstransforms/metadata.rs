@@ -1,25 +1,22 @@
 //! Port of `transformers/tstransforms/metadata.go`.
 
-use super::TxVisit;
 use super::legacy_decorators::get_decorators_of_parameters;
 use super::type_serializer::{
     MetadataSerializer, MetadataSerializerContext, new_metadata_serializer,
 };
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, Transformer, TransformerBox, TransformerVisit,
-};
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 // Go: transformers/tstransforms/metadata.go:10 USE_NEW_TYPE_METADATA_FORMAT
 const USE_NEW_TYPE_METADATA_FORMAT: bool = false;
 
 // Go: transformers/tstransforms/metadata.go:12 MetadataTransformer
-pub struct MetadataTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct MetadataTransformer<'a> {
+    emit_context: &'a EmitContext,
     legacy_decorators: bool,
     resolver: Rc<dyn EmitResolver>,
 
-    serializer: Option<MetadataSerializer>,
+    serializer: Option<MetadataSerializer<'a>>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
     parent: Node,
@@ -29,10 +26,10 @@ pub struct MetadataTransformer {
 // Go: transformers/tstransforms/metadata.go:24 NewMetadataTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_metadata_transformer<'a>(opt: &TransformOptions<'a>) -> Option<TransformerBox<'a>> {
     let compiler_options = opt.compiler_options;
     let tx = MetadataTransformer {
-        emit_context: opt.context.clone(),
+        emit_context: opt.context,
         legacy_decorators: compiler_options.experimental_decorators.is_true(),
         resolver: opt.emit_resolver.clone(),
         serializer: None,
@@ -45,21 +42,9 @@ pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<TransformerBox
     Some(Box::new(tx))
 }
 
-impl Transformer for MetadataTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(MetadataTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for MetadataTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl<'a> MetadataTransformer<'a> {
     // Go: transformers/tstransforms/metadata.go:34 MetadataTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -70,24 +55,25 @@ impl TransformerVisit for MetadataTransformer {
         }
 
         match node.kind() {
-            SyntaxKind::ClassDeclaration => self.visit_class_declaration(node),
-            SyntaxKind::ClassExpression => self.visit_class_expression(node),
+            SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
+                self.visit_class_like(node)
+            }
             SyntaxKind::ObjectLiteralExpression => self.visit_object_literal_expression(node),
-            SyntaxKind::PropertyDeclaration => self.visit_property_declaration(node),
-            SyntaxKind::MethodDeclaration => self.visit_method_declaration(node),
-            SyntaxKind::SetAccessor => self.visit_set_accessor(node),
-            SyntaxKind::GetAccessor => self.visit_get_accessor(node),
+            SyntaxKind::PropertyDeclaration
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::GetAccessor => self.visit_class_element(node),
             SyntaxKind::SourceFile => {
                 self.parent = Node::NIL;
                 self.current_lexical_scope = node;
                 self.serializer = Some(new_metadata_serializer(
                     self.resolver.clone(),
-                    self.emit_context.clone(),
+                    self.emit_context,
                     self.language_version,
                     self.strict_null_checks,
                 ));
                 let updated = self.visit_each_child(node);
-                let ec = self.emit_context.clone();
+                let ec = self.emit_context;
                 ec.add_emit_helper(updated, &ec.read_emit_helpers());
                 // PORT: Go resets these with `defer` (scope first, then parent).
                 self.set_current_lexical_scope(Node::NIL);
@@ -106,13 +92,13 @@ impl TransformerVisit for MetadataTransformer {
     }
 }
 
-impl MetadataTransformer {
-    // Go: transformers/tstransforms/metadata.go:71 MetadataTransformer.setParent
+impl<'a> MetadataTransformer<'a> {
+    // Go: transformers/tstransforms/metadata.go:73 MetadataTransformer.setParent
     fn set_parent(&mut self, node: Node) {
         self.parent = node;
     }
 
-    // Go: transformers/tstransforms/metadata.go:75 MetadataTransformer.setCurrentLexicalScope
+    // Go: transformers/tstransforms/metadata.go:77 MetadataTransformer.setCurrentLexicalScope
     fn set_current_lexical_scope(&mut self, node: Node) {
         self.current_lexical_scope = node;
     }
@@ -128,216 +114,80 @@ impl MetadataTransformer {
     }
 
     // Go: transformers/tstransforms/metadata.go:89 MetadataTransformer.visitClassExpression
-    fn visit_class_expression(&mut self, node: Node) -> Node {
+    // Go: transformers/tstransforms/metadata.go:108 MetadataTransformer.visitClassDeclaration
+    fn visit_class_like(&mut self, node: Node) -> Node {
         let old_parent = self.parent;
         self.parent = node;
-        let result = self.visit_class_expression_worker(node);
+        let result = if class_or_constructor_parameter_is_decorated(self.legacy_decorators, node) {
+            let visited_modifiers = self.visit_modifiers(node.modifiers());
+            let modifiers = self.inject_class_type_metadata(visited_modifiers, node);
+            self.visit_fields(node, Some(modifiers), None, true)
+        } else {
+            self.visit_each_child(node)
+        };
         // PORT: Go restores this with `defer`.
         self.set_parent(old_parent);
         result
     }
 
-    fn visit_class_expression_worker(&mut self, node: Node) -> Node {
-        if !class_or_constructor_parameter_is_decorated(self.legacy_decorators, node) {
-            return self.visit_each_child(node);
-        }
-        let visited_modifiers = self.visit_modifiers(node.modifiers());
-        let modifiers = self.inject_class_type_metadata(visited_modifiers, node);
-        let name = self.visit_node(node.name());
-        let type_parameters = self.visit_nodes(node.type_parameter_list());
-        let heritage_clauses = self.visit_nodes(node.heritage_clauses());
-        let members = self.visit_nodes(node.member_list());
-        self.emit_context.factory().update_class_expression(
-            node,
-            modifiers,
-            name,
-            type_parameters,
-            heritage_clauses,
-            members,
-        )
-    }
-
-    // Go: transformers/tstransforms/metadata.go:98 MetadataTransformer.visitClassDeclaration
-    fn visit_class_declaration(&mut self, node: Node) -> Node {
-        let old_parent = self.parent;
-        self.parent = node;
-        let result = self.visit_class_declaration_worker(node);
-        // PORT: Go restores this with `defer`.
-        self.set_parent(old_parent);
-        result
-    }
-
-    fn visit_class_declaration_worker(&mut self, node: Node) -> Node {
-        if !class_or_constructor_parameter_is_decorated(self.legacy_decorators, node) {
-            return self.visit_each_child(node);
-        }
-        let visited_modifiers = self.visit_modifiers(node.modifiers());
-        let modifiers = self.inject_class_type_metadata(visited_modifiers, node);
-        let name = self.visit_node(node.name());
-        let type_parameters = self.visit_nodes(node.type_parameter_list());
-        let heritage_clauses = self.visit_nodes(node.heritage_clauses());
-        let members = self.visit_nodes(node.member_list());
-        self.emit_context.factory().update_class_declaration(
-            node,
-            modifiers,
-            name,
-            type_parameters,
-            heritage_clauses,
-            members,
-        )
-    }
-
-    // Go: transformers/tstransforms/metadata.go:117 MetadataTransformer.visitPropertyDeclaration
-    fn visit_property_declaration(&mut self, node: Node) -> Node {
-        if !has_decorators(node) {
+    // Go: transformers/tstransforms/metadata.go:127 MetadataTransformer.visitPropertyDeclaration
+    // Go: transformers/tstransforms/metadata.go:143 MetadataTransformer.visitMethodDeclaration
+    // Go: transformers/tstransforms/metadata.go:163 MetadataTransformer.visitSetAccessor
+    // Go: transformers/tstransforms/metadata.go:181 MetadataTransformer.visitGetAccessor
+    fn visit_class_element(&mut self, node: Node) -> Node {
+        let can_have_decorated_parameters =
+            is_method_declaration(node) || is_set_accessor_declaration(node);
+        if !has_decorators(node)
+            && !(can_have_decorated_parameters && !get_decorators_of_parameters(node).is_empty())
+        {
             return self.visit_each_child(node);
         }
 
         let visited_modifiers = self.visit_modifiers(node.modifiers());
         let modifiers =
             self.inject_class_element_type_metadata(visited_modifiers, node, self.parent);
-        let name = self.visit_node(node.name());
-        let postfix_token = self.visit_node(node.postfix_token());
-        let type_node = self.visit_node(node.type_());
-        let initializer = self.visit_node(node.initializer());
-        self.emit_context.factory().update_property_declaration(
-            node,
-            modifiers,
-            name,
-            postfix_token,
-            type_node,
-            initializer,
-        )
+        self.visit_fields(node, Some(modifiers), None, true)
     }
 
-    // Go: transformers/tstransforms/metadata.go:133 MetadataTransformer.visitMethodDeclaration
-    fn visit_method_declaration(&mut self, node: Node) -> Node {
-        if !has_decorators(node) && get_decorators_of_parameters(node).is_empty() {
-            return self.visit_each_child(node);
+    /// `list` with `metadata` after its decorators. The first `kept` modifiers
+    /// stay in front of the decorators.
+    fn insert_metadata(&self, list: ModifierList, kept: usize, metadata: &[Node]) -> ModifierList {
+        if metadata.is_empty() {
+            return list;
         }
-
-        let visited_modifiers = self.visit_modifiers(node.modifiers());
-        let modifiers =
-            self.inject_class_element_type_metadata(visited_modifiers, node, self.parent);
-        let asterisk_token = self.visit_node(node.asterisk_token());
-        let name = self.visit_node(node.name());
-        let postfix_token = self.visit_node(node.postfix_token());
-        let type_parameters = self.visit_nodes(node.type_parameter_list());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let type_node = self.visit_node(node.type_());
-        let full_signature = self.visit_node(node.full_signature());
-        let body = self.visit_node(node.body());
-        self.emit_context.factory().update_method_declaration(
-            node,
-            modifiers,
-            asterisk_token,
-            name,
-            postfix_token,
-            type_parameters,
-            parameters,
-            type_node,
-            full_signature,
-            body,
-        )
+        let f = self.emit_context.factory();
+        let nodes = list.nodes();
+        let mut modifiers = Nodes::of(f, &nodes[..kept]);
+        modifiers.extend(f, &Nodes::filter(f, &nodes, &mut is_decorator));
+        modifiers.extend(f, metadata);
+        modifiers.extend(f, &Nodes::filter(f, &nodes[kept..], &mut is_modifier));
+        let loc = if list.is_some() {
+            list.loc()
+        } else {
+            TextRange::undefined()
+        };
+        f.new_modifier_list_with_loc(&modifiers, loc)
     }
 
-    // Go: transformers/tstransforms/metadata.go:153 MetadataTransformer.visitSetAccessor
-    fn visit_set_accessor(&mut self, node: Node) -> Node {
-        if !has_decorators(node) && get_decorators_of_parameters(node).is_empty() {
-            return self.visit_each_child(node);
-        }
-
-        let visited_modifiers = self.visit_modifiers(node.modifiers());
-        let modifiers =
-            self.inject_class_element_type_metadata(visited_modifiers, node, self.parent);
-        let name = self.visit_node(node.name());
-        let type_parameters = self.visit_nodes(node.type_parameter_list());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let type_node = self.visit_node(node.type_());
-        let full_signature = self.visit_node(node.full_signature());
-        let body = self.visit_node(node.body());
-        self.emit_context.factory().update_set_accessor_declaration(
-            node,
-            modifiers,
-            name,
-            type_parameters,
-            parameters,
-            type_node,
-            full_signature,
-            body,
-        )
-    }
-
-    // Go: transformers/tstransforms/metadata.go:171 MetadataTransformer.visitGetAccessor
-    fn visit_get_accessor(&mut self, node: Node) -> Node {
-        if !has_decorators(node) {
-            return self.visit_each_child(node);
-        }
-
-        let visited_modifiers = self.visit_modifiers(node.modifiers());
-        let modifiers =
-            self.inject_class_element_type_metadata(visited_modifiers, node, self.parent);
-        let name = self.visit_node(node.name());
-        let type_parameters = self.visit_nodes(node.type_parameter_list());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let type_node = self.visit_node(node.type_());
-        let full_signature = self.visit_node(node.full_signature());
-        let body = self.visit_node(node.body());
-        self.emit_context.factory().update_get_accessor_declaration(
-            node,
-            modifiers,
-            name,
-            type_parameters,
-            parameters,
-            type_node,
-            full_signature,
-            body,
-        )
-    }
-
-    // Go: transformers/tstransforms/metadata.go:189 MetadataTransformer.injectClassTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:199 MetadataTransformer.injectClassTypeMetadata
     fn inject_class_type_metadata(&mut self, list: ModifierList, node: Node) -> ModifierList {
         let metadata = self.get_type_metadata(node, node);
-        if !metadata.is_empty() {
-            let f = self.emit_context.factory();
-            let mut original_nodes: Vec<Node> = Vec::new();
-            if list.is_some() {
-                original_nodes = list.nodes().to_vec();
-            }
-            if original_nodes.is_empty() {
-                if list.is_some() {
-                    return f.new_modifier_list_with_loc(&metadata, list.node_list().loc());
-                }
-                return f.new_modifier_list(&metadata);
-            }
-            let mut modifiers_array: Vec<Node> = Vec::new();
-            if is_modifier(original_nodes[0])
-                && (original_nodes[0].kind() == SyntaxKind::DefaultKeyword
-                    || original_nodes[0].kind() == SyntaxKind::ExportKeyword)
-            {
-                modifiers_array.push(original_nodes[0]);
-                if original_nodes.len() > 1
-                    && (original_nodes[1].kind() == SyntaxKind::DefaultKeyword
-                        || original_nodes[1].kind() == SyntaxKind::ExportKeyword)
-                {
-                    modifiers_array.push(original_nodes[1]);
-                }
-            }
-            let rest_start = modifiers_array.len();
-            modifiers_array.extend(original_nodes.iter().copied().filter(|&n| is_decorator(n)));
-            modifiers_array.extend(metadata);
-            modifiers_array.extend(
-                original_nodes[rest_start..]
-                    .iter()
-                    .copied()
-                    .filter(|&n| is_modifier(n)),
-            );
-            return f.new_modifier_list_with_loc(&modifiers_array, list.node_list().loc());
-        }
-        list
+        // `export` and `default` stay first.
+        let kept = list
+            .nodes()
+            .iter()
+            .take(2)
+            .take_while(|n| {
+                matches!(
+                    n.kind(),
+                    SyntaxKind::DefaultKeyword | SyntaxKind::ExportKeyword
+                )
+            })
+            .count();
+        self.insert_metadata(list, kept, &metadata)
     }
 
-    // Go: transformers/tstransforms/metadata.go:223 MetadataTransformer.injectClassElementTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:233 MetadataTransformer.injectClassElementTypeMetadata
     fn inject_class_element_type_metadata(
         &mut self,
         list: ModifierList,
@@ -355,35 +205,17 @@ impl MetadataTransformer {
             return list;
         }
         let metadata = self.get_type_metadata(node, container);
-        if !metadata.is_empty() {
-            let f = self.emit_context.factory();
-            let mut original_nodes: Vec<Node> = Vec::new();
-            if list.is_some() {
-                original_nodes = list.nodes().to_vec();
-            }
-            if original_nodes.is_empty() {
-                if list.is_some() {
-                    return f.new_modifier_list_with_loc(&metadata, list.node_list().loc());
-                }
-                return f.new_modifier_list(&metadata);
-            }
-            let mut modifiers_array: Vec<Node> = Vec::new();
-            modifiers_array.extend(original_nodes.iter().copied().filter(|&n| is_decorator(n)));
-            modifiers_array.extend(metadata);
-            modifiers_array.extend(original_nodes.iter().copied().filter(|&n| is_modifier(n)));
-            return f.new_modifier_list_with_loc(&modifiers_array, list.node_list().loc());
-        }
-        list
+        self.insert_metadata(list, 0, &metadata)
     }
 
-    // Go: transformers/tstransforms/metadata.go:261 MetadataTransformer.getTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:271 MetadataTransformer.getTypeMetadata
     /// Gets optional type metadata for a declaration.
     ///
     /// @param node The declaration node.
-    fn get_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
+    fn get_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
         // Decorator metadata is not yet supported for ES decorators.
         if !self.legacy_decorators {
-            return Vec::new();
+            return Nodes::new();
         }
         if USE_NEW_TYPE_METADATA_FORMAT {
             return self.get_new_type_metadata(node, container);
@@ -401,24 +233,24 @@ impl MetadataTransformer {
     }
 
     /// Go `tx.serializer` (set when the source file is visited).
-    fn serializer(&mut self) -> &mut MetadataSerializer {
+    fn serializer(&mut self) -> &mut MetadataSerializer<'a> {
         self.serializer
             .as_mut()
             .expect("MetadataTransformer.serializer is nil")
     }
 
-    // Go: transformers/tstransforms/metadata.go:272 MetadataTransformer.getOldTypeMetadata
-    fn get_old_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
-        let ec = self.emit_context.clone();
+    // Go: transformers/tstransforms/metadata.go:282 MetadataTransformer.getOldTypeMetadata
+    fn get_old_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
+        let ec = self.emit_context;
         let f = ec.factory();
-        let mut decorators = Vec::new();
+        let mut decorators = Nodes::new();
         if self.should_add_type_metadata(node) {
             let ctx = self.serializer_context(container);
             let value = self
                 .serializer()
                 .serialize_type_of_node_exported(ctx, node, container);
             let type_metadata = f.new_metadata_helper("design:type", value);
-            decorators.push(f.new_decorator(type_metadata));
+            decorators.push(f, f.new_decorator(type_metadata));
         }
         if self.should_add_param_types_metadata(node) {
             let ctx = self.serializer_context(container);
@@ -426,7 +258,7 @@ impl MetadataTransformer {
                 .serializer()
                 .serialize_parameter_types_of_node_exported(ctx, node, container);
             let param_types_metadata = f.new_metadata_helper("design:paramtypes", value);
-            decorators.push(f.new_decorator(param_types_metadata));
+            decorators.push(f, f.new_decorator(param_types_metadata));
         }
         if self.should_add_return_type_metadata(node) {
             let ctx = self.serializer_context(container);
@@ -434,14 +266,14 @@ impl MetadataTransformer {
                 .serializer()
                 .serialize_return_type_of_node_exported(ctx, node);
             let return_type_metadata = f.new_metadata_helper("design:returntype", value);
-            decorators.push(f.new_decorator(return_type_metadata));
+            decorators.push(f, f.new_decorator(return_type_metadata));
         }
         decorators
     }
 
-    // Go: transformers/tstransforms/metadata.go:289 MetadataTransformer.getNewTypeMetadata
-    fn get_new_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
-        let ec = self.emit_context.clone();
+    // Go: transformers/tstransforms/metadata.go:299 MetadataTransformer.getNewTypeMetadata
+    fn get_new_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut properties = Vec::new();
         if self.should_add_type_metadata(node) {
@@ -449,75 +281,33 @@ impl MetadataTransformer {
             let value = self
                 .serializer()
                 .serialize_type_of_node_exported(ctx, node, container);
-            properties.push(f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("type"),
-                Node::NIL,
-                Node::NIL,
-                f.new_arrow_function(
-                    ModifierList::NIL,
-                    NodeList::NIL,
-                    f.new_node_list(&[]),
-                    Node::NIL,
-                    Node::NIL,
-                    f.new_token(SyntaxKind::EqualsGreaterThanToken),
-                    value,
-                ),
-            ));
+            properties.push(f.new_named_property("type", f.new_plain_arrow_function(&[], value)));
         }
         if self.should_add_param_types_metadata(node) {
             let ctx = self.serializer_context(container);
             let value = self
                 .serializer()
                 .serialize_parameter_types_of_node_exported(ctx, node, container);
-            properties.push(f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("paramTypes"),
-                Node::NIL,
-                Node::NIL,
-                f.new_arrow_function(
-                    ModifierList::NIL,
-                    NodeList::NIL,
-                    f.new_node_list(&[]),
-                    Node::NIL,
-                    Node::NIL,
-                    f.new_token(SyntaxKind::EqualsGreaterThanToken),
-                    value,
-                ),
-            ));
+            properties
+                .push(f.new_named_property("paramTypes", f.new_plain_arrow_function(&[], value)));
         }
         if self.should_add_return_type_metadata(node) {
             let ctx = self.serializer_context(container);
             let value = self
                 .serializer()
                 .serialize_return_type_of_node_exported(ctx, node);
-            properties.push(f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("returnType"),
-                Node::NIL,
-                Node::NIL,
-                f.new_arrow_function(
-                    ModifierList::NIL,
-                    NodeList::NIL,
-                    f.new_node_list(&[]),
-                    Node::NIL,
-                    Node::NIL,
-                    f.new_token(SyntaxKind::EqualsGreaterThanToken),
-                    value,
-                ),
-            ));
+            properties
+                .push(f.new_named_property("returnType", f.new_plain_arrow_function(&[], value)));
         }
         if !properties.is_empty() {
-            let type_info_metadata = f.new_metadata_helper(
-                "design:typeinfo",
-                f.new_object_literal_expression(f.new_node_list(&properties), true),
-            );
-            return vec![f.new_decorator(type_info_metadata)];
+            let type_info_metadata =
+                f.new_metadata_helper("design:typeinfo", f.new_object_of(&properties, true));
+            return Nodes::of(f, &[f.new_decorator(type_info_metadata)]);
         }
-        Vec::new()
+        Nodes::new()
     }
 
-    // Go: transformers/tstransforms/metadata.go:356 MetadataTransformer.shouldAddTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:366 MetadataTransformer.shouldAddTypeMetadata
     /// Determines whether to emit the "design:type" metadata based on the node's kind.
     /// The caller should have already tested whether the node has decorators and whether the
     /// emitDecoratorMetadata compiler option is set.
@@ -533,7 +323,7 @@ impl MetadataTransformer {
         )
     }
 
-    // Go: transformers/tstransforms/metadata.go:371 MetadataTransformer.shouldAddReturnTypeMetadata
+    // Go: transformers/tstransforms/metadata.go:381 MetadataTransformer.shouldAddReturnTypeMetadata
     /// Determines whether to emit the "design:returntype" metadata based on the node's kind.
     /// The caller should have already tested whether the node has decorators and whether the
     /// emitDecoratorMetadata compiler option is set.
@@ -543,7 +333,7 @@ impl MetadataTransformer {
         node.kind() == SyntaxKind::MethodDeclaration
     }
 
-    // Go: transformers/tstransforms/metadata.go:382 MetadataTransformer.shouldAddParamTypesMetadata
+    // Go: transformers/tstransforms/metadata.go:392 MetadataTransformer.shouldAddParamTypesMetadata
     /// Determines whether to emit the "design:paramtypes" metadata based on the node's kind.
     /// The caller should have already tested whether the node has decorators and whether the
     /// emitDecoratorMetadata compiler option is set.

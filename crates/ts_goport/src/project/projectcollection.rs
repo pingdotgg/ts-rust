@@ -41,9 +41,12 @@ pub struct ProjectCollection {
     // PORT: Go `openConfiguredProjectsOnce sync.Once` and
     // `openConfiguredProjects *collections.Set[tspath.Path]` are one `OnceCell`.
     pub open_configured_projects: OnceCell<Rc<FxHashSet<ConfiguredProjectID>>>,
+
+    // PORT: Go `projectsByHandleOnce` and `projectsByHandle` are one `OnceCell`.
+    pub projects_by_handle: OnceCell<FxHashMap<Handle, Rc<RefCell<Project>>>>,
 }
 
-// Go: project/projectcollection.go:45 APIState
+// Go: project/projectcollection.go:48 APIState
 // APIState tracks the projects and files that API clients have explicitly opened.
 // Opens and closes are ref-counted so multiple API clients don't clobber each
 // other, and it is carried across snapshots so API-opened resources stay loaded.
@@ -62,7 +65,7 @@ pub struct APIState {
     pub open_files: IndexMap<tspath::Path, APIOpenedFile>,
 }
 
-// Go: project/projectcollection.go:68 apiOpenedFile
+// Go: project/projectcollection.go:71 apiOpenedFile
 // apiOpenedFile tracks a file kept open by API clients along with its ref count.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct APIOpenedFile {
@@ -71,19 +74,19 @@ pub struct APIOpenedFile {
 }
 
 impl ProjectCollection {
-    // Go: project/projectcollection.go:73 ConfigFileRegistry
+    // Go: project/projectcollection.go:76 ConfigFileRegistry
     pub fn config_file_registry(&self) -> Option<Rc<ConfigFileRegistry>> {
         self.config_file_registry.clone()
     }
 
-    // Go: project/projectcollection.go:75 ConfiguredProject
+    // Go: project/projectcollection.go:78 ConfiguredProject
     pub fn configured_project(&self, path: &tspath::Path) -> Option<Rc<RefCell<Project>>> {
         self.configured_projects
             .get(&ConfiguredProjectID(path.clone()))
             .cloned()
     }
 
-    // Go: project/projectcollection.go:79 GetProject (ts#64319: was GetProjectByPath)
+    // Go: project/projectcollection.go:82 GetProject (ts#64319: was GetProjectByPath)
     pub fn get_project(&self, id: &ID) -> Option<Rc<RefCell<Project>>> {
         if id.inferred().1 {
             return self.inferred_project.clone();
@@ -99,7 +102,26 @@ impl ProjectCollection {
         None
     }
 
-    // Go: project/projectcollection.go:93 ConfiguredProjects
+    // Go: project/projectcollection.go:97 GetProjectByHandle
+    // GetProjectByHandle resolves a project identity only within this snapshot's collection.
+    pub fn get_project_by_handle(&self, handle: Handle) -> Option<Rc<RefCell<Project>>> {
+        if handle == Handle(0) {
+            return None;
+        }
+        self.projects_by_handle
+            .get_or_init(|| {
+                let configured = self.configured_projects.values();
+                configured
+                    .chain(self.synthetic_projects.values())
+                    .chain(&self.inferred_project)
+                    .map(|p| (p.borrow().handle(), p.clone()))
+                    .collect()
+            })
+            .get(&handle)
+            .cloned()
+    }
+
+    // Go: project/projectcollection.go:117 ConfiguredProjects
     // ConfiguredProjects returns all configured projects in a stable order.
     pub fn configured_projects(&self) -> Vec<Rc<RefCell<Project>>> {
         let mut projects = Vec::with_capacity(self.configured_projects.len());
@@ -107,7 +129,7 @@ impl ProjectCollection {
         projects
     }
 
-    // Go: project/projectcollection.go:99 fillConfiguredProjects
+    // Go: project/projectcollection.go:123 fillConfiguredProjects
     pub fn fill_configured_projects(&self, projects: &mut Vec<Rc<RefCell<Project>>>) {
         for p in self.configured_projects.values() {
             projects.push(p.clone());
@@ -118,7 +140,7 @@ impl ProjectCollection {
         });
     }
 
-    // Go: project/projectcollection.go:109 SyntheticProjects (ts#64204)
+    // Go: project/projectcollection.go:133 SyntheticProjects (ts#64204)
     // SyntheticProjects returns all synthetic projects in a stable order.
     pub fn synthetic_projects(&self) -> Vec<Rc<RefCell<Project>>> {
         let mut projects: Vec<Rc<RefCell<Project>>> =
@@ -133,7 +155,7 @@ impl ProjectCollection {
         projects
     }
 
-    // Go: project/projectcollection.go:121 ProjectsByID (ts#64319: was ProjectsByPath)
+    // Go: project/projectcollection.go:145 ProjectsByID (ts#64319: was ProjectsByPath)
     // ProjectsByID returns all projects keyed by project ID in stable order.
     // PORT: Go `*collections.OrderedMap` is an owned `IndexMap`.
     pub fn projects_by_id(&self) -> IndexMap<ID, Rc<RefCell<Project>>> {
@@ -157,7 +179,7 @@ impl ProjectCollection {
         projects
     }
 
-    // Go: project/projectcollection.go:138 Projects
+    // Go: project/projectcollection.go:162 Projects
     // Projects returns all configured, synthetic, and inferred projects in a stable order.
     pub fn projects(&self) -> Vec<Rc<RefCell<Project>>> {
         let mut projects = Vec::with_capacity(
@@ -173,7 +195,7 @@ impl ProjectCollection {
         projects
     }
 
-    // Go: project/projectcollection.go:151 LanguageServiceProjects (ts#64204)
+    // Go: project/projectcollection.go:175 LanguageServiceProjects (ts#64204)
     // LanguageServiceProjects returns configured and inferred projects in stable order.
     // Synthetic projects are accessed explicitly through the API and do not participate
     // in cross-project language service operations.
@@ -188,12 +210,12 @@ impl ProjectCollection {
         projects
     }
 
-    // Go: project/projectcollection.go:160 InferredProject
+    // Go: project/projectcollection.go:184 InferredProject
     pub fn inferred_project(&self) -> Option<Rc<RefCell<Project>>> {
         self.inferred_project.clone()
     }
 
-    // Go: project/projectcollection.go:166 GetLanguageServiceProjectsContainingFile
+    // Go: project/projectcollection.go:190 GetLanguageServiceProjectsContainingFile
     // GetLanguageServiceProjectsContainingFile does not consider synthetic projects
     // (ones created by API via createProgram)
     // PORT: Go `ls.Project` values are `Rc<dyn ls::Project>`; the project
@@ -218,7 +240,7 @@ impl ProjectCollection {
         projects
     }
 
-    // Go: project/projectcollection.go:180 GetOpenConfiguredProjects
+    // Go: project/projectcollection.go:204 GetOpenConfiguredProjects
     // GetOpenConfiguredProjects returns configured projects containing at least one open file.
     // ts#64319: configured project IDs.
     pub fn get_open_configured_projects(&self) -> Rc<FxHashSet<ConfiguredProjectID>> {
@@ -253,7 +275,7 @@ impl ProjectCollection {
             .clone()
     }
 
-    // Go: project/projectcollection.go:212 GetDefaultProject
+    // Go: project/projectcollection.go:236 GetDefaultProject
     // !!! result could be cached
     pub fn get_default_project(&self, path: &tspath::Path) -> Option<Rc<RefCell<Project>>> {
         if let Some(result) = self.file_default_projects.get(path) {
@@ -310,7 +332,7 @@ impl ProjectCollection {
         first_configured_project
     }
 
-    // Go: project/projectcollection.go:266 findDefaultConfiguredProject
+    // Go: project/projectcollection.go:290 findDefaultConfiguredProject
     pub fn find_default_configured_project(
         &self,
         path: &tspath::Path,
@@ -331,7 +353,7 @@ impl ProjectCollection {
         None
     }
 
-    // Go: project/projectcollection.go:273 findDefaultConfiguredProjectWorker
+    // Go: project/projectcollection.go:297 findDefaultConfiguredProjectWorker
     // PORT: Go `*collections.SyncSet[*Project]` is a `RefCell<FxHashSet>` of
     // project addresses (`Rc::as_ptr as usize`, Go pointer keys).
     pub fn find_default_configured_project_worker(
@@ -428,7 +450,7 @@ impl ProjectCollection {
         fallback
     }
 
-    // Go: project/projectcollection.go:298 clone
+    // Go: project/projectcollection.go:354 clone
     // clone creates a shallow copy of the project collection.
     // PORT: Go shares the maps; the port copies them (neither side writes
     // them after the copy). `openConfiguredProjectsOnce` starts fresh, as in
@@ -445,11 +467,12 @@ impl ProjectCollection {
             file_default_projects: self.file_default_projects.clone(),
             api_state: self.api_state.clone(),
             open_configured_projects: OnceCell::new(),
+            projects_by_handle: OnceCell::new(),
         }
     }
 }
 
-// Go: project/projectcollection.go:203 openFilePaths
+// Go: project/projectcollection.go:227 openFilePaths
 // PORT: Go `map[tspath.Path]*Overlay` is the `IndexMap` of overlayfs.rs.
 pub fn open_file_paths(overlays: &IndexMap<tspath::Path, Rc<Overlay>>) -> FxHashSet<tspath::Path> {
     let mut open_files: FxHashSet<tspath::Path> =
@@ -460,7 +483,7 @@ pub fn open_file_paths(overlays: &IndexMap<tspath::Path, Rc<Overlay>>) -> FxHash
     open_files
 }
 
-// Go: project/projectcollection.go:349 findDefaultConfiguredProjectFromProgramInclusion
+// Go: project/projectcollection.go:373 findDefaultConfiguredProjectFromProgramInclusion
 // findDefaultConfiguredProjectFromProgramInclusion finds the default configured project for a file
 // based on the file's inclusion in existing projects. The projects should be sorted, as ties will
 // be broken by slice order. `getProject` should return a project with an up-to-date program.

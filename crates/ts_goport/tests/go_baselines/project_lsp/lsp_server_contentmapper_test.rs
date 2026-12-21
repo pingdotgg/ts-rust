@@ -1,4 +1,5 @@
-//! Port of Go `internal/lsp/server_contentmapper_test.go` (tsgo#4712).
+//! Port of Go `internal/lsp/server_contentmapper_test.go` (tsgo#4712,
+//! ts#65047, ts#65849).
 //!
 //! PORT: Go `<-client.Server.InitComplete()` has no port (see
 //! `lsptestutil`). Go `<-unregisteredSignal` waits up to 120 s here, the
@@ -9,31 +10,59 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::json_ext::LspAny;
 use ts_goport::frontend::vfs::Fs;
 use ts_goport::lsp::lsproto;
 
-use super::lsptestutil::{self, result_response};
+use super::lsptestutil::{self, LspClient, result_response};
 use super::projecttestutil::{self, files};
 use super::util::uri;
 use crate::support::contentmappertest;
 
-// Go: server_contentmapper_test.go:26 component
+// Go: server_contentmapper_test.go:28 component
 const COMPONENT: &str = r#"<component name="ProfileCard">
 <template><h1>{{ title }}</h1></template>
 <script lang="ts">
 export const title = "Profile";
 </script>"#;
 
-/// The `**/*.vue` pattern of the first document filter of a registration's
-/// document selector.
-fn first_selector_pattern(selector: &lsproto::DocumentSelectorOrNull) -> Option<&str> {
-    let filters = selector.document_selector.as_ref()?;
+/// The one document filter of a registration's document selector has the
+/// relative pattern `*.vue` of the project directory.
+fn assert_project_vue_pattern(selector: &lsproto::DocumentSelectorOrNull) {
+    let filters = selector.document_selector.as_ref().expect("a selector");
     assert_eq!(filters.len(), 1);
-    filters[0]
+    let pattern = filters[0]
         .pattern
         .as_ref()
-        .and_then(|pattern| pattern.pattern.pattern.as_deref())
+        .and_then(|pattern| pattern.pattern.relative_pattern.as_ref())
+        .expect("a relative pattern");
+    let base_uri = pattern.base_uri.uri.as_ref().expect("a base URI");
+    assert_eq!(base_uri.0, "file:///home/project");
+    assert_eq!(pattern.pattern, "*.vue");
+}
+
+/// Go `client.SendRequest(t, lsproto.RequestInfo[any, any]{Method: request.method}, request.params)`.
+/// PORT: the parameters are JSON text. The answer must be null, not an error.
+fn assert_null_fallback(client: &LspClient, method: &'static lsproto::Method, params: &str) {
+    let mut value = LspAny::default();
+    json_unmarshal(params.as_bytes(), &mut value, &[])
+        .unwrap_or_else(|err| panic!("{}: {err:?}", method.0));
+    let info: &'static lsproto::RequestInfo<LspAny, LspAny> =
+        Box::leak(Box::new(lsproto::RequestInfo::new(method)));
+    let (response, result) = client.send_request(info, value);
+    assert!(
+        response.error.is_none(),
+        "{}: expected null fallback, got {:?}",
+        method.0,
+        response.error
+    );
+    assert_eq!(
+        result,
+        Some(LspAny::Null),
+        "{}: expected null fallback",
+        method.0
+    );
 }
 
 /// Go `lsproto.TextDocumentIdentifier{Uri: uri}`.
@@ -42,7 +71,7 @@ fn document(u: &lsproto::DocumentUri) -> lsproto::TextDocumentIdentifier {
 }
 
 child_test! {
-    // Go: server_contentmapper_test.go:19 TestSetContentMapperContributionsBeforeDidOpen
+    // Go: server_contentmapper_test.go:22 TestSetContentMapperContributionsBeforeDidOpen
     // PORT: Go `bundled.Embedded` is always true in the port, so the skip is dropped.
     fn set_content_mapper_contributions_before_did_open() {
         let mapper = contentmappertest::package_json(contentmappertest::COMPONENT_MAPPER);
@@ -51,7 +80,7 @@ child_test! {
                 "/home/project/tsconfig.json",
                 r#"{
 			"compilerOptions": { "target": "es2020", "module": "esnext", "moduleResolution": "bundler", "strict": true },
-			"contentMappers": [ { "package": "mapper", "extensions": [".vue"] } ]
+			"contentMappers": [ { "package": "mapper", "extensions": [".vue"], "include": ["*.vue"] } ]
 		}"#,
             ),
             ("/home/project/node_modules/mapper/package.json", mapper.as_str()),
@@ -68,7 +97,7 @@ child_test! {
                 if req.method == lsproto::Method::WORKSPACE_CONFIGURATION {
                     return Some(result_response(
                         req,
-                        Box::new(vec![LspAny::Null, LspAny::Null, LspAny::Null, LspAny::Null]),
+                        vec![LspAny::Null, LspAny::Null, LspAny::Null, LspAny::Null],
                     ));
                 }
                 if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY {
@@ -78,7 +107,7 @@ child_test! {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .extend(params.registrations);
-                    return Some(result_response(req, Box::new(lsproto::Null)));
+                    return Some(result_response(req, lsproto::Null));
                 }
                 if req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY {
                     let params = lsproto::unmarshal_params::<lsproto::UnregistrationParams>(req)
@@ -88,7 +117,7 @@ child_test! {
                         .unwrap_or_else(PoisonError::into_inner)
                         .extend(params.unregisterations);
                     let _ = unregistered_tx.try_send(());
-                    return Some(result_response(req, Box::new(lsproto::Null)));
+                    return Some(result_response(req, lsproto::Null));
                 }
                 None
             })
@@ -109,6 +138,9 @@ child_test! {
                 ..Default::default()
             }),
             text_document: Some(lsproto::TextDocumentClientCapabilities {
+                filters: Some(lsproto::TextDocumentFilterClientCapabilities {
+                    relative_pattern_support: Some(true),
+                }),
                 synchronization: Some(lsproto::TextDocumentSyncClientCapabilities {
                     dynamic_registration: Some(true),
                     ..Default::default()
@@ -168,6 +200,9 @@ child_test! {
             &lsproto::INITIALIZE_INFO,
             lsproto::InitializeParams {
                 capabilities: Some(caps),
+                root_uri: lsproto::DocumentUriOrNull {
+                    document_uri: Some(uri("file:///home/project")),
+                },
                 initialization_options: Some(lsproto::InitializationOptionsOrNull {
                     initialization_options: Some(lsproto::InitializationOptions {
                         run_external_code: Some(true),
@@ -190,7 +225,7 @@ child_test! {
                 open_documents: vec![document(&u)],
                 contributions: vec![Some(lsproto::ContentMapperContribution {
                     contributor_id: "test".to_string(),
-                    extensions: vec![".vue".to_string(), ".svelte".to_string()],
+                    extensions: Some(vec![".vue".to_string(), ".svelte".to_string()]),
                     inferred_project_contribution: None,
                 })],
             },
@@ -238,10 +273,7 @@ child_test! {
                     .as_ref()
                     .and_then(|options| options.text_document_did_open.as_ref())
                     .expect("expected textDocument/didOpen register options");
-                assert_eq!(
-                    first_selector_pattern(&options.document_selector),
-                    Some("**/*.vue")
-                );
+                assert_project_vue_pattern(&options.document_selector);
             }
             // ts#63951
             if registration.id == "content-mapper-code-action" {
@@ -261,10 +293,21 @@ child_test! {
                     .as_ref()
                     .and_then(|options| options.text_document_semantic_tokens.as_ref())
                     .expect("expected textDocument/semanticTokens register options");
-                assert_eq!(
-                    first_selector_pattern(&options.document_selector),
-                    Some("**/*.vue")
-                );
+                assert_project_vue_pattern(&options.document_selector);
+            }
+        }
+        for registration in &registered {
+            if registration.id == "content-mapper-will-rename-files" {
+                // Rename filters deliberately cover the whole extension, even for narrowed selectors.
+                let filters = registration
+                    .register_options
+                    .as_ref()
+                    .and_then(|options| options.workspace_will_rename_files.as_ref())
+                    .map(|options| &options.filters)
+                    .expect("expected workspace/willRenameFiles register options");
+                assert_eq!(filters.len(), 1);
+                let pattern = filters[0].pattern.as_ref().expect("a pattern");
+                assert_eq!(pattern.glob, "**/*.vue");
             }
         }
         for (id, found) in &expected_mapper_registrations {
@@ -381,6 +424,96 @@ child_test! {
         );
         assert!(rename.is_some() && rename_msg.error.is_none());
         assert!(rename.is_some_and(|rename| rename.workspace_edit.is_none()));
+        const DOCUMENT: &str = r#""textDocument": {"uri": "file:///home/project/ProfileCard.vue"}"#;
+        const POSITION: &str = r#""position": {"line": 3, "character": 15}"#;
+        const RANGE: &str = r#"{"start": {"line": 3, "character": 15}, "end": {"line": 3, "character": 15}}"#;
+        const OPTIONS: &str = r#""options": {"tabSize": 4, "insertSpaces": true}"#;
+        let at_document = format!("{{{DOCUMENT}}}");
+        let at_position = format!("{{{DOCUMENT}, {POSITION}}}");
+        let at_range = format!(r#"{{{DOCUMENT}, "range": {RANGE}}}"#);
+        let item = format!(
+            r#"{{"item": {{"name": "stale", "kind": 12, "uri": "file:///home/project/ProfileCard.vue", "range": {RANGE}, "selectionRange": {RANGE}}}}}"#
+        );
+        for (method, params) in [
+            (&lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP, &at_position),
+            (&lsproto::Method::TEXT_DOCUMENT_DEFINITION, &at_position),
+            (&lsproto::Method::TEXT_DOCUMENT_TYPE_DEFINITION, &at_position),
+            (&lsproto::Method::TEXT_DOCUMENT_IMPLEMENTATION, &at_position),
+            (&lsproto::Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT, &at_position),
+            (
+                &lsproto::Method::TEXT_DOCUMENT_CODE_ACTION,
+                &format!(r#"{{{DOCUMENT}, "range": {RANGE}, "context": {{"diagnostics": []}}}}"#),
+            ),
+            (&lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, &at_document),
+            (&lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE, &at_range),
+            (&lsproto::Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL, &at_document),
+            (&lsproto::Method::TEXT_DOCUMENT_FOLDING_RANGE, &at_document),
+            (
+                &lsproto::Method::TEXT_DOCUMENT_SELECTION_RANGE,
+                &format!(r#"{{{DOCUMENT}, "positions": [{{"line": 3, "character": 15}}]}}"#),
+            ),
+            (&lsproto::Method::TEXT_DOCUMENT_INLAY_HINT, &at_range),
+            (&lsproto::Method::TEXT_DOCUMENT_CODE_LENS, &at_document),
+            (
+                &lsproto::Method::TEXT_DOCUMENT_FORMATTING,
+                &format!("{{{DOCUMENT}, {OPTIONS}}}"),
+            ),
+            (
+                &lsproto::Method::TEXT_DOCUMENT_RANGE_FORMATTING,
+                &format!(r#"{{{DOCUMENT}, "range": {RANGE}, {OPTIONS}}}"#),
+            ),
+            (
+                &lsproto::Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING,
+                &format!(r#"{{{DOCUMENT}, {POSITION}, "ch": ";", {OPTIONS}}}"#),
+            ),
+            (&lsproto::Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE, &at_position),
+            (&lsproto::Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY, &at_position),
+            (&lsproto::Method::TEXT_DOCUMENT_PREPARE_RENAME, &at_position),
+            (&lsproto::Method::CALL_HIERARCHY_INCOMING_CALLS, &item),
+            (&lsproto::Method::CALL_HIERARCHY_OUTGOING_CALLS, &item),
+            (
+                &lsproto::Method::WORKSPACE_WILL_RENAME_FILES,
+                &r#"{"files": [{"oldUri": "file:///home/project/ProfileCard.vue", "newUri": "file:///home/project/Renamed.vue"}]}"#.to_string(),
+            ),
+        ] {
+            assert_null_fallback(&client, method, params);
+        }
+        let stale_completion_item = lsproto::CompletionItem {
+            label: "stale".to_string(),
+            data: Some(lsproto::CompletionItemData {
+                file_name: "/home/project/ProfileCard.vue".to_string(),
+                position: 0,
+                name: "stale".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (completion_resolve_msg, completion_item) = client.send_request(
+            &lsproto::COMPLETION_ITEM_RESOLVE_INFO,
+            stale_completion_item.clone(),
+        );
+        assert!(completion_resolve_msg.error.is_none());
+        assert_eq!(completion_item.flatten(), Some(stale_completion_item));
+        let (code_lens_msg, _) = client.send_request(
+            &lsproto::CODE_LENS_RESOLVE_INFO,
+            lsproto::CodeLens {
+                range: lsproto::Range {
+                    start: position,
+                    end: position,
+                },
+                command: None,
+                data: Some(lsproto::CodeLensData {
+                    uri: u.clone(),
+                    kind: lsproto::CodeLensKind::REFERENCES,
+                    position: 0,
+                    ..Default::default()
+                }),
+            },
+        );
+        assert_eq!(
+            code_lens_msg.error.map(|error| error.code),
+            Some(lsproto::ErrorCode::CONTENT_MODIFIED.0)
+        );
         unregistered_rx
             .recv_timeout(Duration::from_mins(2))
             .unwrap_or_else(|err| panic!("expected an unregistration: {err}"));
@@ -413,5 +546,246 @@ child_test! {
                 text_document: document(&u),
             },
         );
+    }
+}
+
+/// Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption (the body of the table)
+/// PORT: Go reads `app.box` from the program of the server's session. The
+/// server has its own thread here, so the hover of `version` in `main.ts`
+/// shows whether the mapper made the text `export const version = 7;`.
+/// Without the mapper the import has no symbol and no hover.
+fn run_external_code_server_option_and_initialization_option(
+    server_option: bool,
+    initialization_option: Option<bool>,
+    expect_content_mappings: bool,
+) {
+    const MAIN_TEXT: &str =
+        "import { version } from \"./app.box\";\nexport const twice: number = version * 2;\n";
+    let mapper = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
+    let file_map = files(&[
+        (
+            "/home/project/tsconfig.json",
+            r#"{
+			"compilerOptions": { "target": "es2020", "module": "esnext", "moduleResolution": "bundler", "strict": true },
+			"contentMappers": [ { "package": "mapper", "extensions": [".box"] } ]
+		}"#,
+        ),
+        (
+            "/home/project/node_modules/mapper/package.json",
+            mapper.as_str(),
+        ),
+        (
+            "/home/project/app.box",
+            "export const version = #{target};\n",
+        ),
+        ("/home/project/main.ts", MAIN_TEXT),
+    ]);
+    let on_server_request: lsptestutil::ServerRequestHandler = Arc::new(|req| {
+        if req.method == lsproto::Method::WORKSPACE_CONFIGURATION {
+            return Some(result_response(
+                req,
+                vec![LspAny::Null, LspAny::Null, LspAny::Null, LspAny::Null],
+            ));
+        }
+        if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY
+            || req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY
+        {
+            return Some(result_response(req, lsproto::Null));
+        }
+        None
+    });
+    let mut setup = lsptestutil::server_setup("/home/project", file_map);
+    setup.spawner = Some(contentmappertest::new_spawner);
+    setup.run_external_code = server_option;
+    let client = lsptestutil::new_lsp_client(setup, Some(on_server_request), None);
+
+    let (init_msg, init_result) = client.send_request(
+        &lsproto::INITIALIZE_INFO,
+        lsproto::InitializeParams {
+            capabilities: Some(lsproto::ClientCapabilities::default()),
+            root_uri: lsproto::DocumentUriOrNull {
+                document_uri: Some(uri("file:///home/project")),
+            },
+            initialization_options: Some(lsproto::InitializationOptionsOrNull {
+                initialization_options: Some(lsproto::InitializationOptions {
+                    run_external_code: initialization_option,
+                    ..Default::default()
+                }),
+            }),
+            ..Default::default()
+        },
+    );
+    assert!(
+        init_result.is_some() && init_msg.error.is_none(),
+        "initialize failed"
+    );
+    client.send_notification(
+        &lsproto::INITIALIZED_INFO,
+        lsproto::InitializedParams::default(),
+    );
+
+    let u = uri("file:///home/project/main.ts");
+    client.send_notification(
+        &lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+        lsproto::DidOpenTextDocumentParams {
+            text_document: Some(lsproto::TextDocumentItem {
+                uri: u.clone(),
+                language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                version: 1,
+                text: MAIN_TEXT.to_string(),
+            }),
+        },
+    );
+    let (hover_msg, hover) = client.send_request(
+        &lsproto::TEXT_DOCUMENT_HOVER_INFO,
+        lsproto::HoverParams {
+            text_document: document(&u),
+            position: lsproto::Position {
+                line: 1,
+                character: 29,
+            },
+            ..Default::default()
+        },
+    );
+    assert!(hover_msg.error.is_none(), "{:?}", hover_msg.error);
+    let text = hover
+        .and_then(|hover| hover.hover)
+        .and_then(|hover| hover.contents.markup_content)
+        .map(|content| content.value);
+    assert_eq!(text.is_some(), expect_content_mappings, "{text:?}");
+    if let Some(text) = text {
+        assert!(text.contains("const version: 7"), "{text}");
+    }
+}
+
+child_test! {
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/neither (ts#65849)
+    fn run_external_code_neither() {
+        run_external_code_server_option_and_initialization_option(false, None, false);
+    }
+}
+
+child_test! {
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/initialization option false (ts#65849)
+    fn run_external_code_initialization_option_false() {
+        run_external_code_server_option_and_initialization_option(false, Some(false), false);
+    }
+}
+
+child_test! {
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/server option (ts#65849)
+    fn run_external_code_server_option() {
+        run_external_code_server_option_and_initialization_option(true, None, true);
+    }
+}
+
+child_test! {
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/initialization option (ts#65849)
+    fn run_external_code_initialization_option() {
+        run_external_code_server_option_and_initialization_option(false, Some(true), true);
+    }
+}
+
+child_test! {
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/both (ts#65849)
+    fn run_external_code_both() {
+        run_external_code_server_option_and_initialization_option(true, Some(true), true);
+    }
+}
+
+child_test! {
+    // Go: server_contentmapper_test.go:323 TestRunExternalCodeServerOptionAndInitializationOption/server option with initialization option false (ts#65849)
+    fn run_external_code_server_option_with_initialization_option_false() {
+        run_external_code_server_option_and_initialization_option(true, Some(false), true);
+    }
+}
+
+child_test! {
+    // PORT: not in Go. The search of another project runs on a search thread
+    // (`ls/search_thread.rs`). It gave the places of the text that the mapper
+    // made, so the rename changed the wrong text of the component.
+    fn cross_project_rename_in_content_mapped_file() {
+        const LIB: &str = "export const title = \"Profile\";\n";
+        const COMPONENT: &str = "<template><h1>Card</h1></template>\n<script lang=\"ts\">\nimport { title } from \"../lib/title\";\ntitle.length;\n</script>";
+        const APP_CONFIG: &str = r#"{
+			"compilerOptions": { "composite": true, "module": "esnext", "moduleResolution": "bundler" },
+			"contentMappers": [ { "package": "mapper", "extensions": [".vue"] } ],
+			"files": ["Card.vue"],
+			"references": [{ "path": "../lib" }]
+		}"#;
+        let mapper = contentmappertest::package_json(contentmappertest::COMPONENT_MAPPER);
+        let mut setup = lsptestutil::server_setup(
+            "/root",
+            files(&[
+                (
+                    "/root/tsconfig.json",
+                    r#"{ "files": [], "references": [{ "path": "./lib" }, { "path": "./app" }] }"#,
+                ),
+                (
+                    "/root/lib/tsconfig.json",
+                    r#"{ "compilerOptions": { "composite": true }, "files": ["title.ts"] }"#,
+                ),
+                ("/root/lib/title.ts", LIB),
+                ("/root/app/tsconfig.json", APP_CONFIG),
+                ("/root/app/Card.vue", COMPONENT),
+                ("/root/node_modules/mapper/package.json", mapper.as_str()),
+            ]),
+        );
+        setup.spawner = Some(contentmappertest::new_spawner);
+        let client = lsptestutil::new_lsp_client(setup, None, None);
+        let (message, _) = client.send_request(
+            &lsproto::INITIALIZE_INFO,
+            lsproto::InitializeParams {
+                capabilities: Some(lsproto::ClientCapabilities::default()),
+                root_uri: lsproto::DocumentUriOrNull {
+                    document_uri: Some(uri("file:///root")),
+                },
+                initialization_options: Some(lsproto::InitializationOptionsOrNull {
+                    initialization_options: Some(lsproto::InitializationOptions {
+                        run_external_code: Some(true),
+                        ..Default::default()
+                    }),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(message.error.is_none(), "{:?}", message.error);
+        client.send_notification(
+            &lsproto::INITIALIZED_INFO,
+            lsproto::InitializedParams::default(),
+        );
+        let lib = uri("file:///root/lib/title.ts");
+        client.send_notification(
+            &lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+            lsproto::DidOpenTextDocumentParams {
+                text_document: Some(lsproto::TextDocumentItem {
+                    uri: lib.clone(),
+                    language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                    text: LIB.to_string(),
+                    ..Default::default()
+                }),
+            },
+        );
+        let (message, rename) = client.send_request(
+            &lsproto::TEXT_DOCUMENT_RENAME_INFO,
+            lsproto::RenameParams {
+                text_document: document(&lib),
+                position: lsproto::Position { line: 0, character: 13 },
+                new_name: "heading".to_string(),
+                ..Default::default()
+            },
+        );
+        assert!(message.error.is_none(), "{:?}", message.error);
+        let changes = rename
+            .and_then(|rename| rename.workspace_edit)
+            .and_then(|edit| edit.changes)
+            .expect("the edits of the rename");
+        let mut places: Vec<(u32, u32)> = changes[&uri("file:///root/app/Card.vue")]
+            .iter()
+            .flatten()
+            .map(|edit| (edit.range.start.line, edit.range.start.character))
+            .collect();
+        places.sort_unstable();
+        assert_eq!(places, [(2, 9), (3, 0)]);
     }
 }

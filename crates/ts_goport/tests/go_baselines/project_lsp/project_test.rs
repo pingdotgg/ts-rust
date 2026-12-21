@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use ts_goport::ast::get_source_file_of_node;
 use ts_goport::diag;
 use ts_goport::frontend::core_context::{self, CheckerLifetime};
 use ts_goport::lsp::lsproto;
@@ -16,7 +17,7 @@ use super::projecttestutil::{self, ProgressCall, TypingsInstallerOptions, files}
 use super::util::*;
 use crate::support::baseline;
 
-// Go: project_test.go:24 filterDiagnosticsByURI
+// Go: project_test.go:32 filterDiagnosticsByURI
 // filterDiagnosticsByURI returns all PublishDiagnostics calls matching the given URI,
 // starting from the given index.
 fn filter_diagnostics_by_uri(
@@ -57,7 +58,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:59 TestProjectProgramUpdateKind/Cloned on single-file change
+    // Go: project_test.go:43 TestProjectProgramUpdateKind/Cloned on single-file change
     fn program_update_kind_cloned_on_single_file_change() {
         let (session, _) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", "{}"),
@@ -72,7 +73,67 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:83 TestProjectProgramUpdateKind/compiler options update inferred project (ts#63950)
+    // Go: project_test.go:43 TestProjectProgramUpdateKind/Cloned on change to file with unchanged synthetic imports
+    fn program_update_kind_cloned_on_change_to_file_with_unchanged_synthetic_imports() {
+        const INDEX: &str = "/src/index.tsx";
+        const INDEX_URI: &str = "file:///src/index.tsx";
+        const INDEX_TEXT: &str = "export const a = <div />;";
+        let (session, _) = projecttestutil::setup(files(&[
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions": {"module": "esnext", "moduleResolution": "bundler", "jsx": "react-jsx", "importHelpers": true, "noEmit": true}}"#,
+            ),
+            (INDEX, INDEX_TEXT),
+            (
+                "/src/node_modules/react/package.json",
+                r#"{"name": "react", "version": "1.0.0"}"#,
+            ),
+            (
+                "/src/node_modules/react/jsx-runtime.d.ts",
+                "export declare function jsx(...args: any[]): any;\ndeclare global { namespace JSX { interface IntrinsicElements { [name: string]: any } } }",
+            ),
+            (
+                "/src/node_modules/tslib/package.json",
+                r#"{"name": "tslib", "version": "1.0.0", "types": "tslib.d.ts"}"#,
+            ),
+            ("/src/node_modules/tslib/tslib.d.ts", "export {};"),
+        ]));
+        open_kind(&session, INDEX_URI, INDEX_TEXT, lsproto::LanguageKind::TYPE_SCRIPT_REACT);
+        let _ = language_service(&session, INDEX_URI);
+
+        let change = |version: i32, text: &str| {
+            session.did_change_file(
+                &bg(),
+                &uri(INDEX_URI),
+                version,
+                &[lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                    partial: None,
+                    whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                        text: text.to_string(),
+                    }),
+                }],
+            );
+            program(&session, INDEX_URI)
+        };
+
+        let program = change(2, "export const a = <span />;");
+        assert_eq!(configured_update_kind(&session, "/src/tsconfig.json"), ProgramUpdateKind::CLONED);
+        let file = program.get_source_file(INDEX).expect("index.tsx");
+        let (_, jsx_specifier) = program.get_jsx_runtime_import_specifier(file.path());
+        assert_eq!(get_source_file_of_node(jsx_specifier), file.root);
+        assert_eq!(
+            get_source_file_of_node(program.get_import_helpers_import_specifier(file.path())),
+            file.root
+        );
+        assert_eq!(sem_diag_count(&program, INDEX), 0);
+
+        change(3, "/** @jsxImportSource preact */\nexport const a = <span />;");
+        assert_ne!(configured_update_kind(&session, "/src/tsconfig.json"), ProgramUpdateKind::CLONED);
+    }
+}
+
+child_test! {
+    // Go: project_test.go:43 TestProjectProgramUpdateKind/compiler options update inferred project (ts#63950)
     fn program_update_kind_compiler_options_update_inferred_project() {
         const FILE_NAME: &str = "/src/index.ts";
         let (session, _) = projecttestutil::setup(files(&[(FILE_NAME, "export const x = 1;")]));
@@ -88,7 +149,7 @@ child_test! {
 
         session.did_change_compiler_options_for_inferred_projects(
             &bg(),
-            Some(Rc::new(CompilerOptions {
+            Some(std::sync::Arc::new(CompilerOptions {
                 no_lib: Tristate::True,
                 strict: Tristate::True,
                 ..Default::default()
@@ -132,7 +193,7 @@ child_test! {
         let u = format!("file://{FILE_NAME}");
         open(&session, &u, "export const x = 1;");
         let paths_keys = |keys: &[&str]| -> Vec<String> {
-            let options = Rc::new(CompilerOptions {
+            let options = std::sync::Arc::new(CompilerOptions {
                 no_lib: Tristate::True,
                 paths: Some(
                     keys.iter()
@@ -161,7 +222,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:111 TestProjectProgramUpdateKind/NewFiles when import resolution mode changes
+    // Go: project_test.go:43 TestProjectProgramUpdateKind/NewFiles when import resolution mode changes
     // #4792
     fn program_update_kind_new_files_when_import_resolution_mode_changes() {
         let index = r#"import type { Value } from "pkg" with { "resolution-mode": "require" };
@@ -225,7 +286,7 @@ const value: Value = { mode: "require" };"#
 }
 
 child_test! {
-    // Go: project_test.go:80 TestProjectProgramUpdateKind/SameFileNames on config change without root changes
+    // Go: project_test.go:43 TestProjectProgramUpdateKind/SameFileNames on config change without root changes
     fn program_update_kind_same_file_names_on_config_change_without_root_changes() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", r#"{"compilerOptions": {"strict": true}}"#),
@@ -247,7 +308,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:101 TestProjectProgramUpdateKind/NewFiles on root addition
+    // Go: project_test.go:43 TestProjectProgramUpdateKind/NewFiles on root addition
     fn program_update_kind_new_files_on_root_addition() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", "{}"),
@@ -265,7 +326,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:124 TestProjectProgramUpdateKind/SameFileNames when adding an unresolvable import with multi-file change
+    // Go: project_test.go:43 TestProjectProgramUpdateKind/SameFileNames when adding an unresolvable import with multi-file change
     fn program_update_kind_same_file_names_when_adding_an_unresolvable_import_with_multi_file_change() {
         let (session, _) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", "{}"),
@@ -298,7 +359,7 @@ fn jquery_typings() -> TypingsInstallerOptions {
 }
 
 child_test! {
-    // Go: project_test.go:154 TestProject/commandLineWithTypingsFiles is reset on CommandLine change
+    // Go: project_test.go:272 TestProject/commandLineWithTypingsFiles is reset on CommandLine change
     fn command_line_with_typings_files_is_reset_on_command_line_change() {
         let (session, utils) = projecttestutil::setup_with_typings_installer(
             files(&[
@@ -333,7 +394,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:192 TestProject/inferred project rebuilt twice in one snapshot after typings install does not crash
+    // Go: project_test.go:272 TestProject/inferred project rebuilt twice in one snapshot after typings install does not crash
     fn inferred_project_rebuilt_twice_in_one_snapshot_after_typings_install_does_not_crash() {
         let (session, utils) = projecttestutil::setup_with_typings_installer(
             files(&[
@@ -390,7 +451,7 @@ child_test! {
 const BASE_URL_TSCONFIG: &str = r#"{"compilerOptions": {"baseUrl": "."}}"#;
 
 child_test! {
-    // Go: project_test.go:272 TestPushDiagnostics/publishes program diagnostics on initial program creation
+    // Go: project_test.go:390 TestPushDiagnostics/publishes program diagnostics on initial program creation
     fn push_diagnostics_publishes_program_diagnostics_on_initial_program_creation() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", BASE_URL_TSCONFIG),
@@ -412,7 +473,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:303 TestPushDiagnostics/clears diagnostics when project is removed
+    // Go: project_test.go:390 TestPushDiagnostics/clears diagnostics when project is removed
     fn push_diagnostics_clears_diagnostics_when_project_is_removed() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", BASE_URL_TSCONFIG),
@@ -445,7 +506,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:342 TestPushDiagnostics/updates diagnostics when program changes
+    // Go: project_test.go:390 TestPushDiagnostics/updates diagnostics when program changes
     fn push_diagnostics_updates_diagnostics_when_program_changes() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", BASE_URL_TSCONFIG),
@@ -483,7 +544,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:462 TestPushDiagnostics/updates diagnostics when a config file changes on disk with no follow-up request
+    // Go: project_test.go:390 TestPushDiagnostics/updates diagnostics when a config file changes on disk with no follow-up request
     fn push_diagnostics_updates_diagnostics_when_a_config_file_changes_on_disk_with_no_follow_up_request() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", r#"{"compilerOptions": {}}"#),
@@ -527,7 +588,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:383 TestPushDiagnostics/does not publish for inferred projects
+    // Go: project_test.go:390 TestPushDiagnostics/does not publish for inferred projects
     fn push_diagnostics_does_not_publish_for_inferred_projects() {
         let (session, utils) =
             projecttestutil::setup(files(&[("/src/index.ts", "let x: number = 'not a number';")]));
@@ -542,7 +603,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:605 TestPushDiagnostics/publishes global diagnostics after checking (ts#64452)
+    // Go: project_test.go:390 TestPushDiagnostics/publishes global diagnostics after checking (ts#64452)
     fn push_diagnostics_publishes_global_diagnostics_after_checking() {
         let index = "export function f() {\n\t\t\t\tusing x = { [Symbol.dispose]() {} };\n\t\t\t}";
         let (session, utils) = projecttestutil::setup(files(&[
@@ -653,10 +714,10 @@ export const value = wrap({ items: [] as Json[] });";
     let mut record = |caption: &str, data: String| {
         output.push_str(&format!("// {caption}\n{data}\n\n"));
     };
-    let marshal = |value: &dyn ts_goport::frontend::json::MarshalerTo| -> String {
-        ts_goport::frontend::json::json_marshal_indent_dyn(value, "", "  ")
+    fn marshal<T: ts_goport::frontend::json::MarshalerTo>(value: &T) -> String {
+        ts_goport::frontend::json::json_marshal_indent(value, "", "  ")
             .unwrap_or_else(|err| panic!("{err:?}"))
-    };
+    }
     let check = |record: &mut dyn FnMut(&str, String)| {
         let report = service
             .provide_diagnostics(
@@ -710,21 +771,21 @@ export const value = wrap({ items: [] as Json[] });";
 }
 
 child_test! {
-    // Go: project_test.go:680 TestPushDiagnostics/query globals before semantic checking (ts#64452)
+    // Go: project_test.go:390 TestPushDiagnostics/query globals before semantic checking (ts#64452)
     fn push_diagnostics_query_globals_before_semantic_checking() {
         push_diagnostics_query_globals(false);
     }
 }
 
 child_test! {
-    // Go: project_test.go:680 TestPushDiagnostics/query globals after semantic checking (ts#64452)
+    // Go: project_test.go:390 TestPushDiagnostics/query globals after semantic checking (ts#64452)
     fn push_diagnostics_query_globals_after_semantic_checking() {
         push_diagnostics_query_globals(true);
     }
 }
 
 child_test! {
-    // Go: project_test.go:453 TestPushDiagnostics/cleans tsconfig diagnostics after TS files close and restores them after TS file is reopened
+    // Go: project_test.go:390 TestPushDiagnostics/cleans tsconfig diagnostics after TS files close and restores them after TS file is reopened
     fn push_diagnostics_cleans_tsconfig_diagnostics_after_ts_files_close_and_restores_them_after_ts_file_is_reopened() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/src/tsconfig.json", BASE_URL_TSCONFIG),
@@ -792,7 +853,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:505 TestDisplayName/configured project returns relative config path
+    // Go: project_test.go:821 TestDisplayName/configured project returns relative config path
     fn display_name_configured_project_returns_relative_config_path() {
         let (session, _) = projecttestutil::setup(files(&[
             ("/home/projects/tsconfig.json", "{}"),
@@ -811,7 +872,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:522 TestDisplayName/configured project with nested config
+    // Go: project_test.go:821 TestDisplayName/configured project with nested config
     fn display_name_configured_project_with_nested_config() {
         let (session, _) = projecttestutil::setup(files(&[
             ("/home/projects/sub/tsconfig.json", "{}"),
@@ -830,7 +891,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:819 TestDisplayName/configured project preserves config path casing (ts#64319)
+    // Go: project_test.go:821 TestDisplayName/configured project preserves config path casing (ts#64319)
     fn display_name_configured_project_preserves_config_path_casing() {
         let (session, _) = projecttestutil::setup(files(&[
             ("/home/projects/Project/tsconfig.json", "{}"),
@@ -849,7 +910,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:539 TestDisplayName/inferred project returns directory base name
+    // Go: project_test.go:821 TestDisplayName/inferred project returns directory base name
     fn display_name_inferred_project_returns_directory_base_name() {
         let (session, _) = projecttestutil::setup_with_options(
             files(&[("/home/projects/index.ts", "export const x = 1;")]),
@@ -877,7 +938,7 @@ fn is_project_0(call: &ProgressCall) -> bool {
 }
 
 child_test! {
-    // Go: project_test.go:570 TestProgressNotifications/emits progress for configured project loading
+    // Go: project_test.go:902 TestProgressNotifications/emits progress for configured project loading
     fn progress_emits_progress_for_configured_project_loading() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/home/projects/tsconfig.json", "{}"),
@@ -904,7 +965,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:606 TestProgressNotifications/emits progress for inferred project loading
+    // Go: project_test.go:902 TestProgressNotifications/emits progress for inferred project loading
     fn progress_emits_progress_for_inferred_project_loading() {
         let (session, utils) =
             projecttestutil::setup(files(&[("/home/projects/index.ts", "export const x = 1;")]));
@@ -925,7 +986,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: project_test.go:632 TestProgressNotifications/each start has a matching finish
+    // Go: project_test.go:902 TestProgressNotifications/each start has a matching finish
     fn progress_each_start_has_a_matching_finish() {
         let (session, utils) = projecttestutil::setup(files(&[
             ("/home/projects/tsconfig.json", "{}"),

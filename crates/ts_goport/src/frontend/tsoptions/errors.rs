@@ -1,6 +1,7 @@
 use crate::diagnostics::Message;
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use crate::gostd::strings;
+use goport_cell::once::LazyLock;
 
 // ---------------------------------------------------------------------------
 // tsoptions/errors.go
@@ -13,11 +14,8 @@ pub fn create_diagnostic_for_invalid_enum_type(
     node: Node,
 ) -> Diagnostic {
     // PORT: Go `opt.EnumMap()` is non-nil here (the caller found the enum map).
-    let names_of_type: Vec<String> = opt
-        .enum_map()
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-    let string_names = format_enum_type_keys(opt, names_of_type);
+    let names_of_type = opt.enum_map().expect("an enum option has a map").keys();
+    let string_names = format_enum_type_keys(opt, names_of_type.collect());
     let opt_name = format!("--{}", opt.name);
     create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
         source_file,
@@ -28,10 +26,9 @@ pub fn create_diagnostic_for_invalid_enum_type(
 }
 
 // Go: tsoptions/errors.go:21 formatEnumTypeKeys
-fn format_enum_type_keys(opt: &CommandLineOption, mut keys: Vec<String>) -> String {
-    if let Some(deprecated_keys) = opt.deprecated_keys() {
-        keys.retain(|key| !deprecated_keys.contains(key.as_str()));
-    }
+fn format_enum_type_keys(opt: &CommandLineOption, mut keys: Vec<&str>) -> String {
+    let deprecated_keys = opt.deprecated_keys();
+    keys.retain(|key| !deprecated_keys.contains(key));
     format!("'{}'", keys.join("', '"))
 }
 
@@ -50,7 +47,7 @@ pub fn get_compiler_option_value_type_string(option: &CommandLineOption) -> Stri
             )
         }
         CommandLineOptionKind::LIST => "Array".to_string(),
-        _ => option.kind.0.to_string(),
+        _ => option.kind.as_str().to_string(),
     }
 }
 
@@ -97,7 +94,7 @@ pub fn create_unknown_option_error(
     if let Some(alternate_mode) = alternate_mode
         && let Some(options_name_map) = alternate_mode.options_name_map
     {
-        let other_option = options_name_map.get(&super::decls::strings_to_lower(unknown_option));
+        let other_option = options_name_map.get(&strings::to_lower(unknown_option));
         if let Some(other_option) = other_option {
             // tscbuildoption
             let mut diagnostic = alternate_mode.diagnostic;
@@ -191,7 +188,6 @@ pub fn extra_key_did_you_mean_diagnostics(s: &str) -> Option<&'static Message> {
 // ---------------------------------------------------------------------------
 
 // Go: tsoptions/diagnostics.go:9 DidYouMeanOptionsDiagnostics
-#[derive(Debug)]
 pub struct DidYouMeanOptionsDiagnostics {
     pub alternate_mode: Option<AlternateModeDiagnostics>,
     pub option_declarations: &'static [&'static CommandLineOption],
@@ -200,7 +196,6 @@ pub struct DidYouMeanOptionsDiagnostics {
 }
 
 // Go: tsoptions/diagnostics.go:16 AlternateModeDiagnostics
-#[derive(Debug)]
 pub struct AlternateModeDiagnostics {
     pub diagnostic: &'static Message,
     pub options_name_map: Option<&'static NameMap>,
@@ -210,7 +205,6 @@ pub struct AlternateModeDiagnostics {
 // PORT: Go `optionsNameMap` and `optionsNameMapOnce` are never read or set
 // in the pinned source. `options_name_map` stays `None` and the `sync.Once`
 // is dropped.
-#[derive(Debug)]
 pub struct ParseCommandLineWorkerDiagnostics {
     pub did_you_mean: DidYouMeanOptionsDiagnostics,
     pub options_name_map: Option<&'static NameMap>,

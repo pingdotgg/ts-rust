@@ -39,14 +39,16 @@
 //! The compile path (`program::with_type_checker_for_file`, the worker
 //! pool) is separate and does not change.
 
+use super::fast_check::Split;
 use super::*;
-use crate::emitter::emitter::{EmitOnly, Emitter};
-use crate::emitter::program_emit::{EmitOptions, EmitResult, combine_emit_results};
+use crate::emitter::emitter::EmitOnly;
+use crate::emitter::program_emit::{
+    EmitOptions, EmitResult, EmitterOptions, combine_emit_results, emit_source_file,
+};
 use crate::frontend::compiler::{CompilerHost, NewProgram, ProgramOptions};
 use crate::frontend::module;
 use crate::frontend::outputpaths::ForceEmitPaths;
-use crate::frontend::parser::ParsedSourceFile;
-use crate::frontend::tspath;
+use crate::frontend::tspath::{self, Path};
 use crate::gostd::Context;
 use std::cell::{Cell, OnceCell};
 
@@ -65,7 +67,7 @@ impl Release {
         Release(Some(Box::new(f)))
     }
 
-    // Go: compiler/checkerpool.go:495 noop
+    // Go: compiler/checkerpool.go:536 noop
     pub fn noop() -> Release {
         Release(None)
     }
@@ -80,7 +82,7 @@ impl Release {
 impl Drop for Release {
     fn drop(&mut self) {
         if let Some(f) = self.0.take() {
-            f();
+            in_drop(f);
         }
     }
 }
@@ -122,17 +124,16 @@ struct ProgramCheckers {
     /// The host of the load that made the files of `program`: its own host
     /// after `new_program` or an update that loads again, and the old
     /// program's load host after an update that clones. The processed
-    /// files keep the resolver of the load, which reads that host's file
-    /// system after the load too (`GetPackageScopeForPath`).
-    // PORT: since ts#64519 Go keeps no resolver: `Program.newResolver`
-    // reads the program's own host. The module part of ts#64519
-    // (`module.ResolutionData`) is not ported yet, so the port keeps the
-    // load host until then.
+    /// files keep the resolver of the load, and it keeps this host.
+    // PORT: since ts#64519 Go keeps no resolver: `Program.newResolver` makes
+    // one on the program's own host. The port does so too, but it keeps the
+    // load's resolver for its lists of package.json lookups
+    // (`NewProgram::package_json_cache_entries`).
     load_host: Rc<dyn CompilerHost>,
 }
 
 thread_local! {
-    // Go: checker/checker.go:586 nextCheckerID
+    // Go: checker/checker.go:594 nextCheckerID
     // PORT: every language-service checker is made on the dispatch thread,
     // so the Go atomic is a thread-local counter.
     static NEXT_CHECKER_ID: Cell<u32> = const { Cell::new(0) };
@@ -244,64 +245,22 @@ fn program_checkers(p: &NewProgram) -> Rc<ProgramCheckers> {
         .expect("program was not made by ls_program::new_program, or it is released")
 }
 
+pub use super::go_frontend::ask_for_symlink_cache;
+
 /// The program version of `p`.
 pub fn program_version(p: &NewProgram) -> &'static GoProgram {
     program_checkers(p).version
 }
 
-/// Not in Go: true when the tables of `version` started from those of the
-/// version it was updated from, because its frontend program replaced files
-/// of that one in place (Go `ReuseProgram`, editfast1); false when they were
-/// built from its files alone. Tests pin the path with it.
-pub fn version_tables_reused(version: &'static GoProgram) -> bool {
-    held_tables(version)
-        .go
-        .as_ref()
-        .is_some_and(|go| go.from_old_tables)
-}
-
-/// The parsed file whose root is `file`, from any program made here that
-/// is not released, or None. Go `*ast.SourceFile` is one object in every
-/// program that has it; here the programs hold the `ParsedSourceFile`.
-/// A file that is not published yet (Go `parser.ParseSourceFile` outside a
-/// program) has the parse that `program::note_parsed_source_file` recorded
-/// on this thread, and so does such a file after a publish that gave it no
-/// program.
-pub fn parsed_source_file(file: Node) -> Option<Rc<ParsedSourceFile>> {
-    if !crate::ast::is_published(file.file_index()) {
-        return super::go_frontend::unpublished_parsed_source_file(file.file_index())
-            .filter(|parsed| parsed.root == file);
-    }
-    program_parsed_source_file(file)
-        // PORT: bump B 2c config hand-off (api ext battery,
-        // `getConfigSourceFile` event 3): the root config that the project
-        // system parsed (Go `tsoptions.NewTsconfigSourceFileFromFilePath`).
-        .or_else(|| {
-            super::go_frontend::published_outside_parsed_source_file(file.file_index())
-                .filter(|parsed| parsed.root == file)
+/// The parsed file whose root is `file`, from a program made here that is
+/// not released. None for a file that no such program has. Tests use it.
+pub fn program_parsed_source_file(file: Node) -> Option<Arc<SourceFile>> {
+    let parsed = crate::ast::try_go_file(file.file_index())?;
+    PROGRAM_CHECKERS.with(|programs| {
+        programs.borrow().values().find_map(|checkers| {
+            let found = checkers.program.get_source_file_by_path(parsed.path())?;
+            (found.root == file).then_some(found)
         })
-}
-
-/// `parsed_source_file` for a file of a program made here that is not
-/// released: None for a file that no such program has, also when this
-/// thread has its parse from outside a program.
-// PORT: Go sets `SourceFile.Hash` only for the files of the language
-// server programs (project/parsecache.go `NewParseCache`,
-// project/compilerhost.go `GetContentMappedSourceFiles`). The api encoder
-// (`source_file_content_hash`) uses this to write Hash 0 for other parses.
-pub fn program_parsed_source_file(file: Node) -> Option<Rc<ParsedSourceFile>> {
-    let go_file = crate::ast::try_go_file(file.file_index())?;
-    let path = tspath::Path(go_file.info.path.clone());
-    let programs: Vec<Rc<NewProgram>> = PROGRAM_CHECKERS.with(|programs| {
-        programs
-            .borrow()
-            .values()
-            .map(|checkers| Rc::clone(&checkers.program))
-            .collect()
-    });
-    programs.into_iter().find_map(|p| {
-        p.get_source_file_by_path(&path)
-            .filter(|parsed| parsed.root == file)
     })
 }
 
@@ -376,7 +335,7 @@ impl Drop for ProgramGuard {
         });
         crate::core::set_thread_program(current);
         if !still_entered && !is_held(self.version) {
-            release_if_pending(self.version);
+            in_drop(|| release_if_pending(self.version));
         }
     }
 }
@@ -429,7 +388,7 @@ impl Drop for ProgramHold {
             last
         });
         if last && !is_entered(self.version) {
-            release_if_pending(self.version);
+            in_drop(|| release_if_pending(self.version));
         }
     }
 }
@@ -462,7 +421,7 @@ fn release_if_pending(version: &'static GoProgram) {
 // Program construction and release
 // ---------------------------------------------------------------------------
 
-// Go: compiler/program.go:314 NewProgram
+// Go: compiler/program.go:322 NewProgram
 // PORT: Go `opts.CreateCheckerPool` is the `create_checker_pool` argument.
 // The program does not keep it (ts#64519).
 // The frontend program parses with no current program, then becomes a
@@ -484,10 +443,10 @@ pub fn new_program(
     p
 }
 
-// Go: compiler/program.go:336 UpdateProgram
+// Go: compiler/program.go:354 UpdateProgram
 // PORT: `NewProgram::update_program` builds the new program. It
-// becomes a program version that shares the unchanged file versions of
-// `p`, and gets its checker pool here. Since ts#64519 the new program uses
+// becomes a program version that shares the unchanged files of `p`, and
+// gets its checker pool here. Since ts#64519 the new program uses
 // `create_checker_pool` as given (`None` is the compiler pool), not the one
 // of `p`. `create_module_resolver` goes to `NewProgram::update_program`; a
 // Go nil `createModuleResolver` is `None` (ts#64299).
@@ -497,7 +456,7 @@ pub fn update_program(
     new_host: Rc<dyn CompilerHost>,
     create_checker_pool: Option<CreateCheckerPool>,
     create_module_resolver: Option<Rc<dyn Fn(module::ResolverOptions) -> Rc<dyn module::Resolver>>>,
-) -> (Rc<NewProgram>, Option<Rc<ParsedSourceFile>>, bool) {
+) -> (Rc<NewProgram>, Option<Arc<SourceFile>>, bool) {
     let old = PROGRAM_CHECKERS.with(|programs| programs.borrow().get(&program_key(p)).cloned());
     let (result, new_file, reused) = {
         let _scope = crate::core::enter_program(None);
@@ -570,7 +529,7 @@ fn release_now(key: usize) {
     crate::ast::free_synthetic_owner(version.id);
 }
 
-// Go: compiler/program.go:456 initCheckerPool
+// Go: compiler/program.go:472 initCheckerPool
 // PORT: `load_host` is not in Go (`ProgramCheckers::load_host`). Go ts#64519
 // passes the factory as an argument and does not keep it.
 fn init_checker_pool(
@@ -610,13 +569,7 @@ fn init_checker_pool(
     });
 }
 
-// Go: compiler/program.go:471 GetCheckerPool
-// GetCheckerPool returns the checker pool associated with this program.
-pub fn get_checker_pool(p: &NewProgram) -> Rc<dyn CheckerPool> {
-    program_checkers(p).checker_pool.clone()
-}
-
-// Go: checker/checker.go:936 NewChecker (the checker id)
+// Go: checker/checker.go:950 NewChecker (the checker id)
 // PORT: Go `NewChecker(program, tracer)` also returns the checker mutex; a
 // pool here holds `Rc<RefCell<Checker>>` and the borrow is the lock. The
 // tracer is dropped. Go `program.BindSourceFiles()` runs inside
@@ -633,24 +586,6 @@ pub fn new_checker(p: &NewProgram) -> Checker {
 pub fn new_checker_for_version(version: &'static GoProgram) -> Checker {
     let _program = enter_version(version);
     Checker::new(next_checker_index())
-}
-
-/// `new_checker` for the API's persistent checker
-/// (`project::checkerpool` `get_persistent_checker`). Its symbol arena
-/// copies the binder lineage as it is when the checker is made
-/// (`program::lineage_for_checker`), not the program's older copy
-/// (`program::bound_symbols`), which can still hold the chunks of versions
-/// that died after the program bound.
-// PORT: Go's API hands a symbol of any project to this checker
-// (api/session.go:2439 handleGetTypeOfSymbol), and a Go checker reads
-// `node.Symbol()` of every bound file. A port checker reads the lineage ids
-// of its copy, and `api::checker_symbol` catches it up to the lineage
-// (`program::catch_up_checker`) before a symbol of another checker enters
-// it. Lineage ids are global, so its reads of its own files do not change.
-pub fn new_api_checker(p: &NewProgram) -> Checker {
-    let _program = enter_version(program_version(p));
-    crate::program::bind_all();
-    Checker::with_symbols(next_checker_index(), crate::program::lineage_for_checker())
 }
 
 /// The next checker index (`Checker::new`): Go `nextCheckerID.Add(1) - 1`.
@@ -723,7 +658,7 @@ pub const CHECKER_ASSOCIATION_BALANCE_PENALTY_MULTIPLIER: i64 = 16;
 pub const CHECKER_ASSOCIATION_PRIORITIZED_SOURCE_PENALTY: i64 = 12;
 pub const CHECKER_ASSOCIATION_STRONG_BALANCE_MIN_CHECKER_COUNT: usize = 4;
 
-// Go: compiler/checkerpool.go:110 checkerAssociationPolicy
+// Go: compiler/checkerpool.go:111 checkerAssociationPolicy
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CheckerAssociationPolicy {
     pub prioritize_source_files: bool,
@@ -731,7 +666,7 @@ pub struct CheckerAssociationPolicy {
     pub balance_penalty_multiplier: i64,
 }
 
-// Go: compiler/checkerpool.go:133 getCheckerAssociationPolicy
+// Go: compiler/checkerpool.go:134 getCheckerAssociationPolicy
 // getCheckerAssociationPolicy selects one of three calibrated regimes:
 //
 //  1. Source-dominated, any checker count:
@@ -774,7 +709,7 @@ pub fn get_checker_association_policy(
     }
 }
 
-// Go: compiler/checkerpool.go:166 getCheckerAssociationsInOrder
+// Go: compiler/checkerpool.go:167 getCheckerAssociationsInOrder
 // getCheckerAssociationsInOrder partitions the import graph using a weighted adaptation
 // of FENNEL's streaming graph-partitioning objective with gamma = 3/2. Each file
 // is placed where it has the most already-placed neighbors, minus the incremental
@@ -873,7 +808,7 @@ pub fn get_checker_associations_in_order(
         .collect()
 }
 
-// Go: compiler/checkerpool.go:241 getCheckerAssociationOrder
+// Go: compiler/checkerpool.go:242 getCheckerAssociationOrder
 // getCheckerAssociationOrder places source files before declarations and
 // orders each group by descending estimated work. This exposes expensive semantic
 // roots early, when all checker loads are still available. Returning nil preserves
@@ -904,13 +839,13 @@ pub fn get_checker_association_order(
     Some(file_order)
 }
 
-// Go: compiler/checkerpool.go:263 getCheckerAssociationBaseWeight
+// Go: compiler/checkerpool.go:264 getCheckerAssociationBaseWeight
 #[must_use]
 pub fn get_checker_association_base_weight(node_count: i64, text_length: i64) -> i64 {
     (node_count + text_length / CHECKER_ASSOCIATION_TEXT_WEIGHT_DIVISOR).max(1)
 }
 
-// Go: compiler/checkerpool.go:276 shouldPrioritizeSourceFiles
+// Go: compiler/checkerpool.go:277 shouldPrioritizeSourceFiles
 // shouldPrioritizeSourceFiles reports whether all declaration-file base work is at
 // most half of one average checker load:
 //
@@ -929,7 +864,7 @@ pub fn should_prioritize_source_files(
     declaration_weight * checker_count as i64 * 2 <= total_weight
 }
 
-// Go: compiler/checkerpool.go:287 getCheckerAssociationWeights
+// Go: compiler/checkerpool.go:288 getCheckerAssociationWeights
 // getCheckerAssociationWeights combines local syntax work with syntactic import
 // fanout. One import unit is totalBaseWeight / totalImports, so imports collectively
 // contribute approximately the same vertex weight as syntax. Syntactic imports are
@@ -959,189 +894,234 @@ pub fn get_checker_association_weights(base_weights: &[i64], import_counts: &[i6
 /// The checker index of each file of `program.files`, in file order: the
 /// association part of Go `checkerPool.createCheckers` (#4313). The compile
 /// path pool (`program::create_checkers`) uses it too, through
-/// `take_checker_associations`.
-// Go: compiler/checkerpool.go:367 (*checkerPool).createCheckers (the associations)
+/// `take_checker_split`.
+// Go: compiler/checkerpool.go:383 (*checkerPool).createCheckers (the associations)
 #[must_use]
 pub fn get_checker_associations(program: &NewProgram, checker_count: usize) -> Vec<usize> {
-    let files = &program.files;
-    if checker_count <= 1 {
-        return vec![0; files.len()];
-    }
-    let sizes: Vec<SplitSize> = files.iter().map(|file| SplitSize::of(file)).collect();
-    checker_associations_of(&sizes, &get_import_adjacency(program), checker_count)
+    SplitInputs::of(program).associations(checker_count, |resolved| {
+        program.get_source_file_for_resolved_module(resolved)
+    })
 }
 
-/// What the checker split reads of a file: Go `NodeCount`, `len(Text())`,
-/// `len(Imports())` and `IsDeclarationFile`.
-#[derive(Clone, Copy)]
-struct SplitSize {
-    node_count: i64,
-    text_len: i64,
-    imports: i64,
-    is_declaration_file: bool,
-}
-
-impl SplitSize {
-    fn of(file: &ParsedSourceFile) -> Self {
-        SplitSize {
-            node_count: file.node_count as i64,
-            text_len: file.text.len() as i64,
-            imports: file.imports.len() as i64,
-            is_declaration_file: file.is_declaration_file,
-        }
-    }
-}
-
-/// The associations of `get_checker_associations` for files of sizes
-/// `sizes` with the import graph `adjacent_files` (`get_import_adjacency`).
-fn checker_associations_of(
-    sizes: &[SplitSize],
-    adjacent_files: &[Vec<usize>],
-    checker_count: usize,
-) -> Vec<usize> {
-    let mut base_weights: Vec<i64> = Vec::with_capacity(sizes.len());
-    let mut import_counts: Vec<i64> = Vec::with_capacity(sizes.len());
-    let mut is_declaration_file: Vec<bool> = Vec::with_capacity(sizes.len());
-    let mut total_base_weight: i64 = 0;
-    let mut declaration_base_weight: i64 = 0;
-    for size in sizes {
-        let base_weight = get_checker_association_base_weight(size.node_count, size.text_len);
-        total_base_weight += base_weight;
-        if size.is_declaration_file {
-            declaration_base_weight += base_weight;
-        }
-        base_weights.push(base_weight);
-        import_counts.push(size.imports);
-        is_declaration_file.push(size.is_declaration_file);
-    }
-    let policy =
-        get_checker_association_policy(total_base_weight, declaration_base_weight, checker_count);
-    if policy.source_file_weight_multiplier != 1 {
-        // Apply this before import normalization. The policy intentionally
-        // increases both source-file work and the normalized import unit.
-        for (base_weight, &declaration) in base_weights.iter_mut().zip(&is_declaration_file) {
-            if !declaration {
-                *base_weight *= policy.source_file_weight_multiplier;
-            }
-        }
-    }
-    let file_weights = get_checker_association_weights(&base_weights, &import_counts);
-    let file_order = get_checker_association_order(
-        &file_weights,
-        &is_declaration_file,
-        policy.prioritize_source_files,
-    );
-    get_checker_associations_in_order(
-        &file_weights,
-        adjacent_files,
-        file_order.as_deref(),
-        checker_count,
-        policy.balance_penalty_multiplier,
-    )
-}
-
-/// What `start_checker_associations` copied of a program to make its split
-/// on another thread.
+/// What the checker split reads of a program, for any thread.
 struct SplitInputs {
-    sizes: Vec<SplitSize>,
-    /// The path of each program file.
-    paths: Vec<String>,
-    /// The program file index of each other path of `files_by_path` (the
-    /// package dedup redirects), or None for a file that is not a program
-    /// file.
-    redirects: Vec<(String, Option<usize>)>,
-    resolved_modules: Arc<FxHashMap<tspath::Path, module::ModeAwareCache<Arc<ResolvedModule>>>>,
-    checker_count: usize,
+    files: Arc<Vec<Arc<SourceFile>>>,
+    files_by_path: Arc<FxHashMap<Path, Arc<SourceFile>>>,
+    resolved_modules: Arc<FxHashMap<Path, module::ModeAwareCache<Arc<ResolvedModule>>>>,
 }
 
 impl SplitInputs {
-    /// Copies what the split of `program` with `checker_count` checkers
-    /// reads. The program has no project reference redirects
-    /// (`start_checker_associations`).
-    fn of(program: &NewProgram, checker_count: usize) -> SplitInputs {
-        let files = &program.files;
-        let by_path = program.files_by_path();
-        // Every program file path is in `files_by_path` (`collect_files`), so
-        // with as many paths as files there is no other path.
-        let redirects = if by_path.len() > files.len() {
-            let file_indices: FxHashMap<usize, usize> = files
-                .iter()
-                .enumerate()
-                .map(|(i, file)| (file.store, i))
-                .collect();
-            by_path
-                .iter()
-                .map(|(path, file)| (path.0.clone(), file_indices.get(&file.store).copied()))
-                .collect()
-        } else {
-            Vec::new()
-        };
+    fn of(program: &NewProgram) -> Self {
+        let files = &program.processed_files;
         SplitInputs {
-            sizes: files.iter().map(|file| SplitSize::of(file)).collect(),
-            paths: files.iter().map(|file| file.path().0.clone()).collect(),
-            redirects,
-            resolved_modules: Arc::clone(&program.processed_files.resolved_modules),
+            files: Arc::clone(&files.files),
+            files_by_path: Arc::clone(&files.files_by_path),
+            resolved_modules: Arc::clone(&files.resolved_modules),
+        }
+    }
+
+    /// `get_checker_associations`. `redirect` finds the program file of a
+    /// resolution whose path is not in `files_by_path`.
+    fn associations(
+        &self,
+        checker_count: usize,
+        redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
+    ) -> Vec<usize> {
+        self.associations_of(checker_count, || self.imports(redirect))
+    }
+
+    /// `associations` for the program files that each file imports.
+    fn associations_of(
+        &self,
+        checker_count: usize,
+        imports: impl FnOnce() -> Vec<Vec<usize>>,
+    ) -> Vec<usize> {
+        let files = &*self.files;
+        if checker_count <= 1 {
+            return vec![0; files.len()];
+        }
+        let mut base_weights: Vec<i64> = Vec::with_capacity(files.len());
+        let mut import_counts: Vec<i64> = Vec::with_capacity(files.len());
+        let mut is_declaration_file: Vec<bool> = Vec::with_capacity(files.len());
+        let mut total_base_weight: i64 = 0;
+        let mut declaration_base_weight: i64 = 0;
+        for file in files {
+            let text_length = crate::scanner_util::go_text_len(&file.text);
+            let base_weight =
+                get_checker_association_base_weight(file.node_count as i64, text_length as i64);
+            total_base_weight += base_weight;
+            if file.is_declaration_file {
+                declaration_base_weight += base_weight;
+            }
+            base_weights.push(base_weight);
+            import_counts.push(file.imports.len() as i64);
+            is_declaration_file.push(file.is_declaration_file);
+        }
+        let policy = get_checker_association_policy(
+            total_base_weight,
+            declaration_base_weight,
             checker_count,
-        }
-    }
-
-    /// `get_checker_associations` of the program that these inputs were
-    /// copied from.
-    fn associations(&self) -> Vec<usize> {
-        checker_associations_of(&self.sizes, &self.adjacency(), self.checker_count)
-    }
-
-    /// `get_import_adjacency` of the program that these inputs were copied
-    /// from, with the same lists in the same order.
-    fn adjacency(&self) -> Vec<Vec<usize>> {
-        let mut index_by_path: FxHashMap<&str, Option<usize>> = FxHashMap::with_capacity_and_hasher(
-            self.paths.len() + self.redirects.len(),
-            Default::default(),
         );
-        for (i, path) in self.paths.iter().enumerate() {
-            index_by_path.insert(path, Some(i));
-        }
-        for (path, index) in &self.redirects {
-            index_by_path.insert(path, *index);
-        }
-        let mut adjacent_files: Vec<Vec<usize>> = vec![Vec::new(); self.paths.len()];
-        for (file_index, path) in self.paths.iter().enumerate() {
-            let Some(resolved_modules) = self.resolved_modules.get(path.as_str()) else {
-                continue;
-            };
-            for resolved in resolved_modules.values() {
-                if !resolved.is_resolved() {
-                    continue;
+        if policy.source_file_weight_multiplier != 1 {
+            // Apply this before import normalization. The policy intentionally
+            // increases both source-file work and the normalized import unit.
+            for (base_weight, &declaration) in base_weights.iter_mut().zip(&is_declaration_file) {
+                if !declaration {
+                    *base_weight *= policy.source_file_weight_multiplier;
                 }
-                // A path that is not in `files_by_path` finds no file
-                // (`get_source_file_for_resolved_module`): the program has no
-                // project reference redirects (`start_checker_associations`).
-                let Some(&imported_index) = index_by_path.get(resolved.resolved_path.as_str())
-                else {
-                    continue;
-                };
-                let Some(imported_index) = imported_index else {
-                    continue;
-                };
-                if imported_index == file_index {
-                    continue;
-                }
+            }
+        }
+        let file_weights = get_checker_association_weights(&base_weights, &import_counts);
+        let adjacent_files = self.import_adjacency(imports());
+        let file_order = get_checker_association_order(
+            &file_weights,
+            &is_declaration_file,
+            policy.prioritize_source_files,
+        );
+        get_checker_associations_in_order(
+            &file_weights,
+            &adjacent_files,
+            file_order.as_deref(),
+            checker_count,
+            policy.balance_penalty_multiplier,
+        )
+    }
+
+    // Go: compiler/checkerpool.go:444 (*checkerPool).getImportAdjacency
+    // getImportAdjacency returns an undirected import graph represented by file
+    // index. A directed import from A to B makes both files adjacent because either
+    // file can benefit from sharing checker caches with the other.
+    // PORT: Go ranges over the resolution map in random order; the order of a
+    // list does not change the associations, only its length and contents do.
+    fn import_adjacency(&self, imports: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+        let mut adjacent_files: Vec<Vec<usize>> = vec![Vec::new(); self.files.len()];
+        for (file_index, imports) in imports.into_iter().enumerate() {
+            for imported_index in imports {
                 adjacent_files[file_index].push(imported_index);
                 adjacent_files[imported_index].push(file_index);
             }
         }
         adjacent_files
     }
+
+    /// The other program files that each file imports, in the order of its
+    /// resolutions.
+    fn imports(
+        &self,
+        redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
+    ) -> Vec<Vec<usize>> {
+        let files = &*self.files;
+        let file_indices: FxHashMap<usize, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(i, file)| (file.id(), i))
+            .collect();
+        let imports_of = |(file_index, file): (usize, &Arc<SourceFile>)| {
+            let resolved_modules = self.resolved_modules.get(file.path());
+            resolved_modules
+                .into_iter()
+                .flat_map(|resolved_modules| resolved_modules.values())
+                .filter(|resolved| resolved.is_resolved())
+                .filter_map(|resolved| {
+                    // Go `GetSourceFileForResolvedModule`.
+                    // PERF: no `Arc` clone of a file in `files_by_path`.
+                    let id = match self.files_by_path.get(&resolved.resolved_path) {
+                        Some(imported_file) => imported_file.id(),
+                        None => redirect(resolved)?.id(),
+                    };
+                    file_indices.get(&id).copied()
+                })
+                .filter(|&imported_index| imported_index != file_index)
+                .collect()
+        };
+        files.iter().enumerate().map(imports_of).collect()
+    }
 }
+
+/// True when a resolution whose path is no program file can name one. Only the
+/// program finds it.
+fn has_redirects(program: &NewProgram) -> bool {
+    let mapper = program.mapper();
+    !mapper.source_to_project_reference.is_empty()
+        || !mapper.output_dts_to_project_reference.is_empty()
+        || !mapper.realpath_dts_to_source.borrow().is_empty()
+}
+
+/// The checker that Go gives each file of a program in fast mode.
+// PORT: not in Go.
+// PERF: few programs need it, so the first question makes it, on any thread.
+#[derive(Default)]
+pub(super) struct GoSplit {
+    /// The program, and the files that each file imports when only the program
+    /// knows them (`has_redirects`).
+    inputs: OnceLock<(SplitInputs, Option<Vec<Vec<usize>>>)>,
+    /// The number of checkers of Go.
+    checker_count: OnceLock<usize>,
+    checkers: OnceLock<Vec<usize>>,
+}
+
+impl GoSplit {
+    /// `checker_count`: the one of Go.
+    pub fn plan(&self, program: &NewProgram, checker_count: usize) {
+        self.checker_count.get_or_init(|| checker_count);
+        self.inputs.get_or_init(|| {
+            let inputs = SplitInputs::of(program);
+            let redirect =
+                |resolved: &ResolvedModule| program.get_source_file_for_resolved_module(resolved);
+            let imports = has_redirects(program).then(|| inputs.imports(redirect));
+            (inputs, imports)
+        });
+    }
+
+    pub fn checker_count(&self) -> usize {
+        *self.checker_count.get().expect("a program in fast mode")
+    }
+
+    /// In the order of the files.
+    pub fn checkers(&self) -> &[usize] {
+        (self.checkers).get_or_init(|| self.split(self.checker_count()))
+    }
+
+    /// As `checkers`, for Go with `--checkers count`.
+    pub fn split(&self, count: usize) -> Vec<usize> {
+        let (inputs, imports) = self.inputs.get().expect("a program in fast mode");
+        let count = super::limit_checkers(count as i64, inputs.files.len());
+        match imports {
+            Some(imports) => inputs.associations_of(count, || imports.clone()),
+            None => inputs.associations(count, |_| None),
+        }
+    }
+}
+
+/// The work of each file in fast mode. `skip_lib_check`: the check skips
+/// declaration files.
+fn fast_weights(files: &[Arc<SourceFile>], skip_lib_check: bool) -> Vec<u64> {
+    let (base_weights, import_counts): (Vec<i64>, Vec<i64>) = files
+        .iter()
+        .map(|file| {
+            if skip_lib_check && file.is_declaration_file {
+                return (0, 0);
+            }
+            let (nodes, text) = (file.node_count as i64, file.text.len() as i64);
+            let weight = get_checker_association_base_weight(nodes, text);
+            (weight, file.imports.len() as i64)
+        })
+        .unzip();
+    let weights = get_checker_association_weights(&base_weights, &import_counts);
+    weights.into_iter().map(|weight| weight as u64).collect()
+}
+
+/// The checker of each program file, and the rest of the split of fast mode.
+type CheckerSplit = (Vec<usize>, Option<Split>);
 
 /// A checker split that a thread makes ahead of the checker pool
 /// (`start_checker_associations`).
 struct PendingSplit {
-    /// The resolutions of the program, which identify it.
-    resolved_modules: Arc<FxHashMap<tspath::Path, module::ModeAwareCache<Arc<ResolvedModule>>>>,
-    files: usize,
+    /// Go `Program.files`, which identifies the program.
+    files: Arc<Vec<Arc<SourceFile>>>,
     checker_count: usize,
     split: std::thread::JoinHandle<Vec<usize>>,
+    threads: Threads,
 }
 
 thread_local! {
@@ -1150,141 +1130,78 @@ thread_local! {
 }
 
 /// Starts `get_checker_associations` of `program` with the checker count of
-/// the pool on a thread of its own, from copies of what it reads, so that the split is ready when
-/// the checker pool asks for it (`take_checker_associations`). Go makes the
+/// the pool on a thread of its own, so that the split is ready when the
+/// checker pool asks for it (`take_checker_split`). Go makes the
 /// split after the checkers (checkerpool.go:382), and so does the pool; the
 /// split reads only the program files and their resolutions, which are
 /// known when the load ends.
 // PERF (serialgap1): `build_program` starts it for the program of a
-// one-program process, so the split runs beside the build and the bind:
-// VS Code 27 ms, Sentry 23 ms of the loading thread after the bind. Not
-// when the program has project reference redirects: a resolution that is
-// not a program file path can then name a program file, and only the
-// program finds it.
+// one-program process, so the split runs beside the bind: VS Code 27 ms,
+// Sentry 23 ms of the loading thread after the bind. Not when the program
+// has project reference redirects: a resolution that is not a program file
+// path can then name a program file, and only the program finds it.
 pub(super) fn start_checker_associations(program: &NewProgram) {
-    let files = &program.files;
-    // The count of `program::checker_count`. Fast mode picks its own.
-    if program.single_threaded()
-        || crate::fast_mode::enabled()
-        || crate::fast_mode::cost_split_enabled()
-        || cfg!(target_family = "wasm")
-    {
+    if cfg!(target_family = "wasm") {
         return;
     }
-    let checker_count = program
-        .options()
-        .checkers
-        .map_or(4, i64::from)
-        .min(files.len() as i64)
-        .min(256)
-        .max(1) as usize;
-    if checker_count <= 1 {
+    let checker_count = super::go_checker_count(program);
+    if checker_count <= 1 || has_redirects(program) {
         return;
     }
-    {
-        let mapper = program.mapper();
-        if !mapper.source_to_project_reference.is_empty()
-            || !mapper.output_dts_to_project_reference.is_empty()
-            || !mapper.realpath_dts_to_source.borrow().is_empty()
-        {
-            return;
-        }
-    }
-    let inputs = SplitInputs::of(program, checker_count);
+    let inputs = SplitInputs::of(program);
+    let files = Arc::clone(&inputs.files);
+    // With no thread, the pool makes the split.
+    let Ok(split) = std::thread::Builder::new()
+        .name("goport-split".to_string())
+        .spawn(crate::core::thread_main(move || {
+            inputs.associations(checker_count, |_| None)
+        }))
+    else {
+        return;
+    };
     let pending = PendingSplit {
-        resolved_modules: Arc::clone(&inputs.resolved_modules),
-        files: files.len(),
+        files,
         checker_count,
-        split: match std::thread::Builder::new()
-            .name("goport-split".to_string())
-            .spawn(move || inputs.associations())
-        {
-            Ok(split) => split,
-            Err(_) => return,
-        },
+        split,
+        threads: Threads::default(),
     };
     PENDING_SPLIT.with(|slot| *slot.borrow_mut() = Some(pending));
 }
 
-/// `get_checker_associations(program, checker_count)`: the split that
-/// `start_checker_associations` started for the same program and count,
-/// else made now.
-#[must_use]
-pub fn take_checker_associations(program: &NewProgram, checker_count: usize) -> Vec<usize> {
+/// `get_checker_associations(program, checker_count)`, or the split of fast
+/// mode: the one that `start_checker_associations` started for the same
+/// program and count, else made now.
+pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> CheckerSplit {
     let pending = PENDING_SPLIT.with(|slot| slot.borrow_mut().take());
+    // Fast mode needs only what the load has found.
+    if crate::fast_mode::enabled() {
+        let split = Split {
+            weights: fast_weights(&program.files, program.options().skip_lib_check.is_true()),
+            imports: Arc::clone(&program.processed_files.import_graph),
+            workers: checker_count,
+            threads: Threads::default(),
+        };
+        // The check of a file gives it to the worker that checks it.
+        let checkers = (0..program.files.len()).map(|i| i % checker_count);
+        return (checkers.collect(), Some(split));
+    }
     if let Some(pending) = pending
-        && Arc::ptr_eq(
-            &pending.resolved_modules,
-            &program.processed_files.resolved_modules,
-        )
-        && pending.files == program.files.len()
+        && Arc::ptr_eq(&pending.files, &program.processed_files.files)
         && pending.checker_count == checker_count
     {
-        return pending
-            .split
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let split = pending.split.join();
+        let checkers = split.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        return (checkers, None);
     }
-    get_checker_associations(program, checker_count)
+    (get_checker_associations(program, checker_count), None)
 }
 
-// Go: compiler/checkerpool.go:425 (*checkerPool).getImportAdjacency
-// getImportAdjacency returns an undirected import graph represented by file
-// index. A directed import from A to B makes both files adjacent because either
-// file can benefit from sharing checker caches with the other.
-// PORT: Go ranges over the resolution map in random order; the order of a
-// list does not change the associations, only its length and contents do.
-fn get_import_adjacency(program: &NewProgram) -> Vec<Vec<usize>> {
-    let files = &program.files;
-    let file_indices: FxHashMap<usize, usize> = files
-        .iter()
-        .enumerate()
-        .map(|(i, file)| (file.store, i))
-        .collect();
-    // PERF: the file index of each path of `files_by_path`, made once. An
-    // import whose path is there needs one lookup, with no copy of the file
-    // (Go looks up the file by path, then its index). Other imports take
-    // Go's way (`GetSourceFileForResolvedModule`).
-    let index_by_path: FxHashMap<&tspath::Path, Option<usize>> = program
-        .files_by_path()
-        .iter()
-        .map(|(path, file)| (path, file_indices.get(&file.store).copied()))
-        .collect();
-    let mut adjacent_files: Vec<Vec<usize>> = vec![Vec::new(); files.len()];
-    for (file_index, file) in files.iter().enumerate() {
-        let Some(resolved_modules) = program.processed_files.resolved_modules.get(file.path())
-        else {
-            continue;
-        };
-        for resolved in resolved_modules.values() {
-            if !resolved.is_resolved() {
-                continue;
-            }
-            let imported_index = match index_by_path.get(&resolved.resolved_path) {
-                Some(&imported_index) => imported_index,
-                None => program
-                    .get_source_file_for_resolved_module(resolved)
-                    .and_then(|imported_file| file_indices.get(&imported_file.store).copied()),
-            };
-            let Some(imported_index) = imported_index else {
-                continue;
-            };
-            if imported_index == file_index {
-                continue;
-            }
-            adjacent_files[file_index].push(imported_index);
-            adjacent_files[imported_index].push(file_index);
-        }
-    }
-    adjacent_files
-}
-
-// Go: compiler/checkerpool.go:305 newCheckerPool
+// Go: compiler/checkerpool.go:306 newCheckerPool
 fn new_checker_pool(program: &Rc<NewProgram>) -> CompilerCheckerPool {
     new_checker_pool_with_tracing(program)
 }
 
-// Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing
+// Go: compiler/checkerpool.go:310 newCheckerPoolWithTracing
 // PORT: tracing is dropped.
 fn new_checker_pool_with_tracing(program: &Rc<NewProgram>) -> CompilerCheckerPool {
     let mut checker_count: i64 = 4;
@@ -1308,7 +1225,7 @@ fn new_checker_pool_with_tracing(program: &Rc<NewProgram>) -> CompilerCheckerPoo
 }
 
 impl CheckerPool for CompilerCheckerPool {
-    // Go: compiler/checkerpool.go:331 (*checkerPool).GetChecker
+    // Go: compiler/checkerpool.go:347 (*checkerPool).GetChecker
     // GetChecker implements CheckerPool. When file is non-nil, returns the checker
     // associated with that file; otherwise returns the first checker.
     // PORT: Go locks checker 0 and returns the unlock. The lock is the
@@ -1343,7 +1260,7 @@ impl CompilerCheckerPool {
             .expect("file is not in the program")
     }
 
-    // Go: compiler/checkerpool.go:346 (*checkerPool).getCheckerForFileNonExclusive
+    // Go: compiler/checkerpool.go:362 (*checkerPool).getCheckerForFileNonExclusive
     // getCheckerForFileNonExclusive returns the checker for the given file without locking.
     // This is only safe when the caller guarantees no concurrent access to the same checker,
     // e.g. for read-only operations like obtaining an emit resolver.
@@ -1353,7 +1270,7 @@ impl CompilerCheckerPool {
         (c, Release::noop())
     }
 
-    // Go: compiler/checkerpool.go:351 (*checkerPool).getCheckerForFileExclusive
+    // Go: compiler/checkerpool.go:367 (*checkerPool).getCheckerForFileExclusive
     // PORT: Go locks the checker and returns the unlock. The lock is the
     // caller's borrow, so the release does nothing.
     fn get_checker_for_file_exclusive(
@@ -1367,14 +1284,14 @@ impl CompilerCheckerPool {
         (c, Release::noop())
     }
 
-    // Go: compiler/checkerpool.go:362 (*checkerPool).getCheckerNonExclusive
+    // Go: compiler/checkerpool.go:378 (*checkerPool).getCheckerNonExclusive
     // getCheckerNonExclusive returns the first checker without locking.
     fn get_checker_non_exclusive(&self) -> (Rc<RefCell<Checker>>, Release) {
         self.create_checkers();
         (Rc::clone(self.checker(0)), Release::noop())
     }
 
-    // Go: compiler/checkerpool.go:367 (*checkerPool).createCheckers
+    // Go: compiler/checkerpool.go:383 (*checkerPool).createCheckers
     // PORT: Go `createCheckersOnce` is a flag. Go makes the checkers on a
     // WorkGroup; here they are made in index order, so their ids follow the
     // index.
@@ -1397,7 +1314,7 @@ impl CompilerCheckerPool {
         let _ = self.file_associations.set(file_associations);
     }
 
-    // Go: compiler/checkerpool.go:451 (*checkerPool).forEachCheckerParallel
+    // Go: compiler/checkerpool.go:470 (*checkerPool).forEachCheckerParallel
     // Runs `cb` for each checker in the pool concurrently, locking and unlocking checker mutexes as it goes,
     // making it safe to call `forEachCheckerParallel` from many threads simultaneously.
     // PORT: on the dispatch thread the checkers run one after another, in
@@ -1410,7 +1327,7 @@ impl CompilerCheckerPool {
         }
     }
 
-    // Go: compiler/checkerpool.go:464 (*checkerPool).GetGlobalDiagnostics
+    // Go: compiler/checkerpool.go:483 (*checkerPool).GetGlobalDiagnostics
     pub fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
         self.create_checkers();
         let mut global_diagnostics: Vec<Vec<Diagnostic>> = vec![Vec::new(); self.checkers.len()];
@@ -1420,7 +1337,7 @@ impl CompilerCheckerPool {
         sort_and_deduplicate_diagnostics(global_diagnostics.into_iter().flatten().collect())
     }
 
-    // Go: compiler/checkerpool.go:476 (*checkerPool).forEachCheckerGroupDo
+    // Go: compiler/checkerpool.go:495 (*checkerPool).forEachCheckerGroupDo (ts#64085)
     // forEachCheckerGroupDo runs one task per checker in parallel. Each task iterates
     // the provided files, processing only those assigned to its checker. Within each
     // checker's set, files are visited in their original order.
@@ -1433,6 +1350,13 @@ impl CompilerCheckerPool {
         single_threaded: bool,
         cb: &mut dyn FnMut(&mut Checker, usize, Node),
     ) {
+        if ctx.err().is_some() {
+            return;
+        }
+        bind_source_files(&self.program);
+        if ctx.err().is_some() {
+            return;
+        }
         self.create_checkers();
 
         let checker_count = self.checkers.len();
@@ -1443,6 +1367,9 @@ impl CompilerCheckerPool {
         for checker_idx in 0..checker_count {
             let mut checker = self.checker(checker_idx).borrow_mut();
             for (i, &file) in files.iter().enumerate() {
+                if ctx.err().is_some() {
+                    return;
+                }
                 if file_associations.get(&file.file_index()) == Some(&checker_idx) {
                     cb(&mut checker, i, file);
                 }
@@ -1455,14 +1382,10 @@ impl CompilerCheckerPool {
 // Program checker access (Go compiler/program.go:445-492)
 // ---------------------------------------------------------------------------
 
-// Go: compiler/program.go:600 BindSourceFiles
-// PORT: the Rust binder binds every file of the program version into one
-// arena (`program::bind_all`). A file version that an earlier version
-// bound is not bound again.
-// Go builds the include processor diagnostics at the first read, which in
-// the project system comes after this bind (project.go:598), so their file
-// format lines read the bound CommonJS indicator. They are built here, for
-// the checker threads (`go_frontend::fill_include_diagnostics`).
+// Go: compiler/program.go:661 BindSourceFiles
+// PORT: Go builds the include processor diagnostics at the first read. They
+// are built here, for the checker threads
+// (`go_frontend::fill_include_diagnostics`).
 pub fn bind_source_files(p: &NewProgram) {
     let _program = enter(p);
     bind_all();
@@ -1473,7 +1396,7 @@ pub fn bind_source_files(p: &NewProgram) {
 // until the returned release runs (see the module comment), so the caller
 // uses the checker with its program current.
 
-// Go: compiler/program.go:616 GetTypeChecker
+// Go: compiler/program.go:687 GetTypeChecker
 // Return the type checker associated with the program.
 pub fn get_type_checker(p: &NewProgram, ctx: &Context) -> (Rc<RefCell<Checker>>, Release) {
     let program = enter(p);
@@ -1485,7 +1408,7 @@ pub fn get_type_checker(p: &NewProgram, ctx: &Context) -> (Rc<RefCell<Checker>>,
     (checker, program.with_release(release))
 }
 
-// Go: compiler/program.go:623 ForEachCheckerParallel
+// Go: compiler/program.go:694 ForEachCheckerParallel
 pub fn for_each_checker_parallel(p: &NewProgram, cb: &mut dyn FnMut(usize, &mut Checker)) {
     let _program = enter(p);
     let checkers = program_checkers(p);
@@ -1494,7 +1417,7 @@ pub fn for_each_checker_parallel(p: &NewProgram, cb: &mut dyn FnMut(usize, &mut 
     }
 }
 
-// Go: compiler/program.go:633 GetTypeCheckerForFile
+// Go: compiler/program.go:704 GetTypeCheckerForFile
 // Return a checker for the given file. We may have multiple checkers in concurrent scenarios and this
 // method returns the checker that was tasked with checking the file. Note that it isn't possible to mix
 // types obtained from different checkers, so only non-type data (such as diagnostics or string
@@ -1513,7 +1436,7 @@ pub fn get_type_checker_for_file(
     (checker, program.with_release(release))
 }
 
-// Go: compiler/program.go:642 GetTypeCheckerForFileExclusive
+// Go: compiler/program.go:713 GetTypeCheckerForFileExclusive
 // Return a checker for the given file, locked to the current thread to prevent data races from multiple threads
 // accessing the same checker. The lock will be released when the `done` function is called.
 pub fn get_type_checker_for_file_exclusive(
@@ -1536,7 +1459,7 @@ pub fn get_type_checker_for_file_exclusive(
 //
 // PORT: the per-file bodies that already exist in program.rs for the
 // current program are called from here: `get_semantic_diagnostics_with_checker`
-// (Go program.go:1315 getSemanticDiagnosticsWithChecker),
+// (Go program.go:1676 getSemanticDiagnosticsWithChecker),
 // `get_bind_and_check_diagnostics_with_checker` (:1325),
 // `get_diagnostics_with_preceding_directives` (:1359),
 // `get_suggestion_diagnostics_with_checker` (:1410) and
@@ -1548,7 +1471,7 @@ fn source_file_nodes(p: &NewProgram) -> Vec<Node> {
     p.files.iter().map(|file| file.root).collect()
 }
 
-// Go: compiler/program.go:696 collectDiagnostics
+// Go: compiler/program.go:767 collectDiagnostics
 // collectDiagnostics collects diagnostics from a single file or all files.
 // If sourceFile is non-nil, returns diagnostics for just that file.
 // If sourceFile is nil, returns diagnostics for all files in the program.
@@ -1570,7 +1493,7 @@ fn collect_diagnostics(
     filter_and_sort_diagnostics(result)
 }
 
-// Go: compiler/program.go:707 collectDiagnosticsFromFiles
+// Go: compiler/program.go:778 collectDiagnosticsFromFiles (ts#64085)
 // PORT: Go runs the files on a WorkGroup. On the dispatch thread they run
 // one after another, in file order.
 fn collect_diagnostics_from_files(
@@ -1582,12 +1505,15 @@ fn collect_diagnostics_from_files(
 ) -> Vec<Vec<Diagnostic>> {
     let mut diagnostics: Vec<Vec<Diagnostic>> = vec![Vec::new(); source_files.len()];
     for (i, &file) in source_files.iter().enumerate() {
+        if ctx.err().is_some() {
+            break;
+        }
         diagnostics[i] = collect(ctx, file);
     }
     diagnostics
 }
 
-// Go: compiler/program.go:724 collectCheckerDiagnostics
+// Go: compiler/program.go:801 collectCheckerDiagnostics (ts#64085)
 // collectCheckerDiagnostics collects diagnostics from a single file or all files,
 // using a callback that receives the checker for each file. When the checker pool
 // supports grouped iteration (compiler pool), files are grouped by checker and
@@ -1599,12 +1525,19 @@ fn collect_checker_diagnostics(
     source_file: Node,
     collect: &mut dyn FnMut(&Context, &mut Checker, Node) -> Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
+    if ctx.err().is_some() {
+        return Vec::new();
+    }
     if source_file.is_some() {
         if skip_type_checking(p, source_file, false) {
             return Vec::new();
         }
         let (c, done) = get_type_checker_for_file_exclusive(p, ctx, source_file);
-        let result = collect(ctx, &mut c.borrow_mut(), source_file);
+        let result = if ctx.err().is_some() {
+            Vec::new()
+        } else {
+            collect(ctx, &mut c.borrow_mut(), source_file)
+        };
         done.call();
         // #4712
         return filter_and_sort_diagnostics(result);
@@ -1614,7 +1547,7 @@ fn collect_checker_diagnostics(
     filter_and_sort_diagnostics(diagnostics.into_iter().flatten().collect())
 }
 
-// Go: compiler/program.go:749 collectCheckerDiagnosticsFromFiles
+// Go: compiler/program.go:832 collectCheckerDiagnosticsFromFiles (ts#64085)
 // collectCheckerDiagnosticsFromFiles collects checker diagnostics for a list of files.
 // PORT: Go runs the files of an external pool on a WorkGroup. On the
 // dispatch thread they run one after another, in file order.
@@ -1637,18 +1570,23 @@ fn collect_checker_diagnostics_from_files(
         );
     } else {
         for (i, &file) in source_files.iter().enumerate() {
+            if ctx.err().is_some() {
+                break;
+            }
             if skip_type_checking(p, file, false) {
                 continue;
             }
             let (c, done) = checkers.checker_pool.get_checker(ctx, file);
-            diagnostics[i] = collect(ctx, &mut c.borrow_mut(), file);
+            if ctx.err().is_none() {
+                diagnostics[i] = collect(ctx, &mut c.borrow_mut(), file);
+            }
             done.call();
         }
     }
     diagnostics
 }
 
-// Go: compiler/program.go:772 GetSyntacticDiagnostics
+// Go: compiler/program.go:864 GetSyntacticDiagnostics (ts#65432)
 pub fn get_syntactic_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1669,6 +1607,9 @@ pub fn get_syntactic_diagnostics(
                 .chain(info.js_diagnostics.iter())
                 .cloned()
                 .collect();
+            diags.extend(
+                p.get_content_mapper_module_format_diagnostic(&crate::ast::source_file(file)),
+            );
             // For JS files that won't be checked by the checker (no checkJs/ts-check), we need
             // program-level syntactic checks that require compiler options. This mirrors Strada's
             // getJSSyntacticDiagnosticsForFile in program.ts.
@@ -1680,11 +1621,13 @@ pub fn get_syntactic_diagnostics(
     )
 }
 
-// Go: compiler/program.go:816 GetBindDiagnostics
-// PORT: Go binds only `sourceFile` when it is set, else every file. The
-// Rust binder binds every file of the program version into one arena, so
-// both cases bind all files.
+// Go: compiler/program.go:947 GetBindDiagnostics (ts#64085)
+// PORT: Go binds only `sourceFile` when it is set. This binds every file,
+// as `program::get_bind_diagnostics`.
 pub fn get_bind_diagnostics(p: &NewProgram, ctx: &Context, source_file: Node) -> Vec<Diagnostic> {
+    if ctx.err().is_some() {
+        return Vec::new();
+    }
     let _program = enter(p);
     bind_source_files(p);
     collect_diagnostics(
@@ -1696,7 +1639,7 @@ pub fn get_bind_diagnostics(p: &NewProgram, ctx: &Context, source_file: Node) ->
     )
 }
 
-// Go: compiler/program.go:827 GetSemanticDiagnostics
+// Go: compiler/program.go:961 GetSemanticDiagnostics
 pub fn get_semantic_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1708,7 +1651,7 @@ pub fn get_semantic_diagnostics(
     })
 }
 
-// Go: compiler/program.go:833 GetSemanticDiagnosticsForIncremental
+// Go: compiler/program.go:967 GetSemanticDiagnosticsForIncremental
 // GetSemanticDiagnosticsForIncremental includes newly discovered globals in each
 // file's cached diagnostics and leaves noEmit filtering to the builder.
 pub fn get_semantic_diagnostics_for_incremental(
@@ -1731,7 +1674,7 @@ pub fn get_semantic_diagnostics_for_incremental(
     result
 }
 
-// Go: compiler/program.go:844 GetSuggestionDiagnostics
+// Go: compiler/program.go:978 GetSuggestionDiagnostics
 pub fn get_suggestion_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1743,7 +1686,7 @@ pub fn get_suggestion_diagnostics(
     })
 }
 
-// Go: compiler/program.go:848 GetProgramDiagnostics
+// Go: compiler/program.go:982 GetProgramDiagnostics
 pub fn get_program_diagnostics(p: &NewProgram) -> Vec<Diagnostic> {
     let _program = enter(p);
     let mut diagnostics = p.program_diagnostics.clone();
@@ -1759,7 +1702,7 @@ pub fn get_program_diagnostics(p: &NewProgram) -> Vec<Diagnostic> {
     sort_and_deduplicate_diagnostics(diagnostics)
 }
 
-// Go: compiler/program.go:869 GetIncludeProcessorDiagnostics
+// Go: compiler/program.go:1024 GetIncludeProcessorDiagnostics
 pub fn get_include_processor_diagnostics(p: &NewProgram, source_file: Node) -> Vec<Diagnostic> {
     let _program = enter(p);
     if skip_type_checking(p, source_file, false) {
@@ -1775,20 +1718,19 @@ pub fn get_include_processor_diagnostics(p: &NewProgram, source_file: Node) -> V
     filtered
 }
 
-// Go: compiler/program.go:877 SkipTypeChecking
+// Go: compiler/program.go:1032 SkipTypeChecking
 pub fn skip_type_checking(p: &NewProgram, source_file: Node, ignore_no_check: bool) -> bool {
     let _program = enter(p);
     let options = p.options();
     let info = source_file_info(source_file);
-    let path = tspath::Path(info.path.clone());
     (!ignore_no_check && options.no_check.is_true())
         || options.skip_lib_check.is_true() && info.is_declaration_file
-        || options.skip_default_lib_check.is_true() && p.is_source_file_default_library(&path)
-        || p.is_source_from_project_reference(&path)
+        || options.skip_default_lib_check.is_true() && p.is_source_file_default_library(info.path())
+        || p.is_source_from_project_reference(info.path())
         || !can_include_bind_and_check_diagnostics(p, source_file)
 }
 
-// Go: compiler/program.go:885 canIncludeBindAndCheckDiagnostics
+// Go: compiler/program.go:1040 canIncludeBindAndCheckDiagnostics
 fn can_include_bind_and_check_diagnostics(p: &NewProgram, source_file: Node) -> bool {
     let info = source_file_info(source_file);
     if info.check_js_directive.is_some_and(|d| !d.enabled) {
@@ -1811,14 +1753,18 @@ fn can_include_bind_and_check_diagnostics(p: &NewProgram, source_file: Node) -> 
     is_plain_js || is_check_js
 }
 
-// Go: compiler/program.go:1492 GetGlobalDiagnostics
+// Go: compiler/program.go:1647 GetGlobalDiagnostics (ts#64085)
 pub fn get_global_diagnostics(p: &NewProgram, ctx: &Context) -> Vec<Diagnostic> {
     let _program = enter(p);
-    if p.files.is_empty() {
+    if p.files.is_empty() || ctx.err().is_some() {
         return Vec::new();
     }
     let checkers = program_checkers(p);
     if let Some(pool) = &checkers.compiler_checker_pool {
+        bind_source_files(p);
+        if ctx.err().is_some() {
+            return Vec::new();
+        }
         return pool.get_global_diagnostics();
     }
     // For external pools (project system), global diagnostics are collected
@@ -1826,7 +1772,7 @@ pub fn get_global_diagnostics(p: &NewProgram, ctx: &Context) -> Vec<Diagnostic> 
     Vec::new()
 }
 
-// Go: compiler/program.go:1504 GetDeclarationDiagnostics
+// Go: compiler/program.go:1663 GetDeclarationDiagnostics
 pub fn get_declaration_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1842,7 +1788,7 @@ pub fn get_declaration_diagnostics(
     )
 }
 
-// Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile
+// Go: compiler/program.go:1814 getDeclarationDiagnosticsForFile
 fn get_declaration_diagnostics_for_file(
     p: &NewProgram,
     ctx: &Context,
@@ -1899,7 +1845,7 @@ fn new_emit_host(p: &NewProgram, ctx: &Context, file: Node) -> (Rc<EmitHost>, Re
     (host, done)
 }
 
-// Go: compiler/program.go:1903 Program.Emit
+// Go: compiler/program.go:2062 Program.Emit
 // PORT: the language service form of `program_emit::emit` (#4710: the
 // language server flake check; the API emit methods call Go `Program.Emit`
 // too). Each file's emit host gets its checker from the checker pool of `p`
@@ -1907,71 +1853,52 @@ fn new_emit_host(p: &NewProgram, ctx: &Context, file: Node) -> (Rc<EmitHost>, Re
 // diagnostics use, not a compile worker pool. Go runs the files on a
 // WorkGroup. On the dispatch thread they run one after another, in file
 // order. A language service program has no Go `opts.Tracing`, so there is
-// no trace event. Go returns nil when `ctx` is done after
-// `HandleNoEmitOptions` gave nil; here that is `EmitResult::default()`.
+// no trace event. Go returns nil when `ctx` is done; here that is
+// `EmitResult::default()`.
 pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
+    // collect results from emit, preserving input order
+    combine_emit_results(emit_file_results(p, ctx, options))
+}
+
+/// `emit` before it combines the results, as `program_emit::emit_file_results`.
+pub fn emit_file_results(p: &NewProgram, ctx: &Context, options: EmitOptions) -> Vec<EmitResult> {
+    if ctx.err().is_some() {
+        return Vec::new();
+    }
     let _program = enter(p);
     if !options.force_emit && options.emit_only != EmitOnly::BuilderSignature {
         let result = handle_no_emit_options(p, ctx, options.target_source_files.as_deref());
         if result.is_some() || ctx.err().is_some() {
-            return result.unwrap_or_default();
+            return result.into_iter().collect();
         }
     }
 
-    let new_line = p.options().new_line.get_new_line_character();
-    let force_dts_emit = options.emit_only == EmitOnly::BuilderSignature
-        || options.force_emit && options.emit_only == EmitOnly::Dts;
-    let force_js_emit = options.force_emit && options.emit_only == EmitOnly::Js;
+    let mut target = EmitterOptions::of(&options);
+    target.ctx = ctx.clone();
     let source_files = get_source_files_to_emit(
         options.target_source_files.as_deref(),
-        force_dts_emit,
-        force_js_emit,
+        target.force_dts_emit(),
+        target.force_js_emit(),
     );
 
     let results: Vec<EmitResult> = source_files
         .into_iter()
+        .take_while(|_| ctx.err().is_none())
         .map(|source_file| {
             let (host, done) = new_emit_host(p, ctx, source_file);
-
-            let writer: Rc<RefCell<dyn EmitTextWriter>> =
-                Rc::new(RefCell::new(new_text_writer(new_line, 0)));
-            writer.borrow_mut().clear();
-
-            // attach writer and perform emit
-            let paths = get_output_paths_for_source_file(
-                source_file,
-                host.as_ref(),
-                ForceEmitPaths {
-                    dts: force_dts_emit,
-                    js: force_js_emit,
-                    declaration_map: options.force_emit && options.emit_only == EmitOnly::Dts,
-                },
-            );
-            let mut emitter = Emitter {
-                host,
-                emit_only: options.emit_only,
-                emitter_diagnostics: DiagnosticsCollection::default(),
-                writer: Some(writer),
-                paths,
-                source_file,
-                emit_result: EmitResult::default(),
-                force_emit: options.force_emit,
-                write_file: options.write_file.clone(),
-                js_part: None,
-            };
-            emitter.emit();
-            emitter.writer = None;
+            let result = emit_source_file(&host, source_file, &target);
             // Go `defer done()`.
             done.call();
-            emitter.emit_result
+            result
         })
         .collect();
-
-    // collect results from emit, preserving input order
-    combine_emit_results(results)
+    if ctx.err().is_some() {
+        return Vec::new();
+    }
+    results
 }
 
-// Go: compiler/program.go:2012 HandleNoEmitOptions
+// Go: compiler/program.go:2240 HandleNoEmitOptions
 // PORT: the language service form of `program_emit::handle_no_emit_options`
 // (`Program.Emit` passes a nil `emitBuildInfo`). The bind, semantic, global
 // and declaration diagnostics come from `p` and its checker pool. The
@@ -1991,7 +1918,7 @@ fn handle_no_emit_options(
         let diagnostics = get_diagnostics_of_any_program(
             files,
             true,
-            &mut |file: Node| get_bind_diagnostics(p, ctx, file),
+            &mut || bind_source_files(p),
             &mut |file: Node| get_semantic_diagnostics(p, ctx, file),
             &mut || get_global_diagnostics(p, ctx),
             &mut |file: Node| get_declaration_diagnostics(p, ctx, file),
@@ -2015,7 +1942,7 @@ fn handle_no_emit_options(
     Some(EmitResult::default())
 }
 
-// Go: compiler/program.go:1822 IsGlobalTypingsFile
+// Go: compiler/program.go:1981 IsGlobalTypingsFile
 pub fn is_global_typings_file(p: &NewProgram, file_name: &str) -> bool {
     if !tspath::is_declaration_file_name(file_name) {
         return false;
@@ -2032,7 +1959,45 @@ pub fn is_global_typings_file(p: &NewProgram, file_name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::go_frontend::{load_config, tests::write_project};
     use super::*;
+    use crate::gostd::context::{background, with_cancel};
+
+    // Go: compiler/checkerpool_test.go:18 TestCheckerGroupStopsOnCancellation
+    #[test]
+    fn test_checker_group_stops_on_cancellation() {
+        let config = r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["a.ts","b.ts"]}"#;
+        let dir = write_project(
+            "goport-checker-group-cancel",
+            &[
+                ("tsconfig.json", config),
+                ("a.ts", "export const a = 1;"),
+                ("b.ts", "export const b = 2;"),
+            ],
+        );
+        let config = format!("{dir}/tsconfig.json");
+        let mut opts = load_config(&config, |_| {}, &mut CompileTimes::default()).unwrap();
+        opts.single_threaded = Tristate::True;
+        let program = new_program(opts, None);
+        let (ctx, cancel) = with_cancel(&background());
+        let mut visited = 0;
+        let _program = enter(&program);
+        let checkers = program_checkers(&program);
+        let pool = checkers.compiler_checker_pool.as_ref();
+        let files = source_file_nodes(&program);
+        pool.expect("the compiler pool").for_each_checker_group_do(
+            &ctx,
+            &files,
+            true,
+            &mut |checker, _, file| {
+                visited += 1;
+                cancel();
+                checker.get_diagnostics_exported(&ctx, file);
+            },
+        );
+        assert_eq!((files.len(), visited), (2, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // followups58 (R208 reviewer): the early split of a program with a
     // package dedup redirect path (`files_by_path` has more paths than the
@@ -2052,13 +2017,12 @@ mod tests {
         };
         let b = index_of("/node_modules/b/index.d.ts");
         let pkg = index_of("/node_modules/a/node_modules/pkg/index.d.ts");
+        let inputs = SplitInputs::of(&np);
+        let adjacency = inputs.import_adjacency(inputs.imports(|_| None));
+        assert!(adjacency[b].contains(&pkg), "no edge through the redirect");
         for checker_count in 2..=4 {
-            let inputs = SplitInputs::of(&np, checker_count);
-            let adjacency = inputs.adjacency();
-            assert!(adjacency[b].contains(&pkg), "no edge through the redirect");
-            assert_eq!(adjacency, get_import_adjacency(&np));
             assert_eq!(
-                inputs.associations(),
+                inputs.associations(checker_count, |_| None),
                 get_checker_associations(&np, checker_count)
             );
         }
@@ -2069,7 +2033,7 @@ mod tests {
             .with(|slot| slot.borrow().as_ref().map(|pending| pending.checker_count))
             .expect("the early split did not start");
         assert_eq!(
-            take_checker_associations(&np, checker_count),
+            take_checker_split(&np, checker_count).0,
             get_checker_associations(&np, checker_count)
         );
     }

@@ -1,25 +1,29 @@
 //! Rust port of `internal/tsoptions/decls_test.go`,
-//! `internal/tsoptions/parsinghelpers_test.go` and
-//! `internal/tsoptions/wildcarddirectories_test.go`.
+//! `internal/tsoptions/parsinghelpers_test.go`,
+//! `internal/tsoptions/wildcarddirectories_test.go`,
+//! `internal/tsoptions/extensionsiblings_test.go` and the comparisons of
+//! `internal/tsoptions/compileroptions_test.go`.
 //!
 //! PORT: the Go tests read the fields and `json` tags of
 //! `core.CompilerOptions` by reflection. The port reads the field list from
 //! `compiler_options_field_values` (the production stand-in for that
-//! reflection: exported fields in Go order) and the tags from
-//! `COMPILER_OPTIONS_JSON_FIELDS` (copied from the pinned Go struct).
+//! reflection: exported fields in Go order, with their JSON names) and the
+//! tags from `COMPILER_OPTIONS_JSON_FIELDS` (copied from the pinned Go struct).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use ts_goport::contentmapper::{FileMatcher, Mapper};
 use ts_goport::frontend::prelude::*;
+use ts_goport::frontend::{tsoptions, vfs};
 
-use super::tsoptionstest::{COMPILER_OPTIONS_JSON_FIELDS, Subtests};
+use super::tsoptionstest::{COMPILER_OPTIONS_JSON_FIELDS, Subtests, new_vfs_parse_config_host};
 
-/// Go `field.Tag.Get("json")` for a `core.CompilerOptions` field. Go returns
-/// "" for a field without the tag.
+/// Go `field.Tag.Get("json")` for the `core.CompilerOptions` field with this
+/// JSON name. Go returns "" for a field without the tag.
 fn compiler_options_json_tag(field_name: &str) -> String {
     COMPILER_OPTIONS_JSON_FIELDS
         .iter()
-        .find(|(name, _)| *name == field_name)
+        .find(|(_, tag)| *tag == field_name)
         .map(|(_, tag)| format!("{tag},omitzero"))
         .unwrap_or_default()
 }
@@ -97,7 +101,7 @@ fn compiler_options_declaration() {
     );
 }
 
-// Go: decls_test.go:72 checkCompilerOptionJsonTagName
+// Go: decls_test.go:115 checkCompilerOptionJsonTagName
 fn check_compiler_option_json_tag_name(errors: &mut Vec<String>, field_name: &str, name: &str) {
     let want = format!("{name},omitzero");
     let got = compiler_options_json_tag(field_name);
@@ -109,10 +113,137 @@ fn check_compiler_option_json_tag_name(errors: &mut Vec<String>, field_name: &st
 }
 
 // ---------------------------------------------------------------------------
+// compileroptions_test.go
+// ---------------------------------------------------------------------------
+
+/// Checks that a change from `a` to `b` invalidates the output and the
+/// diagnostics, or that it does not.
+fn check_invalidates(a: &CompilerOptions, b: &CompilerOptions, want: bool) {
+    let (a, b) = (Some(a), Some(b));
+    assert_eq!(compiler_options_affect_emit(a, b), want, "{a:?} {b:?}");
+    let semantic = compiler_options_affect_semantic_diagnostics(a, b);
+    assert_eq!(semantic, want, "{a:?} {b:?}");
+}
+
+/// The options with only `paths`: each key of `keys` has `values`.
+fn with_paths(keys: &[&str], values: Option<&[&str]>) -> CompilerOptions {
+    let values = values.map(|values| values.iter().map(ToString::to_string).collect::<Vec<_>>());
+    let paths = keys.iter().map(|key| (key.to_string(), values.clone()));
+    CompilerOptions {
+        paths: Some(paths.collect()),
+        ..Default::default()
+    }
+}
+
+// Go: compileroptions_test.go:264 TestCompilerOptionInvalidationComparisons
+#[test]
+fn compiler_option_invalidation_comparisons() {
+    let lists: [Option<&[&str]>; 5] = [
+        None,
+        Some(&[]),
+        Some(&[""]),
+        Some(&["/first", "/second"]),
+        Some(&["/second", "/first"]),
+    ];
+    let set: [fn(&mut CompilerOptions, Option<Vec<String>>); 4] = [
+        |options, list| options.custom_conditions = list,
+        |options, list| options.root_dirs = list,
+        |options, list| options.type_roots = list,
+        |options, list| options.types = list,
+    ];
+    for set in set {
+        let options = lists.map(|list| {
+            let mut options = CompilerOptions::default();
+            let list = list.map(|list| list.iter().map(ToString::to_string).collect());
+            set(&mut options, list);
+            options
+        });
+        for (i, a) in options.iter().enumerate() {
+            for (j, b) in options.iter().enumerate() {
+                check_invalidates(a, &b.clone(), i != j);
+            }
+        }
+    }
+    let mut paths = vec![CompilerOptions::default(), with_paths(&[], None)];
+    for values in [
+        None,
+        Some(&[][..]),
+        Some(&["first", "second"]),
+        Some(&["second", "first"]),
+    ] {
+        paths.push(with_paths(&["a", "b"], values));
+        paths.push(with_paths(&["b", "a"], values));
+    }
+    for (i, a) in paths.iter().enumerate() {
+        for (j, b) in paths.iter().enumerate() {
+            check_invalidates(a, &b.clone(), i != j);
+        }
+    }
+}
+
+// Go: compileroptions_test.go:312 TestCompilerOptionInvalidationPathsBasePath
+#[test]
+fn compiler_option_invalidation_paths_base_path() {
+    for (paths, want) in [
+        (CompilerOptions::default(), false),
+        (with_paths(&[], None), false),
+        (with_paths(&["short"], Some(&["./thing.ts"])), true),
+    ] {
+        let at = |base: &str| CompilerOptions {
+            paths_base_path: base.to_string(),
+            ..paths.clone()
+        };
+        check_invalidates(&at("/first"), &at("/second"), want);
+        check_invalidates(&at("/first"), &at("/first"), false);
+    }
+}
+
+// Go: compileroptions_test.go:333 TestDisableDynamicImportExtensionRewritingInvalidation
+#[test]
+fn disable_dynamic_import_extension_rewriting_invalidation() {
+    let at = |value| CompilerOptions {
+        disable_dynamic_import_extension_rewriting: value,
+        ..Default::default()
+    };
+    let (before, after) = (at(Tristate::False), at(Tristate::True));
+    let affects = |a, b| compiler_options_affect_semantic_diagnostics(Some(a), Some(b));
+    assert!(affects(&before, &after));
+    assert!(!affects(&after, &after.clone()));
+}
+
+// Go: compileroptions_test.go:345 TestCompilerOptionInvalidationStrictDefaults
+#[test]
+fn compiler_option_invalidation_strict_defaults() {
+    let default = CompilerOptions::default();
+    let strict = |strict| CompilerOptions {
+        strict,
+        ..Default::default()
+    };
+    check_invalidates(&default, &strict(Tristate::True), false);
+    check_invalidates(&default, &strict(Tristate::False), true);
+    let a = CompilerOptions {
+        no_implicit_any: Tristate::False,
+        no_implicit_this: Tristate::False,
+        strict_bind_call_apply: Tristate::False,
+        strict_builtin_iterator_return: Tristate::False,
+        strict_function_types: Tristate::False,
+        strict_null_checks: Tristate::True,
+        strict_property_initialization: Tristate::False,
+        use_unknown_in_catch_variables: Tristate::False,
+        ..strict(Tristate::False)
+    };
+    let b = CompilerOptions {
+        strict: Tristate::True,
+        ..a.clone()
+    };
+    check_invalidates(&a, &b, false);
+}
+
+// ---------------------------------------------------------------------------
 // parsinghelpers_test.go
 // ---------------------------------------------------------------------------
 
-// Go: parsinghelpers_test.go:11 TestParseCompilerOptionNoMissingFields
+// Go: parsinghelpers_test.go:149 TestParseCompilerOptionNoMissingFields
 // PORT: Go calls the unexported `parseCompilerOptions(key, zero value, &co)`
 // and reads its `foundKey` result. The Rust worker that returns `found`
 // (`parse_compiler_options_worker`, src/frontend/tsoptions/parsing_helpers.rs:226)
@@ -147,6 +278,48 @@ fn parse_compiler_option_no_missing_fields() {
     );
 }
 
+// Go: parsinghelpers_test.go:36 TestParseConfigCircularityPreservesRaw (ts#65474)
+#[test]
+fn parse_config_circularity_preserves_raw() {
+    const FILE_NAME: &str = "/project/tsconfig.json";
+    let host = new_vfs_parse_config_host(&BTreeMap::new(), "/project", true);
+    let path = Path::from(FILE_NAME.to_string());
+    for text in ["{}", r#"{"customSetting":true,"files":["index.ts"]}"#] {
+        let (raw, errors) =
+            tsoptions::parse_config_file_text_to_json(FILE_NAME, path.clone(), text);
+        assert!(errors.is_empty(), "{text}: {errors:?}");
+        let CompilerOptionsValue::Map(json) = &raw else {
+            panic!("{text}: not an object: {raw:?}");
+        };
+        let mut source =
+            tsoptions::new_tsconfig_source_file_from_file_path(FILE_NAME, path.clone(), text);
+        for (input, source_file) in [(Some(json.clone()), None), (None, Some(&mut source))] {
+            let (got, errors) = tsoptions::parse_config(
+                input,
+                source_file,
+                &host,
+                "/project",
+                FILE_NAME,
+                &tsoptions::ResolutionStack::from_slice(std::slice::from_ref(&path)),
+                None,
+            );
+            let errors: Vec<(i32, &[String])> = errors
+                .iter()
+                .map(|error| (error.code, error.message_args()))
+                .collect();
+            assert_eq!(
+                errors,
+                [(
+                    diag::Circularity_detected_while_resolving_configuration_Colon_0.code() as i32,
+                    &["/project/tsconfig.json -> /project/tsconfig.json".to_string()][..]
+                )],
+                "{text}"
+            );
+            assert_eq!(got.raw, raw, "{text}");
+        }
+    }
+}
+
 /// A non-zero value of the same Go type as `zero`, in the form that the
 /// tsoptions parsers read (JSON values: bool, float64, string, []any,
 /// map[string]any).
@@ -155,7 +328,7 @@ fn non_zero_value_like(zero: &CompilerOptionsValue) -> CompilerOptionsValue {
     match zero {
         V::Tristate(_) => V::Bool(true),
         V::String(_) => V::String("x".to_string()),
-        V::StringList(_) => V::List(vec![V::String("x".to_string())]),
+        V::NilList => V::List(vec![V::String("x".to_string())]),
         V::IntPtr(_) => V::Int(1),
         V::Paths(_) => {
             let mut paths: IndexMap<String, CompilerOptionsValue> = IndexMap::default();
@@ -175,6 +348,271 @@ fn non_zero_value_like(zero: &CompilerOptionsValue) -> CompilerOptionsValue {
         | V::NewLineKind(_) => V::Number(1.0),
         other => panic!("unexpected CompilerOptions field value {other:?}"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// extensionsiblings_test.go
+// ---------------------------------------------------------------------------
+// TestExtensionSiblingKey is not here: it tests `newExtensionSiblings`, a faster
+// form of `ChangeExtension` in Go. The port has its own form in
+// `get_file_names_from_config_specs`, and the test below compares it.
+
+// Go: extensionsiblings_test.go:53 TestGetFileNamesExtensionPriority (ts#64877)
+/// Compares the wildcard expansion with a reference that makes the name of every
+/// sibling with `change_extension`.
+#[test]
+fn get_file_names_extension_priority() {
+    type Case = (
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static [&'static str],
+        bool,
+        bool,
+        &'static [&'static str],
+    );
+    // The files, `include`, `files`, `allowJs`, case sensitive, and the result.
+    let cases: [Case; 10] = [
+        (
+            &["a.ts", "a.d.ts"],
+            &["**/*"],
+            &[],
+            false,
+            true,
+            &["/p/a.ts"],
+        ),
+        (
+            &["a.ts", "a.tsx"],
+            &["**/*"],
+            &[],
+            false,
+            true,
+            &["/p/a.ts"],
+        ),
+        (&["a.ts", "a.js"], &["**/*"], &[], true, true, &["/p/a.ts"]),
+        (
+            &["a.js", "a.ts"],
+            &["**/*.js", "**/*.ts"],
+            &[],
+            true,
+            true,
+            &["/p/a.ts"],
+        ),
+        (
+            &["a.d.ts", "a.js"],
+            &["**/*"],
+            &[],
+            true,
+            true,
+            &["/p/a.d.ts", "/p/a.js"],
+        ),
+        (
+            &["a.mts", "a.d.mts", "a.cts", "a.d.cts"],
+            &["**/*"],
+            &[],
+            false,
+            true,
+            &["/p/a.cts", "/p/a.d.cts", "/p/a.mts"],
+        ),
+        (
+            &["A.ts", "a.d.ts"],
+            &["**/*"],
+            &[],
+            false,
+            false,
+            &["/p/A.ts"],
+        ),
+        (
+            &["A.ts", "a.d.ts"],
+            &["**/*"],
+            &[],
+            false,
+            true,
+            &["/p/A.ts", "/p/a.d.ts"],
+        ),
+        (
+            &["a.d.ts", "a.ts"],
+            &["**/*"],
+            &["a.d.ts"],
+            false,
+            true,
+            &["/p/a.d.ts", "/p/a.ts"],
+        ),
+        (
+            &["a.ts", "a.d.ts"],
+            &["**/*"],
+            &["a.ts"],
+            false,
+            true,
+            &["/p/a.ts"],
+        ),
+    ];
+    for (files, include, literals, allow_js, case_sensitive, expected) in cases {
+        let files: Vec<String> = files.iter().map(|file| (*file).to_string()).collect();
+        let (mut got, mut want) =
+            run_get_file_names(&files, include, literals, allow_js, case_sensitive, &[]);
+        got.sort();
+        want.sort();
+        assert_eq!(got, expected, "{files:?}");
+        assert_eq!(want, expected, "{files:?}");
+    }
+
+    let stems = ["a", "A", "sub/a", "b.d", "\u{130}"];
+    let extensions = [
+        ".ts",
+        ".tsx",
+        ".d.ts",
+        ".js",
+        ".jsx",
+        ".mts",
+        ".d.mts",
+        ".cts",
+        ".d.cts",
+        ".mjs",
+        ".cjs",
+        ".vue",
+        ".d.vue.ts",
+        ".TS",
+        ".D.TS",
+    ];
+    let includes: [&[&str]; 5] = [
+        &["**/*"],
+        &["**/*.js", "**/*.ts"],
+        &["**/*.d.ts", "**/*.ts", "**/*.tsx"],
+        &["**/*.vue", "**/*"],
+        &["**/*.mjs", "**/*.mts", "**/*.d.mts"],
+    ];
+    // PORT: Go uses `rand.NewPCG(1, 2)`; here it is an xorshift generator.
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut below = |limit: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % limit
+    };
+    for i in 0..3000 {
+        let mut files: Vec<String> = Vec::new();
+        for stem in stems {
+            for extension in extensions {
+                if below(4) == 0 {
+                    files.push(format!("{stem}{extension}"));
+                }
+            }
+        }
+        let literal = (!files.is_empty() && below(3) == 0).then(|| below(files.len()));
+        let literals: Vec<&str> = literal.map(|at| files[at].as_str()).into_iter().collect();
+        let extra: &[&str] = if i % 2 == 0 { &[".vue"] } else { &[] };
+        let include = includes[i % includes.len()];
+        let (got, want) =
+            run_get_file_names(&files, include, &literals, i % 3 != 0, i % 4 >= 2, extra);
+        assert_eq!(got, want, "{i}: {files:?} {include:?} {literals:?}");
+    }
+}
+
+/// Go `runGetFileNames`: the result of the expansion, and the result of the reference.
+fn run_get_file_names(
+    files: &[String],
+    include: &[&str],
+    literals: &[&str],
+    allow_js: bool,
+    case_sensitive: bool,
+    extra: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let mut contents: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen: HashSet<Path> = HashSet::new();
+    for file in files {
+        let name = format!("/p/{file}");
+        if seen.insert(to_path(&name, "/", case_sensitive)) {
+            contents.insert(name, String::new());
+        }
+    }
+    let host = new_vfs_parse_config_host(&contents, "/p", case_sensitive);
+    let mut specs = tsoptions::ConfigFileSpecs::default();
+    specs.validated_files_spec = literals.iter().map(|name| (*name).to_string()).collect();
+    specs.validated_include_specs = include.iter().map(|spec| (*spec).to_string()).collect();
+    let options = CompilerOptions {
+        allow_js: if allow_js {
+            Tristate::True
+        } else {
+            Tristate::False
+        },
+        ..Default::default()
+    };
+    let mut mapper = Mapper::default();
+    mapper.definition.extensions = extra.iter().map(|ext| (*ext).to_string()).collect();
+    let matcher = FileMatcher::new(std::iter::once(&mapper), "/p", case_sensitive);
+    let (got, _) = host.get_file_names_from_config_specs(
+        "/p/tsconfig.json",
+        &specs,
+        "/p",
+        Some(&options),
+        &matcher,
+    );
+    let want = reference_get_file_names(&specs, &options, &*host.fs(), &matcher.extensions());
+    (got, want)
+}
+
+/// Go `referenceGetFileNames`: the expansion without the JSON files, and with
+/// the whole name of each sibling.
+fn reference_get_file_names(
+    specs: &tsoptions::ConfigFileSpecs,
+    options: &CompilerOptions,
+    fs: &dyn Fs,
+    extra: &[String],
+) -> Vec<String> {
+    let key = |name: &str| to_path(name, "/p", fs.use_case_sensitive_file_names());
+    let supported = tsoptions::get_supported_extensions(options, extra);
+    let literal_files: IndexMap<Path, String> = specs
+        .validated_files_spec
+        .iter()
+        .map(|file| format!("/p/{file}"))
+        .map(|name| (key(&name), name))
+        .collect();
+    let mut wildcard_files: IndexMap<Path, String> = IndexMap::default();
+    for file in vfs::vfsmatch::read_directory(
+        fs,
+        "/p",
+        "/p",
+        &supported.concat(),
+        &[],
+        &specs.validated_include_specs,
+        vfs::vfsmatch::UNLIMITED_DEPTH,
+    ) {
+        let group: Vec<&String> = supported
+            .iter()
+            .filter(|group| group.iter().any(|ext| file_extension_is(&file, ext)))
+            .flatten()
+            .collect();
+        let has_higher_priority = group
+            .iter()
+            .take_while(|ext| {
+                !file_extension_is(&file, ext)
+                    || (**ext == ".ts" && file_extension_is(&file, ".d.ts"))
+            })
+            .any(|ext| {
+                let sibling = key(&change_extension(&file, ext));
+                (literal_files.contains_key(&sibling) || wildcard_files.contains_key(&sibling))
+                    && !(*ext == ".d.ts"
+                        && (file_extension_is(&file, ".js") || file_extension_is(&file, ".jsx")))
+            });
+        if has_higher_priority {
+            continue;
+        }
+        for ext in group
+            .iter()
+            .rev()
+            .take_while(|ext| !file_extension_is(&file, ext))
+        {
+            wildcard_files.shift_remove(&key(&change_extension(&file, ext)));
+        }
+        let path = key(&file);
+        if !literal_files.contains_key(&path) {
+            wildcard_files.entry(path).or_insert(file);
+        }
+    }
+    literal_files
+        .into_values()
+        .chain(wildcard_files.into_values())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

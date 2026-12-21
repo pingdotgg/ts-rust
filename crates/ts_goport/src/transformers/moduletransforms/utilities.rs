@@ -1,10 +1,11 @@
 //! Port of Go `transformers/moduletransforms/utilities.go`.
 
+use crate::contentmapper::rewrites_for_import;
 use crate::frontend::outputpaths::get_output_extension;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
-// Go: transformers/moduletransforms/utilities.go:12 isDeclarationNameOfEnumOrNamespace
+// Go: transformers/moduletransforms/utilities.go:13 isDeclarationNameOfEnumOrNamespace
 pub(crate) fn is_declaration_name_of_enum_or_namespace(
     emit_context: &EmitContext,
     node: Node,
@@ -21,7 +22,7 @@ pub(crate) fn is_declaration_name_of_enum_or_namespace(
     false
 }
 
-// Go: transformers/moduletransforms/utilities.go:22 rewriteModuleSpecifier (ts#64581)
+// Go: transformers/moduletransforms/utilities.go:23 rewriteModuleSpecifier (ts#64581, ts#65047)
 /// A relative module specifier with an output extension: the extension of a
 /// content mapper rewrite, else the output extension of its TS extension.
 // PORT: Go `caseSensitivity` is `use_case_sensitive_file_names`.
@@ -31,9 +32,11 @@ pub(crate) fn rewrite_module_specifier(
     compiler_options: &CompilerOptions,
     rewrites: &[tspath::ExtensionRewrite],
     use_case_sensitive_file_names: bool,
+    source_file: Node,
+    get_mapper_extension: Option<fn(&str) -> String>,
 ) -> Node {
     if node.is_nil()
-        || !is_string_literal(node)
+        || !is_string_literal_like(node)
         || !compiler_options
             .rewrite_relative_import_extensions
             .is_true()
@@ -41,6 +44,15 @@ pub(crate) fn rewrite_module_specifier(
         return node;
     }
     let specifier = node.text();
+    let rewrites = rewrites_for_import(
+        rewrites,
+        source_file_file_name(source_file),
+        specifier,
+        get_mapper_extension
+            .as_ref()
+            .map(|extension| extension as &dyn Fn(&str) -> String),
+        use_case_sensitive_file_names,
+    );
     if !tspath::should_rewrite_module_specifier_extension(
         specifier,
         rewrites,
@@ -62,9 +74,12 @@ pub(crate) fn rewrite_module_specifier(
         )
     });
     if updated_text != node.text() {
-        let updated = emit_context
-            .factory()
-            .new_string_literal(updated_text, node.token_flags());
+        let f = emit_context.factory();
+        let updated = if is_string_literal(node) {
+            f.new_string_literal(updated_text, node.token_flags())
+        } else {
+            f.new_no_substitution_template_literal(updated_text, node.template_flags())
+        };
         emit_context.set_original(updated, node);
         emit_context.assign_comment_and_source_map_ranges(updated, node);
         return updated;
@@ -72,7 +87,7 @@ pub(crate) fn rewrite_module_specifier(
     node
 }
 
-// Go: transformers/moduletransforms/utilities.go:44 createEmptyImports
+// Go: transformers/moduletransforms/utilities.go:51 createEmptyImports
 pub(crate) fn create_empty_imports(factory: &NodeFactory) -> Node {
     factory.new_export_declaration(
         ModifierList::NIL, /*modifiers*/
@@ -83,7 +98,7 @@ pub(crate) fn create_empty_imports(factory: &NodeFactory) -> Node {
     )
 }
 
-// Go: transformers/moduletransforms/utilities.go:61 getExternalModuleNameLiteral
+// Go: transformers/moduletransforms/utilities.go:68 getExternalModuleNameLiteral
 /// Get the name of a target module from an import/export declaration as should be written in the emitted output.
 /// The emitted output name can be different from the input if:
 ///  1. The module has a /// <amd-module name="<new name>" />
@@ -116,7 +131,7 @@ pub(crate) fn get_external_module_name_literal(
     Node::NIL
 }
 
-// Go: transformers/moduletransforms/utilities.go:82 tryGetModuleNameFromFile
+// Go: transformers/moduletransforms/utilities.go:89 tryGetModuleNameFromFile
 /// Get the name of a module as should be written in the emitted output.
 /// The emitted output name can be different from the input if:
 ///  1. The module has a /// <amd-module name="<new name>" />
@@ -138,7 +153,7 @@ pub(crate) fn try_get_module_name_from_file(
     Node::NIL
 }
 
-// Go: transformers/moduletransforms/utilities.go:93 tryGetModuleNameFromDeclaration
+// Go: transformers/moduletransforms/utilities.go:100 tryGetModuleNameFromDeclaration
 pub(crate) fn try_get_module_name_from_declaration(
     declaration: Node, /*ImportEqualsDeclaration | ImportDeclaration | ExportDeclaration | ImportCall*/
     factory: &NodeFactory,
@@ -155,17 +170,7 @@ pub(crate) fn try_get_module_name_from_declaration(
     )
 }
 
-// Go: transformers/moduletransforms/utilities.go:101 getExternalModuleNameFromPath
-/// Resolves a local path to a path which is absolute to the base of the emit
-pub(crate) fn get_external_module_name_from_path(
-    _file_name: &str,
-    _reference_path: &str,
-) -> String {
-    // !!!
-    String::new()
-}
-
-// Go: transformers/moduletransforms/utilities.go:108 tryRenameExternalModule
+// Go: transformers/moduletransforms/utilities.go:115 tryRenameExternalModule
 /// Some bundlers (SystemJS builder) sometimes want to rename dependencies.
 /// Here we check if alternative name was provided for a given moduleName and return it if possible.
 pub(crate) fn try_rename_external_module(
@@ -177,7 +182,7 @@ pub(crate) fn try_rename_external_module(
     Node::NIL
 }
 
-// Go: transformers/moduletransforms/utilities.go:113 isFileLevelReservedGeneratedIdentifier
+// Go: transformers/moduletransforms/utilities.go:120 isFileLevelReservedGeneratedIdentifier
 pub(crate) fn is_file_level_reserved_generated_identifier(
     emit_context: &EmitContext,
     name: Node,
@@ -192,55 +197,11 @@ pub(crate) fn is_file_level_reserved_generated_identifier(
     }
 }
 
-// Go: transformers/moduletransforms/utilities.go:124 isSimpleInlineableExpression
+// Go: transformers/moduletransforms/utilities.go:131 isSimpleInlineableExpression
 /// A simple inlinable expression is an expression which can be copied into multiple locations
 /// without risk of repeating any sideeffects and whose value could not possibly change between
 /// any such locations
 pub(crate) fn is_simple_inlineable_expression(expression: Node) -> bool {
     !is_identifier(expression)
         && crate::transformers::utilities::is_simple_copiable_expression(expression)
-}
-
-/// Go `ast.IsExternalModule(file)` for a parsed or factory-made SourceFile.
-// PORT: `ast::is_external_module` reads `SourceFileInfo`, which only parsed
-// files have. Earlier transforms hand this unit factory SourceFiles, so read
-// the indicator through `source_file_parser_fields`.
-pub(crate) fn is_external_module_file(file: Node) -> bool {
-    external_module_indicator_of(file).is_some()
-}
-
-/// Go `file.ExternalModuleIndicator` for a parsed or factory-made SourceFile.
-pub(crate) fn external_module_indicator_of(file: Node) -> Node {
-    if is_synthetic_node(file) {
-        return source_file_parser_fields(file).external_module_indicator;
-    }
-    source_file_info(file).external_module_indicator
-}
-
-/// Go `file.CommonJSModuleIndicator` for a parsed or factory-made SourceFile.
-pub(crate) fn common_js_module_indicator_of(file: Node) -> Node {
-    if is_synthetic_node(file) {
-        return source_file_parser_fields(file).common_js_module_indicator;
-    }
-    source_file_info(file).common_js_module_indicator
-}
-
-/// Go `file.IsDeclarationFile` for a parsed or factory-made SourceFile.
-pub(crate) fn is_declaration_file_of(file: Node) -> bool {
-    if is_synthetic_node(file) {
-        return source_file_parser_fields(file).is_declaration_file;
-    }
-    source_file_info(file).is_declaration_file
-}
-
-// Go: ast/utilities.go IsEffectiveExternalModule
-/// Go `ast.IsEffectiveExternalModule` for a parsed or factory-made SourceFile.
-// PORT: see `is_external_module_file`.
-pub(crate) fn is_effective_external_module_file(
-    node: Node,
-    compiler_options: &CompilerOptions,
-) -> bool {
-    is_external_module_file(node)
-        || (is_common_js_containing_module_kind(compiler_options.get_emit_module_kind())
-            && common_js_module_indicator_of(node).is_some())
 }

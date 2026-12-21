@@ -2,16 +2,15 @@
 //! exhaustiveness, effects signatures, dotted names, initial and assigned
 //! types, reachability, post-super analysis and assignment marking.
 
+use crate::checker::frames::Reported;
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/flow.go:1876 getReferenceRoot
-    // PERF: chkA. The parent, its kind and its operator are read once
-    // (`node_parent_and_kind`).
+    // Go: checker/flow.go:1894 getReferenceRoot
     pub fn get_reference_root(&mut self, node: Node) -> Node {
-        let (parent, parent_kind) = node_parent_and_kind(node);
-        if parent_kind == SyntaxKind::ParenthesizedExpression
-            || parent_kind == SyntaxKind::BinaryExpression && {
+        let parent = node.parent();
+        if is_parenthesized_expression(parent)
+            || is_binary_expression(parent) && {
                 let operator = parent.operator_token().kind();
                 operator == SyntaxKind::EqualsToken && parent.left() == node
                     || operator == SyntaxKind::CommaToken && parent.right() == node
@@ -22,40 +21,11 @@ impl Checker {
         node
     }
 
-    // Go: checker/flow.go:1886 hasMatchingArgument
+    // Go: checker/flow.go:1904 hasMatchingArgument
     pub fn has_matching_argument(&mut self, expression: Node, reference: Node) -> bool {
-        // PERF: the argument list is program data (`NodeSlice` is `Copy`), so
-        // the loop reads it in place with no copy.
-        // PERF: portonly1 item 5. Go `isOrContainsMatchingReference(reference,
-        // argument)` (flow.go:1898) walks the access chain of `reference`
-        // again for each argument (`containsMatchingReference`, flow.go:1841;
-        // `optionalChainContainsReference`, flow.go:1851).
-        // Go reads `Kind` and `Expression()` as fields; here each is a store
-        // read, so the chain is read once, before the loop. The calls of
-        // `is_matching_reference` are the same and in the same order.
-        let mut reference_chain: smallvec::SmallVec<[Node; 4]> = smallvec::SmallVec::new();
-        let mut source = reference;
-        while is_access_expression(source) {
-            source = source.expression();
-            reference_chain.push(source);
-        }
         for argument in expression.arguments() {
-            // Go `isOrContainsMatchingReference(reference, argument)`.
-            let argument_kind = argument.kind();
-            if self.is_matching_reference_kind(reference, argument, argument_kind)
-                || reference_chain.iter().any(|&source| {
-                    self.is_matching_reference_kind(source, argument, argument_kind)
-                })
-                // `optionalChainContainsReference` is false at once unless the
-                // argument is an optional chain (`is_optional_chain` tests
-                // these kinds first).
-                || matches!(
-                    argument_kind,
-                    SyntaxKind::PropertyAccessExpression
-                        | SyntaxKind::ElementAccessExpression
-                        | SyntaxKind::CallExpression
-                        | SyntaxKind::NonNullExpression
-                ) && self.optional_chain_contains_reference(argument, reference)
+            if self.is_or_contains_matching_reference(reference, argument)
+                || self.optional_chain_contains_reference(argument, reference)
             {
                 return true;
             }
@@ -69,7 +39,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/flow.go:1898 isOrContainsMatchingReference
+    // Go: checker/flow.go:1916 isOrContainsMatchingReference
     pub fn is_or_contains_matching_reference(&mut self, source: Node, target: Node) -> bool {
         self.is_matching_reference(source, target)
             || self.contains_matching_reference(source, target)
@@ -80,7 +50,7 @@ impl Checker {
     // from typeWithLiterals. This is essentially a limited form of intersection between the two types. We avoid a
     // true intersection because it is more costly and, when applied to union types, generates a large number of
     // types we don't actually care about.
-    // Go: checker/flow.go:1907 replacePrimitivesWithLiterals
+    // Go: checker/flow.go:1925 replacePrimitivesWithLiterals
     pub fn replace_primitives_with_literals(
         &mut self,
         type_with_primitives: TypeId,
@@ -103,7 +73,7 @@ impl Checker {
             return self.map_type(type_with_primitives, &mut |c: &mut Checker,
                                                              t: TypeId|
              -> TypeId {
-                let flags = c.ty(t).flags;
+                let flags = t.flags();
                 if flags.intersects(TypeFlags::STRING) {
                     return c.extract_types_of_kind(
                         type_with_literals,
@@ -139,49 +109,50 @@ impl Checker {
         type_with_primitives
     }
 
-    // Go: checker/flow.go:1928 isCoercibleUnderDoubleEquals
-    // PORT: Go package function on `*Type`; a `Checker` method here so it can
-    // read the type arena.
+    // Go: checker/flow.go:1946 isCoercibleUnderDoubleEquals
+    // PORT: a Go package function.
     pub fn is_coercible_under_double_equals(&self, source: TypeId, target: TypeId) -> bool {
-        self.ty(source)
-            .flags
+        source
+            .flags()
             .intersects(TypeFlags::NUMBER | TypeFlags::STRING | TypeFlags::BOOLEAN_LITERAL)
-            && self
-                .ty(target)
-                .flags
+            && target
+                .flags()
                 .intersects(TypeFlags::NUMBER | TypeFlags::STRING | TypeFlags::BOOLEAN)
     }
 
-    // Go: checker/flow.go:1933 isExhaustiveSwitchStatement
+    // Go: checker/flow.go:1951 isExhaustiveSwitchStatement
     pub fn is_exhaustive_switch_statement(&mut self, node: Node) -> bool {
-        // flowskip1 verify: an effect site (flow_skip.rs).
-        self.flow_skip.effects += 1;
-        let state = self.switch_statement_links.get(node).exhaustive_state;
+        self.note_flow_effect();
+        let slot = self.switch_statement_links(node).exhaustive_state();
+        let mut state = self.get(slot);
         if state == ExhaustiveState::UNKNOWN {
+            let frame = self.begin();
             // Indicate resolution is in process
-            self.switch_statement_links.get(node).exhaustive_state = ExhaustiveState::COMPUTING;
+            self.set_unfinished_cycle(slot, ExhaustiveState::COMPUTING);
             let is_exhaustive = self.compute_exhaustive_switch_statement(node);
-            let links = self.switch_statement_links.get(node);
-            if links.exhaustive_state == ExhaustiveState::COMPUTING {
-                links.exhaustive_state = if is_exhaustive {
+            state = self.get_result(slot);
+            if state == ExhaustiveState::COMPUTING {
+                state = if is_exhaustive {
                     ExhaustiveState::TRUE
                 } else {
                     ExhaustiveState::FALSE
                 };
             }
+            // Who sees the mark writes to the slot, so no memo keeps its answer.
+            state = self.settle(frame, slot, state);
         } else if state == ExhaustiveState::COMPUTING {
             // Resolve circularity to false
-            self.switch_statement_links.get(node).exhaustive_state = ExhaustiveState::FALSE;
+            let _ = self.set(slot, ExhaustiveState::FALSE);
         }
-        self.switch_statement_links.get(node).exhaustive_state == ExhaustiveState::TRUE
+        state == ExhaustiveState::TRUE
     }
 
-    // Go: checker/flow.go:1949 computeExhaustiveSwitchStatement
+    // Go: checker/flow.go:1967 computeExhaustiveSwitchStatement
     pub fn compute_exhaustive_switch_statement(&mut self, node: Node) -> bool {
         if is_type_of_expression(node.expression()) {
             let witnesses = self.get_switch_clause_type_of_witnesses(node);
-            // PORT: Go checks `witnesses == nil`. A Rust `Vec` cannot tell nil
-            // from empty; an empty witness list only occurs for a switch with no
+            // PORT: Go checks `witnesses == nil`. Here nil is an empty list
+            // too; an empty witness list only occurs for a switch with no
             // clauses, and then Go also returns false below (no not-equal facts
             // are collected, so every type fails the check).
             if witnesses.is_empty() {
@@ -191,9 +162,8 @@ impl Checker {
             let operand_constraint = self.get_base_constraint_or_type(expr_type);
             // Get the not-equal flags for all handled cases.
             let not_equal_facts = self.get_not_equal_facts_from_typeof_switch(0, 0, &witnesses);
-            if self
-                .ty(operand_constraint)
-                .flags
+            if operand_constraint
+                .flags()
                 .intersects(TypeFlags::ANY_OR_UNKNOWN)
             {
                 // We special case the top types to be exhaustive when all cases are handled.
@@ -225,48 +195,50 @@ impl Checker {
         self.each_type_contained_in(mapped, &switch_types)
     }
 
-    // Go: checker/flow.go:1978 eachTypeContainedIn
+    // Go: checker/flow.go:1996 eachTypeContainedIn
     pub fn each_type_contained_in(&self, source: TypeId, types: &[TypeId]) -> bool {
-        if self.ty(source).flags.intersects(TypeFlags::UNION) {
-            return !self.ty(source).types().iter().any(|t| !types.contains(t));
+        if source.flags().intersects(TypeFlags::UNION) {
+            return !source.types().iter().any(|t| !types.contains(t));
         }
         types.contains(&source)
     }
 
     // Get the type names from all cases in a switch on `typeof`. The default clause and/or duplicate type names are
     // represented as empty strings. Return nil if one or more case clause expressions are not string literals.
-    // Go: checker/flow.go:1989 getSwitchClauseTypeOfWitnesses
-    // PORT: Go nil is an empty `Vec` (see computeExhaustiveSwitchStatement).
-    pub fn get_switch_clause_type_of_witnesses(&mut self, node: Node) -> Vec<String> {
-        if !self.switch_statement_links.get(node).witnesses_computed {
-            let clauses = node.case_block().clauses().nodes().to_vec();
-            let mut witnesses: Vec<String> = vec![String::new(); clauses.len()];
+    // Go: checker/flow.go:2007 getSwitchClauseTypeOfWitnesses
+    // PORT: Go nil is an empty list (see computeExhaustiveSwitchStatement).
+    pub fn get_switch_clause_type_of_witnesses(&mut self, node: Node) -> List<Name> {
+        let slot = self.switch_statement_links(node).witnesses();
+        let mut result = self.get(slot);
+        if result.is_nil() {
+            let clauses = node.case_block().clauses().nodes();
+            let mut witnesses: Vec<Name> = vec![Name::default(); clauses.len()];
             for (i, clause) in clauses.iter().enumerate() {
                 if clause.kind() == SyntaxKind::CaseClause {
                     if !is_string_literal_like(clause.expression()) {
                         witnesses = Vec::new();
                         break;
                     }
-                    let text = clause.expression().text();
-                    if !witnesses.iter().any(|w| w == text) {
-                        witnesses[i] = text.to_string();
+                    let text = Name::from(clause.expression().text());
+                    if !witnesses.contains(&text) {
+                        witnesses[i] = text;
                     }
                 }
             }
-            let links = self.switch_statement_links.get(node);
-            links.witnesses = witnesses;
-            links.witnesses_computed = true;
+            result = List::new(&self.heap, &witnesses);
+            // It depends on the text only.
+            result = self.set_final(slot, result);
         }
-        self.switch_statement_links.get(node).witnesses.clone()
+        result
     }
 
     // Return the combined not-equal type facts for all cases except those between the start and end indices.
-    // Go: checker/flow.go:2012 getNotEqualFactsFromTypeofSwitch
+    // Go: checker/flow.go:2030 getNotEqualFactsFromTypeofSwitch
     pub fn get_not_equal_facts_from_typeof_switch(
         &mut self,
         start: i32,
         end: i32,
-        witnesses: &[String],
+        witnesses: &[Name],
     ) -> TypeFacts {
         let mut facts: TypeFacts = TypeFacts::NONE;
         for (i, witness) in witnesses.iter().enumerate() {
@@ -284,22 +256,24 @@ impl Checker {
         facts
     }
 
-    // Go: checker/flow.go:2026 getSwitchClauseTypes
-    pub fn get_switch_clause_types(&mut self, node: Node) -> Vec<TypeId> {
-        if !self.switch_statement_links.get(node).switch_types_computed {
-            let clauses = node.case_block().clauses().nodes().to_vec();
+    // Go: checker/flow.go:2044 getSwitchClauseTypes
+    pub fn get_switch_clause_types(&mut self, node: Node) -> List<TypeId> {
+        let slot = self.switch_statement_links(node).switch_types();
+        let mut result = self.get(slot);
+        if result.is_nil() {
+            let frame = self.begin_fact(slot);
+            let clauses = node.case_block().clauses().nodes();
             let mut types: Vec<TypeId> = vec![TypeId::NIL; clauses.len()];
             for (i, clause) in clauses.iter().enumerate() {
-                types[i] = self.get_type_of_switch_clause(*clause);
+                types[i] = self.get_type_of_switch_clause(clause);
             }
-            let links = self.switch_statement_links.get(node);
-            links.switch_types = types;
-            links.switch_types_computed = true;
+            result = List::new(&self.heap, &types);
+            result = self.finish(frame, slot, result);
         }
-        self.switch_statement_links.get(node).switch_types.clone()
+        result
     }
 
-    // Go: checker/flow.go:2040 getTypeOfSwitchClause
+    // Go: checker/flow.go:2058 getTypeOfSwitchClause
     pub fn get_type_of_switch_clause(&mut self, clause: Node) -> TypeId {
         if clause.kind() == SyntaxKind::CaseClause {
             let t = self.get_type_of_expression(clause.expression());
@@ -308,12 +282,31 @@ impl Checker {
         self.never_type
     }
 
-    // Go: checker/flow.go:2047 getEffectsSignature
+    /// Go `c.getEffectsSignature(flow.Node)` of a call in the flow graph, or nil
+    /// when `get_type_at_flow_call` found that it says nothing.
+    // PERF: most calls have none, and each walk asks all calls on its way.
+    #[inline]
+    pub(crate) fn get_effects_signature_of_flow(&mut self, flow: FlowNodeId) -> SignatureId {
+        if flow.has_no_effects(self.flow_bit) {
+            return SignatureId::NIL;
+        }
+        let reads = self.unfinished_reads();
+        let signature = self.get_effects_signature(flow.node());
+        // A lookup that still runs can set the links again.
+        if signature.is_nil() && self.effects_lookups == 0 && reads == self.unfinished_reads() {
+            flow.set_has_no_effects(self.flow_bit);
+        }
+        signature
+    }
+
+    // Go: checker/flow.go:2065 getEffectsSignature
     pub fn get_effects_signature(&mut self, node: Node) -> SignatureId {
-        let mut signature = self.signature_links.get(node).effects_signature;
+        let mut signature = self.get(self.find_signature_links(node).effects_signature());
         if signature.is_nil() {
-            // flowskip1 verify: an effect site (flow_skip.rs).
-            self.flow_skip.effects += 1;
+            let slot = self.signature_links(node).effects_signature();
+            let frame = self.begin_fact(slot);
+            self.effects_lookups += 1;
+            self.note_flow_effect();
             // A call expression parented by an expression statement is a potential assertion. Other call
             // expressions are potential type predicate function calls. In order to avoid triggering
             // circularities in control flow analysis, we use getTypeOfDottedName when resolving the call
@@ -345,7 +338,7 @@ impl Checker {
                 self.unknown_type
             };
             let signatures = self.get_signatures_of_type(target, SignatureKind::CALL);
-            if signatures.len() == 1 && self.sig(signatures[0]).type_parameters.is_empty() {
+            if signatures.len() == 1 && signatures[0].type_parameters().is_empty() {
                 signature = signatures[0];
             } else if signatures
                 .iter()
@@ -356,7 +349,8 @@ impl Checker {
             if !(signature.is_some() && self.has_type_predicate_or_never_return_type(signature)) {
                 signature = self.unknown_signature;
             }
-            self.signature_links.get(node).effects_signature = signature;
+            signature = self.finish(frame, slot, signature);
+            self.effects_lookups -= 1;
         }
         if signature == self.unknown_signature {
             return SignatureId::NIL;
@@ -367,7 +361,7 @@ impl Checker {
     /**
      * Get the type of the `[Symbol.hasInstance]` method of an object type.
      */
-    // Go: checker/flow.go:2093 getSymbolHasInstanceMethodOfObjectType
+    // Go: checker/flow.go:2111 getSymbolHasInstanceMethodOfObjectType
     pub fn get_symbol_has_instance_method_of_object_type(&mut self, t: TypeId) -> TypeId {
         let has_instance_property_name =
             self.get_property_name_for_known_symbol_name("hasInstance");
@@ -387,10 +381,9 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/flow.go:2107 getPropertyNameForKnownSymbolName
+    // Go: checker/flow.go:2125 getPropertyNameForKnownSymbolName
     pub fn get_property_name_for_known_symbol_name(&mut self, symbol_name: &str) -> String {
-        let get_ctor = self.get_global_es_symbol_constructor_symbol_or_nil.clone();
-        let ctor_type = get_ctor(self);
+        let ctor_type = self.get_global_es_symbol_constructor_symbol_or_nil();
         if ctor_type.is_some() {
             let ctor_symbol_type = self.get_type_of_symbol(ctor_type);
             let unique_type = self.get_type_of_property_of_type(ctor_symbol_type, symbol_name);
@@ -405,7 +398,7 @@ impl Checker {
     // that reference function, method, class or value module symbols; or variable, property or
     // parameter symbols with declarations that have explicit type annotations. Such references are
     // resolvable with no possibility of triggering circularities in control flow analysis.
-    // Go: checker/flow.go:2122 getTypeOfDottedName
+    // Go: checker/flow.go:2140 getTypeOfDottedName
     // PORT: Go passes the `*ast.Diagnostic` that `c.error` returned, so
     // `getExplicitTypeOfSymbol` can add related info to the stored diagnostic.
     // The stored `&mut Diagnostic` cannot be kept across the checker calls here,
@@ -436,14 +429,14 @@ impl Checker {
                         let name = node.name();
                         let mut prop = SymbolId::NIL;
                         if is_private_identifier(name) {
-                            let t_symbol = self.ty(t).symbol;
+                            let t_symbol = t.symbol();
                             if t_symbol.is_some() {
                                 let prop_name =
                                     self.private_identifier_symbol_name(t_symbol, name.text());
                                 prop = self.get_property_of_type(t, &prop_name);
                             }
                         } else {
-                            // PERF: namekeys1. By the name's id, as
+                            // PERF: By the name's id, as
                             // `check_property_access_expression`.
                             prop = self.get_property_of_type(t, &name.text_name());
                         }
@@ -461,7 +454,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/flow.go:2155 getExplicitTypeOfSymbol
+    // Go: checker/flow.go:2173 getExplicitTypeOfSymbol
     // PORT: `diagnostic` collects the related info (see `get_type_of_dotted_name`).
     pub fn get_explicit_type_of_symbol(
         &mut self,
@@ -469,9 +462,18 @@ impl Checker {
         diagnostic: Option<&mut Vec<Diagnostic>>,
     ) -> TypeId {
         let symbol = self.resolve_symbol(symbol);
-        if !self.resolving_explicit_type_of_symbol.insert(symbol) {
+        if let Some(&time) = self.resolving_explicit_type_of_symbol.get(&symbol) {
+            self.depends_on(time);
+            // As for a mark (`get_shared`): when the type that is resolved now is
+            // first, it asks for `symbol`, meets itself, and that is an error.
+            // So each job has to find out itself.
+            if self.has_frames() && self.type_resolutions.last().is_some_and(|r| r.time > time) {
+                self.close_cycle(time);
+            }
             return TypeId::NIL;
         }
+        let now = self.now();
+        self.resolving_explicit_type_of_symbol.insert(symbol, now);
         // PORT: Go `defer c.resolvingExplicitTypeOfSymbol.Delete(symbol)`. The
         // body is in `get_explicit_type_of_symbol_worker`, so every return path
         // deletes the symbol here. A panic skips the delete, as it skips the
@@ -488,7 +490,7 @@ impl Checker {
         symbol: SymbolId,
         mut diagnostic: Option<&mut Vec<Diagnostic>>,
     ) -> TypeId {
-        let flags = self.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(
             SymbolFlags::FUNCTION
                 | SymbolFlags::METHOD
@@ -498,8 +500,8 @@ impl Checker {
             return self.get_type_of_symbol(symbol);
         }
         if flags.intersects(SymbolFlags::VARIABLE | SymbolFlags::PROPERTY) {
-            if self.sym(symbol).check_flags.intersects(CheckFlags::MAPPED) {
-                let origin = self.mapped_symbol_links.get(symbol).synthetic_origin;
+            if symbol.check_flags().intersects(CheckFlags::MAPPED) {
+                let origin = self.find_mapped_symbol_links(symbol).synthetic_origin();
                 if origin.is_some()
                     && self
                         .get_explicit_type_of_symbol(origin, diagnostic.as_deref_mut())
@@ -508,7 +510,7 @@ impl Checker {
                     return self.get_type_of_symbol(symbol);
                 }
             }
-            let declaration = self.sym(symbol).value_declaration;
+            let declaration = symbol.value_declaration();
             if declaration.is_some() {
                 if self.is_declaration_with_explicit_type_annotation(declaration) {
                     return self.get_type_of_symbol(symbol);
@@ -548,7 +550,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/flow.go:2197 isDeclarationWithExplicitTypeAnnotation
+    // Go: checker/flow.go:2215 isDeclarationWithExplicitTypeAnnotation
     pub fn is_declaration_with_explicit_type_annotation(&mut self, node: Node) -> bool {
         (is_variable_declaration(node)
             || is_property_declaration(node)
@@ -558,7 +560,7 @@ impl Checker {
             || self.is_expando_property_function_with_return_type_annotation(node)
     }
 
-    // Go: checker/flow.go:2202 isExpandoPropertyFunctionWithReturnTypeAnnotation
+    // Go: checker/flow.go:2220 isExpandoPropertyFunctionWithReturnTypeAnnotation
     pub fn is_expando_property_function_with_return_type_annotation(&mut self, node: Node) -> bool {
         if is_binary_expression(node) {
             let expr = node.right();
@@ -569,23 +571,23 @@ impl Checker {
         false
     }
 
-    // Go: checker/flow.go:2211 hasTypePredicateOrNeverReturnType
+    // Go: checker/flow.go:2229 hasTypePredicateOrNeverReturnType
     pub fn has_type_predicate_or_never_return_type(&mut self, sig: SignatureId) -> bool {
         if self.get_type_predicate_of_signature(sig).is_some() {
             return true;
         }
-        let declaration = self.sig(sig).declaration;
+        let declaration = sig.declaration();
         if declaration.is_some() {
             let mut return_type = self.get_return_type_from_annotation(declaration);
             if return_type.is_nil() {
                 return_type = self.unknown_type;
             }
-            return self.ty(return_type).flags.intersects(TypeFlags::NEVER);
+            return return_type.flags().intersects(TypeFlags::NEVER);
         }
         false
     }
 
-    // Go: checker/flow.go:2215 getExplicitThisType
+    // Go: checker/flow.go:2233 getExplicitThisType
     pub fn get_explicit_this_type(&mut self, node: Node) -> TypeId {
         let container = get_this_container(
             node, false, /*includeArrowFunctions*/
@@ -593,7 +595,7 @@ impl Checker {
         );
         if is_function_like(container) {
             let signature = self.get_signature_from_declaration(container);
-            let this_parameter = self.sig(signature).this_parameter;
+            let this_parameter = signature.this_parameter();
             if this_parameter.is_some() {
                 return self.get_explicit_type_of_symbol(this_parameter, None);
             }
@@ -604,13 +606,13 @@ impl Checker {
                 return self.get_type_of_symbol(symbol);
             } else {
                 let declared = self.get_declared_type_of_symbol(symbol);
-                return self.ty(declared).as_interface_type().this_type;
+                return declared.as_interface_type().this_type();
             }
         }
         TypeId::NIL
     }
 
-    // Go: checker/flow.go:2234 getInitialType
+    // Go: checker/flow.go:2252 getInitialType
     pub fn get_initial_type(&mut self, node: Node) -> TypeId {
         match node.kind() {
             SyntaxKind::VariableDeclaration => {
@@ -622,7 +624,7 @@ impl Checker {
         panic!("Unhandled case in getInitialType")
     }
 
-    // Go: checker/flow.go:2244 getInitialTypeOfVariableDeclaration
+    // Go: checker/flow.go:2262 getInitialTypeOfVariableDeclaration
     pub fn get_initial_type_of_variable_declaration(&mut self, node: Node) -> TypeId {
         if node.initializer().is_some() {
             return self.get_type_of_initializer(node.initializer());
@@ -639,21 +641,42 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/flow.go:2260 getTypeOfInitializer
+    // Go: checker/flow.go:2278 getTypeOfInitializer
     pub fn get_type_of_initializer(&mut self, node: Node) -> TypeId {
         // Return the cached type if one is available. If the type of the variable was inferred
         // from its initializer, we'll already have cached the type. Otherwise we compute it now
         // without caching such that transient types are reflected.
-        if self.type_node_links.has(node) {
-            let t = self.type_node_links.get(node).resolved_type;
-            if t.is_some() {
-                return t;
-            }
+        let t = self.linked_type(node);
+        if t.is_some() && !self.has_null_callee(node) {
+            return t;
         }
-        self.get_type_of_expression(node)
+        // The quick way reports another error for a callee that can be null than
+        // the check of the variable. So only who comes before that check finds
+        // it: in Go each file that is not the one of the variable.
+        if get_source_file_of_node(node) != self.checking_file {
+            return self.report_to_reader(|c| c.get_type_of_expression(node));
+        }
+        if t.is_nil() {
+            return self.report_first(|c| c.get_type_of_expression(node));
+        }
+        self.only_for_job();
+        self.is_not_first();
+        t
     }
 
-    // Go: checker/flow.go:2273 getInitialTypeOfBindingElement
+    /// True when the check of the call in the initializer `node` has found that
+    /// the callee can be null. Only in a store.
+    fn has_null_callee(&self, node: Node) -> bool {
+        let mut call = skip_parentheses(node);
+        while is_await_expression(call) {
+            call = skip_parentheses(call.expression());
+        }
+        self.has_frames()
+            && is_call_expression(call)
+            && self.get(Reported(call.expression())) != NodeCheckFlags::NONE
+    }
+
+    // Go: checker/flow.go:2291 getInitialTypeOfBindingElement
     pub fn get_initial_type_of_binding_element(&mut self, node: Node) -> TypeId {
         let pattern = node.parent();
         let parent_type = self.get_initial_type(pattern.parent());
@@ -675,7 +698,7 @@ impl Checker {
         self.get_type_with_default(t, node.initializer())
     }
 
-    // Go: checker/flow.go:2288 getAssignedType
+    // Go: checker/flow.go:2306 getAssignedType
     pub fn get_assigned_type(&mut self, node: Node) -> TypeId {
         let parent = node.parent();
         match parent.kind() {
@@ -707,7 +730,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/flow.go:2314 getAssignedTypeOfBinaryExpression
+    // Go: checker/flow.go:2332 getAssignedTypeOfBinaryExpression
     pub fn get_assigned_type_of_binary_expression(&mut self, node: Node) -> TypeId {
         let is_destructuring_default_assignment = is_array_literal_expression(node.parent())
             && self.is_destructuring_assignment_target(node.parent())
@@ -720,7 +743,7 @@ impl Checker {
         self.get_type_of_expression(node.right())
     }
 
-    // Go: checker/flow.go:2323 getAssignedTypeOfArrayLiteralElement
+    // Go: checker/flow.go:2341 getAssignedTypeOfArrayLiteralElement
     pub fn get_assigned_type_of_array_literal_element(
         &mut self,
         node: Node,
@@ -735,7 +758,7 @@ impl Checker {
         self.get_type_of_destructured_array_element(t, index)
     }
 
-    // Go: checker/flow.go:2327 getTypeOfDestructuredArrayElement
+    // Go: checker/flow.go:2345 getTypeOfDestructuredArrayElement
     pub fn get_type_of_destructured_array_element(&mut self, t: TypeId, index: i32) -> TypeId {
         if self.every_type(t, &mut |c: &mut Checker, t: TypeId| c.is_tuple_like_type(t)) {
             let element_type = self.get_tuple_element_type(t, index);
@@ -756,7 +779,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/flow.go:2339 includeUndefinedInIndexSignature
+    // Go: checker/flow.go:2357 includeUndefinedInIndexSignature
     pub fn include_undefined_in_index_signature(&mut self, t: TypeId) -> TypeId {
         if t.is_nil() {
             return TypeId::NIL;
@@ -768,13 +791,13 @@ impl Checker {
         t
     }
 
-    // Go: checker/flow.go:2349 getAssignedTypeOfSpreadExpression
+    // Go: checker/flow.go:2367 getAssignedTypeOfSpreadExpression
     pub fn get_assigned_type_of_spread_expression(&mut self, node: Node) -> TypeId {
         let t = self.get_assigned_type(node.parent());
         self.get_type_of_destructured_spread_expression(t)
     }
 
-    // Go: checker/flow.go:2353 getTypeOfDestructuredSpreadExpression
+    // Go: checker/flow.go:2371 getTypeOfDestructuredSpreadExpression
     pub fn get_type_of_destructured_spread_expression(&mut self, t: TypeId) -> TypeId {
         let undefined_type = self.undefined_type;
         let mut element_type = self.check_iterated_type_or_element_type(
@@ -789,13 +812,13 @@ impl Checker {
         self.create_array_type(element_type)
     }
 
-    // Go: checker/flow.go:2361 getAssignedTypeOfPropertyAssignment
+    // Go: checker/flow.go:2379 getAssignedTypeOfPropertyAssignment
     pub fn get_assigned_type_of_property_assignment(&mut self, node: Node) -> TypeId {
         let t = self.get_assigned_type(node.parent());
         self.get_type_of_destructured_property(t, node.name())
     }
 
-    // Go: checker/flow.go:2365 getTypeOfDestructuredProperty
+    // Go: checker/flow.go:2383 getTypeOfDestructuredProperty
     pub fn get_type_of_destructured_property(&mut self, t: TypeId, name: Node) -> TypeId {
         let name_type = self.get_literal_type_from_property_name(name);
         if !self.is_type_usable_as_property_name(name_type) {
@@ -806,27 +829,27 @@ impl Checker {
         if prop_type.is_some() {
             return prop_type;
         }
-        let index_info = self.get_applicable_index_info_for_name(t, &text);
+        let index_info = self.get_applicable_index_info_for_name(t, (&text).into());
         if index_info.is_some() {
-            let value_type = self.index_info(index_info).value_type;
+            let value_type = index_info.value_type();
             return self.include_undefined_in_index_signature(value_type);
         }
         self.error_type
     }
 
-    // Go: checker/flow.go:2380 getAssignedTypeOfShorthandPropertyAssignment
+    // Go: checker/flow.go:2398 getAssignedTypeOfShorthandPropertyAssignment
     pub fn get_assigned_type_of_shorthand_property_assignment(&mut self, node: Node) -> TypeId {
         let t = self.get_assigned_type_of_property_assignment(node);
         self.get_type_with_default(t, node.object_assignment_initializer())
     }
 
-    // Go: checker/flow.go:2384 isDestructuringAssignmentTarget
+    // Go: checker/flow.go:2402 isDestructuringAssignmentTarget
     pub fn is_destructuring_assignment_target(&mut self, parent: Node) -> bool {
         is_binary_expression(parent.parent()) && parent.parent().left() == parent
             || is_for_of_statement(parent.parent()) && parent.parent().initializer() == parent
     }
 
-    // Go: checker/flow.go:2389 getTypeWithDefault
+    // Go: checker/flow.go:2407 getTypeWithDefault
     pub fn get_type_with_default(&mut self, t: TypeId, default_expression: Node) -> TypeId {
         if default_expression.is_some() {
             let non_undefined = self.get_non_undefined_type(t);
@@ -839,7 +862,7 @@ impl Checker {
     // Remove those constituent types of declaredType to which no constituent type of assignedType is assignable.
     // For example, when a variable of type number | string | boolean is assigned a value of type number | boolean,
     // we remove type string.
-    // Go: checker/flow.go:2399 getAssignmentReducedType
+    // Go: checker/flow.go:2417 getAssignmentReducedType
     pub fn get_assignment_reduced_type(
         &mut self,
         declared_type: TypeId,
@@ -848,26 +871,23 @@ impl Checker {
         if declared_type == assigned_type {
             return declared_type;
         }
-        if self.ty(assigned_type).flags.intersects(TypeFlags::NEVER) {
+        if assigned_type.flags().intersects(TypeFlags::NEVER) {
             return assigned_type;
         }
-        let key = AssignmentReducedKey {
-            id1: self.ty(declared_type).id,
-            id2: self.ty(assigned_type).id,
-        };
-        let mut result = self
-            .assignment_reduced_types
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
+        let slot = AssignmentReduced(AssignmentReducedKey {
+            id1: declared_type,
+            id2: assigned_type,
+        });
+        let mut result = self.get(slot);
         if result.is_nil() {
+            let frame = self.begin_fact(slot);
             result = self.get_assignment_reduced_type_worker(declared_type, assigned_type);
-            self.assignment_reduced_types.insert(key, result);
+            result = self.finish(frame, slot, result);
         }
         result
     }
 
-    // Go: checker/flow.go:2415 getAssignmentReducedTypeWorker
+    // Go: checker/flow.go:2433 getAssignmentReducedTypeWorker
     pub fn get_assignment_reduced_type_worker(
         &mut self,
         declared_type: TypeId,
@@ -879,10 +899,7 @@ impl Checker {
             });
         // Ensure that we narrow to fresh types if the assignment is a fresh boolean literal type.
         let mut reduced_type = filtered_type;
-        if self
-            .ty(assigned_type)
-            .flags
-            .intersects(TypeFlags::BOOLEAN_LITERAL)
+        if assigned_type.flags().intersects(TypeFlags::BOOLEAN_LITERAL)
             && self.is_fresh_literal_type(assigned_type)
         {
             reduced_type = self.map_type(filtered_type, &mut |c: &mut Checker, t: TypeId| {
@@ -899,17 +916,17 @@ impl Checker {
         declared_type
     }
 
-    // Go: checker/flow.go:2434 typeMaybeAssignableTo
+    // Go: checker/flow.go:2452 typeMaybeAssignableTo
     pub fn type_maybe_assignable_to(&mut self, source: TypeId, target: TypeId) -> bool {
-        if !self.ty(source).flags.intersects(TypeFlags::UNION) {
+        if !source.flags().intersects(TypeFlags::UNION) {
             return self.is_type_assignable_to(source, target);
         }
         // Quick exit when source union contains the target type
-        if self.contains_type(self.ty(source).types(), target) {
+        if self.contains_type(&source.types(), target) {
             return true;
         }
         // Otherwise, check if any constituent type of the source union is assignable to the target type
-        for t in self.ty(source).types_list() {
+        for t in source.types() {
             if self.is_type_assignable_to(t, target) {
                 return true;
             }
@@ -917,14 +934,14 @@ impl Checker {
         false
     }
 
-    // Go: checker/flow.go:2451 getTypePredicateArgument
+    // Go: checker/flow.go:2469 getTypePredicateArgument
     pub fn get_type_predicate_argument(
         &mut self,
         predicate: TypePredicateId,
         call_expression: Node,
     ) -> Node {
-        let kind = self.pred(predicate).kind;
-        let parameter_index = self.pred(predicate).parameter_index;
+        let kind = predicate.kind();
+        let parameter_index = predicate.parameter_index();
         if kind == TypePredicateKind::IDENTIFIER || kind == TypePredicateKind::ASSERTS_IDENTIFIER {
             let arguments = call_expression.arguments();
             if parameter_index >= 0 && (parameter_index as usize) < arguments.len() {
@@ -939,9 +956,9 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/flow.go:2466 getFlowTypeInConstructor
+    // Go: checker/flow.go:2484 getFlowTypeInConstructor
     pub fn get_flow_type_in_constructor(&mut self, symbol: SymbolId, constructor: Node) -> TypeId {
-        let name = self.sym(symbol).name.clone();
+        let name = symbol.name();
         let access_name = if name.starts_with(&format!("{}#", INTERNAL_SYMBOL_NAME_PREFIX)) {
             // Go: symbol.Name[strings.Index(symbol.Name, "@")+1:]
             let start = name.find('@').map_or(0, |i| i + 1);
@@ -958,12 +975,12 @@ impl Checker {
         );
         set_node_parent(reference.expression(), reference);
         set_node_parent(reference, constructor);
-        set_node_flow_node(reference, constructor.return_flow_node());
+        reference.set_flow_node(constructor.return_flow_node());
         let flow_type = self.get_flow_type_of_property(reference, symbol);
         if self.no_implicit_any
             && (flow_type == self.auto_type || flow_type == self.auto_array_type)
         {
-            let value_declaration = self.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             let symbol_text = self.symbol_to_string(symbol);
             let type_text = self.type_to_string_exported(flow_type);
             self.error(
@@ -981,13 +998,13 @@ impl Checker {
         self.convert_auto_to_any(flow_type)
     }
 
-    // Go: checker/flow.go:2488 getFlowTypeInStaticBlocks
+    // Go: checker/flow.go:2506 getFlowTypeInStaticBlocks
     pub fn get_flow_type_in_static_blocks(
         &mut self,
         symbol: SymbolId,
         static_blocks: &[Node],
     ) -> TypeId {
-        let name = self.sym(symbol).name.clone();
+        let name = symbol.name();
         let access_name = if name.starts_with(&format!("{}#", INTERNAL_SYMBOL_NAME_PREFIX)) {
             // Go: symbol.Name[strings.Index(symbol.Name, "@")+1:]
             let start = name.find('@').map_or(0, |i| i + 1);
@@ -1005,12 +1022,12 @@ impl Checker {
             );
             set_node_parent(reference.expression(), reference);
             set_node_parent(reference, static_block);
-            set_node_flow_node(reference, static_block.return_flow_node());
+            reference.set_flow_node(static_block.return_flow_node());
             let flow_type = self.get_flow_type_of_property(reference, symbol);
             if self.no_implicit_any
                 && (flow_type == self.auto_type || flow_type == self.auto_array_type)
             {
-                let value_declaration = self.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 let symbol_text = self.symbol_to_string(symbol);
                 let type_text = self.type_to_string_exported(flow_type);
                 self.error(
@@ -1030,46 +1047,55 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/flow.go:2513 isReachableFlowNode
+    // Go: checker/flow.go:2531 isReachableFlowNode
     pub fn is_reachable_flow_node(&mut self, flow: FlowNodeId) -> bool {
-        // flowskip1 verify: an effect site (flow_skip.rs).
-        self.flow_skip.effects += 1;
+        self.note_flow_effect();
+        // A later lookup can give another answer, so no memo keeps this one.
+        lazy::touch();
+        let reads = self.unfinished_reads();
         let result = self.is_reachable_flow_node_worker(
             &mut FlowState::default(),
             flow,
             false, /*noCacheCheck*/
         );
-        self.last_flow_node = flow;
-        self.last_flow_node_reachable = result;
+        if reads == self.unfinished_reads() {
+            self.last_flow_node = flow;
+            self.last_flow_node_reachable = result;
+        }
         result
     }
 
-    // Go: checker/flow.go:2522 isReachableFlowNodeWorker
+    // Go: checker/flow.go:2540 isReachableFlowNodeWorker
     pub fn is_reachable_flow_node_worker(
         &mut self,
         f: &mut FlowState,
-        flow: FlowNodeId,
-        no_cache_check: bool,
+        mut flow: FlowNodeId,
+        mut no_cache_check: bool,
     ) -> bool {
-        let mut flow = flow;
-        let mut no_cache_check = no_cache_check;
         loop {
             if flow == self.last_flow_node {
                 return self.last_flow_node_reachable;
             }
-            // PERF: lsshells M3b. No guard for a static file (`get_flow_in`).
-            // flowcost1: the walk's cached flow nodes (`FlowState::flow_data`).
-            let mut flow_data_guard = None;
-            let flow_data = f.flow_data(flow, &mut flow_data_guard);
-            let flags = flow_data.flags;
+            let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 if !no_cache_check && f.reduce_labels.is_empty() {
+                    if flags.intersects(self.flow_bit) {
+                        return true;
+                    }
                     if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
                         return reachable;
                     }
+                    let reads = self.unfinished_reads();
                     let reachable =
                         self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    self.flow_node_reachable.insert(flow, reachable);
+                    // This lookup can start another one for the same node, with
+                    // another answer. As in Go, the last answer counts.
+                    if reads == self.unfinished_reads() {
+                        flow.set_reachable(self.flow_bit, reachable);
+                        if !reachable || self.flow_bit.is_empty() {
+                            self.flow_node_reachable.insert(flow, reachable);
+                        }
+                    }
                     return reachable;
                 }
                 no_cache_check = false;
@@ -1077,17 +1103,17 @@ impl Checker {
             if flags.intersects(
                 FlowFlags::ASSIGNMENT | FlowFlags::CONDITION | FlowFlags::ARRAY_MUTATION,
             ) {
-                flow = flow_data.antecedent;
+                flow = flow.next();
             } else if flags.intersects(FlowFlags::CALL) {
-                let signature = self.get_effects_signature(flow_data.node);
+                let signature = self.get_effects_signature_of_flow(flow);
                 if signature.is_some() {
                     let predicate = self.get_type_predicate_of_signature(signature);
                     if predicate.is_some()
-                        && self.pred(predicate).kind == TypePredicateKind::ASSERTS_IDENTIFIER
-                        && self.pred(predicate).t.is_nil()
+                        && predicate.kind() == TypePredicateKind::ASSERTS_IDENTIFIER
+                        && predicate.type_().is_nil()
                     {
-                        let arguments = flow_data.node.arguments();
-                        let parameter_index = self.pred(predicate).parameter_index;
+                        let arguments = flow.node().arguments();
+                        let parameter_index = predicate.parameter_index();
                         if parameter_index >= 0
                             && (parameter_index as usize) < arguments.len()
                             && self.is_false_expression(arguments.get(parameter_index as usize))
@@ -1096,14 +1122,14 @@ impl Checker {
                         }
                     }
                     let return_type = self.get_return_type_of_signature(signature);
-                    if self.ty(return_type).flags.intersects(TypeFlags::NEVER) {
+                    if return_type.flags().intersects(TypeFlags::NEVER) {
                         return false;
                     }
                 }
-                flow = flow_data.antecedent;
+                flow = flow.next();
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
                 // A branching point is reachable if any branch is reachable.
-                let antecedents = get_branch_label_antecedents(flow, flow_data, &f.reduce_labels);
+                let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);
                 for &antecedent in antecedents.iter() {
                     if self
                         .is_reachable_flow_node_worker(f, antecedent, false /*noCacheCheck*/)
@@ -1113,28 +1139,28 @@ impl Checker {
                 }
                 return false;
             } else if flags.intersects(FlowFlags::LOOP_LABEL) {
-                if flow_data.antecedents.is_empty() {
+                if flow.antecedents().is_empty() {
                     return false;
                 }
                 // A loop is reachable if the control flow path that leads to the top is reachable.
-                flow = flow_data.antecedents[0];
+                flow = flow.antecedents()[0];
             } else if flags.intersects(FlowFlags::SWITCH_CLAUSE) {
                 // The control flow path representing an unmatched value in a switch statement with
                 // no default clause is unreachable if the switch statement is exhaustive.
-                let data = flow_data.as_flow_switch_clause_data();
+                let data = flow.as_flow_switch_clause_data();
                 if data.clause_start == data.clause_end
                     && self.is_exhaustive_switch_statement(data.switch_statement)
                 {
                     return false;
                 }
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
                 // Cache is unreliable once we start adjusting labels
                 self.last_flow_node = FlowNodeId::NIL;
-                f.reduce_labels.push(ReduceLabel::of(flow_data));
+                f.reduce_labels.push(flow.as_flow_reduce_label_data());
                 let result = self.is_reachable_flow_node_worker(
                     f,
-                    flow_data.antecedent,
+                    flow.antecedent(),
                     false, /*noCacheCheck*/
                 );
                 f.reduce_labels.pop();
@@ -1145,7 +1171,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/flow.go:2589 isFalseExpression
+    // Go: checker/flow.go:2607 isFalseExpression
     pub fn is_false_expression(&mut self, expr: Node) -> bool {
         let node = skip_parentheses(expr);
         if node.kind() == SyntaxKind::FalseKeyword {
@@ -1165,36 +1191,29 @@ impl Checker {
 
     // Return true if the given flow node is preceded by a 'super(...)' call in every possible code path
     // leading to the node.
-    // Go: checker/flow.go:2604 isPostSuperFlowNode
+    // Go: checker/flow.go:2622 isPostSuperFlowNode
     pub fn is_post_super_flow_node(&mut self, flow: FlowNodeId, no_cache_check: bool) -> bool {
         self.is_post_super_flow_node_worker(&mut FlowState::default(), flow, no_cache_check)
     }
 
-    // Go: checker/flow.go:2611 isPostSuperFlowNodeWorker
+    // Go: checker/flow.go:2629 isPostSuperFlowNodeWorker
     pub fn is_post_super_flow_node_worker(
         &mut self,
         f: &mut FlowState,
-        flow: FlowNodeId,
-        no_cache_check: bool,
+        mut flow: FlowNodeId,
+        mut no_cache_check: bool,
     ) -> bool {
-        let mut flow = flow;
-        let mut no_cache_check = no_cache_check;
         loop {
-            // PERF: lsshells M3b. No guard for a static file (`get_flow_in`).
-            // flowcost1: the walk's cached flow nodes (`FlowState::flow_data`).
-            let mut flow_data_guard = None;
-            let flow_data = f.flow_data(flow, &mut flow_data_guard);
-            let flags = flow_data.flags;
+            let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 if !no_cache_check {
                     if let Some(&post_super) = self.flow_node_post_super.get(&flow) {
                         return post_super;
                     }
-                    // PORT: Go computes and caches the result here, then falls
-                    // through and walks the node again; kept as is.
                     let post_super =
                         self.is_post_super_flow_node_worker(f, flow, true /*noCacheCheck*/);
                     self.flow_node_post_super.insert(flow, post_super);
+                    return post_super;
                 }
                 no_cache_check = false;
             }
@@ -1204,14 +1223,14 @@ impl Checker {
                     | FlowFlags::ARRAY_MUTATION
                     | FlowFlags::SWITCH_CLAUSE,
             ) {
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::CALL) {
-                if flow_data.node.expression().kind() == SyntaxKind::SuperKeyword {
+                if flow.node().expression().kind() == SyntaxKind::SuperKeyword {
                     return true;
                 }
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
-                let antecedents = get_branch_label_antecedents(flow, flow_data, &f.reduce_labels);
+                let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);
                 for &antecedent in antecedents.iter() {
                     if !self
                         .is_post_super_flow_node_worker(f, antecedent, false /*noCacheCheck*/)
@@ -1222,12 +1241,12 @@ impl Checker {
                 return true;
             } else if flags.intersects(FlowFlags::LOOP_LABEL) {
                 // A loop is post-super if the control flow path that leads to the top is post-super.
-                flow = flow_data.antecedents[0];
+                flow = flow.antecedents()[0];
             } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
-                f.reduce_labels.push(ReduceLabel::of(flow_data));
+                f.reduce_labels.push(flow.as_flow_reduce_label_data());
                 let result = self.is_post_super_flow_node_worker(
                     f,
-                    flow_data.antecedent,
+                    flow.antecedent(),
                     false, /*noCacheCheck*/
                 );
                 f.reduce_labels.pop();
@@ -1240,66 +1259,86 @@ impl Checker {
     }
 
     // Check if a parameter, catch variable, or mutable local variable is definitely assigned anywhere
-    // Go: checker/flow.go:2655 isSymbolAssignedDefinitely
+    // Go: checker/flow.go:2674 isSymbolAssignedDefinitely
     pub fn is_symbol_assigned_definitely(&mut self, symbol: SymbolId) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.marked_assignment_symbol_links
-            .get(symbol)
-            .has_definite_assignment
+        self.find_marked_assignment_symbol_links(symbol)
+            .has_definite_assignment()
     }
 
     // Check if a parameter, catch variable, or mutable local variable is assigned anywhere
-    // Go: checker/flow.go:2661 isSymbolAssigned
+    // Go: checker/flow.go:2680 isSymbolAssigned
     pub fn is_symbol_assigned(&mut self, symbol: SymbolId) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.marked_assignment_symbol_links
-            .get(symbol)
-            .last_assignment_pos
+        self.find_marked_assignment_symbol_links(symbol)
+            .last_assignment_pos()
             != 0
     }
 
     // Return true if there are no assignments to the given symbol or if the given location
     // is past the last assignment to the symbol.
-    // Go: checker/flow.go:2668 isPastLastAssignment
+    // Go: checker/flow.go:2687 isPastLastAssignment
     pub fn is_past_last_assignment(&mut self, symbol: SymbolId, location: Node) -> bool {
         self.ensure_assignments_marked(symbol);
         let last_assignment_pos = self
-            .marked_assignment_symbol_links
-            .get(symbol)
-            .last_assignment_pos;
+            .find_marked_assignment_symbol_links(symbol)
+            .last_assignment_pos();
         last_assignment_pos == 0 || location.is_some() && last_assignment_pos < location.pos()
     }
 
-    // Go: checker/flow.go:2674 ensureAssignmentsMarked
+    // Go: checker/flow.go:2693 ensureAssignmentsMarked
     pub fn ensure_assignments_marked(&mut self, symbol: SymbolId) {
-        let parent = find_ancestor(
-            self.sym(symbol).value_declaration,
-            is_function_or_source_file,
-        );
+        let parent = find_ancestor(symbol.value_declaration(), is_function_or_source_file);
         if parent.is_nil() {
             return;
         }
-        let links = self.node_links.get(parent);
-        if !links.flags.intersects(NodeCheckFlags::ASSIGNMENTS_MARKED) {
-            links.flags |= NodeCheckFlags::ASSIGNMENTS_MARKED;
-            // flowskip1 verify: an effect site (flow_skip.rs).
-            self.flow_skip.effects += 1;
+        let slot = AssignmentsMarked(parent);
+        if self.get(slot) == NodeCheckFlags::NONE {
+            let frame = self.begin();
+            self.set_unfinished(slot, NodeCheckFlags::ASSIGNMENTS_MARKED);
+            self.note_flow_effect();
             if !self.has_parent_with_assignments_marked(parent) {
-                let mark_node_assignments = self.mark_node_assignments.clone();
-                mark_node_assignments(self, parent);
+                self.mark_node_assignments(parent);
             }
+            let _ = self.finish(frame, slot, NodeCheckFlags::ASSIGNMENTS_MARKED);
         }
     }
 
-    // Go: checker/flow.go:2688 hasParentWithAssignmentsMarked
+    /// Go `c.markNodeAssignments(root)` for a function or a file.
+    // PERF: Go walks all nodes of `root`. The binder has a list of the
+    // nodes that assign (`FileBindData::assignments`), so this goes only
+    // through their targets. The names come in the order of Go's walk.
+    fn mark_node_assignments(&mut self, root: Node) {
+        if is_in_js_file(root) {
+            // The parser adds nodes for JSDoc comments, so the order of the
+            // tree is not the order of the positions.
+            self.mark_node_assignments_worker(root);
+            return;
+        }
+        let file = file_bind_data(get_source_file_of_node(root));
+        let from = |start: i32| file.assignments.partition_point(|&(pos, _)| pos < start);
+        // The walk of a target goes through the assignments in it too.
+        let mut done = 0;
+        for &(pos, node) in &file.assignments[from(root.pos())..from(root.end())] {
+            if pos < done || !is_walked_from(node, root) {
+                continue;
+            }
+            let target = match node.kind() {
+                SyntaxKind::BinaryExpression => node.left(),
+                SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => node.initializer(),
+                SyntaxKind::ExportSpecifier => node,
+                _ => node.operand(),
+            };
+            self.mark_node_assignments_worker(target);
+            done = target.end();
+        }
+    }
+
+    // Go: checker/flow.go:2707 hasParentWithAssignmentsMarked
     pub fn has_parent_with_assignments_marked(&mut self, node: Node) -> bool {
         find_ancestor(node.parent(), |node: Node| -> bool {
             is_function_or_source_file(node)
-                && self
-                    .node_links
-                    .get(node)
-                    .flags
-                    .intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
+                && self.get(AssignmentsMarked(node)) != NodeCheckFlags::NONE
         })
         .is_some()
     }
@@ -1310,11 +1349,8 @@ impl Checker {
     // assignments occur in compound statements, record the ending source position of the compound statement
     // as the assignment position (this is more conservative than full control flow analysis, but requires
     // only a single walk over the AST).
-    // Go: checker/flow.go:2700 markNodeAssignmentsWorker
-    // PERF: the kind is read once, and the walk calls this worker directly.
-    // `c.markNodeAssignments` is always this worker (`checker_p02`), so the
-    // `Rc` closure clone and call per node are not needed.
-    pub fn mark_node_assignments_worker(&mut self, node: Node) -> bool {
+    // Go: checker/flow.go:2719 markNodeAssignmentsWorker
+    fn mark_node_assignments_worker(&mut self, node: Node) -> bool {
         let kind = node.kind();
         match kind {
             SyntaxKind::Identifier => {
@@ -1322,12 +1358,10 @@ impl Checker {
                 if assignment_kind != AssignmentKind::NONE {
                     let symbol = self.get_resolved_symbol(node);
                     if self.is_parameter_or_mutable_local_variable(symbol) {
-                        let pos = self
-                            .marked_assignment_symbol_links
-                            .get(symbol)
-                            .last_assignment_pos;
+                        let links = self.marked_assignment_symbol_links(symbol);
+                        let pos = links.last_assignment_pos();
                         if pos == 0 || pos != i32::MAX {
-                            let value_declaration = self.sym(symbol).value_declaration;
+                            let value_declaration = symbol.value_declaration();
                             let referencing_function =
                                 find_ancestor(node, is_function_or_source_file);
                             let declaring_function =
@@ -1338,14 +1372,10 @@ impl Checker {
                             } else {
                                 i32::MAX
                             };
-                            self.marked_assignment_symbol_links
-                                .get(symbol)
-                                .last_assignment_pos = last_assignment_pos;
+                            self.links.mark_last_assignment(links, last_assignment_pos);
                         }
                         if assignment_kind == AssignmentKind::DEFINITE {
-                            self.marked_assignment_symbol_links
-                                .get(symbol)
-                                .has_definite_assignment = true;
+                            links.set_has_definite_assignment(true);
                         }
                     }
                 }
@@ -1367,21 +1397,15 @@ impl Checker {
                         Node::NIL,
                     );
                     if symbol.is_some() && self.is_parameter_or_mutable_local_variable(symbol) {
-                        let links = self.marked_assignment_symbol_links.get(symbol);
-                        links.last_assignment_pos = i32::MAX;
+                        let links = self.marked_assignment_symbol_links(symbol);
+                        self.links.mark_last_assignment(links, i32::MAX);
                     }
                 }
                 return false;
             }
-            SyntaxKind::InterfaceDeclaration
-            | SyntaxKind::TypeAliasDeclaration
-            | SyntaxKind::JsTypeAliasDeclaration
-            | SyntaxKind::EnumDeclaration => {
-                return false;
-            }
             _ => {}
         }
-        if is_type_node_kind(kind) {
+        if is_without_assignments(kind) {
             return false;
         }
         node.for_each_child(&mut |child: Node| -> bool { self.mark_node_assignments_worker(child) })
@@ -1390,9 +1414,8 @@ impl Checker {
     // Extend the position of the given assignment target node to the end of any intervening variable statement,
     // expression statement, compound statement, or class declaration occurring between the node and the given
     // declaration node.
-    // Go: checker/flow.go:2749 extendAssignmentPosition
-    pub fn extend_assignment_position(&mut self, node: Node, declaration: Node) -> i32 {
-        let mut node = node;
+    // Go: checker/flow.go:2768 extendAssignmentPosition
+    pub fn extend_assignment_position(&mut self, mut node: Node, declaration: Node) -> i32 {
         let mut pos = node.pos();
         while node.is_some() && node.pos() > declaration.pos() {
             match node.kind() {
@@ -1416,4 +1439,23 @@ impl Checker {
         }
         pos
     }
+}
+
+/// True when `markNodeAssignments` does not go into a node of this kind.
+fn is_without_assignments(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::InterfaceDeclaration
+            | SyntaxKind::TypeAliasDeclaration
+            | SyntaxKind::JsTypeAliasDeclaration
+            | SyntaxKind::EnumDeclaration
+    ) || is_type_node_kind(kind)
+}
+
+/// True when the walk of `markNodeAssignments` from `root` comes to `node`.
+fn is_walked_from(node: Node, root: Node) -> bool {
+    let stop = find_ancestor(node.parent(), |node| {
+        node == root || is_without_assignments(node.kind())
+    });
+    stop == root && !is_without_assignments(root.kind())
 }

@@ -70,24 +70,6 @@ impl GeneratedIdentifierFlags {
         self & GeneratedIdentifierFlags::KIND_MASK
     }
 
-    // Go: printer/generatedidentifierflags.go:27 IsAuto
-    #[must_use]
-    pub fn is_auto(self) -> bool {
-        self.kind() == GeneratedIdentifierFlags::AUTO
-    }
-
-    // Go: printer/generatedidentifierflags.go:31 IsLoop
-    #[must_use]
-    pub fn is_loop(self) -> bool {
-        self.kind() == GeneratedIdentifierFlags::LOOP
-    }
-
-    // Go: printer/generatedidentifierflags.go:35 IsUnique
-    #[must_use]
-    pub fn is_unique(self) -> bool {
-        self.kind() == GeneratedIdentifierFlags::UNIQUE
-    }
-
     // Go: printer/generatedidentifierflags.go:39 IsNode
     #[must_use]
     pub fn is_node(self) -> bool {
@@ -249,12 +231,6 @@ pub trait EmitResolver {
     fn get_referenced_value_declaration(&self, node: Node) -> Node;
     fn get_element_access_expression_name(&self, expression: Node) -> String;
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node;
-    /// PORT: not in Go. Go reads `symbol.ValueDeclaration` directly; here
-    /// symbols live in the checker arena, so callers outside the checker
-    /// read it through the resolver.
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node;
-    /// PORT: not in Go. Go `make(ast.SymbolTable)` plus `table[name] = symbol`; tables live in the checker arena.
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable;
 
     /// Go `EmitContext()` (ts#64649).
     // PORT: Go returns nil for a resolver with no context, and its callers
@@ -393,12 +369,14 @@ pub trait EmitResolver {
 // `CaseSensitivity()` and removes `GetCurrentDirectory`. The port keeps the
 // bool and the method until the emit host lanes change this trait; no emit
 // code reads the current directory.
-// Go: printer/emithost.go:11 EmitHost
+// Go: printer/emithost.go:10 EmitHost
 pub trait EmitHost {
     fn options(&self) -> &CompilerOptions;
     fn source_files(&self) -> Vec<Node>;
     /// ts#64581: the output extension rewrites of the content mappers.
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite>;
+    /// ts#65047: the extension of the content mapper that takes the file, or "".
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     fn use_case_sensitive_file_names(&self) -> bool;
     fn get_current_directory(&self) -> String;
     fn common_source_directory(&self) -> String;
@@ -408,15 +386,4 @@ pub trait EmitHost {
     // ts#64649: Go `GetEmitResolver()` became `NewEmitResolver(emitContext)`.
     fn new_emit_resolver(&self, emit_context: Rc<EmitContext>) -> Rc<dyn EmitResolver>;
     fn is_source_file_from_external_library(&self, file: Node) -> bool;
-}
-
-// ──────────────────────────────────────────────────────────────────────
-// sourcefilemetadataprovider.go
-// ──────────────────────────────────────────────────────────────────────
-
-/// Go `printer.SourceFileMetaDataProvider`.
-// PORT: `tspath.Path` is `&str`; a nil `*ast.SourceFileMetaData` is `None`.
-// Go: printer/sourcefilemetadataprovider.go:8 SourceFileMetaDataProvider
-pub trait SourceFileMetaDataProvider {
-    fn get_source_file_meta_data(&self, path: &str) -> Option<SourceFileMetaData>;
 }

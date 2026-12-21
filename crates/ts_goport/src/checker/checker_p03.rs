@@ -1,15 +1,15 @@
 //! Port of Go `checker/checker.go` lines 2056-2967.
 
 use crate::gostd::Context;
+use crate::modulespecifiers::host::lookup_count;
 use crate::prelude::*;
 
-// Go: checker/checker.go:2139 isImmediatelyUsedInInitializerOfBlockScopedVariable
+// Go: checker/checker.go:2153 isImmediatelyUsedInInitializerOfBlockScopedVariable
 pub fn is_immediately_used_in_initializer_of_block_scoped_variable(
     declaration: Node,
     usage: Node,
     decl_container: Node,
 ) -> bool {
-    // PERF: chkA. The grandparent is read once (Go reads it twice).
     let grandparent = declaration.parent().parent();
     match grandparent.kind() {
         SyntaxKind::VariableStatement | SyntaxKind::ForStatement | SyntaxKind::ForOfStatement => {
@@ -26,33 +26,26 @@ pub fn is_immediately_used_in_initializer_of_block_scoped_variable(
         && is_same_scope_descendent_of(usage, grandparent.expression(), decl_container)
 }
 
-// Go: checker/checker.go:2157 isSameScopeDescendentOf
+// Go: checker/checker.go:2171 isSameScopeDescendentOf
 // Starting from 'initial' node walk up the parent chain until 'stopAt' node is reached.
 // If at any point current node is equal to 'parent' node - return true.
 // If current node is an IIFE, continue walking up.
 // Return false if 'stopAt' node is reached or isFunctionLike(current) === true.
-// PERF: chkA. One walk up the store tables (`find_ancestor_with_kind`,
-// which gives each kind), in place of a `parent()` and a `kind()` lookup per
-// step. The tests and their order are Go's.
 pub fn is_same_scope_descendent_of(initial: Node, parent: Node, stop_at: Node) -> bool {
     if parent.is_nil() {
         return false;
     }
-    let mut found = false;
-    find_ancestor_with_kind(initial, |n, kind| {
-        if n == parent {
-            found = true;
-            return true;
-        }
-        n == stop_at
-            || is_function_like_kind(kind)
+    let stop = find_ancestor(initial, |n| {
+        n == parent
+            || n == stop_at
+            || is_function_like(n)
                 && (get_immediately_invoked_function_expression(n).is_nil()
                     || get_function_flags(n).intersects(FunctionFlags::ASYNC_GENERATOR))
     });
-    found
+    stop == parent
 }
 
-// Go: checker/checker.go:2173 isPropertyImmediatelyReferencedWithinDeclaration
+// Go: checker/checker.go:2187 isPropertyImmediatelyReferencedWithinDeclaration
 // isPropertyImmediatelyReferencedWithinDeclaration is used for detecting ES-standard class field use-before-def errors
 pub fn is_property_immediately_referenced_within_declaration(
     declaration: Node,
@@ -90,44 +83,30 @@ pub fn is_property_immediately_referenced_within_declaration(
     true
 }
 
-// PORT: Go `node.AsTypeParameterDeclaration().Expression`. The Go `Node.Expression()`
-// method panics on type parameters, and fields.rs skips the clashing field name, so
-// the field is read from the astdata data directly.
-fn type_parameter_declaration_expression(node: Node) -> Node {
-    with_ast_data(node, |d| match d {
-        crate::astdata::NodeData::TypeParameterDeclaration(d) => match d.expression {
-            Some(id) => Node::new(node.file_index(), id),
-            None => Node::NIL,
-        },
-        _ => panic!("AsTypeParameterDeclaration on {:?}", node.kind()),
-    })
-}
-
 impl Checker {
-    // Go: checker/checker.go:2200 getTypeOnlyAliasDeclaration
+    // Go: checker/checker.go:2214 getTypeOnlyAliasDeclaration
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
     pub fn get_type_only_alias_declaration(&mut self, symbol: SymbolId) -> Node {
-        if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if symbol.flags().intersects(SymbolFlags::ALIAS) {
             self.resolve_alias(symbol);
-            return self.alias_symbol_links.get(symbol).type_only_declaration;
+            let links = self.find_alias_symbol_links(symbol);
+            return self.get_optional(links.type_only_declaration());
         }
         Node::NIL
     }
 
-    // Go: checker/checker.go:2210 getTypeOnlyAliasDeclarationEx
+    // Go: checker/checker.go:2224 getTypeOnlyAliasDeclarationEx
     // Return the first type-only alias declaration node (if any) in the resolution chain that affects
     // the symbol for the given meaning
     pub fn get_type_only_alias_declaration_ex(
         &mut self,
-        symbol: SymbolId,
+        mut symbol: SymbolId,
         meaning: SymbolFlags,
     ) -> Node {
-        let mut symbol = symbol;
-        while self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
-            && !self.sym(symbol).flags.intersects(meaning)
-        {
+        while symbol.flags().intersects(SymbolFlags::ALIAS) && !symbol.flags().intersects(meaning) {
             let resolved = self.resolve_alias(symbol);
-            let type_only_declaration = self.alias_symbol_links.get(symbol).type_only_declaration;
+            let type_only_declaration =
+                self.get_optional(self.find_alias_symbol_links(symbol).type_only_declaration());
             if type_only_declaration.is_some() {
                 return type_only_declaration;
             }
@@ -136,29 +115,37 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:2222 getImmediateAliasedSymbol
+    // Go: checker/checker.go:2236 getImmediateAliasedSymbol
     pub fn get_immediate_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         debug_assert!(
-            self.sym(symbol).flags.intersects(SymbolFlags::ALIAS),
+            symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
-        if self
-            .alias_symbol_links
-            .get(symbol)
-            .immediate_target
-            .is_nil()
-        {
+        let links = self.alias_symbol_links(symbol);
+        let mut target = self.get(links.immediate_target());
+        if target.is_nil() {
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             }
-            let target = self.get_target_of_alias_declaration(node);
-            self.alias_symbol_links.get(symbol).immediate_target = target;
+            // PORT: `resolveAlias` keeps its target, but it resolves the target
+            // of `* as ns` further than this function.
+            if !matches!(
+                node.kind(),
+                SyntaxKind::NamespaceImport | SyntaxKind::NamespaceExport
+            ) {
+                target = self.kept_alias_target(symbol);
+            }
+            if target.is_nil() {
+                target = self
+                    .get_target_of_alias_declaration(node, true /*dontRecursivelyResolve*/);
+            }
+            target = self.set(links.immediate_target(), target);
         }
-        self.alias_symbol_links.get(symbol).immediate_target
+        target
     }
 
-    // Go: checker/checker.go:2235 addTypeOnlyDeclarationRelatedInfo
+    // Go: checker/checker.go:2249 addTypeOnlyDeclarationRelatedInfo
     // PORT: Go mutates the `*ast.Diagnostic` in place and returns it. Here the
     // owned diagnostic is taken by value and returned with the related info added.
     pub fn add_type_only_declaration_related_info(
@@ -186,7 +173,7 @@ impl Checker {
         diagnostic
     }
 
-    // Go: checker/checker.go:2243 getSymbol
+    // Go: checker/checker.go:2257 getSymbol
     // PORT: `name` is a `&str` or a `&Name` (`TableKey`).
     pub fn get_symbol<'a>(
         &mut self,
@@ -197,22 +184,21 @@ impl Checker {
         self.get_symbol_key(symbols, name.into(), meaning)
     }
 
-    /// `get_symbol` by a `TableKey`. `NameResolver` passes an interned
-    /// `TableKey::Name`, which finds the entry by id with no text compare.
-    pub fn get_symbol_key(
+    /// `get_symbol` by a `TableKey`, compiled once.
+    fn get_symbol_key(
         &mut self,
         symbols: SymbolTable,
         name: TableKey<'_>,
         meaning: SymbolFlags,
     ) -> SymbolId {
         if meaning.intersects(SymbolFlags::ALL) {
-            let found = self.symbols.get(symbols, name);
-            let symbol = self.get_merged_symbol(found);
-            if symbol.is_some() {
-                if self.sym(symbol).flags.intersects(meaning) {
+            let found = symbols.get(name);
+            if found.is_some() {
+                let symbol = self.get_merged_symbol(found);
+                if symbol.flags().intersects(meaning) {
                     return symbol;
                 }
-                if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+                if symbol.flags().intersects(SymbolFlags::ALIAS) {
                     let target_flags = self.get_symbol_flags(symbol);
                     // `targetFlags` will be `SymbolFlags.All` if an error occurred in alias resolution; this avoids cascading errors
                     if target_flags.intersects(meaning) {
@@ -225,13 +211,34 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:2263 checkSourceFile
+    // Go: checker/checker.go:2277 checkSourceFile
+    // PORT: in a store the check can be lost (`FileJob::is_lost`).
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
+        let lookups = lookup_count();
+        for round in 0.. {
+            self.check_source_file_once(ctx, source_file, check_unused);
+            if !self.job.is_lost {
+                return;
+            }
+            // A fault, as in `run_statement`.
+            if round == 10 {
+                self.job.is_lost = false;
+                return self.reach_limit();
+            }
+            self.begin_lost_file(source_file);
+            self.forget_node_builder();
+            self.forget_lookups(lookups);
+        }
+    }
+
+    fn check_source_file_once(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         self.ctx = Some(ctx.clone());
+        let save_checking_file = std::mem::replace(&mut self.checking_file, source_file);
+        self.drop_ended_resolutions();
         // Go `defer tr.Push(...)()` inside the block: the event ends when the
         // function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
-        if !self.source_file_links.get(source_file).type_checked {
+        if !self.source_file_links(source_file).type_checked {
             _trace = self.tracer.map(|tr| {
                 tr.push(
                     crate::tracing::Phase::Check,
@@ -241,14 +248,19 @@ impl Checker {
                 )
             });
             // Effect-TS/tsgo patch 002: clear any stale relation errors before type checking.
-            self.effect_relation_errors.remove(&source_file);
+            self.job.relation_errors.remove(&source_file);
             // Grammar checking
             self.check_grammar_source_file(source_file);
-            self.renamed_binding_elements_in_types = Vec::new();
+            // PORT: the job of a store has a list of its own, and keeps it when
+            // the check begins again.
+            if !self.has_frames() {
+                self.job.renamed_binding_elements_in_types = Vec::new();
+            }
+            self.let_looks_wait(true);
             self.check_source_elements(source_file.statements());
             self.check_deferred_nodes(source_file);
             if is_external_or_common_js_module(source_file) {
-                self.check_external_module_exports(source_file);
+                self.run_statement(|c| c.check_external_module_exports(source_file));
                 self.register_for_unused_identifiers_check(source_file);
             }
             if !with_source_file_info(source_file, |info| info.is_declaration_file)
@@ -256,9 +268,11 @@ impl Checker {
             {
                 self.check_unused_renamed_binding_elements();
             }
+            // Before the callbacks: they run only once.
+            self.let_looks_wait(false);
             self.produce_deferred_diagnostics();
-            self.reported_unreachable_nodes.clear();
-            self.source_file_links.get(source_file).type_checked = true;
+            self.job.reported_unreachable_nodes.clear();
+            self.source_file_links(source_file).type_checked = true;
         }
         // Effect-TS/tsgo patch 002 runs the Effect rules inside the block above, before the
         // unused check. Their type queries can mark a symbol referenced (for example the
@@ -269,61 +283,70 @@ impl Checker {
         // runs no Effect rules (`rulerunner::enabled_options`).
         let run_effect = crate::effect::rulerunner::enabled_options(self.compiler_options)
             .is_some()
-            && !self.source_file_links.get(source_file).effect_checked;
-        if (check_unused || run_effect) && !self.source_file_links.get(source_file).unused_checked {
+            && !self.source_file_links(source_file).effect_checked;
+        if (check_unused || run_effect) && !self.source_file_links(source_file).unused_checked {
             // The unused identifiers check relies on a full type check having first been performed
             if !with_source_file_info(source_file, |info| info.is_declaration_file)
                 && !self.is_canceled()
             {
                 let identifier_check_nodes = self
-                    .source_file_links
-                    .get(source_file)
+                    .source_file_links(source_file)
                     .identifier_check_nodes
                     .clone();
-                self.check_unused_identifiers(&identifier_check_nodes);
+                self.run_statement(|c| c.check_unused_identifiers(&identifier_check_nodes));
             }
-            self.source_file_links.get(source_file).unused_checked = true;
+            self.source_file_links(source_file).unused_checked = true;
         }
-        if run_effect {
+        if run_effect && !self.is_canceled() {
             // Set first as a guard, not a need: `get_relation_errors` checks a file only
             // when `type_checked` is false, and every rule passes this file, which is
             // already type checked here.
-            self.source_file_links.get(source_file).effect_checked = true;
-            crate::effect::after_check_source_file(ctx, self, source_file);
+            self.source_file_links(source_file).effect_checked = true;
+            self.run_statement(|c| crate::effect::after_check_source_file(ctx, c, source_file));
         }
         if self.is_canceled() {
             self.was_canceled = true;
         }
+        self.checking_file = save_checking_file;
         self.ctx = None;
     }
 
-    // Go: checker/checker.go:2299 checkSourceElements
-    // PERF: takes the nodes by value (a `NodeSlice` of program data, or
-    // copied ids), so callers do not copy a node list into a `Vec` first.
-    pub fn check_source_elements(&mut self, nodes: impl IntoIterator<Item = Node>) {
-        for node in nodes {
-            if self.is_canceled() {
-                break;
-            }
+    // Go: checker/checker.go:2313 checkSourceElements
+    pub fn check_source_elements(
+        &mut self,
+        nodes: impl IntoIterator<Item = Node, IntoIter: DoubleEndedIterator>,
+    ) {
+        let nodes = nodes.into_iter();
+        if self.job.backwards {
+            return nodes.rev().for_each(|node| self.check_next_element(node));
+        }
+        nodes.for_each(|node| self.check_next_element(node));
+    }
+
+    fn check_next_element(&mut self, node: Node) {
+        if !self.is_canceled() {
             self.check_source_element(node);
         }
     }
 
-    // Go: checker/checker.go:2308 checkSourceElement
+    // Go: checker/checker.go:2322 checkSourceElement
     pub fn check_source_element(&mut self, node: Node) -> bool {
         if node.is_some() {
             let save_current_node = self.current_node;
             let save_within_unreachable_code = self.within_unreachable_code;
             self.current_node = node;
-            self.instantiation_count = 0;
-            self.check_source_element_worker(node);
+            self.run_statement(|c| {
+                c.instantiation_count = 0;
+                c.within_unreachable_code = save_within_unreachable_code;
+                c.check_source_element_worker(node);
+            });
             self.current_node = save_current_node;
             self.within_unreachable_code = save_within_unreachable_code;
         }
         false
     }
 
-    // Go: checker/checker.go:2321 checkSourceElementWorker
+    // Go: checker/checker.go:2335 checkSourceElementWorker
     pub fn check_source_element_worker(&mut self, node: Node) {
         for jsdoc in node.eager_js_doc(Node::NIL) {
             self.check_js_doc_comments(jsdoc);
@@ -335,19 +358,14 @@ impl Checker {
             }
         }
 
-        // PERF: chkport1 item 9. Go reads `node.Kind` as a plain field; here
-        // it is an AST store read, so it is read once for the unreachable
-        // test and the switch.
-        let kind = node.kind();
         if !self.within_unreachable_code
             && self.compiler_options.allow_unreachable_code != Tristate::True
+            && self.check_source_element_unreachable(node)
         {
-            if self.check_source_element_unreachable(node, kind) {
-                self.within_unreachable_code = true;
-            }
+            self.within_unreachable_code = true;
         }
 
-        match kind {
+        match node.kind() {
             SyntaxKind::TypeParameter => self.check_type_parameter(node),
             SyntaxKind::Parameter => self.check_parameter(node),
             SyntaxKind::PropertyDeclaration => self.check_property_declaration(node),
@@ -524,18 +542,13 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2459 checkSourceElementUnreachable
-    // PERF: chkport1 item 9. `kind` is `node.Kind`, read once by the caller
-    // (`is_potentially_executable_kind`). The reported set is empty in most
-    // programs, so its hash lookup is skipped while it is empty.
-    pub fn check_source_element_unreachable(&mut self, node: Node, kind: SyntaxKind) -> bool {
-        if !is_potentially_executable_kind(node, kind) {
+    // Go: checker/checker.go:2473 checkSourceElementUnreachable
+    pub fn check_source_element_unreachable(&mut self, node: Node) -> bool {
+        if !is_potentially_executable_node(node) {
             return false;
         }
 
-        if !self.reported_unreachable_nodes.is_empty()
-            && self.reported_unreachable_nodes.contains(&node)
-        {
+        if self.job.reported_unreachable_nodes.contains(&node) {
             return true;
         }
 
@@ -543,7 +556,7 @@ impl Checker {
             return false;
         }
 
-        self.reported_unreachable_nodes.insert(node);
+        self.add_unreachable_node(node);
 
         let source_file = get_source_file_of_node(node);
 
@@ -552,27 +565,26 @@ impl Checker {
 
         let parent = node.parent();
         if parent.can_have_statements() {
-            let statements = parent.statements().to_vec();
-            if let Some(offset) = statements.iter().position(|&s| s == node) {
+            let statements = parent.statements();
+            if let Some(offset) = statements.iter().position(|s| s == node) {
                 // Scan backwards to find the first unreachable unreported node;
                 // this may happen when producing region diagnostics where not all nodes
                 // will have been visited.
                 // TODO: enable this code once we support region diagnostics again.
-                let first = offset;
 
                 let mut last = offset;
                 for i in (offset + 1)..statements.len() {
                     let next_node = statements[i];
-                    if !is_potentially_executable_kind(next_node, next_node.kind())
+                    if !is_potentially_executable_node(next_node)
                         || !self.is_source_element_unreachable(next_node)
                     {
                         break;
                     }
                     last = i;
-                    self.reported_unreachable_nodes.insert(next_node);
+                    self.add_unreachable_node(next_node);
                 }
 
-                start_node = statements[first];
+                start_node = statements[offset];
                 end_node = statements[last];
             }
         }
@@ -591,7 +603,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:2520 isSourceElementUnreachable
+    // Go: checker/checker.go:2534 isSourceElementUnreachable
     pub fn is_source_element_unreachable(&mut self, node: Node) -> bool {
         // Precondition: ast.IsPotentiallyExecutableNode is true
         if node.flags().intersects(NodeFlags::UNREACHABLE) {
@@ -617,7 +629,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:2551 checkNodeDeferred
+    // Go: checker/checker.go:2565 checkNodeDeferred
     // Function and class expression bodies are checked after all statements in the enclosing body. This is
     // to ensure constructs like the following are permitted:
     //
@@ -631,25 +643,26 @@ impl Checker {
     // Delaying the type check of the body ensures foo has been assigned a type.
     pub fn check_node_deferred(&mut self, node: Node) {
         let enclosing_file = get_source_file_of_node(node);
-        let links = self.source_file_links.get(enclosing_file);
+        if self.leave_to_job(enclosing_file, node) {
+            return;
+        }
+        let links = self.source_file_links(enclosing_file);
         if !links.type_checked {
             links.deferred_nodes.insert(node);
         }
     }
 
-    // Go: checker/checker.go:2559 checkDeferredNodes
+    // Go: checker/checker.go:2573 checkDeferredNodes
     // PORT: Go iterates the OrderedSet by index so nodes added during iteration are
     // visited too; the index loop below re-reads the set each step to match.
     pub fn check_deferred_nodes(&mut self, context: Node) {
+        self.place_foreign_nodes(context);
         let mut i = 0;
         loop {
-            let node = match self
-                .source_file_links
-                .get(context)
-                .deferred_nodes
-                .get_index(i)
-            {
-                Some(&node) => node,
+            let nodes = &self.source_file_links(context).deferred_nodes;
+            let node = match nodes.get_index(i).copied() {
+                Some(node) => node,
+                None if self.take_foreign_nodes(context) => continue,
                 None => break,
             };
             if self.is_canceled() {
@@ -658,11 +671,15 @@ impl Checker {
             self.check_deferred_node(node);
             i += 1;
         }
+        if self.job.is_lost {
+            // The next round needs them.
+            return;
+        }
         // Go (#4825) replaces the set so its storage is freed.
-        self.source_file_links.get(context).deferred_nodes = IndexSet::default();
+        self.source_file_links(context).deferred_nodes = Default::default();
     }
 
-    // Go: checker/checker.go:2570 checkDeferredNode
+    // Go: checker/checker.go:2584 checkDeferredNode
     pub fn check_deferred_node(&mut self, node: Node) {
         let _trace = self.tracer.map(|tr| {
             tr.push(
@@ -674,7 +691,14 @@ impl Checker {
         });
         let save_current_node = self.current_node;
         self.current_node = node;
-        self.instantiation_count = 0;
+        self.run_statement(|c| {
+            c.instantiation_count = 0;
+            c.check_deferred_node_worker(node);
+        });
+        self.current_node = save_current_node;
+    }
+
+    fn check_deferred_node_worker(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::CallExpression
             | SyntaxKind::NewExpression
@@ -722,17 +746,16 @@ impl Checker {
             }
             _ => {}
         }
-        self.current_node = save_current_node;
     }
 
-    // Go: checker/checker.go:2608 checkJSDocComments
+    // Go: checker/checker.go:2622 checkJSDocComments
     pub fn check_js_doc_comments(&mut self, node: Node) {
         for comment in node.comments() {
             self.check_js_doc_comment(comment);
         }
     }
 
-    // Go: checker/checker.go:2614 checkJSDocComment
+    // Go: checker/checker.go:2628 checkJSDocComment
     pub fn check_js_doc_comment(&mut self, node: Node) {
         // This performs minimal checking of JSDoc nodes to ensure that @link references to entities are recorded
         // for purposes of checking unused identifiers.
@@ -744,7 +767,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2623 resolveJSDocMemberName
+    // Go: checker/checker.go:2637 resolveJSDocMemberName
     pub fn resolve_js_doc_member_name(&mut self, name: Node) -> SymbolId {
         if name.is_some() && is_entity_name(name) {
             let meaning = SymbolFlags::TYPE | SymbolFlags::NAMESPACE | SymbolFlags::VALUE;
@@ -762,7 +785,7 @@ impl Checker {
                 let symbol = self.resolve_js_doc_member_name(name.left());
                 if symbol.is_some() {
                     let mut t = TypeId::NIL;
-                    if self.sym(symbol).flags.intersects(SymbolFlags::VALUE) {
+                    if symbol.flags().intersects(SymbolFlags::VALUE) {
                         let symbol_type = self.get_type_of_symbol(symbol);
                         let proto = self.get_property_of_type(symbol_type, "prototype");
                         if proto.is_some() {
@@ -779,13 +802,13 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:2648 checkJSDocType
+    // Go: checker/checker.go:2662 checkJSDocType
     pub fn check_js_doc_type(&mut self, node: Node) {
         self.check_js_doc_type_is_in_js_file(node);
         node.for_each_child(&mut |child: Node| self.check_source_element(child));
     }
 
-    // Go: checker/checker.go:2653 checkJSDocTypeIsInJsFile
+    // Go: checker/checker.go:2667 checkJSDocTypeIsInJsFile
     pub fn check_js_doc_type_is_in_js_file(&mut self, node: Node) {
         if !is_in_js_file(node) {
             if is_js_doc_non_nullable_type(node) || is_js_doc_nullable_type(node) {
@@ -823,11 +846,11 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2672 checkTypeParameter
+    // Go: checker/checker.go:2686 checkTypeParameter
     pub fn check_type_parameter(&mut self, node: Node) {
         // Grammar Checking
         self.check_grammar_modifiers(node);
-        let expr = type_parameter_declaration_expression(node);
+        let expr = node.expression();
         if expr.is_some() {
             self.grammar_error_on_first_token(expr, diag::Type_expected, args![]);
         }
@@ -865,7 +888,7 @@ impl Checker {
         self.check_node_deferred(node);
     }
 
-    // Go: checker/checker.go:2696 checkTypeParameterDeferred
+    // Go: checker/checker.go:2710 checkTypeParameterDeferred
     pub fn check_type_parameter_deferred(&mut self, node: Node) {
         let parent = node.parent();
         if is_interface_declaration(parent)
@@ -881,9 +904,8 @@ impl Checker {
                 let is_alias_without_object_type = is_type_or_js_type_alias_declaration(parent)
                     && {
                         let declared = self.get_declared_type_of_symbol(symbol);
-                        !self
-                            .ty(declared)
-                            .object_flags
+                        !declared
+                            .object_flags()
                             .intersects(ObjectFlags::ANONYMOUS | ObjectFlags::MAPPED)
                     };
                 if is_alias_without_object_type {
@@ -910,6 +932,7 @@ impl Checker {
                     } else {
                         self.marker_super_type_for_check
                     };
+                    let markers = self.open_variances.markers.len();
                     let source = self.create_marker_type(symbol, type_parameter, source_marker);
                     let target_marker = if modifiers == ModifierFlags::OUT {
                         self.marker_super_type_for_check
@@ -917,8 +940,7 @@ impl Checker {
                         self.marker_sub_type_for_check
                     };
                     let target = self.create_marker_type(symbol, type_parameter, target_marker);
-                    // PORT: Go saves `typeParameter` (not the previous value) and restores it; kept as is.
-                    let save_variance_type_parameter = type_parameter;
+                    let save_variance_type_parameter = self.variance_type_parameter;
                     self.variance_type_parameter = type_parameter;
                     self.check_type_assignable_to(
                         source,
@@ -926,18 +948,19 @@ impl Checker {
                         node,
                         Some(diag::Type_0_is_not_assignable_to_type_1_as_implied_by_variance_annotation),
                     );
+                    self.open_variances.keep_markers(markers);
                     self.variance_type_parameter = save_variance_type_parameter;
                 }
             }
         }
     }
 
-    // Go: checker/checker.go:2719 shouldCheckErasableSyntax
+    // Go: checker/checker.go:2733 shouldCheckErasableSyntax
     pub fn should_check_erasable_syntax(&self, node: Node) -> bool {
         self.compiler_options.erasable_syntax_only.is_true() && !is_in_js_file(node)
     }
 
-    // Go: checker/checker.go:2723 checkParameter
+    // Go: checker/checker.go:2737 checkParameter
     pub fn check_parameter(&mut self, node: Node) {
         // Grammar checking
         // It is a SyntaxError if the Identifier "eval" or the Identifier "arguments" occurs as the
@@ -985,7 +1008,7 @@ impl Checker {
             );
         }
         if param_name == "this" || param_name == "new" {
-            if fn_.parameters().to_vec().iter().position(|&p| p == node) != Some(0) {
+            if fn_.parameters().first() != Some(node) {
                 self.error(
                     node,
                     diag::A_0_parameter_must_be_the_first_parameter,
@@ -1022,7 +1045,7 @@ impl Checker {
         if has_dot_dot_dot_token(node) && !is_binding_pattern(node.name()) {
             let symbol_type = self.get_type_of_symbol(node.symbol());
             let reduced = self.get_reduced_type(symbol_type);
-            let any_readonly_array_type = self.any_readonly_array_type;
+            let any_readonly_array_type = self.any_readonly_array_type.go_read(0x0);
             if !self.is_type_assignable_to(reduced, any_readonly_array_type) {
                 self.error(
                     node,
@@ -1033,7 +1056,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2770 checkPropertyDeclaration
+    // Go: checker/checker.go:2784 checkPropertyDeclaration
     pub fn check_property_declaration(&mut self, node: Node) {
         // Grammar checking
         if !self.check_grammar_modifiers(node) && !self.check_grammar_property(node) {
@@ -1053,7 +1076,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2785 checkPropertySignature
+    // Go: checker/checker.go:2799 checkPropertySignature
     pub fn check_property_signature(&mut self, node: Node) {
         if is_private_identifier(node.name()) {
             self.error(
@@ -1065,7 +1088,7 @@ impl Checker {
         self.check_property_declaration(node);
     }
 
-    // Go: checker/checker.go:2792 checkSignatureDeclaration
+    // Go: checker/checker.go:2806 checkSignatureDeclaration
     pub fn check_signature_declaration(&mut self, node: Node) {
         // Grammar checking
         match node.kind() {
@@ -1122,6 +1145,13 @@ impl Checker {
                         args![],
                     );
                 }
+                SyntaxKind::IndexSignature => {
+                    self.error(
+                        node,
+                        diag::Index_signature_which_lacks_type_annotation_implicitly_has_an_any_type,
+                        args![],
+                    );
+                }
                 _ => {}
             }
         }
@@ -1152,7 +1182,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2851 checkAsyncFunctionReturnType
+    // Go: checker/checker.go:2867 checkAsyncFunctionReturnType
     // Checks the return type of an async function to ensure it is a compatible
     // Promise implementation.
     //
@@ -1166,8 +1196,7 @@ impl Checker {
         if self.is_error_type(return_type) {
             return;
         }
-        let get_global_promise_type_checked = self.get_global_promise_type_checked.clone();
-        let global_promise_type = get_global_promise_type_checked(self);
+        let global_promise_type = self.get_global_promise_type_checked();
         if global_promise_type != self.empty_generic_type
             && !self.is_reference_to_type(return_type, global_promise_type)
         {
@@ -1195,7 +1224,7 @@ impl Checker {
         );
     }
 
-    // Go: checker/checker.go:2866 checkMethodDeclaration
+    // Go: checker/checker.go:2882 checkMethodDeclaration
     pub fn check_method_declaration(&mut self, node: Node) {
         // Grammar checking
         if !self.check_grammar_method(node) {
@@ -1236,17 +1265,17 @@ impl Checker {
         self.set_node_links_for_private_identifier_scope(node);
     }
 
-    // Go: checker/checker.go:2887 checkClassStaticBlockDeclaration
+    // Go: checker/checker.go:2903 checkClassStaticBlockDeclaration
     pub fn check_class_static_block_declaration(&mut self, node: Node) {
         // Grammar checking
         self.check_grammar_modifiers(node);
         node.for_each_child(&mut |child: Node| self.check_source_element(child));
-        if self.symbols.len(node.locals()) != 0 {
+        if node.locals().len() != 0 {
             self.register_for_unused_identifiers_check(node);
         }
     }
 
-    // Go: checker/checker.go:2896 checkConstructorDeclaration
+    // Go: checker/checker.go:2912 checkConstructorDeclaration
     pub fn check_constructor_declaration(&mut self, node: Node) {
         // Grammar check on signature of constructor and modifier of the constructor is done in checkSignatureDeclaration function.
         self.check_signature_declaration(node);
@@ -1336,7 +1365,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:2961 findFirstSuperCall
+    // Go: checker/checker.go:2977 findFirstSuperCall
     pub fn find_first_super_call(&self, node: Node) -> Node {
         fn visit(node: Node, super_call: &mut Node) -> bool {
             if is_super_call(node) {
@@ -1354,19 +1383,19 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:2978 isInstancePropertyWithInitializerOrPrivateIdentifierProperty
+// Go: checker/checker.go:2994 isInstancePropertyWithInitializerOrPrivateIdentifierProperty
 pub fn is_instance_property_with_initializer_or_private_identifier_property(n: Node) -> bool {
     is_private_identifier_class_element_declaration(n)
         || is_property_declaration(n) && !is_static(n) && n.initializer().is_some()
 }
 
-// Go: checker/checker.go:2982 superCallIsRootLevelInConstructor
+// Go: checker/checker.go:2998 superCallIsRootLevelInConstructor
 pub fn super_call_is_root_level_in_constructor(super_call: Node, body: Node) -> bool {
     let super_call_parent = walk_up_parenthesized_expressions(super_call.parent());
     is_expression_statement(super_call_parent) && super_call_parent.parent() == body
 }
 
-// Go: checker/checker.go:2987 nodeImmediatelyReferencesSuperOrThis
+// Go: checker/checker.go:3003 nodeImmediatelyReferencesSuperOrThis
 pub fn node_immediately_references_super_or_this(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::SuperKeyword | SyntaxKind::ThisKeyword => return true,
@@ -1387,7 +1416,7 @@ pub fn node_immediately_references_super_or_this(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:3002 checkAccessorDeclaration
+    // Go: checker/checker.go:3018 checkAccessorDeclaration
     pub fn check_accessor_declaration(&mut self, node: Node) {
         // Grammar checking accessors
         if !self.check_grammar_function_like_declaration(node) && !self.check_grammar_accessor(node)
@@ -1424,17 +1453,9 @@ impl Checker {
             // TypeScript 1.0 spec (April 2014): 8.4.3
             // Accessors for the same member name must specify the same accessibility.
             let symbol = self.get_symbol_of_declaration(node);
-            let getter = get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::GetAccessor);
-            let setter = get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::SetAccessor);
-            if getter.is_some()
-                && setter.is_some()
-                && !self
-                    .node_links
-                    .get(getter)
-                    .flags
-                    .intersects(NodeCheckFlags::TYPE_CHECKED)
-            {
-                self.node_links.get(getter).flags |= NodeCheckFlags::TYPE_CHECKED;
+            let getter = get_declaration_of_kind(symbol, SyntaxKind::GetAccessor);
+            let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
+            if getter.is_some() && setter.is_some() && self.first_check(Once::Node, getter) {
                 let getter_flags = getter.modifier_flags();
                 let setter_flags = setter.modifier_flags();
                 if (getter_flags & ModifierFlags::ABSTRACT)
@@ -1477,31 +1498,4 @@ impl Checker {
         self.check_source_element(node.body());
         self.set_node_links_for_private_identifier_scope(node);
     }
-}
-
-// Go: ast/utilities.go:4351 IsPotentiallyExecutableNode
-/// `is_potentially_executable_node(node)` with `kind`, the kind of `node`
-/// that the caller read.
-// PERF: chkport1 item 9. The ast function reads the kind up to five times.
-fn is_potentially_executable_kind(node: Node, kind: SyntaxKind) -> bool {
-    if (SyntaxKind::FIRST_STATEMENT as u16) <= (kind as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_STATEMENT as u16)
-    {
-        if kind == SyntaxKind::VariableStatement {
-            let declaration_list = node.declaration_list();
-            if get_combined_node_flags(declaration_list).intersects(NodeFlags::BLOCK_SCOPED) {
-                return true;
-            }
-            return declaration_list
-                .declarations()
-                .nodes()
-                .iter()
-                .any(|d| d.initializer().is_some());
-        }
-        return true;
-    }
-    matches!(
-        kind,
-        SyntaxKind::ClassDeclaration | SyntaxKind::EnumDeclaration | SyntaxKind::ModuleDeclaration
-    )
 }

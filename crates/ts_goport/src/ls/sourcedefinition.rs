@@ -1,9 +1,6 @@
 //! Port of Go `ls/sourcedefinition.go`.
 //!
 //! PORT: Go `*compiler.Program` is `&compiler::NewProgram`.
-//! `getOrParseSourceFile` parses and binds a file outside the program as Go
-//! does; the file is published with no program first (node reads of a file
-//! need its published Go file).
 
 use crate::ls::prelude::*;
 
@@ -101,11 +98,8 @@ impl LanguageService {
         // If the cursor is directly on a module specifier string, resolve to the
         // implementation file's entry point.
         if node == containing_module_specifier {
-            // PORT: Go passes the file as an `ast.HasFileName`.
-            let specifier_mode = program.get_mode_for_usage_location(
-                &autoimport::source_file_has_file_name(file),
-                containing_module_specifier,
-            );
+            let specifier_mode = program
+                .get_mode_for_usage_location(&*source_file(file), containing_module_specifier);
             let implementation_file =
                 resolver.resolve_implementation(containing_module_specifier.text(), specifier_mode);
             if !implementation_file.is_empty() {
@@ -135,10 +129,8 @@ impl LanguageService {
         // the type checker entirely when the fast path succeeds.
         let mut resolved_impl_file = String::new();
         if containing_module_specifier.is_some() {
-            let specifier_mode = program.get_mode_for_usage_location(
-                &autoimport::source_file_has_file_name(file),
-                containing_module_specifier,
-            );
+            let specifier_mode = program
+                .get_mode_for_usage_location(&*source_file(file), containing_module_specifier);
             resolved_impl_file =
                 resolver.resolve_implementation(containing_module_specifier.text(), specifier_mode);
         }
@@ -232,7 +224,17 @@ pub struct SourceDefResolver<'a> {
     pub get_source_file: Box<dyn Fn(&str) -> Node + 'a>,
     pub resolve_from: String,
     pub resolver: module::DefaultResolver,
-    pub parsed_files: Option<FxHashMap<String, Node>>,
+    pub parsed_files: Option<FxHashMap<String, Option<Arc<SourceFile>>>>,
+}
+
+/// Not in Go: the parsed files are freed after the request, as Go's GC frees
+/// them.
+impl Drop for SourceDefResolver<'_> {
+    fn drop(&mut self) {
+        if self.parsed_files.is_some() {
+            crate::ast::release_file_version_pins_later();
+        }
+    }
 }
 
 impl LanguageService {
@@ -271,9 +273,12 @@ impl LanguageService {
             resolve_from: resolve_from.to_string(),
             resolver: module::new_resolver(module::ResolverOptions {
                 host: Some(resolution_host),
-                compiler_options: Some(Rc::new(no_dts_options)),
+                compiler_options: Some(Arc::new(no_dts_options)),
                 typings_location: program.get_global_typings_cache_location(),
                 extra_extensions: program.command_line().content_mapper_extensions(),
+                content_mapper_file_matcher: Some(
+                    program.command_line().content_mapper_file_matcher().clone(),
+                ),
                 ..Default::default()
             }),
             parsed_files: None,
@@ -282,7 +287,7 @@ impl LanguageService {
 }
 
 impl SourceDefResolver<'_> {
-    // Go: ls/sourcedefinition.go:183 resolveFromCheckerInfo
+    // Go: ls/sourcedefinition.go:184 resolveFromCheckerInfo
     // resolveFromCheckerInfo maps type-checker declarations to source
     // implementations. It uses only the NoDts module resolver and file parsing;
     // the type checker and original request file are not needed.
@@ -330,7 +335,7 @@ impl SourceDefResolver<'_> {
     }
 }
 
-// Go: ls/sourcedefinition.go:219 getSourceDefCheckerInfo
+// Go: ls/sourcedefinition.go:220 getSourceDefCheckerInfo
 // getSourceDefCheckerInfo acquires the type checker for the given file and
 // returns the definition declarations for node along with the module specifier
 // of the import that brought the symbol into scope (empty if not applicable).
@@ -354,7 +359,7 @@ pub fn get_source_def_checker_info(
             let left_type = c.get_type_at_location(left);
             let prop = c.get_property_of_type_exported(left_type, node.text());
             if prop.is_some() {
-                declarations = c.sym(prop).declarations.to_vec();
+                declarations = prop.declarations().to_vec();
             }
         }
     }
@@ -384,8 +389,7 @@ pub fn get_source_def_checker_info(
     }
     let sym = c.get_symbol_at_location_exported(resolve_node);
     if sym.is_some() {
-        let sym_declarations = c.sym(sym).declarations.to_vec();
-        for d in sym_declarations {
+        for d in sym.declarations() {
             if !is_import_specifier(d)
                 && !is_import_clause(d)
                 && !is_namespace_import(d)
@@ -405,7 +409,7 @@ pub fn get_source_def_checker_info(
 }
 
 impl SourceDefResolver<'_> {
-    // Go: ls/sourcedefinition.go:275 resolveTripleSlashReference
+    // Go: ls/sourcedefinition.go:276 resolveTripleSlashReference
     // resolveTripleSlashReference handles /// <reference path/types="..."/> directives.
     // For path references to .js files, it returns the entry declarations directly.
     // For path references to .d.ts files or type references, it uses the NoDts
@@ -452,7 +456,7 @@ impl SourceDefResolver<'_> {
         )
     }
 
-    // Go: ls/sourcedefinition.go:305 searchImplementationFile
+    // Go: ls/sourcedefinition.go:306 searchImplementationFile
     // searchImplementationFile searches an implementation file for declarations
     // matching the given names. Returns nil when no declarations matched; callers
     // fall through to the checker path or to the standard definition provider.
@@ -460,7 +464,7 @@ impl SourceDefResolver<'_> {
         &mut self,
         original_node: Node,
         implementation_file: &str,
-        names: &[String],
+        names: &[&'static str],
     ) -> Vec<Node> {
         if implementation_file.is_empty() {
             return Vec::new();
@@ -474,7 +478,7 @@ impl SourceDefResolver<'_> {
             // matching unrelated declarations with the same identifier name.
             let default_declarations = self.find_declarations_in_file(
                 implementation_file,
-                &["default".to_string()],
+                &["default"],
                 &mut FxHashSet::default(),
             );
             if !default_declarations.is_empty() {
@@ -491,7 +495,7 @@ impl SourceDefResolver<'_> {
     }
 }
 
-// Go: ls/sourcedefinition.go:333 isDefaultImportName
+// Go: ls/sourcedefinition.go:334 isDefaultImportName
 pub fn is_default_import_name(node: Node) -> bool {
     if node.is_nil()
         || node.parent().is_nil()
@@ -504,7 +508,7 @@ pub fn is_default_import_name(node: Node) -> bool {
     is_default_import(node.parent().parent())
 }
 
-// Go: ls/sourcedefinition.go:340 getSourceDefinitionEntryNode
+// Go: ls/sourcedefinition.go:341 getSourceDefinitionEntryNode
 pub fn get_source_definition_entry_node(source_file: Node) -> Node {
     let statements = source_file.statements();
     if !statements.is_empty() {
@@ -513,13 +517,13 @@ pub fn get_source_definition_entry_node(source_file: Node) -> Node {
     source_file
 }
 
-// Go: ls/sourcedefinition.go:347 getSourceDefinitionEntryDeclarations
+// Go: ls/sourcedefinition.go:348 getSourceDefinitionEntryDeclarations
 pub fn get_source_definition_entry_declarations(source_file: Node) -> Vec<Node> {
     vec![get_source_definition_entry_node(source_file)]
 }
 
 impl SourceDefResolver<'_> {
-    // Go: ls/sourcedefinition.go:351 mapDeclarationToSource
+    // Go: ls/sourcedefinition.go:352 mapDeclarationToSource
     pub fn map_declaration_to_source(
         &mut self,
         original_node: Node,
@@ -555,7 +559,7 @@ impl SourceDefResolver<'_> {
         self.search_implementation_file(original_node, &implementation_file, &names)
     }
 
-    // Go: ls/sourcedefinition.go:382 findImplementationFileFromDtsFileName
+    // Go: ls/sourcedefinition.go:383 findImplementationFileFromDtsFileName
     pub fn find_implementation_file_from_dts_file_name(
         &self,
         dts_file_name: &str,
@@ -604,7 +608,7 @@ impl SourceDefResolver<'_> {
         self.resolve_implementation(&package_name, preferred_mode)
     }
 
-    // Go: ls/sourcedefinition.go:423 resolveImplementation
+    // Go: ls/sourcedefinition.go:424 resolveImplementation
     pub fn resolve_implementation(
         &self,
         module_name: &str,
@@ -613,7 +617,7 @@ impl SourceDefResolver<'_> {
         self.resolve_implementation_from(module_name, &self.resolve_from, preferred_mode)
     }
 
-    // Go: ls/sourcedefinition.go:430 resolveImplementationFrom
+    // Go: ls/sourcedefinition.go:431 resolveImplementationFrom
     pub fn resolve_implementation_from(
         &self,
         module_name: &str,
@@ -643,53 +647,39 @@ impl SourceDefResolver<'_> {
         String::new()
     }
 
-    // Go: ls/sourcedefinition.go:452 getOrParseSourceFile
-    // PORT: the parsed file is published with no program
-    // (`program::publish_parsed_files`), then bound into the binder lineage
-    // (`program::bind_file_outside_program`), which is Go `BindSourceFile`.
-    // The text is leaked, as in the parse cache.
+    // Go: ls/sourcedefinition.go:453 getOrParseSourceFile
     pub fn get_or_parse_source_file(&mut self, file_name: &str) -> Node {
         let source_file = (self.get_source_file)(file_name);
         if source_file.is_some() {
             return source_file;
         }
-        if let Some(parsed_files) = &self.parsed_files {
-            if let Some(&source_file) = parsed_files.get(file_name) {
-                return source_file;
-            }
-        }
-        let mut source_file = Node::NIL;
-        let (text, ok) = self.ls.read_file(file_name);
-        if ok {
-            // The file is published for good, so its nodes belong to the thread.
-            let _base = crate::ast::enter_base_synthetic_owner();
-            let text: &'static str = match text.as_static() {
-                Some(text) => text,
-                None => Box::leak(Box::from(&*text)),
-            };
-            let file = Rc::new(crate::frontend::parser::parse_source_file(
-                &crate::frontend::parser::SourceFileParseOptions {
-                    file_name: file_name.to_string(),
-                    path: self.ls.to_path(file_name),
-                    ..Default::default()
-                },
-                text,
-                // A declaration map's `sources` entries are arbitrary strings, so the
-                // file name here may not have a recognized extension.
-                crate::frontend::core_ext::ensure_script_kind_from_file_name(file_name),
-            ));
-            crate::program::note_parsed_source_file(&file);
-            crate::program::publish_parsed_files(&self.ls.program.get_current_directory());
-            crate::program::bind_file_outside_program(file.root);
-            source_file = file.root;
-        }
-        self.parsed_files
-            .get_or_insert_with(FxHashMap::default)
-            .insert(file_name.to_string(), source_file);
-        source_file
+        let ls = self.ls;
+        let parsed_files = self.parsed_files.get_or_insert_default();
+        let source_file = parsed_files
+            .entry(file_name.to_string())
+            .or_insert_with(|| {
+                let (text, ok) = ls.read_file(file_name);
+                ok.then(|| {
+                    let _freeable = crate::ast::enter_freeable_parse();
+                    let file = crate::frontend::parser::parse_source_file(
+                        &crate::frontend::parser::SourceFileParseOptions {
+                            file_name: file_name.to_string(),
+                            path: ls.to_path(file_name),
+                            ..Default::default()
+                        },
+                        text,
+                        // A declaration map's `sources` entries are arbitrary strings, so the
+                        // file name here may not have a recognized extension.
+                        crate::frontend::core_ext::ensure_script_kind_from_file_name(file_name),
+                    );
+                    crate::program::bind_file_outside_program(file.root);
+                    file
+                })
+            });
+        source_file.as_ref().map_or(Node::NIL, |file| file.root)
     }
 
-    // Go: ls/sourcedefinition.go:479 inferImpliedNodeFormat
+    // Go: ls/sourcedefinition.go:480 inferImpliedNodeFormat
     // inferImpliedNodeFormat determines the module format for a source file that may not be
     // in the program, using the file extension and nearest package.json "type" field.
     pub fn infer_implied_node_format(&self, file_name: &str) -> ResolutionMode {
@@ -714,7 +704,7 @@ impl SourceDefResolver<'_> {
     }
 }
 
-// Go: ls/sourcedefinition.go:489 findContainingModuleSpecifier
+// Go: ls/sourcedefinition.go:490 findContainingModuleSpecifier
 pub fn find_containing_module_specifier(node: Node) -> Node {
     let mut current = node;
     while current.is_some() {
@@ -735,12 +725,12 @@ pub fn find_containing_module_specifier(node: Node) -> Node {
 }
 
 impl SourceDefResolver<'_> {
-    // Go: ls/sourcedefinition.go:500 findDeclarationsInFile
+    // Go: ls/sourcedefinition.go:501 findDeclarationsInFile
     // PORT: Go `seen *collections.Set[string]` is `&mut FxHashSet<String>`.
     pub fn find_declarations_in_file(
         &mut self,
         file_name: &str,
-        names: &[String],
+        names: &[&'static str],
         seen: &mut FxHashSet<String>,
     ) -> Vec<Node> {
         if file_name.is_empty() || names.is_empty() {
@@ -775,7 +765,7 @@ impl SourceDefResolver<'_> {
         declarations
     }
 
-    // Go: ls/sourcedefinition.go:535 getForwardedImplementationFiles
+    // Go: ls/sourcedefinition.go:536 getForwardedImplementationFiles
     pub fn get_forwarded_implementation_files(&self, source_file: Node) -> Vec<String> {
         let preferred_mode = self.infer_implied_node_format(source_file_file_name(source_file));
 
@@ -795,12 +785,12 @@ impl SourceDefResolver<'_> {
     }
 }
 
-// Go: ls/sourcedefinition.go:548 getCandidateSourceDeclarationNames
+// Go: ls/sourcedefinition.go:549 getCandidateSourceDeclarationNames
 pub fn get_candidate_source_declaration_names(
     original_node: Node,
     declaration: Node,
-) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
+) -> Vec<&'static str> {
+    let mut names = Vec::new();
     if declaration.is_some() {
         let name = get_name_of_declaration(declaration);
         if name.is_some() {
@@ -810,28 +800,28 @@ pub fn get_candidate_source_declaration_names(
             }
         }
         if declaration.kind() == SyntaxKind::ExportAssignment {
-            names.push("default".to_string());
+            names.push("default");
         }
         if (is_function_declaration(declaration) || is_class_declaration(declaration))
             && declaration
                 .modifier_flags()
                 .contains(ModifierFlags::EXPORT_DEFAULT)
         {
-            names.push("default".to_string());
+            names.push("default");
         }
         if is_import_specifier(declaration) || is_export_specifier(declaration) {
             let prop_name = declaration.property_name();
             if prop_name.is_some() {
-                names.push(prop_name.text().to_string());
+                names.push(prop_name.text());
             }
         }
     }
     if original_node.is_some() {
         if is_identifier(original_node) || is_private_identifier(original_node) {
-            names.push(original_node.text().to_string());
+            names.push(original_node.text());
         }
         if is_default_import_name(original_node) {
-            names.push("default".to_string());
+            names.push("default");
         }
         if original_node.parent().is_some() {
             if is_import_specifier(original_node.parent())
@@ -839,7 +829,7 @@ pub fn get_candidate_source_declaration_names(
             {
                 let prop_name = original_node.parent().property_name();
                 if prop_name.is_some() {
-                    names.push(prop_name.text().to_string());
+                    names.push(prop_name.text());
                 }
             }
         }
@@ -847,27 +837,20 @@ pub fn get_candidate_source_declaration_names(
     names
 }
 
-// Go: ls/sourcedefinition.go:586 findDeclarationNodesByName
-pub fn find_declaration_nodes_by_name(source_file: Node, names: &[String]) -> Vec<Node> {
-    let names: Vec<String> = deduplicate(
-        names
-            .iter()
-            .filter(|name| !name.is_empty())
-            .cloned()
-            .collect(),
-    );
-    if names.is_empty() {
-        return Vec::new();
-    }
-
-    let mut wanted: FxHashSet<String> = FxHashSet::default();
+// Go: ls/sourcedefinition.go:587 findDeclarationNodesByName
+pub fn find_declaration_nodes_by_name(source_file: Node, names: &[&'static str]) -> Vec<Node> {
+    // PORT: Go removes the empty and the double names first; `wanted` is a set.
+    let mut wanted: FxHashSet<&'static str> = FxHashSet::default();
     let mut want_default = false;
-    for name in &names {
+    for &name in names {
         if name == "default" {
             want_default = true;
-            continue;
+        } else if !name.is_empty() {
+            wanted.insert(name);
         }
-        wanted.insert(name.clone());
+    }
+    if wanted.is_empty() && !want_default {
+        return Vec::new();
     }
 
     struct Candidate {
@@ -879,7 +862,7 @@ pub fn find_declaration_nodes_by_name(source_file: Node, names: &[String]) -> Ve
     // `candidates` and `minDepth`; here they travel in one state value
     // through a recursive function.
     struct VisitState<'a> {
-        wanted: &'a FxHashSet<String>,
+        wanted: &'a FxHashSet<&'static str>,
         want_default: bool,
         candidates: Vec<Candidate>,
         min_depth: i32,
@@ -890,7 +873,7 @@ pub fn find_declaration_nodes_by_name(source_file: Node, names: &[String]) -> Ve
         let name = get_name_of_declaration(node);
         if name.is_some() {
             let text = get_text_of_property_name(name);
-            if !text.is_empty() && state.wanted.contains(&text) {
+            if !text.is_empty() && state.wanted.contains(text) {
                 matched = true;
             }
         }
@@ -934,7 +917,7 @@ pub fn find_declaration_nodes_by_name(source_file: Node, names: &[String]) -> Ve
     unique_declaration_nodes(&declarations)
 }
 
-// Go: ls/sourcedefinition.go:648 getContainerDepth
+// Go: ls/sourcedefinition.go:649 getContainerDepth
 // getContainerDepth counts the number of container nodes above a declaration,
 // matching the behavior of getDepth in getTopMostDeclarationNamesInFile.
 pub fn get_container_depth(node: Node) -> i32 {
@@ -947,7 +930,7 @@ pub fn get_container_depth(node: Node) -> i32 {
     depth
 }
 
-// Go: ls/sourcedefinition.go:658 filterPreferredSourceDeclarations
+// Go: ls/sourcedefinition.go:659 filterPreferredSourceDeclarations
 pub fn filter_preferred_source_declarations(
     original_node: Node,
     declarations: Vec<Node>,
@@ -970,7 +953,7 @@ pub fn filter_preferred_source_declarations(
     declarations
 }
 
-// Go: ls/sourcedefinition.go:671 getPropertyLikeSourceDeclarations
+// Go: ls/sourcedefinition.go:672 getPropertyLikeSourceDeclarations
 pub fn get_property_like_source_declarations(
     original_node: Node,
     declarations: &[Node],
@@ -1001,14 +984,14 @@ pub fn get_property_like_source_declarations(
         .collect()
 }
 
-// Go: ls/sourcedefinition.go:693 hasConcreteSourceDeclarations
+// Go: ls/sourcedefinition.go:694 hasConcreteSourceDeclarations
 pub fn has_concrete_source_declarations(declarations: &[Node]) -> bool {
     declarations
         .iter()
         .any(|&node| is_concrete_source_declaration(node))
 }
 
-// Go: ls/sourcedefinition.go:697 isConcreteSourceDeclaration
+// Go: ls/sourcedefinition.go:698 isConcreteSourceDeclaration
 pub fn is_concrete_source_declaration(node: Node) -> bool {
     if !is_declaration(node) || node.kind() == SyntaxKind::ExportAssignment {
         return false;
@@ -1032,7 +1015,7 @@ pub fn is_concrete_source_declaration(node: Node) -> bool {
     )
 }
 
-// Go: ls/sourcedefinition.go:720 uniqueDeclarationNodes
+// Go: ls/sourcedefinition.go:721 uniqueDeclarationNodes
 pub fn unique_declaration_nodes(nodes: &[Node]) -> Vec<Node> {
     #[derive(PartialEq, Eq, Hash)]
     struct DeclarationKey {
@@ -1058,7 +1041,7 @@ pub fn unique_declaration_nodes(nodes: &[Node]) -> Vec<Node> {
     result
 }
 
-// Go: ls/sourcedefinition.go:741 findClosestDeclarationNode
+// Go: ls/sourcedefinition.go:742 findClosestDeclarationNode
 pub fn find_closest_declaration_node(source_file: Node, pos: i32) -> Node {
     let node = astnav::get_touching_property_name(source_file, pos);
     let mut current = node;

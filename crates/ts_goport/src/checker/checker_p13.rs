@@ -10,7 +10,7 @@
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/checker.go:11435 isSameScopedBindingElement
+    // Go: checker/checker.go:11476 isSameScopedBindingElement
     pub fn is_same_scoped_binding_element(&mut self, node: Node, declaration: Node) -> bool {
         if is_binding_element(declaration) {
             let binding_element = find_ancestor(node, is_binding_element);
@@ -20,7 +20,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:11444 removeOptionalityFromDeclaredType
+    // Go: checker/checker.go:11485 removeOptionalityFromDeclaredType
     // Remove undefined from the annotated type of a parameter when there is an initializer (that doesn't include undefined)
     pub fn remove_optionality_from_declared_type(
         &mut self,
@@ -38,87 +38,78 @@ impl Checker {
         declared_type
     }
 
-    // Go: checker/checker.go:11452 parameterInitializerContainsUndefined
+    // Go: checker/checker.go:11493 parameterInitializerContainsUndefined
     pub fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
-        if !self
-            .node_links
-            .get(declaration)
-            .flags
-            .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
-        {
-            if !self.push_type_resolution(
-                TypeSystemEntity::Node(declaration),
-                TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED,
-            ) {
-                self.report_circularity_error(declaration.symbol());
+        let slot = InitializerIsUndefined(declaration);
+        let mut known = self.get(slot);
+        if known == NodeCheckFlags::NONE {
+            let frame = self.begin_fact(slot);
+            let Some(contains_undefined) = self.compute_initializer_contains_undefined(declaration)
+            else {
+                self.end(frame);
                 return true;
-            }
-            let initializer_type =
-                self.check_declaration_initializer(declaration, CheckMode::NORMAL, TypeId::NIL);
-            let contains_undefined = self.has_type_facts(initializer_type, TypeFacts::IS_UNDEFINED);
-            if !self.pop_type_resolution() {
-                self.report_circularity_error(declaration.symbol());
-                return true;
-            }
-            let links = self.node_links.get(declaration);
-            if !links
-                .flags
-                .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
-            {
-                links.flags |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
-                    | if contains_undefined {
-                        NodeCheckFlags::INITIALIZER_IS_UNDEFINED
-                    } else {
-                        NodeCheckFlags::NONE
-                    };
+            };
+            known = self.get(slot);
+            if known != NodeCheckFlags::NONE {
+                self.end_known(frame, slot);
+            } else {
+                known = NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED;
+                if contains_undefined {
+                    known |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED;
+                }
+                known = self.finish(frame, slot, known);
             }
         }
-        self.node_links
-            .get(declaration)
-            .flags
-            .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
+        known.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
     }
 
-    // Go: checker/checker.go:11471 isInAmbientOrTypeNode
-    // PERF: U4 (CH7). `AMBIENT` is a parser bit (`Node::parser_flags`), and
-    // the walk tests kinds from the store tables (`find_ancestor_with_kind`).
+    /// None for a circularity. Go then returns true and keeps no value.
+    fn compute_initializer_contains_undefined(&mut self, declaration: Node) -> Option<bool> {
+        if !self.push_type_resolution(
+            TypeSystemEntity::Node(declaration),
+            TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED,
+        ) {
+            self.report_circularity_error(declaration.symbol());
+            return None;
+        }
+        let initializer_type =
+            self.check_declaration_initializer(declaration, CheckMode::NORMAL, TypeId::NIL);
+        let contains_undefined = self.has_type_facts(initializer_type, TypeFacts::IS_UNDEFINED);
+        if !self.pop_type_resolution() {
+            self.report_circularity_error(declaration.symbol());
+            return None;
+        }
+        Some(contains_undefined)
+    }
+
+    // Go: checker/checker.go:11512 isInAmbientOrTypeNode
     pub fn is_in_ambient_or_type_node(&mut self, node: Node) -> bool {
-        !node.parser_flags(NodeFlags::AMBIENT).is_empty()
-            || find_ancestor_with_kind(node, |_, kind| {
-                matches!(
-                    kind,
-                    SyntaxKind::InterfaceDeclaration
-                        | SyntaxKind::TypeAliasDeclaration
-                        | SyntaxKind::JsTypeAliasDeclaration
-                        | SyntaxKind::TypeLiteral
-                )
-            })
-            .is_some()
+        is_in_ambient_or_type_node(node)
     }
 
-    // Go: checker/checker.go:11477 checkPropertyAccessExpression
+    // Go: checker/checker.go:11518 checkPropertyAccessExpression
     pub fn check_property_access_expression(
         &mut self,
         node: Node,
         check_mode: CheckMode,
         write_only: bool,
     ) -> TypeId {
-        // PERF: deferbody1. Go reads `node.Flags`, `node.Expression()` and
-        // `node.Name()` as fields. Here each read was a registry lookup, so
-        // they are read through the node's view (`NodeRef`): one lookup.
-        let view = NodeRef::new(node);
-        if !view.parser_flags(NodeFlags::OPTIONAL_CHAIN).is_empty() {
+        if node.flags().intersects(NodeFlags::OPTIONAL_CHAIN) {
             return self.check_property_access_chain(node, check_mode);
         }
-        let expr = view.expression();
-        let name = view.name();
+        let expr = node.expression();
         let left_type = self.check_non_null_expression(expr);
         self.check_property_access_expression_or_qualified_name(
-            node, expr, left_type, name, check_mode, write_only,
+            node,
+            expr,
+            left_type,
+            node.name(),
+            check_mode,
+            write_only,
         )
     }
 
-    // Go: checker/checker.go:11485 checkPropertyAccessChain
+    // Go: checker/checker.go:11526 checkPropertyAccessChain
     pub fn check_property_access_chain(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let left_type = self.check_expression(node.expression());
         let non_optional_type = self.get_optional_expression_type(left_type, node.expression());
@@ -134,7 +125,7 @@ impl Checker {
         self.propagate_optional_type_marker(t, node, non_optional_type != left_type)
     }
 
-    // Go: checker/checker.go:11491 checkPropertyAccessExpressionOrQualifiedName
+    // Go: checker/checker.go:11532 checkPropertyAccessExpressionOrQualifiedName
     pub fn check_property_access_expression_or_qualified_name(
         &mut self,
         node: Node,
@@ -151,6 +142,12 @@ impl Checker {
             widened_type = self.get_widened_type(left_type);
         }
         let apparent_type = self.get_apparent_type(widened_type);
+        // Go stops in `isConstEnumObjectType` below when this is a global type that is not made yet
+        // (`TypeId::go_read`). PERF: the first test is for the slow path only.
+        if apparent_type != widened_type && apparent_type.is_nil() && !is_private_identifier(right)
+        {
+            crate::core::go_nil_dereference_at(0x4);
+        }
         let is_any_like =
             self.is_type_any(apparent_type) || apparent_type == self.silent_never_type;
         let mut prop = SymbolId::NIL;
@@ -178,11 +175,8 @@ impl Checker {
                 self.lookup_symbol_for_private_identifier_declaration(right.text(), right);
             if assignment_kind != AssignmentKind::NONE
                 && lexically_scoped_symbol.is_some()
-                && self
-                    .sym(lexically_scoped_symbol)
-                    .value_declaration
-                    .is_some()
-                && is_method_declaration(self.sym(lexically_scoped_symbol).value_declaration)
+                && lexically_scoped_symbol.value_declaration().is_some()
+                && is_method_declaration(lexically_scoped_symbol.value_declaration())
             {
                 self.grammar_error_on_node(
                     right,
@@ -233,7 +227,7 @@ impl Checker {
                     );
                 }
             } else {
-                let prop_flags = self.sym(prop).flags;
+                let prop_flags = prop.flags();
                 let is_setonly_accessor = prop_flags.intersects(SymbolFlags::SET_ACCESSOR)
                     && !prop_flags.intersects(SymbolFlags::GET_ACCESSOR);
                 if is_setonly_accessor && assignment_kind != AssignmentKind::DEFINITE {
@@ -261,7 +255,7 @@ impl Checker {
             }
             let skip_object_function_property_augment =
                 self.is_const_enum_object_type(apparent_type);
-            // PERF: intern1 fix 6. The lookup by the identifier's `Name`
+            // PERF: The lookup by the identifier's `Name`
             // compares ids, with no text read.
             prop = self.get_property_of_type_ex(
                 apparent_type,
@@ -279,10 +273,11 @@ impl Checker {
                     || !self.is_generic_object_type(left_type)
                     || self.is_this_type_parameter(left_type))
             {
-                index_info = self.get_applicable_index_info_for_name(apparent_type, right.text());
+                index_info = self
+                    .get_applicable_index_info_for_name(apparent_type, right.text_name().into());
             }
             if index_info.is_nil() {
-                let left_symbol = self.ty(left_type).symbol;
+                let left_symbol = left_type.symbol();
                 let is_unchecked_js = self.is_unchecked_js_suggestion(
                     node,
                     left_symbol,
@@ -292,13 +287,9 @@ impl Checker {
                     return self.any_type;
                 }
                 if left_symbol == self.global_this_symbol {
-                    let global_exports = self.sym(self.global_this_symbol).exports;
-                    let global_symbol = self.symbols.get(global_exports, right.text());
+                    let global_symbol = self.global_this_symbol.exports().get(right.text());
                     if global_symbol.is_some()
-                        && self
-                            .sym(global_symbol)
-                            .flags
-                            .intersects(SymbolFlags::BLOCK_SCOPED)
+                        && global_symbol.flags().intersects(SymbolFlags::BLOCK_SCOPED)
                     {
                         let type_string = self.type_to_string(left_type);
                         self.error(
@@ -319,7 +310,7 @@ impl Checker {
                 if !right.text().is_empty()
                     && !self.check_and_report_error_for_extending_interface(node)
                 {
-                    self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
+                    let report = Rc::new(move |c: &mut Checker| {
                         // must be deferred because reporting this error can cause us to materialize the containing type completely (to print it), leading to erroneous circularity errors
                         let containing_type = if c.is_this_type_parameter(left_type) {
                             apparent_type
@@ -327,12 +318,12 @@ impl Checker {
                             left_type
                         };
                         c.report_nonexistent_property(right, containing_type, is_unchecked_js);
-                    }));
+                    });
+                    self.report_once(right, |c| c.add_deferred_diagnostic(right, report));
                 }
                 return self.error_type;
             }
-            let info_is_readonly = self.index_info(index_info).is_readonly;
-            if info_is_readonly && (is_assignment_target(node) || is_delete_target(node)) {
+            if index_info.is_readonly() && (is_assignment_target(node) || is_delete_target(node)) {
                 let type_string = self.type_to_string(apparent_type);
                 self.error(
                     node,
@@ -340,7 +331,7 @@ impl Checker {
                     args![type_string],
                 );
             }
-            let mut t = self.index_info(index_info).value_type;
+            let mut t = index_info.value_type();
             if self.compiler_options.no_unchecked_indexed_access == Tristate::True
                 && get_assignment_target_kind(node) != AssignmentKind::DEFINITE
             {
@@ -359,7 +350,7 @@ impl Checker {
                     args![right.text()],
                 );
             }
-            let info_declaration = self.index_info(index_info).declaration;
+            let info_declaration = index_info.declaration();
             if info_declaration.is_some() && self.is_deprecated_declaration(info_declaration) {
                 self.add_deprecated_suggestion(right, &[info_declaration], right.text());
             }
@@ -368,21 +359,27 @@ impl Checker {
             let target_prop_symbol = self.resolve_alias_with_deprecation_check(prop, right);
             if self.is_deprecated_symbol(target_prop_symbol)
                 && self.is_uncalled_function_reference(node, target_prop_symbol)
-                && !self.sym(target_prop_symbol).declarations.is_empty()
+                && !target_prop_symbol.declarations().is_empty()
             {
                 // PORT: Go checks `Declarations != nil`; the binder never stores an
                 // empty non-nil slice, so `!is_empty()` matches.
-                let declarations = self.sym(target_prop_symbol).declarations.clone();
-                self.add_deprecated_suggestion(right, &declarations, right.text());
+                self.add_deprecated_suggestion(
+                    right,
+                    &target_prop_symbol.declarations(),
+                    right.text(),
+                );
             }
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
-            self.mark_property_as_referenced(prop, node, is_self_type_access);
-            self.symbol_node_links.get(node).resolved_symbol = prop;
+            self.mark_property_as_referenced(prop, node, is_self_type_access, node);
+            let is_open = self.link_before_type(node, prop);
+            // PERF: a write access to a property is always an assignment
+            // target, so most reads need no walk for their access kind.
+            let is_target = assignment_kind != AssignmentKind::NONE;
             self.check_property_accessibility(
                 node,
                 left.kind() == SyntaxKind::SuperKeyword,
-                is_write_access(node),
+                is_target && is_write_access(node),
                 apparent_type,
                 prop,
             );
@@ -392,20 +389,26 @@ impl Checker {
                     diag::Cannot_assign_to_0_because_it_is_a_read_only_property,
                     args![right.text()],
                 );
+                if is_open {
+                    self.link_after_type();
+                }
                 return self.error_type;
             }
             prop_type = if self.is_this_property_access_in_constructor(node, prop) {
                 self.auto_type
-            } else if write_only || is_write_only_access(node) {
+            } else if write_only || is_target && is_write_only_access(node) {
                 self.get_write_type_of_symbol(prop)
             } else {
                 self.get_type_of_symbol(prop)
             };
+            if is_open {
+                self.link_after_type();
+            }
         }
         self.get_flow_type_of_access_expression(node, prop, prop_type, right, check_mode)
     }
 
-    // Go: checker/checker.go:11625 getFlowTypeOfAccessExpression
+    // Go: checker/checker.go:11666 getFlowTypeOfAccessExpression
     pub fn get_flow_type_of_access_expression(
         &mut self,
         node: Node,
@@ -419,16 +422,15 @@ impl Checker {
         // accessor, or optional method.
         let assignment_kind = get_assignment_target_kind(node);
         if assignment_kind == AssignmentKind::DEFINITE {
-            let is_optional =
-                prop.is_some() && self.sym(prop).flags.intersects(SymbolFlags::OPTIONAL);
+            let is_optional = prop.is_some() && prop.flags().intersects(SymbolFlags::OPTIONAL);
             return self.remove_missing_type(prop_type, is_optional);
         }
         if prop.is_some() {
-            let prop_flags = self.sym(prop).flags;
+            let prop_flags = prop.flags();
             if !prop_flags
                 .intersects(SymbolFlags::VARIABLE | SymbolFlags::PROPERTY | SymbolFlags::ACCESSOR)
                 && !(prop_flags.intersects(SymbolFlags::METHOD)
-                    && self.ty(prop_type).flags.intersects(TypeFlags::UNION))
+                    && prop_type.flags().intersects(TypeFlags::UNION))
             {
                 return prop_type;
             }
@@ -443,7 +445,7 @@ impl Checker {
         // the property is uninitialized at the top of the control flow.
         let mut assume_uninitialized = false;
         if self.strict_null_checks && prop.is_some() {
-            let declaration = self.sym(prop).value_declaration;
+            let declaration = prop.value_declaration();
             if declaration.is_some() {
                 // ts#64523 (Go N' checker.go:11614): a `this.x` access in strict
                 // property initialization mode never takes the JS assignment
@@ -458,7 +460,7 @@ impl Checker {
                         let flow_container = self.get_control_flow_container(node);
                         if is_constructor_declaration(flow_container)
                             && flow_container.parent() == declaration.parent()
-                            && declaration.parser_flags(NodeFlags::AMBIENT).is_empty()
+                            && !declaration.flags().intersects(NodeFlags::AMBIENT)
                         {
                             assume_uninitialized = true;
                         }
@@ -500,58 +502,24 @@ impl Checker {
         flow_type
     }
 
-    // Go: checker/checker.go:11672 getControlFlowContainer
-    // PERF: U4 (CH7). The walk tests kinds from the store tables
-    // (`find_ancestor_with_kind`); `is_function_like(n)` is
-    // `is_function_like_kind(n.kind())` for a node that is not nil.
-    // PERF (cfcache1, not in Go): the answer depends only on the tree, so a
-    // small table keeps recent answers (`control_flow_containers`). It
-    // keeps only a walk that stayed in one published store whose parents
-    // are all in that store (`StoreFacts::parents_local`): the walk and its
-    // immediately invoked function test then read only parents of that
-    // store, which never change. In the cfcache1 counts (11 projects), 91.6%
-    // of the calls come from `check_identifier` (the declaration, then the
-    // reference; 99.8% with its loop), and 63% of all calls (44% to 77% per
-    // project) ask again for a node that was asked before.
+    // Go: checker/checker.go:11713 getControlFlowContainer
     pub fn get_control_flow_container(&mut self, node: Node) -> Node {
-        let slot = control_flow_container_slot(node);
-        let (key, container) = self.control_flow_containers[slot];
-        if key == node && node.is_some() {
-            return container;
-        }
-        let is_container = |node: Node, kind: SyntaxKind| {
-            is_function_like_kind(kind)
-                && get_immediately_invoked_function_expression(node).is_nil()
-                || matches!(
-                    kind,
-                    SyntaxKind::ModuleBlock
-                        | SyntaxKind::SourceFile
-                        | SyntaxKind::PropertyDeclaration
-                )
-        };
-        // `frozen_store_parent` is `Some` only for a published store node
-        // whose parent is in the same store.
-        match frozen_store_parent(node)
-            .and_then(|parent| frozen_find_ancestor(parent, is_container))
-        {
-            Some(AncestorWalk::Found(container)) => {
-                // The test of a function-like node reads its parent, which
-                // can be outside the store when some parent of the store is.
-                if frozen_node_store_facts(node).is_some_and(|facts| facts.parents_local) {
-                    self.control_flow_containers[slot] = (node, container);
-                }
-                container
+        find_ancestor(node.parent(), |node| match node.kind() {
+            SyntaxKind::ModuleBlock | SyntaxKind::SourceFile | SyntaxKind::PropertyDeclaration => {
+                true
             }
-            Some(AncestorWalk::Next(next)) => find_ancestor_with_kind(next, is_container),
-            None => find_ancestor_with_kind(node.parent(), is_container),
-        }
+            kind => {
+                is_function_like_kind(kind)
+                    && get_immediately_invoked_function_expression(node).is_nil()
+            }
+        })
     }
 
-    // Go: checker/checker.go:11678 getFlowTypeOfProperty
+    // Go: checker/checker.go:11719 getFlowTypeOfProperty
     pub fn get_flow_type_of_property(&mut self, reference: Node, prop: SymbolId) -> TypeId {
         let mut initial_type = self.undefined_type;
-        if prop.is_some() && self.sym(prop).value_declaration.is_some() {
-            let value_declaration = self.sym(prop).value_declaration;
+        if prop.is_some() && prop.value_declaration().is_some() {
+            let value_declaration = prop.value_declaration();
             if !self.is_auto_typed_property(prop)
                 || value_declaration
                     .modifier_flags()
@@ -573,37 +541,25 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:11689 getTypeOfPropertyInBaseClass
+    // Go: checker/checker.go:11730 getTypeOfPropertyInBaseClass
     // Return the inherited type of the given property or undefined if property doesn't exist in a base class.
     pub fn get_type_of_property_in_base_class(&mut self, property: SymbolId) -> TypeId {
         let class_type = self.get_declaring_class(property);
         if class_type.is_some() {
             let base_class_types = self.get_base_types(class_type);
             if !base_class_types.is_empty() {
-                let name = self.sym(property).name.clone();
-                return self.get_type_of_property_of_type(base_class_types[0], &name);
+                return self.get_type_of_property_of_type(base_class_types[0], property.name());
             }
         }
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:11700 isMethodAccessForCall
-    // PERF: deferbody1. Go reads `node.Parent` and its `Kind` as fields, up
-    // to four times. Here each read was a registry lookup, so the walk reads
-    // the parent's view (`NodeRef`) and kind once per step.
-    pub fn is_method_access_for_call(&mut self, node: Node) -> bool {
-        let mut node = node;
-        let mut parent = NodeRef::new(node).parent();
-        let mut parent_kind = parent.kind();
-        while parent_kind == SyntaxKind::ParenthesizedExpression {
-            node = parent.node();
-            parent = parent.parent();
-            parent_kind = parent.kind();
+    // Go: checker/checker.go:11741 isMethodAccessForCall
+    pub fn is_method_access_for_call(&mut self, mut node: Node) -> bool {
+        while is_parenthesized_expression(node.parent()) {
+            node = node.parent();
         }
-        matches!(
-            parent_kind,
-            SyntaxKind::CallExpression | SyntaxKind::NewExpression
-        ) && parent.expression() == node
+        is_call_or_new_expression(node.parent()) && node.parent().expression() == node
     }
 
     /// Go `binder.GetSymbolNameForPrivateIdentifier` in the checker: the
@@ -614,25 +570,20 @@ impl Checker {
     /// the parameter `containingClassSymbol` too. Go puts the id of the
     /// symbol in the key (`ast.GetSymbolId`), so it gives the symbol its id
     /// here.
-    // PORT: the key holds the key of the class node, or the arena index of
-    // any other symbol (`get_symbol_name_for_private_identifier_of_symbol`);
-    // the id is only given, as Go gives it. A class with private members
-    // has its id from the bind already (`program::bind_all`, PORTING.md,
-    // Threads).
+    // PORT: the key holds the key of the class node, and the id of any other
+    // symbol (`get_symbol_name_for_private_identifier_of_symbol`). A class
+    // with private members has its id from the bind already
+    // (`program::bind_all`, PORTING.md, Threads).
     pub fn private_identifier_symbol_name(
         &self,
         containing_class_symbol: SymbolId,
         description: &str,
     ) -> String {
-        get_symbol_id(&self.symbols, containing_class_symbol);
-        get_symbol_name_for_private_identifier_of_symbol(
-            &self.symbols,
-            containing_class_symbol,
-            description,
-        )
+        get_symbol_id(containing_class_symbol);
+        get_symbol_name_for_private_identifier_of_symbol(containing_class_symbol, description)
     }
 
-    // Go: checker/checker.go:11708 lookupSymbolForPrivateIdentifierDeclaration
+    // Go: checker/checker.go:11749 lookupSymbolForPrivateIdentifierDeclaration
     // Lookup the private identifier lexically.
     pub fn lookup_symbol_for_private_identifier_declaration(
         &mut self,
@@ -643,13 +594,11 @@ impl Checker {
         while containing_class.is_some() {
             let symbol = containing_class.symbol();
             let name = self.private_identifier_symbol_name(symbol, prop_name);
-            let members = self.sym(symbol).members;
-            let prop = self.symbols.get(members, &name);
+            let prop = symbol.members().get(&name);
             if prop.is_some() {
                 return prop;
             }
-            let exports = self.sym(symbol).exports;
-            let prop = self.symbols.get(exports, &name);
+            let prop = symbol.exports().get(&name);
             if prop.is_some() {
                 return prop;
             }
@@ -658,17 +607,16 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:11724 getPrivateIdentifierPropertyOfType
+    // Go: checker/checker.go:11765 getPrivateIdentifierPropertyOfType
     pub fn get_private_identifier_property_of_type(
         &mut self,
         left_type: TypeId,
         lexically_scoped_identifier: SymbolId,
     ) -> SymbolId {
-        let name = self.sym(lexically_scoped_identifier).name.clone();
-        self.get_property_of_type(left_type, &name)
+        self.get_property_of_type(left_type, lexically_scoped_identifier.name())
     }
 
-    // Go: checker/checker.go:11728 checkPrivateIdentifierPropertyAccess
+    // Go: checker/checker.go:11769 checkPrivateIdentifierPropertyAccess
     pub fn check_private_identifier_property_access(
         &mut self,
         left_type: TypeId,
@@ -680,7 +628,7 @@ impl Checker {
         let properties = self.get_properties_of_type(left_type);
         let mut property_on_type = SymbolId::NIL;
         for &symbol in properties.iter() {
-            let decl = self.sym(symbol).value_declaration;
+            let decl = symbol.value_declaration();
             if decl.is_some()
                 && decl.name().is_some()
                 && is_private_identifier(decl.name())
@@ -692,38 +640,35 @@ impl Checker {
         }
         let diag_name = declaration_name_to_string(right);
         if property_on_type.is_some() {
-            let type_value_decl = self.sym(property_on_type).value_declaration;
+            let type_value_decl = property_on_type.value_declaration();
             let type_class = get_containing_class(type_value_decl);
             // We found a private identifier property with the same description.
             // Either:
             // - There is a lexically scoped private identifier AND it shadows the one we found on the type.
             // - It is an attempt to access the private identifier outside of the class.
             if lexically_scoped_identifier.is_some()
-                && self
-                    .sym(lexically_scoped_identifier)
-                    .value_declaration
-                    .is_some()
+                && lexically_scoped_identifier.value_declaration().is_some()
             {
-                let lexical_value_decl = self.sym(lexically_scoped_identifier).value_declaration;
+                let lexical_value_decl = lexically_scoped_identifier.value_declaration();
                 let lexical_class = get_containing_class(lexical_value_decl);
                 if find_ancestor(lexical_class, |n| type_class == n).is_some() {
                     let type_string = self.type_to_string(left_type);
                     let mut diagnostic = new_diagnostic_for_node(
                         right,
                         diag::The_property_0_cannot_be_accessed_on_type_1_within_this_class_because_it_is_shadowed_by_another_private_identifier_with_the_same_spelling,
-                        args![diag_name, type_string],
+                        args![&diag_name, type_string],
                     );
                     diagnostic.add_related_info(Some(create_diagnostic_for_node(
                         lexical_value_decl,
                         diag::The_shadowing_declaration_of_0_is_defined_here,
-                        args![diag_name],
+                        args![&diag_name],
                     )));
                     diagnostic.add_related_info(Some(create_diagnostic_for_node(
                         type_value_decl,
                         diag::The_declaration_of_0_that_you_probably_intended_to_use_is_defined_here,
                         args![diag_name],
                     )));
-                    self.add_diagnostic(diagnostic);
+                    self.add_diagnostic_then_related(diagnostic);
                     return true;
                 }
             }
@@ -738,44 +683,32 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:11764 reportNonexistentProperty
+    // Go: checker/checker.go:11805 reportNonexistentProperty
     pub fn report_nonexistent_property(
         &mut self,
         prop_node: Node,
         containing_type: TypeId,
         is_unchecked_js: bool,
     ) {
-        let key = NonExistentPropertyKey {
-            prop_node,
-            containing_type,
-            is_unchecked_js,
-        };
-        if self.non_existent_properties.contains(&key) {
-            return;
-        }
-        self.non_existent_properties.insert(key);
-        let links = self.node_links.get(prop_node);
-        if links.flags.intersects(NodeCheckFlags::TYPE_CHECKED) {
+        if !self.first_check(Once::Node, prop_node) {
             return; // error already made/in progress
         }
-        links.flags |= NodeCheckFlags::TYPE_CHECKED;
         if is_js_doc_name_reference_context(prop_node) {
             return;
         }
         // PORT: Go `*ast.Diagnostic` nil is `None`.
         let mut diagnostic: Option<Diagnostic> = None;
-        let containing_flags = self.ty(containing_type).flags;
+        let containing_flags = containing_type.flags();
         if !is_private_identifier(prop_node)
             && containing_flags.intersects(TypeFlags::UNION)
             && !containing_flags.intersects(TypeFlags::PRIMITIVE)
         {
-            let types = self.ty(containing_type).types_list();
-            for subtype in types {
+            for subtype in containing_type.types() {
                 if self
                     .get_property_of_type(subtype, prop_node.text())
                     .is_nil()
                     && self
-                        .get_applicable_index_info_for_name(subtype, prop_node.text())
+                        .get_applicable_index_info_for_name(subtype, prop_node.text().into())
                         .is_nil()
                 {
                     let prop_name = declaration_name_to_string(prop_node);
@@ -839,7 +772,7 @@ impl Checker {
                     let suggestion = self
                         .get_suggested_symbol_for_nonexistent_property(prop_node, containing_type);
                     if suggestion.is_some() {
-                        let suggested_name = symbol_name(&self.symbols, suggestion);
+                        let suggested_name = symbol_name(suggestion);
                         let message = if is_unchecked_js {
                             diag::Property_0_may_not_exist_on_type_1_Did_you_mean_2
                         } else {
@@ -851,7 +784,7 @@ impl Checker {
                             message,
                             args![missing_property, container, suggested_name],
                         );
-                        let suggestion_value_declaration = self.sym(suggestion).value_declaration;
+                        let suggestion_value_declaration = suggestion.value_declaration();
                         if suggestion_value_declaration.is_some() {
                             d.add_related_info(Some(new_diagnostic_for_node(
                                 suggestion_value_declaration,
@@ -890,28 +823,29 @@ impl Checker {
         self.add_error_or_suggestion(is_error, diagnostic);
     }
 
-    // Go: checker/checker.go:11827 getSuggestedLibForNonExistentProperty
+    // Go: checker/checker.go:11868 getSuggestedLibForNonExistentProperty
     pub fn get_suggested_lib_for_non_existent_property(
         &mut self,
         missing_property: &str,
         containing_type: TypeId,
     ) -> String {
         let apparent_type = self.get_apparent_type(containing_type);
-        let container = self.ty(apparent_type).symbol;
+        let container = apparent_type.symbol();
         if container.is_some() {
-            let feature_map = get_feature_map();
-            if let Some(type_features) = feature_map.get(self.sym(container).name.as_str()) {
-                for entry in type_features.iter() {
-                    if entry.props.iter().any(|p| *p == missing_property) {
-                        return entry.lib.to_string();
-                    }
+            for entry in get_feature_map_entries(container.name().as_str()) {
+                if entry
+                    .props
+                    .split_whitespace()
+                    .any(|p| p == missing_property)
+                {
+                    return entry.lib.to_string();
                 }
             }
         }
         String::new()
     }
 
-    // Go: checker/checker.go:11842 getSuggestedSymbolForNonexistentProperty
+    // Go: checker/checker.go:11883 getSuggestedSymbolForNonexistentProperty
     pub fn get_suggested_symbol_for_nonexistent_property(
         &mut self,
         name: Node,
@@ -931,7 +865,7 @@ impl Checker {
         self.get_spelling_suggestion_for_name(name.text(), &props, SymbolFlags::VALUE)
     }
 
-    // Go: checker/checker.go:11861 isValidPropertyAccessForCompletions
+    // Go: checker/checker.go:11902 isValidPropertyAccessForCompletions
     // Checks if an existing property access is valid for completions purposes.
     // @param node a property access-like node where we want to check if we can access a property.
     // This node does not need to be an access of the property we are checking.
@@ -952,7 +886,7 @@ impl Checker {
         // Previously we validated the 'this' type of methods but this adversely affected performance. See #31377 for more context.
     }
 
-    // Go: checker/checker.go:11874 isPropertyAccessible
+    // Go: checker/checker.go:11915 isPropertyAccessible
     // Checks if a property can be accessed in a location.
     // The location is given by the `node` parameter.
     // The node does not need to be a property access.
@@ -975,7 +909,7 @@ impl Checker {
         }
         // A #private property access in an optional chain is an error dealt with by the parser.
         // The checker does not check for it, so we need to do our own check here.
-        let value_declaration = self.sym(property).value_declaration;
+        let value_declaration = property.value_declaration();
         if value_declaration.is_some()
             && is_private_identifier_class_element_declaration(value_declaration)
         {
@@ -992,7 +926,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:11888 containerSeemsToBeEmptyDomElement
+    // Go: checker/checker.go:11929 containerSeemsToBeEmptyDomElement
     pub fn container_seems_to_be_empty_dom_element(&mut self, containing_type: TypeId) -> bool {
         !self
             .compiler_options
@@ -1006,20 +940,20 @@ impl Checker {
             && self.is_empty_object_type(containing_type)
     }
 
-    // Go: checker/checker.go:11892 hasCommonDomTypeName
+    // Go: checker/checker.go:11933 hasCommonDomTypeName
     pub fn has_common_dom_type_name(&self, t: TypeId) -> bool {
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         if symbol.is_nil() {
             return false;
         }
-        let name = self.sym(symbol).name.as_str();
+        let name = symbol.name().as_str();
         name == "EventTarget"
             || name == "Node"
             || name == "Element"
             || name.starts_with("HTML") && name.ends_with("Element")
     }
 
-    // Go: checker/checker.go:11900 checkAndReportErrorForExtendingInterface
+    // Go: checker/checker.go:11941 checkAndReportErrorForExtendingInterface
     pub fn check_and_report_error_for_extending_interface(&mut self, error_location: Node) -> bool {
         let expression = self.get_entity_name_for_extending_interface(error_location);
         if expression.is_some()
@@ -1043,7 +977,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:11912 getEntityNameForExtendingInterface
+    // Go: checker/checker.go:11953 getEntityNameForExtendingInterface
     // Climbs up parents to a heritage clause element and returns its entity name.
     pub fn get_entity_name_for_extending_interface(&mut self, node: Node) -> Node {
         match node.kind() {
@@ -1067,11 +1001,10 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:11928 isUncalledFunctionReference
+    // Go: checker/checker.go:11969 isUncalledFunctionReference
     pub fn is_uncalled_function_reference(&mut self, node: Node, symbol: SymbolId) -> bool {
-        if self
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::FUNCTION | SymbolFlags::METHOD)
         {
             let mut parent = find_ancestor(node.parent(), |n| !is_access_expression(n));
@@ -1083,7 +1016,7 @@ impl Checker {
                     && is_identifier(node)
                     && self.has_matching_argument(parent, node);
             }
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             for &d in declarations.iter() {
                 if !(!is_function_like(d) || self.is_deprecated_declaration(d)) {
                     return false;
@@ -1094,27 +1027,29 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:11944 checkPropertyNotUsedBeforeDeclaration
+    // Go: checker/checker.go:11985 checkPropertyNotUsedBeforeDeclaration
     pub fn check_property_not_used_before_declaration(
         &mut self,
         prop: SymbolId,
         node: Node,
         right: Node,
     ) {
-        let value_declaration = self.sym(prop).value_declaration;
-        if value_declaration.is_nil()
-            || with_source_file_info(get_source_file_of_node(node), |info| {
-                info.is_declaration_file
-            })
-        {
+        let value_declaration = prop.value_declaration();
+        if value_declaration.is_nil() {
             return;
         }
+        // PERF: Go tests this first. It is a lookup in the program, and most nodes do not pass the
+        // test before it.
+        let in_declaration_file = || {
+            with_source_file_info(get_source_file_of_node(node), |info| {
+                info.is_declaration_file
+            })
+        };
         let mut diagnostic: Option<Diagnostic> = None;
-        // PERF: chkA. Go reads `right.Text()` here; it only reads the tree,
-        // so it is read when a diagnostic needs it.
         if self.is_in_property_initializer_or_class_static_block(
             node, false, /*ignoreArrowFunctions*/
-        ) && !self.is_optional_property_declaration(value_declaration)
+        ) && !in_declaration_file()
+            && !self.is_optional_property_declaration(value_declaration)
             && !(is_access_expression(node) && is_access_expression(node.expression()))
             && !self.is_block_scoped_name_declared_before_use(value_declaration, right)
             && !(is_method_declaration(value_declaration)
@@ -1131,9 +1066,8 @@ impl Checker {
             ));
         } else if is_class_declaration(value_declaration)
             && !is_type_reference_node(node.parent())
-            && value_declaration
-                .parser_flags(NodeFlags::AMBIENT)
-                .is_empty()
+            && !value_declaration.flags().intersects(NodeFlags::AMBIENT)
+            && !in_declaration_file()
             && !self.is_block_scoped_name_declared_before_use(value_declaration, right)
         {
             diagnostic = Some(new_diagnostic_for_node(
@@ -1148,34 +1082,32 @@ impl Checker {
                 diag::X_0_is_declared_here,
                 args![right.text()],
             )));
-            self.add_diagnostic(diagnostic);
+            self.add_diagnostic_then_related(diagnostic);
         }
     }
 
-    // Go: checker/checker.go:11966 isOptionalPropertyDeclaration
+    // Go: checker/checker.go:12007 isOptionalPropertyDeclaration
     pub fn is_optional_property_declaration(&mut self, node: Node) -> bool {
         is_property_declaration(node)
             && !has_accessor_modifier(node)
             && is_question_token(node.postfix_token())
     }
 
-    // Go: checker/checker.go:11970 isPropertyDeclaredInAncestorClass
+    // Go: checker/checker.go:12011 isPropertyDeclaredInAncestorClass
     pub fn is_property_declared_in_ancestor_class(&mut self, prop: SymbolId) -> bool {
-        let parent = self.sym(prop).parent;
-        if self.sym(parent).flags.intersects(SymbolFlags::CLASS) {
+        let parent = prop.parent();
+        if parent.flags().intersects(SymbolFlags::CLASS) {
             let declared_type = self.get_declared_type_of_symbol(parent);
             let base_types = self.get_base_types(declared_type);
             if !base_types.is_empty() {
-                let name = self.sym(prop).name.clone();
-                let super_property = self.get_property_of_type(base_types[0], &name);
-                return super_property.is_some()
-                    && self.sym(super_property).value_declaration.is_some();
+                let super_property = self.get_property_of_type(base_types[0], prop.name());
+                return super_property.is_some() && super_property.value_declaration().is_some();
             }
         }
         false
     }
 
-    // Go: checker/checker.go:11988 checkPropertyAccessibility
+    // Go: checker/checker.go:12029 checkPropertyAccessibility
     // Check whether the requested property access is valid.
     // Returns true if node is a valid property access, and false otherwise.
     // @param node The node to be checked.
@@ -1195,7 +1127,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:11992 checkPropertyAccessibilityEx
+    // Go: checker/checker.go:12033 checkPropertyAccessibilityEx
     pub fn check_property_accessibility_ex(
         &mut self,
         node: Node,
@@ -1218,7 +1150,7 @@ impl Checker {
         self.check_property_accessibility_at_location(node, is_super, writing, t, prop, error_node)
     }
 
-    // Go: checker/checker.go:12021 checkPropertyAccessibilityAtLocation
+    // Go: checker/checker.go:12062 checkPropertyAccessibilityAtLocation
     // Check whether the requested property can be accessed at the requested location.
     // Returns true if node is a valid property access, and false otherwise.
     // @param location The location node where we want to check if the property is accessible.
@@ -1232,11 +1164,10 @@ impl Checker {
         location: Node,
         is_super: bool,
         writing: bool,
-        containing_type: TypeId,
+        mut containing_type: TypeId,
         prop: SymbolId,
         error_node: Node,
     ) -> bool {
-        let mut containing_type = containing_type;
         let flags = self.get_declaration_modifier_flags_from_symbol_ex(prop, writing);
         if is_super {
             // TS 1.0 spec (April 2014): 4.8.2
@@ -1266,9 +1197,8 @@ impl Checker {
             // A class field cannot be accessed via super.* from a derived class.
             // This is true for both [[Set]] (old) and [[Define]] (ES spec) semantics.
             if !flags.intersects(ModifierFlags::STATIC)
-                && self
-                    .sym(prop)
-                    .declarations
+                && prop
+                    .declarations()
                     .iter()
                     .any(|&d| is_class_instance_property(d))
             {
@@ -1293,7 +1223,7 @@ impl Checker {
         {
             let parent_symbol = self.get_parent_of_symbol(prop);
             if parent_symbol.is_some()
-                && self.sym(parent_symbol).flags.intersects(SymbolFlags::CLASS)
+                && parent_symbol.flags().intersects(SymbolFlags::CLASS)
                 && self.is_node_used_during_class_initialization(location)
             {
                 if error_node.is_some() {
@@ -1318,8 +1248,7 @@ impl Checker {
             let mut declaring_class_declaration = Node::NIL;
             let parent = self.get_parent_of_symbol(prop);
             if parent.is_some() {
-                declaring_class_declaration =
-                    get_class_like_declaration_of_symbol(&self.symbols, parent);
+                declaring_class_declaration = get_class_like_declaration_of_symbol(parent);
             }
             if declaring_class_declaration.is_nil()
                 || !self.is_node_within_class(location, declaring_class_declaration)
@@ -1389,13 +1318,12 @@ impl Checker {
         if flags.intersects(ModifierFlags::STATIC) {
             return true;
         }
-        if self
-            .ty(containing_type)
-            .flags
+        if containing_type
+            .flags()
             .intersects(TypeFlags::TYPE_PARAMETER)
         {
             // get the original type -- represented as the type constraint of the 'this' type
-            if self.ty(containing_type).as_type_parameter().is_this_type {
+            if containing_type.is_this_type() {
                 containing_type = self.get_constraint_of_type_parameter(containing_type);
             } else {
                 containing_type = self.get_base_constraint_of_type(containing_type);
@@ -1417,14 +1345,14 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:12136 symbolHasNonMethodDeclaration
+    // Go: checker/checker.go:12177 symbolHasNonMethodDeclaration
     pub fn symbol_has_non_method_declaration(&mut self, symbol: SymbolId) -> bool {
         self.for_each_property(symbol, &mut |c: &mut Checker, prop: SymbolId| {
-            !c.sym(prop).flags.intersects(SymbolFlags::METHOD)
+            !prop.flags().intersects(SymbolFlags::METHOD)
         })
     }
 
-    // Go: checker/checker.go:12142 forEachProperty
+    // Go: checker/checker.go:12183 forEachProperty
     // Invoke the callback for each underlying property symbol of the given symbol and return the first
     // value that isn't undefined.
     pub fn for_each_property(
@@ -1432,17 +1360,12 @@ impl Checker {
         prop: SymbolId,
         callback: &mut dyn FnMut(&mut Checker, SymbolId) -> bool,
     ) -> bool {
-        if !self.sym(prop).check_flags.intersects(CheckFlags::SYNTHETIC) {
+        if !prop.check_flags().intersects(CheckFlags::SYNTHETIC) {
             return callback(self, prop);
         }
-        let containing_type = self
-            .value_symbol_links
-            .get_by_id(&self.symbols, prop)
-            .containing_type;
-        let types = self.ty(containing_type).types_list();
-        let name = self.sym(prop).name.clone();
-        for t in types {
-            let p = self.get_property_of_type(t, &name);
+        let containing_type = self.value_symbol_links(prop).containing_type();
+        for t in containing_type.types() {
+            let p = self.get_property_of_type(t, prop.name());
             if p.is_some() && self.for_each_property(p, callback) {
                 return true;
             }
@@ -1450,18 +1373,18 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:12156 getDeclaringClass
+    // Go: checker/checker.go:12197 getDeclaringClass
     // Return the declaring class type of a property or undefined if property not declared in class
     pub fn get_declaring_class(&mut self, prop: SymbolId) -> TypeId {
-        let parent = self.sym(prop).parent;
-        if parent.is_some() && self.sym(parent).flags.intersects(SymbolFlags::CLASS) {
+        let parent = prop.parent();
+        if parent.is_some() && parent.flags().intersects(SymbolFlags::CLASS) {
             let parent_of_symbol = self.get_parent_of_symbol(prop);
             return self.get_declared_type_of_symbol(parent_of_symbol);
         }
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:12164 isValidOverrideOf
+    // Go: checker/checker.go:12205 isValidOverrideOf
     // Return true if source property is a valid override of protected parts of target property.
     pub fn is_valid_override_of(&mut self, source_prop: SymbolId, target_prop: SymbolId) -> bool {
         !self.for_each_property(target_prop, &mut |c: &mut Checker, tp: SymbolId| {
@@ -1475,7 +1398,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:12175 isPropertyInClassDerivedFrom
+    // Go: checker/checker.go:12216 isPropertyInClassDerivedFrom
     // Return true if some underlying source property is declared in a class that derives
     // from the given base class.
     pub fn is_property_in_class_derived_from(
@@ -1492,7 +1415,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:12185 isNodeUsedDuringClassInitialization
+    // Go: checker/checker.go:12226 isNodeUsedDuringClassInitialization
     pub fn is_node_used_during_class_initialization(&mut self, node: Node) -> bool {
         find_ancestor_or_quit(node, |element| {
             if is_constructor_declaration(element) && node_is_present(element.body())
@@ -1508,14 +1431,14 @@ impl Checker {
         .is_some()
     }
 
-    // Go: checker/checker.go:12196 isNodeWithinClass
+    // Go: checker/checker.go:12237 isNodeWithinClass
     pub fn is_node_within_class(&mut self, node: Node, class_declaration: Node) -> bool {
         self.for_each_enclosing_class(node, &mut |_c: &mut Checker, n: Node| {
             n == class_declaration
         })
     }
 
-    // Go: checker/checker.go:12200 forEachEnclosingClass
+    // Go: checker/checker.go:12241 forEachEnclosingClass
     pub fn for_each_enclosing_class(
         &mut self,
         node: Node,
@@ -1532,7 +1455,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:12214 isClassDerivedFromDeclaringClasses
+    // Go: checker/checker.go:12255 isClassDerivedFromDeclaringClasses
     // Return true if the given class derives from each of the declaring classes of the protected
     // constituents of the given property.
     pub fn is_class_derived_from_declaring_classes(
@@ -1552,7 +1475,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:12223 getEnclosingClassFromThisParameter
+    // Go: checker/checker.go:12264 getEnclosingClassFromThisParameter
     pub fn get_enclosing_class_from_this_parameter(&mut self, node: Node) -> TypeId {
         // 'this' type for a node comes from, in priority order...
         // 1. The type of a syntactic 'this' parameter in the enclosing function scope
@@ -1563,11 +1486,7 @@ impl Checker {
         }
         if this_type.is_some() {
             // 2. The constraint of a type parameter used for an explicit 'this' parameter
-            if self
-                .ty(this_type)
-                .flags
-                .intersects(TypeFlags::TYPE_PARAMETER)
-            {
+            if this_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 this_type = self.get_constraint_of_type_parameter(this_type);
             }
         } else {
@@ -1581,9 +1500,8 @@ impl Checker {
             }
         }
         if this_type.is_some()
-            && self
-                .ty(this_type)
-                .object_flags
+            && this_type
+                .object_flags()
                 .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
         {
             return self.get_target_type(this_type);
@@ -1592,7 +1510,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:12249 getThisParameterFromNodeContext
+// Go: checker/checker.go:12290 getThisParameterFromNodeContext
 pub fn get_this_parameter_from_node_context(node: Node) -> Node {
     let this_container = get_this_container(
         node, false, /*includeArrowFunctions*/
@@ -1605,7 +1523,7 @@ pub fn get_this_parameter_from_node_context(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:12257 getContextualThisParameterType
+    // Go: checker/checker.go:12298 getContextualThisParameterType
     pub fn get_contextual_this_parameter_type(&mut self, func: Node) -> TypeId {
         if is_arrow_function(func) {
             return TypeId::NIL;
@@ -1613,7 +1531,7 @@ impl Checker {
         if self.is_context_sensitive_function_or_object_literal_method(func) {
             let contextual_signature = self.get_contextual_signature(func);
             if contextual_signature.is_some() {
-                let this_parameter = self.sig(contextual_signature).this_parameter;
+                let this_parameter = contextual_signature.this_parameter();
                 if this_parameter.is_some() {
                     return self.get_type_of_symbol(this_parameter);
                 }
@@ -1656,18 +1574,10 @@ impl Checker {
                     let expression = target.expression();
                     // Don't contextually type `this` as `exports` in `exports.Point = function(x, y) { this.x = x; this.y = y; }`
                     if in_js && is_identifier(expression) {
-                        let source_file = get_source_file_of_node(parent);
-                        if with_source_file_info(source_file, |info| {
-                            info.common_js_module_indicator
-                        })
-                        .is_some()
-                        {
+                        let file = get_source_file_of_node(parent);
+                        if source_file(file).common_js_module_indicator().is_some() {
                             let resolved = self.get_resolved_symbol(expression);
-                            if self
-                                .sym(resolved)
-                                .flags
-                                .intersects(SymbolFlags::MODULE_EXPORTS)
-                            {
+                            if resolved.flags().intersects(SymbolFlags::MODULE_EXPORTS) {
                                 return TypeId::NIL;
                             }
                         }
@@ -1680,7 +1590,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:12313 checkThisExpression
+    // Go: checker/checker.go:12354 checkThisExpression
     pub fn check_this_expression(&mut self, node: Node) -> TypeId {
         // Stop at the first arrow function so that we can
         // tell whether 'this' needs to be captured.
@@ -1775,7 +1685,7 @@ impl Checker {
                         )));
                     }
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
         if t.is_nil() {
@@ -1785,35 +1695,16 @@ impl Checker {
     }
 }
 
-/// Slots of `Checker::control_flow_containers` (16 KiB). On T3 Code, the
-/// gate projects and 5 realworld4 repos, the misses of 1024 slots are at most
-/// 2 points more than those of a memo with no limit (effect: 38% against
-/// 23%). 256 slots cost effect 0.07% more instructions; a `LinkStore` memo
-/// costs more instructions than this table everywhere except effect.
-pub const CONTROL_FLOW_CONTAINER_SLOTS: usize = 1024;
-
-/// The slot of `node` in `Checker::control_flow_containers`: the high bits
-/// of a Fibonacci hash of the handle (file and slot index).
-#[inline]
-fn control_flow_container_slot(node: Node) -> usize {
-    const BITS: u32 = CONTROL_FLOW_CONTAINER_SLOTS.trailing_zeros();
-    (node.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - BITS)) as usize
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     // Go `getSymbolNameForPrivateIdentifier` (binder/binder.go) writes the
     // class symbol's id into the name of each private identifier symbol.
-    // Each file binds into its own arena here, and
-    // `SymbolArena::prepare_file_arena` moves the ids, and so these names,
-    // when the arena joins the program after the lib files. The members and
-    // exports tables must then find the moved names: their hash filter and
-    // index are built again (corefix1). The checker finds each private name
-    // as Go `lookupSymbolForPrivateIdentifierDeclaration` (checker.go:11711)
-    // does, in tables of 2, 8, 9 and 41 entries (with no index and with
-    // one).
+    // Here the binder writes a key of the class node, and the checker must
+    // make the same name. It finds each private name as Go
+    // `lookupSymbolForPrivateIdentifierDeclaration` (checker.go:11711) does,
+    // in tables of 2, 8, 9 and 41 entries (with no index and with one).
     #[test]
     fn private_names_are_found_after_the_file_arena_moves() {
         let mut source = String::new();
@@ -1840,7 +1731,7 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let (found, missing) = crate::program::with_type_checker_for_file(file, move |checker| {
@@ -1867,214 +1758,5 @@ mod tests {
         crate::program::release_program(program);
         assert!(missing.is_empty(), "not found: {missing:?}");
         assert_eq!(found, 2 * (1 + 7 + 8 + 40));
-    }
-
-    /// Go `getControlFlowContainer` (checker.go:11675) as written: a walk of
-    /// `node.Parent` and its parents with no memo.
-    fn go_control_flow_container(node: Node) -> Node {
-        let mut n = node.parent();
-        while n.is_some() {
-            if is_function_like(n) && get_immediately_invoked_function_expression(n).is_nil()
-                || is_module_block(n)
-                || is_source_file(n)
-                || is_property_declaration(n)
-            {
-                return n;
-            }
-            n = n.parent();
-        }
-        Node::NIL
-    }
-
-    // cfcache1: `get_control_flow_container` keeps answers in a small table.
-    // On every node of a TS file, a JS file and lib.es5.d.ts, in tree order
-    // and then in reverse (so that slots are taken again by other nodes),
-    // each answer must be the walk's answer, from the table or not.
-    #[test]
-    fn control_flow_container_memo_gives_the_walk_answer() {
-        let a = r#"
-namespace N { export const x = 1; function f() { return x; } namespace M { export let y = x; } }
-declare module "m" { export const z: number; }
-class C {
-    p = 1;
-    q = () => this.p;
-    static s = (function () { return 1; })();
-    static { const b = C.s; }
-    constructor(public w: number) { const v = ((() => w))(); }
-    m(this: C) { const v = [1].map(a => a + this.p); return v; }
-    get g() { return 1; }
-    set g(v: number) { this.p = v; }
-}
-const iife = (() => { const inner = 1; return inner; })();
-const iife2 = (function named() { return 2; }());
-const iife3 = ((async () => 3))();
-const obj = { method() { return 1; }, arrow: () => 2, get acc() { return 3; }, nested: { deep() { return () => 4; } } };
-function outer(a: number) {
-    function inner() { return a; }
-    label: for (const k of [1]) { if (k) { break label; } }
-    return [1, 2].map(function (b) { return b + a + inner(); });
-}
-function* gen() { yield 1; }
-enum E { A = 1, B = A + 1 }
-type T<U> = U extends string ? { [K in keyof U]: U[K] } : never;
-interface I { (x: number): string; new (y: string): I; method?(): void; prop: (z: number) => void; }
-const cls = class { field = (() => 1)(); m() { return this.field; } };
-export default class { field = 1; }
-"#;
-        let b = r#"
-/** @param {number} a @returns {number} */
-function j(a) { return a + 1; }
-/** @type {(x: number) => number} */
-const k = (x) => x;
-module.exports.k = k;
-(function () { var hidden = 1; return hidden; })();
-"#;
-        let dir = std::env::temp_dir().join(format!("ts_goport_cfcache_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.ts"), a).unwrap();
-        std::fs::write(dir.join("b.js"), b).unwrap();
-        std::fs::write(
-            dir.join("tsconfig.json"),
-            r#"{ "compilerOptions": { "target": "es2022", "types": [], "allowJs": true, "checkJs": true, "noEmit": true }, "files": ["a.ts", "b.js"] }"#,
-        )
-        .unwrap();
-        let config = dir.join("tsconfig.json");
-        let program = crate::program::try_load_version(&config.to_string_lossy(), |_| {})
-            .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let scope = crate::core::enter_program(Some(program));
-        let roots: Vec<Node> = program
-            .source_files()
-            .filter(|file| {
-                let name = &file.info.file_name;
-                name.ends_with("/a.ts")
-                    || name.ends_with("/b.js")
-                    || name.ends_with("/lib.es5.d.ts")
-            })
-            .map(|file| file.root)
-            .collect();
-        assert_eq!(roots.len(), 3, "a.ts, b.js and lib.es5.d.ts");
-        let mut nodes = Vec::new();
-        fn collect(node: Node, nodes: &mut Vec<Node>) {
-            nodes.push(node);
-            node.for_each_child(|child| {
-                collect(child, nodes);
-                false
-            });
-        }
-        for &root in &roots {
-            collect(root, &mut nodes);
-        }
-        let expected: Vec<Node> = nodes
-            .iter()
-            .map(|&n| go_control_flow_container(n))
-            .collect();
-        let total = nodes.len();
-        let (wrong, kept) = crate::program::with_type_checker_for_file(roots[0], move |checker| {
-            let (mut wrong, mut kept) = (Vec::new(), 0usize);
-            let mut check = |checker: &mut Checker, i: usize| {
-                let got = checker.get_control_flow_container(nodes[i]);
-                if got != expected[i] {
-                    wrong.push((nodes[i], got, expected[i]));
-                }
-                if checker.control_flow_containers[control_flow_container_slot(nodes[i])]
-                    == (nodes[i], expected[i])
-                {
-                    kept += 1;
-                }
-            };
-            for i in 0..nodes.len() {
-                check(checker, i);
-                check(checker, i);
-            }
-            for i in (0..nodes.len()).rev() {
-                check(checker, i);
-            }
-            (wrong, kept)
-        });
-        drop(scope);
-        crate::program::release_program(program);
-        assert!(
-            wrong.is_empty(),
-            "{} wrong answers, first: {:?}",
-            wrong.len(),
-            wrong.first()
-        );
-        // More nodes than slots, so slots are taken again. Only the 3 roots
-        // (no parent) are not kept: 10,673 nodes, 32,010 of 32,019 checks.
-        assert!(total > 4 * CONTROL_FLOW_CONTAINER_SLOTS, "{total} nodes");
-        assert!(
-            kept * 10 >= total * 3 * 9,
-            "the table kept {kept} of {} answers",
-            total * 3
-        );
-    }
-
-    // cfcache1 (R183 reviewer item 4): the table keeps an answer only from
-    // a store whose parents are all in that store (`parents_local`). The
-    // test of a function-like node reads its parent, which can be outside
-    // the store when some parent of the store is. Stores `a` and `c` each
-    // hold `x;` in a module block; in `a` the parent of that block is a
-    // node of store `b`. Both walks end at the block, but only the answer
-    // from `c` is kept. Its builds take the store build lock
-    // (`crate::test_lock`).
-    #[test]
-    fn control_flow_container_memo_keeps_only_stores_with_local_parents() {
-        let a = new_file_store("/cfcache_local/a.ts", "x;");
-        let b = new_file_store("/cfcache_local/b.ts", "y;");
-        let c = new_file_store("/cfcache_local/c.ts", "x;");
-        let module_block_of_x = |file: usize| {
-            let f = NodeFactory::for_file(file);
-            let x = f.new_identifier("x");
-            let statement = f.new_expression_statement(x);
-            let block = f.new_module_block(f.new_node_list(&[statement]));
-            set_node_parent(x, statement);
-            set_node_parent(statement, block);
-            (x, block)
-        };
-        let (x_a, block_a) = module_block_of_x(a);
-        let (x_c, block_c) = module_block_of_x(c);
-        let y = NodeFactory::for_file(b).new_identifier("y");
-        set_node_parent(block_a, y);
-        for file in [a, b, c] {
-            freeze_file_store(file);
-        }
-        crate::program::publish_parsed_files("/");
-        let parents_local = |file| frozen_store_facts(file).map(|facts| facts.parents_local);
-        assert_eq!(parents_local(a), Some(false));
-        assert_eq!(parents_local(c), Some(true));
-        assert_eq!(go_control_flow_container(x_a), block_a);
-        assert_eq!(go_control_flow_container(x_c), block_c);
-
-        let dir =
-            std::env::temp_dir().join(format!("ts_goport_cfcache_local_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("main.ts"), "export {};\n").unwrap();
-        std::fs::write(
-            dir.join("tsconfig.json"),
-            r#"{ "compilerOptions": { "types": [], "noEmit": true }, "files": ["main.ts"] }"#,
-        )
-        .unwrap();
-        let config = dir.join("tsconfig.json");
-        let program = crate::program::try_load_version(&config.to_string_lossy(), |_| {})
-            .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let scope = crate::core::enter_program(Some(program));
-        let root = program
-            .source_files()
-            .find(|file| file.info.file_name.ends_with("/main.ts"))
-            .expect("main.ts is not in the program")
-            .root;
-        let answers = crate::program::with_type_checker_for_file(root, move |checker| {
-            [x_a, x_c].map(|x| {
-                let got = checker.get_control_flow_container(x);
-                let kept =
-                    checker.control_flow_containers[control_flow_container_slot(x)] == (x, got);
-                (got, kept)
-            })
-        });
-        drop(scope);
-        crate::program::release_program(program);
-        assert_eq!(answers, [(block_a, false), (block_c, true)]);
     }
 }

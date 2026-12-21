@@ -24,12 +24,10 @@ pub mod utilities;
 
 pub use change_tracker_writer::*;
 pub use emit_context::*;
+pub use factory::create_entity_name_from_expression;
 pub use helpers::*;
 pub use name_generator::*;
 pub use printer_p1::*;
-pub use printer_p2::*;
-pub use printer_p3::*;
-pub use printer_p4::*;
 pub use printer_p5::*;
 pub use single_line_writer::*;
 pub use syntheticfile::*;

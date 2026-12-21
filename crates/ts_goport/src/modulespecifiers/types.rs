@@ -2,16 +2,16 @@
 
 use crate::prelude::*;
 
-use super::packagejson::InfoCacheEntry;
 use super::symlinks::KnownSymlinks;
 use super::tspath;
+use crate::frontend::packagejson::InfoCacheEntry;
 use std::sync::Arc;
 
 // Go: modulespecifiers/types.go:13 SourceFileForSpecifierGeneration
 pub trait SourceFileForSpecifierGeneration {
     fn path(&self) -> tspath::Path;
-    fn file_name(&self) -> String;
-    fn imports(&self) -> Vec<Node>;
+    fn file_name(&self) -> &'static str;
+    fn imports(&self) -> NodeSlice;
     fn is_js(&self) -> bool;
     // PORT: Go passes the same value to host methods that take an
     // `ast.HasFileName`. Host methods here take the source file node.
@@ -21,15 +21,15 @@ pub trait SourceFileForSpecifierGeneration {
 /// Go `*ast.SourceFile` implements `SourceFileForSpecifierGeneration`.
 impl SourceFileForSpecifierGeneration for Node {
     fn path(&self) -> tspath::Path {
-        tspath::Path(source_file_info(*self).path.clone())
+        source_file_info(*self).path().clone()
     }
 
-    fn file_name(&self) -> String {
-        source_file_file_name(*self).to_string()
+    fn file_name(&self) -> &'static str {
+        source_file_file_name(*self)
     }
 
-    fn imports(&self) -> Vec<Node> {
-        source_file_imports(*self).iter().collect()
+    fn imports(&self) -> NodeSlice {
+        source_file_imports(*self)
     }
 
     fn is_js(&self) -> bool {
@@ -42,13 +42,9 @@ impl SourceFileForSpecifierGeneration for Node {
 }
 
 // Go: modulespecifiers/types.go:20 CheckerShape
-// PORT: the checker methods take `&mut self`. Go reads
-// `moduleSymbol.Declarations` and other symbol fields directly; `symbols`
-// gives that access.
 pub trait CheckerShape {
     fn get_symbol_at_location(&mut self, node: Node) -> SymbolId;
     fn get_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId;
-    fn symbols(&self) -> &SymbolArena;
 }
 
 impl CheckerShape for Checker {
@@ -58,10 +54,6 @@ impl CheckerShape for Checker {
 
     fn get_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         Checker::get_aliased_symbol(self, symbol)
-    }
-
-    fn symbols(&self) -> &SymbolArena {
-        &self.symbols
     }
 }
 
@@ -99,11 +91,11 @@ pub struct ModulePath {
 // shares the `*packagejson.InfoCacheEntry` pointer.
 pub trait ModuleSpecifierGenerationHost {
     // GetModuleResolutionCache() any // !!! TODO: adapt new resolution cache model
-    fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>>;
+    fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>>;
     // GetFileIncludeReasons() any // !!! TODO: adapt new resolution cache model
     fn common_source_directory(&self) -> String;
-    // tsgo#4712
-    fn content_mapper_extensions(&self) -> Vec<String>;
+    // tsgo#4712, ts#65047
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     /// ts#64581: the output extension rewrites of the content mappers.
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite>;
     fn get_global_typings_cache_location(&self) -> String;

@@ -10,12 +10,12 @@ use crate::frontend::vfs::FsError;
 #[cfg(not(windows))]
 use crate::frontend::vfs::osvfs::filepath_clean;
 use crate::frontend::vfs::osvfs::{go_string_from_os, os_path};
+use goport_cell::once::OnceLock;
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::OnceLock;
 
 // Go: realpath_linux.go:32 _procSelfFD
 const PROC_SELF_FD: &str = "/proc/self/fd/";
@@ -196,7 +196,7 @@ fn eval_symlinks(path: &str) -> Result<String, FsError> {
     Ok(filepath_clean(&dest))
 }
 
-// Go: realpath_windows.go:13 Realpath
+// Go: realpath_windows.go:14 Realpath
 // This implementation is based on what Node's fs.realpath.native does, via libuv: https://github.com/libuv/libuv/blob/ec5a4b54f7da7eeb01679005c615fee9633cdb3b/src/win/fs.c#L2937
 // PORT: `std::fs::canonicalize` makes Go's calls: CreateFileW with no access,
 // all share modes, OPEN_EXISTING and FILE_FLAG_BACKUP_SEMANTICS (Go
@@ -205,7 +205,14 @@ fn eval_symlinks(path: &str) -> Result<String, FsError> {
 // handling below is Go's.
 #[cfg(windows)]
 pub fn realpath(path: &str) -> Result<String, FsError> {
-    let s = std::fs::canonicalize(os_path(path))
+    let mut resolved = std::fs::canonicalize(os_path(path));
+    // Reserved DOS device names like "con" are interpreted as devices in the normal namespace, even
+    // when used as path components. Avoid scanning every path; on failure, detect this rare case and
+    // retry with the extended path syntax, which treats the components literally.
+    if resolved.is_err() && has_reserved_path_component(path) {
+        resolved = extended_path(path).and_then(std::fs::canonicalize);
+    }
+    let s = resolved
         .map(go_string_from_os)
         .map_err(|err| FsError::path("CreateFile", path, err))?;
     if s.len() > 4 && s.starts_with(r"\\?\") {
@@ -219,6 +226,55 @@ pub fn realpath(path: &str) -> Result<String, FsError> {
     Err(FsError::Other(format!(
         "GetFinalPathNameByHandle returned unexpected path: {s}"
     )))
+}
+
+/// `path` with the prefix that makes Windows read its components literally.
+// Go: realpath_windows.go:77 openMetadata (the part of `useExtendedPath`)
+// PORT: Go `windows.FullPath` is `std::path::absolute` (GetFullPathNameW).
+#[cfg(windows)]
+fn extended_path(path: &str) -> io::Result<std::path::PathBuf> {
+    if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
+        return Ok(os_path(path).into_owned());
+    }
+    let full = go_string_from_os(std::path::absolute(os_path(path))?);
+    let extended = match full.strip_prefix(r"\\") {
+        Some(share) => format!(r"\\?\UNC\{share}"),
+        None => format!(r"\\?\{full}"),
+    };
+    Ok(os_path(&extended).into_owned())
+}
+
+/// Whether Windows can take a component of `path` for a DOS device.
+// Go: realpath_windows.go:130 hasReservedPathComponent
+#[cfg(any(windows, test))]
+fn has_reserved_path_component(path: &str) -> bool {
+    path.split(['\\', '/']).any(is_reserved_name)
+}
+
+/// The DOS device names, also with an extension or a stream name.
+// Go: internal/filepathlite/path_windows.go:98 isReservedName (go1.27.1)
+// PORT: Go asks RtlIsDosDeviceName_U for a name with an extension, because
+// it is no device since Windows 11. There the second try of `realpath` gives
+// the answer of the first one, so the port does not ask.
+#[cfg(any(windows, test))]
+fn is_reserved_name(name: &str) -> bool {
+    let base = name.split([':', '.']).next().unwrap_or(name);
+    // Trailing spaces in the last path element are ignored.
+    let base = base.trim_end_matches(' ').to_ascii_uppercase();
+    if let "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" = base.as_str() {
+        return true;
+    }
+    let port = base
+        .strip_prefix("COM")
+        .or_else(|| base.strip_prefix("LPT"));
+    // Superscript digits are considered numbers as well.
+    port.is_some_and(|port| {
+        let mut port = port.chars();
+        matches!(
+            port.next(),
+            Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')
+        ) && port.next().is_none()
+    })
 }
 
 // Go: eintr_unix.go:7 ignoringEINTR
@@ -281,6 +337,48 @@ pub fn is_network_path(path: &str) -> bool {
 // Go: nativepath/network.go:21 isAnyDirectorySeparator (ts#64832)
 fn is_any_directory_separator(char: u8) -> bool {
     char == b'/' || char == b'\\'
+}
+
+#[cfg(test)]
+mod reserved_name_tests {
+    // Go: realpath_windows_test.go:11 TestRealpathReservedDeviceName
+    #[cfg(windows)]
+    #[test]
+    fn realpath_reserved_device_name() {
+        use super::realpath;
+        use crate::frontend::vfs::osvfs::go_string_from_os;
+
+        let tmp = std::env::temp_dir().join(format!("ts_goport_con_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let tmp = go_string_from_os(tmp);
+        let dir = format!(r"{tmp}\con");
+        std::fs::create_dir(format!(r"\\?\{dir}")).unwrap();
+        std::fs::write(format!(r"\\?\{dir}\foo.d.ts"), "").unwrap();
+
+        let resolved_dir = realpath(&tmp).map(|tmp| format!(r"{tmp}\con"));
+        let got = (realpath(&dir), realpath(&format!(r"{dir}\foo.d.ts")));
+        std::fs::remove_dir_all(format!(r"\\?\{tmp}")).unwrap();
+
+        let resolved_dir = resolved_dir.unwrap();
+        assert_eq!(got.0.unwrap(), resolved_dir);
+        assert_eq!(got.1.unwrap(), format!(r"{resolved_dir}\foo.d.ts"));
+    }
+
+    // Go: realpath_windows_test.go:40 TestHasReservedPathComponent
+    #[test]
+    fn has_reserved_path_component() {
+        for (path, want) in [
+            (r"C:\src\con\foo.d.ts", true),
+            (r"C:\src\CON\foo.d.ts", true),
+            (r"C:\src\com1\foo.d.ts", true),
+            (r"C:\src\LPT²\foo.d.ts", true),
+            (r"C:\src\conout$\foo.d.ts", true),
+            (r"C:\src\content\foo.d.ts", false),
+            (r"C:\src\com10\foo.d.ts", false),
+        ] {
+            assert_eq!(super::has_reserved_path_component(path), want, "{path}");
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

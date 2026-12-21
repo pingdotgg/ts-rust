@@ -27,7 +27,7 @@ impl TextWriter {
     // Go: printer/textwriter.go:97 updateLineCountAndPosFor
     // `s` is the text that the caller just pushed to `builder`.
     fn update_line_count_and_pos_for(&mut self, s: &str) {
-        // PERF: printfast1. Most writes are short ASCII texts with no line
+        // PERF: most writes are short ASCII texts with no line
         // break (a name, a keyword, a punctuation). One pass over their
         // bytes finds that case without the `memchr` setup and the second
         // ASCII pass. A line break in ASCII is `\n` or `\r`.
@@ -271,7 +271,7 @@ impl EmitTextWriter for TextWriter {
     }
 
     // Go: printer/textwriter.go:210 WriteSymbol
-    fn write_symbol(&mut self, text: &str, symbol: SymbolId) {
+    fn write_symbol(&mut self, text: &str, _symbol: SymbolId) {
         self.write(text);
     }
 

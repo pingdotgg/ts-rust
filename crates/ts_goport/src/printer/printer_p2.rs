@@ -11,16 +11,15 @@
 //! Go `PrintHandlers` is embedded in `Printer`; here it is the field
 //! `print_handlers`.
 
-use crate::gostd::debug::kind_string;
+use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
-use crate::printer::*;
 
 //
 // Signature elements
 //
 
 impl Printer {
-    // Go: printer/printer.go:1363 emitModifierList
+    // Go: printer/printer.go:1357 emitModifierList
     pub(crate) fn emit_modifier_list(
         &mut self,
         parent_node: Node,
@@ -65,7 +64,7 @@ impl Printer {
                 Decorators,
             }
 
-            let nodes = modifiers.nodes().to_vec();
+            let nodes = modifiers.nodes();
             let mut last_mode = Mode::None;
             let mut mode = Mode::None;
             let mut start = 0usize;
@@ -127,7 +126,7 @@ impl Printer {
         )
     }
 
-    // Go: printer/printer.go:1444 emitTypeParameter
+    // Go: printer/printer.go:1438 emitTypeParameter
     pub(crate) fn emit_type_parameter(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -147,18 +146,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1463 emitTypeParameterDeclarationNode
-    pub(crate) fn emit_type_parameter_declaration_node(&mut self, node: Node) {
-        // NOTE: QuickInfo uses TypeFormatFlagsWriteTypeArgumentsOfSignature to instruct the NodeBuilder to store type arguments
-        // (i.e. type nodes) instead of type parameter declarations in the type parameter list.
-        if is_type_parameter_declaration(node) {
-            self.emit_type_parameter(node);
-        } else {
-            self.emit_type_argument(node);
-        }
-    }
-
-    // Go: printer/printer.go:1473 emitParameterName
+    // Go: printer/printer.go:1461 emitParameterName
     pub(crate) fn emit_parameter_name(&mut self, node: Node) {
         let saved_write_kind = self.write_kind;
         self.write_kind = WriteKind::PARAMETER;
@@ -166,7 +154,7 @@ impl Printer {
         self.write_kind = saved_write_kind;
     }
 
-    // Go: printer/printer.go:1480 emitParameter
+    // Go: printer/printer.go:1468 emitParameter
     pub(crate) fn emit_parameter(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), true /*allowDecorators*/);
@@ -191,12 +179,12 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1495 emitParameterDeclarationNode
+    // Go: printer/printer.go:1483 emitParameterDeclarationNode
     pub(crate) fn emit_parameter_declaration_node(&mut self, node: Node) {
         self.emit_parameter(node);
     }
 
-    // Go: printer/printer.go:1499 emitDecorator
+    // Go: printer/printer.go:1487 emitDecorator
     pub(crate) fn emit_decorator(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("@");
@@ -204,18 +192,18 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1506 emitModifierLike
+    // Go: printer/printer.go:1494 emitModifierLike
     pub(crate) fn emit_modifier_like(&mut self, node: Node) {
         if is_decorator(node) {
             self.emit_decorator(node);
         } else if is_modifier(node) {
             self.emit_keyword_node(node);
         } else {
-            panic!("unhandled ModifierLike: {}", kind_string(node.kind()));
+            unexpected_kind("unhandled ModifierLike", node.kind());
         }
     }
 
-    // Go: printer/printer.go:1517 emitTypeParameters
+    // Go: printer/printer.go:1505 emitTypeParameters
     pub(crate) fn emit_type_parameters(&mut self, parent_node: Node, nodes: NodeList) {
         if nodes.is_nil() {
             return;
@@ -229,15 +217,21 @@ impl Printer {
             } else {
                 ListFormat::NONE
             };
-        self.emit_list(
-            Printer::emit_type_parameter_declaration_node,
-            parent_node,
-            nodes,
-            format,
-        );
+        // Go `emitTypeParameterDeclarationNode` (printer.go:1457) is `emitTypeParameter` here.
+        self.emit_list(Printer::emit_type_parameter, parent_node, nodes, format);
     }
 
-    // Go: printer/printer.go:1524 emitTypeAnnotation
+    // Go: printer/printer.go:1512 emitSignatureTypeArgumentsOrParameters
+    pub(crate) fn emit_signature_type_arguments_or_parameters(&mut self, node: Node) {
+        let arguments = self.emit_context.display_type_arguments(node);
+        if arguments.is_some() {
+            self.emit_display_type_arguments(node, arguments);
+        } else {
+            self.emit_type_parameters(node, node.type_parameter_list());
+        }
+    }
+
+    // Go: printer/printer.go:1520 emitTypeAnnotation
     pub(crate) fn emit_type_annotation(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -248,7 +242,7 @@ impl Printer {
         self.emit_type_node_outside_extends(node);
     }
 
-    // Go: printer/printer.go:1534 emitInitializer
+    // Go: printer/printer.go:1530 emitInitializer
     pub(crate) fn emit_initializer(
         &mut self,
         node: Node,
@@ -270,7 +264,7 @@ impl Printer {
         self.emit_expression(node, OperatorPrecedence::DISALLOW_COMMA);
     }
 
-    // Go: printer/printer.go:1545 emitParameters
+    // Go: printer/printer.go:1541 emitParameters
     pub(crate) fn emit_parameters(&mut self, parent_node: Node, parameters: NodeList) {
         self.generate_all_names(parameters);
         // TODO: preserve trailing comma after Strada migration
@@ -283,7 +277,7 @@ impl Printer {
     }
 }
 
-// Go: printer/printer.go:1550 canEmitSimpleArrowHead
+// Go: printer/printer.go:1546 canEmitSimpleArrowHead
 pub(crate) fn can_emit_simple_arrow_head(parent_node: Node, parameters: NodeList) -> bool {
     // only arrow functions with a single parameter may have simple arrow head
     if !is_arrow_function(parent_node) || parameters.nodes().len() != 1 {
@@ -307,7 +301,7 @@ pub(crate) fn can_emit_simple_arrow_head(parent_node: Node, parameters: NodeList
 }
 
 impl Printer {
-    // Go: printer/printer.go:1572 emitParametersForArrow
+    // Go: printer/printer.go:1568 emitParametersForArrow
     pub(crate) fn emit_parameters_for_arrow(
         &mut self,
         parent_node: Node, /*FunctionType | ConstructorType | ArrowFunction*/
@@ -326,7 +320,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1581 emitParametersForIndexSignature
+    // Go: printer/printer.go:1577 emitParametersForIndexSignature
     pub(crate) fn emit_parameters_for_index_signature(
         &mut self,
         parent_node: Node,
@@ -341,25 +335,23 @@ impl Printer {
         );
     }
 
-    // Go: printer/printer.go:1586 emitSignature
+    // Go: printer/printer.go:1582 emitSignature
     pub(crate) fn emit_signature(&mut self, node: Node) {
         // PORT: Go reads `node.FunctionLikeData()`. Its TypeParameters,
         // Parameters and Type fields are the `type_parameter_list`,
         // `parameter_list` and `type_` accessors.
-
-        // !!! In old emitter, quickinfo used type arguments in place of type parameters on instantiated signatures
-        ////if n.TypeArguments != nil {
-        ////	p.emitTypeArguments(node, n.TypeArguments)
-        ////} else {
-        self.emit_type_parameters(node, node.type_parameter_list());
-        ////}
-
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, node.parameter_list());
         self.emit_type_annotation(node.type_());
     }
 
-    // Go: printer/printer.go:1600 emitFunctionBody
+    // Go: printer/printer.go:1591 emitFunctionBody
+    // PORT: Go takes a `*ast.Block`: its callers have the cast `node.AsBlock()`. A
+    // tree of an API client can have another node there.
     pub(crate) fn emit_function_body(&mut self, body: Node) {
+        if body.kind() != SyntaxKind::Block {
+            go_node_as_panic(body, "Block");
+        }
         self.emit_context
             .add_emit_flags(body, EmitFlags::NO_SOURCE_MAP);
 
@@ -428,7 +420,7 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1643 emitFunctionBodyNode
+    // Go: printer/printer.go:1634 emitFunctionBodyNode
     pub(crate) fn emit_function_body_node(&mut self, node: Node) {
         if node.is_nil() {
             self.write_trailing_semicolon();
@@ -443,32 +435,18 @@ impl Printer {
     // Type Members
     //
 
-    // Go: printer/printer.go:1657 emitPropertySignature
+    // Go: printer/printer.go:1648 emitPropertySignature
     pub(crate) fn emit_property_signature(&mut self, node: Node) {
         let state = self.enter_node(node);
-        // PERF: printfast1. Go reads three fields. A factory node (type
-        // text) reads its three children in one arena read.
-        let children = if is_synthetic_node(node) {
-            synthetic_children(node, |data| match data {
-                crate::astdata::NodeData::PropertySignatureDeclaration(d) => {
-                    Some([Some(d.name), d.postfix_token, Some(d.type_)])
-                }
-                _ => None,
-            })
-        } else {
-            None
-        };
-        let [name, postfix_token, type_] =
-            children.unwrap_or_else(|| [node.name(), node.postfix_token(), node.type_()]);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
-        self.emit_property_name(name);
-        self.emit_token_node(postfix_token);
-        self.emit_type_annotation(type_);
+        self.emit_property_name(node.name());
+        self.emit_token_node(node.postfix_token());
+        self.emit_type_annotation(node.type_());
         self.write_trailing_semicolon();
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1667 emitPropertyDeclaration
+    // Go: printer/printer.go:1658 emitPropertyDeclaration
     pub(crate) fn emit_property_declaration(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), true /*allowDecorators*/);
@@ -482,7 +460,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1678 emitMethodSignature
+    // Go: printer/printer.go:1669 emitMethodSignature
     pub(crate) fn emit_method_signature(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -498,7 +476,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1693 emitMethodDeclaration
+    // Go: printer/printer.go:1684 emitMethodDeclaration
     pub(crate) fn emit_method_declaration(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), true /*allowDecorators*/);
@@ -515,7 +493,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1709 emitClassStaticBlockDeclaration
+    // Go: printer/printer.go:1700 emitClassStaticBlockDeclaration
     pub(crate) fn emit_class_static_block_declaration(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_keyword("static");
@@ -525,7 +503,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1718 emitConstructor
+    // Go: printer/printer.go:1709 emitConstructor
     pub(crate) fn emit_constructor(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -540,7 +518,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1732 emitAccessorDeclaration
+    // Go: printer/printer.go:1723 emitAccessorDeclaration
     pub(crate) fn emit_accessor_declaration(&mut self, token: SyntaxKind, node: Node) {
         let state = self.enter_node(node);
         let pos = self.emit_modifier_list(node, node.modifiers(), true /*allowDecorators*/);
@@ -557,17 +535,17 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1748 emitGetAccessorDeclaration
+    // Go: printer/printer.go:1739 emitGetAccessorDeclaration
     pub(crate) fn emit_get_accessor_declaration(&mut self, node: Node) {
         self.emit_accessor_declaration(SyntaxKind::GetKeyword, node);
     }
 
-    // Go: printer/printer.go:1752 emitSetAccessorDeclaration
+    // Go: printer/printer.go:1743 emitSetAccessorDeclaration
     pub(crate) fn emit_set_accessor_declaration(&mut self, node: Node) {
         self.emit_accessor_declaration(SyntaxKind::SetKeyword, node);
     }
 
-    // Go: printer/printer.go:1756 emitCallSignature
+    // Go: printer/printer.go:1747 emitCallSignature
     pub(crate) fn emit_call_signature(&mut self, node: Node) {
         let state = self.enter_node(node);
         let indented = self.should_emit_indented(node);
@@ -580,7 +558,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1768 emitConstructSignature
+    // Go: printer/printer.go:1759 emitConstructSignature
     pub(crate) fn emit_construct_signature(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_keyword("new");
@@ -595,7 +573,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1782 emitIndexSignature
+    // Go: printer/printer.go:1773 emitIndexSignature
     pub(crate) fn emit_index_signature(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -610,7 +588,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1796 emitClassElement
+    // Go: printer/printer.go:1787 emitClassElement
     pub(crate) fn emit_class_element(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::PropertyDeclaration => self.emit_property_declaration(node),
@@ -625,11 +603,11 @@ impl Printer {
             SyntaxKind::SemicolonClassElement => self.emit_semicolon_class_element(node),
             SyntaxKind::NotEmittedStatement => self.emit_not_emitted_statement(node),
             SyntaxKind::JsTypeAliasDeclaration => self.emit_type_alias_declaration(node),
-            _ => panic!("unexpected ClassElement: {}", kind_string(node.kind())),
+            _ => unexpected_kind("unexpected ClassElement", node.kind()),
         }
     }
 
-    // Go: printer/printer.go:1823 emitTypeElement
+    // Go: printer/printer.go:1814 emitTypeElement
     pub(crate) fn emit_type_element(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::PropertySignature => self.emit_property_signature(node),
@@ -640,11 +618,11 @@ impl Printer {
             SyntaxKind::SetAccessor => self.emit_set_accessor_declaration(node),
             SyntaxKind::IndexSignature => self.emit_index_signature(node),
             SyntaxKind::NotEmittedTypeElement => self.emit_not_emitted_type_element(node),
-            _ => panic!("unexpected TypeElement: {}", kind_string(node.kind())),
+            _ => unexpected_kind("unexpected TypeElement", node.kind()),
         }
     }
 
-    // Go: printer/printer.go:1846 emitObjectLiteralElement
+    // Go: printer/printer.go:1837 emitObjectLiteralElement
     pub(crate) fn emit_object_literal_element(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::PropertyAssignment => self.emit_property_assignment(node),
@@ -655,10 +633,7 @@ impl Printer {
             SyntaxKind::MethodDeclaration => self.emit_method_declaration(node),
             SyntaxKind::GetAccessor => self.emit_get_accessor_declaration(node),
             SyntaxKind::SetAccessor => self.emit_set_accessor_declaration(node),
-            _ => panic!(
-                "unhandled ObjectLiteralElement: {}",
-                kind_string(node.kind())
-            ),
+            _ => unexpected_kind("unhandled ObjectLiteralElement", node.kind()),
         }
     }
 
@@ -666,24 +641,21 @@ impl Printer {
     // Types
     //
 
-    // Go: printer/printer.go:1869 emitKeywordTypeNode
+    // Go: printer/printer.go:1860 emitKeywordTypeNode
     pub(crate) fn emit_keyword_type_node(&mut self, node: Node) {
         self.emit_keyword_node(node);
     }
 
-    // Go: printer/printer.go:1873 emitTypePredicateParameterName
+    // Go: printer/printer.go:1864 emitTypePredicateParameterName
     pub(crate) fn emit_type_predicate_parameter_name(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_reference(node),
             SyntaxKind::ThisType => self.emit_this_type(node),
-            _ => panic!(
-                "unexpected TypePredicateParameterName: {}",
-                kind_string(node.kind())
-            ),
+            _ => unexpected_kind("unexpected TypePredicateParameterName", node.kind()),
         }
     }
 
-    // Go: printer/printer.go:1884 emitTypePredicate
+    // Go: printer/printer.go:1875 emitTypePredicate
     pub(crate) fn emit_type_predicate(&mut self, node: Node) {
         let state = self.enter_node(node);
         if node.asserts_modifier().is_some() {
@@ -700,26 +672,51 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1900 emitTypeArgument
+    // Go: printer/printer.go:1891 emitTypeArgument
     pub(crate) fn emit_type_argument(&mut self, node: Node) {
         self.emit_type_node_outside_extends(node);
     }
 
-    // Go: printer/printer.go:1904 emitTypeArguments
+    // Go: printer/printer.go:1895 emitTypeArguments
     pub(crate) fn emit_type_arguments(&mut self, parent_node: Node, nodes: NodeList) {
         if nodes.is_nil() {
             return;
         }
         // TODO: preserve trailing comma after Strada migration
         self.emit_list(
-            Printer::emit_type_parameter_declaration_node,
+            Printer::emit_type_argument,
             parent_node,
             nodes,
             ListFormat::TYPE_ARGUMENTS, /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, nodes), LFAllowTrailingComma, LFNone)*/
         );
     }
 
-    // Go: printer/printer.go:1911 emitTypeReference
+    // Go: printer/printer.go:1904 emitDisplayTypeArguments
+    /// Prints type arguments recorded for display. They can include type
+    /// parameter declarations.
+    #[inline]
+    pub(crate) fn emit_display_type_arguments(&mut self, parent_node: Node, nodes: NodeList) {
+        if nodes.is_nil() {
+            return;
+        }
+        self.emit_list(
+            Printer::emit_display_type_argument,
+            parent_node,
+            nodes,
+            ListFormat::TYPE_ARGUMENTS,
+        );
+    }
+
+    // Go: printer/printer.go:1911 emitDisplayTypeArgument
+    pub(crate) fn emit_display_type_argument(&mut self, node: Node) {
+        if is_type_parameter_declaration(node) {
+            self.emit_type_parameter(node);
+        } else {
+            self.emit_type_argument(node);
+        }
+    }
+
+    // Go: printer/printer.go:1919 emitTypeReference
     pub(crate) fn emit_type_reference(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_entity_name(node.type_name());
@@ -728,7 +725,7 @@ impl Printer {
     }
 
     // Emits the return type of a FunctionTypeNode or ConstructorTypeNode, including the arrow (`=>`)
-    // Go: printer/printer.go:1919 emitReturnType
+    // Go: printer/printer.go:1927 emitReturnType
     pub(crate) fn emit_return_type(&mut self, node: Node) {
         if node.is_nil() {
             return;
@@ -750,14 +747,13 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1937 emitFunctionType
+    // Go: printer/printer.go:1945 emitFunctionType
     pub(crate) fn emit_function_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         let indented = self.should_emit_indented(node);
         self.increase_indent_if(indented);
         self.push_name_generation_scope(node);
-        // !!! in the old emitter, quickinfo uses type arguments in place of type parameters for instantiated signatures
-        self.emit_type_parameters(node, node.type_parameter_list());
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, node.parameter_list());
         self.write_space();
         self.emit_return_type(node.type_());
@@ -766,7 +762,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1952 emitConstructorType
+    // Go: printer/printer.go:1959 emitConstructorType
     pub(crate) fn emit_constructor_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -775,8 +771,7 @@ impl Printer {
         let indented = self.should_emit_indented(node);
         self.increase_indent_if(indented);
         self.push_name_generation_scope(node);
-        // !!! in the old emitter, quickinfo uses type arguments in place of type parameters for instantiated signatures
-        self.emit_type_parameters(node, node.type_parameter_list());
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, node.parameter_list());
         self.write_space();
         self.emit_return_type(node.type_());
@@ -785,7 +780,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1970 emitTypeQuery
+    // Go: printer/printer.go:1976 emitTypeQuery
     pub(crate) fn emit_type_query(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_keyword("typeof");
@@ -795,7 +790,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1979 emitTypeLiteral
+    // Go: printer/printer.go:1985 emitTypeLiteral
     pub(crate) fn emit_type_literal(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.push_name_generation_scope(node);
@@ -817,7 +812,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1991 emitArrayType
+    // Go: printer/printer.go:1997 emitArrayType
     pub(crate) fn emit_array_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_postfix_type_operand(node.element_type(), node);
@@ -833,7 +828,7 @@ impl Printer {
     // factory rule wraps `TypeQuery` in `ParenthesizedType` only when a postfix type is constructed
     // via the factory, so parsed postfix types preserve the source as written during round-trip
     // emit while synthesized postfix types (e.g., from declaration emit) still get the parentheses.
-    // Go: printer/printer.go:2006 emitPostfixTypeOperand
+    // Go: printer/printer.go:2012 emitPostfixTypeOperand
     pub(crate) fn emit_postfix_type_operand(&mut self, operand: Node, parent: Node) {
         if is_parse_tree_node(parent) && operand.kind() == SyntaxKind::TypeQuery {
             self.emit_type_node(operand, TypePrecedence::TYPE_OPERATOR);
@@ -842,12 +837,12 @@ impl Printer {
         self.emit_type_node(operand, TypePrecedence::POSTFIX);
     }
 
-    // Go: printer/printer.go:2014 emitTupleElementType
+    // Go: printer/printer.go:2020 emitTupleElementType
     pub(crate) fn emit_tuple_element_type(&mut self, node: Node) {
         self.emit_type_node_outside_extends(node);
     }
 
-    // Go: printer/printer.go:2018 emitTupleType
+    // Go: printer/printer.go:2024 emitTupleType
     pub(crate) fn emit_tuple_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(
@@ -876,7 +871,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2027 emitRestType
+    // Go: printer/printer.go:2033 emitRestType
     pub(crate) fn emit_rest_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("...");
@@ -884,7 +879,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2034 emitOptionalType
+    // Go: printer/printer.go:2040 emitOptionalType
     pub(crate) fn emit_optional_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         // !!! May need extra parenthesization if we also have JSDocNullableType
@@ -893,7 +888,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2042 emitNamedTupleMember
+    // Go: printer/printer.go:2048 emitNamedTupleMember
     pub(crate) fn emit_named_tuple_member(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_punctuation_node(node.dot_dot_dot_token());
@@ -911,12 +906,12 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2053 emitUnionTypeConstituent
+    // Go: printer/printer.go:2059 emitUnionTypeConstituent
     pub(crate) fn emit_union_type_constituent(&mut self, node: Node) {
         self.emit_type_node(node, TypePrecedence::TYPE_OPERATOR);
     }
 
-    // Go: printer/printer.go:2057 emitUnionType
+    // Go: printer/printer.go:2063 emitUnionType
     pub(crate) fn emit_union_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_list(
@@ -928,12 +923,12 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2063 emitIntersectionTypeConstituent
+    // Go: printer/printer.go:2069 emitIntersectionTypeConstituent
     pub(crate) fn emit_intersection_type_constituent(&mut self, node: Node) {
         self.emit_type_node(node, TypePrecedence::TYPE_OPERATOR);
     }
 
-    // Go: printer/printer.go:2067 emitIntersectionType
+    // Go: printer/printer.go:2073 emitIntersectionType
     pub(crate) fn emit_intersection_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_list(
@@ -945,7 +940,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2073 emitConditionalType
+    // Go: printer/printer.go:2079 emitConditionalType
     pub(crate) fn emit_conditional_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_type_node(node.check_type(), TypePrecedence::UNION);
@@ -964,7 +959,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2091 emitInferTypeParameter
+    // Go: printer/printer.go:2097 emitInferTypeParameter
     pub(crate) fn emit_infer_type_parameter(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_binding_identifier(node.name());
@@ -977,7 +972,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2103 emitInferType
+    // Go: printer/printer.go:2109 emitInferType
     pub(crate) fn emit_infer_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_keyword("infer");
@@ -986,7 +981,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2111 emitParenthesizedType
+    // Go: printer/printer.go:2117 emitParenthesizedType
     pub(crate) fn emit_parenthesized_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("(");
@@ -995,14 +990,14 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2119 emitThisType
+    // Go: printer/printer.go:2125 emitThisType
     pub(crate) fn emit_this_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_keyword("this");
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2125 emitTypeOperator
+    // Go: printer/printer.go:2131 emitTypeOperator
     pub(crate) fn emit_type_operator(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(node.operator(), node.pos(), WriteKind::KEYWORD, node);
@@ -1016,7 +1011,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2133 emitIndexedAccessType
+    // Go: printer/printer.go:2139 emitIndexedAccessType
     pub(crate) fn emit_indexed_access_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_postfix_type_operand(node.object_type(), node);
@@ -1026,7 +1021,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2142 emitMappedTypeParameter
+    // Go: printer/printer.go:2148 emitMappedTypeParameter
     pub(crate) fn emit_mapped_type_parameter(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_binding_identifier(node.name());
@@ -1037,7 +1032,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2152 emitMappedType
+    // Go: printer/printer.go:2158 emitMappedType
     pub(crate) fn emit_mapped_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         let single_line = self.should_emit_on_single_line(node);
@@ -1102,14 +1097,14 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2210 emitLiteralType
+    // Go: printer/printer.go:2216 emitLiteralType
     pub(crate) fn emit_literal_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_expression(node.literal(), OperatorPrecedence::COMMA);
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2216 emitTemplateTypeSpan
+    // Go: printer/printer.go:2222 emitTemplateTypeSpan
     pub(crate) fn emit_template_type_span(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_type_node_outside_extends(node.type_());
@@ -1117,12 +1112,17 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2223 emitTemplateTypeSpanNode
+    // Go: printer/printer.go:2229 emitTemplateTypeSpanNode
     pub(crate) fn emit_template_type_span_node(&mut self, node: Node) {
+        if node.kind() != SyntaxKind::TemplateLiteralTypeSpan {
+            // The node copier can put a type in the place of a span, because
+            // `IsTypeNode` is true for a span. Go stops in the cast.
+            crate::core::go_panic_fmt(format_args!("Invalid node cast to TemplateLiteralTypeSpan"));
+        }
         self.emit_template_type_span(node);
     }
 
-    // Go: printer/printer.go:2227 emitTemplateType
+    // Go: printer/printer.go:2233 emitTemplateType
     pub(crate) fn emit_template_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_template_head(node.head());
@@ -1135,7 +1135,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2234 emitImportTypeNodeAttributes
+    // Go: printer/printer.go:2240 emitImportTypeNodeAttributes
     pub(crate) fn emit_import_type_node_attributes(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("{");
@@ -1161,7 +1161,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2247 emitImportTypeNode
+    // Go: printer/printer.go:2253 emitImportTypeNode
     pub(crate) fn emit_import_type_node(&mut self, node: Node) {
         let state = self.enter_node(node);
         if node.is_type_of() {
@@ -1186,7 +1186,7 @@ impl Printer {
     }
 
     // emits a Type node in the `extends` clause of a ConditionalType
-    // Go: printer/printer.go:2271 emitTypeNodeInExtends
+    // Go: printer/printer.go:2277 emitTypeNodeInExtends
     pub(crate) fn emit_type_node_in_extends(&mut self, node: Node) {
         let saved_in_extends = self.in_extends;
         self.in_extends = true;
@@ -1195,7 +1195,7 @@ impl Printer {
     }
 
     // emits a Type node not in the `extends` clause of a ConditionalType or InferType
-    // Go: printer/printer.go:2279 emitTypeNodeOutsideExtends
+    // Go: printer/printer.go:2285 emitTypeNodeOutsideExtends
     pub(crate) fn emit_type_node_outside_extends(&mut self, node: Node) {
         let saved_in_extends = self.in_extends;
         self.in_extends = false;
@@ -1204,7 +1204,7 @@ impl Printer {
     }
 
     // emits a Type node preserving whether or not we are currently in the `extends` clause of a ConditionalType or InferType
-    // Go: printer/printer.go:2287 emitTypeNodePreservingExtends
+    // Go: printer/printer.go:2293 emitTypeNodePreservingExtends
     pub(crate) fn emit_type_node_preserving_extends(
         &mut self,
         node: Node,
@@ -1213,7 +1213,7 @@ impl Printer {
         self.emit_type_node(node, precedence);
     }
 
-    // Go: printer/printer.go:2291 emitTypeNode
+    // Go: printer/printer.go:2297 emitTypeNode
     pub(crate) fn emit_type_node(&mut self, node: Node, mut precedence: TypePrecedence) {
         if self.in_extends && precedence <= TypePrecedence::CONDITIONAL {
             // in the `extends` clause of a ConditionalType or InferType, a ConditionalType must be parenthesized
@@ -1221,16 +1221,13 @@ impl Printer {
         }
 
         let saved_in_extends = self.in_extends;
-        // PERF: printfast1. One kind read for the precedence and the switch
-        // (Go reads the `Kind` field twice).
-        let kind = node.kind();
-        let parens = type_node_precedence_of_kind(node, kind) < precedence;
+        let parens = get_type_node_precedence(node) < precedence;
         if parens {
             self.in_extends = false;
             self.write_punctuation("(");
         }
 
-        match kind {
+        match node.kind() {
             // Keyword Types
             SyntaxKind::AnyKeyword
             | SyntaxKind::UnknownKeyword
@@ -1271,22 +1268,13 @@ impl Printer {
             SyntaxKind::TemplateLiteralTypeSpan => self.emit_template_type_span(node),
             SyntaxKind::ImportType => self.emit_import_type_node(node),
 
-            SyntaxKind::PropertyAccessExpression => {
-                // Occurs in pseudo-types such as `f<T>.C`, where `f` is a generic function and `C` is a local type
-                self.emit_property_access_expression(node);
-            }
-            SyntaxKind::ExpressionWithTypeArguments => {
-                // !!! Should this actually be considered a type?
-                self.emit_expression_with_type_arguments(node);
-            }
-
             SyntaxKind::JsDocAllType => self.emit_js_doc_all_type(node),
             SyntaxKind::JsDocNonNullableType => self.emit_js_doc_non_nullable_type(node),
             SyntaxKind::JsDocNullableType => self.emit_js_doc_nullable_type(node),
             SyntaxKind::JsDocOptionalType => self.emit_js_doc_optional_type(node),
             SyntaxKind::JsDocVariadicType => self.emit_js_doc_variadic_type(node),
 
-            _ => panic!("unhandled TypeNode: {}", kind_string(kind)),
+            kind => unexpected_kind("unhandled TypeNode", kind),
         }
 
         if parens {
@@ -1300,7 +1288,7 @@ impl Printer {
     // Binding patterns
     //
 
-    // Go: printer/printer.go:2403 emitObjectBindingPattern
+    // Go: printer/printer.go:2402 emitObjectBindingPattern
     pub(crate) fn emit_object_binding_pattern(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("{");
@@ -1314,7 +1302,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2411 emitArrayBindingPattern
+    // Go: printer/printer.go:2410 emitArrayBindingPattern
     pub(crate) fn emit_array_binding_pattern(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("[");
@@ -1328,7 +1316,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2419 emitBindingElement
+    // Go: printer/printer.go:2418 emitBindingElement
     pub(crate) fn emit_binding_element(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token_node(node.dot_dot_dot_token());
@@ -1346,17 +1334,17 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2435 emitBindingElementNode
+    // Go: printer/printer.go:2434 emitBindingElementNode
     pub(crate) fn emit_binding_element_node(&mut self, node: Node) {
         self.emit_binding_element(node);
     }
 
-    // Go: printer/printer.go:2439 emitJSDocAllType
+    // Go: printer/printer.go:2438 emitJSDocAllType
     pub(crate) fn emit_js_doc_all_type(&mut self, node: Node) {
         self.emit_keyword_node(node);
     }
 
-    // Go: printer/printer.go:2443 emitJSDocNonNullableType
+    // Go: printer/printer.go:2442 emitJSDocNonNullableType
     pub(crate) fn emit_js_doc_non_nullable_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("!");
@@ -1364,7 +1352,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2450 emitJSDocNullableType
+    // Go: printer/printer.go:2449 emitJSDocNullableType
     pub(crate) fn emit_js_doc_nullable_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("?");
@@ -1372,7 +1360,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2457 emitJSDocOptionalType
+    // Go: printer/printer.go:2456 emitJSDocOptionalType
     pub(crate) fn emit_js_doc_optional_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_type_node(node.type_(), TypePrecedence::JS_DOC);
@@ -1380,7 +1368,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2464 emitJSDocVariadicType
+    // Go: printer/printer.go:2463 emitJSDocVariadicType
     pub(crate) fn emit_js_doc_variadic_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.write_punctuation("...");

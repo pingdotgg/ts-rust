@@ -2,14 +2,15 @@
 //! (trunc1, from the infmemo1 skeptic fuzz case g106-36).
 //!
 //! The property name of a unique symbol holds its id (`<prefix>@k4@<id>`,
-//! checker/checker.go:23519 getESSymbolLikeTypeForNode), and the node
+//! checker/checker.go:23843 getESSymbolLikeTypeForNode), and the node
 //! builder counts the length of that name toward truncation
-//! (checker/nodebuilderimpl.go:2630 addPropertyToElementList). So the
+//! (checker/nodebuilderimpl.go:2617 addPropertyToElementList). So the
 //! digits of the id move where `... N more ...` starts.
 //!
-//! At the Go pin (ts#64711) a `valueSymbolLinks` read gives a symbol that
-//! has no id a block id (2^48 + n, 15 digits); only explicit
-//! `ast.GetSymbolId` calls give global ids (`ValueSymbolLinkStore`,
+//! At the Go pin a `valueSymbolLinks` read (ts#64711) and `getMergedSymbol`
+//! (ts#64869) give a symbol that has no id a block id (2^48 + n, 15 digits);
+//! only explicit `ast.GetSymbolId` calls give global ids
+//! (`Checker::value_symbol_links`, `Checker::get_merged_symbol`,
 //! `ast::SymbolIdGenerator`). The first id of `k4` (and of `u` and `C.s`
 //! below) comes from a link read, so its name always has 15 digits, and
 //! every case here shows the members up to `w12`. Before ts#64711 the key
@@ -23,8 +24,8 @@
 //! followups38 added the ids that `NewChecker` gives to binder symbols
 //! (merge errors) and the programs of one process with `--singleThreaded`
 //! (`tsc -b`, watch), whose counters run on from one program to the next
-//! (`program::CheckerPool::carry_symbol_ids`). idcarry1 added the same for
-//! the default checkers and `--checkers N`.
+//! (`ast::get_symbol_id`). idcarry1 added the same for the default checkers
+//! and `--checkers N`.
 
 use ts_goport::execute::tsc::ExitStatus;
 use ts_goport::fswatch::{Event, EventKind};
@@ -250,12 +251,11 @@ fn private_class(name: &str, member: &str) -> String {
 fn private_name_ids_count_on_across_the_projects_of_tsc_b_single_threaded() {
     // linkids1 (privname1 open case L/c/build). A private name holds the
     // symbol id of its class, which Go's bind gives (binder.go:375). p1's
-    // binds give A and B ids 1 and 2. Its check gives no global id: link
-    // reads give block ids (ts#64711), and the check of `t` reads no links
-    // (ts#64739). Its d.ts emit gives the two `t` methods ids 3 and 4
-    // (serializeReturnTypeForSignature). So p2's binds give C and D ids 5
-    // and 6. The texts are the output of `tsgo-oracle-3e9236361fa9 -b
-    // --pretty false --singleThreaded` on the same files.
+    // binds give A and B ids 1 and 2. Its check and its d.ts emit give no
+    // global id: `getMergedSymbol` gave each symbol that they name a block id
+    // (ts#64869). So p2's binds give C and D ids 3 and 4, as
+    // `typescript@7.2.0-dev.20261208.1` printed for `-b --pretty false
+    // --singleThreaded` on the same files. 7.1.0-beta printed 5 and 6.
     let file = |name: &str, text: String| (format!("{PROJECT}/{name}"), text.into());
     let config = r#"{"compilerOptions":{"composite":true,"noLib":true,"skipLibCheck":true,"strict":true,"outDir":"out"},"files":["globals.d.ts","a.ts"]}"#;
     let input = TscInput {
@@ -291,18 +291,19 @@ fn private_name_ids_count_on_across_the_projects_of_tsc_b_single_threaded() {
         .filter(|line| !line.starts_with("!!! List files"))
         .map(|line| format!("{line}\n"))
         .collect();
-    // The output writes the internal prefix as U+FFFD, as Go's does.
+    // The name is no identifier, so Go writes it as a string in brackets, with
+    // the internal prefix as the escape `\uFFFD` (ts#65665).
     let error = |file: &str, line: usize, class: &str, id: usize, member: &str| {
         format!(
-            "{file}({line},65): error TS2322: Type 'typeof {class}.\u{FFFD}#{id}@#{member}' is not assignable to type 'number'.\n"
-        )
+            r#"{file}({line},65): error TS2322: Type '(typeof {class})["\uFFFD#{id}@#{member}"]' is not assignable to type 'number'."#
+        ) + "\n"
     };
     assert_eq!(
         diagnostics,
         error("p1/a.ts", 1, "A", 1, "a")
             + &error("p1/a.ts", 2, "B", 2, "b")
-            + &error("p2/a.ts", 1, "C", 5, "c")
-            + &error("p2/a.ts", 2, "D", 6, "d")
+            + &error("p2/a.ts", 1, "C", 3, "c")
+            + &error("p2/a.ts", 2, "D", 4, "d")
     );
 }
 
@@ -348,7 +349,7 @@ fn ids_count_on_across_watch_cycles_single_threaded() {
                 kind: EventKind::Update,
                 path: a,
             }]);
-            w.do_cycle();
+            w.do_cycle(&context::background());
             let expected = expected(13, 7).replacen("(7,7)", "(8,7)", 1);
             assert!(
                 sys.output_text().contains(&expected),
@@ -368,21 +369,20 @@ fn symbol_class(name: &str, member: &str) -> String {
 }
 
 /// The TS2322 error of `symbol_class(class, member)` on `line` of `file`,
-/// with the class's symbol id `id`. The output writes the internal prefix as
-/// U+FFFD, as Go's does.
+/// with the class's symbol id `id`. The name is no identifier, so Go writes it
+/// as a string in brackets, with the internal prefix as the escape `\uFFFD`
+/// (ts#65665).
 fn symbol_class_error(file: &str, line: usize, class: &str, id: usize, member: &str) -> String {
     format!(
-        "{file}({line},61): error TS2322: Type 'typeof {class}.\u{FFFD}#{id}@#{member}' is not assignable to type 'number'.\n"
-    )
+        r#"{file}({line},61): error TS2322: Type '(typeof {class})["\uFFFD#{id}@#{member}"]' is not assignable to type 'number'."#
+    ) + "\n"
 }
 
 /// `files` (name in the project and text), with the bundled libs at the
 /// default lib path. The test system's own libs are small stubs, and Go's
 /// ids here come from the checks of the real libs.
 fn with_real_libs(files: Vec<(&str, String)>) -> TscInput {
-    let libs = ts_goport::frontend::tsoptions::LIB_FILES_SET
-        .iter()
-        .map(String::as_str)
+    let libs = ts_goport::frontend::tsoptions::lib_files()
         .chain(["lib.d.ts"])
         .filter_map(|name| {
             let text =
@@ -435,36 +435,31 @@ fn build_def(extra: &[&str]) -> String {
         .collect()
 }
 
-/// The errors of `build_def` when p1's checkers gave `p1_ids` global ids:
-/// p1's binds give A and B ids 1 and 2, so p2's give C and D the next two.
-fn build_def_expected(p1_ids: usize) -> String {
+/// Go's errors on `build_def`.
+// idcarry1 (R228 reviewer item 1). Go's symbol id counters are per process, so
+// p2 counts on from p1. The binds of p1 give 1 and 2 to A and B. Its checkers
+// give no global id: `getMergedSymbol` gave each symbol that they name a block
+// id (ts#64869). `typescript@7.2.0-dev.20261208.1` printed these ids for `-b
+// --pretty false` on the same files, with each option of the tests in 14 of 14
+// runs. With 7.1.0-beta p1 gave 34 or 35 global ids, by the order of its
+// checkers.
+fn build_def_expected() -> String {
     symbol_class_error("p1/a.ts", 1, "A", 1, "a")
         + &symbol_class_error("p1/a.ts", 2, "B", 2, "b")
-        + &symbol_class_error("p2/b.ts", 1, "C", p1_ids + 3, "c")
-        + &symbol_class_error("p2/b.ts", 2, "D", p1_ids + 4, "d")
+        + &symbol_class_error("p2/b.ts", 1, "C", 3, "c")
+        + &symbol_class_error("p2/b.ts", 2, "D", 4, "d")
 }
 
-// idcarry1 (R228 reviewer item 1). Go's symbol id counters are per process,
-// so p2 counts on from the global ids that p1's checkers gave, in check and
-// d.ts emit. Each checker of the port counts on its own; the pool hands its
-// ids back to the loading thread when p1 is built
-// (`program::CheckerPool::carry_symbol_ids`). With 4 checkers Go gives
-// `SharedArrayBuffer` a block id on one checker before another names it
-// (`getNameOfSymbolAsWritten`), so p1 gives 34 global ids; with 1 or 2
-// checkers the name comes first and p1 gives 35. The expected texts are
-// the output of `tsgo-oracle-3e9236361fa9 -b --pretty false` (with the same
-// options) on the same files (idcarry1 `build-def`; the default printed
-// `#37 #38` in 51 of 52 runs and `#38 #39` once, `--checkers 1` and `2`
-// printed `#38 #39` in every run).
 #[test]
 fn ids_count_on_across_the_projects_of_tsc_b() {
-    assert_eq!(build_def(&[]), build_def_expected(34));
+    assert_eq!(build_def(&[]), build_def_expected());
 }
 
 #[test]
 fn ids_count_on_across_the_projects_of_tsc_b_with_one_or_two_checkers() {
-    assert_eq!(build_def(&["--checkers", "1"]), build_def_expected(35));
-    assert_eq!(build_def(&["--checkers", "2"]), build_def_expected(35));
+    for checkers in ["1", "2"] {
+        assert_eq!(build_def(&["--checkers", checkers]), build_def_expected());
+    }
 }
 
 #[test]
@@ -472,11 +467,10 @@ fn ids_count_on_across_watch_cycles() {
     run_test_in_child(
         "tsctests::symbol_id_truncation::ids_count_on_across_watch_cycles",
         || {
-            // idcarry1 `w1`: the first build gives 36 global ids after the 2
-            // ids of A and C, and the later builds check only b.ts and give
-            // none. So D gets 39 and E 40. The texts are the output of
-            // `tsgo-oracle-3e9236361fa9 -w --pretty false` on the same files
-            // (6 of 6 runs).
+            // idcarry1 `w1`: the binds of the first build give 1 and 2 to C
+            // and A, and no checker gives a global id (ts#64869). So D gets 3
+            // and E 4, as `typescript@7.2.0-dev.20261208.1` printed for `-w
+            // --pretty false` on the same files in 8 of 8 runs.
             let b_ts = |class: &str, member: &str| symbol_class(class, member) + "export {};\n";
             let a_ts = symbol_class("A", "a")
                 + "type R = Record<'x' | 'y', number>;
@@ -505,7 +499,7 @@ const bad: string = obj;
             ] {
                 assert!(first.contains(&error), "first build: {first}");
             }
-            for (class, member, id) in [("D", "d", 39), ("E", "e", 40)] {
+            for (class, member, id) in [("D", "d", 3), ("E", "e", 4)] {
                 sys.set_output_bytes(Vec::new());
                 let b = format!("{PROJECT}/b.ts");
                 let _ = sys.fs_from_file_map().write_file(&b, &b_ts(class, member));
@@ -513,7 +507,7 @@ const bad: string = obj;
                     kind: EventKind::Update,
                     path: b,
                 }]);
-                w.do_cycle();
+                w.do_cycle(&context::background());
                 let output = sys.output_text();
                 for error in [
                     symbol_class_error("a.ts", 1, "A", 2, "a"),

@@ -17,21 +17,20 @@
 
 use crate::prelude::*;
 
-use crate::binder::reference_resolver::{
-    ReferenceResolver, ReferenceResolverHooks, new_reference_resolver,
-};
+use crate::binder::reference_resolver::ReferenceResolver;
 use crate::checker::emit_resolver_p1::{EmitResolver, is_common_js_module_exports};
+use crate::checker::file_job::Question;
 use crate::printer::{
     SymbolAccessibility, SymbolAccessibilityResult, TypeReferenceSerializationKind,
 };
 
 impl EmitResolver {
-    // Go: checker/emitresolver.go:329 isOptionalParameter
+    // Go: checker/emitresolver.go:328 isOptionalParameter
     pub fn is_optional_parameter(&self, c: &mut Checker, node: Node) -> bool {
         c.is_optional_parameter(node)
     }
 
-    // Go: checker/emitresolver.go:333 IsLiteralConstDeclaration
+    // Go: checker/emitresolver.go:332 IsLiteralConstDeclaration
     pub fn is_literal_const_declaration(&self, node: Node) -> bool {
         // node = r.emitContext.ParseNode(node)
         if !is_parse_tree_node(node) {
@@ -50,14 +49,14 @@ impl EmitResolver {
         false
     }
 
-    // Go: checker/emitresolver.go:350 IsExpandoFunctionDeclarationUnsafe
+    // Go: checker/emitresolver.go:349 IsExpandoFunctionDeclarationUnsafe
     // PORT: Go takes no lock because its callers already hold it. The trait signature has
     // no checker, so this borrows it. Callers that hold the checker use the `_worker` twin.
     pub fn is_expando_function_declaration_unsafe(&self, node: Node) -> bool {
         self.with_checker(|c| self.is_expando_function_declaration_unsafe_worker(c, node))
     }
 
-    // Go: checker/emitresolver.go:350 IsExpandoFunctionDeclarationUnsafe
+    // Go: checker/emitresolver.go:349 IsExpandoFunctionDeclarationUnsafe
     // PORT: body of Go `IsExpandoFunctionDeclarationUnsafe` with the checker passed in.
     pub fn is_expando_function_declaration_unsafe_worker(
         &self,
@@ -71,19 +70,19 @@ impl EmitResolver {
         // this is substantially different from strada, but so is expando property checking
         let props = self.get_properties_of_container_function_worker(c, node);
         for p in props {
-            if is_expando_property_declaration(c.sym(p).value_declaration) {
+            if is_expando_property_declaration(p.value_declaration()) {
                 return true;
             }
         }
         false
     }
 
-    // Go: checker/emitresolver.go:365 IsExpandoFunctionDeclaration
+    // Go: checker/emitresolver.go:364 IsExpandoFunctionDeclaration
     pub fn is_expando_function_declaration(&self, node: Node) -> bool {
         self.with_checker(|c| self.is_expando_function_declaration_unsafe_worker(c, node))
     }
 
-    // Go: checker/emitresolver.go:371 isSymbolAccessible
+    // Go: checker/emitresolver.go:370 isSymbolAccessible
     pub fn is_symbol_accessible(
         &self,
         c: &mut Checker,
@@ -100,7 +99,7 @@ impl EmitResolver {
         )
     }
 
-    // Go: checker/emitresolver.go:375 IsSymbolAccessible
+    // Go: checker/emitresolver.go:374 IsSymbolAccessible
     // PORT: Go takes no lock. The trait signature has no checker, so this borrows it.
     // Callers that hold the checker call `is_symbol_accessible` (or the checker) directly.
     pub fn is_symbol_accessible_exported(
@@ -126,11 +125,11 @@ impl EmitResolver {
     }
 }
 
-// Go: checker/emitresolver.go:383 isConstEnumOrConstEnumOnlyModule
+// Go: checker/emitresolver.go:382 isConstEnumOrConstEnumOnlyModule
 // PORT: already ported as `Checker::is_const_enum_or_const_enum_only_module` in extras.rs.
 
 impl EmitResolver {
-    // Go: checker/emitresolver.go:387 IsReferencedAliasDeclaration
+    // Go: checker/emitresolver.go:386 IsReferencedAliasDeclaration
     pub fn is_referenced_alias_declaration(&self, node: Node) -> bool {
         // PORT: Go reads `r.checker.canCollectSymbolAliasAccessibilityData` before the lock.
         // Reading a checker field needs the checker, so it is read under `with_checker`.
@@ -142,11 +141,19 @@ impl EmitResolver {
             if is_alias_symbol_declaration(node) {
                 let symbol = c.get_symbol_of_declaration(node);
                 if symbol.is_some() {
-                    let alias_links = c.alias_symbol_links.get(symbol);
-                    if alias_links.referenced {
+                    let alias_links = c.find_alias_symbol_links(symbol);
+                    if alias_links.referenced() {
                         return true;
                     }
-                    let target = alias_links.alias_target;
+                    let target = c.get(alias_links.alias_target());
+                    if target.is_nil()
+                        && node.modifier_flags().intersects(ModifierFlags::EXPORT)
+                        && !c.compiler_options.no_check.is_true()
+                    {
+                        // The check of this file left it out, because the module
+                        // name is an error. So a file that uses the name decides.
+                        c.first_decides();
+                    }
                     if target.is_some()
                         && node.modifier_flags().intersects(ModifierFlags::EXPORT)
                         && c.get_symbol_flags(target).intersects(SymbolFlags::VALUE)
@@ -161,7 +168,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:413 IsValueAliasDeclaration
+    // Go: checker/emitresolver.go:412 IsValueAliasDeclaration
     pub fn is_value_alias_declaration(&self, node: Node) -> bool {
         // PORT: see `is_referenced_alias_declaration` for the early field read.
         self.with_checker(|c| {
@@ -173,7 +180,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:425 isValueAliasDeclarationWorker
+    // Go: checker/emitresolver.go:424 isValueAliasDeclarationWorker
     pub fn is_value_alias_declaration_worker(&self, c: &mut Checker, node: Node) -> bool {
         match node.kind() {
             SyntaxKind::ImportEqualsDeclaration => {
@@ -225,7 +232,7 @@ impl EmitResolver {
         false
     }
 
-    // Go: checker/emitresolver.go:454 isAliasResolvedToValue
+    // Go: checker/emitresolver.go:453 isAliasResolvedToValue
     pub fn is_alias_resolved_to_value(
         &self,
         c: &mut Checker,
@@ -235,7 +242,7 @@ impl EmitResolver {
         if symbol.is_nil() {
             return false;
         }
-        let value_declaration = c.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if value_declaration.is_some() {
             let container = get_source_file_of_node(value_declaration);
             if container.is_some() {
@@ -263,7 +270,7 @@ impl EmitResolver {
                 || !c.is_const_enum_or_const_enum_only_module(target))
     }
 
-    // Go: checker/emitresolver.go:479 IsTopLevelValueImportEqualsWithEntityName
+    // Go: checker/emitresolver.go:478 IsTopLevelValueImportEqualsWithEntityName
     pub fn is_top_level_value_import_equals_with_entity_name(&self, node: Node) -> bool {
         // PORT: see `is_referenced_alias_declaration` for the early field read. The checks
         // before Go's lock read only the AST, so running them under the lock is the same.
@@ -289,7 +296,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:498 MarkLinkedReferencesRecursively
+    // Go: checker/emitresolver.go:497 MarkLinkedReferencesRecursively
     pub fn mark_linked_references_recursively(&self, file: Node) {
         if !is_parse_tree_node(file) {
             return;
@@ -301,7 +308,7 @@ impl EmitResolver {
         });
     }
 
-    // Go: checker/emitresolver.go:522 GetExternalModuleFileFromDeclaration
+    // Go: checker/emitresolver.go:521 GetExternalModuleFileFromDeclaration
     pub fn get_external_module_file_from_declaration(&self, declaration: Node) -> Node {
         if !is_parse_tree_node(declaration) {
             return Node::NIL;
@@ -310,82 +317,32 @@ impl EmitResolver {
         self.with_checker(|c| c.get_external_module_file_from_declaration(declaration))
     }
 
-    // Go: checker/emitresolver.go:532 getReferenceResolver
-    // PORT: Go caches the resolver in `r.referenceResolver`. The resolver only
-    // holds the options, the hooks and a lazy name resolver that is used only
-    // when `ResolveName` is nil. All hooks are set here, so a new resolver per
-    // call behaves the same, and `EmitResolver` needs no cache field.
-    pub fn get_reference_resolver(&self, c: &Checker) -> ReferenceResolver {
-        new_reference_resolver(
-            c.compiler_options,
-            ReferenceResolverHooks {
-                resolve_name: Some(
-                    |c,
-                     location,
-                     name,
-                     meaning,
-                     name_not_found_message,
-                     is_use,
-                     exclude_globals| {
-                        c.resolve_name(
-                            location,
-                            name,
-                            meaning,
-                            name_not_found_message,
-                            is_use,
-                            exclude_globals,
-                        )
-                    },
-                ),
-                get_resolved_symbol: Some(|c, node| c.get_resolved_symbol_or_nil(node)),
-                get_merged_symbol: Some(|c, symbol| c.get_merged_symbol(symbol)),
-                get_parent_of_symbol: Some(|c, symbol| c.get_parent_of_symbol(symbol)),
-                get_symbol_of_declaration: Some(|c, declaration| {
-                    c.get_symbol_of_declaration(declaration)
-                }),
-                get_type_only_alias_declaration: Some(|c, symbol, include| {
-                    c.get_type_only_alias_declaration_ex(symbol, include)
-                }),
-                get_export_symbol_of_value_symbol_if_exported: Some(|c, symbol| {
-                    c.get_export_symbol_of_value_symbol_if_exported(symbol)
-                }),
-                get_element_access_expression_name: Some(|c, expression| {
-                    let (name, ok) = c.try_get_element_access_expression_name(expression);
-                    (name.into_owned(), ok)
-                }),
-            },
-        )
-    }
-
-    // Go: checker/emitresolver.go:548 GetReferencedExportContainer
+    // Go: checker/emitresolver.go:547 GetReferencedExportContainer
     pub fn get_referenced_export_container(&self, node: Node, prefix_locals: bool) -> Node /*SourceFile|ModuleDeclaration|EnumDeclaration*/
     {
         if !is_parse_tree_node(node) {
             return Node::NIL;
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_export_container(c, node, prefix_locals)
-        })
+        self.with_checker(|c| c.get_referenced_export_container(node, prefix_locals))
     }
 
-    // Go: checker/emitresolver.go:559 SetReferencedImportDeclaration
+    // Go: checker/emitresolver.go:558 SetReferencedImportDeclaration
     pub fn set_referenced_import_declaration(&self, node: Node, ref_: Node) {
         self.with_checker(|c| {
-            c.emit_resolver_links.jsx_links.get(node).import_ref = ref_;
+            c.jsx_links(node).set_import_ref(ref_);
         });
     }
 
-    // Go: checker/emitresolver.go:565 GetReferencedImportDeclaration
+    // Go: checker/emitresolver.go:564 GetReferencedImportDeclaration
     pub fn get_referenced_import_declaration(&self, node: Node) -> Node {
         self.with_checker(|c| {
             if !is_parse_tree_node(node) {
-                return c.emit_resolver_links.jsx_links.get(node).import_ref;
+                return c.find_jsx_links(node).import_ref();
             }
 
             let symbol = c.get_referenced_value_or_alias_symbol(node);
-            if is_non_local_alias(&c.symbols, symbol, SymbolFlags::VALUE)
+            if is_non_local_alias(symbol, SymbolFlags::VALUE)
                 && c.get_type_only_alias_declaration_ex(symbol, SymbolFlags::VALUE)
                     .is_nil()
             {
@@ -395,49 +352,33 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:579 GetReferencedValueDeclaration
+    // Go: checker/emitresolver.go:578 GetReferencedValueDeclaration
     pub fn get_referenced_value_declaration(&self, node: Node) -> Node {
         if !is_parse_tree_node(node) {
             return Node::NIL;
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_value_declaration(c, node)
-        })
+        self.with_checker(|c| c.get_referenced_value_declaration(node))
     }
 
-    // Go: checker/emitresolver.go:590 GetReferencedValueDeclarationUnsafe
+    // Go: checker/emitresolver.go:589 GetReferencedValueDeclarationUnsafe
     // PORT: Go takes no lock because its callers already hold it. The trait signature has
-    // no checker, so this borrows it. Callers that hold the checker use the `_worker` twin.
+    // no checker, so this borrows it. Callers that hold the checker ask it
+    // (`ReferenceResolver::get_referenced_value_declaration`).
     pub fn get_referenced_value_declaration_unsafe(&self, node: Node) -> Node {
-        self.with_checker(|c| self.get_referenced_value_declaration_unsafe_worker(c, node))
+        self.with_checker(|c| c.get_referenced_value_declaration(node))
     }
 
-    // Go: checker/emitresolver.go:590 GetReferencedValueDeclarationUnsafe
-    // PORT: body of Go `GetReferencedValueDeclarationUnsafe` with the checker passed in.
-    pub fn get_referenced_value_declaration_unsafe_worker(
-        &self,
-        c: &mut Checker,
-        node: Node,
-    ) -> Node {
-        self.get_reference_resolver(c)
-            .get_referenced_value_declaration(c, node)
-    }
-
-    // Go: checker/emitresolver.go:594 GetReferencedValueDeclarations
+    // Go: checker/emitresolver.go:593 GetReferencedValueDeclarations
     pub fn get_referenced_value_declarations(&self, node: Node) -> Vec<Node> {
         if !is_parse_tree_node(node) {
             return Vec::new();
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_value_declarations(c, node)
-        })
+        self.with_checker(|c| c.get_referenced_value_declarations(node))
     }
 
-    // Go: checker/emitresolver.go:606 IsNameResolvable
+    // Go: checker/emitresolver.go:605 IsNameResolvable
     // IsNameResolvable returns `true` if the given `name` resolves to any symbol at `location`
     pub fn is_name_resolvable(&self, location: Node, name: &str) -> bool {
         self.with_checker(|c| {
@@ -453,35 +394,29 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:614 GetElementAccessExpressionName
+    // Go: checker/emitresolver.go:613 GetElementAccessExpressionName
     pub fn get_element_access_expression_name(&self, expression: Node) -> String {
         if !is_parse_tree_node(expression) {
             return String::new();
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_element_access_expression_name(c, expression)
-        })
+        self.with_checker(|c| c.get_element_access_expression_name(expression))
     }
 
-    // Go: checker/emitresolver.go:625 GetReferencedMemberValueDeclaration
+    // Go: checker/emitresolver.go:624 GetReferencedMemberValueDeclaration
     pub fn get_referenced_member_value_declaration(&self, node: Node) -> Node {
         if !is_parse_tree_node(node) {
             return Node::NIL;
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_member_value_declaration(c, node)
-        })
+        self.with_checker(|c| c.get_referenced_member_value_declaration(node))
     }
 
     // TODO: the emit resolver being responsible for some amount of node construction is a very leaky abstraction,
     // and requires giving it access to a lot of context it's otherwise not required to have, which also further complicates the API
     // and likely reduces performance. There's probably some refactoring that could be done here to simplify this.
 
-    // Go: checker/emitresolver.go:640 CreateReturnTypeOfSignatureDeclaration
+    // Go: checker/emitresolver.go:639 CreateReturnTypeOfSignatureDeclaration
     pub fn create_return_type_of_signature_declaration(
         &self,
         signature_declaration: Node,
@@ -499,6 +434,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::ReturnType(original));
             let request_node_builder = self.node_builder(c);
             c.node_builder_serialize_return_type_for_signature(
                 &request_node_builder,
@@ -511,7 +447,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:651 CreateTypeParametersOfSignatureDeclaration
+    // Go: checker/emitresolver.go:650 CreateTypeParametersOfSignatureDeclaration
     pub fn create_type_parameters_of_signature_declaration(
         &self,
         signature_declaration: Node,
@@ -538,7 +474,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:662 CreateTypeOfDeclaration
+    // Go: checker/emitresolver.go:661 CreateTypeOfDeclaration
     pub fn create_type_of_declaration(
         &self,
         declaration: Node,
@@ -556,6 +492,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::Declaration(declaration));
             let request_node_builder = self.node_builder(c);
             // // Get type of the symbol if this is the valid symbol otherwise get type at location
             let symbol = c.get_symbol_of_declaration(declaration);
@@ -571,7 +508,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:675 CreateLiteralConstValue
+    // Go: checker/emitresolver.go:674 CreateLiteralConstValue
     pub fn create_literal_const_value(&self, node: Node, tracker: EmitSymbolTracker) -> Node {
         let node = self.emit_context().parse_node(node);
         let t = self.with_checker(|c| {
@@ -583,14 +520,13 @@ impl EmitResolver {
         }
 
         let mut enum_result = Node::NIL;
-        let (t_flags, t_symbol, true_type, false_type) =
-            self.with_checker(|c| (c.ty(t).flags, c.ty(t).symbol, c.true_type, c.false_type));
-        if t_flags.intersects(TypeFlags::ENUM_LIKE) {
+        let (true_type, false_type) = self.with_checker(|c| (c.true_type, c.false_type));
+        if t.flags().intersects(TypeFlags::ENUM_LIKE) {
             enum_result = self.with_checker(|c| {
                 let request_node_builder = self.node_builder(c);
                 c.node_builder_symbol_to_expression(
                     &request_node_builder,
-                    t_symbol,
+                    t.symbol(),
                     SymbolFlags::VALUE,
                     node,
                     NodeBuilderFlags::NONE,
@@ -614,12 +550,11 @@ impl EmitResolver {
         if enum_result.is_some() {
             return enum_result;
         }
-        if !t_flags.intersects(TypeFlags::LITERAL) {
+        if !t.flags().intersects(TypeFlags::LITERAL) {
             return Node::NIL; // non-literal type
         }
-        let value = self.with_checker(|c| c.ty(t).as_literal_type().value.clone());
         let factory = &self.emit_context().factory;
-        match value {
+        match t.as_literal_type().literal_value() {
             Some(LiteralValue::String(value)) => {
                 factory.new_string_literal(value, TokenFlags::NONE)
             }
@@ -661,7 +596,7 @@ impl EmitResolver {
         }
     }
 
-    // Go: checker/emitresolver.go:735 CreateTypeOfExpression
+    // Go: checker/emitresolver.go:734 CreateTypeOfExpression
     pub fn create_type_of_expression(
         &self,
         expression: Node,
@@ -679,6 +614,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::Expression(expression));
             let request_node_builder = self.node_builder(c);
             c.node_builder_serialize_type_for_expression(
                 &request_node_builder,
@@ -691,7 +627,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:746 CreateLateBoundIndexSignatures
+    // Go: checker/emitresolver.go:745 CreateLateBoundIndexSignatures
     pub fn create_late_bound_index_signatures(
         &self,
         container: Node,
@@ -708,10 +644,8 @@ impl EmitResolver {
             let instance_index_symbol = c.get_index_symbol(sym);
             let mut instance_infos: Vec<IndexInfoId> = Vec::new();
             if instance_index_symbol.is_some() {
-                // PORT: Go collects `maps.Values` of a Go map, whose order is random. This
-                // uses the symbol table's own order.
-                let members = c.get_members_of_symbol(sym);
-                let sibling_symbols = c.symbols.values(members);
+                let sibling_symbols: Vec<SymbolId> =
+                    c.get_members_of_symbol(sym).values().collect();
                 instance_infos =
                     c.get_index_infos_of_index_symbol(instance_index_symbol, &sibling_symbols);
             }
@@ -729,13 +663,13 @@ impl EmitResolver {
                     continue;
                 }
                 for info in info_list {
-                    if c.index_info(info).declaration.is_some() {
+                    if info.declaration().is_some() {
                         continue;
                     }
                     if info == c.any_base_type_index_info {
                         continue; // inherited, but looks like a late-bound signature because it has no declarations
                     }
-                    let components = c.index_info(info).components.clone();
+                    let components = info.components();
                     if !components.is_empty() {
                         // !!! TODO: Complete late-bound index info support - getObjectLiteralIndexInfo does not yet add late bound components to index signatures
                         let all_component_computed_names_serializable = enclosing_declaration
@@ -753,7 +687,7 @@ impl EmitResolver {
                                         == SymbolAccessibility::ACCESSIBLE
                             });
                         if all_component_computed_names_serializable {
-                            for &comp in &components {
+                            for comp in components {
                                 if c.has_late_bindable_name(comp) {
                                     // skip late bound props that contribute to the index signature - they'll be preserved via other means
                                     continue;
@@ -761,14 +695,16 @@ impl EmitResolver {
 
                                 let first_identifier =
                                     get_first_identifier(comp.name().expression());
-                                let name = c.resolve_name(
-                                    first_identifier,
-                                    first_identifier.text(),
-                                    SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
-                                    None,  /*nameNotFoundMessage*/
-                                    true,  /*isUse*/
-                                    false, /*excludeGlobals*/
-                                );
+                                let name = c.resolve_printed_name(|c| {
+                                    c.resolve_name(
+                                        first_identifier,
+                                        first_identifier.text_name(),
+                                        SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
+                                        None,  /*nameNotFoundMessage*/
+                                        true,  /*isUse*/
+                                        false, /*excludeGlobals*/
+                                    )
+                                });
                                 if name.is_some() {
                                     // PORT: Go calls the interface directly, so a nil tracker panics.
                                     tracker.as_ref().expect("nil SymbolTracker").track_symbol(
@@ -784,7 +720,7 @@ impl EmitResolver {
                                 } else {
                                     None
                                 };
-                                if c.index_info(info).is_readonly {
+                                if info.is_readonly() {
                                     mods.get_or_insert_with(Vec::new)
                                         .push(factory.new_modifier(SyntaxKind::ReadonlyKeyword));
                                 }
@@ -842,7 +778,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:836 GetEffectiveDeclarationFlags
+    // Go: checker/emitresolver.go:835 GetEffectiveDeclarationFlags
     pub fn get_effective_declaration_flags(
         &self,
         node: Node,
@@ -852,13 +788,13 @@ impl EmitResolver {
         self.with_checker(|c| c.get_effective_declaration_flags(node, flags))
     }
 
-    // Go: checker/emitresolver.go:843 GetConstantValue
+    // Go: checker/emitresolver.go:842 GetConstantValue
     pub fn get_constant_value(&self, node: Node) -> Option<LiteralValue> {
         // node = emitContext.ParseNode(node)
         self.with_checker(|c| c.get_constant_value(node))
     }
 
-    // Go: checker/emitresolver.go:850 GetTypeReferenceSerializationKind
+    // Go: checker/emitresolver.go:849 GetTypeReferenceSerializationKind
     pub fn get_type_reference_serialization_kind(
         &self,
         type_name: Node,
@@ -874,27 +810,28 @@ impl EmitResolver {
             // Resolve the symbol as a value to ensure the type can be reached at runtime during emit.
             let mut is_type_only = false;
             if is_qualified_name(type_name) {
-                let root_value_symbol = c.resolve_entity_name(
-                    get_first_identifier(type_name),
-                    SymbolFlags::VALUE,
-                    true,
-                    true,
-                    location,
-                );
+                let root_value_symbol = c.resolve_printed_name(|c| {
+                    c.resolve_entity_name(
+                        get_first_identifier(type_name),
+                        SymbolFlags::VALUE,
+                        true,
+                        true,
+                        location,
+                    )
+                });
 
-                if root_value_symbol.is_some() && !c.sym(root_value_symbol).declarations.is_empty()
-                {
-                    is_type_only = c
-                        .sym(root_value_symbol)
-                        .declarations
+                if root_value_symbol.is_some() && !root_value_symbol.declarations().is_empty() {
+                    is_type_only = root_value_symbol
+                        .declarations()
                         .iter()
                         .all(|&d| is_type_only_import_or_export_declaration(d));
                 }
             }
-            let value_symbol =
-                c.resolve_entity_name(type_name, SymbolFlags::VALUE, true, true, location);
+            let value_symbol = c.resolve_printed_name(|c| {
+                c.resolve_entity_name(type_name, SymbolFlags::VALUE, true, true, location)
+            });
             let mut resolved_value_symbol = value_symbol;
-            if value_symbol.is_some() && c.sym(value_symbol).flags.intersects(SymbolFlags::ALIAS) {
+            if value_symbol.is_some() && value_symbol.flags().intersects(SymbolFlags::ALIAS) {
                 resolved_value_symbol = c.resolve_alias(value_symbol);
             }
 
@@ -904,10 +841,11 @@ impl EmitResolver {
                         .is_some());
 
             // Resolve the symbol as a type so that we can provide a more useful hint for the type serializer.
-            let type_symbol =
-                c.resolve_entity_name(type_name, SymbolFlags::TYPE, true, true, location);
+            let type_symbol = c.resolve_printed_name(|c| {
+                c.resolve_entity_name(type_name, SymbolFlags::TYPE, true, true, location)
+            });
             let mut resolved_type_symbol = type_symbol;
-            if type_symbol.is_some() && c.sym(type_symbol).flags.intersects(SymbolFlags::ALIAS) {
+            if type_symbol.is_some() && type_symbol.flags().intersects(SymbolFlags::ALIAS) {
                 resolved_type_symbol = c.resolve_alias(type_symbol);
             }
             // In case the value symbol can't be resolved (e.g. because of missing declarations), use type symbol for reachability check.
@@ -948,7 +886,7 @@ impl EmitResolver {
                 return TypeReferenceSerializationKind::UNKNOWN;
             }
 
-            if c.ty(type_).flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
+            if type_.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
                 TypeReferenceSerializationKind::OBJECT_TYPE
             } else if c.is_type_assignable_to_kind(
                 type_,
@@ -977,13 +915,13 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:942 GetPropertiesOfContainerFunction
+    // Go: checker/emitresolver.go:941 GetPropertiesOfContainerFunction
     // PORT: see `is_expando_function_declaration_unsafe`.
     pub fn get_properties_of_container_function(&self, node: Node) -> Vec<SymbolId> {
         self.with_checker(|c| self.get_properties_of_container_function_worker(c, node))
     }
 
-    // Go: checker/emitresolver.go:942 GetPropertiesOfContainerFunction
+    // Go: checker/emitresolver.go:941 GetPropertiesOfContainerFunction
     // PORT: body of Go `GetPropertiesOfContainerFunction` with the checker passed in.
     pub fn get_properties_of_container_function_worker(
         &self,
@@ -1005,7 +943,7 @@ impl EmitResolver {
         c.get_properties_of_type(t).to_vec()
     }
 
-    // Go: checker/emitresolver.go:957 TryJSTypeNodeToTypeNode
+    // Go: checker/emitresolver.go:956 TryJSTypeNodeToTypeNode
     pub fn try_js_type_node_to_type_node(
         &self,
         type_node: Node,
@@ -1028,7 +966,7 @@ impl EmitResolver {
         })
     }
 
-    // Go: checker/emitresolver.go:976 IsThisPropertyAssignmentDeclarationRedundant
+    // Go: checker/emitresolver.go:975 IsThisPropertyAssignmentDeclarationRedundant
     /// IsThisPropertyAssignmentDeclarationRedundant reports whether a JS `this.<name> = ...` expando
     /// assignment should be omitted from declaration emit because the member it would synthesize is
     /// already provided by an `extends` base type. This mirrors the skip condition in the checker's
@@ -1047,29 +985,27 @@ impl EmitResolver {
 
         self.with_checker(|c| {
             let s = c.get_symbol_of_declaration(node);
-            if s.is_nil() || c.sym(s).parent.is_nil() {
+            if s.is_nil() || s.parent().is_nil() {
                 return false;
             }
-            let parent = c.sym(s).parent;
-            let parent_type = c.get_declared_type_of_symbol(parent);
+            let parent_type = c.get_declared_type_of_symbol(s.parent());
             if parent_type.is_nil() {
                 return false;
             }
-            let name = c.sym(s).name.clone();
             for base in c.get_base_types(parent_type) {
-                let base_prop = c.get_property_of_type(base, &name);
+                let base_prop = c.get_property_of_type(base, s.name());
                 if base_prop.is_nil() {
                     continue;
                 }
-                if c.sym(base_prop)
-                    .flags
+                if base_prop
+                    .flags()
                     .intersects(SymbolFlags::ACCESSOR | SymbolFlags::METHOD | SymbolFlags::FUNCTION)
                 {
                     return true;
                 }
                 if c.is_readonly_symbol(base_prop) == c.is_readonly_symbol(s)
-                    && (c.sym(s).flags & SymbolFlags::OPTIONAL)
-                        == (c.sym(base_prop).flags & SymbolFlags::OPTIONAL)
+                    && (s.flags() & SymbolFlags::OPTIONAL)
+                        == (base_prop.flags() & SymbolFlags::OPTIONAL)
                 {
                     let s_type = c.get_type_of_symbol(s);
                     let base_type = c.get_type_of_symbol(base_prop);
@@ -1103,7 +1039,7 @@ fn mark_linked_references_recursively_visit(c: &mut Checker, n: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/services.go:869 GetConstantValue
+    // Go: checker/services.go:824 GetConstantValue
     // PORT: Go `any` result is `Option<LiteralValue>` (`None` is Go nil). The
     // Go function lives in services.go; it is here because the emit resolver
     // is its only non-language-service caller in this crate.
@@ -1112,10 +1048,13 @@ impl Checker {
             return self.get_enum_member_value(node).value;
         }
 
-        if self.symbol_node_links.get(node).resolved_symbol.is_nil() {
+        // PORT: in a store the symbol can be there and the type not: others do not
+        // get a type from a circle. This question starts the circle then, as in
+        // Go, and not a later one. After the check of the file it asks nothing.
+        if self.linked_symbol(node).is_nil() || self.job.emits() && !self.has_checked_file() {
             self.check_expression_cached(node); // ensure cached resolved symbol is set
         }
-        let mut symbol = self.symbol_node_links.get(node).resolved_symbol;
+        let mut symbol = self.linked_symbol(node);
         if symbol.is_nil() && is_entity_name_expression(node) {
             symbol = self.resolve_entity_name(
                 node,
@@ -1125,9 +1064,9 @@ impl Checker {
                 Node::NIL, /*location*/
             );
         }
-        if symbol.is_some() && self.sym(symbol).flags.intersects(SymbolFlags::ENUM_MEMBER) {
+        if symbol.is_some() && symbol.flags().intersects(SymbolFlags::ENUM_MEMBER) {
             // inline property\index accesses only for const enums
-            let member = self.sym(symbol).value_declaration;
+            let member = symbol.value_declaration();
             if is_enum_const(member.parent()) {
                 return self.get_enum_member_value(member).value;
             }

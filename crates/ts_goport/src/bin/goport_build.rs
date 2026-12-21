@@ -33,38 +33,21 @@ use ts_goport::prelude::*;
 
 const UNPORTED_PREFIX: &str = "unported Go code";
 
-/// jemalloc is the global allocator (default feature `jemalloc`). A build
-/// without the feature uses glibc malloc. See `goport.rs`
-/// `set_malloc_tunables`.
-#[cfg(all(feature = "jemalloc", not(windows)))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-/// Same as `goport.rs` `JEMALLOC_CONF`, so a build here uses the jemalloc
-/// settings of `tsgo -b`.
-/// `scripts/build-release.sh` reads it from this line for its BOLT runs.
-#[cfg(all(target_os = "linux", target_env = "gnu", feature = "jemalloc"))]
-const JEMALLOC_CONF: &str = "narenas:4,thp:always,metadata_thp:disabled,cache_oblivious:false";
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 fn main() {
-    // First: it must run before the first heap allocation.
-    ts_goport::thp_guard::thp_guard();
-    // A build keeps the wide budget (`ThreadBudget::WIDE`): parse and bind
-    // threads up to 8, and 16 arenas with glibc malloc.
-    let budget = ThreadBudget::WIDE;
-    set_malloc_tunables(&budget);
-    budget.install();
+    let _ = ts_goport::alloc::start();
     let mut args: Vec<String> = ts_goport::frontend::vfs::os_args();
     install_panic_hook();
     let work = std::thread::Builder::new()
         .name("goport_build".to_string())
         .stack_size(ts_goport::gostd::stack::max_stack_size())
         .spawn(move || {
-            // PORT: not in Go (fastmode1). As the tsc bin (`tsgo.rs`
-            // `run_main`): `--fast` turns fast mode on, and the build flag
-            // keeps Go's 4 checkers in fast mode (`fast_mode::checker_count`),
-            // with `GOPORT_FAST=1` too. On the work thread, after the panic
-            // hook, so a panic here exits 70, as one in the build does.
+            // PORT: not in Go. As the tsc bin (`tsgo.rs` `run_main`): `--fast`
+            // or `GOPORT_FAST=1` turns fast mode on. On the work thread, after
+            // the panic hook, so a panic here exits 70, as one in the build
+            // does.
             ts_goport::fast_mode::take_flag(&mut args);
             run(&args)
         });
@@ -75,48 +58,6 @@ fn main() {
         EXIT_UNPORTED
     };
     std::process::exit(code);
-}
-
-/// Copied from `goport.rs` `set_malloc_tunables`, which explains the
-/// values. jemalloc gets `JEMALLOC_CONF`. With glibc malloc, a build runs
-/// about 20 threads per program, so `arena_max` is 16 here
-/// (`ThreadBudget::WIDE`). Under an address space or data limit, glibc
-/// malloc gets `arena_max=1`, with jemalloc too. The variables stay set, so
-/// the exec runs once. A jemalloc build with `JEMALLOC_CONF` built in execs
-/// only under a limit.
-fn set_malloc_tunables(budget: &ThreadBudget) {
-    // Unused off Linux.
-    let _ = budget;
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        use std::os::unix::process::CommandExt;
-        let mut vars = Vec::new();
-        // A build with `JEMALLOC_CONF` built into jemalloc
-        // (`JEMALLOC_SYS_WITH_MALLOC_CONF`, set by `scripts/build-release.sh`)
-        // needs no exec for it: jemalloc reads it at its start, and
-        // `_RJEM_MALLOC_CONF` still overrides it.
-        #[cfg(feature = "jemalloc")]
-        if option_env!("JEMALLOC_SYS_WITH_MALLOC_CONF") != Some(JEMALLOC_CONF) {
-            vars.push(("_RJEM_MALLOC_CONF", String::from(JEMALLOC_CONF)));
-        }
-        if let Some(value) = budget.glibc_tunables() {
-            vars.push(("GLIBC_TUNABLES", value));
-        }
-        vars.retain(|(name, _)| std::env::var_os(name).is_none());
-        if vars.is_empty() {
-            return;
-        }
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let mut args = std::env::args_os();
-        let mut command = std::process::Command::new(exe);
-        if let Some(arg0) = args.next() {
-            command.arg0(arg0);
-        }
-        // `exec` returns only when it fails.
-        let _ = command.args(args).envs(vars).exec();
-    }
 }
 
 fn run(args: &[String]) -> i32 {
@@ -134,8 +75,8 @@ fn run(args: &[String]) -> i32 {
     }
 
     let result = catch_unwind(AssertUnwindSafe(|| {
-        // Go: cmd/tsc/main.go:29 `signal.NotifyContext(context.Background(), ...)`.
-        // PORT: no signal handling (plan D-W3), so the context never ends.
+        // PORT: no signal handling (Go cmd/tsc/main.go:25 `runWithSignals`),
+        // so the context never ends.
         tsc_build_compilation(&context::background(), sys.clone(), args, None)
     }));
     let _ = sys.writer().borrow_mut().flush();

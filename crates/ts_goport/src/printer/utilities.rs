@@ -1,6 +1,7 @@
 //! Port of `printer/utilities.go`.
 
 use crate::prelude::*;
+use std::borrow::Cow;
 
 use crate::flags_macros::go_flags;
 use crate::printer::emit_context::EmitContext;
@@ -311,17 +312,15 @@ fn can_use_original_text(node: Node, flags: GetLiteralTextFlags) -> bool {
 // Go: printer/utilities.go:227 getLiteralText
 pub(crate) fn get_literal_text(
     node: Node,
-    source_file: Node,
+    source_file: Option<&CurrentFile>,
     flags: GetLiteralTextFlags,
-) -> String {
+) -> Cow<'static, str> {
     // If we don't need to downlevel and we can reach the original source text using
     // the node's parent reference, then simply get the text as it was originally written.
-    if source_file.is_some() && can_use_original_text(node, flags) {
-        return get_source_text_of_node_from_source_file(
-            source_file,
-            node,
-            false, /*includeTrivia*/
-        );
+    if let Some(file) = source_file
+        && can_use_original_text(node, flags)
+    {
+        return source_text_of_node(file, node, false /*includeTrivia*/);
     }
 
     // If we can't reach the original source text, use the canonical form if it's a number,
@@ -345,7 +344,7 @@ pub(crate) fn get_literal_text(
 
             // Write trailing quote character
             b.push(quote_char.0);
-            b
+            Cow::Owned(b)
         }
 
         SyntaxKind::NoSubstitutionTemplateLiteral
@@ -398,10 +397,10 @@ pub(crate) fn get_literal_text(
                 SyntaxKind::TemplateTail => b.push('`'),
                 _ => {}
             }
-            b
+            Cow::Owned(b)
         }
 
-        SyntaxKind::NumericLiteral | SyntaxKind::BigIntLiteral => node.text().to_string(),
+        SyntaxKind::NumericLiteral | SyntaxKind::BigIntLiteral => Cow::Borrowed(node.text()),
 
         SyntaxKind::RegularExpressionLiteral => {
             if flags.intersects(GetLiteralTextFlags::TERMINATE_UNTERMINATED_LITERALS)
@@ -418,22 +417,17 @@ pub(crate) fn get_literal_text(
                     b.push_str(text);
                     b.push('/');
                 }
-                return b;
+                return Cow::Owned(b);
             }
-            node.text().to_string()
+            Cow::Borrowed(node.text())
         }
 
         _ => panic!("Unsupported LiteralLikeNode"),
     }
 }
 
-// Go: printer/utilities.go:341 isNotPrologueDirective
-pub(crate) fn is_not_prologue_directive(node: Node) -> bool {
-    !is_prologue_directive(node)
-}
-
 // Go: printer/utilities.go:345 RangeIsOnSingleLine
-pub fn range_is_on_single_line(r: TextRange, source_file: Node) -> bool {
+pub fn range_is_on_single_line(r: TextRange, source_file: &SourceFile) -> bool {
     range_start_is_on_same_line_as_range_end(r, r, source_file)
 }
 
@@ -441,7 +435,7 @@ pub fn range_is_on_single_line(r: TextRange, source_file: Node) -> bool {
 pub fn range_start_positions_are_on_same_line(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(
         get_start_position_of_range(range1, source_file, false /*includeComments*/),
@@ -454,7 +448,7 @@ pub fn range_start_positions_are_on_same_line(
 pub(crate) fn range_end_positions_are_on_same_line(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(range1.end(), range2.end(), source_file)
 }
@@ -463,7 +457,7 @@ pub(crate) fn range_end_positions_are_on_same_line(
 pub(crate) fn range_start_is_on_same_line_as_range_end(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(
         get_start_position_of_range(range1, source_file, false /*includeComments*/),
@@ -476,7 +470,7 @@ pub(crate) fn range_start_is_on_same_line_as_range_end(
 pub(crate) fn range_end_is_on_same_line_as_range_start(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(
         range1.end(),
@@ -488,14 +482,14 @@ pub(crate) fn range_end_is_on_same_line_as_range_start(
 // Go: printer/utilities.go:369 getStartPositionOfRange
 pub(crate) fn get_start_position_of_range(
     r: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
     include_comments: bool,
 ) -> i32 {
     if position_is_synthesized(r.pos()) {
         return -1;
     }
     skip_trivia_ex(
-        &source_file_text(source_file),
+        &source_file.text,
         r.pos(),
         Some(&SkipTriviaOptions {
             stop_at_comments: include_comments,
@@ -505,16 +499,16 @@ pub(crate) fn get_start_position_of_range(
 }
 
 // Go: printer/utilities.go:376 PositionsAreOnSameLine
-pub fn positions_are_on_same_line(pos1: i32, pos2: i32, source_file: Node) -> bool {
+pub fn positions_are_on_same_line(pos1: i32, pos2: i32, source_file: &SourceFile) -> bool {
     get_lines_between_positions(source_file, pos1, pos2) == 0
 }
 
 // Go: printer/utilities.go:380 GetLinesBetweenPositions
-pub fn get_lines_between_positions(source_file: Node, pos1: i32, pos2: i32) -> i32 {
+pub fn get_lines_between_positions(source_file: &SourceFile, pos1: i32, pos2: i32) -> i32 {
     if pos1 == pos2 {
         return 0;
     }
-    let line_starts = &*get_ecma_line_starts(source_file);
+    let line_starts = source_file.ecma_line_map();
     let lower = if pos1 < pos2 { pos1 } else { pos2 };
     let is_negative = lower == pos2;
     let upper = if is_negative { pos1 } else { pos2 };
@@ -532,7 +526,7 @@ pub fn get_lines_between_positions(source_file: Node, pos1: i32, pos2: i32) -> i
 pub(crate) fn get_lines_between_range_end_and_range_start(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
     include_second_range_comments: bool,
 ) -> i32 {
     let range2_start =
@@ -544,11 +538,11 @@ pub(crate) fn get_lines_between_range_end_and_range_start(
 pub(crate) fn get_lines_between_position_and_preceding_non_whitespace_character(
     pos: i32,
     stop_pos: i32,
-    source_file: Node,
+    source_file: &SourceFile,
     include_comments: bool,
 ) -> i32 {
     let start_pos = skip_trivia_ex(
-        &source_file_text(source_file),
+        &source_file.text,
         pos,
         Some(&SkipTriviaOptions {
             stop_at_comments: include_comments,
@@ -567,11 +561,11 @@ pub(crate) fn get_lines_between_position_and_preceding_non_whitespace_character(
 pub(crate) fn get_lines_between_position_and_next_non_whitespace_character(
     pos: i32,
     stop_pos: i32,
-    source_file: Node,
+    source_file: &SourceFile,
     include_comments: bool,
 ) -> i32 {
     let next_pos = skip_trivia_ex(
-        &source_file_text(source_file),
+        &source_file.text,
         pos,
         Some(&SkipTriviaOptions {
             stop_at_comments: include_comments,
@@ -590,9 +584,12 @@ pub(crate) fn get_lines_between_position_and_next_non_whitespace_character(
 }
 
 // Go: printer/utilities.go:413 getPreviousNonWhitespacePosition
-fn get_previous_non_whitespace_position(mut pos: i32, stop_pos: i32, source_file: Node) -> i32 {
-    let text_text = source_file_text(source_file);
-    let text = text_text.as_bytes();
+fn get_previous_non_whitespace_position(
+    mut pos: i32,
+    stop_pos: i32,
+    source_file: &SourceFile,
+) -> i32 {
+    let text = source_file.text.as_bytes();
     while pos >= stop_pos {
         // PORT: Go `rune(text[pos])` converts one byte, like `char::from(u8)`.
         if !is_white_space_like(char::from(text[pos as usize])) {
@@ -652,8 +649,8 @@ pub(crate) fn get_containing_node_array(node: Node) -> NodeList {
                 // infer type nodes have no associated type parameter list
             } else {
                 // Go `%#v` of a Kind (an int16 with no `GoString` method) is
-                // the number, which `SyntaxKind` keeps.
-                panic!("Unexpected TypeParameter parent: {}", parent.kind() as i16);
+                // the number.
+                panic!("Unexpected TypeParameter parent: {}", parent.kind().0);
             }
         }
 
@@ -870,13 +867,49 @@ pub(crate) fn is_new_expression_without_arguments(node: Node) -> bool {
     node.kind() == SyntaxKind::NewExpression && node.argument_list().is_nil()
 }
 
-// Go: printer/utilities.go:625 isBinaryOperation
+// Go: printer/printer.go:4882 isArrayHole
+pub(crate) fn is_array_hole(node: Node) -> bool {
+    is_omitted_expression(node) || is_binding_element(node) && node.name().is_nil()
+}
+
+// Go: printer/utilities.go:628 hasUnparenthesizedCallAtStartOfMemberChain
+/// Is the expression of a `new` expression printed with a call without
+/// parentheses at the start of its member chain, such as `C()` in `C().D`?
+/// Such an expression needs parentheses, since `new C().D()` is parsed as
+/// `(new C()).D()` rather than `new (C().D)()`.
+pub(crate) fn has_unparenthesized_call_at_start_of_member_chain(mut node: Node) -> bool {
+    loop {
+        node = skip_partially_emitted_expressions(node);
+        if get_expression_precedence(node) < OperatorPrecedence::MEMBER {
+            // Each expression in the member chain is emitted with member precedence, so this expression will already
+            // be parenthesized, which ends the member chain.
+            return false;
+        }
+        match node.kind() {
+            SyntaxKind::CallExpression => return true,
+            SyntaxKind::PropertyAccessExpression
+            | SyntaxKind::ElementAccessExpression
+            | SyntaxKind::ExpressionWithTypeArguments => node = node.expression(),
+            SyntaxKind::TaggedTemplateExpression => node = node.tag(),
+            _ => return false,
+        }
+    }
+}
+
+// Go: printer/utilities.go:649 isBinaryOperation
 pub(crate) fn is_binary_operation(node: Node, token: SyntaxKind) -> bool {
     let node = skip_partially_emitted_expressions(node);
     node.kind() == SyntaxKind::BinaryExpression && node.operator_token().kind() == token
 }
 
-// Go: printer/utilities.go:631 mixingBinaryOperatorsRequiresParentheses
+// Go: printer/utilities.go:657 isSynthesizedForEmit
+/// Reports whether a node was not produced by the parser, either because it has no
+/// source position or because a factory marked it as synthesized.
+pub(crate) fn is_synthesized_for_emit(node: Node) -> bool {
+    node_is_synthesized(node) || node.flags().intersects(NodeFlags::SYNTHESIZED)
+}
+
+// Go: printer/utilities.go:661 mixingBinaryOperatorsRequiresParentheses
 pub(crate) fn mixing_binary_operators_requires_parentheses(a: SyntaxKind, b: SyntaxKind) -> bool {
     if a == SyntaxKind::QuestionQuestionToken {
         return b == SyntaxKind::AmpersandAmpersandToken || b == SyntaxKind::BarBarToken;
@@ -887,7 +920,7 @@ pub(crate) fn mixing_binary_operators_requires_parentheses(a: SyntaxKind, b: Syn
     false
 }
 
-// Go: printer/utilities.go:641 isImmediatelyInvokedFunctionExpressionOrArrowFunction
+// Go: printer/utilities.go:671 isImmediatelyInvokedFunctionExpressionOrArrowFunction
 pub(crate) fn is_immediately_invoked_function_expression_or_arrow_function(node: Node) -> bool {
     let node = skip_partially_emitted_expressions(node);
     if !is_call_expression(node) {
@@ -897,12 +930,12 @@ pub(crate) fn is_immediately_invoked_function_expression_or_arrow_function(node:
     is_function_expression(node) || is_arrow_function(node)
 }
 
-// Go: printer/utilities.go:650 hasLeadingHash
+// Go: printer/utilities.go:680 hasLeadingHash
 fn has_leading_hash(text: &str) -> bool {
     !text.is_empty() && text.as_bytes()[0] == b'#'
 }
 
-// Go: printer/utilities.go:654 removeLeadingHash
+// Go: printer/utilities.go:684 removeLeadingHash
 pub(crate) fn remove_leading_hash(text: &str) -> &str {
     if has_leading_hash(text) {
         &text[1..]
@@ -911,7 +944,7 @@ pub(crate) fn remove_leading_hash(text: &str) -> &str {
     }
 }
 
-// Go: printer/utilities.go:662 ensureLeadingHash
+// Go: printer/utilities.go:692 ensureLeadingHash
 pub(crate) fn ensure_leading_hash(text: &str) -> String {
     if has_leading_hash(text) {
         text.to_string()
@@ -920,7 +953,7 @@ pub(crate) fn ensure_leading_hash(text: &str) -> String {
     }
 }
 
-// Go: printer/utilities.go:670 FormatGeneratedName
+// Go: printer/utilities.go:700 FormatGeneratedName
 pub fn format_generated_name(private_name: bool, prefix: &str, base: &str, suffix: &str) -> String {
     let name = format!(
         "{}{}{}",
@@ -934,12 +967,12 @@ pub fn format_generated_name(private_name: bool, prefix: &str, base: &str, suffi
     name
 }
 
-// Go: printer/utilities.go:678 isASCIIWordCharacter
+// Go: printer/utilities.go:708 isASCIIWordCharacter
 fn is_ascii_word_character(ch: char) -> bool {
     is_ascii_letter(ch) || is_digit(ch) || ch == '_'
 }
 
-// Go: printer/utilities.go:682 makeIdentifierFromModuleName
+// Go: printer/utilities.go:712 makeIdentifierFromModuleName
 // PORT: Go reads the bytes of the Go string. `module_name` is a port form
 // (see `scanner_util::GO_STRING_MARKER`), so this reads its Go bytes. Each
 // byte that is not ASCII becomes '_', so the kept bytes are ASCII.
@@ -972,29 +1005,6 @@ pub(crate) fn make_identifier_from_module_name(module_name: &str) -> String {
     builder
 }
 
-// Go: printer/utilities.go:706 findSpanEndWithEmitContext
-pub(crate) fn find_span_end_with_emit_context<T: Copy>(
-    c: &EmitContext,
-    array: &[T],
-    test: impl Fn(&EmitContext, T) -> bool,
-    start: i32,
-) -> i32 {
-    let mut i = start;
-    while (i as usize) < array.len() && test(c, array[i as usize]) {
-        i += 1;
-    }
-    i
-}
-
-// Go: printer/utilities.go:714 findSpanEnd
-pub(crate) fn find_span_end<T: Copy>(array: &[T], test: impl Fn(T) -> bool, start: i32) -> i32 {
-    let mut i = start;
-    while (i as usize) < array.len() && test(array[i as usize]) {
-        i += 1;
-    }
-    i
-}
-
 /// Go `utf8.DecodeRuneInString(text[pos:])`: `(RuneError, 0)` at the end.
 // PORT: positions here always fall on char boundaries.
 fn decode_rune_in_string(text: &str, pos: usize) -> (char, usize) {
@@ -1004,7 +1014,7 @@ fn decode_rune_in_string(text: &str, pos: usize) -> (char, usize) {
     }
 }
 
-// Go: printer/utilities.go:722 skipWhiteSpaceSingleLine
+// Go: printer/utilities.go:752 skipWhiteSpaceSingleLine
 // PORT: byte positions are `usize` in these private scanning helpers.
 fn skip_white_space_single_line(text: &str, pos: &mut usize) {
     while *pos < text.len() {
@@ -1016,14 +1026,14 @@ fn skip_white_space_single_line(text: &str, pos: &mut usize) {
     }
 }
 
-// Go: printer/utilities.go:732 matchWhiteSpaceSingleLine
+// Go: printer/utilities.go:762 matchWhiteSpaceSingleLine
 fn match_white_space_single_line(text: &str, pos: &mut usize) -> bool {
     let start_pos = *pos;
     skip_white_space_single_line(text, pos);
     *pos != start_pos
 }
 
-// Go: printer/utilities.go:738 matchRune
+// Go: printer/utilities.go:768 matchRune
 fn match_rune(text: &str, pos: &mut usize, expected: char) -> bool {
     let (ch, size) = decode_rune_in_string(text, *pos);
     if ch == expected {
@@ -1033,7 +1043,7 @@ fn match_rune(text: &str, pos: &mut usize, expected: char) -> bool {
     false
 }
 
-// Go: printer/utilities.go:747 matchString
+// Go: printer/utilities.go:777 matchString
 fn match_string(text: &str, pos: &mut usize, expected: &str) -> bool {
     let mut text_pos = *pos;
     let mut expected_pos = 0usize;
@@ -1054,7 +1064,7 @@ fn match_string(text: &str, pos: &mut usize, expected: &str) -> bool {
     true
 }
 
-// Go: printer/utilities.go:767 matchQuotedString
+// Go: printer/utilities.go:797 matchQuotedString
 fn match_quoted_string(text: &str, pos: &mut usize) -> bool {
     let mut text_pos = *pos;
     let quote_char;
@@ -1076,7 +1086,7 @@ fn match_quoted_string(text: &str, pos: &mut usize) -> bool {
     false
 }
 
-// Go: printer/utilities.go:795 IsRecognizedTripleSlashComment
+// Go: printer/utilities.go:825 IsRecognizedTripleSlashComment
 // /// <reference path="..." />
 // /// <reference types="..." />
 // /// <reference lib="..." />
@@ -1142,7 +1152,7 @@ pub fn is_recognized_triple_slash_comment(text: &str, comment_range: CommentRang
     false
 }
 
-// Go: printer/utilities.go:852 isJSDocLikeText
+// Go: printer/utilities.go:882 isJSDocLikeText
 // PORT: Go `comment.Len()` counts Go bytes (`comment_go_len_at_least`).
 // The bytes at `pos+2` and `pos+3` follow the ASCII `/*`: a byte there is
 // ASCII in the port form exactly when it is in Go, so the compares agree.
@@ -1154,7 +1164,7 @@ pub(crate) fn is_js_doc_like_text(text: &str, comment: CommentRange) -> bool {
         && bytes[(comment.pos() + 3) as usize] != b'/'
 }
 
-// Go: printer/utilities.go:859 IsPinnedComment
+// Go: printer/utilities.go:889 IsPinnedComment
 // PORT: Go `comment.Len() > 5` counts Go bytes (`comment_go_len_at_least`).
 pub fn is_pinned_comment(text: &str, comment: CommentRange) -> bool {
     comment.kind == SyntaxKind::MultiLineCommentTrivia
@@ -1175,7 +1185,7 @@ fn comment_go_len_at_least(text: &str, comment: CommentRange, n: i32) -> bool {
                 >= n as usize)
 }
 
-// Go: printer/utilities.go:865 calculateIndent
+// Go: printer/utilities.go:895 calculateIndent
 pub(crate) fn calculate_indent(text: &str, mut pos: i32, end: i32) -> i32 {
     let mut current_line_indent = 0;
     let indent_size = get_default_indent_size();
@@ -1197,7 +1207,7 @@ pub(crate) fn calculate_indent(text: &str, mut pos: i32, end: i32) -> i32 {
     current_line_indent
 }
 
-// Go: printer/utilities.go:894 lineCharacterCache
+// Go: printer/utilities.go:924 lineCharacterCache
 // lineCharacterCache provides cached line/character lookups for a source file,
 // optimized for monotonically increasing positions (e.g., during source map emit).
 //
@@ -1207,35 +1217,15 @@ pub(crate) fn calculate_indent(text: &str, mut pos: i32, end: i32) -> i32 {
 //
 // Character offsets are measured in UTF-16 code units per the source map specification.
 pub(crate) struct LineCharacterCache {
-    source: LineCharacterSource,
+    source: SourceMapSource,
     cached_line: i32,
     cached_pos: i32,
     cached_char: i32,
     has_cached: bool,
 }
 
-/// Go `source.ECMALineMap()` and `source.Text()` of a `lineCharacterCache`.
-// PORT: a source file node keeps its frozen line map and text. Another
-// `sourcemap.Source` (ts#63936) keeps the source and reads both from it.
-enum LineCharacterSource {
-    File {
-        line_map: FileRef<[i32]>,
-        text: FileText,
-    },
-    Other(Rc<dyn crate::sourcemap::source::Source>),
-}
-
-// Go: printer/utilities.go:903 newLineCharacterCache
-// PORT: a node source must be a parsed source file; the printer passes the
-// original file of a transformed one (see `set_source_map_source`).
-pub(crate) fn new_line_character_cache(source: &SourceMapSource) -> LineCharacterCache {
-    let source = match source {
-        SourceMapSource::Node(node) => LineCharacterSource::File {
-            line_map: get_ecma_line_starts(*node),
-            text: source_file_text(*node),
-        },
-        SourceMapSource::Other(source) => LineCharacterSource::Other(source.clone()),
-    };
+// Go: printer/utilities.go:933 newLineCharacterCache
+pub(crate) fn new_line_character_cache(source: SourceMapSource) -> LineCharacterCache {
     LineCharacterCache {
         source,
         cached_line: 0,
@@ -1246,7 +1236,7 @@ pub(crate) fn new_line_character_cache(source: &SourceMapSource) -> LineCharacte
 }
 
 impl LineCharacterCache {
-    // Go: printer/utilities.go:912 getLineAndCharacter
+    // Go: printer/utilities.go:942 getLineAndCharacter
     // getLineAndCharacter returns the 0-based line number and UTF-16 code unit
     // offset from the start of that line for the given byte position.
     // PORT: `pos` can be inside a char (a skipped token of a parse error can
@@ -1257,10 +1247,7 @@ impl LineCharacterCache {
     // cache split, as in Go: a char cut at the cached position counts its
     // bytes on both sides.
     pub(crate) fn get_line_and_character(&mut self, pos: i32) -> (i32, i32) {
-        let (line_map, text): (&[i32], &str) = match &self.source {
-            LineCharacterSource::File { line_map, text } => (&**line_map, &**text),
-            LineCharacterSource::Other(source) => (source.ecma_line_map(), source.text()),
-        };
+        let (line_map, text) = (self.source.ecma_line_map(), self.source.text());
         let line = Self::line_of_position(line_map, self.cached_line, pos);
         let line_start = line_map[line as usize];
         // When pos is beyond the source text (e.g., for error-recovery tokens like
@@ -1316,9 +1303,8 @@ mod tests {
     // Go prints `%#v` of the parent's Kind in this panic
     // (printer/utilities.go:457 `panic(fmt.Sprintf("Unexpected TypeParameter
     // parent: %#v", parent.Kind))`). Kind is an int16 with no `GoString`
-    // method, so Go prints the number: 202 is `KindMappedType` at pin
-    // fed0bf24149f (ast/kind_generated.go; 201 before ts#63915 added
-    // KindSourceKeyword).
+    // method, so Go prints the number: 201 is `KindMappedType`
+    // (ast/kind_generated.go; 202 until ts#65612 removed KindImmediateKeyword).
     #[test]
     fn unexpected_type_parameter_parent_panic_prints_the_kind_number() {
         use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
@@ -1336,7 +1322,7 @@ mod tests {
         .expect_err("no panic");
         assert_eq!(
             payload.downcast_ref::<String>().map(String::as_str),
-            Some("Unexpected TypeParameter parent: 202")
+            Some("Unexpected TypeParameter parent: 201")
         );
     }
 
@@ -1453,7 +1439,7 @@ mod tests {
             line_map: compute_ecma_line_starts(text),
             text: text.to_string(),
         }));
-        let mut cache = new_line_character_cache(&source);
+        let mut cache = new_line_character_cache(source.clone());
         // Each call starts after the cached position: [57:58] counts 1 and
         // [58:61] counts 3 (the cut byte and 2 spaces).
         assert_eq!(cache.get_line_and_character(57), (2, 21));
@@ -1466,7 +1452,7 @@ mod tests {
         // counts 1.
         assert_eq!(cache.get_line_and_character(56), (2, 20));
         assert_eq!(cache.get_line_and_character(61), (2, 24));
-        let mut fresh = new_line_character_cache(&source);
+        let mut fresh = new_line_character_cache(source);
         assert_eq!(fresh.get_line_and_character(58), (2, 22));
     }
 }

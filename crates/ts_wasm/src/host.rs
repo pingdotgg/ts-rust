@@ -123,12 +123,13 @@ fn bytes(text: &str) -> Vec<u8> {
 
 /// The error of a failed host write: the host's Go error text, or a
 /// general one when it gave none.
-fn host_error(op: &'static str, path: &str, text: String) -> FsError {
-    if text.is_empty() {
-        FsError::path(op, path, std::io::Error::other("host file system error"))
+// An `io::Error` here would put the system error texts of std in the module.
+fn host_error(op: &str, path: &str, text: String) -> FsError {
+    FsError::Other(if text.is_empty() {
+        format!("{op} {path}: host file system error")
     } else {
-        FsError::Other(text)
-    }
+        text
+    })
 }
 
 /// A time in nanoseconds since the Unix epoch. `tsc -b` compares mtimes, so
@@ -219,12 +220,14 @@ impl IoFs for HostRoot {
     }
 }
 
-/// `path`, NUL, `data`: the request of `Write` and `Append`.
-fn path_and_data(path: &str, data: &str) -> Vec<u8> {
+/// Runs `op`, `Write` or `Append`. The request is `path`, NUL, `data`.
+fn write(op: Op, path: &str, data: &str) -> Result<(), FsError> {
     let mut request = bytes(path);
     request.push(0);
     request.extend_from_slice(&go_string_bytes(data));
-    request
+    call(op, &request)
+        .map(drop)
+        .map_err(|text| host_error("open", path, text))
 }
 
 fn ns_since_epoch(time: Option<SystemTime>) -> String {
@@ -247,15 +250,11 @@ impl Fs for HostFs {
     }
 
     fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        call(Op::Write, &path_and_data(path, data))
-            .map(drop)
-            .map_err(|text| host_error("open", path, text))
+        write(Op::Write, path, data)
     }
 
     fn append_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        call(Op::Append, &path_and_data(path, data))
-            .map(drop)
-            .map_err(|text| host_error("open", path, text))
+        write(Op::Append, path, data)
     }
 
     fn remove(&self, path: &str) -> Result<(), FsError> {

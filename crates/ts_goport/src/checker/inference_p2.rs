@@ -1,19 +1,16 @@
 //! Port of typescript-go `checker/inference.go` lines 947-1627.
-//!
-//! PORT: Go `*InferenceInfo` is an index into
-//! `inference_contexts[ctx].inferences` (see `PORTING.md`). Go functions that
-//! take a standalone `*InferenceInfo` take `(ctx: InferenceContextId,
-//! index: usize)`. Go functions that take `[]*InferenceInfo` take the
-//! `InferenceContextId` that owns the list.
 
+use super::mapper::{init_composite_type_mapper, init_inference_type_mapper};
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
+use goport_cell::store_only::HAS_STORE;
 
 /// PERF (identmatch1, not in Go): the slot of one member in
 /// `infer_from_identical_types` (`normalize_for_matching`). `normalized` is
 /// the kept normalized type, NIL until one is kept. `resolves` is the
 /// `Checker::empty_anonymous_resolves` count when it was kept: the type is
-/// used only while that count is the same.
+/// used only while that count is the same. As with `DefinitelyUnrelatedCache`,
+/// only the computation that has kept it finds it.
 #[derive(Clone, Copy)]
 pub(crate) struct NormalizedSlot {
     normalized: TypeId,
@@ -32,29 +29,28 @@ impl Checker {
     // an object type with the same set of properties as the source type, where the type of each
     // property is computed by inferring from the source property type to X for the type
     // variable T[P] (i.e. we treat the type T[P] as the type variable we're inferring for).
-    // Go: checker/inference.go:1015 inferTypeForHomomorphicMappedType
+    // Go: checker/inference.go:1016 inferTypeForHomomorphicMappedType
     pub fn infer_type_for_homomorphic_mapped_type(
         &mut self,
         source: TypeId,
         target: TypeId,
         constraint: TypeId,
     ) -> TypeId {
-        let key = ReverseMappedTypeKey {
+        let slot = ReverseHomomorphicMapped(ReverseMappedTypeKey {
             source_id: source,
             target_id: target,
             constraint_id: constraint,
-        };
-        if let Some(&cached) = self.reverse_homomorphic_mapped_cache.get(&key) {
-            if cached.is_some() {
-                return cached;
-            }
+        });
+        let mut t = self.get(slot);
+        if t.is_nil() {
+            let frame = self.begin_fact(slot);
+            t = self.create_reverse_mapped_type(source, target, constraint);
+            t = self.finish(frame, slot, t);
         }
-        let t = self.create_reverse_mapped_type(source, target, constraint);
-        self.reverse_homomorphic_mapped_cache.insert(key, t);
         t
     }
 
-    // Go: checker/inference.go:1025 createReverseMappedType
+    // Go: checker/inference.go:1026 createReverseMappedType
     pub fn create_reverse_mapped_type(
         &mut self,
         source: TypeId,
@@ -65,7 +61,7 @@ impl Checker {
         // it has one or more properties and is of a partially inferable type.
         let string_type = self.string_type;
         if !(self.get_index_info_of_type(source, string_type).is_some()
-            || self.get_properties_of_type_count(source) != 0
+            || !self.get_properties_of_type(source).is_empty()
                 && self.is_partially_inferable_type(source))
         {
             return TypeId::NIL;
@@ -73,7 +69,7 @@ impl Checker {
         // For arrays and tuples we infer new arrays and tuples where the reverse mapping has been
         // applied to the element type(s).
         if self.is_array_type(source) {
-            let element = self.type_arguments_of(source)[0];
+            let element = self.get_type_arguments(source)[0];
             let element_type = self.infer_reverse_mapped_type(element, target, constraint);
             if element_type.is_nil() {
                 return TypeId::NIL;
@@ -90,26 +86,28 @@ impl Checker {
             if !element_types.iter().all(|t| t.is_some()) {
                 return TypeId::NIL;
             }
-            let mut element_infos = self.target_tuple_type(source).element_infos.clone();
+            let mut element_infos = source.target_tuple_type().element_infos();
             if self
                 .get_mapped_type_modifiers(target)
                 .intersects(MappedTypeModifiers::INCLUDE_OPTIONAL)
             {
-                element_infos = element_infos
-                    .into_iter()
-                    .map(|info| {
-                        if info.flags.intersects(ElementFlags::OPTIONAL) {
-                            return TupleElementInfo {
-                                flags: ElementFlags::REQUIRED,
-                                labeled_declaration: info.labeled_declaration,
-                            };
-                        }
-                        info
-                    })
-                    .collect();
+                element_infos = List::build(&self.heap, element_infos.len(), |i| {
+                    let info = element_infos[i];
+                    if info.flags().intersects(ElementFlags::OPTIONAL) {
+                        return TupleElementInfo::new(
+                            &self.heap,
+                            ElementFlags::REQUIRED,
+                            info.labeled_declaration(),
+                        );
+                    }
+                    info
+                });
             }
-            let readonly = self.target_tuple_type(source).readonly;
-            return self.create_tuple_type_ex(&element_types, &element_infos, readonly);
+            return self.create_tuple_type_ex(
+                &element_types,
+                &element_infos,
+                source.target_tuple_type().readonly(),
+            );
         }
         // For all other object types we infer a new object type where the reverse mapping has been
         // applied to the type of each property.
@@ -117,12 +115,9 @@ impl Checker {
             ObjectFlags::REVERSE_MAPPED | ObjectFlags::ANONYMOUS,
             SymbolId::NIL, /*symbol*/
         );
-        {
-            let r = self.ty_mut(reversed).as_reverse_mapped_type_mut();
-            r.source = source;
-            r.mapped_type = target;
-            r.constraint_type = constraint;
-        }
+        reversed.set_source(source);
+        reversed.set_mapped_type(target);
+        reversed.set_constraint_type(constraint);
         reversed
     }
 
@@ -130,11 +125,10 @@ impl Checker {
     // an object literal type with at least one property of an inferable type. For example, an object
     // literal { a: 123, b: x => true } is marked non-inferable because it contains a context sensitive
     // arrow function, but is considered partially inferable because property 'a' has an inferable type.
-    // Go: checker/inference.go:1071 isPartiallyInferableType
+    // Go: checker/inference.go:1072 isPartiallyInferableType
     pub fn is_partially_inferable_type(&mut self, t: TypeId) -> bool {
-        if !self
-            .ty(t)
-            .object_flags
+        if !t
+            .object_flags()
             .intersects(ObjectFlags::NON_INFERRABLE_TYPE)
         {
             return true;
@@ -157,7 +151,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/inference.go:1077 inferReverseMappedType
+    // Go: checker/inference.go:1078 inferReverseMappedType
     pub fn infer_reverse_mapped_type(
         &mut self,
         source: TypeId,
@@ -170,62 +164,66 @@ impl Checker {
             // Go loads `id` (offset 8) of each: addr=0x8 (inference.go:1078).
             crate::core::go_nil_dereference_at(0x8);
         }
-        let key = ReverseMappedTypeKey {
+        let slot = ReverseMapped(ReverseMappedTypeKey {
             source_id: source,
             target_id: target,
             constraint_id: constraint,
-        };
-        if let Some(&cached) = self.reverse_mapped_cache.get(&key) {
-            return if cached.is_some() {
-                cached
-            } else {
-                self.unknown_type
-            };
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return cached;
+        }
+        let frame = self.begin_fact(slot);
+        if self.reverse_mapped_source_stack.is_empty() {
+            self.reverse_mapped_start = self.now();
         }
         self.reverse_mapped_source_stack.push(source);
         self.reverse_mapped_target_stack.push(target);
         let save_expanding_flags = self.reverse_expanding_flags;
         let source_stack = self.reverse_mapped_source_stack.clone();
-        if self.is_deeply_nested_type(source, &source_stack, 2) {
-            self.reverse_expanding_flags |= ExpandingFlags::SOURCE;
-        }
+        let is_nested = self.is_deeply_nested_type(source, &source_stack, 2);
+        let flags = self.reverse_expanding_flags;
+        let flags = flags | self.nested(flags, ExpandingFlags::SOURCE, &source_stack, 2, is_nested);
         let target_stack = self.reverse_mapped_target_stack.clone();
-        if self.is_deeply_nested_type(target, &target_stack, 2) {
-            self.reverse_expanding_flags |= ExpandingFlags::TARGET;
-        }
+        let is_nested = self.is_deeply_nested_type(target, &target_stack, 2);
+        let flags = flags | self.nested(flags, ExpandingFlags::TARGET, &target_stack, 2, is_nested);
+        self.reverse_expanding_flags = flags;
         let mut t = TypeId::NIL;
-        if self.reverse_expanding_flags != ExpandingFlags::BOTH {
+        // The result stays in the cache, but the types around the first
+        // question decide if it is cut.
+        let expanding = self.reverse_expanding_flags.contains(ExpandingFlags::BOTH);
+        if expanding || self.reverse_expanding_flags.is_unsure() {
+            self.first_decides();
+        } else if self.reverse_expanding_flags.is_only_here() {
+            self.own_order_decides();
+        }
+        if !expanding {
             t = self.infer_reverse_mapped_type_worker(source, target, constraint);
+        } else {
+            self.depends_on(self.reverse_mapped_start);
         }
         self.reverse_mapped_source_stack.pop();
         self.reverse_mapped_target_stack.pop();
         self.reverse_expanding_flags = save_expanding_flags;
-        self.reverse_mapped_cache.insert(key, t);
-        t
+        // Go stores nil, and a later call returns the unknown type for it.
+        let kept = if t.is_nil() { self.unknown_type } else { t };
+        let kept = self.finish(frame, slot, kept);
+        if t.is_nil() { t } else { kept }
     }
 
-    // Go: checker/inference.go:1102 inferReverseMappedTypeWorker
+    // Go: checker/inference.go:1103 inferReverseMappedTypeWorker
     pub fn infer_reverse_mapped_type_worker(
         &mut self,
         source: TypeId,
         target: TypeId,
         constraint: TypeId,
     ) -> TypeId {
-        let constraint_target = self.ty(constraint).as_index_type().target;
         let type_parameter_from_mapped = self.get_type_parameter_from_mapped_type(target);
         let type_parameter =
-            self.get_indexed_access_type(constraint_target, type_parameter_from_mapped);
+            self.get_indexed_access_type(constraint.target(), type_parameter_from_mapped);
         let template_type = self.get_template_type_from_mapped_type(target);
-        let inference = new_inference_info(type_parameter);
-        // PORT: Go passes the one-element `[]*InferenceInfo{inference}` to
-        // `inferTypes`. Rust `infer_types` infers into the inference list of
-        // an inference context, so the lone inference lives in a scratch
-        // context. `inferTypes` reads only the inference list.
-        let inferences = InferenceContextId(self.inference_contexts.len() as u32);
-        self.inference_contexts.push(InferenceContext {
-            inferences: Box::new([inference]),
-            ..InferenceContext::default()
-        });
+        // `[]*InferenceInfo{inference}`
+        let inferences = self.new_inferences(&[type_parameter]);
         self.infer_types(
             inferences,
             source,
@@ -233,7 +231,7 @@ impl Checker {
             InferencePriority::NONE,
             false,
         );
-        let inferred = self.get_type_from_inference(inferences, 0);
+        let inferred = self.get_type_from_inference(inferences.get(0));
         let t = if inferred.is_some() {
             inferred
         } else {
@@ -242,15 +240,12 @@ impl Checker {
         self.get_widened_type(t)
     }
 
-    // Go: checker/inference.go:1110 resolveReverseMappedTypeMembers
-    pub fn resolve_reverse_mapped_type_members(&mut self, t: TypeId) {
-        let (r_source, r_mapped_type, r_constraint_type) = {
-            let r = self.ty(t).as_reverse_mapped_type();
-            (r.source, r.mapped_type, r.constraint_type)
-        };
+    // Go: checker/inference.go:1111 resolveReverseMappedTypeMembers
+    pub fn resolve_reverse_mapped_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
+        let r = t.as_reverse_mapped_type();
         let string_type = self.string_type;
-        let index_info = self.get_index_info_of_type(r_source, string_type);
-        let modifiers = self.get_mapped_type_modifiers(r_mapped_type);
+        let index_info = self.get_index_info_of_type(r.source(), string_type);
+        let modifiers = self.get_mapped_type_modifiers(r.mapped_type());
         let readonly_mask = !modifiers.intersects(MappedTypeModifiers::INCLUDE_READONLY);
         let optional_mask = if modifiers.intersects(MappedTypeModifiers::INCLUDE_OPTIONAL) {
             SymbolFlags::NONE
@@ -259,12 +254,11 @@ impl Checker {
         };
         let mut index_infos: Vec<IndexInfoId> = Vec::new();
         if index_info.is_some() {
-            let (value_type, is_readonly) = {
-                let info = self.index_info(index_info);
-                (info.value_type, info.is_readonly)
-            };
-            let inferred =
-                self.infer_reverse_mapped_type(value_type, r_mapped_type, r_constraint_type);
+            let inferred = self.infer_reverse_mapped_type(
+                index_info.value_type(),
+                r.mapped_type(),
+                r.constraint_type(),
+            );
             let inferred = if inferred.is_some() {
                 inferred
             } else {
@@ -273,14 +267,22 @@ impl Checker {
             index_infos = vec![self.new_index_info(
                 string_type,
                 inferred,
-                readonly_mask && is_readonly,
+                readonly_mask && index_info.is_readonly(),
                 Node::NIL,
                 &[],
             )];
         }
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         let limited_constraint = self.get_limited_constraint(t);
-        for prop in self.get_properties_of_type(r_source) {
+        for prop in self.get_properties_of_type(r.source()) {
+            // Private and protected properties are never produced by keyof, so they have no counterpart in a
+            // reverse mapped type. Copying them would surface them as public properties of the inferred type.
+            if self
+                .get_accessibility_from_symbol(prop)
+                .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
+            {
+                continue;
+            }
             // In case of a reverse mapped type with an intersection constraint, if we were able to
             // extract the filtering type literals we skip those properties that are not assignable to them,
             // because the extra properties wouldn't get through the application of the mapped type anyway
@@ -300,114 +302,79 @@ impl Checker {
                 } else {
                     CheckFlags::NONE
                 };
-            let (prop_flags, prop_name, prop_declarations) = {
-                let p = self.sym(prop);
-                (p.flags, p.name.clone(), p.declarations.clone())
-            };
             let inferred_prop = self.new_symbol_ex(
-                SymbolFlags::PROPERTY | (prop_flags & optional_mask),
-                &prop_name,
+                SymbolFlags::PROPERTY | (prop.flags() & optional_mask),
+                prop.name(),
                 check_flags,
             );
-            self.sym_mut(inferred_prop).declarations = prop_declarations;
+            inferred_prop.set_declarations(prop.declarations());
             // Go reads the links of `inferredProp` (the left side) first.
-            self.value_symbol_links
-                .get_by_id(&self.symbols, inferred_prop);
-            let name_type = self
-                .value_symbol_links
-                .get_by_id(&self.symbols, prop)
-                .name_type;
-            self.value_symbol_links
-                .get_by_id(&self.symbols, inferred_prop)
-                .name_type = name_type;
-            let property_type = self.get_type_of_symbol(prop);
-            self.reverse_mapped_symbol_links
-                .get(inferred_prop)
-                .property_type = property_type;
-            let constraint_target = self.ty(r_constraint_type).as_index_type().target;
-            let is_simplifiable = self
-                .ty(constraint_target)
-                .flags
+            let value_links = self.new_value_symbol_links(inferred_prop);
+            let name_type = self.value_symbol_links(prop).name_type();
+            value_links.set_name_type(&self.heap, name_type);
+            let links = self.reverse_mapped_symbol_links(inferred_prop);
+            links.set_property_type(self.get_type_of_symbol(prop));
+            let constraint_target = r.constraint_type().target();
+            if constraint_target
+                .flags()
                 .intersects(TypeFlags::INDEXED_ACCESS)
-                && {
-                    let ia = self.ty(constraint_target).as_indexed_access_type();
-                    let (object_type, index_type) = (ia.object_type, ia.index_type);
-                    self.ty(object_type)
-                        .flags
-                        .intersects(TypeFlags::TYPE_PARAMETER)
-                        && self
-                            .ty(index_type)
-                            .flags
-                            .intersects(TypeFlags::TYPE_PARAMETER)
-                };
-            if is_simplifiable {
+                && constraint_target
+                    .object_type()
+                    .flags()
+                    .intersects(TypeFlags::TYPE_PARAMETER)
+                && constraint_target
+                    .index_type()
+                    .flags()
+                    .intersects(TypeFlags::TYPE_PARAMETER)
+            {
                 // A reverse mapping of `{[K in keyof T[K_1]]: T[K_1]}` is the same as that of `{[K in keyof T]: T}`, since all we care about is
                 // inferring to the "type parameter" (or indexed access) shared by the constraint and template. So, to reduce the number of
                 // type identities produced, we simplify such indexed access occurrences
-                let new_type_param = self
-                    .ty(constraint_target)
-                    .as_indexed_access_type()
-                    .object_type;
+                let new_type_param = constraint_target.object_type();
                 let new_mapped_type =
-                    self.replace_indexed_access(r_mapped_type, constraint_target, new_type_param);
-                self.reverse_mapped_symbol_links
-                    .get(inferred_prop)
-                    .mapped_type = new_mapped_type;
-                let constraint_type = self.get_index_type(new_type_param);
-                self.reverse_mapped_symbol_links
-                    .get(inferred_prop)
-                    .constraint_type = constraint_type;
+                    self.replace_indexed_access(r.mapped_type(), constraint_target, new_type_param);
+                links.set_mapped_type(new_mapped_type);
+                links.set_constraint_type(self.get_index_type(new_type_param));
             } else {
-                let links = self.reverse_mapped_symbol_links.get(inferred_prop);
-                links.mapped_type = r_mapped_type;
-                links.constraint_type = r_constraint_type;
+                links.set_mapped_type(r.mapped_type());
+                links.set_constraint_type(r.constraint_type());
             }
-            self.symbols.set(members, prop_name, inferred_prop);
+            members.set(&self.heap, prop.name(), inferred_prop);
         }
-        self.set_structured_type_members(t, members, &[], &[], &index_infos);
+        self.write_type_members(resolved, members, &[], &[], &index_infos);
     }
 
-    // Go: checker/inference.go:1156 getTypeOfReverseMappedSymbol
+    // Go: checker/inference.go:1162 getTypeOfReverseMappedSymbol
     pub fn get_type_of_reverse_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
-            .resolved_type
-            .is_nil()
-        {
-            let (property_type, mapped_type, constraint_type) = {
-                let reverse_links = self.reverse_mapped_symbol_links.get(symbol);
-                (
-                    reverse_links.property_type,
-                    reverse_links.mapped_type,
-                    reverse_links.constraint_type,
-                )
-            };
-            let inferred =
-                self.infer_reverse_mapped_type(property_type, mapped_type, constraint_type);
-            let resolved = if inferred.is_some() {
+        let links = self.value_symbol_links(symbol);
+        let mut resolved_type = self.get(links.resolved_type());
+        if resolved_type.is_nil() {
+            let frame = self.begin_fact(links.resolved_type());
+            let reverse_links = self.find_reverse_mapped_symbol_links(symbol);
+            let inferred = self.infer_reverse_mapped_type(
+                reverse_links.property_type(),
+                reverse_links.mapped_type(),
+                reverse_links.constraint_type(),
+            );
+            resolved_type = if inferred.is_some() {
                 inferred
             } else {
                 self.unknown_type
             };
-            self.value_symbol_links
-                .get_by_id(&self.symbols, symbol)
-                .resolved_type = resolved;
+            resolved_type = self.finish(frame, links.resolved_type(), resolved_type);
         }
-        self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
-            .resolved_type
+        resolved_type
     }
 
     // If the original mapped type had an intersection constraint we extract its components,
     // and we make an attempt to do so even if the intersection has been reduced to a union.
     // This entire process allows us to possibly retrieve the filtering type literals.
     // e.g. { [K in keyof U & ("a" | "b") ] } -> "a" | "b"
-    // Go: checker/inference.go:1169 getLimitedConstraint
+    // Go: checker/inference.go:1175 getLimitedConstraint
     pub fn get_limited_constraint(&mut self, t: TypeId) -> TypeId {
-        let mapped_type = self.ty(t).as_reverse_mapped_type().mapped_type;
-        let constraint = self.get_constraint_type_from_mapped_type(mapped_type);
-        let constraint_flags = self.ty(constraint).flags;
+        let r = t.as_reverse_mapped_type();
+        let constraint = self.get_constraint_type_from_mapped_type(r.mapped_type());
+        let constraint_flags = constraint.flags();
         if !(constraint_flags.intersects(TypeFlags::UNION)
             || constraint_flags.intersects(TypeFlags::INTERSECTION))
         {
@@ -415,18 +382,15 @@ impl Checker {
         }
         let mut origin = constraint;
         if constraint_flags.intersects(TypeFlags::UNION) {
-            origin = self.ty(constraint).as_union_type().origin;
+            origin = constraint.origin();
         }
-        if origin.is_nil() || !self.ty(origin).flags.intersects(TypeFlags::INTERSECTION) {
+        if origin.is_nil() || !origin.flags().intersects(TypeFlags::INTERSECTION) {
             return TypeId::NIL;
         }
-        let constraint_type = self.ty(t).as_reverse_mapped_type().constraint_type;
-        let filtered: Vec<TypeId> = self
-            .ty(origin)
+        let filtered: Vec<TypeId> = origin
             .types()
-            .iter()
-            .copied()
-            .filter(|&t| t != constraint_type)
+            .into_iter()
+            .filter(|&t| t != r.constraint_type())
             .collect();
         let limited_constraint = self.get_intersection_type(&filtered);
         if limited_constraint != self.never_type {
@@ -435,7 +399,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/inference.go:1189 replaceIndexedAccess
+    // Go: checker/inference.go:1195 replaceIndexedAccess
     pub fn replace_indexed_access(
         &mut self,
         instantiable: TypeId,
@@ -445,17 +409,13 @@ impl Checker {
         // map type.indexType to 0
         // map type.objectType to `[TReplacement]`
         // thus making the indexed access `[TReplacement][0]` or `TReplacement`
-        let (index_type, object_type) = {
-            let ia = self.ty(t).as_indexed_access_type();
-            (ia.index_type, ia.object_type)
-        };
         let zero = self.get_number_literal_type(crate::jsnum::Number::new(0.0));
         let tuple = self.create_tuple_type(&[replacement]);
-        let mapper = self.new_type_mapper(&[index_type, object_type], &[zero, tuple]);
+        let mapper = self.new_type_mapper(&[t.index_type(), t.object_type()], &[zero, tuple]);
         self.instantiate_type(instantiable, mapper)
     }
 
-    // Go: checker/inference.go:1196 typesDefinitelyUnrelated
+    // Go: checker/inference.go:1202 typesDefinitelyUnrelated
     pub fn types_definitely_unrelated(&mut self, source: TypeId, target: TypeId) -> bool {
         // Two tuple types with incompatible arities are definitely unrelated.
         // Two object types that each have a property that is unmatched in the other are definitely unrelated.
@@ -476,32 +436,33 @@ impl Checker {
     }
 
     // PORT: Go package function; reads type data, so it is a `Checker` method.
-    // Go: checker/inference.go:1206 tupleTypesDefinitelyUnrelated
+    // Go: checker/inference.go:1212 tupleTypesDefinitelyUnrelated
     pub fn tuple_types_definitely_unrelated(&self, source: TypeId, target: TypeId) -> bool {
-        let s = self.target_tuple_type(source);
-        let t = self.target_tuple_type(target);
-        !t.combined_flags.intersects(ElementFlags::VARIADIC) && t.min_length > s.min_length
-            || !t.combined_flags.intersects(ElementFlags::VARIABLE)
-                && (s.combined_flags.intersects(ElementFlags::VARIABLE)
-                    || t.fixed_length < s.fixed_length)
+        let s = source.target_tuple_type();
+        let t = target.target_tuple_type();
+        !t.combined_flags().intersects(ElementFlags::VARIADIC) && t.min_length() > s.min_length()
+            || !t.combined_flags().intersects(ElementFlags::VARIABLE)
+                && (s.combined_flags().intersects(ElementFlags::VARIABLE)
+                    || t.fixed_length() < s.fixed_length())
     }
 
-    // Go: checker/inference.go:1213 isTupleTypeStructureMatching
+    // Go: checker/inference.go:1219 isTupleTypeStructureMatching
     pub fn is_tuple_type_structure_matching(&self, t1: TypeId, t2: TypeId) -> bool {
         if self.get_type_reference_arity(t1) != self.get_type_reference_arity(t2) {
             return false;
         }
-        let infos1 = &self.target_tuple_type(t1).element_infos;
-        let infos2 = &self.target_tuple_type(t2).element_infos;
+        let infos1 = t1.target_tuple_type().element_infos();
+        let infos2 = t2.target_tuple_type().element_infos();
         for (i, e) in infos1.iter().enumerate() {
-            if (e.flags & ElementFlags::VARIABLE) != (infos2[i].flags & ElementFlags::VARIABLE) {
+            if (e.flags() & ElementFlags::VARIABLE) != (infos2[i].flags() & ElementFlags::VARIABLE)
+            {
                 return false;
             }
         }
         true
     }
 
-    // Go: checker/inference.go:1225 isTypeOrBaseIdenticalTo
+    // Go: checker/inference.go:1231 isTypeOrBaseIdenticalTo
     // PORT: perf (identmatch1). Called only by `infer_from_identical_types`, with the slots of the pair (see
     // `is_type_identical_in_matching`).
     pub(crate) fn is_type_or_base_identical_to(
@@ -514,19 +475,19 @@ impl Checker {
             return s == t;
         }
         self.is_type_identical_in_matching(s, t, slots)
-            || self.ty(t).flags.intersects(TypeFlags::STRING)
-                && self.ty(s).flags.intersects(TypeFlags::STRING_LITERAL)
-            || self.ty(t).flags.intersects(TypeFlags::NUMBER)
-                && self.ty(s).flags.intersects(TypeFlags::NUMBER_LITERAL)
+            || t.flags().intersects(TypeFlags::STRING)
+                && s.flags().intersects(TypeFlags::STRING_LITERAL)
+            || t.flags().intersects(TypeFlags::NUMBER)
+                && s.flags().intersects(TypeFlags::NUMBER_LITERAL)
     }
 
-    // Go: checker/relater.go:117 isTypeIdenticalTo for one pair of `inferFromMatchingTypes` (inference.go:381).
+    // Go: checker/relater.go:118 isTypeIdenticalTo for one pair of `inferFromMatchingTypes` (inference.go:381).
     // `slots` are the pair's source and target slots of `infer_from_identical_types`.
-    // PORT: perf (identmatch1). This is Go's `isTypeRelatedTo` (relater.go:169) with identityRelation. A pair that
+    // PORT: perf (identmatch1). This is Go's `isTypeRelatedTo` (relater.go:170) with identityRelation. A pair that
     // Go sends to the normalization of isRelatedToEx (relater.go:2654 getNormalizedType) runs that part in
     // `is_normalized_type_identical_in_matching`, without the relater, and with the slots in place of a repeat
     // normalization.
-    // Second copy: this repeats Go's `isTypeRelatedTo` (relater.go:169), whose port is `is_type_related_to_kind`
+    // Second copy: this repeats Go's `isTypeRelatedTo` (relater.go:170), whose port is `is_type_related_to_kind`
     // (relater_p1.rs). A pin bump that changes isTypeRelatedTo changes both (UPSTREAM.md, "Pin bump checks").
     pub(crate) fn is_type_identical_in_matching(
         &mut self,
@@ -537,10 +498,10 @@ impl Checker {
         let mut source = source;
         let mut target = target;
         if self.is_fresh_literal_type(source) {
-            source = self.ty(source).as_literal_type().regular_type;
+            source = source.as_literal_type().regular_type();
         }
         if self.is_fresh_literal_type(target) {
-            target = self.ty(target).as_literal_type().regular_type;
+            target = target.as_literal_type().regular_type();
         }
         if source == target {
             return true;
@@ -549,8 +510,8 @@ impl Checker {
             .union(TypeFlags::INDEXED_ACCESS)
             .union(TypeFlags::CONDITIONAL)
             .union(TypeFlags::SUBSTITUTION);
-        let source_flags = self.ty(source).flags;
-        let target_flags = self.ty(target).flags;
+        let source_flags = source.flags();
+        let target_flags = target.flags();
         if (source_flags | target_flags).intersects(MAY_SIMPLIFY) {
             // One side has a MAY_SIMPLIFY flag. An object type has none of them, so the relation cache read below
             // does not apply, and that side is structured or instantiable. So Go calls checkTypeRelatedTo, and
@@ -578,8 +539,9 @@ impl Checker {
                 true,  /*isIdentity*/
                 false, /*ignoreConstraints*/
             );
-            let related = self.identity_relation.borrow().get(id);
+            let related = self.related(RelationKind::Identity, id);
             if related != RelationComparisonResult::NONE {
+                self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
@@ -595,7 +557,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:358 checkTypeRelatedToEx and :2634 isRelatedToEx with identityRelation and no error
+    // Go: checker/relater.go:380 checkTypeRelatedToEx and :2634 isRelatedToEx with identityRelation and no error
     // node, for a pair of `is_type_identical_in_matching` that Go normalizes. `source` and `target` are the pair
     // after the fresh literal step.
     // PORT: perf (identmatch1). Not inlined, so the entry above stays small for the pairs that end before it.
@@ -609,7 +571,7 @@ impl Checker {
         target: TypeId,
         (source_slot, target_slot): (&mut NormalizedSlot, &mut NormalizedSlot),
     ) -> bool {
-        // Go: relater.go:369 checkTypeRelatedToEx: it reads the relation size before isRelatedToEx normalizes.
+        // Go: relater.go:380 checkTypeRelatedToEx: it reads the relation size before isRelatedToEx normalizes.
         let relation_size = self.identity_relation.borrow().size();
         // Go: relater.go:2654-2655 getNormalizedType, the source before the target.
         let normalized_source =
@@ -621,8 +583,8 @@ impl Checker {
         if normalized_source == normalized_target {
             return true;
         }
-        let flags = self.ty(normalized_source).flags;
-        if flags != self.ty(normalized_target).flags {
+        let flags = normalized_source.flags();
+        if flags != normalized_target.flags() {
             return false;
         }
         if flags.intersects(TypeFlags::SINGLETON) {
@@ -637,7 +599,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:2654 getNormalizedType (checker.go:28470 getNormalizedType) of one member of an
+    // Go: checker/relater.go:2654 getNormalizedType (checker.go:28938 getNormalizedType) of one member of an
     // identity pair of inferFromMatchingTypes, at Go's place in Go's order. `slot` is the member's slot in the
     // current call.
     // PORT: perf (identmatch1). Not in Go. Go normalizes a member again at each pair. A repeat gives the type of
@@ -646,7 +608,7 @@ impl Checker {
     // IsNeverIntersection flags, cachedTypes, the relation caches, the interned types) does: the first
     // normalization computed that value or read it, and a value is computed again only by a computation that
     // was in progress before this call started, which ends after the call. One read does not:
-    // `IsEmptyAnonymousObjectType` (checker.go:27077; for example in getIntersectionType and
+    // `IsEmptyAnonymousObjectType` (checker.go:27493; for example in getIntersectionType and
     // shouldNormalizeIntersection) reads MembersResolved and does not resolve. So its answer for an anonymous type
     // goes from false to true when the type's members are first resolved and are empty, in a normalization or
     // between two pairs (identity relation, inferFromTypes). `empty_anonymous_resolves` counts these resolves.
@@ -662,14 +624,14 @@ impl Checker {
     // Audit: target/continuation-r97-goport/int97/r230repair/identmatch1r3/audit.md. So:
     // - a result is kept only when its normalization changed no instantiation, type, symbol, signature,
     //   diagnostic or `empty_anonymous_resolves` count, and started under the instantiation limits
-    //   (checker.go:22608 instantiateTypeWithAlias: 100 levels, 5,000,000 instantiations). A repeat can still
+    //   (checker.go:22893 instantiateTypeWithAlias: 100 levels, 5,000,000 instantiations). A repeat can still
     //   instantiate (the Index branch: isGenericMappedType and getIndexTypeForMappedType on a mapped type with an
     //   `as` clause). An empty resolve in the first normalization changes the next ones (`X & T` before the resolve
     //   of an empty `X`, `T` after it).
     // - a kept type is used only while `empty_anonymous_resolves` has the count it was kept with, and under the
     //   count limit. The stack depth is the same at each pair of one call.
     // With `--generateTrace` on, nothing is kept: a repeat can emit a tracer event and change no count
-    // (checker.go:27256 checkCrossProductUnion: the checkCrossProductUnion_DepthLimit event, after the intern miss
+    // (checker.go:27699 checkCrossProductUnion: the checkCrossProductUnion_DepthLimit event, after the intern miss
     // in getIntersectionTypeEx, which does not store the error type), and Go emits it at each repeat.
     fn normalize_for_matching(
         &mut self,
@@ -690,7 +652,7 @@ impl Checker {
                 c.type_count,
                 c.symbol_count,
                 c.signature_count,
-                c.diagnostics.count,
+                c.job.diagnostics.count,
                 c.empty_anonymous_resolves,
             )
         };
@@ -707,14 +669,14 @@ impl Checker {
         normalized
     }
 
-    // Go: checker/relater.go:358 checkTypeRelatedToEx with identityRelation and no error node, from the end of
-    // isRelatedToEx's identity branch (relater.go:2666 traceUnionsOrIntersectionsTooLarge) on: `source` and
+    // Go: checker/relater.go:380 checkTypeRelatedToEx with identityRelation and no error node, from the end of
+    // isRelatedToEx's identity branch (relater.go:5139 traceUnionsOrIntersectionsTooLarge) on: `source` and
     // `target` are the pair after the fresh literal step, `normalized_*` its normalized types, `relation_size` the
     // size read before they were made.
     // PORT: perf (identmatch1). Not in Go as a function. It saves the second normalization of the pair.
-    // Second copy: this repeats Go's `checkTypeRelatedToEx` (relater.go:358, whose port is
+    // Second copy: this repeats Go's `checkTypeRelatedToEx` (relater.go:380, whose port is
     // `check_type_related_to_ex` in relater_p1.rs) and the identity branch end of isRelatedToEx
-    // (from relater.go:2666 traceUnionsOrIntersectionsTooLarge; its port is `is_related_to_ex`). A pin bump that
+    // (from relater.go:5139 traceUnionsOrIntersectionsTooLarge; its port is `is_related_to_ex`). A pin bump that
     // changes either changes both (UPSTREAM.md, "Pin bump checks").
     fn check_normalized_type_identical_to(
         &mut self,
@@ -730,6 +692,9 @@ impl Checker {
             rb.kind = RelationKind::Identity;
             rb.error_node = Node::NIL;
             rb.relation_count = (16_000_000 - relation_size) / 8;
+            rb.flags_before = self.reliability_flags;
+            rb.work_before = self.job_order.work;
+            rb.variances_before = self.variance_group.len();
         }
         self.trace_unions_or_intersections_too_large(&r, normalized_source, normalized_target);
         let result = self.recursive_type_related_to(
@@ -740,6 +705,10 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
+        let has_doubt = HAS_STORE && r.borrow().doubt.is_some();
+        if has_doubt {
+            self.settle_doubt(&r, source, target, Node::NIL, None, result);
+        }
         let (overflow, has_error_chain) = {
             let rb = r.borrow();
             (rb.overflow, rb.error_chain.is_some())
@@ -753,8 +722,8 @@ impl Checker {
                 true,  /*isIdentity*/
                 false, /*ignoreConstraints*/
             );
-            self.identity_relation.borrow_mut().set(
-                id,
+            let _ = self.set(
+                Related(RelationKind::Identity, id),
                 RelationComparisonResult::FAILED | RelationComparisonResult::COMPLEXITY_OVERFLOW,
             );
             if let Some(tr) = self.tracer {
@@ -772,6 +741,9 @@ impl Checker {
                         ("targetDepth", target_depth.into()),
                     ],
                 );
+            }
+            if !has_doubt {
+                self.reach_limit();
             }
             let source_string = self.type_to_string(source);
             let target_string = self.type_to_string(target);
@@ -799,49 +771,40 @@ impl Checker {
         result != Ternary::FALSE
     }
 
-    // Go: checker/inference.go:1234 isTypeCloselyMatchedBy
+    // Go: checker/inference.go:1240 isTypeCloselyMatchedBy
     pub fn is_type_closely_matched_by(&self, s: TypeId, t: TypeId) -> bool {
-        let st = self.ty(s);
-        let tt = self.ty(t);
-        st.flags.intersects(TypeFlags::OBJECT)
-            && tt.flags.intersects(TypeFlags::OBJECT)
-            && st.symbol.is_some()
-            && st.symbol == tt.symbol
-            || match (&st.alias, &tt.alias) {
-                (Some(sa), Some(ta)) => !sa.type_arguments.is_empty() && sa.symbol == ta.symbol,
-                _ => false,
-            }
+        s.flags().intersects(TypeFlags::OBJECT)
+            && t.flags().intersects(TypeFlags::OBJECT)
+            && s.symbol().is_some()
+            && s.symbol() == t.symbol()
+            || s.alias().is_some()
+                && t.alias().is_some()
+                && !s.alias().type_arguments().is_empty()
+                && s.alias().symbol() == t.alias().symbol()
     }
 
     // Create an object with properties named in the string literal type. Every property has type `any`.
-    // Go: checker/inference.go:1240 createEmptyObjectTypeFromStringLiteral
+    // Go: checker/inference.go:1246 createEmptyObjectTypeFromStringLiteral
     pub fn create_empty_object_type_from_string_literal(&mut self, t: TypeId) -> TypeId {
-        let members = self.symbols.new_table();
-        let distributed = self.ty(t).distributed();
-        for t in distributed {
-            if !self.ty(t).flags.intersects(TypeFlags::STRING_LITERAL) {
+        let members = SymbolTable::new(&self.heap);
+        for t in t.distributed() {
+            if !t.flags().intersects(TypeFlags::STRING_LITERAL) {
                 continue;
             }
-            let name = self.get_string_literal_value(t);
-            let literal_prop = self.new_symbol(SymbolFlags::PROPERTY, &name);
+            let name = self.property_name_of_text(t.literal_text());
+            let literal_prop = self.new_symbol(SymbolFlags::PROPERTY, name);
             let any_type = self.any_type;
-            self.value_symbol_links
-                .get_by_id(&self.symbols, literal_prop)
-                .resolved_type = any_type;
-            let t_symbol = self.ty(t).symbol;
-            if t_symbol.is_some() {
-                let (declarations, value_declaration) = {
-                    let sym = self.sym(t_symbol);
-                    (sym.declarations.clone(), sym.value_declaration)
-                };
-                let lp = self.sym_mut(literal_prop);
-                lp.declarations = declarations;
-                lp.value_declaration = value_declaration;
+            self.value_symbol_links(literal_prop)
+                .resolved_type()
+                .init(any_type);
+            if t.symbol().is_some() {
+                literal_prop.set_declarations(t.symbol().declarations());
+                literal_prop.set_value_declaration(&self.heap, t.symbol().value_declaration());
             }
-            self.symbols.set(members, name, literal_prop);
+            members.set(&self.heap, name, literal_prop);
         }
         let mut index_infos: Vec<IndexInfoId> = Vec::new();
-        if self.ty(t).flags.intersects(TypeFlags::STRING) {
+        if t.flags().intersects(TypeFlags::STRING) {
             let (string_type, empty_object_type) = (self.string_type, self.empty_object_type);
             index_infos = vec![self.new_index_info(
                 string_type,
@@ -854,44 +817,96 @@ impl Checker {
         self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &index_infos)
     }
 
-    // Go: checker/inference.go:1262 newInferenceContext
+    // Go: checker/inference.go:1268 newInferenceContext
     pub fn new_inference_context(
         &mut self,
         type_parameters: &[TypeId],
         signature: SignatureId,
         flags: InferenceFlags,
-        compare_types: Option<TypeComparer>,
+        compare_types: TypeComparer,
     ) -> InferenceContextId {
-        let compare_types = match compare_types {
-            Some(compare_types) => compare_types,
-            None => self.compare_types_assignable.clone(),
-        };
-        let inferences: Vec<InferenceInfo> = type_parameters
-            .iter()
-            .map(|&tp| new_inference_info(tp))
-            .collect();
-        self.new_inference_context_worker(inferences, signature, flags, compare_types)
+        let count = type_parameters.len();
+        let n = self.new_inference_context_worker(count, signature, flags, compare_types);
+        for (inference, &tp) in n.inferences().iter().zip(type_parameters) {
+            init_inference_info(inference, tp);
+        }
+        n
     }
 
-    /// Go `c.newInferenceContext(signature.TypeParameters(), signature, flags, nil)`.
-    /// PERF: the inference list is made from the signature's type parameters
-    /// in place, without a copy of the list.
-    pub fn new_inference_context_of_signature(
+    /// Go `newInferenceContext` for the `infer` types of a conditional type,
+    /// whose mapper is `mapper`. Returns the context, the mapper for the
+    /// branches, and `mapper_owners`.
+    pub(super) fn new_conditional_context(
         &mut self,
-        signature: SignatureId,
-        flags: InferenceFlags,
-    ) -> InferenceContextId {
-        let compare_types = self.compare_types_assignable.clone();
-        let inferences: Vec<InferenceInfo> = self
-            .sig(signature)
-            .type_parameters
-            .iter()
-            .map(|&tp| new_inference_info(tp))
-            .collect();
-        self.new_inference_context_worker(inferences, signature, flags, compare_types)
+        type_parameters: List<TypeId>,
+        mapper: MapperId,
+    ) -> (InferenceContextId, MapperId, u64) {
+        let owners = self.mapper_owners();
+        let count = type_parameters.len();
+        let bytes = InferenceContextId::conditional_bytes(count);
+        let free = self.free_contexts.iter().rposition(|it| it.1 == count);
+        let n = InferenceContextId::of(match free {
+            Some(i) => {
+                let (n, _) = self.free_contexts.swap_remove(i);
+                self.heap.reuse(n.bits(), bytes)
+            }
+            None => self.heap.alloc_bytes(bytes),
+        });
+        self.init_inference_context(
+            n,
+            count,
+            SignatureId::NIL,
+            InferenceFlags::NONE,
+            TypeComparer::Assignable,
+        );
+        for (inference, tp) in n.inferences().iter().zip(type_parameters) {
+            init_inference_info(inference, tp);
+        }
+        if mapper.is_nil() {
+            return (n, n.mapper(), owners);
+        }
+        let (non_fixing, fixing) = n.combined_mappers();
+        init_composite_type_mapper(non_fixing, n.non_fixing_mapper(), mapper);
+        n.set_non_fixing_mapper(non_fixing);
+        init_composite_type_mapper(fixing, n.mapper(), mapper);
+        (n, fixing, owners)
     }
 
-    // Go: checker/inference.go:1269 cloneInferenceContext
+    /// Moves when something is made that can keep a mapper for longer than
+    /// the call that has it.
+    fn mapper_owners(&self) -> u64 {
+        u64::from(self.type_count)
+            + u64::from(self.symbol_count)
+            + u64::from(self.signature_count)
+            + self.job.deferred_diagnostic_callbacks.len() as u64
+    }
+
+    /// The conditional type with the context `n` is resolved. When nothing
+    /// can have a mapper of `n`, the next context takes its place.
+    // PERF: Go frees it. In typebox that is so for 92% of 3.7 million.
+    pub(super) fn end_conditional_context(&mut self, n: InferenceContextId, owners: u64) {
+        if n.is_nil() || owners != self.mapper_owners() || !self.forget_inference_context(n) {
+            return;
+        }
+        let count = n.inferences().len();
+        let bytes = InferenceContextId::conditional_bytes(count);
+        if self.heap.free_bytes(n.bits(), bytes) {
+            self.free_contexts.push((n, count));
+        }
+    }
+
+    /// Go `[]*InferenceInfo` for `type_parameters`, without a context.
+    pub fn new_inferences(&self, type_parameters: &[TypeId]) -> Inferences {
+        let count = type_parameters.len();
+        let inferences = Inferences::of(self.inference_heap.alloc_bytes(Inferences::bytes(count)));
+        inferences.set_count(count as u32);
+        for (inference, &tp) in inferences.iter().zip(type_parameters) {
+            init_inference_info(inference, tp);
+        }
+        inferences
+    }
+
+    // Go: checker/inference.go:1275 cloneInferenceContext
     pub fn clone_inference_context(
         &mut self,
         n: InferenceContextId,
@@ -900,83 +915,92 @@ impl Checker {
         if n.is_nil() {
             return InferenceContextId::NIL;
         }
-        let (inferences, signature, flags, compare_types) = {
-            let ctx = self.inference_context(n);
-            (
-                ctx.inferences
-                    .iter()
-                    .map(clone_inference_info)
-                    .collect::<Vec<_>>(),
-                ctx.signature,
-                ctx.flags | extra_flags,
-                ctx.compare_types.clone(),
-            )
-        };
-        self.new_inference_context_worker(inferences, signature, flags, compare_types)
+        self.clone_inferences(n, n.inferences().iter(), n.flags() | extra_flags)
     }
 
-    // Go: checker/inference.go:1276 cloneInferredPartOfContext
+    // Go: checker/inference.go:1282 cloneInferredPartOfContext
     pub fn clone_inferred_part_of_context(&mut self, n: InferenceContextId) -> InferenceContextId {
-        let count = self.inference_context(n).inferences.len();
-        // PERF: Go filters the info pointers, then clones each kept info.
-        // The port clones each kept info once (`clone_inference_info` is a
-        // field-by-field clone), with no second copy of the list.
-        let mut inferences: Vec<InferenceInfo> = Vec::new();
-        for i in 0..count {
-            if self.has_inference_candidates(n, i) {
-                inferences.push(clone_inference_info(
-                    &self.inference_context(n).inferences[i],
-                ));
-            }
-        }
-        if inferences.is_empty() {
+        let inferences = n.inferences().iter();
+        let inferences = inferences.filter(|&info| has_inference_candidates(info));
+        if inferences.clone().next().is_none() {
             return InferenceContextId::NIL;
         }
-        let (signature, flags, compare_types) = {
-            let ctx = self.inference_context(n);
-            (ctx.signature, ctx.flags, ctx.compare_types.clone())
-        };
-        self.new_inference_context_worker(inferences, signature, flags, compare_types)
+        self.clone_inferences(n, inferences, n.flags())
     }
 
-    // Go: checker/inference.go:1284 newInferenceContextWorker
-    pub fn new_inference_context_worker(
+    /// A context as `n`, with clones of `inferences`.
+    fn clone_inferences(
         &mut self,
-        inferences: Vec<InferenceInfo>,
+        n: InferenceContextId,
+        inferences: impl Iterator<Item = InferenceInfo> + Clone,
+        flags: InferenceFlags,
+    ) -> InferenceContextId {
+        self.depends_on(n.time());
+        let count = inferences.clone().count();
+        let clone =
+            self.new_inference_context_worker(count, n.signature(), flags, n.compare_types());
+        for (to, from) in clone.inferences().iter().zip(inferences) {
+            clone_inference_info(&self.inference_heap, to, from);
+        }
+        clone
+    }
+
+    // Go: checker/inference.go:1290 newInferenceContextWorker
+    /// PORT: the caller fills the `count` inferences.
+    fn new_inference_context_worker(
+        &mut self,
+        count: usize,
         signature: SignatureId,
         flags: InferenceFlags,
         compare_types: TypeComparer,
     ) -> InferenceContextId {
-        let n = InferenceContextId(self.inference_contexts.len() as u32);
-        // PERF: every field is set here. `..InferenceContext::default()`
-        // would allocate the nil comparer (an `Rc`) and drop it again.
-        self.inference_contexts.push(InferenceContext {
-            inferences: inferences.into_boxed_slice(),
-            signature,
-            flags,
-            compare_types,
-            mapper: MapperId::NIL,
-            non_fixing_mapper: MapperId::NIL,
-            rare: None,
-        });
-        let mapper = self.new_inference_type_mapper(n, true /*fixing*/);
-        self.inference_context_mut(n).mapper = mapper;
-        let non_fixing_mapper = self.new_inference_type_mapper(n, false /*fixing*/);
-        self.inference_context_mut(n).non_fixing_mapper = non_fixing_mapper;
+        let n = InferenceContextId::of(self.heap.alloc_bytes(InferenceContextId::bytes(count)));
+        self.init_inference_context(n, count, signature, flags, compare_types);
         n
     }
 
-    // Go: checker/inference.go:1296 addIntraExpressionInferenceSite
+    fn init_inference_context(
+        &mut self,
+        n: InferenceContextId,
+        count: usize,
+        signature: SignatureId,
+        flags: InferenceFlags,
+        compare_types: TypeComparer,
+    ) {
+        n.inferences().set_count(count as u32);
+        n.inferences().set_context(n);
+        n.set_signature(signature);
+        n.set_flags(flags);
+        n.set_compare_types(compare_types);
+        init_inference_type_mapper(n.mapper(), n, true /*fixing*/);
+        init_inference_type_mapper(n.second_mapper(), n, false /*fixing*/);
+        n.set_non_fixing_mapper(n.second_mapper());
+        self.open_inference_context(n);
+    }
+
+    /// True when the computation that made `n` has ended. Then the candidates,
+    /// the priorities and the fixed inferences do not change any more, and an
+    /// inferred type that is still missing is a fact.
+    ///
+    /// Always false without frames: a late read changes `n` as in Go.
+    #[inline]
+    pub(super) fn is_closed(&self, n: InferenceContextId) -> bool {
+        self.has_frames() && n.time() == FINAL
+    }
+
+    // Go: checker/inference.go:1302 addIntraExpressionInferenceSite
     pub fn add_intra_expression_inference_site(
         &mut self,
         n: InferenceContextId,
         node: Node,
         t: TypeId,
     ) {
-        self.inference_context_mut(n)
-            .rare_mut()
-            .intra_expression_inference_sites
-            .push(IntraExpressionInferenceSite { node, t });
+        self.changes_older(n.time());
+        let site = IntraExpressionInferenceSite::alloc(&self.heap);
+        site.set_node(node);
+        site.set_t(t);
+        let sites = n.intra_expression_inference_sites();
+        n.set_intra_expression_inference_sites(sites.push(&self.heap, site));
     }
 
     // We collect intra-expression inference sites within object and array literals to handle cases where
@@ -992,317 +1016,278 @@ impl Checker {
     // arrow function. This happens automatically when the arrow functions are discrete arguments (because we
     // infer from each argument before processing the next), but when the arrow functions are elements of an
     // object or array literal, we need to perform intra-expression inferences early.
-    // Go: checker/inference.go:1313 inferFromIntraExpressionSites
+    // Go: checker/inference.go:1319 inferFromIntraExpressionSites
     pub fn infer_from_intra_expression_sites(&mut self, n: InferenceContextId) {
-        // PORT: Go ranges over the slice header taken at loop start; the clone
-        // keeps that behavior when inference appends new sites.
-        let sites = self
-            .inference_context(n)
-            .intra_expression_inference_sites()
-            .to_vec();
-        for site in sites {
-            let contextual_type = if is_method_declaration(site.node) {
+        if n.intra_expression_inference_sites().is_empty() {
+            return;
+        }
+        self.changes_older(n.time());
+        for site in n.intra_expression_inference_sites() {
+            let node = site.node();
+            let contextual_type = if is_method_declaration(node) {
                 self.get_contextual_type_for_object_literal_method(
-                    site.node,
+                    node,
                     ContextFlags::NO_CONSTRAINTS,
                 )
             } else {
-                self.get_contextual_type(site.node, ContextFlags::NO_CONSTRAINTS)
+                self.get_contextual_type(node, ContextFlags::NO_CONSTRAINTS)
             };
             if contextual_type.is_some() {
-                self.infer_types(n, site.t, contextual_type, InferencePriority::NONE, false);
+                self.infer_types(
+                    n.inferences(),
+                    site.t(),
+                    contextual_type,
+                    InferencePriority::NONE,
+                    false,
+                );
             }
         }
-        if let Some(rare) = &mut self.inference_context_mut(n).rare {
-            rare.intra_expression_inference_sites = Vec::new();
+        n.set_intra_expression_inference_sites(List::NIL);
+    }
+
+    // Go: checker/inference.go:1334 getInferredType
+    #[inline]
+    pub fn get_inferred_type(&mut self, n: InferenceContextId, index: usize) -> TypeId {
+        let inferred_type = self.get(n.inferences().get(index).inferred_type());
+        if inferred_type.is_some() {
+            return inferred_type;
+        }
+        self.compute_inferred_type(n, index)
+    }
+
+    /// The rest of `get_inferred_type`.
+    #[inline(never)]
+    fn compute_inferred_type(&mut self, n: InferenceContextId, index: usize) -> TypeId {
+        let inference = n.inferences().get(index);
+        if inference.type_parameter() == self.error_type {
+            return inference.type_parameter();
+        }
+        let slot = inference.inferred_type();
+        if self.is_closed(n) {
+            let frame = self.begin_fact(slot);
+            self.infer_type(n, index);
+            let inferred_type = self.get(slot);
+            return self.finish(frame, slot, inferred_type);
+        }
+        self.infer_type(n, index);
+        slot.published()
+    }
+
+    /// Go `inference.inferredType = t` in `getInferredType`. The constraint of
+    /// the type parameter can refer to the type before it is final.
+    fn set_inferred_type(&mut self, n: InferenceContextId, inference: InferenceInfo, t: TypeId) {
+        if self.is_closed(n) {
+            self.set_unfinished(inference.inferred_type(), t);
+        } else {
+            self.changes_older(n.time());
+            inference.inferred_type().init(t);
         }
     }
 
-    // Go: checker/inference.go:1328 getInferredType
-    pub fn get_inferred_type(&mut self, n: InferenceContextId, index: i32) -> TypeId {
-        let index = index as usize;
-        if self.inference_context(n).inferences[index]
-            .inferred_type
-            .is_nil()
-        {
-            let type_parameter = self.inference_context(n).inferences[index].type_parameter;
-            if type_parameter == self.error_type {
-                return type_parameter;
+    /// The body of Go `getInferredType`: sets the inferred type.
+    fn infer_type(&mut self, n: InferenceContextId, index: usize) {
+        let inference = n.inferences().get(index);
+        let type_parameter = inference.type_parameter();
+        let mut inferred_type = TypeId::NIL;
+        let mut fallback_type = TypeId::NIL;
+        let signature = n.signature();
+        if signature.is_some() {
+            let mut inferred_covariant_type = TypeId::NIL;
+            if !inference.candidates().is_empty() {
+                inferred_covariant_type = self.get_covariant_inference(inference, signature);
             }
-            let mut inferred_type = TypeId::NIL;
-            let mut fallback_type = TypeId::NIL;
-            let signature = self.inference_context(n).signature;
-            let n_flags = self.inference_context(n).flags;
-            if signature.is_some() {
-                let mut inferred_covariant_type = TypeId::NIL;
-                if !self.inference_context(n).inferences[index]
-                    .candidates()
-                    .is_empty()
-                {
-                    inferred_covariant_type = self.get_covariant_inference(n, index, signature);
-                }
-                let mut inferred_contravariant_type = TypeId::NIL;
-                if !self.inference_context(n).inferences[index]
-                    .contra_candidates()
-                    .is_empty()
-                {
-                    inferred_contravariant_type = self.get_contravariant_inference(n, index);
-                }
-                if inferred_covariant_type.is_some() || inferred_contravariant_type.is_some() {
-                    // If we have both co- and contra-variant inferences, we prefer the co-variant inference if it is not 'never',
-                    // all co-variant inferences are assignable to it (i.e. it isn't one of a conflicting set of candidates), it is
-                    // assignable to some contra-variant inference, and no other type parameter is constrained to this type parameter
-                    // and has inferences that would conflict. Otherwise, we prefer the contra-variant inference.
-                    // Similarly ignore co-variant `any` inference when both are available as almost everything is assignable to it
-                    // and it would spoil the overall inference.
-                    let prefer_covariant_type = inferred_covariant_type.is_some()
-                        && (inferred_contravariant_type.is_nil()
-                            || !self
-                                .ty(inferred_covariant_type)
-                                .flags
-                                .intersects(TypeFlags::NEVER | TypeFlags::ANY)
-                                && {
-                                    // PORT: perf. The snapshot (Go ranges over
-                                    // the slice) lives on the stack up to 8.
-                                    let contra_candidates: SmallVec<[TypeId; 8]> =
-                                        SmallVec::from_slice(
-                                            self.inference_context(n).inferences[index]
-                                                .contra_candidates(),
-                                        );
-                                    let mut some = false;
-                                    for t in contra_candidates {
-                                        if self.is_type_assignable_to(inferred_covariant_type, t) {
-                                            some = true;
-                                            break;
-                                        }
-                                    }
-                                    some
-                                }
-                                && {
-                                    let count = self.inference_context(n).inferences.len();
-                                    let mut every = true;
-                                    for j in 0..count {
-                                        let other_type_parameter =
-                                            self.inference_context(n).inferences[j].type_parameter;
-                                        let ok = j != index
-                                            && self.get_constraint_of_type_parameter(
-                                                other_type_parameter,
-                                            ) != type_parameter
-                                            || {
-                                                let other_candidates: SmallVec<[TypeId; 8]> =
-                                                    SmallVec::from_slice(
-                                                        self.inference_context(n).inferences[j]
-                                                            .candidates(),
-                                                    );
-                                                let mut all = true;
-                                                for t in other_candidates {
-                                                    if !self.is_type_assignable_to(
-                                                        t,
-                                                        inferred_covariant_type,
-                                                    ) {
-                                                        all = false;
-                                                        break;
-                                                    }
-                                                }
-                                                all
-                                            };
-                                        if !ok {
-                                            every = false;
-                                            break;
-                                        }
-                                    }
-                                    every
-                                });
-                    if prefer_covariant_type {
-                        inferred_type = inferred_covariant_type;
-                        fallback_type = inferred_contravariant_type;
-                    } else {
-                        inferred_type = inferred_contravariant_type;
-                        fallback_type = inferred_covariant_type;
-                    }
-                } else if n_flags.intersects(InferenceFlags::NO_DEFAULT) {
-                    // We use silentNeverType as the wildcard that signals no inferences.
-                    inferred_type = self.silent_never_type;
+            let mut inferred_contravariant_type = TypeId::NIL;
+            if !inference.contra_candidates().is_empty() {
+                inferred_contravariant_type = self.get_contravariant_inference(inference);
+            }
+            if inferred_covariant_type.is_some() || inferred_contravariant_type.is_some() {
+                // If we have both co- and contra-variant inferences, we prefer the co-variant inference if it is not 'never',
+                // all co-variant inferences are assignable to it (i.e. it isn't one of a conflicting set of candidates), it is
+                // assignable to some contra-variant inference, and no other type parameter is constrained to this type parameter
+                // and has inferences that would conflict. Otherwise, we prefer the contra-variant inference.
+                // Similarly ignore co-variant `any` inference when both are available as almost everything is assignable to it
+                // and it would spoil the overall inference.
+                let prefer_covariant_type = inferred_covariant_type.is_some()
+                    && (inferred_contravariant_type.is_nil()
+                        || !inferred_covariant_type
+                            .flags()
+                            .intersects(TypeFlags::NEVER | TypeFlags::ANY)
+                            && inference
+                                .contra_candidates()
+                                .into_iter()
+                                .any(|t| self.is_type_assignable_to(inferred_covariant_type, t))
+                            && n.inferences().iter().all(|other| {
+                                other != inference
+                                    && self.get_constraint_of_type_parameter(other.type_parameter())
+                                        != type_parameter
+                                    || other.candidates().into_iter().all(|t| {
+                                        self.is_type_assignable_to(t, inferred_covariant_type)
+                                    })
+                            }));
+                if prefer_covariant_type {
+                    inferred_type = inferred_covariant_type;
+                    fallback_type = inferred_contravariant_type;
                 } else {
-                    // Infer either the default or the empty object type when no inferences were
-                    // made. It is important to remember that in this case, inference still
-                    // succeeds, meaning there is no error for not having inference candidates. An
-                    // inference error only occurs when there are *conflicting* candidates, i.e.
-                    // candidates with no common supertype.
-                    let default_type = self.get_default_from_type_parameter(type_parameter);
-                    if default_type.is_some() {
-                        // Instantiate the default type. Any forward reference to a type
-                        // parameter should be instantiated to the empty object type.
-                        let backreference_mapper = self.new_backreference_mapper(n, index as i32);
-                        let non_fixing_mapper = self.inference_context(n).non_fixing_mapper;
-                        let mapper =
-                            self.merge_type_mappers(backreference_mapper, non_fixing_mapper);
-                        inferred_type = self.instantiate_type(default_type, mapper);
-                    }
+                    inferred_type = inferred_contravariant_type;
+                    fallback_type = inferred_covariant_type;
                 }
+            } else if n.flags().intersects(InferenceFlags::NO_DEFAULT) {
+                // We use silentNeverType as the wildcard that signals no inferences.
+                inferred_type = self.silent_never_type;
             } else {
-                inferred_type = self.get_type_from_inference(n, index);
+                // Infer either the default or the empty object type when no inferences were
+                // made. It is important to remember that in this case, inference still
+                // succeeds, meaning there is no error for not having inference candidates. An
+                // inference error only occurs when there are *conflicting* candidates, i.e.
+                // candidates with no common supertype.
+                let default_type = self.get_default_from_type_parameter(type_parameter);
+                if default_type.is_some() {
+                    // Instantiate the default type. Any forward reference to a type
+                    // parameter should be instantiated to the empty object type.
+                    let backreference_mapper = self.new_backreference_mapper(n, index);
+                    let mapper =
+                        self.merge_type_mappers(backreference_mapper, n.non_fixing_mapper());
+                    inferred_type = self.instantiate_type(default_type, mapper);
+                }
             }
-            self.inference_context_mut(n).inferences[index].inferred_type = inferred_type;
-            if self.inference_context(n).inferences[index]
-                .inferred_type
-                .is_nil()
+        } else {
+            inferred_type = self.get_type_from_inference(inference);
+        }
+        let t = if inferred_type.is_some() {
+            inferred_type
+        } else if n.flags().intersects(InferenceFlags::ANY_DEFAULT) {
+            self.any_type
+        } else {
+            self.unknown_type
+        };
+        self.set_inferred_type(n, inference, t);
+        let constraint = self.get_constraint_of_type_parameter(type_parameter);
+        if constraint.is_some() {
+            let instantiated_constraint = self.instantiate_type(constraint, n.non_fixing_mapper());
+            // A pure return type inference is still filtered in a recursive call resolution, whose result can become the type of the enclosing declaration.
+            // (ts#64530, Go N' inference.go:1393)
+            if inferred_type.is_some()
+                && (!n.flags().intersects(InferenceFlags::NO_CONSTRAINT_CHECKS)
+                    || inference.priority() == InferencePriority::RETURN_TYPE)
             {
-                let t = if n_flags.intersects(InferenceFlags::ANY_DEFAULT) {
-                    self.any_type
-                } else {
-                    self.unknown_type
-                };
-                self.inference_context_mut(n).inferences[index].inferred_type = t;
+                let constraint_with_this =
+                    self.get_type_with_this_argument(instantiated_constraint, inferred_type, false);
+                if self.compare_types_in(n, inferred_type, constraint_with_this) == Ternary::FALSE {
+                    let mut filtered_by_constraint = TypeId::NIL;
+                    if inference.priority() == InferencePriority::RETURN_TYPE {
+                        // If we have a pure return type inference, we may succeed by removing constituents of the inferred type
+                        // that aren't assignable to the constraint type (pure return type inferences are speculation anyway).
+                        filtered_by_constraint = self.map_type(
+                            inferred_type,
+                            &mut |c: &mut Checker, t: TypeId| -> TypeId {
+                                if c.compare_types_in(n, t, constraint_with_this) != Ternary::FALSE
+                                {
+                                    t
+                                } else {
+                                    c.never_type
+                                }
+                            },
+                        );
+                    }
+                    inferred_type = if filtered_by_constraint.is_some()
+                        && !filtered_by_constraint.flags().intersects(TypeFlags::NEVER)
+                    {
+                        filtered_by_constraint
+                    } else {
+                        TypeId::NIL
+                    };
+                }
             }
-            let constraint = self.get_constraint_of_type_parameter(type_parameter);
-            if constraint.is_some() {
-                let non_fixing_mapper = self.inference_context(n).non_fixing_mapper;
-                let instantiated_constraint = self.instantiate_type(constraint, non_fixing_mapper);
-                let compare_types = self.inference_context(n).compare_types.clone();
-                // A pure return type inference is still filtered in a recursive call resolution, whose result can become the type of the enclosing declaration.
-                // (ts#64530, Go N' inference.go:1393)
-                if inferred_type.is_some()
-                    && (!self
-                        .inference_context(n)
-                        .flags
-                        .intersects(InferenceFlags::NO_CONSTRAINT_CHECKS)
-                        || self.inference_context(n).inferences[index].priority
-                            == InferencePriority::RETURN_TYPE)
-                {
-                    let constraint_with_this = self.get_type_with_this_argument(
+            if inferred_type.is_nil() {
+                // If the fallback type satisfies the constraint, we pick it. Otherwise, we pick the constraint.
+                let fallback_satisfies = fallback_type.is_some() && {
+                    let fallback_with_this = self.get_type_with_this_argument(
                         instantiated_constraint,
-                        inferred_type,
+                        fallback_type,
                         false,
                     );
-                    if (*compare_types)(self, inferred_type, constraint_with_this, false)
-                        == Ternary::FALSE
-                    {
-                        let mut filtered_by_constraint = TypeId::NIL;
-                        if self.inference_context(n).inferences[index].priority
-                            == InferencePriority::RETURN_TYPE
-                        {
-                            // If we have a pure return type inference, we may succeed by removing constituents of the inferred type
-                            // that aren't assignable to the constraint type (pure return type inferences are speculation anyway).
-                            let cmp = compare_types.clone();
-                            filtered_by_constraint = self.map_type(
-                                inferred_type,
-                                &mut |c: &mut Checker, t: TypeId| -> TypeId {
-                                    if (*cmp)(c, t, constraint_with_this, false) != Ternary::FALSE {
-                                        t
-                                    } else {
-                                        c.never_type
-                                    }
-                                },
-                            );
-                        }
-                        inferred_type = if filtered_by_constraint.is_some()
-                            && !self
-                                .ty(filtered_by_constraint)
-                                .flags
-                                .intersects(TypeFlags::NEVER)
-                        {
-                            filtered_by_constraint
-                        } else {
-                            TypeId::NIL
-                        };
-                    }
-                }
-                if inferred_type.is_nil() {
-                    // If the fallback type satisfies the constraint, we pick it. Otherwise, we pick the constraint.
-                    let fallback_satisfies = fallback_type.is_some() && {
-                        let fallback_with_this = self.get_type_with_this_argument(
-                            instantiated_constraint,
-                            fallback_type,
-                            false,
-                        );
-                        (*compare_types)(self, fallback_type, fallback_with_this, false)
-                            != Ternary::FALSE
-                    };
-                    inferred_type = if fallback_satisfies {
-                        fallback_type
-                    } else {
-                        instantiated_constraint
-                    };
-                }
-                self.inference_context_mut(n).inferences[index].inferred_type = inferred_type;
+                    self.compare_types_in(n, fallback_type, fallback_with_this) != Ternary::FALSE
+                };
+                inferred_type = if fallback_satisfies {
+                    fallback_type
+                } else {
+                    instantiated_constraint
+                };
             }
-            self.clear_active_mapper_caches();
+            self.set_inferred_type(n, inference, inferred_type);
         }
-        self.inference_context(n).inferences[index].inferred_type
+        self.clear_active_mapper_caches();
     }
 
-    // Go: checker/inference.go:1418 getInferredTypes
-    pub fn get_inferred_types(&mut self, n: InferenceContextId) -> Vec<TypeId> {
-        let count = self.inference_context(n).inferences.len();
-        let mut result = vec![TypeId::NIL; count];
-        for i in 0..count {
-            result[i] = self.get_inferred_type(n, i as i32);
+    /// Go `n.compareTypes(source, target, false /*reportErrors*/)`.
+    fn compare_types_in(
+        &mut self,
+        n: InferenceContextId,
+        source: TypeId,
+        target: TypeId,
+    ) -> Ternary {
+        match n.compare_types() {
+            // The comparison that made `n` has ended, and its relater can be
+            // in use for another one, or in another thread.
+            TypeComparer::Related { kind, .. } if self.is_closed(n) => {
+                if self.is_type_related_to_kind(source, target, kind) {
+                    Ternary::TRUE
+                } else {
+                    Ternary::FALSE
+                }
+            }
+            compare_types => self.compare_types_by(compare_types, source, target, false),
         }
-        result
+    }
+
+    // Go: checker/inference.go:1424 getInferredTypes
+    pub fn get_inferred_types(&mut self, n: InferenceContextId) -> Vec<TypeId> {
+        (0..n.inferences().len())
+            .map(|i| self.get_inferred_type(n, i))
+            .collect()
     }
 
     /// `get_inferred_types` in a list that lives on the stack up to 4 types.
     /// PERF: for callers that only read the list.
     pub fn get_inferred_type_list(&mut self, n: InferenceContextId) -> SmallVec<[TypeId; 4]> {
-        let count = self.inference_context(n).inferences.len();
-        let mut result: SmallVec<[TypeId; 4]> = SmallVec::with_capacity(count);
-        for i in 0..count {
-            result.push(self.get_inferred_type(n, i as i32));
-        }
-        result
+        (0..n.inferences().len())
+            .map(|i| self.get_inferred_type(n, i))
+            .collect()
     }
 
-    // Go: checker/inference.go:1426 getMapperFromContext
+    // Go: checker/inference.go:1432 getMapperFromContext
     pub fn get_mapper_from_context(&self, n: InferenceContextId) -> MapperId {
         if n.is_nil() {
             return MapperId::NIL;
         }
-        self.inference_context(n).mapper
+        n.mapper()
     }
 
     // Return a type mapper that combines the context's return mapper with a mapper that erases any additional type parameters
     // to their inferences at the time of creation.
-    // Go: checker/inference.go:1435 createOuterReturnMapper
+    // Go: checker/inference.go:1441 createOuterReturnMapper
     pub fn create_outer_return_mapper(&mut self, context: InferenceContextId) -> MapperId {
-        if self
-            .inference_context(context)
-            .outer_return_mapper()
-            .is_nil()
-        {
+        if context.outer_return_mapper().is_nil() {
             let cloned = self.clone_inference_context(context, InferenceFlags::NONE);
-            let mut mapper = self.inference_context(cloned).mapper;
-            let return_mapper = self.inference_context(context).return_mapper();
-            if return_mapper.is_some() {
-                mapper = self.new_merged_type_mapper(return_mapper, mapper);
+            let mut mapper = cloned.mapper();
+            if context.return_mapper().is_some() {
+                mapper = self.new_merged_type_mapper(context.return_mapper(), mapper);
             }
-            self.inference_context_mut(context)
-                .rare_mut()
-                .outer_return_mapper = mapper;
+            self.changes_older(context.time());
+            context.set_outer_return_mapper(mapper);
         }
-        self.inference_context(context).outer_return_mapper()
+        context.outer_return_mapper()
     }
 
-    // Go: checker/inference.go:1446 getCovariantInference
+    // Go: checker/inference.go:1452 getCovariantInference
     pub fn get_covariant_inference(
         &mut self,
-        n: InferenceContextId,
-        inference: usize,
+        inference: InferenceInfo,
         signature: SignatureId,
     ) -> TypeId {
-        // PORT: perf. The candidate snapshot lives on the stack up to 8.
-        let (inference_candidates, type_parameter, top_level, is_fixed, priority) = {
-            let info = &self.inference_context(n).inferences[inference];
-            (
-                SmallVec::<[TypeId; 8]>::from_slice(info.candidates()),
-                info.type_parameter,
-                info.top_level,
-                info.is_fixed,
-                info.priority,
-            )
-        };
+        let type_parameter = inference.type_parameter();
         // Extract all object and array literal types and replace them with a single widened and normalized type.
-        let candidates = self.union_object_and_array_literal_candidates(&inference_candidates);
+        let candidates = self.union_object_and_array_literal_candidates(&inference.candidates());
         // We widen inferred literal types if
         // all inferences were made to top-level occurrences of the type parameter, and
         // the type parameter has no constraint or its constraint includes no primitive or literal types, and
@@ -1310,8 +1295,8 @@ impl Checker {
         let primitive_constraint = self.has_primitive_constraint(type_parameter)
             || self.is_const_type_variable(type_parameter, 0);
         let widen_literal_types = !primitive_constraint
-            && top_level
-            && (is_fixed
+            && inference.top_level()
+            && (inference.is_fixed()
                 || !self.is_type_parameter_at_top_level_in_return_type(signature, type_parameter));
         // PERF: the candidate lists are temporaries, so they live on the
         // stack up to 8 types.
@@ -1330,36 +1315,34 @@ impl Checker {
         };
         // If all inferences were made from a position that implies a combined result, infer a union type.
         // Otherwise, infer a common supertype.
-        let unwidened_type = if priority.intersects(InferencePriority::PRIORITY_IMPLIES_COMBINATION)
+        let unwidened_type = if inference
+            .priority()
+            .intersects(InferencePriority::PRIORITY_IMPLIES_COMBINATION)
         {
-            self.get_union_type_ex(&base_candidates, UnionReduction::SUBTYPE, None, TypeId::NIL)
+            self.get_union_type_ex(
+                &base_candidates,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            )
         } else {
             self.get_common_supertype(&base_candidates)
         };
         self.get_widened_type(unwidened_type)
     }
 
-    // Go: checker/inference.go:1475 getContravariantInference
-    pub fn get_contravariant_inference(
-        &mut self,
-        n: InferenceContextId,
-        inference: usize,
-    ) -> TypeId {
-        // PORT: perf. The candidate snapshot lives on the stack up to 8.
-        let (priority, contra_candidates) = {
-            let info = &self.inference_context(n).inferences[inference];
-            (
-                info.priority,
-                SmallVec::<[TypeId; 8]>::from_slice(info.contra_candidates()),
-            )
-        };
-        if priority.intersects(InferencePriority::PRIORITY_IMPLIES_COMBINATION) {
-            return self.get_intersection_type(&contra_candidates);
+    // Go: checker/inference.go:1481 getContravariantInference
+    pub fn get_contravariant_inference(&mut self, inference: InferenceInfo) -> TypeId {
+        if inference
+            .priority()
+            .intersects(InferencePriority::PRIORITY_IMPLIES_COMBINATION)
+        {
+            return self.get_intersection_type(&inference.contra_candidates());
         }
-        self.get_common_subtype(&contra_candidates)
+        self.get_common_subtype(&inference.contra_candidates())
     }
 
-    // Go: checker/inference.go:1482 unionObjectAndArrayLiteralCandidates
+    // Go: checker/inference.go:1488 unionObjectAndArrayLiteralCandidates
     pub fn union_object_and_array_literal_candidates(
         &mut self,
         candidates: &[TypeId],
@@ -1374,7 +1357,7 @@ impl Checker {
                 let literals_type = self.get_union_type_ex(
                     &object_literals,
                     UnionReduction::SUBTYPE,
-                    None,
+                    TypeAliasId::NIL,
                     TypeId::NIL,
                 );
                 let mut non_literal_types: SmallVec<[TypeId; 8]> = candidates
@@ -1389,11 +1372,11 @@ impl Checker {
         SmallVec::from_slice(candidates)
     }
 
-    // Go: checker/inference.go:1494 hasPrimitiveConstraint
+    // Go: checker/inference.go:1500 hasPrimitiveConstraint
     pub fn has_primitive_constraint(&mut self, t: TypeId) -> bool {
         let mut constraint = self.get_constraint_of_type_parameter(t);
         if constraint.is_some() {
-            if self.ty(constraint).flags.intersects(TypeFlags::CONDITIONAL) {
+            if constraint.flags().intersects(TypeFlags::CONDITIONAL) {
                 constraint = self.get_default_constraint_of_conditional_type(constraint);
             }
             return self.maybe_type_of_kind(
@@ -1407,24 +1390,19 @@ impl Checker {
         false
     }
 
-    // Go: checker/inference.go:1505 isTypeParameterAtTopLevel
+    // Go: checker/inference.go:1511 isTypeParameterAtTopLevel
     pub fn is_type_parameter_at_top_level(&mut self, t: TypeId, tp: TypeId, depth: i32) -> bool {
         if t == tp {
             return true;
         }
-        if self
-            .ty(t)
-            .flags
-            .intersects(TypeFlags::UNION_OR_INTERSECTION)
-        {
-            for i in 0..self.ty(t).types().len() {
-                let u = self.type_at(t, i);
+        if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            for u in t.types() {
                 if self.is_type_parameter_at_top_level(u, tp, depth) {
                     return true;
                 }
             }
         }
-        if depth < 3 && self.ty(t).flags.intersects(TypeFlags::CONDITIONAL) {
+        if depth < 3 && t.flags().intersects(TypeFlags::CONDITIONAL) {
             let true_type = self.get_true_type_from_conditional_type(t);
             if self.is_type_parameter_at_top_level(true_type, tp, depth + 1) {
                 return true;
@@ -1437,7 +1415,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/inference.go:1513 isTypeParameterAtTopLevelInReturnType
+    // Go: checker/inference.go:1519 isTypeParameterAtTopLevelInReturnType
     pub fn is_type_parameter_at_top_level_in_return_type(
         &mut self,
         signature: SignatureId,
@@ -1445,56 +1423,45 @@ impl Checker {
     ) -> bool {
         let type_predicate = self.get_type_predicate_of_signature(signature);
         if type_predicate.is_some() {
-            let pt = self.pred(type_predicate).t;
+            let pt = type_predicate.type_();
             return pt.is_some() && self.is_type_parameter_at_top_level(pt, type_parameter, 0);
         }
         let return_type = self.get_return_type_of_signature(signature);
         self.is_type_parameter_at_top_level(return_type, type_parameter, 0)
     }
 
-    // Go: checker/inference.go:1521 getTypeFromInference
-    pub fn get_type_from_inference(&mut self, n: InferenceContextId, inference: usize) -> TypeId {
-        // PORT: perf. The candidate snapshots live on the stack up to 8.
-        let (candidates, contra_candidates) = {
-            let info = &self.inference_context(n).inferences[inference];
-            (
-                SmallVec::<[TypeId; 8]>::from_slice(info.candidates()),
-                SmallVec::<[TypeId; 8]>::from_slice(info.contra_candidates()),
-            )
-        };
-        if !candidates.is_empty() {
-            return self.get_union_type_ex(&candidates, UnionReduction::SUBTYPE, None, TypeId::NIL);
+    // Go: checker/inference.go:1527 getTypeFromInference
+    pub fn get_type_from_inference(&mut self, inference: InferenceInfo) -> TypeId {
+        if !inference.candidates().is_empty() {
+            return self.get_union_type_ex(
+                &inference.candidates(),
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
         }
-        if !contra_candidates.is_empty() {
-            return self.get_intersection_type(&contra_candidates);
+        if !inference.contra_candidates().is_empty() {
+            return self.get_intersection_type(&inference.contra_candidates());
         }
         TypeId::NIL
     }
 
-    // PORT: Go package function that returns a nil-able `*InferenceInfo`. It
-    // reads inference data, so it is a `Checker` method returning the index
-    // into `inference_contexts[n.inferences].inferences`, or `None` for nil.
-    // `InferenceState::inferences` is the `InferenceContextId` whose list Go
-    // passes to `inferTypes`.
-    // Go: checker/inference.go:1531 getInferenceInfoForType
-    pub fn get_inference_info_for_type(&self, n: &InferenceState, t: TypeId) -> Option<usize> {
-        if self.ty(t).flags.intersects(TypeFlags::TYPE_VARIABLE) {
+    // Go: checker/inference.go:1537 getInferenceInfoForType
+    pub fn get_inference_info_for_type(&self, n: &InferenceState, t: TypeId) -> InferenceInfo {
+        if t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
+            self.infer_memo.ask();
             let t = self.get_non_distributed_type_parameter(t);
-            for (i, inference) in self
-                .inference_context(n.inferences)
-                .inferences
-                .iter()
-                .enumerate()
-            {
-                if t == inference.type_parameter {
-                    return Some(i);
+            for inference in n.inferences.iter() {
+                if t == inference.type_parameter() {
+                    self.infer_memo.found.update(|found| found.wrapping_add(1));
+                    return inference;
                 }
             }
         }
-        None
+        InferenceInfo::NIL
     }
 
-    // Go: checker/inference.go:1543 getCommonSupertype
+    // Go: checker/inference.go:1549 getCommonSupertype
     pub fn get_common_supertype(&mut self, types: &[TypeId]) -> TypeId {
         if types.len() == 1 {
             return types[0];
@@ -1506,7 +1473,7 @@ impl Checker {
                 .iter()
                 .map(|&t| {
                     self.filter_type(t, &mut |c: &mut Checker, u: TypeId| {
-                        !c.ty(u).flags.intersects(TypeFlags::NULLABLE)
+                        !u.flags().intersects(TypeFlags::NULLABLE)
                     })
                 })
                 .collect();
@@ -1529,7 +1496,7 @@ impl Checker {
         self.get_nullable_type(supertype, flags)
     }
 
-    // Go: checker/inference.go:1570 getSingleCommonSupertype
+    // Go: checker/inference.go:1576 getSingleCommonSupertype
     pub fn get_single_common_supertype(&mut self, types: &[TypeId]) -> TypeId {
         // First, find the leftmost type for which no type to the right is a strict supertype, and if that
         // type is a strict supertype of all other candidates, return it. Otherwise, return the leftmost type
@@ -1548,7 +1515,7 @@ impl Checker {
         self.find_leftmost_type(types, Checker::is_type_subtype_of)
     }
 
-    // Go: checker/inference.go:1581 findLeftmostType
+    // Go: checker/inference.go:1587 findLeftmostType
     pub fn find_leftmost_type(
         &mut self,
         types: &[TypeId],
@@ -1564,7 +1531,7 @@ impl Checker {
     }
 
     // Return the leftmost type for which no type to the right is a subtype.
-    // Go: checker/inference.go:1592 getCommonSubtype
+    // Go: checker/inference.go:1598 getCommonSubtype
     pub fn get_common_subtype(&mut self, types: &[TypeId]) -> TypeId {
         let mut subtype = TypeId::NIL;
         for &t in types {
@@ -1575,24 +1542,24 @@ impl Checker {
         subtype
     }
 
-    // Go: checker/inference.go:1602 getCombinedTypeFlags
+    // Go: checker/inference.go:1608 getCombinedTypeFlags
     pub fn get_combined_type_flags(&self, types: &[TypeId]) -> TypeFlags {
         let mut flags = TypeFlags::NONE;
         for &t in types {
-            if self.ty(t).flags.intersects(TypeFlags::UNION) {
-                flags |= self.get_combined_type_flags(self.ty(t).types());
+            if t.flags().intersects(TypeFlags::UNION) {
+                flags |= self.get_combined_type_flags(&t.types());
             } else {
-                flags |= self.ty(t).flags;
+                flags |= t.flags();
             }
         }
         flags
     }
 
-    // Go: checker/inference.go:1614 literalTypesWithSameBaseType
+    // Go: checker/inference.go:1620 literalTypesWithSameBaseType
     pub fn literal_types_with_same_base_type(&mut self, types: &[TypeId]) -> bool {
         let mut common_base_type = TypeId::NIL;
         for &t in types {
-            if !self.ty(t).flags.intersects(TypeFlags::NEVER) {
+            if !t.flags().intersects(TypeFlags::NEVER) {
                 let base_type = self.get_base_type_of_literal_type(t);
                 if common_base_type.is_nil() {
                     common_base_type = base_type;
@@ -1605,125 +1572,123 @@ impl Checker {
         true
     }
 
-    // Go: checker/inference.go:1630 isFromInferenceBlockedSource
+    // Go: checker/inference.go:1636 isFromInferenceBlockedSource
     pub fn is_from_inference_blocked_source(&self, t: TypeId) -> bool {
         // PERF: the skip set is empty outside the language service, and then
         // no declaration is in it. The reads below have no side effects.
         if self.skip_direct_inference_nodes.is_empty() {
             return false;
         }
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         symbol.is_some()
-            && self
-                .sym(symbol)
-                .declarations
+            && symbol
+                .declarations()
                 .iter()
                 .any(|&d| self.is_skip_direct_inference_node(d))
     }
 
-    // Go: checker/inference.go:1634 isSkipDirectInferenceNode
+    // Go: checker/inference.go:1640 isSkipDirectInferenceNode
+    // PERF: each checked expression asks, and the set is empty outside the
+    // language service.
+    #[inline(always)]
     pub fn is_skip_direct_inference_node(&self, node: Node) -> bool {
-        self.skip_direct_inference_nodes.contains(&node)
+        !self.skip_direct_inference_nodes.is_empty()
+            && self.skip_direct_inference_nodes.contains(&node)
     }
 }
 
-// Go: checker/inference.go:1638 newInferenceInfo
-pub fn new_inference_info(type_parameter: TypeId) -> InferenceInfo {
-    InferenceInfo {
-        type_parameter,
-        priority: InferencePriority::MAX_VALUE,
-        top_level: true,
-        implied_arity: -1,
-        ..InferenceInfo::default()
-    }
+// Go: checker/inference.go:1644 newInferenceInfo
+/// PORT: fills `info`, which is a part of a list.
+fn init_inference_info(info: InferenceInfo, type_parameter: TypeId) {
+    info.set_type_parameter(type_parameter);
+    info.set_priority(InferencePriority::MAX_VALUE);
+    info.set_top_level(true);
+    info.set_implied_arity(-1);
 }
 
-// Go: checker/inference.go:1642 cloneInferenceInfo
-pub fn clone_inference_info(info: &InferenceInfo) -> InferenceInfo {
-    InferenceInfo {
-        type_parameter: info.type_parameter,
-        candidate_lists: info.candidate_lists.clone(),
-        first_candidate: info.first_candidate,
-        first_is_contra: info.first_is_contra,
-        inferred_type: info.inferred_type,
-        priority: info.priority,
-        top_level: info.top_level,
-        is_fixed: info.is_fixed,
-        implied_arity: info.implied_arity,
+// Go: checker/inference.go:1648 cloneInferenceInfo
+/// PORT: makes `to`, which is a part of a list, a clone of `from`.
+pub(super) fn clone_inference_info(heap: &Bump, to: InferenceInfo, from: InferenceInfo) {
+    to.set_type_parameter(from.type_parameter());
+    for t in from.candidates() {
+        to.add_candidate(heap, t, false);
     }
+    for t in from.contra_candidates() {
+        to.add_candidate(heap, t, true);
+    }
+    to.inferred_type().init(from.inferred_type().published());
+    to.set_priority(from.priority());
+    to.set_top_level(from.top_level());
+    to.set_is_fixed(from.is_fixed());
+    to.set_implied_arity(from.implied_arity());
 }
 
-impl Checker {
-    // PORT: Go package function over `[]*InferenceInfo`; takes the context
-    // that owns the list.
-    // Go: checker/inference.go:1655 clearCachedInferences
-    pub fn clear_cached_inferences(&mut self, inferences: InferenceContextId) {
-        for inference in &mut self.inference_context_mut(inferences).inferences {
-            if !inference.is_fixed {
-                inference.inferred_type = TypeId::NIL;
-            }
-        }
-    }
+// Go: checker/inference.go:1669 hasInferenceCandidates
+pub fn has_inference_candidates(info: InferenceInfo) -> bool {
+    !info.candidates().is_empty() || !info.contra_candidates().is_empty()
+}
 
-    // PORT: Go package function over one `*InferenceInfo`; takes
-    // (context, index).
-    // Go: checker/inference.go:1663 hasInferenceCandidates
-    pub fn has_inference_candidates(&self, n: InferenceContextId, info: usize) -> bool {
-        let info = &self.inference_context(n).inferences[info];
-        !info.candidates().is_empty() || !info.contra_candidates().is_empty()
-    }
-
-    // Go: checker/inference.go:1667 hasInferenceCandidatesOrDefault
-    pub fn has_inference_candidates_or_default(&self, n: InferenceContextId, info: usize) -> bool {
-        self.has_inference_candidates(n, info)
-            || has_type_parameter_default(
-                self,
-                self.inference_context(n).inferences[info].type_parameter,
-            )
-    }
+// Go: checker/inference.go:1673 hasInferenceCandidatesOrDefault
+pub fn has_inference_candidates_or_default(info: InferenceInfo) -> bool {
+    has_inference_candidates(info) || has_type_parameter_default(info.type_parameter())
 }
 
 // PORT: Go package function `hasTypeParameterDefault` in inference.go has the
 // same name as the method `(*Checker).hasTypeParameterDefault`
 // (checker.go:21847, `Checker::has_type_parameter_default`). It is a free
-// function that takes the checker for type and symbol data, so the two
-// names do not collide.
-// Go: checker/inference.go:1671 hasTypeParameterDefault
-pub fn has_type_parameter_default(c: &Checker, tp: TypeId) -> bool {
-    let symbol = c.ty(tp).symbol;
-    if symbol.is_some() {
-        for &d in &c.sym(symbol).declarations {
-            if is_type_parameter_declaration(d) && d.default_type().is_some() {
-                return true;
-            }
-        }
-    }
-    false
+// function, so the two names do not collide.
+// Go: checker/inference.go:1677 hasTypeParameterDefault
+pub fn has_type_parameter_default(tp: TypeId) -> bool {
+    tp.symbol()
+        .declarations()
+        .iter()
+        .any(|&d| is_type_parameter_declaration(d) && d.default_type().is_some())
+}
+
+// Go: checker/inference.go:1688 hasOverlappingInferences
+pub fn has_overlapping_inferences(a: Inferences, b: Inferences) -> bool {
+    a.iter()
+        .zip(b.iter())
+        .any(|(a, b)| has_inference_candidates(a) && has_inference_candidates(b))
 }
 
 impl Checker {
-    // PORT: Go package function over two `[]*InferenceInfo`; takes the
-    // contexts that own the lists.
-    // Go: checker/inference.go:1682 hasOverlappingInferences
-    pub fn has_overlapping_inferences(&self, a: InferenceContextId, b: InferenceContextId) -> bool {
-        for i in 0..self.inference_context(a).inferences.len() {
-            if self.has_inference_candidates(a, i) && self.has_inference_candidates(b, i) {
-                return true;
+    // Go: checker/inference.go:1661 clearCachedInferences
+    /// Each change of a candidate, a priority or a fixed inference is here.
+    #[inline]
+    pub fn clear_cached_inferences(&mut self, inferences: Inferences) {
+        self.changes_inferences(inferences);
+        for inference in inferences.iter() {
+            if !inference.is_fixed() {
+                inference.inferred_type().init(TypeId::NIL);
             }
         }
-        false
     }
 
-    // PORT: Go stores the same `*InferenceInfo` in both lists. Rust copies the
-    // value. Go callers drop the source list right after the merge, so no
-    // later write can observe the difference.
-    // Go: checker/inference.go:1691 mergeInferences
-    pub fn merge_inferences(&mut self, target: InferenceContextId, source: InferenceContextId) {
-        for i in 0..self.inference_context(target).inferences.len() {
-            if !self.has_inference_candidates(target, i) && self.has_inference_candidates(source, i)
-            {
-                let info = self.inference_context(source).inferences[i].clone();
-                self.inference_context_mut(target).inferences[i] = info;
+    /// See `changes_older`: another computation can have made `inferences`.
+    #[inline]
+    fn changes_inferences(&mut self, inferences: Inferences) {
+        if self.has_frames() {
+            self.changes_context(inferences.context());
+        }
+    }
+
+    #[inline(never)]
+    fn changes_context(&mut self, context: InferenceContextId) {
+        if context.is_some() {
+            self.changes_older(context.time());
+        }
+    }
+
+    // Go: checker/inference.go:1697 mergeInferences
+    // PORT: Go stores the same `*InferenceInfo` in both lists. The infos are
+    // parts of their list, so this one gets a clone. The one caller of Go
+    // drops the source list after the merge.
+    pub fn merge_inferences(&mut self, target: Inferences, source: Inferences) {
+        self.changes_inferences(target);
+        for (target, source) in target.iter().zip(source.iter()) {
+            if !has_inference_candidates(target) && has_inference_candidates(source) {
+                clone_inference_info(&self.inference_heap, target, source);
             }
         }
     }

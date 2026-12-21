@@ -13,7 +13,7 @@
 //! Blocked (private Rust items in `src/frontend/vfs/vfsmatch.rs`):
 //! `TestGetBasePathsCaseSensitivity` (`get_base_paths`), and the
 //! `TestGlobPatternInternals` subtests that call `nextPathPartParts`
-//! (`next_path_part_parts`) or `ensureTrailingSlash` (`ensure_trailing_slash`).
+//! (`next_path_part_parts`).
 
 use std::fmt::Debug;
 use std::rc::Rc;
@@ -52,7 +52,7 @@ impl Check {
     }
 }
 
-// Go: vfsmatch_test.go:135 readDirTestCase
+// Go: vfsmatch_test.go:137 readDirTestCase
 struct ReadDirTestCase {
     name: &'static str,
     host: fn() -> Rc<dyn Fs>,
@@ -81,7 +81,7 @@ impl Default for ReadDirTestCase {
     }
 }
 
-// Go: vfsmatch_test.go:147 runReadDirectoryCase
+// Go: vfsmatch_test.go:149 runReadDirectoryCase
 fn run_read_directory_case(tc: &ReadDirTestCase) -> Vec<String> {
     let current_dir = if tc.current_dir.is_empty() {
         "/"
@@ -121,7 +121,7 @@ fn run_cases(test: &str, cases: Vec<ReadDirTestCase>) {
     failures.finish();
 }
 
-// Go: vfsmatch_test.go:16 caseInsensitiveHost
+// Go: vfsmatch_test.go:18 caseInsensitiveHost
 fn case_insensitive_host() -> Rc<dyn Fs> {
     from_map(
         vec![
@@ -153,7 +153,7 @@ fn case_insensitive_host() -> Rc<dyn Fs> {
     )
 }
 
-// Go: vfsmatch_test.go:45 caseSensitiveHost
+// Go: vfsmatch_test.go:47 caseSensitiveHost
 fn case_sensitive_host() -> Rc<dyn Fs> {
     from_map(
         vec![
@@ -184,7 +184,7 @@ fn case_sensitive_host() -> Rc<dyn Fs> {
     )
 }
 
-// Go: vfsmatch_test.go:73 commonFoldersHost
+// Go: vfsmatch_test.go:75 commonFoldersHost
 fn common_folders_host() -> Rc<dyn Fs> {
     from_map(
         vec![
@@ -201,7 +201,7 @@ fn common_folders_host() -> Rc<dyn Fs> {
     )
 }
 
-// Go: vfsmatch_test.go:87 dottedFoldersHost
+// Go: vfsmatch_test.go:89 dottedFoldersHost
 fn dotted_folders_host() -> Rc<dyn Fs> {
     from_map(
         vec![
@@ -218,7 +218,7 @@ fn dotted_folders_host() -> Rc<dyn Fs> {
     )
 }
 
-// Go: vfsmatch_test.go:101 mixedExtensionHost
+// Go: vfsmatch_test.go:103 mixedExtensionHost
 fn mixed_extension_host() -> Rc<dyn Fs> {
     from_map(
         vec![
@@ -238,7 +238,7 @@ fn mixed_extension_host() -> Rc<dyn Fs> {
     )
 }
 
-// Go: vfsmatch_test.go:118 sameNamedDeclarationsHost
+// Go: vfsmatch_test.go:120 sameNamedDeclarationsHost
 fn same_named_declarations_host() -> Rc<dyn Fs> {
     from_map(
         vec![
@@ -259,7 +259,7 @@ fn same_named_declarations_host() -> Rc<dyn Fs> {
     )
 }
 
-// Go: vfsmatch_test.go:165 TestReadDirectory
+// Go: vfsmatch_test.go:170 TestReadDirectory
 #[test]
 fn test_read_directory() {
     let cases: Vec<ReadDirTestCase> = vec![
@@ -1149,7 +1149,7 @@ fn test_read_directory() {
     run_cases("TestReadDirectory", cases);
 }
 
-// Go: vfsmatch_test.go:771 TestReadDirectoryEdgeCases
+// Go: vfsmatch_test.go:779 TestReadDirectoryEdgeCases
 #[test]
 fn test_read_directory_edge_cases() {
     let cases: Vec<ReadDirTestCase> = vec![
@@ -1280,7 +1280,7 @@ fn test_read_directory_edge_cases() {
     run_cases("TestReadDirectoryEdgeCases", cases);
 }
 
-// Go: vfsmatch_test.go:859 TestReadDirectoryEmptyIncludes
+// Go: vfsmatch_test.go:867 TestReadDirectoryEmptyIncludes
 #[test]
 fn test_read_directory_empty_includes() {
     let cases: Vec<ReadDirTestCase> = vec![ReadDirTestCase {
@@ -1304,7 +1304,7 @@ fn test_read_directory_empty_includes() {
     run_cases("TestReadDirectoryEmptyIncludes", cases);
 }
 
-// Go: vfsmatch_test.go:893 TestReadDirectorySymlinkCycle
+// Go: vfsmatch_test.go:901 TestReadDirectorySymlinkCycle
 #[test]
 fn test_read_directory_symlink_cycle() {
     let cases: Vec<ReadDirTestCase> = vec![ReadDirTestCase {
@@ -1736,7 +1736,7 @@ fn test_read_directory_matches_type_script_baselines() {
     run_cases("TestReadDirectoryMatchesTypeScriptBaselines", cases);
 }
 
-// Go: vfsmatch_test.go:1200 TestReadDirectoryWithExtendedDynamicRoot (ts#64544)
+// Go: vfsmatch_test.go:932 TestReadDirectoryWithExtendedDynamicRoot (ts#64544)
 #[test]
 fn test_read_directory_with_extended_dynamic_root() {
     const PACKAGE_DIRECTORY: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg";
@@ -1762,7 +1762,7 @@ fn test_read_directory_with_extended_dynamic_root() {
     assert_eq!(got, vec![format!("{PACKAGE_DIRECTORY}/value.d.ts")]);
 }
 
-// Go: vfsmatch_test.go:1219 TestReadDirectoryDynamicRootUsesCaseSensitivePatterns (ts#64159)
+// Go: vfsmatch_test.go:951 TestReadDirectoryDynamicRootUsesCaseSensitivePatterns (ts#64159)
 // PORT: Go wraps the case-sensitive map FS in `caseInsensitiveMatchFS`
 // (vfsmatch_test.go:1253); here `wrapvfs_wrap` replaces only its case
 // sensitivity.
@@ -1796,7 +1796,7 @@ fn test_read_directory_dynamic_root_uses_case_sensitive_patterns() {
     assert_eq!(got, vec![format!("{ROOT}/Foo/a.ts")]);
 }
 
-// Go: vfsmatch_test.go:1238 TestDynamicAbsoluteGlobUsesCaseSensitivePattern (ts#64544)
+// Go: vfsmatch_test.go:970 TestDynamicAbsoluteGlobUsesCaseSensitivePattern (ts#64544)
 #[test]
 fn test_dynamic_absolute_glob_uses_case_sensitive_pattern() {
     const ROOT: &str = "^/~ts-uri~/custom/ts-nul-authority";
@@ -1811,7 +1811,7 @@ fn test_dynamic_absolute_glob_uses_case_sensitive_pattern() {
     assert!(!matcher.match_string(&format!("{ROOT}/foo/a.ts")));
 }
 
-// Go: vfsmatch_test.go:740 TestIsImplicitGlob
+// Go: vfsmatch_test.go:748 TestIsImplicitGlob
 #[test]
 fn test_is_implicit_glob() {
     let tests = [
@@ -1833,7 +1833,7 @@ fn test_is_implicit_glob() {
     failures.finish();
 }
 
-// Go: vfsmatch_test.go:1195 TestSpecMatcher
+// Go: vfsmatch_test.go:994 TestSpecMatcher
 #[test]
 fn test_spec_matcher() {
     let cases: &[(&str, &[&str], Usage, bool, &[&str], &[&str])] = &[
@@ -1918,7 +1918,7 @@ fn check_match_string(test: &str, cases: &[(&str, &[&str], Usage, &[&str], &[boo
     failures.finish();
 }
 
-// Go: vfsmatch_test.go:1271 TestSpecMatcher_MatchString
+// Go: vfsmatch_test.go:1070 TestSpecMatcher_MatchString
 #[test]
 fn test_spec_matcher_match_string() {
     check_match_string(
@@ -1953,7 +1953,7 @@ fn test_spec_matcher_match_string() {
     );
 }
 
-// Go: vfsmatch_test.go:1325 TestSingleSpecMatcher_MatchString
+// Go: vfsmatch_test.go:1124 TestSingleSpecMatcher_MatchString
 #[test]
 fn test_single_spec_matcher_match_string() {
     check_match_string(
@@ -1977,7 +1977,7 @@ fn test_single_spec_matcher_match_string() {
     );
 }
 
-// Go: vfsmatch_test.go:1370 TestSpecMatchers_MatchIndex
+// Go: vfsmatch_test.go:1169 TestSpecMatchers_MatchIndex
 #[test]
 fn test_spec_matchers_match_index() {
     let cases: &[(&str, &[&str], Usage, &[&str], &[i32])] = &[
@@ -2015,7 +2015,7 @@ fn test_spec_matchers_match_index() {
     failures.finish();
 }
 
-// Go: vfsmatch_test.go:1415 TestSingleSpecMatcher
+// Go: vfsmatch_test.go:1214 TestSingleSpecMatcher
 #[test]
 fn test_single_spec_matcher() {
     // simple spec
@@ -2042,7 +2042,7 @@ fn test_single_spec_matcher() {
     }
 }
 
-// Go: vfsmatch_test.go:1476 TestSpecMatchers
+// Go: vfsmatch_test.go:1275 TestSpecMatchers
 #[test]
 fn test_spec_matchers() {
     // multiple specs return correct index
@@ -2074,7 +2074,7 @@ fn compile(spec: &str) -> ts_goport::frontend::vfs::SpecMatcher {
         .unwrap_or_else(|| panic!("compileGlobPattern({spec:?}) not ok"))
 }
 
-// Go: vfsmatch_test.go:1532 TestGlobPatternInternals (the subtests that do
+// Go: vfsmatch_test.go:1331 TestGlobPatternInternals (the subtests that do
 // not need a private item)
 #[test]
 fn test_glob_pattern_internals() {
@@ -2104,7 +2104,7 @@ fn test_glob_pattern_internals() {
     assert!(has(&got, "/dev/node_modules/pkg/index.ts"), "{got:?}");
 }
 
-// Go: vfsmatch_test.go:1695 TestMatchSegmentsEdgeCases
+// Go: vfsmatch_test.go:1478 TestMatchSegmentsEdgeCases
 #[test]
 fn test_match_segments_edge_cases() {
     let check = |spec: &str, yes: &[&str], no: &[&str]| {
@@ -2175,7 +2175,7 @@ fn match_files_dev(host: &Rc<dyn Fs>, includes: &[&str]) -> Vec<String> {
     )
 }
 
-// Go: vfsmatch_test.go:1863 TestReadDirectoryConsecutiveSlashes
+// Go: vfsmatch_test.go:1646 TestReadDirectoryConsecutiveSlashes
 #[test]
 fn test_read_directory_consecutive_slashes() {
     let host = from_map([("/dev/a.ts", ""), ("/dev/x/b.ts", "")], false);
@@ -2185,7 +2185,7 @@ fn test_read_directory_consecutive_slashes() {
     assert!(has(&got, "/dev/x/b.ts"));
 }
 
-// Go: vfsmatch_test.go:1879 TestGlobPatternLiteralWithPackageFolders
+// Go: vfsmatch_test.go:1662 TestGlobPatternLiteralWithPackageFolders
 #[test]
 fn test_glob_pattern_literal_with_package_folders() {
     // wildcard skips package folders

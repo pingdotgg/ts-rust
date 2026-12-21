@@ -29,7 +29,6 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::mem::ManuallyDrop;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
@@ -39,8 +38,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use rustc_hash::FxHashMap;
 
 use crate::core::go_panic;
@@ -50,6 +47,7 @@ use crate::execute::tsc::compile::{Writer, write_str};
 // `scanner_util::GO_STRING_MARKER`); the OS gets their Go bytes (`os_path`).
 use crate::frontend::vfs::osvfs::{filepath_clean, os_mkdir_all, os_path};
 use crate::fswatch::syscall::io_error_text;
+use crate::gostd::compress::gzip;
 use crate::gostd::{GoError, errors};
 
 // Go: pprof/pprof.go:19 makeProfileDir (ts#64832)
@@ -67,19 +65,18 @@ fn make_profile_dir(profile_dir: &str) -> Result<(), GoError> {
     Ok(())
 }
 
-// Go: pprof/pprof.go:29 ProfileSession
-// PORT: `cpu_file` is `None` after Go `p.cpuFile.Close()`. `cpu_profile`
-// is the state of the Go `runtime/pprof` goroutine `profileWriter` (see
-// `start_cpu_profile`).
+// Go: pprof/pprof.go:38 ProfileSession
+// PORT: `cpu_profile` is the state of the Go `runtime/pprof` goroutine
+// `profileWriter` (see `start_cpu_profile`).
 pub struct ProfileSession {
     cpu_file_path: String,
     mem_file_path: String,
-    cpu_file: Option<File>,
+    cpu_file: File,
     log_writer: Writer,
-    cpu_profile: Option<ProfileBuilder>,
+    cpu_profile: ProfileBuilder,
 }
 
-// Go: pprof/pprof.go:37 BeginProfiling (ts#64832)
+// Go: pprof/pprof.go:47 BeginProfiling (ts#64832)
 // BeginProfiling starts CPU and memory profiling, writing the profiles to the specified directory.
 // PORT: Go `panic(err)` is `go_panic` with the Go error text.
 #[must_use]
@@ -104,22 +101,19 @@ pub fn begin_profiling(profile_dir: &str, log_writer: Writer) -> ProfileSession 
     ProfileSession {
         cpu_file_path: cpu_profile_path,
         mem_file_path: mem_profile_path,
-        cpu_file: Some(cpu_file),
+        cpu_file,
         log_writer,
-        cpu_profile: Some(cpu_profile),
+        cpu_profile,
     }
 }
 
 impl ProfileSession {
-    // Go: pprof/pprof.go:63 Stop
-    // PORT: only `Drop` calls it (Go `defer profileSession.Stop()`).
-    fn stop(&mut self) {
+    // Go: pprof/pprof.go:75 Stop
+    pub fn stop(self) {
         // Go: pprof.StopCPUProfile()
-        if let (Some(cpu_profile), Some(cpu_file)) = (self.cpu_profile.take(), &self.cpu_file) {
-            stop_cpu_profile(cpu_profile, cpu_file);
-        }
+        stop_cpu_profile(self.cpu_profile, &self.cpu_file);
         // Go: p.cpuFile.Close()
-        self.cpu_file = None;
+        drop(self.cpu_file);
 
         if !self.mem_file_path.is_empty() {
             let mem_file = os_create(&self.mem_file_path);
@@ -142,15 +136,6 @@ impl ProfileSession {
     }
 }
 
-// PORT: Go `defer profileSession.Stop()`. The callers keep the session
-// in a local, so it stops when they return, and also when they panic,
-// as a Go defer does.
-impl Drop for ProfileSession {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
 // Go: os.Create (O_RDWR|O_CREATE|O_TRUNC, 0o666), then `panic(err)`.
 fn os_create(name: &str) -> File {
     match create(name) {
@@ -159,18 +144,15 @@ fn os_create(name: &str) -> File {
     }
 }
 
-// Go: pprof/pprof.go:83 CPUProfiler
+// Go: pprof/pprof.go:100 CPUProfiler
 // CPUProfiler manages on-demand CPU profiling.
-// PORT: the session is `ManuallyDrop` because a Go session that nobody
-// stops stays open: a `CPUProfiler` that drops while profiling must not
-// stop the profile (`ProfileSession` stops when it drops).
 #[derive(Default)]
 pub struct CpuProfiler {
-    mu: Mutex<Option<ManuallyDrop<ProfileSession>>>,
+    mu: Mutex<Option<ProfileSession>>,
 }
 
 impl CpuProfiler {
-    // Go: pprof/pprof.go:89 StartCPUProfile (ts#64832)
+    // Go: pprof/pprof.go:106 StartCPUProfile (ts#64832)
     // StartCPUProfile starts CPU profiling, writing to the specified directory when stopped.
     pub fn start_cpu_profile(&self, profile_dir: &str) -> Result<(), GoError> {
         let mut session = lock(&self.mu);
@@ -201,17 +183,17 @@ impl CpuProfiler {
 
         // Go: logWriter: io.Discard
         let log_writer: Writer = Rc::new(RefCell::new(io::sink()));
-        *session = Some(ManuallyDrop::new(ProfileSession {
+        *session = Some(ProfileSession {
             cpu_file_path: cpu_profile_path,
             mem_file_path: String::new(),
-            cpu_file: Some(cpu_file),
+            cpu_file,
             log_writer,
-            cpu_profile: Some(cpu_profile),
-        }));
+            cpu_profile,
+        });
         Ok(())
     }
 
-    // Go: pprof/pprof.go:122 StopCPUProfile
+    // Go: pprof/pprof.go:139 StopCPUProfile
     // StopCPUProfile stops CPU profiling and returns the path to the profile file.
     pub fn stop_cpu_profile(&self) -> Result<String, GoError> {
         let mut session = lock(&self.mu);
@@ -222,13 +204,13 @@ impl CpuProfiler {
 
         let file_path = stopped.cpu_file_path.clone();
         // Go: c.session.Stop(), then c.session = nil (the `take` above).
-        drop(ManuallyDrop::into_inner(stopped));
+        stopped.stop();
 
         Ok(file_path)
     }
 }
 
-// Go: pprof/pprof.go:138 SaveHeapProfile (ts#64832)
+// Go: pprof/pprof.go:155 SaveHeapProfile (ts#64832)
 // SaveHeapProfile saves a heap profile to the specified directory.
 pub fn save_heap_profile(profile_dir: &str) -> Result<String, GoError> {
     make_profile_dir(profile_dir)?;
@@ -252,7 +234,7 @@ pub fn save_heap_profile(profile_dir: &str) -> Result<String, GoError> {
     Ok(heap_profile_path)
 }
 
-// Go: pprof/pprof.go:160 SaveAllocProfile (ts#64832)
+// Go: pprof/pprof.go:177 SaveAllocProfile (ts#64832)
 // SaveAllocProfile saves an allocation profile to the specified directory.
 pub fn save_alloc_profile(profile_dir: &str) -> Result<String, GoError> {
     make_profile_dir(profile_dir)?;
@@ -275,7 +257,7 @@ pub fn save_alloc_profile(profile_dir: &str) -> Result<String, GoError> {
     Ok(alloc_profile_path)
 }
 
-// Go: pprof/pprof.go:181 RunGC
+// Go: pprof/pprof.go:199 RunGC
 // RunGC triggers garbage collection.
 // PORT: Go `runtime.GC()`. Rust has no garbage collector, so there is
 // nothing to do.
@@ -547,7 +529,7 @@ impl ProfileBuilder {
     // build completes and returns the constructed profile.
     // PORT: Go writes a `Sample` message for each profiled stack between
     // the header and the mappings. The port has no samples.
-    fn build(mut self, w: &File) -> io::Result<()> {
+    fn build(mut self, mut w: &File) -> io::Result<()> {
         // Go: b.end = time.Now()
         let end = Instant::now();
 
@@ -581,12 +563,7 @@ impl ProfileBuilder {
 
         self.pb.strings(TAG_PROFILE_STRING_TABLE, &self.strings);
         // Go: gzip.NewWriterLevel(w, gzip.BestSpeed) in newProfileBuilder.
-        // Both write the gzip header with mtime 0, XFL 4 and OS 255.
-        let mut zw = GzEncoder::new(w, Compression::fast());
-        zw.write_all(&self.pb.data)?;
-        // Go: b.zw.Close()
-        zw.finish()?;
-        Ok(())
+        w.write_all(&gzip(&self.pb.data))
     }
 
     // Go: runtime/pprof/proto_other.go:17 readMapping

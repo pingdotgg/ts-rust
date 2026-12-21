@@ -1,10 +1,12 @@
 //! Port of `checker/mapper.go`.
 //!
-//! Go `*TypeMapper` is a `MapperId` into `Checker::mappers`. The Go
-//! `TypeMapperData` interface implementations become variants of the
-//! `TypeMapper` enum. Go `m.Map(t)` is `self.mapper_map(m, t)`.
+//! Go `*TypeMapper` is a `MapperId`: an object of the heap with the kind of
+//! the Go `TypeMapperData` and 2 words. Go `m.Map(t)` is
+//! `self.mapper_map(m, t)`.
 
 use crate::prelude::*;
+use goport_cell::list::{Grow, List, Word};
+use goport_cell::small::SmallVec;
 
 // TypeMapperKind
 
@@ -21,372 +23,329 @@ pub enum TypeMapperKind {
 
 // TypeMapper
 
-/// Go `func() *Type` stored in a `DeferredTypeMapper`.
-pub type DeferredTypeFn = Rc<dyn Fn(&mut Checker) -> TypeId>;
-
-/// Go `func(*Type) *Type` stored in a `FunctionTypeMapper`.
-pub type TypeMapperFn = Rc<dyn Fn(&mut Checker, TypeId) -> TypeId>;
-
-/// Go `TypeMapper` with its `TypeMapperData`. One variant per Go mapper
-/// struct. `Base` is Go `TypeMapperBase` (also the arena dummy entry).
-///
-/// PERF (infermem1): a `TypeMapper` is 16 bytes (asserted below). The port
-/// keeps every mapper of a run (typebox: 21.4M), and 87% of them are simple,
-/// merged, composite or inference mappers with at most 9 bytes of data. The
-/// larger payloads are boxed. The `Array` bool is the cached Go
-/// `MapsThisOnly`; it is outside the box, so the box is 48 bytes, a jemalloc
-/// size class. Mapper ids and their order do not change.
-#[derive(Clone)]
-pub enum TypeMapper {
-    Base(TypeMapperBase),
-    Simple(SimpleTypeMapper),
-    Array(Box<ArrayTypeMapper>, bool),
-    ArrayToSingle(Box<ArrayToSingleTypeMapper>),
-    Deferred(Box<DeferredTypeMapper>),
-    Function(Box<FunctionTypeMapper>),
-    Merged(MergedTypeMapper),
-    Composite(CompositeTypeMapper),
-    Inference(InferenceTypeMapper),
+/// The Go struct of `TypeMapper.data`, and what the words of the mapper are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MapperData {
+    /// Go `TypeMapperBase`: maps each type to itself.
+    #[default]
+    Base,
+    /// Go `SimpleTypeMapper`: `a` source, `b` target.
+    Simple,
+    /// Go `ArrayTypeMapper`: `a` list of sources, `b` list of targets.
+    Array,
+    /// Go `ArrayTypeMapper` of `fillMissingTypeArguments`: `a` list of
+    /// sources, `b` list of the targets so far. The others are the error type.
+    Defaults,
+    /// Go `ArrayToSingleTypeMapper`: `a` list of sources, `b` target.
+    ArrayToSingle,
+    /// Go `DeferredTypeMapper`: `a` list of sources, `b` the type reference
+    /// node. Target `i` is `getEffectiveTypeArgumentAtIndex(b, a, i)`.
+    Deferred,
+    /// Go `FunctionTypeMapper` of `getUniqueLiteralTypeForTypeParameter`.
+    UniqueLiteral,
+    /// Go `FunctionTypeMapper` of `reportUnreliableWorker`.
+    ReportUnreliable,
+    /// Go `FunctionTypeMapper` of `reportUnmeasurableWorker`.
+    ReportUnmeasurable,
+    /// Go `FunctionTypeMapper` of `restrictiveMapperWorker`.
+    Restrictive,
+    /// Go `FunctionTypeMapper` of `permissiveMapperWorker`.
+    Permissive,
+    /// Go `MergedTypeMapper`: `a` m1, `b` m2.
+    Merged,
+    /// Go `CompositeTypeMapper`: `a` m1, `b` m2.
+    Composite,
+    /// Go `InferenceTypeMapper`: `a` the context, `b` 1 when fixing.
+    Inference,
 }
 
-// 32-bit targets (wasm32) have smaller pointers and do not check this.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<TypeMapper>() == 16);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ArrayTypeMapper>() == 48);
+goport_cell::scalar_enum!(
+    MapperData: Base Simple Array Defaults ArrayToSingle Deferred UniqueLiteral ReportUnreliable
+        ReportUnmeasurable Restrictive Permissive Merged Composite; Inference
+);
 
-impl Default for TypeMapper {
-    fn default() -> Self {
-        TypeMapper::Base(TypeMapperBase)
+goport_cell::heap_struct! {
+    // Go: checker/mapper.go:12 TypeMapper
+    /// Go `*TypeMapper`. Read the words with the getters below.
+    pub struct MapperId: (16) {
+        a, set_a: u32 = 0;
+        b, set_b: u32 = 4;
+        data, set_data: MapperData = 8;
+        /// PORT: Go `mapsThisOnly` calls isThisTypeParameter(source). The
+        /// constructors compute it once.
+        this_only, set_this_only: bool = 9;
     }
 }
 
-impl std::fmt::Debug for TypeMapper {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TypeMapper::Base(_) => f.write_str("TypeMapperBase"),
-            TypeMapper::Simple(m) => f
-                .debug_struct("SimpleTypeMapper")
-                .field("source", &m.source)
-                .field("target", &m.target)
-                .finish(),
-            TypeMapper::Array(m, _) => f
-                .debug_struct("ArrayTypeMapper")
-                .field("sources", &m.sources)
-                .field("targets", &m.targets)
-                .finish(),
-            TypeMapper::ArrayToSingle(m) => f
-                .debug_struct("ArrayToSingleTypeMapper")
-                .field("sources", &m.sources)
-                .field("target", &m.target)
-                .finish(),
-            TypeMapper::Deferred(m) => f
-                .debug_struct("DeferredTypeMapper")
-                .field("sources", &m.sources)
-                .finish(),
-            TypeMapper::Function(_) => f.write_str("FunctionTypeMapper"),
-            TypeMapper::Merged(m) => f
-                .debug_struct("MergedTypeMapper")
-                .field("m1", &m.m1)
-                .field("m2", &m.m2)
-                .finish(),
-            TypeMapper::Composite(m) => f
-                .debug_struct("CompositeTypeMapper")
-                .field("m1", &m.m1)
-                .field("m2", &m.m2)
-                .finish(),
-            TypeMapper::Inference(m) => f
-                .debug_struct("InferenceTypeMapper")
-                .field("n", &m.n)
-                .field("fixing", &m.fixing)
-                .finish(),
+impl MapperId {
+    /// Go `m.data.(*SimpleTypeMapper).source`.
+    #[inline(always)]
+    #[must_use]
+    pub fn source(self) -> TypeId {
+        debug_assert_eq!(self.data(), MapperData::Simple);
+        TypeId::of(self.a())
+    }
+
+    /// Go `target` of a `SimpleTypeMapper` or an `ArrayToSingleTypeMapper`.
+    #[inline(always)]
+    #[must_use]
+    pub fn target(self) -> TypeId {
+        debug_assert!(matches!(
+            self.data(),
+            MapperData::Simple | MapperData::ArrayToSingle
+        ));
+        TypeId::of(self.b())
+    }
+
+    /// Go `sources` of a mapper with a list of sources.
+    #[inline(always)]
+    #[must_use]
+    pub fn sources(self) -> List<TypeId> {
+        debug_assert!(matches!(
+            self.data(),
+            MapperData::Array
+                | MapperData::Defaults
+                | MapperData::ArrayToSingle
+                | MapperData::Deferred
+        ));
+        List::from_bits(self.a())
+    }
+
+    /// Go `m.data.(*ArrayTypeMapper).targets`.
+    #[inline(always)]
+    #[must_use]
+    pub fn targets(self) -> List<TypeId> {
+        debug_assert!(matches!(
+            self.data(),
+            MapperData::Array | MapperData::Defaults
+        ));
+        List::from_bits(self.b())
+    }
+
+    /// Adds the types that this mapper gives. A mapper that makes its types
+    /// when they are asked for adds none.
+    pub fn append_targets(self, out: &mut Vec<TypeId>) {
+        if self.is_nil() {
+            return;
+        }
+        match self.data() {
+            MapperData::Simple | MapperData::ArrayToSingle => out.push(self.target()),
+            MapperData::Array | MapperData::Defaults => out.extend(self.targets()),
+            MapperData::Merged | MapperData::Composite => {
+                self.m1().append_targets(out);
+                self.m2().append_targets(out);
+            }
+            MapperData::Base
+            | MapperData::Deferred
+            | MapperData::UniqueLiteral
+            | MapperData::ReportUnreliable
+            | MapperData::ReportUnmeasurable
+            | MapperData::Restrictive
+            | MapperData::Permissive
+            | MapperData::Inference => {}
         }
     }
-}
 
-impl TypeMapper {
-    // Go: checker/mapper.go:73 (*TypeMapper).Kind
+    /// The new targets of a mapper of `new_defaults_type_mapper`.
+    pub fn set_default_targets(self, targets: Grow<TypeId>) {
+        debug_assert_eq!(self.data(), MapperData::Defaults);
+        self.set_b(targets.bits());
+    }
+
+    /// Go `m1` of a `MergedTypeMapper` or a `CompositeTypeMapper`.
+    #[inline(always)]
     #[must_use]
-    pub fn kind(&self) -> TypeMapperKind {
-        match self {
-            TypeMapper::Simple(_) => TypeMapperKind::Simple,
-            TypeMapper::Array(..) => TypeMapperKind::Array,
-            TypeMapper::Merged(_) => TypeMapperKind::Merged,
+    pub fn m1(self) -> MapperId {
+        debug_assert!(matches!(
+            self.data(),
+            MapperData::Merged | MapperData::Composite
+        ));
+        MapperId::of(self.a())
+    }
+
+    /// Go `m2` of a `MergedTypeMapper` or a `CompositeTypeMapper`.
+    #[inline(always)]
+    #[must_use]
+    pub fn m2(self) -> MapperId {
+        debug_assert!(matches!(
+            self.data(),
+            MapperData::Merged | MapperData::Composite
+        ));
+        MapperId::of(self.b())
+    }
+
+    // Go: checker/mapper.go:75 (*TypeMapper).Kind
+    #[must_use]
+    pub fn kind(self) -> TypeMapperKind {
+        match self.data() {
+            MapperData::Simple => TypeMapperKind::Simple,
+            MapperData::Array | MapperData::Defaults => TypeMapperKind::Array,
+            MapperData::Merged => TypeMapperKind::Merged,
             // Go: TypeMapperBase.Kind for every other mapper.
-            TypeMapper::Base(_)
-            | TypeMapper::ArrayToSingle(_)
-            | TypeMapper::Deferred(_)
-            | TypeMapper::Function(_)
-            | TypeMapper::Composite(_)
-            | TypeMapper::Inference(_) => TypeMapperKind::Unknown,
+            _ => TypeMapperKind::Unknown,
         }
     }
 
-    // Go: checker/mapper.go:75 (*TypeMapper).MapsThisOnly
-    // PORT: Go calls isThisTypeParameter(source) here. That reads the type
-    // arena, which a `TypeMapper` cannot reach, so the constructors compute
-    // it once and store it. A type's isThisType is set right after the type
-    // is created, before any mapper can reference it, so the value matches.
+    /// True for a mapper that `map_plain` can read.
+    #[inline(always)]
     #[must_use]
-    pub fn maps_this_only(&self) -> bool {
-        match self {
-            TypeMapper::Simple(m) => m.maps_this_only,
-            TypeMapper::Array(_, maps_this_only) => *maps_this_only,
-            TypeMapper::ArrayToSingle(m) => m.maps_this_only,
-            TypeMapper::Deferred(m) => m.maps_this_only,
-            // Go: TypeMapperBase.MapsThisOnly for every other mapper.
-            TypeMapper::Base(_)
-            | TypeMapper::Function(_)
-            | TypeMapper::Merged(_)
-            | TypeMapper::Composite(_)
-            | TypeMapper::Inference(_) => false,
-        }
+    pub fn is_plain(self) -> bool {
+        self.is_list()
+            || self.data() == MapperData::Merged && self.m1().is_list() && self.m2().is_list()
     }
 
-    /// Go `m.data.(*SimpleTypeMapper)`. Panics on other kinds, like Go.
+    #[inline(always)]
+    fn is_list(self) -> bool {
+        matches!(
+            self.data(),
+            MapperData::Simple | MapperData::Array | MapperData::ArrayToSingle
+        )
+    }
+
+    /// `Checker::mapper_map` of a plain mapper, which makes no type and runs
+    /// no function. Also the place of `t` in the sources, or `usize::MAX`. The
+    /// sources of a merged mapper are those of its first one.
+    #[inline]
     #[must_use]
-    pub fn as_simple_type_mapper(&self) -> &SimpleTypeMapper {
-        match self {
-            TypeMapper::Simple(m) => m,
-            _ => panic!("interface conversion: not a *SimpleTypeMapper"),
+    pub fn map_plain(self, t: TypeId) -> (usize, TypeId) {
+        if self.data() == MapperData::Merged {
+            let (place, t1) = self.m1().map_list(t);
+            return (place, self.m2().map_list(t1).1);
+        }
+        self.map_list(t)
+    }
+
+    /// `map_plain` of a mapper that is not merged.
+    #[inline]
+    fn map_list(self, t: TypeId) -> (usize, TypeId) {
+        if self.data() == MapperData::Simple {
+            return if self.source() == t {
+                (0, self.target())
+            } else {
+                (usize::MAX, t)
+            };
+        }
+        match self.sources().iter().position(|&s| s == t) {
+            Some(i) if self.data() == MapperData::Array => (i, self.targets()[i]),
+            Some(i) => (i, TypeId::of(self.b())),
+            None => (usize::MAX, t),
         }
     }
 
-    /// Go `m.data.(*ArrayTypeMapper)`. Panics on other kinds, like Go.
+    // Go: checker/mapper.go:77 (*TypeMapper).MapsThisOnly
     #[must_use]
-    pub fn as_array_type_mapper(&self) -> &ArrayTypeMapper {
-        match self {
-            TypeMapper::Array(m, _) => m,
-            _ => panic!("interface conversion: not a *ArrayTypeMapper"),
-        }
-    }
-
-    /// Go `m.data.(*MergedTypeMapper)`. Panics on other kinds, like Go.
-    #[must_use]
-    pub fn as_merged_type_mapper(&self) -> &MergedTypeMapper {
-        match self {
-            TypeMapper::Merged(m) => m,
-            _ => panic!("interface conversion: not a *MergedTypeMapper"),
-        }
+    pub fn maps_this_only(self) -> bool {
+        self.this_only()
     }
 }
 
-// TypeMapperBase
-
-// Go: checker/mapper.go:154 TypeMapperBase
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TypeMapperBase;
-
-// SimpleTypeMapper
-
-// Go: checker/mapper.go:163 SimpleTypeMapper
-#[derive(Clone, Debug, Default)]
-pub struct SimpleTypeMapper {
-    pub source: TypeId,
-    pub target: TypeId,
-    /// Cached Go `isThisTypeParameter(m.source)`.
-    pub maps_this_only: bool,
+// Go: checker/mapper.go:348 initInferenceTypeMapper
+/// Makes `m`, a part of the context `n`, one of its two mappers.
+pub(super) fn init_inference_type_mapper(m: MapperId, n: InferenceContextId, fixing: bool) {
+    m.set_data(MapperData::Inference);
+    m.set_a(n.bits());
+    m.set_b(u32::from(fixing));
 }
 
-// ArrayTypeMapper
-
-// Go: checker/mapper.go:190 ArrayTypeMapper
-// PORT: the cached Go `MapsThisOnly`, `len(m.sources) == 1 &&
-// isThisTypeParameter(m.sources[0])`, is the bool of `TypeMapper::Array`.
-#[derive(Clone, Debug, Default)]
-pub struct ArrayTypeMapper {
-    pub sources: SharedList<TypeId>,
-    pub targets: SharedList<TypeId>,
-}
-
-// ArrayToSingleTypeMapper
-
-// Go: checker/mapper.go:219 ArrayToSingleTypeMapper
-#[derive(Clone, Debug, Default)]
-pub struct ArrayToSingleTypeMapper {
-    pub sources: Vec<TypeId>,
-    pub target: TypeId,
-    /// Cached Go `len(m.sources) == 1 && isThisTypeParameter(m.sources[0])`.
-    pub maps_this_only: bool,
-}
-
-// DeferredTypeMapper
-
-// Go: checker/mapper.go:246 DeferredTypeMapper
-#[derive(Clone)]
-pub struct DeferredTypeMapper {
-    pub sources: Vec<TypeId>,
-    pub targets: Vec<DeferredTypeFn>,
-    /// Cached Go `len(m.sources) == 1 && isThisTypeParameter(m.sources[0])`.
-    pub maps_this_only: bool,
-}
-
-// FunctionTypeMapper
-
-// Go: checker/mapper.go:275 FunctionTypeMapper
-#[derive(Clone)]
-pub struct FunctionTypeMapper {
-    pub fn_: TypeMapperFn,
-}
-
-// MergedTypeMapper
-
-// Go: checker/mapper.go:293 MergedTypeMapper
-#[derive(Clone, Copy, Debug, Default)]
-pub struct MergedTypeMapper {
-    pub m1: MapperId,
-    pub m2: MapperId,
-}
-
-// CompositeTypeMapper
-
-// Go: checker/mapper.go:313 CompositeTypeMapper
-// PORT: the Go `c *Checker` field is dropped; `mapper_map` gets the checker.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CompositeTypeMapper {
-    pub m1: MapperId,
-    pub m2: MapperId,
-}
-
-// InferenceTypeMapper
-
-// Go: checker/mapper.go:339 InferenceTypeMapper
-// PORT: the Go `c *Checker` field is dropped; `mapper_map` gets the checker.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct InferenceTypeMapper {
-    pub n: InferenceContextId,
-    pub fixing: bool,
+/// Makes `m` Go `newCompositeTypeMapper(m1, m2)`.
+pub(super) fn init_composite_type_mapper(m: MapperId, m1: MapperId, m2: MapperId) {
+    m.set_data(MapperData::Composite);
+    m.set_a(m1.bits());
+    m.set_b(m2.bits());
 }
 
 impl Checker {
-    /// Pushes a mapper into the arena. Go allocates with `&XxxTypeMapper{}`.
-    ///
-    /// PERF: this and the small `new_*_type_mapper` constructors that call it
-    /// are `inline(always)`, with the arena push, so the `TypeMapper` is built
-    /// once in its arena slot. Out of line (a plain `#[inline]` hint was not
-    /// taken), the `TypeMapper` (64 bytes then) went through the stack, and
-    /// most of this function's time was the reload of that copy.
-    #[inline(always)]
-    pub fn alloc_type_mapper(&mut self, data: TypeMapper) -> MapperId {
-        let id = MapperId(u32::try_from(self.mappers.len()).expect("mapper overflow"));
-        self.mappers.push(data);
-        id
+    /// Go `&TypeMapper{data}`.
+    #[inline]
+    fn alloc_type_mapper(&self, data: MapperData, a: u32, b: u32) -> MapperId {
+        let m = MapperId::alloc(&self.heap);
+        m.set_data(data);
+        m.set_a(a);
+        m.set_b(b);
+        m
     }
 
-    // Go: checker/mapper.go:92 getMappedType
+    /// `alloc_type_mapper` for a mapper with a list of sources.
+    fn alloc_list_mapper(&self, data: MapperData, sources: List<TypeId>, b: u32) -> MapperId {
+        let m = self.alloc_type_mapper(data, sources.bits(), b);
+        m.set_this_only(sources.len() == 1 && self.is_this_type_parameter(sources[0]));
+        m
+    }
+
+    // Go: checker/mapper.go:94 getMappedType
     pub fn get_mapped_type(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
         let t = self.get_non_distributed_type_parameter(t);
         self.mapper_map(mapper, t)
     }
 
-    // Go: checker/mapper.go:50 (*TypeMapper).Map
+    // Go: checker/mapper.go:52 (*TypeMapper).Map
     // Dispatches to the Go `Map` method of each mapper kind.
-    // PERF (instfast1): the simple and array mappers (about 60% of the calls
+    // PERF: the simple and array mappers (about 60% of the calls
     // on T3 server) map here. Each other kind is a tail call with the
     // mapper's fields, so this function saves no registers and no kind
     // reads its mapper twice.
     pub fn mapper_map(&mut self, m: MapperId, t: TypeId) -> TypeId {
-        match self.mapper(m) {
-            // Go: checker/mapper.go:158 (*TypeMapperBase).Map
-            TypeMapper::Base(_) => t,
-            // Go: checker/mapper.go:177 (*SimpleTypeMapper).Map
-            TypeMapper::Simple(d) => {
-                if t == d.source {
-                    return d.target;
+        match m.data() {
+            MapperData::Simple => {
+                if t == m.source() {
+                    return m.target();
                 }
                 t
             }
-            // Go: checker/mapper.go:204 (*ArrayTypeMapper).Map
-            TypeMapper::Array(d, _) => {
-                for (i, s) in d.sources.iter().enumerate() {
-                    if t == *s {
-                        return d.targets[i];
+            MapperData::Array => {
+                let sources = m.sources();
+                match sources.iter().position(|&s| s == t) {
+                    Some(i) => m.targets()[i],
+                    None => t,
+                }
+            }
+            MapperData::Defaults => match m.sources().iter().position(|&s| s == t) {
+                Some(i) => m.targets().get(i).copied().unwrap_or(self.error_type),
+                None => t,
+            },
+            MapperData::ArrayToSingle => {
+                if m.sources().contains(&t) {
+                    return m.target();
+                }
+                t
+            }
+            MapperData::Base => t,
+            MapperData::Merged => {
+                let t1 = self.mapper_map(m.m1(), t);
+                self.mapper_map(m.m2(), t1)
+            }
+            MapperData::Composite => {
+                let t1 = self.mapper_map(m.m1(), t);
+                if t1 != t {
+                    return self.instantiate_type(t1, m.m2());
+                }
+                self.mapper_map(m.m2(), t)
+            }
+            MapperData::Deferred => {
+                let sources = m.sources();
+                match sources.iter().position(|&s| s == t) {
+                    Some(i) => {
+                        let node = Node::from_bits(m.b());
+                        self.get_effective_type_argument_at_index(node, &sources, i as i32)
                     }
+                    None => t,
                 }
-                t
             }
-            // Go: checker/mapper.go:233 (*ArrayToSingleTypeMapper).Map
-            TypeMapper::ArrayToSingle(d) => {
-                if d.sources.contains(&t) {
-                    return d.target;
-                }
-                t
-            }
-            TypeMapper::Deferred(_) | TypeMapper::Function(_) => self.callback_mapper_map(m, t),
-            TypeMapper::Merged(d) => {
-                let (m1, m2) = (d.m1, d.m2);
-                self.merged_mapper_map(m1, m2, t)
-            }
-            TypeMapper::Composite(d) => {
-                let (m1, m2) = (d.m1, d.m2);
-                self.composite_mapper_map(m1, m2, t)
-            }
-            TypeMapper::Inference(d) => {
-                let (n, fixing) = (d.n, d.fixing);
-                self.inference_type_mapper_map(n, fixing, t)
+            MapperData::UniqueLiteral => self.get_unique_literal_type_for_type_parameter(t),
+            MapperData::ReportUnreliable => self.report_unreliable_worker(t),
+            MapperData::ReportUnmeasurable => self.report_unmeasurable_worker(t),
+            MapperData::Restrictive => self.restrictive_mapper_worker(t),
+            MapperData::Permissive => self.permissive_mapper_worker(t),
+            MapperData::Inference => {
+                self.inference_type_mapper_map(InferenceContextId::of(m.a()), m.b() != 0, t)
             }
         }
-    }
-
-    /// `mapper_map` of a deferred or function mapper.
-    #[inline(never)]
-    fn callback_mapper_map(&mut self, m: MapperId, t: TypeId) -> TypeId {
-        match self.mapper(m) {
-            // Go: checker/mapper.go:260 (*DeferredTypeMapper).Map
-            TypeMapper::Deferred(d) => {
-                let mut target: Option<DeferredTypeFn> = None;
-                for (i, s) in d.sources.iter().enumerate() {
-                    if t == *s {
-                        target = Some(d.targets[i].clone());
-                        break;
-                    }
-                }
-                if let Some(f) = target {
-                    return f(self);
-                }
-                t
-            }
-            // Go: checker/mapper.go:287 (*FunctionTypeMapper).Map
-            TypeMapper::Function(d) => {
-                let f = d.fn_.clone();
-                f(self, t)
-            }
-            _ => unreachable!("callback_mapper_map of another mapper kind"),
-        }
-    }
-
-    // Go: checker/mapper.go:307 (*MergedTypeMapper).Map
-    #[inline(never)]
-    fn merged_mapper_map(&mut self, m1: MapperId, m2: MapperId, t: TypeId) -> TypeId {
-        let t1 = self.mapper_map(m1, t);
-        self.mapper_map(m2, t1)
-    }
-
-    // Go: checker/mapper.go:329 (*CompositeTypeMapper).Map
-    #[inline(never)]
-    fn composite_mapper_map(&mut self, m1: MapperId, m2: MapperId, t: TypeId) -> TypeId {
-        let t1 = self.mapper_map(m1, t);
-        if t1 != t {
-            return self.instantiate_type(t1, m2);
-        }
-        self.mapper_map(m2, t)
-    }
-
-    // Go: checker/mapper.go:73 (*TypeMapper).Kind
-    #[must_use]
-    pub fn mapper_kind(&self, m: MapperId) -> TypeMapperKind {
-        self.mapper(m).kind()
-    }
-
-    // Go: checker/mapper.go:75 (*TypeMapper).MapsThisOnly
-    #[must_use]
-    pub fn mapper_maps_this_only(&self, m: MapperId) -> bool {
-        self.mapper(m).maps_this_only()
     }
 
     // Factory functions
 
-    // Go: checker/mapper.go:96 newTypeMapper
+    // Go: checker/mapper.go:98 newTypeMapper
     pub fn new_type_mapper(&mut self, sources: &[TypeId], targets: &[TypeId]) -> MapperId {
         if sources.len() == 1 {
             return self.new_simple_type_mapper(sources[0], targets[0]);
@@ -397,8 +356,8 @@ impl Checker {
     /// `new_type_mapper` over shared lists. See `new_array_type_mapper_shared`.
     pub fn new_type_mapper_shared(
         &mut self,
-        sources: SharedList<TypeId>,
-        targets: SharedList<TypeId>,
+        sources: List<TypeId>,
+        targets: List<TypeId>,
     ) -> MapperId {
         if sources.len() == 1 {
             return self.new_simple_type_mapper(sources[0], targets[0]);
@@ -406,7 +365,7 @@ impl Checker {
         self.new_array_type_mapper_shared(sources, targets)
     }
 
-    // Go: checker/mapper.go:103 combineTypeMappers
+    // Go: checker/mapper.go:105 combineTypeMappers
     pub fn combine_type_mappers(&mut self, m1: MapperId, m2: MapperId) -> MapperId {
         if m1.is_some() {
             return self.new_composite_type_mapper(m1, m2);
@@ -414,24 +373,58 @@ impl Checker {
         m2
     }
 
-    // Go: checker/mapper.go:110 mapTypeWithCompositeMapper
-    pub fn map_type_with_composite_mapper(
+    // Go: checker/mapper.go:112 mapTypeWithCompositeMapper
+    /// Go `mapTypeWithCompositeMapper` of each type parameter of a
+    /// declaration. `out` is empty.
+    // PERF: not the return value. The move of a small vector reads in 16 byte
+    // parts what was just written in 4 byte parts, and the processor waits
+    // (half of the time of this function).
+    pub fn map_type_parameters(
         &mut self,
-        t: TypeId,
+        type_parameters: List<TypeId>,
         m1: MapperId,
         m2: MapperId,
-    ) -> TypeId {
-        if m1.is_nil() {
-            return self.get_mapped_type(t, m2);
+        out: &mut SmallVec<[TypeId; 8]>,
+    ) {
+        out.reserve(type_parameters.len());
+        let (mut next1, mut next2) = (0, 0);
+        for t in type_parameters {
+            debug_assert_eq!(t, self.get_non_distributed_type_parameter(t));
+            let t1 = if m1.is_some() {
+                self.map_in_order(m1, t, &mut next1)
+            } else {
+                t
+            };
+            out.push(if t1 != t {
+                self.instantiate_type(t1, m2)
+            } else {
+                self.map_in_order(m2, t, &mut next2)
+            });
         }
-        let t1 = self.get_mapped_type(t, m1);
-        if t1 != t {
-            return self.instantiate_type(t1, m2);
-        }
-        self.get_mapped_type(t, m2)
     }
 
-    // Go: checker/mapper.go:121 mergeTypeMappers
+    /// `mapper_map` for a caller that maps the type parameters of a
+    /// declaration, one after the other. `next` starts at 0: the place after
+    /// the last hit.
+    // PERF: most mappers have these type parameters in the same order.
+    #[inline]
+    fn map_in_order(&mut self, m: MapperId, t: TypeId, next: &mut usize) -> TypeId {
+        if m.data() != MapperData::Array {
+            return self.mapper_map(m, t);
+        }
+        let sources = m.sources();
+        if sources.get(*next) != Some(&t) {
+            match sources.iter().position(|&s| s == t) {
+                Some(i) => *next = i,
+                None => return t,
+            }
+        }
+        debug_assert_eq!(sources.iter().position(|&s| s == t), Some(*next));
+        *next += 1;
+        m.targets()[*next - 1]
+    }
+
+    // Go: checker/mapper.go:123 mergeTypeMappers
     pub fn merge_type_mappers(&mut self, m1: MapperId, m2: MapperId) -> MapperId {
         if m1.is_some() {
             return self.new_merged_type_mapper(m1, m2);
@@ -439,7 +432,7 @@ impl Checker {
         m2
     }
 
-    // Go: checker/mapper.go:128 prependTypeMapping
+    // Go: checker/mapper.go:130 prependTypeMapping
     pub fn prepend_type_mapping(
         &mut self,
         source: TypeId,
@@ -455,7 +448,7 @@ impl Checker {
         self.new_merged_type_mapper(simple, mapper)
     }
 
-    // Go: checker/mapper.go:135 appendTypeMapping
+    // Go: checker/mapper.go:137 appendTypeMapping
     pub fn append_type_mapping(
         &mut self,
         mapper: MapperId,
@@ -473,110 +466,90 @@ impl Checker {
 
     // Maps forward-references to later types parameters to the empty object type.
     // This is used during inference when instantiating type parameter defaults.
-    // Go: checker/mapper.go:144 newBackreferenceMapper
+    // Go: checker/mapper.go:146 newBackreferenceMapper
     pub fn new_backreference_mapper(
         &mut self,
         context: InferenceContextId,
-        index: i32,
+        index: usize,
     ) -> MapperId {
-        let type_parameters: Vec<TypeId> = self.inference_context(context).inferences
-            [index as usize..]
-            .iter()
-            .map(|i| i.type_parameter)
-            .collect();
+        let inferences = context.inferences();
+        let forward = List::build(&self.heap, inferences.len() - index, |i| {
+            inferences.get(index + i).type_parameter()
+        });
         let unknown_type = self.unknown_type;
-        self.new_array_to_single_type_mapper(&type_parameters, unknown_type)
+        self.alloc_list_mapper(MapperData::ArrayToSingle, forward, unknown_type.bits())
     }
 
-    // Go: checker/mapper.go:169 newSimpleTypeMapper
-    #[inline(always)]
+    // Go: checker/mapper.go:171 newSimpleTypeMapper
     pub fn new_simple_type_mapper(&mut self, source: TypeId, target: TypeId) -> MapperId {
-        // Go: checker/mapper.go:184 (*SimpleTypeMapper).MapsThisOnly
-        let maps_this_only = self.is_this_type_parameter(source);
-        self.alloc_type_mapper(TypeMapper::Simple(SimpleTypeMapper {
-            source,
-            target,
-            maps_this_only,
-        }))
+        let m = self.alloc_type_mapper(MapperData::Simple, source.bits(), target.bits());
+        // Go: checker/mapper.go:186 (*SimpleTypeMapper).MapsThisOnly
+        m.set_this_only(self.is_this_type_parameter(source));
+        m
     }
 
-    // Go: checker/mapper.go:196 newArrayTypeMapper
-    // PORT: Go keeps the caller's slices; we copy them. Go callers do not
-    // mutate these slices after building the mapper.
+    // Go: checker/mapper.go:198 newArrayTypeMapper
     pub fn new_array_type_mapper(&mut self, sources: &[TypeId], targets: &[TypeId]) -> MapperId {
-        self.new_array_type_mapper_shared(sources.into(), targets.into())
+        self.new_array_type_mapper_shared(self.list(sources), self.list(targets))
     }
 
-    /// `new_array_type_mapper` over lists that are already shared, so the
-    /// mapper keeps them without a copy, like Go keeps the slices.
-    #[inline(always)]
+    /// `new_array_type_mapper` over lists, which the mapper shares, like Go
+    /// keeps the slices.
     pub fn new_array_type_mapper_shared(
         &mut self,
-        sources: SharedList<TypeId>,
-        targets: SharedList<TypeId>,
+        sources: List<TypeId>,
+        targets: List<TypeId>,
     ) -> MapperId {
-        // Go: checker/mapper.go:213 (*ArrayTypeMapper).MapsThisOnly
-        let maps_this_only = sources.len() == 1 && self.is_this_type_parameter(sources[0]);
-        self.alloc_type_mapper(TypeMapper::Array(
-            Box::new(ArrayTypeMapper { sources, targets }),
-            maps_this_only,
-        ))
+        // Go: checker/mapper.go:215 (*ArrayTypeMapper).MapsThisOnly
+        self.alloc_list_mapper(MapperData::Array, sources, targets.bits())
     }
 
-    // Go: checker/mapper.go:225 newArrayToSingleTypeMapper
-    #[inline(always)]
+    /// The mapper of `fill_missing_type_arguments`.
+    pub fn new_defaults_type_mapper(
+        &mut self,
+        sources: &[TypeId],
+        targets: Grow<TypeId>,
+    ) -> MapperId {
+        let sources = self.list(sources);
+        self.alloc_list_mapper(MapperData::Defaults, sources, targets.bits())
+    }
+
+    // Go: checker/mapper.go:227 newArrayToSingleTypeMapper
     pub fn new_array_to_single_type_mapper(
         &mut self,
         sources: &[TypeId],
         target: TypeId,
     ) -> MapperId {
-        // Go: checker/mapper.go:240 (*ArrayToSingleTypeMapper).MapsThisOnly
-        let maps_this_only = sources.len() == 1 && self.is_this_type_parameter(sources[0]);
-        self.alloc_type_mapper(TypeMapper::ArrayToSingle(Box::new(
-            ArrayToSingleTypeMapper {
-                sources: sources.to_vec(),
-                target,
-                maps_this_only,
-            },
-        )))
+        // Go: checker/mapper.go:242 (*ArrayToSingleTypeMapper).MapsThisOnly
+        self.alloc_list_mapper(MapperData::ArrayToSingle, self.list(sources), target.bits())
     }
 
-    // Go: checker/mapper.go:252 newDeferredTypeMapper
-    pub fn new_deferred_type_mapper(
-        &mut self,
-        sources: &[TypeId],
-        targets: Vec<DeferredTypeFn>,
-    ) -> MapperId {
-        // Go: checker/mapper.go:269 (*DeferredTypeMapper).MapsThisOnly
-        let maps_this_only = sources.len() == 1 && self.is_this_type_parameter(sources[0]);
-        self.alloc_type_mapper(TypeMapper::Deferred(Box::new(DeferredTypeMapper {
-            sources: sources.to_vec(),
-            targets,
-            maps_this_only,
-        })))
+    // Go: checker/mapper.go:254 newDeferredTypeMapper
+    // PORT: the targets are the type arguments of the type reference `node`,
+    // as in the one caller of Go. So the mapper has no closure, and each
+    // thread can use it.
+    pub fn new_deferred_type_mapper(&mut self, sources: &[TypeId], node: Node) -> MapperId {
+        // Go: checker/mapper.go:271 (*DeferredTypeMapper).MapsThisOnly
+        self.alloc_list_mapper(MapperData::Deferred, self.list(sources), node.to_bits())
     }
 
-    // Go: checker/mapper.go:280 newFunctionTypeMapper
-    pub fn new_function_type_mapper(&mut self, fn_: TypeMapperFn) -> MapperId {
-        self.alloc_type_mapper(TypeMapper::Function(Box::new(FunctionTypeMapper { fn_ })))
+    // Go: checker/mapper.go:282 newFunctionTypeMapper
+    // PORT: `function` is one of the five functions that Go passes.
+    pub fn new_function_type_mapper(&mut self, function: MapperData) -> MapperId {
+        self.alloc_type_mapper(function, 0, 0)
     }
 
-    // Go: checker/mapper.go:299 newMergedTypeMapper
+    // Go: checker/mapper.go:301 newMergedTypeMapper
     pub fn new_merged_type_mapper(&mut self, m1: MapperId, m2: MapperId) -> MapperId {
-        self.alloc_type_mapper(TypeMapper::Merged(MergedTypeMapper { m1, m2 }))
+        self.alloc_type_mapper(MapperData::Merged, m1.bits(), m2.bits())
     }
 
-    // Go: checker/mapper.go:320 newCompositeTypeMapper
+    // Go: checker/mapper.go:322 newCompositeTypeMapper
     pub fn new_composite_type_mapper(&mut self, m1: MapperId, m2: MapperId) -> MapperId {
-        self.alloc_type_mapper(TypeMapper::Composite(CompositeTypeMapper { m1, m2 }))
+        self.alloc_type_mapper(MapperData::Composite, m1.bits(), m2.bits())
     }
 
-    // Go: checker/mapper.go:307 newInferenceTypeMapper (at fed0bf24149f; ts#64796 makes it initInferenceTypeMapper, checker/mapper.go:346)
-    pub fn new_inference_type_mapper(&mut self, n: InferenceContextId, fixing: bool) -> MapperId {
-        self.alloc_type_mapper(TypeMapper::Inference(InferenceTypeMapper { n, fixing }))
-    }
-
-    // Go: checker/mapper.go:354 (*InferenceTypeMapper).Map
+    // Go: checker/mapper.go:356 (*InferenceTypeMapper).Map
     // PERF: out of line, so `mapper_map` makes only tail calls.
     #[inline(never)]
     fn inference_type_mapper_map(
@@ -585,24 +558,18 @@ impl Checker {
         fixing: bool,
         t: TypeId,
     ) -> TypeId {
-        let count = self.inference_context(n).inferences.len();
-        for i in 0..count {
-            let inference = &self.inference_context(n).inferences[i];
-            if t == inference.type_parameter {
-                if fixing && !inference.is_fixed {
+        for (i, inference) in n.inferences().iter().enumerate() {
+            if t == inference.type_parameter() {
+                // The inferred type can change until the inference is fixed.
+                self.sees_unfinished(n.time());
+                if fixing && !inference.is_fixed() && !self.is_closed(n) {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.
                     self.infer_from_intra_expression_sites(n);
-                    // PORT: Go clearCachedInferences(m.n.inferences), inlined
-                    // over the context's inference list.
-                    for info in &mut self.inference_context_mut(n).inferences {
-                        if !info.is_fixed {
-                            info.inferred_type = TypeId::NIL;
-                        }
-                    }
-                    self.inference_context_mut(n).inferences[i].is_fixed = true;
+                    self.clear_cached_inferences(n.inferences());
+                    inference.set_is_fixed(true);
                 }
-                return self.get_inferred_type(n, i as i32);
+                return self.get_inferred_type(n, i);
             }
         }
         t

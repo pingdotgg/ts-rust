@@ -3,6 +3,22 @@
 use crate::diagnostics::Message;
 use crate::prelude::*;
 
+/// Go `core.Find(node.ModifierNodes(), ast.IsModifier)`.
+fn find_modifier(node: Node) -> Node {
+    node.modifier_nodes()
+        .iter()
+        .find(|&m| is_modifier(m))
+        .unwrap_or(Node::NIL)
+}
+
+/// True where an import or an export declaration can be.
+pub(crate) fn is_place_of_module_element(node: Node) -> bool {
+    matches!(
+        node.parent().kind(),
+        SyntaxKind::SourceFile | SyntaxKind::ModuleBlock | SyntaxKind::ModuleDeclaration
+    )
+}
+
 impl Checker {
     // Go: checker/grammarchecks.go:19 grammarErrorOnFirstToken
     pub fn grammar_error_on_first_token(
@@ -75,7 +91,15 @@ impl Checker {
     }
 }
 
-// Go: checker/grammarchecks.go:58 getIdentifierFromEntityNameExpression
+// Go: checker/grammarchecks.go:58 getLastIdentifierOfEntityName
+pub fn get_last_identifier_of_entity_name(name: Node) -> Node {
+    if is_qualified_name(name) {
+        return name.right();
+    }
+    name
+}
+
+// Go: checker/grammarchecks.go:65 getIdentifierFromEntityNameExpression
 pub fn get_identifier_from_entity_name_expression(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::Identifier => node,
@@ -85,7 +109,7 @@ pub fn get_identifier_from_entity_name_expression(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/grammarchecks.go:69 checkGrammarRegularExpressionLiteral
+    // Go: checker/grammarchecks.go:76 checkGrammarRegularExpressionLiteral
     // PORT: Go caches the scanner in `c.regExpScanner`; that field is not part
     // of the Rust `Checker` (see checker_p01), so a fresh scanner is used here.
     // The scanner is reset to the same state either way. The Go error callback
@@ -156,9 +180,8 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:100 checkGrammarPrivateIdentifierExpression
+    // Go: checker/grammarchecks.go:107 checkGrammarPrivateIdentifierExpression
     pub fn check_grammar_private_identifier_expression(&mut self, priv_id: Node) -> bool {
-        let priv_id_as_node = priv_id;
         if get_containing_class(priv_id).is_nil() {
             return self.grammar_error_on_node(
                 priv_id,
@@ -168,9 +191,9 @@ impl Checker {
         }
 
         if !is_for_in_statement(priv_id.parent()) {
-            if !is_expression_node(priv_id_as_node) {
+            if !is_expression_node(priv_id) {
                 return self.grammar_error_on_node(
-                    priv_id_as_node,
+                    priv_id,
                     diag::Private_identifiers_are_only_allowed_in_class_bodies_and_may_only_be_used_as_part_of_a_class_member_declaration_property_access_or_on_the_left_hand_side_of_an_in_expression,
                     args![],
                 );
@@ -179,12 +202,12 @@ impl Checker {
             let is_in_operation = is_binary_expression(priv_id.parent())
                 && priv_id.parent().operator_token().kind() == SyntaxKind::InKeyword;
             if self
-                .get_symbol_for_private_identifier_expression(priv_id_as_node)
+                .get_symbol_for_private_identifier_expression(priv_id)
                 .is_nil()
                 && !is_in_operation
             {
                 return self.grammar_error_on_node(
-                    priv_id_as_node,
+                    priv_id,
                     diag::Cannot_find_name_0,
                     args![priv_id.text()],
                 );
@@ -194,7 +217,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:120 checkGrammarMappedType
+    // Go: checker/grammarchecks.go:127 checkGrammarMappedType
     pub fn check_grammar_mapped_type(&mut self, node: Node) -> bool {
         // PORT: Go reads the `Members` field (a `*NodeList`); the Go
         // `Members()` method returns the same nodes for a mapped type.
@@ -209,7 +232,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:127 checkGrammarDecorator
+    // Go: checker/grammarchecks.go:134 checkGrammarDecorator
     pub fn check_grammar_decorator(&mut self, decorator: Node) -> bool {
         let source_file = get_source_file_of_node(decorator);
         if !self.has_parse_diagnostics(source_file) {
@@ -271,9 +294,6 @@ impl Checker {
             }
 
             if error_node.is_some() {
-                // PORT: Go `c.error(...)` then mutates the stored diagnostic.
-                // Here the related info is attached before the add, which
-                // gives the same stored diagnostic.
                 let mut err = new_diagnostic_for_node(
                     decorator.expression(),
                     diag::Expression_must_be_enclosed_in_parentheses_to_be_used_as_a_decorator,
@@ -284,7 +304,7 @@ impl Checker {
                     diag::Invalid_syntax_in_decorator,
                     args![],
                 )));
-                self.add_diagnostic(err);
+                self.add_diagnostic_then_related(err);
                 return true;
             }
         }
@@ -292,7 +312,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:199 checkGrammarExportDeclaration
+    // Go: checker/grammarchecks.go:206 checkGrammarExportDeclaration
     pub fn check_grammar_export_declaration(&mut self, node: Node) -> bool {
         // PORT: Go reads the `IsTypeOnly` field; the Go `IsTypeOnly()` method
         // returns it for an export declaration.
@@ -306,60 +326,28 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:206 checkGrammarModuleElementContext
+    // Go: checker/grammarchecks.go:213 checkGrammarModuleElementContext
     pub fn check_grammar_module_element_context(
         &mut self,
         node: Node,
         error_message: &'static Message,
     ) -> bool {
-        let parent_kind = node.parent().kind();
-        let is_in_appropriate_context = parent_kind == SyntaxKind::SourceFile
-            || parent_kind == SyntaxKind::ModuleBlock
-            || parent_kind == SyntaxKind::ModuleDeclaration;
+        let is_in_appropriate_context = is_place_of_module_element(node);
         if !is_in_appropriate_context {
             self.grammar_error_on_first_token(node, error_message, args![]);
         }
         !is_in_appropriate_context
     }
 
-    // Go: checker/grammarchecks.go:214 checkGrammarModifiers
+    // Go: checker/grammarchecks.go:221 checkGrammarModifiers
     pub fn check_grammar_modifiers(
         &mut self,
         node: Node, /*Union[HasModifiers, HasDecorators, HasIllegalModifiers, HasIllegalDecorators]*/
     ) -> bool {
-        // PERF: portonly1 item 3. Go tests `node.Modifiers() == nil`
-        // (grammarchecks.go:215). A published store node reads that from its
-        // modifier bits column, without its node data: a parsed modifier list
-        // is never empty, and each modifier and decorator kind has a flag, so
-        // no bits means no list. Go's parser makes a modifier list at 6 sites
-        // (pin fed0bf24149f), all through `newModifierList` (parser.go:5984),
-        // and each list has one or more nodes:
-        // - parser.go:2270 parseModuleOrNamespaceDeclaration: the implicit
-        //   `export` of a nested namespace (1 node);
-        // - parser.go:3876 parseModifiersForConstructorType: `abstract`
-        //   (1 node);
-        // - parser.go:3968 parseModifiersEx: only when `len(list) != 0`;
-        // - parser.go:4518 parseModifiersForArrowFunction: `async` (1 node);
-        // - reparser.go:564 reparseHosted: a JSDoc readonly, access or
-        //   override tag (the old nodes plus 1);
-        // - reparser.go:705 createExportModifier: `export` (1 node).
-        if frozen_store_modifier_flags(node) == Some(ModifierFlags::NONE) {
-            debug_assert!(node.modifiers().is_nil(), "modifier bits without a list");
+        if node.modifiers().is_nil() {
             return false;
         }
-        let modifier_list = node.modifiers();
-        if modifier_list.is_nil() {
-            return false;
-        }
-        // PERF: chkport1 item 4. Go reads `node.Modifiers()`, `node.Kind`
-        // and `node.Parent` as plain fields. Here each one is an AST store
-        // read, so they are read once and passed on.
-        let modifiers = modifier_list.nodes();
-        let node_kind = node.kind();
-        let parent = node.parent();
-        if self.report_obvious_decorator_errors(node, modifiers)
-            || self.report_obvious_modifier_errors(node, node_kind, parent, modifiers)
-        {
+        if self.report_obvious_decorator_errors(node) || self.report_obvious_modifier_errors(node) {
             return true;
         }
         if is_this_parameter(node) {
@@ -384,10 +372,16 @@ impl Checker {
         // [...leadingDecorators, ...leadingModifiers, ...trailingDecorators, ...trailingModifiers]. It is an error to
         // have both leading and trailing decorators.
         let mut has_leading_decorators = false;
-        for modifier in modifiers {
+        for modifier in node.modifier_nodes() {
             if is_decorator(modifier) {
-                if !node_can_be_decorated(self.legacy_decorators, node, parent, parent.parent()) {
-                    if node_kind == SyntaxKind::MethodDeclaration && !node_is_present(node.body()) {
+                if !node_can_be_decorated(
+                    self.legacy_decorators,
+                    node,
+                    node.parent(),
+                    node.parent().parent(),
+                ) {
+                    if node.kind() == SyntaxKind::MethodDeclaration && !node_is_present(node.body())
+                    {
                         return self.grammar_error_on_first_token(
                             node,
                             diag::A_decorator_can_only_decorate_a_method_implementation_not_an_overload,
@@ -401,11 +395,11 @@ impl Checker {
                         );
                     }
                 } else if self.legacy_decorators
-                    && (node_kind == SyntaxKind::GetAccessor
-                        || node_kind == SyntaxKind::SetAccessor)
+                    && (node.kind() == SyntaxKind::GetAccessor
+                        || node.kind() == SyntaxKind::SetAccessor)
                 {
                     let symbol = self.get_symbol_of_declaration(node);
-                    let declarations = self.sym(symbol).declarations.clone();
+                    let declarations = symbol.declarations();
                     let accessors =
                         get_all_accessor_declarations_for_declaration(node, &declarations);
                     if has_decorators(accessors.first_accessor) && node == accessors.second_accessor
@@ -437,8 +431,6 @@ impl Checker {
                     }
                     let source_file = get_source_file_of_node(modifier);
                     if !self.has_parse_diagnostics(source_file) {
-                        // PORT: Go `c.error(...)` then mutates the stored
-                        // diagnostic; the related info is attached before the add.
                         let mut err = new_diagnostic_for_node(
                             modifier,
                             diag::Decorators_may_not_appear_after_export_or_export_default_if_they_also_appear_before_export,
@@ -449,7 +441,7 @@ impl Checker {
                             diag::Decorator_used_before_export_here,
                             args![],
                         )));
-                        self.add_diagnostic(err);
+                        self.add_diagnostic_then_related(err);
                         return true;
                     }
                     return false;
@@ -471,8 +463,8 @@ impl Checker {
                 let modifier_kind = modifier.kind();
                 let not_reparsed = !modifier.flags().intersects(NodeFlags::REPARSED);
                 if modifier_kind != SyntaxKind::ReadonlyKeyword {
-                    if node_kind == SyntaxKind::PropertySignature
-                        || node_kind == SyntaxKind::MethodSignature
+                    if node.kind() == SyntaxKind::PropertySignature
+                        || node.kind() == SyntaxKind::MethodSignature
                     {
                         return self.grammar_error_on_node(
                             modifier,
@@ -480,8 +472,9 @@ impl Checker {
                             args![token_to_string(modifier_kind)],
                         );
                     }
-                    if node_kind == SyntaxKind::IndexSignature
-                        && (modifier_kind != SyntaxKind::StaticKeyword || !is_class_like(parent))
+                    if node.kind() == SyntaxKind::IndexSignature
+                        && (modifier_kind != SyntaxKind::StaticKeyword
+                            || !is_class_like(node.parent()))
                     {
                         return self.grammar_error_on_node(
                             modifier,
@@ -494,7 +487,7 @@ impl Checker {
                     && modifier_kind != SyntaxKind::OutKeyword
                     && modifier_kind != SyntaxKind::ConstKeyword
                 {
-                    if node_kind == SyntaxKind::TypeParameter {
+                    if node.kind() == SyntaxKind::TypeParameter {
                         return self.grammar_error_on_node(
                             modifier,
                             diag::X_0_modifier_cannot_appear_on_a_type_parameter,
@@ -504,8 +497,8 @@ impl Checker {
                 }
                 match modifier_kind {
                     SyntaxKind::ConstKeyword => {
-                        if node_kind != SyntaxKind::EnumDeclaration
-                            && node_kind != SyntaxKind::TypeParameter
+                        if node.kind() != SyntaxKind::EnumDeclaration
+                            && node.kind() != SyntaxKind::TypeParameter
                         {
                             return self.grammar_error_on_node(
                                 node,
@@ -513,14 +506,14 @@ impl Checker {
                                 args![token_to_string(SyntaxKind::ConstKeyword)],
                             );
                         }
-                        if node_kind == SyntaxKind::TypeParameter {
-                            if !(is_function_like_declaration(parent)
-                                || is_class_like(parent)
-                                || is_function_type_node(parent)
-                                || is_constructor_type_node(parent)
-                                || is_call_signature_declaration(parent)
-                                || is_construct_signature_declaration(parent)
-                                || is_method_signature_declaration(parent))
+                        if node.kind() == SyntaxKind::TypeParameter {
+                            if !(is_function_like_declaration(node.parent())
+                                || is_class_like(node.parent())
+                                || is_function_type_node(node.parent())
+                                || is_constructor_type_node(node.parent())
+                                || is_call_signature_declaration(node.parent())
+                                || is_construct_signature_declaration(node.parent())
+                                || is_method_signature_declaration(node.parent()))
                             {
                                 return self.grammar_error_on_node(
                                     modifier,
@@ -608,8 +601,8 @@ impl Checker {
                                 diag::X_0_modifier_must_precede_1_modifier,
                                 args![text, "async"],
                             );
-                        } else if parent.kind() == SyntaxKind::ModuleBlock
-                            || parent.kind() == SyntaxKind::SourceFile
+                        } else if node.parent().kind() == SyntaxKind::ModuleBlock
+                            || node.parent().kind() == SyntaxKind::SourceFile
                         {
                             return self.grammar_error_on_node(
                                 modifier,
@@ -664,15 +657,15 @@ impl Checker {
                                 diag::X_0_modifier_must_precede_1_modifier,
                                 args!["static", "accessor"],
                             );
-                        } else if parent.kind() == SyntaxKind::ModuleBlock
-                            || parent.kind() == SyntaxKind::SourceFile
+                        } else if node.parent().kind() == SyntaxKind::ModuleBlock
+                            || node.parent().kind() == SyntaxKind::SourceFile
                         {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_appear_on_a_module_or_namespace_element,
                                 args!["static"],
                             );
-                        } else if node_kind == SyntaxKind::Parameter {
+                        } else if node.kind() == SyntaxKind::Parameter {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_appear_on_a_parameter,
@@ -713,7 +706,7 @@ impl Checker {
                                 diag::X_0_modifier_cannot_be_used_with_1_modifier,
                                 args!["accessor", "declare"],
                             );
-                        } else if node_kind != SyntaxKind::PropertyDeclaration {
+                        } else if node.kind() != SyntaxKind::PropertyDeclaration {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_accessor_modifier_can_only_appear_on_a_property_declaration,
@@ -730,10 +723,10 @@ impl Checker {
                                 diag::X_0_modifier_already_seen,
                                 args!["readonly"],
                             );
-                        } else if node_kind != SyntaxKind::PropertyDeclaration
-                            && node_kind != SyntaxKind::PropertySignature
-                            && node_kind != SyntaxKind::IndexSignature
-                            && node_kind != SyntaxKind::Parameter
+                        } else if node.kind() != SyntaxKind::PropertyDeclaration
+                            && node.kind() != SyntaxKind::PropertySignature
+                            && node.kind() != SyntaxKind::IndexSignature
+                            && node.kind() != SyntaxKind::Parameter
                         {
                             // If node.kind === SyntaxKind.Parameter, checkParameter reports an error if it's not a parameter property.
                             return self.grammar_error_on_node(
@@ -753,10 +746,10 @@ impl Checker {
                     SyntaxKind::ExportKeyword => {
                         if self.compiler_options.verbatim_module_syntax == Tristate::True
                             && !node.flags().intersects(NodeFlags::AMBIENT)
-                            && node_kind != SyntaxKind::TypeAliasDeclaration
-                            && node_kind != SyntaxKind::InterfaceDeclaration
-                            && node_kind != SyntaxKind::ModuleDeclaration
-                            && parent.kind() == SyntaxKind::SourceFile
+                            && node.kind() != SyntaxKind::TypeAliasDeclaration
+                            && node.kind() != SyntaxKind::InterfaceDeclaration
+                            && node.kind() != SyntaxKind::ModuleDeclaration
+                            && node.parent().kind() == SyntaxKind::SourceFile
                             && get_emit_module_format_of_file(get_source_file_of_node(node))
                                 == ModuleKind::COMMON_JS
                         {
@@ -790,13 +783,15 @@ impl Checker {
                                 diag::X_0_modifier_must_precede_1_modifier,
                                 args!["export", "async"],
                             );
-                        } else if is_class_like(parent) && !is_js_type_alias_declaration(node) {
+                        } else if is_class_like(node.parent())
+                            && !is_js_type_alias_declaration(node)
+                        {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_appear_on_class_elements_of_this_kind,
                                 args!["export"],
                             );
-                        } else if node_kind == SyntaxKind::Parameter {
+                        } else if node.kind() == SyntaxKind::Parameter {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_appear_on_a_parameter,
@@ -818,10 +813,10 @@ impl Checker {
                         flags |= ModifierFlags::EXPORT;
                     }
                     SyntaxKind::DefaultKeyword => {
-                        let container = if parent.kind() == SyntaxKind::SourceFile {
-                            parent
+                        let container = if node.parent().kind() == SyntaxKind::SourceFile {
+                            node.parent()
                         } else {
-                            parent.parent()
+                            node.parent().parent()
                         };
                         if container.kind() == SyntaxKind::ModuleDeclaration
                             && !is_ambient_module(container)
@@ -866,6 +861,14 @@ impl Checker {
                                 diag::X_0_modifier_already_seen,
                                 args!["declare"],
                             );
+                        } else if flags.intersects(ModifierFlags::ABSTRACT)
+                            && !modifier.flags().intersects(NodeFlags::REPARSED)
+                        {
+                            return self.grammar_error_on_node(
+                                modifier,
+                                diag::X_0_modifier_must_precede_1_modifier,
+                                args!["declare", "abstract"],
+                            );
                         } else if flags.intersects(ModifierFlags::ASYNC) {
                             return self.grammar_error_on_node(
                                 modifier,
@@ -878,13 +881,13 @@ impl Checker {
                                 diag::X_0_modifier_cannot_be_used_in_an_ambient_context,
                                 args!["override"],
                             );
-                        } else if is_class_like(parent) && !is_property_declaration(node) {
+                        } else if is_class_like(node.parent()) && !is_property_declaration(node) {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_appear_on_class_elements_of_this_kind,
                                 args!["declare"],
                             );
-                        } else if node_kind == SyntaxKind::Parameter {
+                        } else if node.kind() == SyntaxKind::Parameter {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_appear_on_a_parameter,
@@ -902,8 +905,8 @@ impl Checker {
                                 diag::X_0_modifier_cannot_appear_on_an_await_using_declaration,
                                 args!["declare"],
                             );
-                        } else if parent.flags().intersects(NodeFlags::AMBIENT)
-                            && parent.kind() == SyntaxKind::ModuleBlock
+                        } else if node.parent().flags().intersects(NodeFlags::AMBIENT)
+                            && node.parent().kind() == SyntaxKind::ModuleBlock
                         {
                             return self.grammar_error_on_node(
                                 modifier,
@@ -934,13 +937,13 @@ impl Checker {
                                 args!["abstract"],
                             );
                         }
-                        if node_kind != SyntaxKind::ClassDeclaration
-                            && node_kind != SyntaxKind::ConstructorType
+                        if node.kind() != SyntaxKind::ClassDeclaration
+                            && node.kind() != SyntaxKind::ConstructorType
                         {
-                            if node_kind != SyntaxKind::MethodDeclaration
-                                && node_kind != SyntaxKind::PropertyDeclaration
-                                && node_kind != SyntaxKind::GetAccessor
-                                && node_kind != SyntaxKind::SetAccessor
+                            if node.kind() != SyntaxKind::MethodDeclaration
+                                && node.kind() != SyntaxKind::PropertyDeclaration
+                                && node.kind() != SyntaxKind::GetAccessor
+                                && node.kind() != SyntaxKind::SetAccessor
                             {
                                 return self.grammar_error_on_node(
                                     modifier,
@@ -948,10 +951,10 @@ impl Checker {
                                     args![],
                                 );
                             }
-                            if !(parent.kind() == SyntaxKind::ClassDeclaration
-                                && has_syntactic_modifier(parent, ModifierFlags::ABSTRACT))
+                            if !(node.parent().kind() == SyntaxKind::ClassDeclaration
+                                && has_syntactic_modifier(node.parent(), ModifierFlags::ABSTRACT))
                             {
-                                let message = if node_kind == SyntaxKind::PropertyDeclaration {
+                                let message = if node.kind() == SyntaxKind::PropertyDeclaration {
                                     diag::Abstract_properties_can_only_appear_within_an_abstract_class
                                 } else {
                                     diag::Abstract_methods_can_only_appear_within_an_abstract_class
@@ -1013,14 +1016,14 @@ impl Checker {
                                 args!["async"],
                             );
                         } else if flags.intersects(ModifierFlags::AMBIENT)
-                            || parent.flags().intersects(NodeFlags::AMBIENT)
+                            || node.parent().flags().intersects(NodeFlags::AMBIENT)
                         {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_be_used_in_an_ambient_context,
                                 args!["async"],
                             );
-                        } else if node_kind == SyntaxKind::Parameter {
+                        } else if node.kind() == SyntaxKind::Parameter {
                             return self.grammar_error_on_node(
                                 modifier,
                                 diag::X_0_modifier_cannot_appear_on_a_parameter,
@@ -1048,11 +1051,11 @@ impl Checker {
                         } else {
                             "out"
                         };
-                        if node_kind != SyntaxKind::TypeParameter
-                            || parent.is_some()
-                                && !(is_interface_declaration(parent)
-                                    || is_class_like(parent)
-                                    || is_type_or_js_type_alias_declaration(parent))
+                        if node.kind() != SyntaxKind::TypeParameter
+                            || node.parent().is_some()
+                                && !(is_interface_declaration(node.parent())
+                                    || is_class_like(node.parent())
+                                    || is_type_or_js_type_alias_declaration(node.parent()))
                         {
                             return self.grammar_error_on_node(
                                 modifier,
@@ -1083,7 +1086,7 @@ impl Checker {
             }
         }
 
-        if node_kind == SyntaxKind::Constructor {
+        if node.kind() == SyntaxKind::Constructor {
             if flags.intersects(ModifierFlags::STATIC) {
                 return self.grammar_error_on_node(
                     last_static,
@@ -1106,9 +1109,9 @@ impl Checker {
                 );
             }
             return false;
-        } else if (node_kind == SyntaxKind::ImportDeclaration
-            || node_kind == SyntaxKind::JsImportDeclaration
-            || node_kind == SyntaxKind::ImportEqualsDeclaration)
+        } else if (node.kind() == SyntaxKind::ImportDeclaration
+            || node.kind() == SyntaxKind::JsImportDeclaration
+            || node.kind() == SyntaxKind::ImportEqualsDeclaration)
             && flags.intersects(ModifierFlags::AMBIENT)
         {
             return self.grammar_error_on_node(
@@ -1116,7 +1119,7 @@ impl Checker {
                 diag::A_0_modifier_cannot_be_used_with_an_import_declaration,
                 args!["declare"],
             );
-        } else if node_kind == SyntaxKind::Parameter
+        } else if node.kind() == SyntaxKind::Parameter
             && flags.intersects(ModifierFlags::PARAMETER_PROPERTY_MODIFIER)
             && is_binding_pattern(node.name())
         {
@@ -1125,7 +1128,7 @@ impl Checker {
                 diag::A_parameter_property_may_not_be_declared_using_a_binding_pattern,
                 args![],
             );
-        } else if node_kind == SyntaxKind::Parameter
+        } else if node.kind() == SyntaxKind::Parameter
             && flags.intersects(ModifierFlags::PARAMETER_PROPERTY_MODIFIER)
             && node.dot_dot_dot_token().is_some()
         {
@@ -1141,51 +1144,27 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:571 reportObviousModifierErrors
-    // PERF: chkport1 item 4. The caller passes the node kind, the parent and
-    // the modifier nodes that it read once (`check_grammar_modifiers`).
-    pub fn report_obvious_modifier_errors(
-        &mut self,
-        node: Node,
-        node_kind: SyntaxKind,
-        parent: Node,
-        modifiers: NodeSlice,
-    ) -> bool {
-        let modifier = self.find_first_illegal_modifier(node, node_kind, parent, modifiers);
+    // Go: checker/grammarchecks.go:580 reportObviousModifierErrors
+    pub fn report_obvious_modifier_errors(&mut self, node: Node) -> bool {
+        let modifier = self.find_first_illegal_modifier(node);
         if modifier.is_nil() {
             return false;
         }
         self.grammar_error_on_first_token(modifier, diag::Modifiers_cannot_appear_here, args![])
     }
 
-    // Go: checker/grammarchecks.go:579 findFirstModifierExcept
-    // PERF: chkport1 item 4. Takes `node.ModifierNodes()`, read once.
-    pub fn find_first_modifier_except(
-        &self,
-        modifiers: NodeSlice,
-        allowed_modifier: SyntaxKind,
-    ) -> Node {
-        let modifier = modifiers
-            .iter()
-            .find(|&m| is_modifier(m))
-            .unwrap_or(Node::NIL);
+    // Go: checker/grammarchecks.go:588 findFirstModifierExcept
+    pub fn find_first_modifier_except(&self, node: Node, allowed_modifier: SyntaxKind) -> Node {
+        let modifier = find_modifier(node);
         if modifier.is_some() && modifier.kind() != allowed_modifier {
             return modifier;
         }
         Node::NIL
     }
 
-    // Go: checker/grammarchecks.go:587 findFirstIllegalModifier
-    // PERF: chkport1 item 4. `node_kind`, `parent` and `modifiers` are
-    // `node.Kind`, `node.Parent` and `node.ModifierNodes()`, read once.
-    pub fn find_first_illegal_modifier(
-        &self,
-        node: Node,
-        node_kind: SyntaxKind,
-        parent: Node,
-        modifiers: NodeSlice,
-    ) -> Node {
-        match node_kind {
+    // Go: checker/grammarchecks.go:596 findFirstIllegalModifier
+    pub fn find_first_illegal_modifier(&self, node: Node) -> Node {
+        match node.kind() {
             SyntaxKind::GetAccessor
             | SyntaxKind::SetAccessor
             | SyntaxKind::Constructor
@@ -1209,40 +1188,29 @@ impl Checker {
             | SyntaxKind::PropertyAssignment
             | SyntaxKind::ShorthandPropertyAssignment
             | SyntaxKind::NamespaceExportDeclaration
-            | SyntaxKind::MissingDeclaration => modifiers
-                .iter()
-                .find(|&m| is_modifier(m))
-                .unwrap_or(Node::NIL),
+            | SyntaxKind::MissingDeclaration => find_modifier(node),
             _ => {
-                let parent_kind = parent.kind();
-                if parent_kind == SyntaxKind::ModuleBlock || parent_kind == SyntaxKind::SourceFile {
+                if is_module_block(node.parent()) || is_source_file(node.parent()) {
                     return Node::NIL;
                 }
-                match node_kind {
+                match node.kind() {
                     SyntaxKind::FunctionDeclaration => {
-                        self.find_first_modifier_except(modifiers, SyntaxKind::AsyncKeyword)
+                        self.find_first_modifier_except(node, SyntaxKind::AsyncKeyword)
                     }
                     SyntaxKind::ClassDeclaration | SyntaxKind::ConstructorType => {
-                        self.find_first_modifier_except(modifiers, SyntaxKind::AbstractKeyword)
+                        self.find_first_modifier_except(node, SyntaxKind::AbstractKeyword)
                     }
                     SyntaxKind::ClassExpression
                     | SyntaxKind::InterfaceDeclaration
-                    | SyntaxKind::TypeAliasDeclaration => modifiers
-                        .iter()
-                        .find(|&m| is_modifier(m))
-                        .unwrap_or(Node::NIL),
+                    | SyntaxKind::TypeAliasDeclaration => find_modifier(node),
                     SyntaxKind::VariableStatement => {
                         if node.declaration_list().flags().intersects(NodeFlags::USING) {
-                            return self
-                                .find_first_modifier_except(modifiers, SyntaxKind::AwaitKeyword);
+                            return self.find_first_modifier_except(node, SyntaxKind::AwaitKeyword);
                         }
-                        modifiers
-                            .iter()
-                            .find(|&m| is_modifier(m))
-                            .unwrap_or(Node::NIL)
+                        find_modifier(node)
                     }
                     SyntaxKind::EnumDeclaration => {
-                        self.find_first_modifier_except(modifiers, SyntaxKind::ConstKeyword)
+                        self.find_first_modifier_except(node, SyntaxKind::ConstKeyword)
                     }
                     _ => panic!("Unhandled case in findFirstIllegalModifier."),
                 }
@@ -1250,31 +1218,28 @@ impl Checker {
         }
     }
 
-    // Go: checker/grammarchecks.go:642 reportObviousDecoratorErrors
-    // PERF: chkport1 item 4. Takes `node.ModifierNodes()`, read once.
-    pub fn report_obvious_decorator_errors(&mut self, node: Node, modifiers: NodeSlice) -> bool {
-        let decorator = self.find_first_illegal_decorator(node, modifiers);
+    // Go: checker/grammarchecks.go:651 reportObviousDecoratorErrors
+    pub fn report_obvious_decorator_errors(&mut self, node: Node) -> bool {
+        let decorator = self.find_first_illegal_decorator(node);
         if decorator.is_nil() {
             return false;
         }
         self.grammar_error_on_first_token(decorator, diag::Decorators_are_not_valid_here, args![])
     }
 
-    // Go: checker/grammarchecks.go:650 findFirstIllegalDecorator
-    // PERF: chkport1 item 4. Takes `node.ModifierNodes()`, read once.
-    pub fn find_first_illegal_decorator(&self, node: Node, modifiers: NodeSlice) -> Node {
+    // Go: checker/grammarchecks.go:659 findFirstIllegalDecorator
+    pub fn find_first_illegal_decorator(&self, node: Node) -> Node {
         if can_have_illegal_decorators(node) {
-            let decorator = modifiers
+            node.modifier_nodes()
                 .iter()
                 .find(|&m| is_decorator(m))
-                .unwrap_or(Node::NIL);
-            decorator
+                .unwrap_or(Node::NIL)
         } else {
             Node::NIL
         }
     }
 
-    // Go: checker/grammarchecks.go:659 checkGrammarAsyncModifier
+    // Go: checker/grammarchecks.go:668 checkGrammarAsyncModifier
     pub fn check_grammar_async_modifier(&mut self, node: Node, async_modifier: Node) -> bool {
         match node.kind() {
             SyntaxKind::MethodDeclaration
@@ -1293,7 +1258,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/grammarchecks.go:671 checkGrammarForDisallowedTrailingComma
+    // Go: checker/grammarchecks.go:680 checkGrammarForDisallowedTrailingComma
     pub fn check_grammar_for_disallowed_trailing_comma(
         &mut self,
         list: NodeList,
@@ -1312,7 +1277,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:678 checkGrammarTypeParameterList
+    // Go: checker/grammarchecks.go:687 checkGrammarTypeParameterList
     pub fn check_grammar_type_parameter_list(
         &mut self,
         type_parameters: NodeList,
@@ -1333,7 +1298,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:687 checkGrammarParameterList
+    // Go: checker/grammarchecks.go:696 checkGrammarParameterList
     pub fn check_grammar_parameter_list(&mut self, parameters: NodeList) -> bool {
         let mut seen_optional_parameter = false;
         let parameter_nodes = parameters.nodes();
@@ -1341,28 +1306,10 @@ impl Checker {
 
         for i in 0..parameter_count {
             let parameter = parameter_nodes.get(i);
-            // PERF: portonly1 item 3. Go reads the fields of
-            // `parameters.Nodes[i].AsParameterDeclaration()` (grammarchecks.go:692)
-            // from one struct; `parameter_parts` reads them with one node data
-            // load. A parameter list holds only ParameterDeclaration nodes.
-            // For another kind, Go panics too: `AsParameterDeclaration`
-            // (ast_generated.go:9158) is the type assertion
-            // `n.data.(*ParameterDeclaration)`. The fallback below keeps the
-            // old reads (3 field accessors at once). Of these, only
-            // `dot_dot_dot_token` panics (`field_panic`), for a kind other
-            // than Parameter, BindingElement, NamedTupleMember and
-            // JsxExpression; `question_token` and `initializer` return NIL.
-            // So the port panics for fewer kinds than Go here, but no such
-            // kind can be in a parameter list.
-            let parts = parameter_parts(parameter).unwrap_or_else(|| ParameterParts {
-                dot_dot_dot_token: parameter.dot_dot_dot_token(),
-                question_token: parameter.question_token(),
-                initializer: parameter.initializer(),
-            });
-            if parts.dot_dot_dot_token.is_some() {
+            if parameter.dot_dot_dot_token().is_some() {
                 if i != parameter_count - 1 {
                     return self.grammar_error_on_node(
-                        parts.dot_dot_dot_token,
+                        parameter.dot_dot_dot_token(),
                         diag::A_rest_parameter_must_be_last_in_a_parameter_list,
                         args![],
                     );
@@ -1374,15 +1321,15 @@ impl Checker {
                     );
                 }
 
-                if parts.question_token.is_some() {
+                if parameter.question_token().is_some() {
                     return self.grammar_error_on_node(
-                        parts.question_token,
+                        parameter.question_token(),
                         diag::A_rest_parameter_cannot_be_optional,
                         args![],
                     );
                 }
 
-                if parts.initializer.is_some() {
+                if parameter.initializer().is_some() {
                     return self.grammar_error_on_node(
                         parameter.name(),
                         diag::A_rest_parameter_cannot_have_an_initializer,
@@ -1392,10 +1339,10 @@ impl Checker {
             } else if is_optional_declaration(parameter) {
                 seen_optional_parameter = true;
                 // A reparsed '?' token indicates a bracketed name in @param tag
-                let question_token = parts.question_token;
+                let question_token = parameter.question_token();
                 if question_token.is_some()
                     && !question_token.flags().intersects(NodeFlags::REPARSED)
-                    && parts.initializer.is_some()
+                    && parameter.initializer().is_some()
                 {
                     return self.grammar_error_on_node(
                         parameter.name(),
@@ -1403,7 +1350,7 @@ impl Checker {
                         args![],
                     );
                 }
-            } else if seen_optional_parameter && parts.initializer.is_nil() {
+            } else if seen_optional_parameter && parameter.initializer().is_nil() {
                 return self.grammar_error_on_node(
                     parameter.name(),
                     diag::A_required_parameter_cannot_follow_an_optional_parameter,
@@ -1415,28 +1362,14 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:722 checkGrammarForUseStrictSimpleParameterList
+    // Go: checker/grammarchecks.go:731 checkGrammarForUseStrictSimpleParameterList
     pub fn check_grammar_for_use_strict_simple_parameter_list(&mut self, node: Node) -> bool {
         if self.language_version >= ScriptTarget::ES2016 {
             let body = node.body();
             let mut use_strict_directive = Node::NIL;
             if body.is_some() && is_block(body) {
-                // PERF: portonly1 item 3. Go passes `body.Statements()`
-                // (grammarchecks.go:727) with no copy; the port read the
-                // statements into a new Vec for each function. This is Go
-                // binder.go:1360 `FindUseStrictPrologue` on the statements in
-                // place (`find_use_strict_prologue` takes a slice, and
-                // `binder_p2.rs` is a key source of the lib blobs).
-                let source_file = get_source_file_of_node(node);
-                for statement in body.statements() {
-                    if !is_prologue_directive(statement) {
-                        break;
-                    }
-                    if is_use_strict_prologue_directive(source_file, statement) {
-                        use_strict_directive = statement;
-                        break;
-                    }
-                }
+                use_strict_directive =
+                    find_use_strict_prologue(get_source_file_of_node(node), &body.statements());
             }
             if use_strict_directive.is_some() {
                 let non_simple_parameters: Vec<Node> = node
@@ -1450,8 +1383,6 @@ impl Checker {
                     .collect();
                 if !non_simple_parameters.is_empty() {
                     for &parameter in &non_simple_parameters {
-                        // PORT: Go `c.error(...)` then mutates the stored
-                        // diagnostic; the related info is attached before the add.
                         let mut err = new_diagnostic_for_node(
                             parameter,
                             diag::This_parameter_is_not_allowed_with_use_strict_directive,
@@ -1462,7 +1393,7 @@ impl Checker {
                             diag::X_use_strict_directive_used_here,
                             args![],
                         )));
-                        self.add_diagnostic(err);
+                        self.add_diagnostic_then_related(err);
                     }
 
                     let mut err = new_diagnostic_for_node(
@@ -1482,7 +1413,7 @@ impl Checker {
                             args![],
                         )));
                     }
-                    self.add_diagnostic(err);
+                    self.add_diagnostic_then_related(err);
 
                     return true;
                 }
@@ -1491,7 +1422,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:758 checkGrammarFunctionLikeDeclaration
+    // Go: checker/grammarchecks.go:767 checkGrammarFunctionLikeDeclaration
     pub fn check_grammar_function_like_declaration(&mut self, node: Node) -> bool {
         // Prevent cascading error by short-circuit
         let file = get_source_file_of_node(node);
@@ -1508,14 +1439,14 @@ impl Checker {
                 && self.check_grammar_for_use_strict_simple_parameter_list(node))
     }
 
-    // Go: checker/grammarchecks.go:767 checkGrammarClassLikeDeclaration
+    // Go: checker/grammarchecks.go:776 checkGrammarClassLikeDeclaration
     pub fn check_grammar_class_like_declaration(&mut self, node: Node) -> bool {
         let file = get_source_file_of_node(node);
         self.check_grammar_class_declaration_heritage_clauses(node, file)
             || self.check_grammar_type_parameter_list(node.type_parameter_list(), file)
     }
 
-    // Go: checker/grammarchecks.go:772 checkGrammarArrowFunction
+    // Go: checker/grammarchecks.go:781 checkGrammarArrowFunction
     pub fn check_grammar_arrow_function(&mut self, node: Node, file: Node) -> bool {
         if !is_arrow_function(node) {
             return false;
@@ -1552,7 +1483,7 @@ impl Checker {
             )
     }
 
-    // Go: checker/grammarchecks.go:796 checkGrammarIndexSignatureParameters
+    // Go: checker/grammarchecks.go:805 checkGrammarIndexSignatureParameters
     pub fn check_grammar_index_signature_parameters(&mut self, node: Node) -> bool {
         let parameters = node.parameter_list();
         let param_nodes = parameters.nodes();
@@ -1616,8 +1547,7 @@ impl Checker {
         }
         let t = self.get_type_from_type_node(type_node);
         if self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
-            c.ty(t)
-                .flags
+            t.flags()
                 .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE)
         }) || self.is_generic_type(t)
         {
@@ -1636,23 +1566,16 @@ impl Checker {
                 args![],
             );
         }
-        if node.type_().is_nil() {
-            return self.grammar_error_on_node(
-                node,
-                diag::An_index_signature_must_have_a_type_annotation,
-                args![],
-            );
-        }
         false
     }
 
-    // Go: checker/grammarchecks.go:840 checkGrammarIndexSignature
+    // Go: checker/grammarchecks.go:846 checkGrammarIndexSignature
     pub fn check_grammar_index_signature(&mut self, node: Node) -> bool {
         // Prevent cascading error by short-circuit
         self.check_grammar_modifiers(node) || self.check_grammar_index_signature_parameters(node)
     }
 
-    // Go: checker/grammarchecks.go:845 checkGrammarForAtLeastOneTypeArgument
+    // Go: checker/grammarchecks.go:851 checkGrammarForAtLeastOneTypeArgument
     pub fn check_grammar_for_at_least_one_type_argument(
         &mut self,
         node: Node,
@@ -1674,7 +1597,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:855 checkGrammarTypeArguments
+    // Go: checker/grammarchecks.go:861 checkGrammarTypeArguments
     pub fn check_grammar_type_arguments(&mut self, node: Node, type_arguments: NodeList) -> bool {
         self.check_grammar_for_disallowed_trailing_comma(
             type_arguments,
@@ -1682,7 +1605,7 @@ impl Checker {
         ) || self.check_grammar_for_at_least_one_type_argument(node, type_arguments)
     }
 
-    // Go: checker/grammarchecks.go:859 checkGrammarTaggedTemplateChain
+    // Go: checker/grammarchecks.go:865 checkGrammarTaggedTemplateChain
     pub fn check_grammar_tagged_template_chain(&mut self, node: Node) -> bool {
         if node.question_dot_token().is_some() || node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
         {
@@ -1695,7 +1618,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:866 checkGrammarHeritageClause
+    // Go: checker/grammarchecks.go:872 checkGrammarHeritageClause
     pub fn check_grammar_heritage_clause(&mut self, node: Node) -> bool {
         let types = node.types();
         if self.check_grammar_for_disallowed_trailing_comma(types, diag::Trailing_comma_not_allowed)
@@ -1722,7 +1645,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:885 checkGrammarExpressionWithTypeArguments
+    // Go: checker/grammarchecks.go:891 checkGrammarExpressionWithTypeArguments
     pub fn check_grammar_expression_with_type_arguments(
         &mut self,
         node: Node, /*Union[ExpressionWithTypeArguments, TypeQuery]*/
@@ -1740,7 +1663,7 @@ impl Checker {
         self.check_grammar_type_arguments(node, node.type_argument_list())
     }
 
-    // Go: checker/grammarchecks.go:892 checkGrammarClassDeclarationHeritageClauses
+    // Go: checker/grammarchecks.go:898 checkGrammarClassDeclarationHeritageClauses
     pub fn check_grammar_class_declaration_heritage_clauses(
         &mut self,
         node: Node,
@@ -1754,12 +1677,11 @@ impl Checker {
         let heritage_clauses = node.heritage_clauses();
 
         if !self.check_grammar_modifiers(node) && heritage_clauses.is_some() {
-            for heritage_clause_node in heritage_clauses.nodes() {
-                let heritage_clause = heritage_clause_node;
+            for heritage_clause in heritage_clauses.nodes() {
                 if heritage_clause.token() == SyntaxKind::ExtendsKeyword {
                     if seen_extends_clause {
                         return self.grammar_error_on_first_token(
-                            heritage_clause_node,
+                            heritage_clause,
                             diag::X_extends_clause_already_seen,
                             args![],
                         );
@@ -1767,7 +1689,7 @@ impl Checker {
 
                     if seen_implements_clause {
                         return self.grammar_error_on_first_token(
-                            heritage_clause_node,
+                            heritage_clause,
                             diag::X_extends_clause_must_precede_implements_clause,
                             args![],
                         );
@@ -1785,11 +1707,11 @@ impl Checker {
                     seen_extends_clause = true;
                 } else {
                     if heritage_clause.token() != SyntaxKind::ImplementsKeyword {
-                        panic!("Unexpected token {:?}", heritage_clause.token());
+                        panic!("Unexpected token \"Kind{:?}\"", heritage_clause.token());
                     }
                     if seen_implements_clause {
                         return self.grammar_error_on_first_token(
-                            heritage_clause_node,
+                            heritage_clause,
                             diag::X_implements_clause_already_seen,
                             args![],
                         );
@@ -1820,10 +1742,9 @@ fn file_extension_is_one_of_gc1(path: &str, extensions: &[&str]) -> bool {
 }
 
 impl Checker {
-    // Go: checker/grammarchecks.go:2142 checkGrammarImportAttributeValues
-    // PORT: in Go this follows checkGrammarImportClause (grammarchecks_p3.rs);
-    // it is here because the checker lane owns this file. The children of an
-    // ImportAttributes node are its `Attributes` list.
+    // Go: checker/grammarchecks.go:2147 checkGrammarImportAttributeValues
+    // PORT: in Go this follows checkGrammarImportClause (grammarchecks_p3.rs).
+    // The children of an ImportAttributes node are its `Attributes` list.
     pub fn check_grammar_import_attribute_values(&mut self, node: Node) -> bool {
         let mut has_error = false;
         let mut attributes = Vec::new();
@@ -1848,9 +1769,7 @@ impl Checker {
         has_error
     }
 
-    // Go: checker/grammarchecks.go:2229 checkGrammarImportAttributesType
-    // PORT: the Go function is last in grammarchecks.go (grammarchecks_p3.rs);
-    // it is here because the checker lane owns this file.
+    // Go: checker/grammarchecks.go:2234 checkGrammarImportAttributesType
     pub fn check_grammar_import_attributes_type(&mut self, attributes: Node) -> bool {
         let members = attributes.members();
         for member in members {

@@ -46,12 +46,14 @@
 //! other new threads (`spawn_threads`), so the thread that queues pays for
 //! one thread start.
 
+use crate::contentmapper::FileMatcher;
 use crate::execute::build::build_task::{StatusCheckOptions, StatusPrefetch};
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::build::shared_outputs::PathKeys;
 use crate::execute::incremental::build_info::BuildInfo;
 use crate::execute::incremental::incremental::parse_build_info;
 use crate::frontend::prelude::*;
+use crate::switch::OfThreads;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -78,15 +80,19 @@ struct MatchInputs {
 
 impl MatchInputs {
     /// The inputs of a match. `None` without options (the match panics
-    /// there, and then the orchestrator's own match panics too).
+    /// there, and then the orchestrator's own match panics too), and with
+    /// the `include` list of a content mapper, which these inputs do not have.
     fn of(
         specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> Option<Self> {
         let options = options?;
-        let extensions = get_supported_extensions(options, extra_extensions);
+        if mapper_matcher.has_includes() {
+            return None;
+        }
+        let extensions = get_supported_extensions(options, &mapper_matcher.extensions());
         let extensions_with_json = get_supported_extensions_with_json_if_resolve_json_module(
             Some(options),
             extensions.clone(),
@@ -250,7 +256,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// graph and the build info files of its tasks. Dropping it closes the
 /// queue; each thread ends after its job.
 pub struct PrefetchPool {
-    shared: Arc<Shared>,
+    shared: OfThreads<Shared>,
 }
 
 impl PrefetchPool {
@@ -260,7 +266,7 @@ impl PrefetchPool {
         reads_build_info: bool,
     ) -> Self {
         PrefetchPool {
-            shared: Arc::new(Shared {
+            shared: OfThreads::new(Shared {
                 queue: Mutex::new(Queue {
                     configs: VecDeque::new(),
                     reads: VecDeque::new(),
@@ -283,7 +289,7 @@ impl PrefetchPool {
 
     /// A pool that parses `configs` and the configs they reference, and
     /// reads the build info file of each when `reads_build_info`. None
-    /// when no thread starts.
+    /// when no thread starts (always on wasm).
     pub fn start(
         compiler_options: CompilerOptions,
         command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
@@ -291,6 +297,9 @@ impl PrefetchPool {
         reads_build_info: bool,
         configs: &[String],
     ) -> Option<Self> {
+        if cfg!(target_family = "wasm") {
+            return None;
+        }
         let options = ParseOptions {
             compiler_options,
             command_line_raw,
@@ -454,7 +463,7 @@ impl PrefetchPool {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
         fs: &dyn Fs,
         stats: &BuildStatCache,
     ) -> (Vec<String>, i32) {
@@ -465,8 +474,7 @@ impl PrefetchPool {
                 .compare_paths_options
                 .use_case_sensitive_file_names,
         );
-        if let Some(inputs) =
-            MatchInputs::of(config_file_specs, base_path, options, extra_extensions)
+        if let Some(inputs) = MatchInputs::of(config_file_specs, base_path, options, mapper_matcher)
             && let Some(matched) = self.take(&path, &inputs)
         {
             stats.add(&matched.lookups);
@@ -477,7 +485,8 @@ impl PrefetchPool {
             base_path,
             options,
             fs,
-            extra_extensions,
+            mapper_matcher,
+            1,
         )
     }
 }
@@ -511,14 +520,8 @@ fn threads_to_start(shared: &Shared, queue: &mut Queue) -> usize {
 /// Starts `count` threads that `threads_to_start` counted: one here, which
 /// starts the others, half of them each on two threads, before its first
 /// job. A thread that cannot start leaves its jobs to the others.
-fn spawn_threads(shared: &Arc<Shared>, count: usize) {
+fn spawn_threads(shared: &OfThreads<Shared>, count: usize) {
     if count == 0 {
-        return;
-    }
-    // wasm32-wasip1 has no threads, so no thread can start. Saying so
-    // leaves the threads out of the wasm module.
-    if cfg!(target_family = "wasm") {
-        lock(&shared.queue).threads -= count;
         return;
     }
     let thread_shared = shared.clone();
@@ -528,12 +531,12 @@ fn spawn_threads(shared: &Arc<Shared>, count: usize) {
     let spawned = std::thread::Builder::new()
         .name("goport-prefetch".to_string())
         .stack_size(crate::gostd::stack::max_stack_size())
-        .spawn(move || {
+        .spawn(crate::core::thread_main(move || {
             let others = count - 1;
             spawn_threads(&thread_shared, others - others / 2);
             spawn_threads(&thread_shared, others / 2);
             run_thread(&thread_shared);
-        });
+        }));
     if spawned.is_err() {
         lock(&shared.queue).threads -= count;
     }
@@ -541,7 +544,7 @@ fn spawn_threads(shared: &Arc<Shared>, count: usize) {
 
 /// Queues the parse of each config in `configs` that was not queued
 /// before.
-fn queue_configs(shared: &Arc<Shared>, configs: &[String]) {
+fn queue_configs(shared: &OfThreads<Shared>, configs: &[String]) {
     let mut added = 0;
     let spawn = {
         let mut slots = lock(&shared.slots);
@@ -602,7 +605,7 @@ enum Job {
 
 /// A pool thread: runs queued jobs, configs first, until the pool closes
 /// and the queue is empty.
-fn run_thread(shared: &Arc<Shared>) {
+fn run_thread(shared: &OfThreads<Shared>) {
     // Go: sys.FS() is bundled.WrapFS(osvfs.FS()), and the build host
     // caches it (`cachedvfs.From`). Made at the first config.
     let mut config_host: Option<(ThreadConfigHost, TscExtendedConfigCache)> = None;
@@ -702,7 +705,7 @@ impl Drop for ThreadEnd<'_> {
 /// its own thread. So the slot does not stay `Running`, and the
 /// orchestrator does not wait for it forever.
 fn parse_config(
-    shared: &Arc<Shared>,
+    shared: &OfThreads<Shared>,
     options: &ParseOptions,
     host: &ThreadConfigHost,
     extended_config_cache: &TscExtendedConfigCache,
@@ -831,7 +834,7 @@ impl ParseConfigHost for ThreadConfigHost {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> (Vec<String>, i32) {
         let recording = RecordingFs {
             fs: &*self.fs,
@@ -842,22 +845,21 @@ impl ParseConfigHost for ThreadConfigHost {
             base_path,
             options,
             &recording,
-            extra_extensions,
+            mapper_matcher,
+            1,
         );
         *self.matched.borrow_mut() =
-            MatchInputs::of(config_file_specs, base_path, options, extra_extensions).map(
-                |inputs| {
-                    (
-                        config_file_name.to_string(),
-                        MatchedFileNames {
-                            inputs,
-                            file_names: file_names.clone(),
-                            literal_file_names_len,
-                            lookups: recording.lookups,
-                        },
-                    )
-                },
-            );
+            MatchInputs::of(config_file_specs, base_path, options, mapper_matcher).map(|inputs| {
+                (
+                    config_file_name.to_string(),
+                    MatchedFileNames {
+                        inputs,
+                        file_names: file_names.clone(),
+                        literal_file_names_len,
+                        lookups: recording.lookups,
+                    },
+                )
+            });
         (file_names, literal_file_names_len)
     }
 }
@@ -986,7 +988,7 @@ mod tests {
             extensions_with_json: Vec::new(),
         };
         // A take that waits forever fails the test after the timeout.
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             let taken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pool.take(&path, &inputs).is_some()

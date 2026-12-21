@@ -242,7 +242,7 @@ fn test_remove_any_file_extension() {
     );
 }
 
-// Go: path_test.go:175 TestGetPathComponents
+// Go: path_test.go:191 TestGetPathComponents
 #[test]
 fn test_get_path_components() {
     assert_eq!(tspath::get_path_components("", ""), vec!["".to_string()]);
@@ -341,7 +341,7 @@ fn test_get_path_components() {
     );
 }
 
-// Go: path_test.go:221 TestCombinePaths
+// Go: path_test.go:237 TestCombinePaths
 #[test]
 fn test_combine_paths() {
     // Non-rooted
@@ -392,7 +392,7 @@ fn test_combine_paths() {
     assert_eq!(tspath::combine_paths("/a/..", &["/b"]), "/b");
 }
 
-// Go: path_test.go:266 TestResolvePath
+// Go: path_test.go:282 TestResolvePath
 #[test]
 fn test_resolve_path() {
     assert_eq!(tspath::resolve_path("", &[]), "");
@@ -425,7 +425,7 @@ fn test_resolve_path() {
     assert_eq!(tspath::resolve_path("a", &["b", "../c"]), "a/c");
 }
 
-// Go: path_test.go:298 TestGetNormalizedAbsolutePath
+// Go: path_test.go:329 TestGetNormalizedAbsolutePath
 #[test]
 fn test_get_normalized_absolute_path() {
     assert_eq!(tspath::get_normalized_absolute_path("/", ""), "/");
@@ -640,7 +640,7 @@ fn test_get_normalized_absolute_path_without_root() {
     );
 }
 
-// Go: path_test.go:497 TestGetRelativePathToDirectoryOrUrl
+// Go: path_test.go:530 TestGetRelativePathToDirectoryOrUrl
 #[test]
 fn test_get_relative_path_to_directory_or_url() {
     // !!!
@@ -828,7 +828,7 @@ fn test_get_relative_path_to_directory_or_url() {
     );
 }
 
-// Go: path_test.go:524 TestToFileNameLowerCase
+// Go: path_test.go:557 TestToFileNameLowerCase
 #[test]
 fn test_to_file_name_lower_case() {
     assert_eq!(
@@ -919,15 +919,15 @@ fn test_normalize_path_drive_root() {
 #[test]
 fn test_to_path() {
     assert_eq!(
-        tspath::to_path("file.ext", "path/to", false).0,
+        tspath::to_path("file.ext", "path/to", false).as_str(),
         "path/to/file.ext"
     );
     assert_eq!(
-        tspath::to_path("file.ext", "/path/to", true).0,
+        tspath::to_path("file.ext", "/path/to", true).as_str(),
         "/path/to/file.ext"
     );
     assert_eq!(
-        tspath::to_path("/path/to/../file.ext", "path/to", true).0,
+        tspath::to_path("/path/to/../file.ext", "path/to", true).as_str(),
         "/path/file.ext"
     );
     // ts#64544: a dynamic file name keeps its case.
@@ -937,12 +937,12 @@ fn test_to_path() {
             "/",
             false
         )
-        .0,
+        .as_str(),
         "^/~ts-uri~/custom/ts-nul-authority/CaseSensitive.ts"
     );
 }
 
-// Go: path_test.go:628 pathIsRelativeTests (with the `init` copies that
+// Go: path_test.go:707 pathIsRelativeTests (with the `init` copies that
 // use backslashes)
 fn path_is_relative_tests() -> Vec<(String, bool)> {
     let mut tests: Vec<(String, bool)> = vec![
@@ -968,7 +968,7 @@ fn path_is_relative_tests() -> Vec<(String, bool)> {
     tests
 }
 
-// Go: path_test.go:658 TestPathIsRelative
+// Go: path_test.go:737 TestPathIsRelative
 #[test]
 fn test_path_is_relative() {
     let mut failures = Failures::new("TestPathIsRelative");
@@ -994,7 +994,7 @@ fn common_parents(paths: &[&str], min_components: i32) -> (Vec<String>, Vec<Stri
     (got, ignored)
 }
 
-// Go: path_test.go:716 TestGetCommonParents
+// Go: path_test.go:795 TestGetCommonParents
 #[test]
 fn test_get_common_parents() {
     let none: Vec<String> = Vec::new();
@@ -1292,7 +1292,7 @@ fn test_untitled_path_handling() {
     );
     let current_dir = "/home/user/project";
     assert_eq!(
-        tspath::to_path(untitled_path, current_dir, true).0,
+        tspath::to_path(untitled_path, current_dir, true).as_str(),
         "^/untitled/ts-nul-authority/Untitled-2",
         "ToPath should not resolve untitled paths against current directory"
     );
@@ -1342,6 +1342,7 @@ fn extension_rewrites(entries: &[(&str, &str)]) -> Vec<tspath::ExtensionRewrite>
         .map(|(source, target)| tspath::ExtensionRewrite {
             source: (*source).to_string(),
             target: (*target).to_string(),
+            runtime: false,
         })
         .collect()
 }
@@ -1567,7 +1568,7 @@ fn test_path_key_contains_path() {
     ));
 }
 
-// `Path::contains_path` is Go `PathKey.ContainsPath` (pathkey.go:155). The
+// `Path::contains_path` is Go `PathKey.ContainsPath` (pathkey.go:168). The
 // answers are those of a followups79 probe of Go at 3e9236361fa9: roots
 // compare without case, dynamic roots with case.
 #[test]
@@ -1589,12 +1590,79 @@ fn test_path_contains_path_is_path_key() {
         ("", "/a", false),
     ];
     for &(parent, child, contained) in cases {
-        let parent = tspath::Path(parent.to_string());
-        let child = tspath::Path(child.to_string());
+        let parent = tspath::Path::from(parent.to_string());
+        let child = tspath::Path::from(child.to_string());
         assert_eq!(
             parent.contains_path(&child),
             contained,
             "{parent:?} {child:?}"
         );
+    }
+}
+
+// Go: typed_paths_test.go:781 TestTryResolveDirectoryRejectsURLQueryOrFragment
+#[test]
+fn test_try_resolve_directory_rejects_url_query_or_fragment() {
+    const DISK_DIRECTORY: &str = "/project/src";
+    const URL_DIRECTORY: &str = "http://server/base";
+    for (directory, path) in [
+        (DISK_DIRECTORY, "https://example.com/a?b/"),
+        (DISK_DIRECTORY, "http://localhost/#/routes/"),
+        (DISK_DIRECTORY, "./foo https://example.com/?x/"),
+        (URL_DIRECTORY, "./dir?query/"),
+        (URL_DIRECTORY, "dir#fragment/"),
+    ] {
+        let resolved = tspath::try_resolve_directory(directory, path);
+        assert_eq!(resolved, None, "{directory} + {path}");
+    }
+
+    let resolved = tspath::try_resolve_directory(DISK_DIRECTORY, "./dir?query/");
+    assert_eq!(resolved.as_deref(), Some("/project/src/dir?query"));
+    let resolved = tspath::try_resolve_directory(URL_DIRECTORY, "../other/");
+    assert_eq!(resolved.as_deref(), Some("http://server/other"));
+}
+
+// Go: leading_dot_segments_test.go:13 TestResolveLeadingDotSegments
+// PORT: `resolve_directory` has no path of its own for leading dot segments
+// (Go `appendPathWithLeadingDotSegments`, which gives the same text), so
+// there are no hits to count.
+#[test]
+fn test_resolve_leading_dot_segments() {
+    let mut level = vec![String::new()];
+    let mut specs: Vec<String> = Vec::new();
+    for depth in 0..5 {
+        level = level
+            .iter()
+            .flat_map(|prefix| {
+                [".", "..", "x", "y.ts", ""].map(|segment| match depth {
+                    0 => segment.to_string(),
+                    _ => format!("{prefix}/{segment}"),
+                })
+            })
+            .collect();
+        specs.extend_from_slice(&level);
+    }
+    specs.retain(|spec| tspath::get_encoded_root_length(spec) == 0);
+
+    for directory in [
+        "/",
+        "/a",
+        "/a/b/c",
+        "c:/",
+        "c:/a/b",
+        "//server/share",
+        "//server/share/a/b",
+        "file:///c:/a/b",
+        "http://server/base/a",
+        "^/untitled/ts-nul-authority/a/b",
+    ] {
+        let separator = if directory.ends_with('/') { "" } else { "/" };
+        for spec in &specs {
+            assert_eq!(
+                tspath::resolve_directory(directory, spec),
+                tspath::get_normalized_absolute_path(&[directory, separator, spec].concat(), ""),
+                "{directory} + {spec}"
+            );
+        }
     }
 }

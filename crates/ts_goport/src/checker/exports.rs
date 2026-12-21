@@ -9,125 +9,116 @@ use crate::prelude::*;
 // `checker-api-tools/names_exports_services.tsv` column 5.
 // PORT: Go package-level functions in this file (`IsTypeUsableAsPropertyName`,
 // `GetPropertyNameFromType`, `GetDeclarationModifierFlagsFromSymbol`,
-// `IsTupleType`) read type or symbol data, so they are Checker methods.
-// PORT: a Go `[]*T` result is a `Vec<T>`. Where the twin returns a
-// `SharedList`, the wrapper copies it into a `Vec`.
+// `IsTupleType`) are Checker methods here.
+// PORT: a Go `[]*T` result is a `Vec<T>` or a `List<T>`.
 
 impl Checker {
-    // Go: checker/exports.go:8 GetStringType
+    // Go: checker/exports.go:20 GetStringType
     pub fn get_string_type(&self) -> TypeId {
         self.string_type
     }
 
-    // Go: checker/exports.go:12 GetNumberType
+    // Go: checker/exports.go:24 GetNumberType
     pub fn get_number_type(&self) -> TypeId {
         self.number_type
     }
 
-    // Go: checker/exports.go:16 GetBooleanType
+    // Go: checker/exports.go:28 GetBooleanType
     pub fn get_boolean_type(&self) -> TypeId {
         self.boolean_type
     }
 
-    // Go: checker/exports.go:20 GetVoidType
+    // Go: checker/exports.go:32 GetVoidType
     pub fn get_void_type(&self) -> TypeId {
         self.void_type
     }
 
-    // Go: checker/exports.go:24 GetUndefinedType
+    // Go: checker/exports.go:36 GetUndefinedType
     pub fn get_undefined_type(&self) -> TypeId {
         self.undefined_type
     }
 
-    // Go: checker/exports.go:28 GetNullType
+    // Go: checker/exports.go:40 GetNullType
     pub fn get_null_type(&self) -> TypeId {
         self.null_type
     }
 
-    // Go: checker/exports.go:32 GetAnyType
+    // Go: checker/exports.go:44 GetAnyType
     pub fn get_any_type(&self) -> TypeId {
         self.any_type
     }
 
-    // Go: checker/exports.go:36 GetErrorType
-    pub fn get_error_type(&self) -> TypeId {
-        self.error_type
-    }
-
-    // Go: checker/exports.go:40 GetNeverType
+    // Go: checker/exports.go:52 GetNeverType
     pub fn get_never_type(&self) -> TypeId {
         self.never_type
     }
 
-    // Go: checker/exports.go:44 GetUnknownType
+    // Go: checker/exports.go:56 GetUnknownType
     pub fn get_unknown_type(&self) -> TypeId {
         self.unknown_type
     }
 
-    // Go: checker/exports.go:48 GetBigIntType
+    // Go: checker/exports.go:60 GetBigIntType
     pub fn get_big_int_type(&self) -> TypeId {
         self.bigint_type
     }
 
-    // Go: checker/exports.go:52 GetESSymbolType
+    // Go: checker/exports.go:64 GetESSymbolType
     pub fn get_es_symbol_type(&self) -> TypeId {
         self.es_symbol_type
     }
 
-    // Go: checker/exports.go:56 GetNonPrimitiveType
+    // Go: checker/exports.go:68 GetNonPrimitiveType
     pub fn get_non_primitive_type(&self) -> TypeId {
         self.non_primitive_type
     }
 
-    // Go: checker/exports.go:60 GetBaseTypeOfLiteralType
+    // Go: checker/exports.go:96 GetBaseTypeOfLiteralType
     pub fn get_base_type_of_literal_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_base_type_of_literal_type(t)
     }
 
-    // Go: checker/exports.go:64 GetUnknownSymbol
+    // Go: checker/exports.go:111 GetUnknownSymbol
     pub fn get_unknown_symbol(&self) -> SymbolId {
         self.unknown_symbol
     }
 
-    // Go: checker/exports.go:68 GetUndefinedSymbol
+    // Go: checker/exports.go:115 GetUndefinedSymbol
     pub fn get_undefined_symbol(&self) -> SymbolId {
         self.undefined_symbol
     }
 
-    // Go: checker/exports.go:72 GetArgumentsSymbol
+    // Go: checker/exports.go:119 GetArgumentsSymbol
     pub fn get_arguments_symbol(&self) -> SymbolId {
         self.arguments_symbol
     }
 
-    // Go: checker/exports.go:76 GetUnknownSignature
+    // Go: checker/exports.go:123 GetUnknownSignature
     pub fn get_unknown_signature(&self) -> SignatureId {
         self.unknown_signature
     }
 
-    // Go: checker/exports.go:80 GetUnionType
+    // Go: checker/exports.go:127 GetUnionType
     pub fn get_union_type_exported(&mut self, types: &[TypeId]) -> TypeId {
         self.get_union_type(types)
     }
 
-    // Go: checker/exports.go:84 GetNameTypeOfSymbol
+    // Go: checker/exports.go:131 GetNameTypeOfSymbol
     pub fn get_name_type_of_symbol(&self, symbol: SymbolId) -> TypeId {
-        if let Some(links) = self.value_symbol_links.try_get_by_id(&self.symbols, symbol) {
-            return links.name_type;
-        }
-        TypeId::NIL
+        self.value_symbol_links(symbol).name_type()
     }
 
-    // Go: checker/exports.go:91 IsTypeUsableAsPropertyName
+    // Go: checker/exports.go:138 IsTypeUsableAsPropertyName
     pub fn is_type_usable_as_property_name_exported(&self, t: TypeId) -> bool {
         self.is_type_usable_as_property_name(t)
     }
 
-    // Go: checker/exports.go:95 GetPropertyNameFromType
+    // Go: checker/exports.go:142 GetPropertyNameFromType
     pub fn get_property_name_from_type_exported(&self, t: TypeId) -> String {
         self.get_property_name_from_type(t)
     }
 
-    // Go: checker/exports.go:99 GetGlobalSymbol
+    // Go: checker/exports.go:146 GetGlobalSymbol
     pub fn get_global_symbol_exported(
         &mut self,
         name: &str,
@@ -137,47 +128,32 @@ impl Checker {
         self.get_global_symbol(name, meaning, diagnostic)
     }
 
-    // Go: checker/exports.go:103 GetMergedSymbol
+    // Go: checker/exports.go:150 GetMergedSymbol
     pub fn get_merged_symbol_exported(&self, symbol: SymbolId) -> SymbolId {
         self.get_merged_symbol(symbol)
     }
 
-    // Go: checker/exports.go:107 GetSymbolOfNode (ts#64598)
-    pub fn get_symbol_of_node_exported(&mut self, node: Node) -> SymbolId {
-        self.get_symbol_of_node(node)
-    }
-
-    // Go: checker/exports.go:111 GetSymbolOfDeclaration (ts#64598)
-    pub fn get_symbol_of_declaration_exported(&mut self, node: Node) -> SymbolId {
-        self.get_symbol_of_declaration(node)
-    }
-
-    // Go: checker/exports.go:115 GetParentOfSymbol (ts#64598)
-    pub fn get_parent_of_symbol_exported(&mut self, symbol: SymbolId) -> SymbolId {
-        self.get_parent_of_symbol(symbol)
-    }
-
-    // Go: checker/exports.go:119 TryFindAmbientModule
+    // Go: checker/exports.go:166 TryFindAmbientModule
     pub fn try_find_ambient_module_exported(&mut self, module_name: &str) -> SymbolId {
         self.try_find_ambient_module(module_name, true /*withAugmentations*/)
     }
 
-    // Go: checker/exports.go:123 GetImmediateAliasedSymbol
+    // Go: checker/exports.go:170 GetImmediateAliasedSymbol
     pub fn get_immediate_aliased_symbol_exported(&mut self, symbol: SymbolId) -> SymbolId {
         self.get_immediate_aliased_symbol(symbol)
     }
 
-    // Go: checker/exports.go:127 GetTargetSymbol
+    // Go: checker/exports.go:174 GetTargetSymbol
     pub fn get_target_symbol_exported(&mut self, symbol: SymbolId) -> SymbolId {
         self.get_target_symbol(symbol)
     }
 
-    // Go: checker/exports.go:131 GetTypeOnlyAliasDeclaration
+    // Go: checker/exports.go:178 GetTypeOnlyAliasDeclaration
     pub fn get_type_only_alias_declaration_exported(&mut self, symbol: SymbolId) -> Node {
         self.get_type_only_alias_declaration(symbol)
     }
 
-    // Go: checker/exports.go:135 ResolveExternalModuleName
+    // Go: checker/exports.go:182 ResolveExternalModuleName
     pub fn resolve_external_module_name_exported(
         &mut self,
         module_specifier: Node,
@@ -191,37 +167,32 @@ impl Checker {
         )
     }
 
-    // Go: checker/exports.go:139 ResolveExternalModuleSymbol
-    pub fn resolve_external_module_symbol_exported(&mut self, module_symbol: SymbolId) -> SymbolId {
-        self.resolve_external_module_symbol(module_symbol, false /*dontResolveAlias*/)
-    }
-
-    // Go: checker/exports.go:143 GetTypeFromTypeNode
+    // Go: checker/exports.go:190 GetTypeFromTypeNode
     pub fn get_type_from_type_node_exported(&mut self, node: Node) -> TypeId {
         self.get_type_from_type_node(node)
     }
 
-    // Go: checker/exports.go:147 IsArrayLikeType
+    // Go: checker/exports.go:194 IsArrayLikeType
     pub fn is_array_like_type_exported(&mut self, t: TypeId) -> bool {
         self.is_array_like_type(t)
     }
 
-    // Go: checker/exports.go:151 GetPropertiesOfType
+    // Go: checker/exports.go:198 GetPropertiesOfType
     pub fn get_properties_of_type_exported(&mut self, t: TypeId) -> Vec<SymbolId> {
         self.get_properties_of_type(t).to_vec()
     }
 
-    // Go: checker/exports.go:155 GetPropertyOfType
+    // Go: checker/exports.go:202 GetPropertyOfType
     pub fn get_property_of_type_exported(&mut self, t: TypeId, name: &str) -> SymbolId {
         self.get_property_of_type(t, name)
     }
 
-    // Go: checker/exports.go:159 TypeHasCallOrConstructSignatures
+    // Go: checker/exports.go:206 TypeHasCallOrConstructSignatures
     pub fn type_has_call_or_construct_signatures_exported(&mut self, t: TypeId) -> bool {
         self.type_has_call_or_construct_signatures(t)
     }
 
-    // Go: checker/exports.go:171 IsPropertyAccessible
+    // Go: checker/exports.go:218 IsPropertyAccessible
     // Checks if a property can be accessed in a location.
     // The location is given by the `node` parameter.
     // The node does not need to be a property access.
@@ -241,7 +212,7 @@ impl Checker {
         self.is_property_accessible(node, is_super, is_write, containing_type, property)
     }
 
-    // Go: checker/exports.go:175 GetTypeOfPropertyOfContextualType
+    // Go: checker/exports.go:222 GetTypeOfPropertyOfContextualType
     pub fn get_type_of_property_of_contextual_type_exported(
         &mut self,
         t: TypeId,
@@ -250,7 +221,7 @@ impl Checker {
         self.get_type_of_property_of_contextual_type(t, name)
     }
 
-    // Go: checker/exports.go:179 GetDeclarationModifierFlagsFromSymbol
+    // Go: checker/exports.go:226 GetDeclarationModifierFlagsFromSymbol
     pub fn get_declaration_modifier_flags_from_symbol_exported(
         &self,
         s: SymbolId,
@@ -258,12 +229,12 @@ impl Checker {
         self.get_declaration_modifier_flags_from_symbol(s)
     }
 
-    // Go: checker/exports.go:183 WasCanceled
+    // Go: checker/exports.go:230 WasCanceled
     pub fn was_canceled(&self) -> bool {
         self.was_canceled
     }
 
-    // Go: checker/exports.go:187 GetSignaturesOfType
+    // Go: checker/exports.go:234 GetSignaturesOfType
     pub fn get_signatures_of_type_exported(
         &mut self,
         t: TypeId,
@@ -272,56 +243,47 @@ impl Checker {
         self.get_signatures_of_type(t, kind).to_vec()
     }
 
-    // Go: checker/exports.go:191 GetDeclaredTypeOfSymbol
+    // Go: checker/exports.go:238 GetDeclaredTypeOfSymbol
     pub fn get_declared_type_of_symbol_exported(&mut self, symbol: SymbolId) -> TypeId {
         self.get_declared_type_of_symbol(symbol)
     }
 
-    // Go: checker/exports.go:195 GetTypeOfSymbol
+    // Go: checker/exports.go:242 GetTypeOfSymbol
     pub fn get_type_of_symbol_exported(&mut self, symbol: SymbolId) -> TypeId {
         self.get_type_of_symbol(symbol)
     }
 
-    // Go: checker/exports.go:199 GetNonMissingTypeOfSymbol
+    // Go: checker/exports.go:246 GetNonMissingTypeOfSymbol
     pub fn get_non_missing_type_of_symbol_exported(&mut self, symbol: SymbolId) -> TypeId {
         self.get_non_missing_type_of_symbol(symbol)
     }
 
-    // Go: checker/exports.go:203 GetConstraintOfTypeParameter
+    // Go: checker/exports.go:250 GetConstraintOfTypeParameter
     pub fn get_constraint_of_type_parameter_exported(&mut self, type_parameter: TypeId) -> TypeId {
         self.get_constraint_of_type_parameter(type_parameter)
     }
 
-    // Go: checker/exports.go:207 GetTrueTypeOfConditionalType
+    // Go: checker/exports.go:254 GetTrueTypeOfConditionalType
     pub fn get_true_type_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         self.get_true_type_from_conditional_type(t)
     }
 
-    // Go: checker/exports.go:211 GetFalseTypeOfConditionalType
+    // Go: checker/exports.go:258 GetFalseTypeOfConditionalType
     pub fn get_false_type_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         self.get_false_type_from_conditional_type(t)
     }
 
-    // Go: checker/exports.go:215 GetDefaultFromTypeParameter
+    // Go: checker/exports.go:262 GetDefaultFromTypeParameter
     pub fn get_default_from_type_parameter_exported(&mut self, type_parameter: TypeId) -> TypeId {
         self.get_default_from_type_parameter(type_parameter)
     }
 
-    // Go: checker/exports.go:219 GetEffectiveDeclarationFlags
-    pub fn get_effective_declaration_flags_exported(
-        &mut self,
-        n: Node,
-        flags_to_check: ModifierFlags,
-    ) -> ModifierFlags {
-        self.get_effective_declaration_flags(n, flags_to_check)
-    }
-
-    // Go: checker/exports.go:223 GetBaseConstraintOfType
+    // Go: checker/exports.go:270 GetBaseConstraintOfType
     pub fn get_base_constraint_of_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_base_constraint_of_type(t)
     }
 
-    // Go: checker/exports.go:227 GetTypePredicateOfSignature
+    // Go: checker/exports.go:274 GetTypePredicateOfSignature
     pub fn get_type_predicate_of_signature_exported(
         &mut self,
         sig: SignatureId,
@@ -329,39 +291,38 @@ impl Checker {
         self.get_type_predicate_of_signature(sig)
     }
 
-    // Go: checker/exports.go:231 IsTupleType
+    // Go: checker/exports.go:278 IsTupleType
     pub fn is_tuple_type_exported(&self, t: TypeId) -> bool {
         self.is_tuple_type(t)
     }
 
-    // Go: checker/exports.go:235 IsTupleTypeTarget
-    // PORT: a Go package function; a `Checker` method here because it reads
-    // the type arena.
+    // Go: checker/exports.go:286 IsTupleTypeTarget
+    // PORT: a Go package function; a `Checker` method here.
     pub fn is_tuple_type_target(&self, t: TypeId) -> bool {
-        self.is_tuple_type(t) && self.ty(t).target() == t
+        self.is_tuple_type(t) && t.target() == t
     }
 
-    // Go: checker/exports.go:239 IsArrayType
+    // Go: checker/exports.go:290 IsArrayType
     pub fn is_array_type_exported(&self, t: TypeId) -> bool {
         self.is_array_type(t)
     }
 
-    // Go: checker/exports.go:243 IsReadonlySymbol
+    // Go: checker/exports.go:294 IsReadonlySymbol
     pub fn is_readonly_symbol_exported(&mut self, symbol: SymbolId) -> bool {
         self.is_readonly_symbol(symbol)
     }
 
-    // Go: checker/exports.go:247 GetReturnTypeOfSignature
+    // Go: checker/exports.go:298 GetReturnTypeOfSignature
     pub fn get_return_type_of_signature_exported(&mut self, sig: SignatureId) -> TypeId {
         self.get_return_type_of_signature(sig)
     }
 
-    // Go: checker/exports.go:251 HasEffectiveRestParameter
+    // Go: checker/exports.go:302 HasEffectiveRestParameter
     pub fn has_effective_rest_parameter_exported(&mut self, signature: SignatureId) -> bool {
         self.has_effective_rest_parameter(signature)
     }
 
-    // Go: checker/exports.go:255 GetLocalTypeParametersOfClassOrInterfaceOrTypeAlias
+    // Go: checker/exports.go:306 GetLocalTypeParametersOfClassOrInterfaceOrTypeAlias
     pub fn get_local_type_parameters_of_class_or_interface_or_type_alias_exported(
         &mut self,
         symbol: SymbolId,
@@ -369,7 +330,7 @@ impl Checker {
         self.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol)
     }
 
-    // Go: checker/exports.go:259 GetContextualTypeForObjectLiteralElement
+    // Go: checker/exports.go:310 GetContextualTypeForObjectLiteralElement
     pub fn get_contextual_type_for_object_literal_element_exported(
         &mut self,
         element: Node,
@@ -378,12 +339,12 @@ impl Checker {
         self.get_contextual_type_for_object_literal_element(element, context_flags)
     }
 
-    // Go: checker/exports.go:263 TypePredicateToString
+    // Go: checker/exports.go:314 TypePredicateToString
     pub fn type_predicate_to_string_exported(&mut self, t: TypePredicateId) -> String {
         self.type_predicate_to_string(t)
     }
 
-    // Go: checker/exports.go:267 GetExpandedParameters
+    // Go: checker/exports.go:318 GetExpandedParameters
     pub fn get_expanded_parameters_exported(
         &mut self,
         signature: SignatureId,
@@ -392,18 +353,18 @@ impl Checker {
         self.get_expanded_parameters(signature, skip_union_expanding)
     }
 
-    // Go: checker/exports.go:271 GetResolvedSignature
+    // Go: checker/exports.go:322 GetResolvedSignature
     pub fn get_resolved_signature_exported(&mut self, node: Node) -> SignatureId {
         self.get_resolved_signature(node, None, CheckMode::NORMAL)
     }
 
-    // Go: checker/exports.go:276 GetTypeOfPropertyOfType
+    // Go: checker/exports.go:327 GetTypeOfPropertyOfType
     // Return the type of the given property in the given type, or nil if no such property exists
     pub fn get_type_of_property_of_type_exported(&mut self, t: TypeId, name: &str) -> TypeId {
         self.get_type_of_property_of_type(t, name)
     }
 
-    // Go: checker/exports.go:280 GetContextualTypeForArgumentAtIndex
+    // Go: checker/exports.go:331 GetContextualTypeForArgumentAtIndex
     pub fn get_contextual_type_for_argument_at_index_exported(
         &mut self,
         node: Node,
@@ -412,27 +373,27 @@ impl Checker {
         self.get_contextual_type_for_argument_at_index(node, arg_index)
     }
 
-    // Go: checker/exports.go:284 GetAwaitedType
+    // Go: checker/exports.go:335 GetAwaitedType
     pub fn get_awaited_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_awaited_type(t)
     }
 
-    // Go: checker/exports.go:288 GetIndexSignaturesAtLocation
+    // Go: checker/exports.go:339 GetIndexSignaturesAtLocation
     pub fn get_index_signatures_at_location_exported(&mut self, node: Node) -> Vec<Node> {
         self.get_index_signatures_at_location(node)
     }
 
-    // Go: checker/exports.go:292 GetResolvedSymbol
+    // Go: checker/exports.go:343 GetResolvedSymbol
     pub fn get_resolved_symbol_exported(&mut self, node: Node) -> SymbolId {
         self.get_resolved_symbol(node)
     }
 
-    // Go: checker/exports.go:296 GetJsxNamespace
-    pub fn get_jsx_namespace_exported(&mut self, location: Node) -> String {
+    // Go: checker/exports.go:347 GetJsxNamespace
+    pub fn get_jsx_namespace_exported(&mut self, location: Node) -> Name {
         self.get_jsx_namespace(location)
     }
 
-    // Go: checker/exports.go:300 GetJsxFragmentFactory
+    // Go: checker/exports.go:351 GetJsxFragmentFactory
     pub fn get_jsx_fragment_factory(&mut self, location: Node) -> String {
         let entity = self.get_jsx_fragment_factory_entity(location);
         if entity.is_some() {
@@ -441,12 +402,11 @@ impl Checker {
         String::new()
     }
 
-    // Go: checker/exports.go:308 ResolveName
-    // PORT: the unexported twin is the Go function field `resolveName`
-    // (`fnfields.rs` `resolve_name`).
+    // Go: checker/exports.go:359 ResolveName
+    // PORT: `resolve_name` is the Go function field `resolveName` (`fnfields.rs`).
     pub fn resolve_name_exported(
         &mut self,
-        name: &str,
+        name: impl Into<Name>,
         location: Node,
         meaning: SymbolFlags,
         exclude_globals: bool,
@@ -454,39 +414,39 @@ impl Checker {
         self.resolve_name(location, name, meaning, None, true, exclude_globals)
     }
 
-    // Go: checker/exports.go:312 GetSymbolFlags
+    // Go: checker/exports.go:363 GetSymbolFlags
     pub fn get_symbol_flags_exported(&mut self, symbol: SymbolId) -> SymbolFlags {
         self.get_symbol_flags(symbol)
     }
 
-    // Go: checker/exports.go:316 GetBaseTypes
-    pub fn get_base_types_exported(&mut self, t: TypeId) -> Vec<TypeId> {
+    // Go: checker/exports.go:367 GetBaseTypes
+    pub fn get_base_types_exported(&mut self, t: TypeId) -> List<TypeId> {
         self.get_base_types(t)
     }
 
-    // Go: checker/exports.go:320 GetApparentType
+    // Go: checker/exports.go:371 GetApparentType
     pub fn get_apparent_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_apparent_type(t)
     }
 
-    // Go: checker/exports.go:324 GetReducedType
+    // Go: checker/exports.go:375 GetReducedType
     pub fn get_reduced_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_reduced_type(t)
     }
 
-    // Go: checker/exports.go:330 GetFullyQualifiedName
+    // Go: checker/exports.go:381 GetFullyQualifiedName
     // GetFullyQualifiedName returns the fully qualified name of a symbol, walking up
     // its parent chain (e.g. `"/path/to/module".Namespace.Name`).
     pub fn get_fully_qualified_name_exported(&mut self, symbol: SymbolId) -> String {
         self.get_fully_qualified_name(symbol, Node::NIL /*containingLocation*/)
     }
 
-    // Go: checker/exports.go:334 GetBaseConstructorTypeOfClass
+    // Go: checker/exports.go:385 GetBaseConstructorTypeOfClass
     pub fn get_base_constructor_type_of_class_exported(&mut self, t: TypeId) -> TypeId {
         self.get_base_constructor_type_of_class(t)
     }
 
-    // Go: checker/exports.go:338 GetMemberOverrideModifierStatus
+    // Go: checker/exports.go:389 GetMemberOverrideModifierStatus
     pub fn get_member_override_modifier_status_exported(
         &mut self,
         node: Node,
@@ -496,37 +456,47 @@ impl Checker {
         self.get_member_override_modifier_status(node, member, member_symbol)
     }
 
-    // Go: checker/exports.go:342 GetRestTypeOfSignature
+    // Go: checker/exports.go:393 GetRestTypeOfSignature
     pub fn get_rest_type_of_signature_exported(&mut self, sig: SignatureId) -> TypeId {
         self.get_rest_type_of_signature(sig)
     }
 
-    // Go: checker/exports.go:346 GetTypeArguments
+    // Go: checker/exports.go:397 GetTypeArguments
     pub fn get_type_arguments_exported(&mut self, t: TypeId) -> Vec<TypeId> {
         self.get_type_arguments(t).to_vec()
     }
 
-    // Go: checker/exports.go:350 GetIndexInfoOfType
+    // Go: checker/exports.go:401 GetIndexInfoOfType
     pub fn get_index_info_of_type_exported(&mut self, t: TypeId, key_type: TypeId) -> IndexInfoId {
         self.get_index_info_of_type(t, key_type)
     }
 
-    // Go: checker/exports.go:354 GetIndexTypeOfType
-    pub fn get_index_type_of_type_exported(&mut self, t: TypeId, key_type: TypeId) -> TypeId {
-        self.get_index_type_of_type(t, key_type)
-    }
-
-    // Go: checker/exports.go:358 GetIndexInfosOfType
+    // Go: checker/exports.go:409 GetIndexInfosOfType
     pub fn get_index_infos_of_type_exported(&mut self, t: TypeId) -> Vec<IndexInfoId> {
         self.get_index_infos_of_type(t).to_vec()
     }
 
-    // Go: checker/exports.go:362 IsContextSensitive
+    // Go: checker/exports.go:413 GetIndexInfosOfIndexSymbol
+    pub fn get_index_infos_of_index_symbol_exported(
+        &mut self,
+        symbol: SymbolId,
+    ) -> Vec<IndexInfoId> {
+        let mut sibling_symbols: Vec<SymbolId> = Vec::new();
+        if symbol.parent().is_some() {
+            sibling_symbols = self
+                .get_members_of_symbol(symbol.parent())
+                .values()
+                .collect();
+        }
+        self.get_index_infos_of_index_symbol(symbol, &sibling_symbols)
+    }
+
+    // Go: checker/exports.go:421 IsContextSensitive
     pub fn is_context_sensitive_exported(&mut self, node: Node) -> bool {
         self.is_context_sensitive(node)
     }
 
-    // Go: checker/exports.go:366 FillMissingTypeArguments
+    // Go: checker/exports.go:425 FillMissingTypeArguments
     pub fn fill_missing_type_arguments_exported(
         &mut self,
         type_arguments: &[TypeId],
@@ -542,31 +512,26 @@ impl Checker {
         )
     }
 
-    // Go: checker/exports.go:370 GetMinTypeArgumentCount
-    pub fn get_min_type_argument_count_exported(&mut self, type_parameters: &[TypeId]) -> i32 {
-        self.get_min_type_argument_count(type_parameters)
-    }
-
-    // Go: checker/exports.go:374 GetWidenedLiteralType
+    // Go: checker/exports.go:433 GetWidenedLiteralType
     pub fn get_widened_literal_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_widened_literal_type(t)
     }
 
-    // Go: checker/exports.go:378 IsTypeAssignableTo
+    // Go: checker/exports.go:437 IsTypeAssignableTo
     pub fn is_type_assignable_to_exported(&mut self, source: TypeId, target: TypeId) -> bool {
         self.is_type_assignable_to(source, target)
     }
 
-    // Go: checker/exports.go:382 GetUnionTypeEx
+    // Go: checker/exports.go:441 GetUnionTypeEx
     pub fn get_union_type_ex_exported(
         &mut self,
         types: &[TypeId],
         union_reduction: UnionReduction,
     ) -> TypeId {
-        self.get_union_type_ex(types, union_reduction, None, TypeId::NIL)
+        self.get_union_type_ex(types, union_reduction, TypeAliasId::NIL, TypeId::NIL)
     }
 
-    // Go: checker/exports.go:386 RequiresAddingImplicitUndefined
+    // Go: checker/exports.go:445 RequiresAddingImplicitUndefined
     pub fn requires_adding_implicit_undefined_exported(&mut self, node: Node) -> bool {
         let mut enclosing_declaration = find_ancestor(node, is_declaration);
         if enclosing_declaration.is_nil() {
@@ -580,26 +545,24 @@ impl Checker {
         self.requires_adding_implicit_undefined(node, symbol, enclosing_declaration)
     }
 
-    // Go: checker/exports.go:398 RemoveMissingOrUndefinedType
+    // Go: checker/exports.go:457 RemoveMissingOrUndefinedType
     pub fn remove_missing_or_undefined_type_exported(&mut self, t: TypeId) -> TypeId {
         self.remove_missing_or_undefined_type(t)
     }
 
-    // Go: checker/exports.go:402 GetWidenedType
+    // Go: checker/exports.go:461 GetWidenedType
     pub fn get_widened_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_widened_type(t)
     }
 
-    // Go: checker/exports.go:406 CompareSymbols
+    // Go: checker/exports.go:465 CompareSymbols
     pub fn compare_symbols_exported(&mut self, s1: SymbolId, s2: SymbolId) -> i32 {
         self.compare_symbols(s1, s2)
     }
 
-    // Go: checker/exports.go:410 IsDistributedTypeParameter
-    // PORT: a Go package function; a `Checker` method here because it reads
-    // the type arena.
+    // Go: checker/exports.go:469 IsDistributedTypeParameter
+    // PORT: a Go package function; a `Checker` method here.
     pub fn is_distributed_type_parameter(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed
+        t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_distributed()
     }
 }

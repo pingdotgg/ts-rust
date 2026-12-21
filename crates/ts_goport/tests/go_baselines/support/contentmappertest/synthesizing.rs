@@ -15,12 +15,12 @@ impl MapperHandler for SynthesizingHandler {
             contentmapper::METHOD_INITIALIZE => reply(initialize_result("mapper")),
             contentmapper::METHOD_TRANSFORM => {
                 let _p: TransformParams = unmarshal_params(&params)?;
-                let mappings = spanmap::new(&[]).marshal()?;
+                let mappings = spanmap::new(&[]).tuples();
                 reply(TransformResult {
                     mapped_output: MappedOutput {
                         text: SYNTHESIZED_OUTPUT.to_string(),
                         extension: ".ts".to_string(),
-                        mappings: JsonValue(mappings),
+                        mappings,
                         ..MappedOutput::default()
                     },
                     ..TransformResult::default()

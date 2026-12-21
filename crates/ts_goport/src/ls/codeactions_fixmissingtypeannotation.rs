@@ -15,11 +15,9 @@ use crate::ls::prelude::*;
 //   Go passes the factory to some helpers as a parameter; in Rust a
 //   factory borrowed from the tracker cannot live across a `&mut self`
 //   call, so those helpers read it from the tracker again (same factory).
-// - Go reads `*ast.Symbol` and `*checker.Type` fields directly. Here they
-//   are read from the checker arenas (`checker.sym(s)`, `checker.ty(t)`).
 
 use crate::flags_macros::go_enum;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ls/codeactions_fixmissingtypeannotation.go:21 isolatedDeclarationsFixErrorCodes
 static ISOLATED_DECLARATIONS_FIX_ERROR_CODES: LazyLock<Vec<i32>> = LazyLock::new(|| {
@@ -174,10 +172,8 @@ fn get_all_isolated_declarations_code_actions(
     let mut checker_ref = checker.borrow_mut();
     let mut fixer = IsolatedDeclarationsFixer {
         source_file: fix_context.source_file,
-        program: fix_context.program,
         checker: &mut *checker_ref,
         change_tracker: &mut change_tracker,
-        import_adder: None,
         locale: locale::from_context(ctx),
         fixed_nodes: FxHashSet::default(),
         type_print_mode: TypePrintMode::FULL,
@@ -230,16 +226,11 @@ fn try_code_action(
         Rc::clone(&fix_context.ls.converters),
     );
 
-    let mut import_adder: Option<Box<dyn autoimport::ImportAdder>> = None;
-    // importAdder may be nil if the auto-import registry is not available;
-    // type node transformation still works without it, just without adding imports.
-
+    // PORT: the Go `importAdder` is always nil here, so it is left out.
     let mut fixer = IsolatedDeclarationsFixer {
         source_file: fix_context.source_file,
-        program: fix_context.program,
         checker: ch,
         change_tracker: &mut change_tracker,
-        import_adder: import_adder.as_deref_mut(),
         locale: locale::from_context(ctx),
         fixed_nodes: FxHashSet::default(),
         type_print_mode: TypePrintMode::FULL,
@@ -260,17 +251,9 @@ fn try_code_action(
 
     let (mut changes, _) = change_tracker.get_changes();
     // PORT: Go indexes the map; a missing file gives a nil slice.
-    let mut file_changes = changes
+    let file_changes = changes
         .shift_remove(source_file_original_file_name(fix_context.source_file))
         .unwrap_or_default();
-
-    // Add import edits if import adder has fixes
-    if let Some(import_adder) = import_adder.as_deref_mut()
-        && import_adder.has_fixes()
-    {
-        file_changes.extend(import_adder.edits());
-    }
-
     if file_changes.is_empty() {
         return None;
     }
@@ -292,10 +275,8 @@ fn try_code_action(
 // isolatedDeclarationsFixer encapsulates the state for fixing isolated declarations errors.
 struct IsolatedDeclarationsFixer<'a> {
     source_file: Node,
-    program: &'a compiler::NewProgram,
     checker: &'a mut Checker,
     change_tracker: &'a mut change::Tracker,
-    import_adder: Option<&'a mut (dyn autoimport::ImportAdder + 'static)>,
     locale: locale::Locale,
     fixed_nodes: FxHashSet<Node>,
     type_print_mode: TypePrintMode,
@@ -325,8 +306,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
     // Go: ls/codeactions_fixmissingtypeannotation.go:248 createNamespaceForExpandoProperties
     fn create_namespace_for_expando_properties(&mut self, expando_func: Node) -> String {
-        let func_decl = expando_func;
-        if func_decl.name().is_nil() {
+        if expando_func.name().is_nil() {
             return String::new();
         }
 
@@ -338,12 +318,12 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
         let mut new_properties: Vec<Node> = Vec::new();
         for symbol in elements {
-            let symbol_name = self.checker.sym(symbol).name.as_str();
+            let symbol_name = symbol.name().as_str();
             if !is_identifier_text(symbol_name, LanguageVariant::STANDARD) {
                 continue;
             }
             // skip symbols that already have a variable declaration
-            let value_declaration = self.checker.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             if value_declaration.is_some() && is_variable_declaration(value_declaration) {
                 continue;
             }
@@ -387,7 +367,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         let namespace = factory.new_module_declaration(
             factory.new_modifier_list(&modifiers),
             SyntaxKind::NamespaceKeyword,
-            factory.new_identifier(func_decl.name().text()),
+            factory.new_identifier(expando_func.name().text()),
             Node::NIL, /*attributes*/
             factory.new_module_block(factory.new_node_list(&new_properties)),
         );
@@ -480,9 +460,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         }
         // Can't use typeof on unique symbols
         if variable_type.is_some()
-            && self
-                .checker
-                .ty(variable_type)
+            && variable_type
                 .flags()
                 .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
         {
@@ -715,7 +693,7 @@ fn find_expando_function(ch: &mut Checker, node: Node) -> Node {
     let properties = ch.get_properties_of_type_exported(target_type);
     let mut found = false;
     for p in properties {
-        let value_declaration = ch.sym(p).value_declaration;
+        let value_declaration = p.value_declaration();
         if value_declaration == expando_declaration
             || value_declaration == expando_declaration.parent()
         {
@@ -727,12 +705,12 @@ fn find_expando_function(ch: &mut Checker, node: Node) -> Node {
         return Node::NIL;
     }
 
-    let symbol = ch.ty(target_type).symbol();
-    if symbol.is_nil() || ch.sym(symbol).value_declaration.is_nil() {
+    let symbol = target_type.symbol();
+    if symbol.is_nil() || symbol.value_declaration().is_nil() {
         return Node::NIL;
     }
 
-    let fn_ = ch.sym(symbol).value_declaration;
+    let fn_ = symbol.value_declaration();
     if (is_function_expression(fn_) || is_arrow_function(fn_))
         && is_variable_declaration(fn_.parent())
     {
@@ -793,12 +771,11 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
     // Go: ls/codeactions_fixmissingtypeannotation.go:587 transformExportAssignment
     fn transform_export_assignment(&mut self, default_export: Node) -> String {
-        let export_assignment = default_export;
-        if export_assignment.is_export_equals() {
+        if default_export.is_export_equals() {
             return String::new();
         }
 
-        let expression = export_assignment.expression();
+        let expression = default_export.expression();
         let type_node = self.infer_type(expression, TypeId::NIL);
         if type_node.is_nil() {
             return String::new();
@@ -848,10 +825,9 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
     // Go: ls/codeactions_fixmissingtypeannotation.go:616 transformExtendsClauseWithExpression
     fn transform_extends_clause_with_expression(&mut self, class_decl: Node) -> String {
-        let cd = class_decl;
         let mut extends_clause = Node::NIL;
-        if cd.heritage_clauses().is_some() {
-            for clause in cd.heritage_clauses().nodes().iter() {
+        if class_decl.heritage_clauses().is_some() {
+            for clause in class_decl.heritage_clauses().nodes().iter() {
                 if clause.token() == SyntaxKind::ExtendsKeyword {
                     extends_clause = clause;
                     break;
@@ -875,8 +851,8 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         }
 
         let mut base_name = "Anonymous".to_string();
-        if cd.name().is_some() {
-            base_name = format!("{}Base", cd.name().text());
+        if class_decl.name().is_some() {
+            base_name = format!("{}Base", class_decl.name().text());
         }
         let base_class_name = self
             .change_tracker
@@ -1042,15 +1018,14 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 if is_omitted_expression(element) {
                     continue;
                 }
-                let be = element;
-                let name = be.name();
+                let name = element.name();
                 if name.is_nil() {
                     continue;
                 }
 
                 // Build property access expression
                 let access_expr: Node;
-                let property_name = be.property_name();
+                let property_name = element.property_name();
                 if property_name.is_some() && is_computed_property_name(property_name) {
                     // Handle computed property names: create a temp variable for the computed expression
                     let computed_expression = property_name.expression();
@@ -1080,15 +1055,26 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                         NodeFlags::NONE,
                     );
                 } else if property_name.is_some() {
-                    // Use property name text (handles identifiers, string literals, numeric literals)
                     let prop_text = property_name.text();
                     let factory = self.change_tracker.node_factory();
-                    access_expr = factory.new_property_access_expression(
-                        base_expr,
-                        Node::NIL,
-                        factory.new_identifier(prop_text),
-                        NodeFlags::NONE,
-                    );
+                    if is_identifier(property_name)
+                        || is_identifier_text(prop_text, LanguageVariant::STANDARD)
+                    {
+                        access_expr = factory.new_property_access_expression(
+                            base_expr,
+                            Node::NIL,
+                            factory.new_identifier(prop_text),
+                            NodeFlags::NONE,
+                        );
+                    } else {
+                        // String and numeric literal names that aren't identifiers need an element access.
+                        access_expr = factory.new_element_access_expression(
+                            base_expr,
+                            Node::NIL,
+                            factory.deep_clone_node(property_name),
+                            NodeFlags::NONE,
+                        );
+                    }
                 } else if is_identifier(name) {
                     let factory = self.change_tracker.node_factory();
                     access_expr = factory.new_property_access_expression(
@@ -1106,7 +1092,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 } else {
                     self.emit_binding_element_variable(
                         name,
-                        be,
+                        element,
                         access_expr,
                         new_nodes,
                         enclosing_var_stmt,
@@ -1118,8 +1104,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 if is_omitted_expression(element) {
                     continue;
                 }
-                let be = element;
-                let name = be.name();
+                let name = element.name();
                 if name.is_nil() {
                     continue;
                 }
@@ -1137,7 +1122,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 } else {
                     self.emit_binding_element_variable(
                         name,
-                        be,
+                        element,
                         access_expr,
                         new_nodes,
                         enclosing_var_stmt,
@@ -1147,7 +1132,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         }
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:801 emitBindingElementVariable
+    // Go: ls/codeactions_fixmissingtypeannotation.go:805 emitBindingElementVariable
     // emitBindingElementVariable creates a variable declaration for a single binding element,
     // handling default initializers by creating a ternary `temp === undefined ? default : temp`.
     // PORT: Go also takes `factory`; this reads the tracker's factory (see
@@ -1226,7 +1211,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         new_nodes.push(var_stmt);
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:848 getExportModifier
+    // Go: ls/codeactions_fixmissingtypeannotation.go:852 getExportModifier
     fn get_export_modifier(&self, enclosing_var_stmt: Node) -> ModifierList {
         if has_syntactic_modifier(enclosing_var_stmt, ModifierFlags::EXPORT) {
             let factory = self.change_tracker.node_factory();
@@ -1236,7 +1221,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         ModifierList::NIL
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:856 inferType
+    // Go: ls/codeactions_fixmissingtypeannotation.go:860 inferType
     fn infer_type(&mut self, node: Node, variable_type: TypeId) -> Node {
         self.mutated_target = false;
 
@@ -1254,7 +1239,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                     .checker
                     .get_type_predicate_of_signature_exported(signature);
                 if type_predicate.is_some() {
-                    let predicate_type = self.checker.pred(type_predicate).type_();
+                    let predicate_type = type_predicate.type_();
                     if predicate_type.is_nil() {
                         return Node::NIL;
                     }
@@ -1263,9 +1248,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                         enclosing_decl = self.source_file;
                     }
                     let mut flags = DECLARATION_EMIT_NODE_BUILDER_FLAGS;
-                    if self
-                        .checker
-                        .ty(predicate_type)
+                    if predicate_type
                         .flags()
                         .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
                     {
@@ -1328,30 +1311,29 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         self.type_to_minimized_reference_type(t, enclosing_decl, flags)
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:926 getExtraFlags
+    // Go: ls/codeactions_fixmissingtypeannotation.go:930 getExtraFlags
     fn get_extra_flags(&self, node: Node, t: TypeId) -> NodeBuilderFlags {
         if (is_variable_declaration(node)
             || (is_property_declaration(node)
                 && has_syntactic_modifier(node, ModifierFlags::STATIC | ModifierFlags::READONLY)))
-            && self
-                .checker
-                .ty(t)
-                .flags()
-                .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
+            && t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL)
         {
             return NodeBuilderFlags::ALLOW_UNIQUE_ES_SYMBOL_TYPE;
         }
         NodeBuilderFlags::NONE
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:936 createTypeOfFromEntityNameExpression
+    // Go: ls/codeactions_fixmissingtypeannotation.go:940 createTypeOfFromEntityNameExpression
     // createTypeOfFromEntityNameExpression creates a `typeof X` type query node.
     fn create_type_of_from_entity_name_expression(&self, node: Node) -> Node {
         let factory = self.change_tracker.node_factory();
-        factory.new_type_query_node(factory.deep_clone_node(node), NodeList::NIL)
+        factory.new_type_query_node(
+            crate::printer::factory::create_entity_name_from_expression(factory, node),
+            NodeList::NIL,
+        )
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:944 typeFromArraySpreadElements
+    // Go: ls/codeactions_fixmissingtypeannotation.go:948 typeFromArraySpreadElements
     // typeFromArraySpreadElements decomposes an array literal with spread elements into
     // separate variables, returning a tuple type of typeof references.
     // PORT: the Go closures capture the tracker's factory. They capture a
@@ -1372,7 +1354,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             node,
             &name,
             is_in_const_context,
-            &|n: Node| -> Vec<Node> { n.element_list().nodes().to_vec() },
+            &Node::elements,
             &is_spread_element,
             &|expr: Node| -> Node { factory.new_spread_element(expr) },
             &|elements: &[Node]| -> Node {
@@ -1388,7 +1370,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         )
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:979 typeFromObjectSpreadAssignment
+    // Go: ls/codeactions_fixmissingtypeannotation.go:983 typeFromObjectSpreadAssignment
     // typeFromObjectSpreadAssignment decomposes an object literal with spread assignments into
     // separate variables, returning an intersection type of typeof references.
     // PORT: see typeFromArraySpreadElements about the factory.
@@ -1404,12 +1386,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             node,
             &name,
             is_in_const_context,
-            &|n: Node| -> Vec<Node> {
-                if n.property_list().is_some() {
-                    return n.property_list().nodes().to_vec();
-                }
-                Vec::new()
-            },
+            &Node::properties,
             &is_spread_assignment,
             &|expr: Node| -> Node { factory.new_spread_assignment(expr) },
             &|elements: &[Node]| -> Node {
@@ -1421,7 +1398,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         )
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1010 typeFromSpreads
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1014 typeFromSpreads
     // typeFromSpreads is the generic spread decomposition function, ported from TS's typeFromSpreads.
     // It splits a literal with spread elements into separate const variables and returns a composed type.
     // PORT: Go reads `factory` here only to pass it on; the helpers read the
@@ -1431,7 +1408,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         node: Node,
         name: &str,
         is_in_const_context: bool,
-        get_children: &dyn Fn(Node) -> Vec<Node>,
+        get_children: &dyn Fn(Node) -> NodeSlice,
         is_spread: &dyn Fn(Node) -> bool,
         create_spread: &dyn Fn(Node) -> Node,
         make_node_of_kind: &dyn Fn(&[Node]) -> Node,
@@ -1443,8 +1420,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
         let statement = find_ancestor(node, is_statement);
 
-        let children = get_children(node);
-        for prop in children {
+        for prop in get_children(node) {
             if is_spread(prop) {
                 self.finalizes_variable_part(
                     name,
@@ -1499,7 +1475,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         final_type(intersection_types.as_slice())
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1055 makeSpreadVariable
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1059 makeSpreadVariable
     // makeSpreadVariable creates a const variable for a spread expression and adds it to the decomposition.
     // PORT: Go also takes `factory`; this reads the tracker's factory.
     fn make_spread_variable(
@@ -1554,7 +1530,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         new_spreads.push(create_spread(temp_name));
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1091 finalizesVariablePart
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1095 finalizesVariablePart
     // finalizesVariablePart finalizes accumulated non-spread properties into a variable.
     // PORT: Go also takes `factory`; `makeSpreadVariable` reads the tracker's factory.
     fn finalizes_variable_part(
@@ -1584,7 +1560,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1109 isConstAssertion
+// Go: ls/codeactions_fixmissingtypeannotation.go:1113 isConstAssertion
 // isConstAssertion checks if a node is an `as const` or `<const>` assertion.
 fn is_const_assertion(node: Node) -> bool {
     if is_assertion_expression(node) {
@@ -1595,7 +1571,7 @@ fn is_const_assertion(node: Node) -> bool {
 }
 
 impl<'a> IsolatedDeclarationsFixer<'a> {
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1120 relativeType
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1124 relativeType
     // relativeType creates a typeof expression for a node, used in TypePrintMode.Relative.
     // Instead of spelling out the full type, returns `typeof X` for identifiers.
     // For object/array literals with spreads, decomposes into separate variables.
@@ -1632,13 +1608,12 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             return self.relative_type(node.initializer());
         }
         if is_conditional_expression(node) {
-            let cond = node;
-            let true_type = self.relative_type(cond.when_true());
+            let true_type = self.relative_type(node.when_true());
             if true_type.is_nil() {
                 return Node::NIL;
             }
             let true_mutated = self.mutated_target;
-            let false_type = self.relative_type(cond.when_false());
+            let false_type = self.relative_type(node.when_false());
             if false_type.is_nil() {
                 return Node::NIL;
             }
@@ -1649,7 +1624,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         Node::NIL
     }
 
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1173 typeToMinimizedReferenceType
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1177 typeToMinimizedReferenceType
     // typeToMinimizedReferenceType converts a type to a type node, then trims trailing
     // type arguments that match their defaults. Ported from TS's
     // services/codefixes/helpers.ts typeToMinimizedReferenceType.
@@ -1663,9 +1638,8 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         // !!! When truncation tracking is supported, check if the type was truncated
         // and return factory.NewKeywordTypeNode(ast.KindAnyKeyword) instead of the truncated node.
         // PORT: Go `TypeToTypeNodeEx` fills the shared `idToSymbol` map. This
-        // builds the node builder as `type_to_type_node_ex_exported` does and
-        // reads the filled map back from `nb.impl_` (PORTING "Programs and
-        // checkers").
+        // builds the node builder as Go does and reads the filled map back
+        // from `nb.impl_` (PORTING "Programs and checkers").
         let node_builder = self.checker.get_node_builder_ex(Some(id_to_symbol));
         let mut type_node = self.checker.node_builder_type_to_type_node(
             &node_builder,
@@ -1679,12 +1653,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         if type_node.is_nil() {
             return Node::NIL;
         }
-        if is_type_reference_node(type_node)
-            && self
-                .checker
-                .ty(t)
-                .object_flags()
-                .intersects(ObjectFlags::REFERENCE)
+        if is_type_reference_node(type_node) && t.object_flags().intersects(ObjectFlags::REFERENCE)
         {
             let type_args = self.checker.get_type_arguments_exported(t);
             let node_type_args = type_node.type_arguments();
@@ -1693,8 +1662,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 if (cutoff as usize) < node_type_args.len() {
                     // Trim trailing default type arguments
                     let factory = self.change_tracker.node_factory();
-                    let trimmed_args =
-                        factory.new_node_list(&node_type_args.to_vec()[..cutoff as usize]);
+                    let trimmed_args = factory.new_node_list(&node_type_args[..cutoff as usize]);
                     type_node = factory.update_type_reference_node(
                         type_node,
                         type_node.type_name(),
@@ -1706,11 +1674,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         // Convert import type references (e.g. import("./path").Name) to simple type references
         // and collect symbols that need to be imported
         let (reference_type_node, importable_symbols) =
-            autoimport::try_get_auto_importable_reference_from_type_node(
-                &self.checker.symbols,
-                type_node,
-                &id_to_symbol,
-            );
+            autoimport::try_get_auto_importable_reference_from_type_node(type_node, &id_to_symbol);
         if reference_type_node.is_some() {
             type_node = reference_type_node;
             self.symbols_to_import.extend(importable_symbols);
@@ -1719,7 +1683,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1210 endOfRequiredTypeParameters
+// Go: ls/codeactions_fixmissingtypeannotation.go:1214 endOfRequiredTypeParameters
 // endOfRequiredTypeParameters finds the number of type arguments that are
 // actually required (i.e., differ from their defaults). Ported from TS's
 // services/codefixes/helpers.ts endOfRequiredTypeParameters.
@@ -1728,23 +1692,13 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
     if type_args.is_empty() {
         return 0;
     }
-    let target = ch.ty(t).target();
-    // PORT: Go `target.AsInterfaceType()` returns nil for other types; the
-    // Option form of the Rust accessor is `data.as_interface_type()`.
-    if target.is_nil() || ch.ty(target).data.as_interface_type().is_none() {
+    let target = t.target();
+    // Go `target.AsInterfaceType()` returns nil for other types.
+    if target.is_nil() || !target.kind().is_interface() {
         return type_args.len() as i32;
     }
-    let (type_params, local_type_params) = {
-        let interface_type = ch
-            .ty(target)
-            .data
-            .as_interface_type()
-            .expect("interface type");
-        (
-            interface_type.type_parameters().to_vec(),
-            interface_type.local_type_parameters().to_vec(),
-        )
-    };
+    let type_params = target.type_parameters();
+    let local_type_params = target.local_type_parameters();
     let outer_count = type_params.len() as i32 - local_type_params.len() as i32;
     for cutoff in 0..type_args.len() {
         // Skip cutoff positions where the local type parameter has no default.
@@ -1754,7 +1708,7 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
         let local_idx = cutoff as i32 - outer_count;
         if local_idx < 0
             || local_idx >= local_type_params.len() as i32
-            || !type_param_has_default(ch, local_type_params[local_idx as usize])
+            || !type_param_has_default(local_type_params[local_idx as usize])
         {
             continue;
         }
@@ -1778,15 +1732,14 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
     type_args.len() as i32
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1247 typeParamHasDefault
+// Go: ls/codeactions_fixmissingtypeannotation.go:1251 typeParamHasDefault
 // typeParamHasDefault checks if a type parameter has a default type declaration.
-// PORT: `ch` is added to read the type and symbol arenas.
-fn type_param_has_default(ch: &Checker, tp: TypeId) -> bool {
-    let sym = ch.ty(tp).symbol();
+fn type_param_has_default(tp: TypeId) -> bool {
+    let sym = tp.symbol();
     if sym.is_nil() {
         return false;
     }
-    for &decl in ch.sym(sym).declarations.iter() {
+    for decl in sym.declarations() {
         if is_type_parameter_declaration(decl) && decl.default_type().is_some() {
             return true;
         }
@@ -1795,7 +1748,7 @@ fn type_param_has_default(ch: &Checker, tp: TypeId) -> bool {
 }
 
 impl<'a> IsolatedDeclarationsFixer<'a> {
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1260 addTypeToVariableLike
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1264 addTypeToVariableLike
     fn add_type_to_variable_like(&mut self, decl: Node) -> String {
         let type_node = self.infer_type(decl, TypeId::NIL);
         if type_node.is_nil() {
@@ -1827,7 +1780,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     }
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1283 typeToStringForDiag
+// Go: ls/codeactions_fixmissingtypeannotation.go:1287 typeToStringForDiag
 // typeToStringForDiag converts a type node to a string for use in diagnostic descriptions.
 // It reuses the change tracker's EmitContext so that generated identifier names are resolved
 // consistently with the actual code edits, and passes the source file so that the printer's
@@ -1859,7 +1812,7 @@ fn type_to_string_for_diag(type_node: Node, source_file: Node, ct: &change::Trac
     result
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1306 findAncestorWithMissingType
+// Go: ls/codeactions_fixmissingtypeannotation.go:1310 findAncestorWithMissingType
 // findAncestorWithMissingType walks up the ancestor chain to find a node that
 // can have a type annotation and is missing one.
 fn find_ancestor_with_missing_type(node: Node) -> Node {
@@ -1878,7 +1831,7 @@ fn find_ancestor_with_missing_type(node: Node) -> Node {
     })
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1319 findBestFittingNode
+// Go: ls/codeactions_fixmissingtypeannotation.go:1323 findBestFittingNode
 // findBestFittingNode walks up from the token to find the node that best fits the diagnostic span.
 fn find_best_fitting_node(node: Node, span: TextRange) -> Node {
     if node.is_nil() {
@@ -1906,7 +1859,7 @@ fn find_best_fitting_node(node: Node, span: TextRange) -> Node {
     node
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1341 isNamedDeclarationKind
+// Go: ls/codeactions_fixmissingtypeannotation.go:1345 isNamedDeclarationKind
 // isNamedDeclarationKind matches TS's isDeclarationKind, which is narrower than Go's IsDeclaration.
 // Go's IsDeclaration returns true for any node with DeclarationData (including CallExpression),
 // while TS's isDeclaration only returns true for specific named declaration kinds.
@@ -1952,7 +1905,7 @@ fn is_named_declaration_kind(node: Node) -> bool {
     )
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1361 isValueSignatureDeclaration
+// Go: ls/codeactions_fixmissingtypeannotation.go:1365 isValueSignatureDeclaration
 // isValueSignatureDeclaration checks if a node is a function-like declaration that produces a value.
 fn is_value_signature_declaration(node: Node) -> bool {
     is_function_expression(node)
@@ -1963,7 +1916,7 @@ fn is_value_signature_declaration(node: Node) -> bool {
         || is_constructor_declaration(node)
 }
 
-// Go: ls/codeactions_fixmissingtypeannotation.go:1369 getIdentifierNameForNode
+// Go: ls/codeactions_fixmissingtypeannotation.go:1373 getIdentifierNameForNode
 // getIdentifierNameForNode derives a meaningful variable name from a node expression.
 // For property access expressions like `obj.foo`, returns "foo". Otherwise returns "newLocal".
 // Ported from TS's getIdentifierForNode in services/refactors/helpers.ts.
@@ -1981,32 +1934,31 @@ fn get_identifier_name_for_node(node: Node) -> String {
 }
 
 impl<'a> IsolatedDeclarationsFixer<'a> {
-    // Go: ls/codeactions_fixmissingtypeannotation.go:1381 addSymbolToExistingImport
+    // Go: ls/codeactions_fixmissingtypeannotation.go:1385 addSymbolToExistingImport
     // addSymbolToExistingImport finds the existing import declaration for the symbol's module
     // and adds the symbol name to the named imports.
     fn add_symbol_to_existing_import(&mut self, sym: SymbolId) {
-        if sym.is_nil() || self.checker.sym(sym).parent.is_nil() {
+        if sym.is_nil() || sym.parent().is_nil() {
             return;
         }
 
         // Find the module specifier for this symbol
-        let module_symbol = self.checker.sym(sym).parent;
-        let symbol_name = self.checker.sym(sym).name.as_str();
+        let module_symbol = sym.parent();
+        let symbol_name = sym.name().as_str();
 
         // Walk the source file's import declarations to find the one importing from the same module
         for stmt in self.source_file.statements().iter() {
             if !is_import_declaration(stmt) {
                 continue;
             }
-            let import_decl = stmt;
-            if import_decl.import_clause().is_nil() {
+            if stmt.import_clause().is_nil() {
                 continue;
             }
 
             // Check if this import is from the same module
             let import_module_symbol = self
                 .checker
-                .get_symbol_at_location_exported(import_decl.module_specifier());
+                .get_symbol_at_location_exported(stmt.module_specifier());
             if import_module_symbol.is_nil()
                 || self
                     .checker
@@ -2017,18 +1969,17 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             }
 
             // Found the matching import - add the symbol to named imports
-            let import_clause = import_decl.import_clause();
+            let import_clause = stmt.import_clause();
             let named_bindings = import_clause.named_bindings();
             if named_bindings.is_some() && is_named_imports(named_bindings) {
                 // Add to existing named imports
-                let existing_elements = named_bindings.element_list().nodes().to_vec();
                 let factory = self.change_tracker.node_factory();
                 let new_specifier = factory.new_import_specifier(
                     false,
                     Node::NIL,
                     factory.new_identifier(symbol_name),
                 );
-                let mut new_elements = existing_elements;
+                let mut new_elements = named_bindings.elements().to_vec();
                 new_elements.push(new_specifier);
                 let new_named_imports =
                     factory.new_named_imports(factory.new_node_list(&new_elements));
@@ -2039,11 +1990,11 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                     new_named_imports,
                 );
                 let new_import_decl = factory.update_import_declaration(
-                    import_decl,
-                    import_decl.modifiers(),
+                    stmt,
+                    stmt.modifiers(),
                     new_import_clause,
-                    import_decl.module_specifier(),
-                    import_decl.attributes(),
+                    stmt.module_specifier(),
+                    stmt.attributes(),
                 );
                 self.change_tracker
                     .replace_node(self.source_file, stmt, new_import_decl, None);

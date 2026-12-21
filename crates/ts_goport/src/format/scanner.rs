@@ -195,29 +195,35 @@ impl<'t> FormattingScanner<'t> {
     }
 }
 
-// Go: format/scanner.go:155 shouldRescanSlashToken
+// Go: format/scanner.go:155 shouldRescanLessThanSlashToken
+pub fn should_rescan_less_than_slash_token(container: Node) -> bool {
+    container.kind() == SyntaxKind::JsxClosingElement
+        || container.kind() == SyntaxKind::JsxClosingFragment
+}
+
+// Go: format/scanner.go:159 shouldRescanSlashToken
 pub fn should_rescan_slash_token(container: Node) -> bool {
     container.kind() == SyntaxKind::RegularExpressionLiteral
 }
 
-// Go: format/scanner.go:159 shouldRescanTemplateToken
+// Go: format/scanner.go:163 shouldRescanTemplateToken
 pub fn should_rescan_template_token(container: Node) -> bool {
     container.kind() == SyntaxKind::TemplateMiddle || container.kind() == SyntaxKind::TemplateTail
 }
 
-// Go: format/scanner.go:164 shouldRescanJsxAttributeValue
+// Go: format/scanner.go:168 shouldRescanJsxAttributeValue
 pub fn should_rescan_jsx_attribute_value(node: Node) -> bool {
     node.parent().is_some()
         && is_jsx_attribute(node.parent())
         && node.parent().initializer() == node
 }
 
-// Go: format/scanner.go:168 startsWithSlashToken
+// Go: format/scanner.go:172 startsWithSlashToken
 pub fn starts_with_slash_token(t: SyntaxKind) -> bool {
     t == SyntaxKind::SlashToken || t == SyntaxKind::SlashEqualsToken
 }
 
-// Go: format/scanner.go:172 scanAction
+// Go: format/scanner.go:176 scanAction
 go_enum!(ScanAction, i32 {
     ACTION_SCAN = 0; // actionScan
     ACTION_RESCAN_GREATER_THAN_TOKEN = 1; // actionRescanGreaterThanToken
@@ -226,9 +232,10 @@ go_enum!(ScanAction, i32 {
     ACTION_RESCAN_JSX_IDENTIFIER = 4; // actionRescanJsxIdentifier
     ACTION_RESCAN_JSX_TEXT = 5; // actionRescanJsxText
     ACTION_RESCAN_JSX_ATTRIBUTE_VALUE = 6; // actionRescanJsxAttributeValue
+    ACTION_RESCAN_LESS_THAN_SLASH_TOKEN = 7; // actionRescanLessThanSlashToken
 });
 
-// Go: format/scanner.go:184 fixTokenKind
+// Go: format/scanner.go:189 fixTokenKind
 pub fn fix_token_kind(mut token_info: TokenInfo, container: Node) -> TokenInfo {
     if is_token_kind(container.kind()) && token_info.token.kind != container.kind() {
         token_info.token.kind = container.kind();
@@ -237,7 +244,7 @@ pub fn fix_token_kind(mut token_info: TokenInfo, container: Node) -> TokenInfo {
 }
 
 impl<'t> FormattingScanner<'t> {
-    // Go: format/scanner.go:191 readTokenInfo
+    // Go: format/scanner.go:196 readTokenInfo
     // PORT: Go returns the struct by value (the trivia slices are shared);
     // this returns a clone.
     pub fn read_token_info(&mut self, n: Node) -> TokenInfo {
@@ -258,6 +265,8 @@ impl<'t> FormattingScanner<'t> {
             ScanAction::ACTION_RESCAN_JSX_TEXT
         } else if should_rescan_jsx_attribute_value(n) {
             ScanAction::ACTION_RESCAN_JSX_ATTRIBUTE_VALUE
+        } else if should_rescan_less_than_slash_token(n) {
+            ScanAction::ACTION_RESCAN_LESS_THAN_SLASH_TOKEN
         } else {
             ScanAction::ACTION_SCAN
         };
@@ -317,7 +326,7 @@ impl<'t> FormattingScanner<'t> {
         self.last_token_info.clone()
     }
 
-    // Go: format/scanner.go:272 getNextToken
+    // Go: format/scanner.go:279 getNextToken
     pub fn get_next_token(&mut self, n: Node, expected_scan_action: ScanAction) -> SyntaxKind {
         let token = self.s.token();
         self.last_scan_action = ScanAction::ACTION_SCAN;
@@ -357,6 +366,13 @@ impl<'t> FormattingScanner<'t> {
                 self.last_scan_action = ScanAction::ACTION_RESCAN_JSX_ATTRIBUTE_VALUE;
                 return self.s.re_scan_jsx_attribute_value();
             }
+            ScanAction::ACTION_RESCAN_LESS_THAN_SLASH_TOKEN => {
+                if token == SyntaxKind::LessThanToken {
+                    // The parser scans `</` of a closing tag as one token, so a `/*` right after `<` isn't a comment
+                    self.last_scan_action = ScanAction::ACTION_RESCAN_LESS_THAN_SLASH_TOKEN;
+                    return self.s.re_scan_jsx_token(false /*allowMultilineJsxText*/);
+                }
+            }
             ScanAction::ACTION_SCAN => {
                 // no rescan needed; the token was already produced by the normal scan
             }
@@ -368,7 +384,7 @@ impl<'t> FormattingScanner<'t> {
         token
     }
 
-    // Go: format/scanner.go:312 readEOFTokenRange
+    // Go: format/scanner.go:325 readEOFTokenRange
     pub fn read_eof_token_range(&self) -> TextRangeWithKind {
         crate::go_assert!(self.is_on_eof());
         new_text_range_with_kind(
@@ -378,7 +394,7 @@ impl<'t> FormattingScanner<'t> {
         )
     }
 
-    // Go: format/scanner.go:321 isOnToken
+    // Go: format/scanner.go:334 isOnToken
     pub fn is_on_token(&self) -> bool {
         let mut current = self.s.token();
         if self.has_last_token_info {
@@ -387,7 +403,7 @@ impl<'t> FormattingScanner<'t> {
         current != SyntaxKind::EndOfFile && !is_trivia(current)
     }
 
-    // Go: format/scanner.go:329 isOnEOF
+    // Go: format/scanner.go:342 isOnEOF
     pub fn is_on_eof(&self) -> bool {
         let mut current = self.s.token();
         if self.has_last_token_info {
@@ -396,7 +412,7 @@ impl<'t> FormattingScanner<'t> {
         current == SyntaxKind::EndOfFile
     }
 
-    // Go: format/scanner.go:337 skipToEndOf
+    // Go: format/scanner.go:350 skipToEndOf
     pub fn skip_to_end_of(&mut self, r: &TextRange) {
         self.s.reset_token_state(r.end());
         self.saved_pos = self.s.token_full_start();
@@ -407,7 +423,7 @@ impl<'t> FormattingScanner<'t> {
         self.trailing_trivia = Vec::new();
     }
 
-    // Go: format/scanner.go:347 skipToStartOf
+    // Go: format/scanner.go:360 skipToStartOf
     pub fn skip_to_start_of(&mut self, r: &TextRange) {
         self.s.reset_token_state(r.pos());
         self.saved_pos = self.s.token_full_start();
@@ -418,27 +434,21 @@ impl<'t> FormattingScanner<'t> {
         self.trailing_trivia = Vec::new();
     }
 
-    // Go: format/scanner.go:357 getCurrentLeadingTrivia
+    // Go: format/scanner.go:370 getCurrentLeadingTrivia
     pub fn get_current_leading_trivia(&self) -> &[TextRangeWithKind] {
         &self.leading_trivia
     }
 
-    // Go: format/scanner.go:361 lastTrailingTriviaWasNewLine
+    // Go: format/scanner.go:374 lastTrailingTriviaWasNewLine
     pub fn last_trailing_trivia_was_new_line(&self) -> bool {
         self.was_new_line
     }
 
-    // Go: format/scanner.go:365 getTokenFullStart
+    // Go: format/scanner.go:378 getTokenFullStart
     pub fn get_token_full_start(&self) -> i32 {
         if self.has_last_token_info {
             return self.last_token_info.token.loc.pos();
         }
         self.s.token_full_start()
-    }
-
-    // Go: format/scanner.go:372 getStartPos
-    pub fn get_start_pos(&self) -> i32 {
-        // TODO: redundant?
-        self.get_token_full_start()
     }
 }

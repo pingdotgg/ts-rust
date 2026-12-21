@@ -24,7 +24,7 @@
 # to 1.8 at the 95th percentile), hono 0.4, query (45 ms) up to 6.4 percent.
 # Env: tsgo runs under `env -i` on every host, so it sees the same variables with or without sudo: HOME,
 # PATH=/usr/local/bin:/usr/bin:/bin, LC_ALL=C, GOPORT_LAUNCH=0, and the caller's GOPORT_* (not GOPORT_PIN*),
-# _RJEM_MALLOC_CONF, MALLOC_*, GLIBC_TUNABLES, GOMAXPROCS, GOGC, GOMEMLIMIT and GODEBUG (`perf.sh env`).
+# GOMAXPROCS, GOGC, GOMEMLIMIT and GODEBUG (`perf.sh env`).
 # host.txt records them (the env line), and `compare` refuses two runs with a different env.
 # Host line: CPU family/model and name, microcode, kernel, perf version, THP and the virtio balloon free page
 # reporting state. `compare` (bin0 of BASE against each bin of NEW, instructions:u and RSS only) refuses two
@@ -53,7 +53,7 @@ PERF_DIR=$ROOT/target/continuation-r97-goport/perf
 export GOPORT_LAUNCH=0
 # The caller's variables that change what tsgo does. They pass on to tsgo on every host (env -i drops the
 # rest) and go into host.txt. GOPORT_PIN* are for pin.py, not tsgo; GOPORT_LAUNCH is always 0 here.
-PASS_RE='^(GOPORT_[A-Z0-9_]+|_RJEM_MALLOC_CONF|MALLOC_[A-Z0-9_]+|GLIBC_TUNABLES|GOMAXPROCS|GOGC|GOMEMLIMIT|GODEBUG)$'
+PASS_RE='^(GOPORT_[A-Z0-9_]+|GOMAXPROCS|GOGC|GOMEMLIMIT|GODEBUG)$'
 # tsgo_env: the caller's variables that pass, as sorted NAME=VALUE lines.
 tsgo_env() {
   local k

@@ -47,6 +47,19 @@ pub fn assert_never(detail: &str, message: Option<&str>) -> ! {
     fail(&format!("{} {detail}", message.unwrap_or("Illegal value:")))
 }
 
+/// The Go panic of a `switch node.Kind` that has no case for `kind`, with the
+/// text `what: kind`. Go reads the kind of a nil node (`Unknown` here) first
+/// and fails there.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn unexpected_kind(what: &str, kind: SyntaxKind) -> ! {
+    if kind == SyntaxKind::Unknown {
+        crate::core::go_nil_dereference();
+    }
+    go_panic(format!("{what}: {}", kind_string(kind)))
+}
+
 // Go: debug/debug.go:17 FailBadSyntaxKind
 #[cold]
 #[inline(never)]
@@ -59,7 +72,7 @@ pub fn fail_bad_syntax_kind(kind: SyntaxKind, message: Option<&str>) -> ! {
     ))
 }
 
-// Go: ast/kind_stringer_generated.go:369 Kind.String
+// Go: ast/kind_stringer_generated.go:371 Kind.String
 /// Go `Kind.String()` ("KindIdentifier"). Rust `{:?}` gives "Identifier".
 pub fn kind_string(kind: SyntaxKind) -> String {
     format!("Kind{}", kind.as_str())

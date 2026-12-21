@@ -14,7 +14,8 @@
 
 use crate::api::prelude::*;
 
-use crate::api::proto;
+use crate::api::proto::{self, ResolutionMode};
+use crate::api::session_p3::client_error;
 use crate::frontend::json_ext::AnyValue;
 use crate::frontend::module;
 use crate::gostd::errors;
@@ -28,7 +29,7 @@ use std::sync::Arc;
 // Go: api/session.go moduleResolverRegistration (ts#64299)
 pub struct ModuleResolverRegistration {
     pub id: ModuleResolverID,
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub resolutions: Option<Rc<module::StaticResolutions>>,
     pub resolve_module_name_callback: String,
 }
@@ -186,35 +187,8 @@ impl module::Resolver for CallbackModuleResolver {
     fn get_package_scope_for_path(
         &self,
         directory: &str,
-    ) -> Option<Rc<crate::frontend::packagejson::InfoCacheEntry>> {
+    ) -> Option<Arc<crate::frontend::packagejson::InfoCacheEntry>> {
         self.fallback_resolver.get_package_scope_for_path(directory)
-    }
-
-    // Go: api/module_resolution.go callbackModuleResolver.PackageJsonCacheEntries
-    fn package_json_cache_entries(
-        &self,
-        f: &mut dyn FnMut(
-            &tspath::Path,
-            crate::frontend::module::cache::PackageJsonCacheEntry<'_>,
-        ) -> bool,
-    ) {
-        self.fallback_resolver.package_json_cache_entries(f);
-    }
-
-    // Go: api/module_resolution.go callbackModuleResolver.ResolvePackageDirectory
-    fn resolve_package_directory(
-        &self,
-        module_name: &str,
-        containing_file: &str,
-        resolution_mode: ModuleKind,
-        redirected_reference: Option<&dyn module::ModuleResolvedProjectReference>,
-    ) -> Option<ResolvedModule> {
-        self.fallback_resolver.resolve_package_directory(
-            module_name,
-            containing_file,
-            resolution_mode,
-            redirected_reference,
-        )
     }
 
     // PORT: the Rust-only `release_caches` of `module::Resolver` (program
@@ -260,7 +234,7 @@ impl CallbackModuleResolver {
         let callback_result = match conn.call(
             &self.ctx,
             &self.registration.resolve_module_name_callback,
-            Some(Box::new(params)),
+            Some(AnyValue::new(params)),
         ) {
             Ok(result) => result,
             Err(err) => {
@@ -602,7 +576,7 @@ impl Session {
         let id = ModuleResolverID(self.next_module_resolver_id.get());
         let data = Rc::new(ModuleResolverRegistration {
             id,
-            compiler_options: Rc::new(params.compiler_options.clone()),
+            compiler_options: Arc::new(params.compiler_options.clone()),
             resolutions: provider,
             resolve_module_name_callback: params.resolve_module_name_callback.clone(),
         });
@@ -614,7 +588,7 @@ impl Session {
     pub fn handle_release_module_resolver(
         &self,
         params: &ReleaseModuleResolverParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let ok = self
             .module_resolvers
             .borrow_mut()
@@ -632,85 +606,111 @@ impl Session {
         Ok(None)
     }
 
-    // Go: api/module_resolution.go Session.handleResolveModuleName
+    // Go: api/module_resolution.go:322 handleResolveModuleName
     pub fn handle_resolve_module_name(
         &self,
         ctx: &Context,
         params: &ResolveModuleNameParams,
     ) -> Result<ResolveModuleNameResult, GoError> {
         if params.module_name.is_empty() {
-            return Err(errors::errorf(
-                format!("{}: moduleName is empty", *ERR_CLIENT_ERROR),
-                vec![ERR_CLIENT_ERROR.clone()],
-            ));
+            return Err(client_error("moduleName is empty"));
         }
-        let data = self
-            .module_resolvers
-            .borrow()
-            .get(&params.resolver)
-            .cloned();
-        let Some(data) = data else {
-            return Err(errors::errorf(
-                format!(
-                    "{}: module resolver {} not found",
-                    *ERR_CLIENT_ERROR, params.resolver.0
-                ),
-                vec![ERR_CLIENT_ERROR.clone()],
-            ));
-        };
-
-        let mut mode = RESOLUTION_MODE_NONE;
-        if let Some(resolution_mode) = params.resolution_mode {
-            mode = ModuleKind(resolution_mode.0);
-            if mode != RESOLUTION_MODE_NONE
-                && mode != RESOLUTION_MODE_COMMON_JS
-                && mode != RESOLUTION_MODE_ESM
-            {
-                return Err(errors::errorf(
-                    format!(
-                        "{}: invalid resolutionMode {}",
-                        *ERR_CLIENT_ERROR,
-                        mode.string()
-                    ),
-                    vec![ERR_CLIENT_ERROR.clone()],
-                ));
-            }
-        }
+        let mode = parse_resolution_mode(params.resolution_mode)?;
+        let resolver = self.module_resolver_for_request(
+            ctx,
+            params.resolver,
+            params.snapshot,
+            params.in_progress_snapshot,
+        )?;
         let cwd = self.get_current_directory();
         // ts#64159 (Go N' module_resolution.go:340): `tspath.ToRootedDirectoryPath`.
         let containing_directory =
             to_rooted_path(&params.containing_directory.to_file_name(&cwd), &cwd);
+        let (result, trace, err) = resolver.resolve_module_name_from_directory(
+            &params.module_name,
+            &containing_directory,
+            mode,
+        );
+        if let Some(err) = err {
+            return Err(err);
+        }
+        Ok(ResolveModuleNameResult {
+            resolved_module: new_resolved_module_response(result.as_deref()),
+            trace: module_resolution_trace_to_strings(&trace),
+        })
+    }
 
+    // Go: api/module_resolution.go:345 handleResolveTypeReferenceDirective
+    pub fn handle_resolve_type_reference_directive(
+        &self,
+        ctx: &Context,
+        params: &ResolveTypeReferenceDirectiveParams,
+    ) -> Result<ResolveTypeReferenceDirectiveResult, GoError> {
+        if params.type_reference_directive_name.is_empty() {
+            return Err(client_error("typeReferenceDirectiveName is empty"));
+        }
+        if params.containing_file.file_name.is_empty() && params.containing_file.uri.0.is_empty() {
+            return Err(client_error("containingFile is empty"));
+        }
+        let mode = parse_resolution_mode(params.resolution_mode)?;
+        let resolver = self.module_resolver_for_request(
+            ctx,
+            params.resolver,
+            params.snapshot,
+            params.in_progress_snapshot,
+        )?;
+        let (result, trace) = resolver.resolve_type_reference_directive(
+            &params.type_reference_directive_name,
+            &params
+                .containing_file
+                .to_file_name(&self.get_current_directory()),
+            mode,
+            None,
+        );
+        Ok(ResolveTypeReferenceDirectiveResult {
+            resolved_type_reference_directive: new_resolved_type_reference_directive_response(
+                Some(&*result),
+            ),
+            trace: module_resolution_trace_to_strings(&trace),
+        })
+    }
+
+    // Go: api/module_resolution.go:378 moduleResolverForRequest
+    fn module_resolver_for_request(
+        &self,
+        ctx: &Context,
+        id: ModuleResolverID,
+        snapshot: SnapshotID,
+        in_progress_snapshot: u64,
+    ) -> Result<Rc<dyn module::Resolver>, GoError> {
+        let data = self.module_resolvers.borrow().get(&id).cloned();
+        let Some(data) = data else {
+            return Err(client_error(format!("module resolver {} not found", id.0)));
+        };
+
+        let cwd = self.get_current_directory();
         let mut resolver: Rc<dyn module::Resolver>;
-        if params.snapshot.0 != 0 && params.in_progress_snapshot != 0 {
-            return Err(errors::errorf(
-                format!(
-                    "{}: snapshot and inProgressSnapshot are mutually exclusive",
-                    *ERR_CLIENT_ERROR
-                ),
-                vec![ERR_CLIENT_ERROR.clone()],
+        if snapshot.0 != 0 && in_progress_snapshot != 0 {
+            return Err(client_error(
+                "snapshot and inProgressSnapshot are mutually exclusive",
             ));
         }
-        if params.in_progress_snapshot != 0 {
+        if in_progress_snapshot != 0 {
             let resolution_context = self
                 .program_resolution_contexts
                 .contexts
                 .borrow()
-                .get(&params.in_progress_snapshot)
+                .get(&in_progress_snapshot)
                 .cloned();
             let Some(resolution_context) = resolution_context else {
-                return Err(errors::errorf(
-                    format!(
-                        "{}: in-progress snapshot {} not found",
-                        *ERR_CLIENT_ERROR, params.in_progress_snapshot
-                    ),
-                    vec![ERR_CLIENT_ERROR.clone()],
-                ));
+                return Err(client_error(format!(
+                    "in-progress snapshot {in_progress_snapshot} not found"
+                )));
             };
             resolver = resolution_context.resolver_for(&data);
-        } else if params.snapshot.0 != 0 {
-            let sd = self.get_snapshot_data(params.snapshot)?;
-            resolver = Rc::new(module::new_resolver(module::ResolverOptions {
+        } else if snapshot.0 != 0 {
+            let sd = self.get_snapshot_data(snapshot)?;
+            let mut options = module::ResolverOptions {
                 host: Some(Rc::new(ApiResolutionHost {
                     fs: sd.snapshot.fs(),
                     current_directory: sd.snapshot.get_current_directory(),
@@ -718,7 +718,19 @@ impl Session {
                 compiler_options: Some(data.compiler_options.clone()),
                 extra_extensions: sd.snapshot.content_mapper_extensions(),
                 ..Default::default()
-            }));
+            };
+            let config_path = &data.compiler_options.config_file_path;
+            if !config_path.is_empty()
+                && let Some(config) = sd
+                    .snapshot
+                    .config_file_registry
+                    .get_config(&self.to_path(config_path))
+            {
+                options.extra_extensions = config.content_mapper_extensions();
+                options.content_mapper_file_matcher =
+                    Some(config.content_mapper_file_matcher().clone());
+            }
+            resolver = Rc::new(module::new_resolver(options));
         } else {
             resolver = Rc::new(module::new_resolver(module::ResolverOptions {
                 host: Some(Rc::new(ApiResolutionHost {
@@ -737,25 +749,29 @@ impl Session {
                 current_directory: cwd,
                 // Go `s.caseSensitivity()` (module_resolution.go:376).
                 use_case_sensitive: self.use_case_sensitive_file_names(),
-                snapshot: params.snapshot,
-                program_resolution_context_id: params.in_progress_snapshot,
+                snapshot,
+                program_resolution_context_id: in_progress_snapshot,
                 fallback_resolver: resolver,
             });
         }
         if let Some(resolutions) = &data.resolutions {
             resolver = Rc::new(module::new_static_resolver(resolver, resolutions.clone()));
         }
-        let (result, trace, err) = resolver.resolve_module_name_from_directory(
-            &params.module_name,
-            &containing_directory,
-            mode,
-        );
-        if let Some(err) = err {
-            return Err(err);
-        }
-        Ok(ResolveModuleNameResult {
-            resolved_module: new_resolved_module_response(result.as_deref()),
-            trace: module_resolution_trace_to_strings(&trace),
-        })
+        Ok(resolver)
     }
+}
+
+// Go: api/module_resolution.go:367 parseResolutionMode
+fn parse_resolution_mode(mode: Option<ResolutionMode>) -> Result<ModuleKind, GoError> {
+    let value = mode.map_or(RESOLUTION_MODE_NONE, |mode| ModuleKind(mode.0));
+    if value != RESOLUTION_MODE_NONE
+        && value != RESOLUTION_MODE_COMMON_JS
+        && value != RESOLUTION_MODE_ESM
+    {
+        return Err(client_error(format!(
+            "invalid resolutionMode {}",
+            value.string()
+        )));
+    }
+    Ok(value)
 }

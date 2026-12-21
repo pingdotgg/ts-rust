@@ -18,7 +18,7 @@
 
 use super::childprog::{in_child, install_map_fs, source_file};
 use crate::support::vfstest::MapFs;
-use ts_goport::effect::typeparser::checker_integration::get_resolved_members_of_type_if_materialized;
+use ts_goport::effect::typeparser::checker_integration as known;
 use ts_goport::effect::typeparser::*;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::compiler::{ProgramOptions, new_compiler_host};
@@ -57,7 +57,7 @@ fn with_type_parser(sources: &[(&str, &str)], body: impl FnOnce(&mut TypeParser<
     };
     let config = ParsedCommandLine {
         parsed_config: ParsedOptions {
-            compiler_options: Rc::new(options),
+            compiler_options: Arc::new(options),
             file_names: file_names.clone(),
             ..Default::default()
         },
@@ -115,7 +115,7 @@ fn export(tp: &mut TypeParser<'_>, sf: Node, name: &str) -> SymbolId {
     assert!(module.is_some(), "no module symbol");
     c.get_exports_of_module_exported(module)
         .into_iter()
-        .find(|&symbol| symbol.is_some() && c.sym(symbol).name == name)
+        .find(|&symbol| symbol.is_some() && symbol.name() == name)
         .unwrap_or_else(|| panic!("export {name:?} not found"))
 }
 
@@ -133,7 +133,7 @@ fn call_signatures(tp: &mut TypeParser<'_>, symbol: SymbolId) -> Vec<SignatureId
 fn dependency_names(tp: &TypeParser<'_>, used: &ApiStabilityUsed) -> Vec<String> {
     used.dependencies
         .iter()
-        .map(|dependency| api_stability_dependency_name(&*tp.checker, dependency))
+        .map(|dependency| api_stability_dependency_name(tp.checker, dependency).to_string())
         .collect()
 }
 
@@ -145,11 +145,41 @@ fn contains_dependency(tp: &TypeParser<'_>, used: &ApiStabilityUsed, name: &str)
 /// The type parser's published snapshot key of `t` (Go
 /// `apiStabilitySharedTypeEntry`, api_stability_surface_test.go:1186).
 fn shared_type_published(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
-    let key = ApiStabilitySurfaceTypeKey {
-        t,
-        inspect: ApiStabilityInspection::Expand,
-    };
-    tp.links().api_stability_surface_type.contains_key(&key)
+    let key = LinkKey::new(Topic::ExpandedType, t, 0);
+    tp.links().table.contains_key(&key)
+}
+
+/// The entries of a session about one of `topics`.
+fn count(session: &ApiStabilitySession, topics: &[Topic]) -> usize {
+    let keys = session.table.keys();
+    keys.filter(|key| topics.contains(&key.topic)).count()
+}
+
+fn safe_verdicts(session: &ApiStabilitySession) -> usize {
+    let topics = [
+        Topic::SafeSymbolType,
+        Topic::SafeSignatures,
+        Topic::SafeAnnotation,
+        Topic::SafeDeclaredType,
+        Topic::SafeReturnType,
+        Topic::SafeBaseTypes,
+        Topic::SafeMembers,
+    ];
+    count(session, &topics)
+}
+
+// Go: typeparser/api_stability.go TypeParser.ApiStabilityUsedBySymbol, ApiStabilityUsedByType, ApiStabilityUsedBySignature
+/// What a symbol exposes, from a session of its own.
+fn used_by_symbol(tp: &mut TypeParser<'_>, symbol: SymbolId) -> ApiStabilityUsed {
+    ApiStabilitySession::default().used_by(tp, LinkKey::new(Topic::Symbol, symbol, 0))
+}
+
+fn used_by_type(tp: &mut TypeParser<'_>, t: TypeId) -> ApiStabilityUsed {
+    ApiStabilitySession::default().used_by(tp, LinkKey::new(Topic::ExpandedType, t, 0))
+}
+
+fn used_by_signature(tp: &mut TypeParser<'_>, signature: SignatureId) -> ApiStabilityUsed {
+    ApiStabilitySession::default().used_by(tp, LinkKey::new(Topic::Signature, signature, 0))
 }
 
 // Go: typeparser/api_stability_safety_test.go:264 TestApiStabilitySafetyMaterializedReferenceSkipsGuard
@@ -166,20 +196,20 @@ fn test_api_stability_safety_materialized_reference_skips_guard() {
                 let t = tp.checker.get_type_of_symbol_exported(symbol);
                 tp.checker.get_properties_of_type_exported(t);
                 assert!(
-                    get_resolved_members_of_type_if_materialized(&*tp.checker, t).1,
+                    known::members(tp.checker, t).is_some(),
                     "member table should be materialized"
                 );
-                let mut analysis = new_api_stability_analysis(tp);
-                let mut surface = new_api_stability_surface();
-                analysis.collect_concrete_reference_surface(tp, &mut surface, t);
+                let mut analysis = ApiStabilitySession::default();
+                analysis.collect_concrete_reference(tp, t);
+                let surface = analysis.open;
                 assert_eq!(
                     analysis.safety_work, 0,
                     "materialized reference consumed guard work units"
                 );
                 assert!(
-                    surface.complete && !surface.blocked,
+                    surface.complete(),
                     "materialized reference surface should be complete, got complete={} blocked={}",
-                    surface.complete,
+                    surface.complete(),
                     surface.blocked
                 );
             });
@@ -199,10 +229,10 @@ fn test_api_stability_safety_safe_verdict_is_reused() {
                 let symbol = export(tp, files[0], "Box");
                 let declaration = tp.checker.get_declared_type_of_symbol_exported(symbol);
                 assert!(declaration.is_some(), "declared type missing");
-                let mut analysis = new_api_stability_analysis(tp);
-                let empty = ApiStabilitySubstitution::default();
+                let mut analysis = ApiStabilitySession::default();
+                let empty = Substitution::default();
                 assert!(
-                    analysis.member_table_resolution_is_safe(tp, declaration, &empty),
+                    analysis.member_table_resolution_is_safe(tp, declaration, empty),
                     "bounded interface member table should be safe"
                 );
                 let spent = analysis.safety_work;
@@ -211,7 +241,7 @@ fn test_api_stability_safety_safe_verdict_is_reused() {
                     "guard unexpectedly consumed no budget on the first request"
                 );
                 assert!(
-                    analysis.member_table_resolution_is_safe(tp, declaration, &empty),
+                    analysis.member_table_resolution_is_safe(tp, declaration, empty),
                     "repeated guard request must stay safe"
                 );
                 assert_eq!(
@@ -219,7 +249,7 @@ fn test_api_stability_safety_safe_verdict_is_reused() {
                     "completed Safe verdict was not reused"
                 );
                 assert!(
-                    !analysis.safety_safe_memo.is_empty(),
+                    safe_verdicts(&analysis) != 0,
                     "completed Safe verdict was not recorded"
                 );
             });
@@ -239,17 +269,16 @@ fn test_api_stability_safety_post_budget_refusal_is_cheap() {
                 |tp, files| {
                     let symbol = export(tp, files[0], "Box");
                     let declaration = tp.checker.get_declared_type_of_symbol_exported(symbol);
-                    let mut analysis = new_api_stability_analysis(tp);
+                    let mut analysis = ApiStabilitySession::default();
                     analysis.safety_work = API_STABILITY_SAFETY_MAX_WORK + 1;
-                    let empty = ApiStabilitySubstitution::default();
+                    let empty = Substitution::default();
                     assert!(
-                        !analysis.member_table_resolution_is_safe(tp, declaration, &empty),
+                        !analysis.member_table_resolution_is_safe(tp, declaration, empty),
                         "exhausted analysis must refuse member table resolution"
                     );
-                    let type_symbol = tp.checker.ty(declaration).symbol();
-                    let first_declaration = tp.checker.sym(type_symbol).declarations[0];
+                    let first_declaration = declaration.symbol().declarations()[0];
                     assert!(
-                        !analysis.annotation_resolution_is_safe(tp, first_declaration, &empty),
+                        !analysis.annotation_resolution_is_safe(tp, first_declaration, empty),
                         "exhausted analysis must refuse annotation resolution"
                     );
                     assert_eq!(
@@ -258,7 +287,7 @@ fn test_api_stability_safety_post_budget_refusal_is_cheap() {
                         "post-budget refusals consumed budget"
                     );
                     assert!(
-                        analysis.safety_safe_memo.is_empty(),
+                        safe_verdicts(&analysis) == 0,
                         "post-budget refusals must not publish a Safe verdict"
                     );
                 },
@@ -277,17 +306,13 @@ fn test_api_stability_safety_settle_skips_blocked_recollection_after_exhaustion(
             with_type_parser(
                 &[(TEST_FILE, "export interface Box<A> { value: A }")],
                 |tp, files| {
-                    let mut analysis = new_api_stability_analysis(tp);
+                    let mut analysis = ApiStabilitySession::default();
                     let symbol = export(tp, files[0], "Box");
                     let declaration = tp.checker.get_declared_type_of_symbol_exported(symbol);
-                    let key = ApiStabilityTypeKey {
-                        t: declaration,
-                        inspect: ApiStabilityInspection::Expand,
-                        ..Default::default()
-                    };
-                    let mut surface = new_api_stability_surface();
-                    surface.block();
-                    analysis.store_type_surface(key, surface);
+                    let key = LinkKey::new(Topic::ExpandedType, declaration, 0);
+                    let mut surface = ApiStabilitySurface::default();
+                    surface.blocked = true;
+                    analysis.store(key, surface);
                     analysis.safety_work = API_STABILITY_SAFETY_MAX_WORK + 1;
 
                     analysis.settle(tp);
@@ -298,9 +323,8 @@ fn test_api_stability_safety_settle_skips_blocked_recollection_after_exhaustion(
                     );
                     assert!(
                         !analysis
-                            .session_types
-                            .get(&key)
-                            .is_some_and(|entry| entry.complete),
+                            .stored(key)
+                            .is_some_and(ApiStabilitySurface::complete),
                         "blocked surface must never settle complete"
                     );
                 },
@@ -320,7 +344,7 @@ fn test_api_stability_safety_type_name_lookup_cache_is_identity_safe() {
             with_type_parser(&[(TEST_FILE, source)], |tp, files| {
                 tp.checker
                     .get_diagnostics(&context::background(), files[0], false);
-                let mut analysis = new_api_stability_analysis(tp);
+                let mut analysis = ApiStabilitySession::default();
                 let declaration = files[0].statements().get(1);
                 let type_name = declaration.parameters().get(0).type_().type_name();
                 let first = analysis.symbol_at_type_name_node(tp, type_name);
@@ -331,8 +355,10 @@ fn test_api_stability_safety_type_name_lookup_cache_is_identity_safe() {
                     "cached lookup changed identity"
                 );
                 assert_eq!(
-                    analysis.type_name_symbols.get(&type_name),
-                    Some(&first),
+                    analysis
+                        .table
+                        .get(&LinkKey::new(Topic::SymbolOfName, type_name, 0)),
+                    Some(&LinkKey::new(Topic::SymbolOfName, first, 0).id),
                     "successful lookup was not cached by AST identity"
                 );
                 assert!(
@@ -340,7 +366,7 @@ fn test_api_stability_safety_type_name_lookup_cache_is_identity_safe() {
                     "nil node must not resolve"
                 );
                 assert_eq!(
-                    analysis.type_name_symbols.len(),
+                    count(&analysis, &[Topic::SymbolOfName]),
                     1,
                     "failed or nil lookups must not be cached"
                 );
@@ -365,12 +391,12 @@ fn cache_generic_arguments_do_not_contaminate(leaky_first: bool) {
         prime(tp, files);
         let leaky = export(tp, files[0], "Leaky");
         let clean = export(tp, files[0], "Clean");
-        let leaky_used = tp.api_stability_used_by_symbol(leaky);
+        let leaky_used = used_by_symbol(tp, leaky);
         assert!(
             contains_dependency(tp, &leaky_used, "E"),
             "Box<E> should expose E"
         );
-        let clean_used = tp.api_stability_used_by_symbol(clean);
+        let clean_used = used_by_symbol(tp, clean);
         assert!(
             !contains_dependency(tp, &clean_used, "E"),
             "Box<string> must not inherit E, got {:?}",
@@ -423,11 +449,11 @@ fn test_api_stability_signature_declared_cache_keeps_overloads_distinct() {
                     "unexpected overload levels"
                 );
                 for signature in signatures {
-                    let raw = raw_signature(&*tp.checker, signature);
+                    let raw = raw_signature(signature);
                     assert!(
                         tp.links()
-                            .api_stability_declared_signature
-                            .contains_key(&raw),
+                            .table
+                            .contains_key(&LinkKey::new(Topic::TagOfSignature, raw, 0)),
                         "both overload declarations should be cached separately"
                     );
                 }
@@ -448,46 +474,40 @@ fn test_api_stability_signature_surface_retains_substitution() {
                 let f = export(tp, files[0], "f");
                 let instantiated = call_signatures(tp, f)[0];
 
-                let mut session = tp.new_api_stability_session();
-                let computed = session.used_by_signature(tp, instantiated);
+                let mut session = ApiStabilitySession::default();
+                let computed = session.used_by(tp, LinkKey::new(Topic::Signature, instantiated, 0));
                 assert!(
                     contains_dependency(tp, &computed, "E"),
                     "instantiated signature should expose E, got {:?}",
                     dependency_names(tp, &computed)
                 );
-                let key = ApiStabilitySignatureKey {
-                    signature: instantiated,
-                    ..Default::default()
-                };
-                let analysis = session.analysis.as_deref().expect("session analysis");
+                let key = LinkKey::new(Topic::Signature, instantiated, 0);
                 assert!(
-                    analysis
-                        .session_signatures
-                        .get(&key)
-                        .is_some_and(|surface| surface.complete),
+                    session
+                        .stored(key)
+                        .is_some_and(ApiStabilitySurface::complete),
                     "completed signature surface should be memoized in the session"
                 );
-                let work = analysis.work;
-                let repeat = session.used_by_signature(tp, instantiated);
+                let work = session.work;
+                let repeat = session.used_by(tp, LinkKey::new(Topic::Signature, instantiated, 0));
                 assert!(
                     contains_dependency(tp, &repeat, "E"),
                     "repeated session query lost E, got {:?}",
                     dependency_names(tp, &repeat)
                 );
                 assert_eq!(
-                    session.analysis.as_deref().expect("session analysis").work,
-                    work,
+                    session.work, work,
                     "repeated session query recomputed the memoized signature surface"
                 );
 
                 // The raw target's type parameter is not an experimental
                 // dependency, so the shallow form must not report E.
-                let raw = raw_signature(&*tp.checker, instantiated);
+                let raw = raw_signature(instantiated);
                 assert_ne!(
                     raw, instantiated,
                     "expected an instantiated signature with a raw target"
                 );
-                let shallow = tp.api_stability_used_by_signature(raw);
+                let shallow = used_by_signature(tp, raw);
                 assert!(
                     !contains_dependency(tp, &shallow, "E"),
                     "raw target should stay shallow, got {:?}",
@@ -507,10 +527,10 @@ fn test_api_stability_settle_skip_requires_no_advancement() {
         || {
             with_type_parser(
                 &[(TEST_FILE, "export interface Box<A> { value: A }")],
-                |tp, _| {
-                    let mut analysis = new_api_stability_analysis(tp);
-                    let mut surface = new_api_stability_surface();
-                    surface.block();
+                |_, _| {
+                    let mut analysis = ApiStabilitySession::default();
+                    let mut surface = ApiStabilitySurface::default();
+                    surface.blocked = true;
 
                     assert!(
                         !analysis.settle_cannot_advance(&surface),
@@ -529,7 +549,7 @@ fn test_api_stability_settle_skip_requires_no_advancement() {
                         "a materialization advancement must force a recollection"
                     );
                     analysis.materialization_epoch = 7;
-                    let mut complete = new_api_stability_surface();
+                    let mut complete = ApiStabilitySurface::default();
                     complete.observed_epoch = 7;
                     assert!(
                         !analysis.settle_cannot_advance(&complete),
@@ -552,7 +572,7 @@ fn test_api_stability_incomplete_is_not_stable() {
             with_type_parser(&[(TEST_FILE, source)], |tp, files| {
                 let symbol = export(tp, files[0], "WellKnownOnly");
                 let declared = tp.checker.get_declared_type_of_symbol_exported(symbol);
-                let cold = tp.api_stability_used_by_symbol(symbol);
+                let cold = used_by_symbol(tp, symbol);
                 assert!(
                     cold.incomplete,
                     "an unmaterialized computed member must report an incomplete result"
@@ -563,8 +583,8 @@ fn test_api_stability_incomplete_is_not_stable() {
                 );
 
                 prime(tp, files);
-                let warm = TypeParser::new(tp.program, &mut *tp.checker)
-                    .api_stability_used_by_symbol(symbol);
+                let warm =
+                    used_by_symbol(&mut TypeParser::new(tp.program, &mut *tp.checker), symbol);
                 assert!(
                     !warm.incomplete && contains_dependency(tp, &warm, "E"),
                     "the materialized retry should settle complete with E, got {:?} (incomplete={})",
@@ -601,7 +621,7 @@ fn inheritance_minimum_and_cache_isolation(warm: bool) {
                     let t = tp.checker.get_declared_type_of_symbol_exported(symbol);
                     tp.checker.get_properties_of_type_exported(t);
                 }
-                let used = tp.api_stability_used_by_symbol(symbol);
+                let used = used_by_symbol(tp, symbol);
                 let want = if name == "direct" {
                     ApiStabilityLevel::Unstable
                 } else {
@@ -620,7 +640,7 @@ fn inheritance_minimum_and_cache_isolation(warm: bool) {
                     // flattened the inherited member table.
                     let t = tp.checker.get_declared_type_of_symbol_exported(symbol);
                     tp.checker.get_properties_of_type_exported(t);
-                    let used = tp.api_stability_used_by_type(t);
+                    let used = used_by_type(tp, t);
                     if used.incomplete || used.minimum != ApiStabilityLevel::Stable {
                         errors.push(format!(
                             "expanded type minimum={:?} incomplete={} deps={:?}",
@@ -666,7 +686,7 @@ fn test_api_stability_overload_tags_stay_distinct() {
             let source = "/** @stability unstable */\nexport function mixed(x: string): string\n/** @stability experimental */\nexport function mixed(x: number): number\nexport function mixed(x: string | number): string | number { return \"\" }\n\nexport function other(x: string): string\n/** @stability experimental */\nexport function other(x: number): number\nexport function other(x: string | number): string | number { return \"\" }\n";
             with_type_parser(&[(TEST_FILE, source)], |tp, files| {
                 prime(tp, files);
-                let mut session = tp.new_api_stability_session();
+                let mut session = ApiStabilitySession::default();
 
                 let mixed = export(tp, files[0], "mixed");
                 assert_eq!(
@@ -688,20 +708,20 @@ fn test_api_stability_overload_tags_stay_distinct() {
                 // The unstable overload is the declared own tag and is
                 // excluded; the experimental overload is another declaration
                 // and contributes as a child.
-                let mixed_used = session.used_by_symbol(tp, mixed);
+                let mixed_used = session.used_by(tp, LinkKey::new(Topic::Symbol, mixed, 0));
                 assert!(
                     !mixed_used.incomplete && mixed_used.minimum == ApiStabilityLevel::Experimental,
                     "mixed surface = {:?}/{:?}, want experimental from the other overload",
                     mixed_used.minimum,
                     dependency_names(tp, &mixed_used)
                 );
-                let own = raw_signature(&*tp.checker, signatures[0]);
+                let own = raw_signature(signatures[0]);
                 let mut found_experimental = false;
                 for dependency in &mixed_used.dependencies {
                     if dependency.signature.is_some() {
                         found_experimental |= dependency.level == ApiStabilityLevel::Experimental;
                         assert_ne!(
-                            raw_signature(&*tp.checker, dependency.signature),
+                            raw_signature(dependency.signature),
                             own,
                             "the declared own overload leaked into the surface: {:?}",
                             dependency_names(tp, &mixed_used)
@@ -717,7 +737,7 @@ fn test_api_stability_overload_tags_stay_distinct() {
                 // Each overload's own tag is excluded from its own signature
                 // surface; the stable parameter/return types expose nothing.
                 for (index, signature) in signatures.into_iter().enumerate() {
-                    let used = session.used_by_signature(tp, signature);
+                    let used = session.used_by(tp, LinkKey::new(Topic::Signature, signature, 0));
                     assert!(
                         !used.incomplete
                             && used.minimum == ApiStabilityLevel::Stable
@@ -736,7 +756,7 @@ fn test_api_stability_overload_tags_stay_distinct() {
                     ApiStabilityLevel::Experimental,
                     "other declared, want experimental"
                 );
-                let other_used = session.used_by_symbol(tp, other);
+                let other_used = session.used_by(tp, LinkKey::new(Topic::Symbol, other, 0));
                 assert!(
                     !other_used.incomplete
                         && other_used.minimum == ApiStabilityLevel::Stable

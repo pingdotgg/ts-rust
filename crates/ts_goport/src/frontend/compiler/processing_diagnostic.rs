@@ -59,7 +59,7 @@ impl ProcessingDiagnostic {
                 match r.kind {
                     FileIncludeKind::TYPE_REFERENCE_DIRECTIVE => loc.diagnostic_at(
                         diag::Cannot_find_type_definition_file_for_0,
-                        args![reference.file_name],
+                        args![&reference.file_name],
                     ),
                     FileIncludeKind::LIB_REFERENCE_DIRECTIVE => {
                         let lib_name = to_file_name_lower_case(&reference.file_name);
@@ -69,7 +69,7 @@ impl ProcessingDiagnostic {
                             .unwrap_or(without_prefix);
                         let suggestion = get_spelling_suggestion_for_strings(
                             unqualified_lib_name,
-                            LIBS.iter().cloned(),
+                            libs().map(str::to_string),
                         );
                         let message = if !suggestion.is_empty() {
                             diag::Cannot_find_lib_definition_for_0_Did_you_mean_1
@@ -120,7 +120,17 @@ impl ProcessingDiagnostic {
         let mut preferred_location: Option<Rc<FileIncludeReason>> = None;
         // PORT: Go `collections.Set[*FileIncludeReason]` keys by pointer.
         let mut seen_reasons: FxHashSet<*const FileIncludeReason> = FxHashSet::default();
-        if let Some(reason) = &diag.diagnostic_reason
+        let reasons = (!diag.file.is_empty()).then(|| {
+            let reasons = &program.include_processor.file_include_reasons;
+            reasons.get(&diag.file).cloned().unwrap_or_default()
+        });
+        // PORT: the walk of the files gives `diag` a copy of a reason (Go:
+        // the pointer). This takes the reason of the file that it is a copy of.
+        let diagnostic_reason = diag.diagnostic_reason.as_ref().map(|reason| {
+            let mut listed = reasons.iter().flatten();
+            listed.find(|listed| *listed == reason).unwrap_or(reason)
+        });
+        if let Some(reason) = diagnostic_reason
             && reason.is_referenced_file()
             && !program
                 .include_processor
@@ -173,15 +183,9 @@ impl ProcessingDiagnostic {
 
         // !!! todo sheetal caching
 
-        if !diag.file.is_empty() {
-            let reasons: Vec<Rc<FileIncludeReason>> = program
-                .include_processor
-                .file_include_reasons
-                .get(&diag.file)
-                .cloned()
-                .unwrap_or_default();
+        if let Some(reasons) = &reasons {
             include_details = Some(Vec::with_capacity(reasons.len()));
-            for reason in &reasons {
+            for reason in reasons {
                 process_include(
                     reason,
                     &mut seen_reasons,
@@ -196,7 +200,7 @@ impl ProcessingDiagnostic {
                     .explain_redirect_and_implied_format_for_collection(program, &diag.file),
             );
         }
-        if let Some(reason) = &diag.diagnostic_reason {
+        if let Some(reason) = diagnostic_reason {
             process_include(
                 reason,
                 &mut seen_reasons,

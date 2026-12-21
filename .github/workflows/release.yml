@@ -11,28 +11,18 @@
 # (npm/README.md, "Trusted publishing"). Pull requests that change the release files, and a manual
 # run, do everything but the release and the publish.
 #
-# The tsc is a PGO build of the shipped profile (fat LTO), trained on each platform:
-# crates/ts_goport/scripts/build-pgo.sh with the training set of scripts/goport/pgo-train.sh (7
-# projects at fixed commits). The job also builds the plain tsc, and fails unless the PGO tsc gives
-# the same stdout, stderr, exit code and emitted files as the plain tsc on that set. No BOLT
-# (build-release.sh has it): BOLT refuses the static Linux bin (build-bolt.sh), its Mach-O support
-# is experimental, macOS has no perf branch sampling for its profile, and BOLT has no PE support.
-# Linux is static musl and non-PIE, so it starts on any x86-64 or arm64 Linux, Alpine too
-# (npm/README.md, "Linux libc"). Each Linux tsc builds natively on a Blacksmith runner of its arch.
-# Linux PGO builds link with rustup's rust-lld and fold identical functions (--icf=all). The Linux
-# and macOS tsc ship without their symbol tables (stripped after the checks); the artifact
-# unstripped-tsc-<platform> keeps the unstripped tsc for perf and profiles.
-# The linux-x64 PGO tsc links lust's memfast.c in place of musl's memcpy, memmove, memcmp, bcmp and
-# memchr (crates/ts_goport/scripts/memfast.sh): musl's memcmp and bcmp are byte loops.
-# Windows (x86_64-pc-windows-msvc, aarch64-pc-windows-msvc) builds in Git Bash, with the C runtime
-# linked in (+crt-static), so tsc.exe needs no Visual C++ redistributable. jemalloc does not build
-# there: it uses the system allocator. Each PGO tsc builds natively, so its training runs on its
-# own platform. darwin-x64 and win32-arm64 ship without PGO (about 10 to 13% more CPU on a check:
-# R121 measured 14 to 15% fewer cycles than plain for PGO and BOLT, 1.3 to 2.6% of it BOLT), so
-# each is one fat-LTO build. Blacksmith has no Intel Mac, so darwin-x64 cross-builds on
-# Blacksmith's arm64 Mac, as T3 Code's x64 desktop build does, and its check runs the x86-64 tsc
-# under Rosetta 2; the verify job runs it on an Intel Mac (macos-15-intel). Blacksmith has no arm64
-# Windows runner, so win32-arm64 builds on GitHub's windows-11-arm (4 vCPU).
+# The tsc is a PGO build, trained on each platform: crates/ts_goport/scripts/build-release.sh (its header has the steps)
+# with the training set of scripts/goport/pgo-train.sh. The job also builds the plain tsc, and fails unless the release tsc
+# gives the same stdout, stderr, exit code and emitted files as the plain tsc on that set. The artifact unstripped-tsc-<platform>
+# keeps the tsc with its symbols (for perf and profiles), and profiles-<platform> the profiles: RELEASE_PROFILES of
+# build-release.sh makes the same tsc from them.
+# Linux is static musl and non-PIE, so it starts on any x86-64 or arm64 Linux, Alpine too (npm/README.md, "Linux libc").
+# Each Linux tsc builds natively on a Blacksmith runner of its arch.
+# Windows (x86_64-pc-windows-gnullvm, aarch64-pc-windows-gnullvm: build-release.sh tells why) builds in Git Bash. tsc.exe needs
+# only DLLs of Windows 10. The plain tsc is an MSVC build. Blacksmith has no arm64 Windows runner, so win32-arm64 builds on
+# GitHub's windows-11-arm (4 vCPU). Blacksmith has no Intel Mac, so darwin-x64 builds on its arm64 Mac, as T3 Code's x64 desktop
+# build does. Its training and its checks run the x86-64 tsc under Rosetta 2; the verify job runs it on an Intel Mac
+# (macos-15-intel).
 name: Release
 
 on:
@@ -44,10 +34,8 @@ on:
       - ".github/workflows/release.yml"
       - "npm/**"
       - "scripts/goport/npm-pack.sh"
-      - "scripts/goport/pgo-train.sh"
-      - "crates/ts_goport/scripts/copy-libs.sh"
-      - "crates/ts_goport/scripts/build-pgo.sh"
-      - "crates/ts_goport/scripts/memfast.*"
+      - "scripts/goport/pgo-*"
+      - "crates/ts_goport/scripts/**"
       - "LICENSE"
       - "NOTICE.md"
       - "licenses/**"
@@ -100,28 +88,25 @@ jobs:
           - platform: linux-arm64
             target: aarch64-unknown-linux-musl
             runner: blacksmith-16vcpu-ubuntu-2404-arm
-          # jemalloc does not cross-build for macOS with zig, so this builds on a Mac.
           - platform: darwin-arm64
             target: aarch64-apple-darwin
             runner: blacksmith-12vcpu-macos-26
-          # No PGO, cross-built on arm64: GitHub's 4 vCPU macos-15-intel took 76 minutes for the
-          # three fat-LTO builds of the PGO tsc.
+          # Built on arm64: GitHub's 4 vCPU macos-15-intel took 76 minutes for the three builds.
           - platform: darwin-x64
             target: x86_64-apple-darwin
             runner: blacksmith-12vcpu-macos-26
             rosetta: true
-            no-pgo: true
           - platform: win32-x64
-            target: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-gnullvm
+            plain: x86_64-pc-windows-msvc
             runner: blacksmith-16vcpu-windows-2025
             exe: .exe
-          # No PGO: the PGO tsc took 48 minutes on this 4 vCPU runner.
+          # The three builds took 48 minutes on this 4 vCPU runner.
           - platform: win32-arm64
-            target: aarch64-pc-windows-msvc
+            target: aarch64-pc-windows-gnullvm
+            plain: aarch64-pc-windows-msvc
             runner: windows-11-arm
             exe: .exe
-            linker: rust-lld
-            no-pgo: true
     runs-on: ${{ matrix.runner }}
     # The 4 vCPU GitHub-hosted runner (win32-arm64) builds slower.
     timeout-minutes: 180
@@ -136,30 +121,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # llvm-tools: the llvm-profdata of this rustc's LLVM (build-pgo.sh checks it).
-      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target ${{ matrix.target }} --component llvm-tools
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
-      # darwin-x64 on an arm64 Mac: the check runs the x86-64 tsc, so Rosetta 2 must be there.
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target ${{ matrix.target }} --component llvm-tools,rust-src
+      # darwin-x64 on an arm64 Mac: the training and the checks run the x86-64 tsc.
       - name: Rosetta
         if: matrix.rosetta
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           arch -x86_64 /usr/bin/true
-      # win32-arm64 links with rust-lld (lld-link), all three builds. On arm64, link.exe aligns each
-      # section contribution to 4 bytes, also the 1-byte start markers of the LLVM profile sections
-      # (IMAGE_SCN_ALIGN_1BYTES). The instrumented tsc then wrote 3 zero bytes before the names, and
-      # llvm-profdata rejected each profile ("symbol name is empty"). lld-link keeps the 1-byte
-      # alignment, as link.exe does on x64.
-      - name: Linker
-        if: matrix.linker == 'rust-lld'
-        run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          lld="$(cygpath -u "$(rustc --print sysroot)")/lib/rustlib/$host/bin/rust-lld.exe"
-          [[ -x $lld ]] || { echo "::error::no $lld"; exit 1; }
-          target=${{ matrix.target }}
-          target=${target^^}
-          echo "CARGO_TARGET_${target//-/_}_LINKER=$(cygpath -m "$lld")" | tee -a "$GITHUB_ENV"
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -167,67 +135,31 @@ jobs:
         with:
           key: release-${{ matrix.target }}
           save-if: ${{ github.event_name != 'pull_request' }}
-      # As build-release.sh: the musl build compiles jemalloc with musl-gcc, links static with no PIE,
-      # and has bin/tsgo.rs JEMALLOC_CONF built in, so the tsc does not exec itself at start. No
-      # GOPORT_BUILD_VERSION: the tsc reports the TypeScript version, which typesVersions matching
-      # reads (npm/README.md, "tsc-rs releases"). Both builds below use this environment.
-      - name: Build environment
-        if: runner.os == 'Linux'
-        run: |
-          conf=$(sed -n 's/^const JEMALLOC_CONF: &str = "\([^"]*\)";$/\1/p' crates/ts_goport/src/bin/tsgo.rs | head -1)
-          [[ -n $conf ]] || { echo "::error::no JEMALLOC_CONF in bin/tsgo.rs"; exit 1; }
-          echo "JEMALLOC_SYS_WITH_MALLOC_CONF=$conf" >> "$GITHUB_ENV"
-          target=${{ matrix.target }}
-          echo "CC_${target//-/_}=musl-gcc" >> "$GITHUB_ENV"
-          # jemalloc stops at start when the kernel page is bigger than its build page. arm64 kernels
-          # use 4, 16 or 64 KiB pages; 2^16 covers all three.
-          [[ $target != aarch64-* ]] || echo "JEMALLOC_SYS_WITH_LG_PAGE=16" >> "$GITHUB_ENV"
-          # linux-x64: lust's memfast.c in place of musl's memcpy, memmove, memcmp, bcmp and memchr
-          # (memfast.sh), in the PGO build only. The plain tsc keeps musl's, so the PGO check below
-          # also checks memfast against them.
-          if [[ $target == x86_64-unknown-linux-musl ]]; then
-            flags=$(crates/ts_goport/scripts/memfast.sh "$RUNNER_TEMP/memfast-wrap.o")
-            echo "PGO_RUSTFLAGS=$flags" | tee -a "$GITHUB_ENV"
-          fi
-      # The plain tsc: the reference of the PGO check below, or the shipped tsc with no-pgo. PGO_LINK is
-      # the link mode of both builds (build-pgo.sh): static on Linux, crt-static on Windows.
+      # The plain tsc: the reference of the check below. It has none of the flags of build-release.sh but the ones it needs to
+      # start on the same systems.
+      # No GOPORT_BUILD_VERSION: the tsc reports the TypeScript version, which typesVersions matching
+      # reads (npm/README.md, "tsc-rs releases").
       - name: Build
+        env:
+          TARGET: ${{ matrix.plain || matrix.target }}
         run: |
           case $RUNNER_OS in
-            Linux) export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static" PGO_LINK=static ;;
-            Windows) export RUSTFLAGS="-C target-feature=+crt-static" PGO_LINK=crt-static ;;
+            Linux) export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static" ;;
+            Windows) export RUSTFLAGS="-C target-feature=+crt-static" ;;
           esac
-          echo "PGO_LINK=${PGO_LINK:-}" >> "$GITHUB_ENV"
-          cargo build --profile goport --locked -p ts_goport --bin tsgo --features noembed --target ${{ matrix.target }}
-          mkdir -p "$RUNNER_TEMP/plain" "$RUNNER_TEMP/out"
-          cp "target/${{ matrix.target }}/goport/tsgo${{ matrix.exe }}" "$RUNNER_TEMP/plain/tsc${{ matrix.exe }}"
-          [[ -z "${{ matrix.no-pgo }}" ]] || cp "$RUNNER_TEMP/plain/tsc${{ matrix.exe }}" "$RUNNER_TEMP/out/tsc${{ matrix.exe }}"
-      - name: PGO training set
-        if: ${{ !matrix.no-pgo }}
-        run: scripts/goport/pgo-train.sh setup "$RUNNER_TEMP/train"
-      # The same build with -Cprofile-generate, the training set, then -Cprofile-use. PGO_LINK (from
-      # the Build step) gives the RUSTFLAGS of the plain build. Separate target dirs (not cached).
-      # Linux: both builds link with rustup's rust-lld (gcc-ld/ld.lld; GNU ld has no --icf) and fold
-      # identical functions: about 0.27 MB less, almost all of it cold code, and the same code runs.
-      # The plain tsc keeps GNU ld, so the check below compares the folded tsc with an unfolded one.
-      - name: PGO build
-        if: ${{ !matrix.no-pgo }}
+          cargo build --profile goport --locked -p ts_goport --bin tsgo --features noembed --target "$TARGET"
+          mkdir -p "$RUNNER_TEMP/plain"
+          cp "target/$TARGET/goport/tsgo${{ matrix.exe }}" "$RUNNER_TEMP/plain/tsc${{ matrix.exe }}"
+      - name: Release build
         env:
-          PGO_TARGET: ${{ matrix.target }}
-          PGO_BINS: tsgo
-          PGO_CARGO: cargo
-          CARGO_FEATURES: --features noembed
+          RELEASE_CARGO: cargo
+          EXE: ${{ matrix.exe }}
         run: |
-          if [[ $RUNNER_OS == Linux ]]; then
-            gccld="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
-            [[ -x $gccld/ld.lld ]] || { echo "::error::no $gccld/ld.lld"; exit 1; }
-            export PGO_RUSTFLAGS="${PGO_RUSTFLAGS:+$PGO_RUSTFLAGS }-Clink-arg=-fuse-ld=lld -Clink-arg=-B$gccld -Clink-arg=-Wl,--icf=all"
-          fi
-          PGO_TRAIN="scripts/goport/pgo-train.sh run $RUNNER_TEMP/train" crates/ts_goport/scripts/build-pgo.sh "$RUNNER_TEMP/pgo"
-          mkdir -p "$RUNNER_TEMP/out"
-          cp "$RUNNER_TEMP/pgo/target-use/goport/tsgo${{ matrix.exe }}" "$RUNNER_TEMP/out/tsc${{ matrix.exe }}"
-      - name: Check the PGO tsc against the plain tsc
-        if: ${{ !matrix.no-pgo }}
+          RELEASE_TRAIN="$RUNNER_TEMP/train" crates/ts_goport/scripts/build-release.sh "$RUNNER_TEMP/release" ${{ matrix.target }}
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/unstripped"
+          cp "$RUNNER_TEMP/release/bin/tsgo$EXE" "$RUNNER_TEMP/out/tsc$EXE"
+          cp "$RUNNER_TEMP/release/tsgo.unstripped$EXE" "$RUNNER_TEMP/unstripped/tsc$EXE"
+      - name: Check the release tsc against the plain tsc
         run: scripts/goport/pgo-train.sh compare "$RUNNER_TEMP/train" "$RUNNER_TEMP/plain/tsc${{ matrix.exe }}" "$RUNNER_TEMP/out/tsc${{ matrix.exe }}"
       - name: Check the tsc
         env:
@@ -270,45 +202,31 @@ jobs:
           if [[ $RUNNER_OS == Linux ]]; then
             file "$dir/tsc" | tee /dev/stderr | grep -q "statically linked"
             # memfast (linux-x64): the five __wrap_ functions, and none of musl's.
-            if [[ ${PGO_RUSTFLAGS:-} == *--wrap=* ]]; then
-              syms=$(nm "$dir/tsc" | grep -E ' [Tt] (__wrap_)?(memcpy|memmove|memcmp|bcmp|memchr)$' | awk '{print $3}' | sort | xargs)
+            if [[ ${{ matrix.platform }} == linux-x64 ]]; then
+              syms=$(nm "$RUNNER_TEMP/unstripped/tsc" | grep -E ' [Tt] (__wrap_)?(memcpy|memmove|memcmp|bcmp|memchr)$' | awk '{print $3}' | sort | xargs)
               echo "mem functions: $syms"
               [[ $syms == "__wrap_bcmp __wrap_memchr __wrap_memcmp __wrap_memcpy __wrap_memmove" ]]
             fi
             # Static: it starts on musl (Alpine) too.
             docker run --rm -v "$dir:/t:ro" alpine:3 /t/tsc --version
           fi
-          # +crt-static: no import of the Visual C++ runtime DLL.
-          if [[ $RUNNER_OS == Windows ]] && grep -qai 'vcruntime140' "$dir/tsc.exe"; then
-            echo "::error::tsc.exe imports the Visual C++ runtime (vcruntime140.dll)"
+          # +crt-static: no import of a DLL that Windows does not have.
+          if [[ $RUNNER_OS == Windows ]] && grep -qai 'vcruntime140\|libunwind.dll' "$dir/tsc.exe"; then
+            echo "::error::tsc.exe imports the Visual C++ runtime (vcruntime140.dll) or libunwind.dll"
             exit 1
           fi
-      # Strip the symbol tables after the checks (about 5 MB on Linux). The code does not change. Not
-      # a cargo profile strip: a profile change changes -C metadata, and a use build then matches no
-      # function of the profile (a no-PGO tsc, with no warning). The program headers must not move:
-      # Linux before 5.18 finds them from the first segment, and musl's static start reads PT_TLS
-      # there. macOS: strip -x (local symbols) with Apple's strip, which signs a linker-signed arm64
-      # tsc again. macOS stops an arm64 tsc with a bad signature, so the --version run catches it.
-      - name: Strip the tsc
-        if: runner.os != 'Windows'
-        run: |
-          out="$RUNNER_TEMP/out" dir="$RUNNER_TEMP/check"
-          mkdir -p "$RUNNER_TEMP/unstripped"
-          cp "$out/tsc" "$RUNNER_TEMP/unstripped/tsc"
-          if [[ $RUNNER_OS == Linux ]]; then
-            strip --strip-all "$out/tsc"
-            cmp <(readelf -lW "$RUNNER_TEMP/unstripped/tsc") <(readelf -lW "$out/tsc")
-          else
-            /usr/bin/strip -x "$out/tsc"
-          fi
-          cp "$out/tsc" "$dir/tsc"
-          [[ $("$dir/tsc" --version) == "Version 7."* ]]
-          wc -c "$RUNNER_TEMP/unstripped/tsc" "$out/tsc"
-      - if: runner.os != 'Windows'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: unstripped-tsc-${{ matrix.platform }}
-          path: ${{ runner.temp }}/unstripped/tsc
+          path: ${{ runner.temp }}/unstripped/tsc${{ matrix.exe }}
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profiles-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/release/*.profdata
+            ${{ runner.temp }}/release/tiers.csv
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
@@ -332,15 +250,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # main's Go pin, as ci.yml resolves it.
+      # The Go version that this tree follows: `target` of UPSTREAM.json.
       - name: Resolve the Go pin
         id: pin
         run: |
-          key=$(jq -r '.batch.upstreamPin.to // empty' docs/typechecker-state/current.json)
-          python3 scripts/upstream/pin.py show ${key:+"$key"} > "$RUNNER_TEMP/pin.json"
-          jq -r '"key=\(.key)", "repo=\(.repo)", "commit=\(.commit)", "subdir=\(.subdir // "")"' "$RUNNER_TEMP/pin.json" >> "$GITHUB_OUTPUT"
+          python3 scripts/upstream/pin.py show target > "$RUNNER_TEMP/pin.json"
+          jq -r '"repo=\(.repo)", "commit=\(.commit)", "subdir=\(.subdir)"' "$RUNNER_TEMP/pin.json" >> "$GITHUB_OUTPUT"
       # npm-pack.sh reads the pin's package input (packages/), its lib files and locale catalogs, its
-      # LICENSE.txt and NOTICE.txt, and builds the JS API with the repo's own tsc (npm workspaces at the root).
+      # LICENSE.txt, NOTICE.txt and README.md, and builds the JS API with the repo's own tsc (npm workspaces at the root).
       - name: Check out the pinned Go source
         uses: actions/checkout@v5
         with:
@@ -363,7 +280,6 @@ jobs:
           path: ${{ runner.temp }}/bins
       - name: Pack
         env:
-          GOPORT_PIN: ${{ steps.pin.outputs.key }}
           NPM_PACK_GO_DIR: ${{ github.workspace }}/go-pin/${{ steps.pin.outputs.subdir }}
         run: |
           bins="$RUNNER_TEMP/bins"
@@ -494,8 +410,8 @@ jobs:
           npx tsc-rs --outDir out --declaration ok.ts
           cat out/ok.js out/ok.d.ts
           grep -q "export const x = 1;" out/ok.js
-      # The drop-in under the name `typescript`, and its platform package under Go's name, as
-      # "typescript": "npm:@tsc-rs/typescript@<v>" installs them from npm. The tarballs are copied in:
+      # The drop-in under the name `typescript`, and its platform package under the name that Go's
+      # launcher looks for, as "typescript": "npm:@tsc-rs/typescript@<v>" installs them from npm. The tarballs are copied in:
       # a relative file: spec has no drive letter on Windows.
       - name: npm install and check (@tsc-rs/typescript as typescript)
         run: |
@@ -503,7 +419,7 @@ jobs:
           mkdir proj-ts && cd proj-ts
           cp "$RUNNER_TEMP/dist/tsc-rs-$platform-$VERSION.tgz" "$RUNNER_TEMP/dist/tsc-rs-typescript-$VERSION.tgz" .
           echo '{"name":"smoke-ts","private":true}' > package.json
-          npm install --offline --no-audit --no-fund "@typescript/typescript-$platform@file:./tsc-rs-$platform-$VERSION.tgz" \
+          npm install --offline --no-audit --no-fund "@tsc-rs/typescript-$platform@file:./tsc-rs-$platform-$VERSION.tgz" \
             "typescript@file:./tsc-rs-typescript-$VERSION.tgz"
           # The tsc and require("typescript").version report the TypeScript version (tscVersion).
           tsc_version=$(node -p 'require("./node_modules/typescript/package.json").tscVersion')

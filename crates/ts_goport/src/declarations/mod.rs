@@ -19,13 +19,13 @@ pub use transform::*;
 
 use crate::prelude::*;
 
-// Go: transformers/declarations/transform.go:28 OutputPaths
+// Go: transformers/declarations/transform.go:29 OutputPaths
 pub trait OutputPaths {
     fn declaration_file_path(&self) -> String;
     fn js_file_path(&self) -> String;
 }
 
-// Go: transformers/declarations/transform.go:34 DeclarationEmitHost
+// Go: transformers/declarations/transform.go:35 DeclarationEmitHost
 // Used to be passed in the TransformationContext, which is now just an EmitContext
 // PORT: Go embeds `modulespecifiers.ModuleSpecifierGenerationHost`. That
 // interface is not ported, so its methods are not part of this trait yet.
@@ -37,6 +37,8 @@ pub trait DeclarationEmitHost {
     fn get_current_directory(&self) -> String;
     /// ts#64581: the output extension rewrites of the content mappers.
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite>;
+    /// ts#65047: the extension of the content mapper that takes the file, or "".
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     fn use_case_sensitive_file_names(&self) -> bool;
     /// `Node::NIL` is Go nil.
     fn get_source_file_from_reference(&self, origin: Node, r#ref: &FileReference) -> Node;

@@ -42,7 +42,7 @@ pub struct RequestFile {
 // Go: api/requestfilesystem/pathtree.go requestSymlink
 // PORT: named `RequestSymlinkEntry`; `RequestSymlink` is the exported
 // request type (requestfilesystem.go).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RequestSymlinkEntry {
     pub link_name: String,
     pub target: String,
@@ -111,6 +111,8 @@ pub type RequestPathNodeRef = Rc<RefCell<RequestPathNode>>;
 pub struct RequestPathNode {
     pub entry: Option<RequestEntry>,
     pub fallback: RequestFallback,
+    /// The path that the request removed, in its own case.
+    pub fallback_path: String,
     // PORT: Go nil map is `None`.
     pub children: Option<FxHashMap<tspath::Path, RequestPathNodeRef>>,
     pub has_symlinks: bool,
@@ -136,7 +138,7 @@ pub fn request_path_ancestors(path: &tspath::Path) -> Vec<tspath::Path> {
     let mut path = path.clone();
     loop {
         paths.push(path.clone());
-        let parent = tspath::Path(tspath::get_directory_path(path.as_str()));
+        let parent = tspath::Path::from(tspath::get_directory_path(path.as_str()));
         if parent == path {
             break;
         }
@@ -247,7 +249,7 @@ pub fn entries(node: Option<&RequestPathNodeRef>) -> (vfs::Entries, bool) {
     (entries, true)
 }
 
-// Go: api/requestfilesystem/pathtree.go composeRequestPaths
+// Go: api/requestfilesystem/pathtree.go:171 composeRequestPaths
 pub fn compose_request_paths(
     base: Option<RequestPathNodeRef>,
     overlay: Option<&RequestPathNodeRef>,
@@ -273,6 +275,7 @@ pub fn compose_request_paths(
     // Go `maps.Clone` of the children: the map is copied, the nodes shared.
     if overlay.fallback != RequestFallback::Inherit || overlay.replaces_subtree() {
         result.fallback = fallback;
+        result.fallback_path = overlay.fallback_path.clone();
     }
     let previous_directory = match &result.entry {
         Some(RequestEntry::Directory(directory)) => Some(directory.clone()),
@@ -415,7 +418,7 @@ pub fn contains_file_ancestor(node: Option<&RequestPathNodeRef>, path: &tspath::
     false
 }
 
-// Go: api/requestfilesystem/pathtree.go:265 requestPathContains
+// Go: api/requestfilesystem/pathtree.go:267 requestPathContains
 pub fn request_path_contains(parent: &tspath::Path, path: &tspath::Path) -> bool {
     parent.contains_path(path)
 }

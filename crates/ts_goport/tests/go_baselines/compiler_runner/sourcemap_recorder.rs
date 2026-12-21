@@ -1,5 +1,5 @@
 //! Go: internal/testutil/harnessutil/sourcemap_recorder.go, and
-//! `CompilationResult.GetSourceMapRecord` (harnessutil.go:909).
+//! `CompilationResult.GetSourceMapRecord` (harnessutil.go:1090).
 
 use ts_goport::api::to_rooted_path;
 use ts_goport::baseline::type_symbol::TestFile;
@@ -333,7 +333,7 @@ impl<'a> SourceMapSpanWriter<'a> {
         }
     }
 
-    // Go: sourcemap_recorder.go:234 writeRecordedSpans
+    // Go: sourcemap_recorder.go:233 writeRecordedSpans
     fn write_recorded_spans(&mut self) {
         let mut recorded_span_writer = RecordedSpanWriter {
             marker_ids: Vec::new(),
@@ -478,7 +478,7 @@ impl RecordedSpanWriter {
         w.source_map_recorder.write_line(&line);
     }
 
-    // Go: sourcemap_recorder.go:337 writeRecordedSpans
+    // Go: sourcemap_recorder.go:335 writeRecordedSpans
     fn write_recorded_spans(&mut self, w: &mut SourceMapSpanWriter<'_>) {
         if !w.spans_on_single_line.is_empty() {
             let current_js_line = w.spans_on_single_line[0].source_map_span.generated_line;
@@ -517,7 +517,7 @@ impl RecordedSpanWriter {
     }
 }
 
-// Go: scanner/scanner.go:2742 ComputePositionOfLineAndUTF16Character
+// Go: scanner/scanner.go:2821 ComputePositionOfLineAndUTF16Character
 // PORT: the port's copy is private to `sourcemap::source_mapper`; this is
 // the same Go function.
 fn compute_position_of_line_and_utf16_character(
@@ -582,7 +582,7 @@ fn compute_position_of_line_and_utf16_character(
 }
 
 impl CompilationResult {
-    // Go: harnessutil.go:909 GetSourceMapRecord
+    // Go: harnessutil.go:1090 GetSourceMapRecord
     // ts#64159: the generated and input file names are rooted against the
     // result's current directory before the lookups (:920, :932).
     pub fn get_source_map_record(&self) -> String {

@@ -9,9 +9,10 @@
 //! choice `checker_p18.rs` made for `entityNameToString`).
 
 use crate::prelude::*;
+use goport_cell::small::SmallVec;
 use std::cmp::Ordering;
 
-// Go: checker/utilities.go:22 NewDiagnosticForNode
+// Go: checker/utilities.go:21 NewDiagnosticForNode
 pub fn new_diagnostic_for_node(
     node: Node,
     message: &'static crate::diagnostics::Message,
@@ -26,7 +27,7 @@ pub fn new_diagnostic_for_node(
     new_diagnostic(file, loc, message, args)
 }
 
-// Go: checker/utilities.go:32 NewDiagnosticChainForNode
+// Go: checker/utilities.go:31 NewDiagnosticChainForNode
 pub fn new_diagnostic_chain_for_node(
     chain: Option<Diagnostic>,
     node: Node,
@@ -39,85 +40,55 @@ pub fn new_diagnostic_chain_for_node(
     new_diagnostic_for_node(node, message, args)
 }
 
-// Go: checker/utilities.go:39 findInMap
-// PORT: Go returns the zero value of V when nothing matches; here `V::default()`.
-pub fn find_in_map<K, V: Default + Clone>(
-    m: &FxHashMap<K, V>,
-    mut predicate: impl FnMut(&V) -> bool,
-) -> V {
-    for value in m.values() {
-        if predicate(value) {
-            return value.clone();
-        }
-    }
-    V::default()
-}
-
-// Go: checker/utilities.go:48 tokenIsIdentifierOrKeyword
+// Go: checker/utilities.go:47 tokenIsIdentifierOrKeyword
 pub fn token_is_identifier_or_keyword(token: SyntaxKind) -> bool {
-    (token as u16) >= (SyntaxKind::Identifier as u16)
+    token >= SyntaxKind::Identifier
 }
 
-// Go: checker/utilities.go:52 tokenIsIdentifierOrKeywordOrGreaterThan
+// Go: checker/utilities.go:51 tokenIsIdentifierOrKeywordOrGreaterThan
 pub fn token_is_identifier_or_keyword_or_greater_than(token: SyntaxKind) -> bool {
     token == SyntaxKind::GreaterThanToken || token_is_identifier_or_keyword(token)
 }
 
-// Go: checker/utilities.go:56 hasOverrideModifier
+// Go: checker/utilities.go:55 hasOverrideModifier
 pub fn has_override_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::OVERRIDE)
 }
 
-// Go: checker/utilities.go:60 hasAsyncModifier
+// Go: checker/utilities.go:59 hasAsyncModifier
 pub fn has_async_modifier(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::ASYNC)
 }
 
-// Go: checker/utilities.go:64 getSelectedModifierFlags
+// Go: checker/utilities.go:63 getSelectedModifierFlags
 pub fn get_selected_modifier_flags(node: Node, flags: ModifierFlags) -> ModifierFlags {
     node.modifier_flags() & flags
 }
 
-// Go: checker/utilities.go:68 hasReadonlyModifier
+// Go: checker/utilities.go:67 hasReadonlyModifier
 pub fn has_readonly_modifier(node: Node) -> bool {
     has_modifier(node, ModifierFlags::READONLY)
 }
 
 impl Checker {
-    // Go: checker/utilities.go:72 isStaticPrivateIdentifierProperty
+    // Go: checker/utilities.go:71 isStaticPrivateIdentifierProperty
     pub fn is_static_private_identifier_property(&self, s: SymbolId) -> bool {
-        let sym = self.sym(s);
-        // PERF: the binder names the symbol of a private-identifier class
-        // element `INTERNAL_SYMBOL_NAME_PREFIX` + "#..." (or
-        // `INTERNAL_SYMBOL_NAME_MISSING` outside a class, or "default" when
-        // the element has a `default` modifier, see `declare_symbol_ex`).
-        // Checker copies (instantiated, transient, merged, union and spread
-        // properties) keep the name of a symbol that has that value
-        // declaration. Any other name gives false without a declaration load.
-        // PERF: effect P7-2. Both tests read only the name id: the id holds
-        // the internal bit, and "default" has a fixed id.
-        if !sym.name.is_internal() && !sym.name.is_default_symbol_name() {
+        // PERF: the binder looked for a private name.
+        if s.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
             return false;
         }
-        let value_declaration = sym.value_declaration;
-        value_declaration.is_some()
-            && is_private_identifier_class_element_declaration(value_declaration)
+        let value_declaration = s.value_declaration();
+        is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
     }
-}
-
-// Go: checker/utilities.go:76 isEmptyObjectLiteral
-// PORT: renamed; `is_empty_object_literal` is `ast.IsEmptyObjectLiteral` (same body).
-pub fn checker_is_empty_object_literal(expression: Node) -> bool {
-    is_object_literal_expression(expression) && expression.properties().len() == 0
 }
 
 // PORT: Go `type AssignmentKind int32` with its consts is `flags::AssignmentKind`
 // (`AssignmentKind::NONE`, `DEFINITE`, `COMPOUND`). Go `AssignmentTarget` is a
 // `*ast.Node` alias, so it is `Node`.
 
-// Go: checker/utilities.go:90 getAssignmentTargetKind
-// PERF: deferbody1. Inline with the first step of `get_assignment_target`:
+// Go: checker/utilities.go:89 getAssignmentTargetKind
+// PERF: Inline with the first step of `get_assignment_target`:
 // most calls end there with no target, with no call. The kind of a target
 // is read out of line.
 #[inline(always)]
@@ -153,7 +124,7 @@ fn assignment_kind_of_target(target: Node) -> AssignmentKind {
     panic!("Unhandled case in getAssignmentTargetKind")
 }
 
-// Go: checker/utilities.go:110 isDeleteTarget
+// Go: checker/utilities.go:109 isDeleteTarget
 pub fn is_delete_target(node: Node) -> bool {
     if !is_access_expression(node) {
         return false;
@@ -162,7 +133,7 @@ pub fn is_delete_target(node: Node) -> bool {
     node.is_some() && node.kind() == SyntaxKind::DeleteExpression
 }
 
-// Go: checker/utilities.go:118 isInCompoundLikeAssignment
+// Go: checker/utilities.go:117 isInCompoundLikeAssignment
 pub fn is_in_compound_like_assignment(node: Node) -> bool {
     let target = get_assignment_target(node);
     target.is_some()
@@ -170,23 +141,14 @@ pub fn is_in_compound_like_assignment(node: Node) -> bool {
         && is_compound_like_assignment(target)
 }
 
-// Go: checker/utilities.go:123 isCompoundLikeAssignment
+// Go: checker/utilities.go:122 isCompoundLikeAssignment
 pub fn is_compound_like_assignment(assignment: Node) -> bool {
     let right = skip_parentheses(assignment.right());
     right.kind() == SyntaxKind::BinaryExpression
         && checker_is_shift_operator_or_higher(right.operator_token().kind())
 }
 
-// Go: checker/utilities.go:128 isConstTypeReference
-// PORT: renamed; `is_const_type_reference` is `ast.IsConstTypeReference` (same body).
-pub fn checker_is_const_type_reference(node: Node) -> bool {
-    is_type_reference_node(node)
-        && node.type_arguments().len() == 0
-        && is_identifier(node.type_name())
-        && node.type_name().text() == "const"
-}
-
-// Go: checker/utilities.go:134 isConstTypeReferenceName
+// Go: checker/utilities.go:133 isConstTypeReferenceName
 // isConstTypeReferenceName reports whether node is the `const` type name of a `const`
 // assertion (`x as const` / `<const>x`), which must not be resolved as a real name.
 pub fn is_const_type_reference_name(node: Node) -> bool {
@@ -198,7 +160,7 @@ pub fn is_const_type_reference_name(node: Node) -> bool {
         && is_assertion_expression(node.parent().parent())
 }
 
-// Go: checker/utilities.go:144 isExportAssignmentExpressionName
+// Go: checker/utilities.go:143 isExportAssignmentExpressionName
 // isExportAssignmentExpressionName reports whether node is (the root entity name of) the
 // expression of an `export =` / `export default` assignment. Referencing a namespace or
 // type-only name there is legal, and checkExportAssignment decides whether it is an error,
@@ -216,19 +178,7 @@ pub fn is_export_assignment_expression_name(node: Node) -> bool {
         && current.parent().expression() == current
 }
 
-// Go: checker/utilities.go:155 GetSingleVariableOfVariableStatement
-pub fn get_single_variable_of_variable_statement(node: Node) -> Node {
-    if !is_variable_statement(node) {
-        return Node::NIL;
-    }
-    let declarations = node.declaration_list().declarations().nodes();
-    if declarations.is_empty() {
-        return Node::NIL;
-    }
-    declarations.get(0)
-}
-
-// Go: checker/utilities.go:162 isTypeReferenceIdentifier
+// Go: checker/utilities.go:161 isTypeReferenceIdentifier
 pub fn is_type_reference_identifier(mut node: Node) -> bool {
     while node.parent().kind() == SyntaxKind::QualifiedName {
         node = node.parent();
@@ -236,7 +186,7 @@ pub fn is_type_reference_identifier(mut node: Node) -> bool {
     is_type_reference_node(node.parent())
 }
 
-// Go: checker/utilities.go:169 IsInTypeQuery
+// Go: checker/utilities.go:168 IsInTypeQuery
 pub fn is_in_type_query(node: Node) -> bool {
     // TypeScript 1.0 spec (April 2014): 3.6.3
     // A type query consists of the keyword typeof followed by an expression.
@@ -251,7 +201,7 @@ pub fn is_in_type_query(node: Node) -> bool {
     .is_some()
 }
 
-// Go: checker/utilities.go:184 canHaveLocals
+// Go: checker/utilities.go:183 canHaveLocals
 pub fn can_have_locals(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -286,19 +236,19 @@ pub fn can_have_locals(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:198 isShorthandAmbientModuleSymbol
+    // Go: checker/utilities.go:197 isShorthandAmbientModuleSymbol
     pub fn is_shorthand_ambient_module_symbol(&self, module_symbol: SymbolId) -> bool {
-        is_shorthand_ambient_module(self.sym(module_symbol).value_declaration)
+        is_shorthand_ambient_module(module_symbol.value_declaration())
     }
 }
 
-// Go: checker/utilities.go:202 isShorthandAmbientModule
+// Go: checker/utilities.go:201 isShorthandAmbientModule
 pub fn is_shorthand_ambient_module(node: Node) -> bool {
     // The only kind of module that can be missing a body is a shorthand ambient module.
     node.is_some() && node.kind() == SyntaxKind::ModuleDeclaration && node.body().is_nil()
 }
 
-// Go: checker/utilities.go:207 getAliasDeclarationFromName
+// Go: checker/utilities.go:206 getAliasDeclarationFromName
 pub fn get_alias_declaration_from_name(node: Node) -> Node {
     match node.parent().kind() {
         SyntaxKind::ImportClause
@@ -313,13 +263,13 @@ pub fn get_alias_declaration_from_name(node: Node) -> Node {
     }
 }
 
-// Go: checker/utilities.go:218 entityNameToString
+// Go: checker/utilities.go:217 entityNameToString
 // PORT: renamed; `entity_name_to_string` is `ast.EntityNameToString(name, getTextOfNode)`.
 pub fn checker_entity_name_to_string(name: Node) -> String {
     entity_name_to_string(name, Some(&get_text_of_node))
 }
 
-// Go: checker/utilities.go:222 getContainingQualifiedNameNode
+// Go: checker/utilities.go:221 getContainingQualifiedNameNode
 pub fn get_containing_qualified_name_node(mut node: Node) -> Node {
     while is_qualified_name(node.parent()) {
         node = node.parent();
@@ -327,13 +277,13 @@ pub fn get_containing_qualified_name_node(mut node: Node) -> Node {
     node
 }
 
-// Go: checker/utilities.go:229 isSideEffectImport
+// Go: checker/utilities.go:228 isSideEffectImport
 pub fn is_side_effect_import(node: Node) -> bool {
     let ancestor = find_ancestor(node, is_import_declaration);
     ancestor.is_some() && ancestor.import_clause().is_nil()
 }
 
-// Go: checker/utilities.go:234 getExternalModuleRequireArgument
+// Go: checker/utilities.go:233 getExternalModuleRequireArgument
 pub fn get_external_module_require_argument(node: Node) -> Node {
     if is_variable_declaration_initialized_to_require(node) {
         return node.initializer().arguments().get(0);
@@ -341,7 +291,7 @@ pub fn get_external_module_require_argument(node: Node) -> Node {
     Node::NIL
 }
 
-// Go: checker/utilities.go:241 isRightSideOfAccessExpression
+// Go: checker/utilities.go:240 isRightSideOfAccessExpression
 pub fn is_right_side_of_access_expression(node: Node) -> bool {
     node.parent().is_some()
         && (is_property_access_expression(node.parent()) && node.parent().name() == node
@@ -349,7 +299,7 @@ pub fn is_right_side_of_access_expression(node: Node) -> bool {
                 && node.parent().argument_expression() == node)
 }
 
-// Go: checker/utilities.go:246 isTopLevelInExternalModuleAugmentation
+// Go: checker/utilities.go:245 isTopLevelInExternalModuleAugmentation
 pub fn is_top_level_in_external_module_augmentation(node: Node) -> bool {
     node.is_some()
         && node.parent().is_some()
@@ -357,7 +307,7 @@ pub fn is_top_level_in_external_module_augmentation(node: Node) -> bool {
         && is_external_module_augmentation(node.parent().parent())
 }
 
-// Go: checker/utilities.go:250 isSyntacticDefault
+// Go: checker/utilities.go:249 isSyntacticDefault
 pub fn is_syntactic_default(node: Node) -> bool {
     (is_export_assignment(node) && !node.is_export_equals())
         || has_syntactic_modifier(node, ModifierFlags::DEFAULT)
@@ -366,23 +316,21 @@ pub fn is_syntactic_default(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:257 hasExportAssignmentSymbol
+    // Go: checker/utilities.go:256 hasExportAssignmentSymbol
     pub fn has_export_assignment_symbol(&self, module_symbol: SymbolId) -> bool {
-        self.symbols
-            .get(
-                self.sym(module_symbol).exports,
-                INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
-            )
+        module_symbol
+            .exports()
+            .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
             .is_some()
     }
 }
 
-// Go: checker/utilities.go:261 isTypeAlias
+// Go: checker/utilities.go:260 isTypeAlias
 pub fn is_type_alias(node: Node) -> bool {
     is_type_or_js_type_alias_declaration(node)
 }
 
-// Go: checker/utilities.go:265 hasOnlyExpressionInitializer
+// Go: checker/utilities.go:264 hasOnlyExpressionInitializer
 pub fn has_only_expression_initializer(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -395,7 +343,7 @@ pub fn has_only_expression_initializer(node: Node) -> bool {
     )
 }
 
-// Go: checker/utilities.go:273 hasDotDotDotToken
+// Go: checker/utilities.go:272 hasDotDotDotToken
 pub fn has_dot_dot_dot_token(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::Parameter => node.dot_dot_dot_token().is_some(),
@@ -407,29 +355,24 @@ pub fn has_dot_dot_dot_token(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:287 IsTypeAny
+    // Go: checker/utilities.go:286 IsTypeAny
     pub fn is_type_any(&self, t: TypeId) -> bool {
-        t.is_some() && self.ty(t).flags.intersects(TypeFlags::ANY)
+        t.is_some() && t.flags().intersects(TypeFlags::ANY)
     }
 }
 
-// Go: checker/utilities.go:291 isJSDocOptionalParameter
-pub fn is_js_doc_optional_parameter(node: Node) -> bool {
-    false // !!!
-}
-
-// Go: checker/utilities.go:295 isExclamationToken
+// Go: checker/utilities.go:294 isExclamationToken
 pub fn is_exclamation_token(node: Node) -> bool {
     node.is_some() && node.kind() == SyntaxKind::ExclamationToken
 }
 
-// Go: checker/utilities.go:299 isOptionalDeclaration
+// Go: checker/utilities.go:298 isOptionalDeclaration
 pub fn is_optional_declaration(declaration: Node) -> bool {
     has_question_token(declaration)
 }
 
 impl Checker {
-    // Go: checker/utilities.go:303 isOptionalParameter
+    // Go: checker/utilities.go:302 isOptionalParameter
     pub fn is_optional_parameter(&mut self, node: Node) -> bool {
         // !!! TODO: JSDoc support
         if is_parameter_declaration(node) && node.question_token().is_some() {
@@ -475,13 +418,7 @@ fn find_parameter_index(node: Node) -> i32 {
     -1
 }
 
-// Go: checker/utilities.go:330 isEmptyArrayLiteral
-// PORT: renamed; `is_empty_array_literal` is `ast.IsEmptyArrayLiteral` (same body).
-pub fn checker_is_empty_array_literal(expression: Node) -> bool {
-    is_array_literal_expression(expression) && expression.elements().len() == 0
-}
-
-// Go: checker/utilities.go:334 declarationBelongsToPrivateAmbientMember
+// Go: checker/utilities.go:333 declarationBelongsToPrivateAmbientMember
 // PORT: Go also has a `Checker` method with this name (checker.go:18465,
 // ported in checker_p20.rs); methods and free functions do not clash in Rust.
 pub fn declaration_belongs_to_private_ambient_member(declaration: Node) -> bool {
@@ -493,14 +430,14 @@ pub fn declaration_belongs_to_private_ambient_member(declaration: Node) -> bool 
     is_private_within_ambient(member_declaration)
 }
 
-// Go: checker/utilities.go:343 isPrivateWithinAmbient
+// Go: checker/utilities.go:342 isPrivateWithinAmbient
 pub fn is_private_within_ambient(node: Node) -> bool {
     (has_modifier(node, ModifierFlags::PRIVATE)
         || is_private_identifier_class_element_declaration(node))
-        && !node.parser_flags(NodeFlags::AMBIENT).is_empty()
+        && node.flags().intersects(NodeFlags::AMBIENT)
 }
 
-// Go: checker/utilities.go:347 isTypeAssertion
+// Go: checker/utilities.go:346 isTypeAssertion
 // PORT: renamed; `is_type_assertion` is `ast.IsTypeAssertion`, which only
 // checks for `KindTypeAssertionExpression`. This checker function differs:
 // it skips parentheses and accepts any assertion expression.
@@ -509,187 +446,156 @@ pub fn checker_is_type_assertion(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:351 createSymbolTable
-    pub fn create_symbol_table(&mut self, symbols: &[SymbolId]) -> SymbolTable {
+    // Go: checker/utilities.go:350 createSymbolTable
+    pub fn create_symbol_table(&self, symbols: &[SymbolId]) -> SymbolTable {
         if symbols.is_empty() {
             return SymbolTable::NIL;
         }
-        let result = self.symbols.new_table_with_capacity(symbols.len());
+        let result = SymbolTable::with_capacity(&self.heap, symbols.len());
         for &symbol in symbols {
-            let name = self.sym(symbol).name.clone();
-            self.symbols.set(result, name, symbol);
+            result.set(&self.heap, symbol.name(), symbol);
         }
         result
     }
 
-    // Go: checker/utilities.go:362 sortSymbols
+    // Go: checker/utilities.go:361 sortSymbols
     // PORT: Go sorts with `c.compareSymbols`, which is always
     // `c.compareSymbolsWorker` ("closure optimization"), so this needs only
-    // `&self`. Each symbol's first declaration, file index and position are
-    // read once into a `SymbolSortKey`; `compare_symbol_sort_keys` is
-    // `compareSymbolsWorker` on those cached values.
+    // `&self`.
     pub fn sort_symbols(&self, symbols: &mut [SymbolId]) {
+        self.sort_symbols_with(symbols, &mut Vec::new());
+    }
+
+    /// `sort_symbols` with a buffer of the caller.
+    pub(crate) fn sort_symbols_with(
+        &self,
+        symbols: &mut [SymbolId],
+        keys: &mut Vec<SymbolSortKey>,
+    ) {
         if symbols.len() < 2 {
             return;
         }
         // Consecutive symbols mostly come from one file, so the last file
         // index lookup is reused.
         let mut last_file = (Node::NIL, 0);
-        let mut keys: Vec<SymbolSortKey> = symbols
-            .iter()
-            .map(|&s| self.symbol_sort_key(s, &mut last_file))
-            .collect();
-        self.sort_symbol_sort_keys(&mut keys);
-        for (slot, key) in symbols.iter_mut().zip(&keys) {
+        keys.clear();
+        keys.extend((symbols.iter()).map(|&s| self.symbol_sort_key(s, &mut last_file)));
+        self.sort_symbol_sort_keys(keys);
+        for (slot, key) in symbols.iter_mut().zip(keys) {
             *slot = key.symbol;
         }
     }
 
-    /// `sort_symbols` on keys that are already built. `get_named_members`
-    /// uses it with its reusable key buffer. The sort and the comparator are
-    /// the ones `sort_symbols` uses, so the comparisons (and the lazy
-    /// `get_symbol_id` calls in them) happen in the same order.
+    /// `sort_symbols` on keys that are already built.
     // Go: checker/utilities.go:363 slices.SortFunc(symbols, c.compareSymbols)
-    // PORT: the comparator is not a total order. A file that is not in
-    // `file_index_map` reads as index 0, as in Go, so it ties with the file at
-    // index 0 and the order is not transitive (the auto-import registry
-    // checks package files that are not in the program). Rust std `sort_by`
-    // can panic on that; `gostd::slices::sort_func_hot` (a hot site) is Go's
-    // pdqsort, which does not, and gives Go's order (and Go's order of the
-    // `get_symbol_id` calls) for any comparator.
+    // PERF: when each symbol has an order, `compareSymbolsWorker` is a strict
+    // total order, and there is one sorted list. So a list that is sorted
+    // already stays as it is, and the fast sort of Rust sorts the others. If
+    // a compare needs a symbol id (see `TypeOrder::merging`), Go's sort runs,
+    // so the ids come in Go's order. It also runs for a symbol without an
+    // order: a file that is not in `file_index_map` reads as index 0, as in
+    // Go, so it ties with the file at index 0, and that order is not
+    // transitive (the auto-import registry checks package files that are not
+    // in the program). The sort of Rust can panic on it.
     pub(crate) fn sort_symbol_sort_keys(&self, keys: &mut [SymbolSortKey]) {
-        crate::gostd::slices::sort_func_hot(keys, |a, b| {
-            // PERF: two different packed orders give the sign that the full
-            // comparator gets from `compare_nodes`, from the declaration
-            // test or from the names (see `SymbolSortKey::order`), and the
-            // full comparator returns there before its id step. So every
-            // comparison has the same sign, the sort makes the same
-            // comparisons, and `get_symbol_id` runs in the same order.
-            if a.order != b.order && a.order != NO_SORT_ORDER && b.order != NO_SORT_ORDER {
-                let r = a.order.cmp(&b.order);
-                debug_assert_eq!(r, self.compare_symbol_sort_keys(a, b).cmp(&0));
-                return r as i32;
+        let compare = |a: &SymbolSortKey, b: &SymbolSortKey| {
+            a.order
+                .cmp(&b.order)
+                .then_with(|| self.compare_symbols_worker(a.symbol, b.symbol).cmp(&0))
+        };
+        if keys.iter().all(|key| key.order != NO_SORT_ORDER) {
+            self.type_order.merging.set(true);
+            let mut sorted: SmallVec<[SymbolSortKey; 32]> = SmallVec::new();
+            let is_less = |a: &SymbolSortKey, b: &SymbolSortKey| compare(a, b).is_lt();
+            let mut middle = 1;
+            while middle < keys.len() && is_less(&keys[middle - 1], &keys[middle]) {
+                middle += 1;
             }
-            self.compare_symbol_sort_keys(a, b)
+            if middle < keys.len() {
+                let (mut a, mut b) = keys.split_at(middle);
+                if b.is_sorted_by(is_less) {
+                    // PERF: a spread type has the members of one side, and
+                    // then those of the other.
+                    while let (&[x, ref rest_a @ ..], &[y, ref rest_b @ ..]) = (a, b) {
+                        if is_less(&y, &x) {
+                            sorted.push(y);
+                            b = rest_b;
+                        } else {
+                            sorted.push(x);
+                            a = rest_a;
+                        }
+                    }
+                    sorted.extend_from_slice(a);
+                    sorted.extend_from_slice(b);
+                } else {
+                    sorted.extend_from_slice(keys);
+                    sorted.sort_unstable_by(compare);
+                }
+            }
+            self.type_order.merging.set(false);
+            if !self.type_order.needs_id.replace(false) {
+                if !sorted.is_empty() {
+                    keys.copy_from_slice(&sorted);
+                }
+                return;
+            }
+        }
+        crate::gostd::slices::sort_func(keys, |a, b| {
+            self.compare_symbols_worker(a.symbol, b.symbol)
         });
     }
 
-    /// The `compareSymbolsWorker` inputs of one symbol.
     /// `last_file` caches the last `(file, file_index_map[file])` lookup,
     /// with -1 for a file that is not in the map.
-    // PERF: always inlined into `get_named_members` and `sort_symbols`, so
-    // the key is written straight into its `Vec` slot. Out of line, the
-    // callee stored the 48-byte key through the return pointer and the
-    // caller read it back with wider loads that could not forward.
-    #[inline(always)]
+    #[inline]
     pub(crate) fn symbol_sort_key(
         &self,
         symbol: SymbolId,
         last_file: &mut (Node, i32),
     ) -> SymbolSortKey {
-        if symbol.is_nil() {
-            return SymbolSortKey {
-                symbol,
-                has_declaration: false,
-                declaration: Node::NIL,
-                file: Node::NIL,
-                file_index: 0,
-                pos: 0,
-                order: NO_SORT_ORDER,
-                name: Name::default(),
-            };
-        }
-        let sym = self.sym(symbol);
-        let has_declaration = !sym.declarations.is_empty();
-        let declaration = sym.declarations.first().copied().unwrap_or(Node::NIL);
-        let (file, file_index, pos, order) = if declaration.is_some() {
-            // PERF: noderef1 G2. The file and the position through one view
-            // (`NodeRef`).
-            let declaration_ref = NodeRef::new(declaration);
-            let file = declaration_ref
-                .source_file_root()
-                .unwrap_or_else(|| get_source_file_of_node(declaration));
-            debug_assert_eq!(file, get_source_file_of_node(declaration));
-            if file != last_file.0 || file.is_nil() {
-                *last_file = (file, self.file_index_map.get(&file).copied().unwrap_or(-1));
-            }
-            let pos = declaration_ref.loc().pos();
-            if last_file.1 >= 0 {
-                // The sign bit flip maps `i32` order onto `u32` order.
-                let order =
-                    (u64::from(last_file.1 as u32) << 32) | u64::from(pos as u32 ^ 0x8000_0000);
-                (file, last_file.1, pos, order)
-            } else {
-                // A map miss reads as index 0 (Go map zero value).
-                (file, 0, pos, NO_SORT_ORDER)
-            }
-        } else if has_declaration {
-            (Node::NIL, 0, 0, NO_SORT_ORDER)
-        } else {
-            // The first 63 bits of the name's Go bytes, after every
-            // declared symbol (see `SymbolSortKey::order`).
-            let order = NO_DECLARATION_ORDER | (go_bytes_prefix(&sym.name) >> 25) as u64;
-            (Node::NIL, 0, 0, order)
-        };
-        SymbolSortKey {
+        let mut key = SymbolSortKey {
+            order: NO_SORT_ORDER,
             symbol,
-            has_declaration,
-            declaration,
-            file,
-            file_index,
-            pos,
-            order,
-            name: sym.name.clone(),
+        };
+        if symbol.is_nil() {
+            return key;
         }
+        let Some(&declaration) = symbol.declarations().first() else {
+            key.order = NO_DECLARATION_ORDER | go_bytes_prefix(&self.go_name(symbol.name())) >> 1;
+            return key;
+        };
+        if declaration.is_nil() {
+            return key;
+        }
+        let file = get_source_file_of_node(declaration);
+        if file != last_file.0 || file.is_nil() {
+            *last_file = (file, self.file_index_map.get(file).unwrap_or(-1));
+        }
+        if last_file.1 >= 0 {
+            // The sign bit flip maps `i32` order onto `u32` order.
+            let pos = declaration.pos() as u32 ^ 0x8000_0000;
+            key.order = u64::from(last_file.1 as u32) << 32 | u64::from(pos);
+        }
+        key
     }
 
-    /// `compare_symbols_worker` on cached keys. The symbol id fallback stays
-    /// lazy so ids are assigned in the same order as before.
-    fn compare_symbol_sort_keys(&self, k1: &SymbolSortKey, k2: &SymbolSortKey) -> i32 {
-        if k1.symbol == k2.symbol {
-            return 0;
-        }
-        if k1.symbol.is_nil() {
-            return 1;
-        }
-        if k2.symbol.is_nil() {
-            return -1;
-        }
-        if k1.has_declaration && k2.has_declaration {
-            // compare_nodes
-            let r = if k1.declaration == k2.declaration {
-                0
-            } else if k1.declaration.is_nil() {
-                1
-            } else if k2.declaration.is_nil() {
-                -1
-            } else if k1.file != k2.file {
-                k1.file_index - k2.file_index
-            } else {
-                k1.pos - k2.pos
-            };
-            if r != 0 {
-                return r;
-            }
-        } else if k1.has_declaration {
-            return -1;
-        } else if k2.has_declaration {
-            return 1;
-        }
-        // Equal ids are equal texts, which compare as 0.
-        if k1.name != k2.name {
-            let r = compare_strings(&k1.name, &k2.name);
-            if r != 0 {
-                return r;
-            }
-        }
-        let id1 = get_symbol_id(&self.symbols, k1.symbol);
-        let id2 = get_symbol_id(&self.symbols, k2.symbol);
-        id1.cmp(&id2) as i32
-    }
-
-    // Go: checker/utilities.go:366 compareSymbolsWorker
+    // Go: checker/utilities.go:365 compareSymbolsWorker
     pub fn compare_symbols_worker(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        self.compare_symbols_ex::<false>(s1, s2)
+    }
+
+    /// `compare_symbols_worker` of two symbols that are parts of what the
+    /// caller compares. With `SharedRules::symbol_order` it is 0 for two
+    /// symbols that have one declaration, or none, and one name: the caller
+    /// goes on with the other parts, before an arbitrary answer.
+    fn compare_symbol_parts(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        self.compare_symbols_ex::<true>(s1, s2)
+    }
+
+    // PERF: two copies, because one more test in each call shows in the cost
+    // of the union sorts.
+    #[inline(always)]
+    fn compare_symbols_ex<const IS_PART: bool>(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         if s1 == s2 {
             return 0;
         }
@@ -699,30 +605,106 @@ impl Checker {
         if s2.is_nil() {
             return -1;
         }
-        let sym1 = self.sym(s1);
-        let sym2 = self.sym(s2);
-        if !sym1.declarations.is_empty() && !sym2.declarations.is_empty() {
-            let r = self.compare_nodes(sym1.declarations[0], sym2.declarations[0]);
+        if !s1.declarations().is_empty() && !s2.declarations().is_empty() {
+            let r = self.compare_nodes(s1.declarations()[0], s2.declarations()[0]);
             if r != 0 {
                 return r;
             }
-        } else if !sym1.declarations.is_empty() {
+        } else if !s1.declarations().is_empty() {
             return -1;
-        } else if !sym2.declarations.is_empty() {
+        } else if !s2.declarations().is_empty() {
             return 1;
         }
-        let r = compare_strings(&sym1.name, &sym2.name);
+        if self.shared_rules.symbol_order {
+            return self.compare_symbol_names(s1, s2, IS_PART);
+        }
+        let r = self.compare_names(s1.name(), s2.name());
         if r != 0 {
             return r;
         }
         // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
         // no declaration and duplicate names.
-        let id1 = get_symbol_id(&self.symbols, s1);
-        let id2 = get_symbol_id(&self.symbols, s2);
-        id1.cmp(&id2) as i32
+        // PERF: a run merge must not give an id (see `union_runs`).
+        if self.type_order.merging.get() && (s1.go_id() == 0 || s2.go_id() == 0) {
+            self.type_order.needs_id.set(true);
+            return 1;
+        }
+        symbol_number(s1).cmp(&symbol_number(s2)) as i32
     }
 
-    // Go: checker/utilities.go:393 compareNodes
+    /// The steps of `compareSymbolsWorker` after the declarations, without
+    /// symbol ids.
+    #[cold]
+    #[inline(never)]
+    fn compare_symbol_names(&self, s1: SymbolId, s2: SymbolId, is_part: bool) -> i32 {
+        let (name1, name2) = (s1.name(), s2.name());
+        let r = if name1 != name2 && name1.is_internal() {
+            self.compare_internal_names(s1, s2)
+        } else {
+            compare_strings(&name1, &name2)
+        };
+        if r != 0 {
+            return r;
+        }
+        // The symbol that an exported declaration has in its module, and the
+        // one in the scope, for a name that is also declared without `export`
+        // (TS2395). In Go the first lookup gives an id (`getMergedSymbol`). The
+        // check of the declaration looks at the exported symbol, and a name
+        // before it at the other one.
+        let is_local = |s: SymbolId| s.export_symbol().is_some();
+        if is_local(s1) != is_local(s2) {
+            let is_first = is_local(s1) == is_named_before_declaration(s1);
+            return if is_first { -1 } else { 1 };
+        }
+        // A member and the late bound member that Go makes from it and from
+        // others with its name (checker.go:16438).
+        let count = |s: SymbolId| s.declarations().len();
+        let r = count(s1).cmp(&count(s2)) as i32;
+        if r != 0 || is_part {
+            return r;
+        }
+        // Go compares the ids of the two symbols (utilities.go:390). They
+        // have one text, so their order cannot be seen.
+        let place = |s: SymbolId| self.shared_rules.place(s.bits());
+        place(s1).cmp(&place(s2)) as i32
+    }
+
+    /// Go `strings.Compare` of two names (utilities.go:385).
+    // PERF: the text after the internal prefix decides only between two names
+    // that have it.
+    #[inline]
+    fn compare_names(&self, name1: Name, name2: Name) -> i32 {
+        if name1 != name2 && name1.is_internal() && name2.is_internal() {
+            return compare_strings(&self.go_name(name1), &self.go_name(name2));
+        }
+        compare_strings(&name1, &name2)
+    }
+
+    /// Go `strings.Compare` of two names (utilities.go:385), without the
+    /// symbol ids in them. The name of a member with a unique symbol as its
+    /// name is `__@<name>@<id>` (checker.go:23519). When all before the id
+    /// is equal, Go compares the digits of the ids
+    /// (`Checker::compare_symbols_of`).
+    fn compare_internal_names(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        let (name1, name2) = (s1.name(), s2.name());
+        let type1 = self.value_symbol_links_without_id(s1).name_type();
+        let type2 = self.value_symbol_links_without_id(s2).name_type();
+        if !(type1.flags() & type2.flags()).intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+            return self.compare_names(name1, name2);
+        }
+        let before_id = |name: Name| {
+            let name = name.as_str();
+            &name[..=name.rfind('@').unwrap_or(0)]
+        };
+        let r = compare_strings(before_id(name1), before_id(name2));
+        if r != 0 {
+            return r;
+        }
+        let order = self.compare_symbols_of(type1, type2);
+        order.unwrap_or_else(|| self.compare_symbol_parts(type1.symbol(), type2.symbol()))
+    }
+
+    // Go: checker/utilities.go:392 compareNodes
     pub fn compare_nodes(&self, n1: Node, n2: Node) -> i32 {
         if n1 == n2 {
             return 0;
@@ -740,8 +722,11 @@ impl Checker {
         let s1 = get_source_file_of_node(n1);
         let s2 = get_source_file_of_node(n2);
         if s1 != s2 {
-            let f1 = self.file_index_map.get(&s1).copied().unwrap_or(0);
-            let f2 = self.file_index_map.get(&s2).copied().unwrap_or(0);
+            let f1 = self.file_index_map.get(s1).unwrap_or(0);
+            let f2 = self.file_index_map.get(s2).unwrap_or(0);
+            if f1 == f2 {
+                self.type_order.not_transitive.set(true);
+            }
             // Order by index of file in the containing program
             return f1 - f2;
         }
@@ -750,51 +735,52 @@ impl Checker {
     }
 }
 
-/// Cached `compareSymbolsWorker` inputs for `sort_symbols`.
-pub(crate) struct SymbolSortKey {
-    pub(crate) symbol: SymbolId,
-    has_declaration: bool,
-    /// First declaration, or nil.
-    declaration: Node,
-    /// Source file of `declaration`.
-    file: Node,
-    /// `file_index_map[file]`, zero when absent (Go map miss).
-    file_index: i32,
-    pos: i32,
-    /// A `u64` whose order is the order of the full comparator where two
-    /// orders differ:
-    /// - a declaration in a file of `file_index_map`: `(file_index, pos)`
-    ///   packed so that `u64` order is `(file_index, pos)` order (below
-    ///   2^63). Map indexes are unique and not negative, so two different
-    ///   orders mean `compare_nodes` returns nonzero with the same sign:
-    ///   `file_index` difference for different files, `pos` difference in
-    ///   one file;
-    /// - no declaration: `NO_DECLARATION_ORDER` and the first 63 bits of
-    ///   the name's Go bytes (`go_bytes_prefix`). The full comparator puts a
-    ///   symbol with a declaration first, which these orders, at 2^63 and
-    ///   above, do too. Two symbols without a declaration compare by name
-    ///   (Go `strings.Compare`), and different prefixes have its sign;
-    /// - `NO_SORT_ORDER` for a nil symbol, a nil first declaration or a
-    ///   file that is not in `file_index_map`.
-    ///
-    /// Equal orders (same declaration, same position, or names with the
-    /// same prefix) fall through to the full comparator.
-    // PERF (sortmisc1): on elysia-eden 86% of the `get_named_members`
-    // comparisons (1.59 M of 1.85 M; Go makes 1.59 M of 1.99 M) are of two
-    // symbols without a declaration (mapped type members), which the full
-    // comparator orders by name text. The prefix decides all of them there.
-    pub(crate) order: u64,
-    /// Its text is read only when the orders tie.
-    name: Name,
+/// Does the first type or expression with the name of `symbol` stand before its
+/// declaration, and look in the scope? (`import("./a").C` does not.)
+#[cold]
+fn is_named_before_declaration(symbol: SymbolId) -> bool {
+    let (declaration, name) = (symbol.declarations()[0], symbol.name());
+    let mut nodes = vec![get_source_file_of_node(declaration)];
+    while let Some(node) = nodes.pop() {
+        if is_identifier(node) {
+            if node.text() == name && (is_part_of_type_node(node) || is_expression_node(node)) {
+                return !is_import_type_node(node.parent());
+            }
+        } else if node.pos() < declaration.pos() {
+            let first = nodes.len();
+            node.for_each_child(|child| {
+                nodes.push(child);
+                false
+            });
+            nodes[first..].reverse();
+        }
+    }
+    false
 }
 
-/// `SymbolSortKey::order` when the packed order does not apply. A
-/// declaration order is below 2^63, and a name order is below this
-/// (`go_bytes_prefix` never gives all one bits).
+/// A symbol of `sort_symbols`, with a number for its place.
+#[derive(Clone, Copy)]
+pub(crate) struct SymbolSortKey {
+    /// Two different numbers have the order of `compareSymbolsWorker`. Equal
+    /// numbers say nothing (one declaration, one position, or names with one
+    /// prefix).
+    /// - A declaration in a file of `file_index_map`: the file index and the
+    ///   position (`compareNodes`), below 2^63. Two files have two indexes.
+    /// - No declaration: these symbols come after the others, by name. So
+    ///   `NO_DECLARATION_ORDER` and the first 63 bits of the name
+    ///   (`go_bytes_prefix`).
+    /// - `NO_SORT_ORDER` for a nil symbol, a nil first declaration or a file
+    ///   that is not in `file_index_map`.
+    pub(crate) order: u64,
+    pub(crate) symbol: SymbolId,
+}
+
+/// `SymbolSortKey::order` of a symbol that only `compareSymbolsWorker` can
+/// place (`go_bytes_prefix` never gives all one bits).
 pub(crate) const NO_SORT_ORDER: u64 = u64::MAX;
 
 /// The bit of `SymbolSortKey::order` that marks a symbol without a
-/// declaration (its other bits are the name prefix).
+/// declaration.
 const NO_DECLARATION_ORDER: u64 = 1 << 63;
 
 // PORT: Go `strings.Compare` (byte order, returns -1/0/1). It compares the
@@ -839,36 +825,49 @@ fn compare_numbers(a: crate::jsnum::Number, b: crate::jsnum::Number) -> i32 {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:418 CompareTypes
-    // PORT: Go panics when the types come from different checkers; one
-    // checker owns all `TypeId`s here, so that check is dropped. Go calls
+    // Go: checker/utilities.go:417 CompareTypes
+    // PORT: Go panics when the types come from different checkers. A type has
+    // no checker field here, so that check is dropped. Go calls
     // `t1.checker.compareSymbols`, which is always `compareSymbolsWorker`, so
     // this calls the worker directly and needs only `&self`.
+    // PERF: split in two, because the flags tell most answers.
+    #[inline(always)]
     pub fn compare_types(&self, t1: TypeId, t2: TypeId) -> i32 {
+        self.compare_types_ex::<false>(t1, t2)
+    }
+
+    /// `compare_types` of two types that are parts of others. With
+    /// `SharedRules::type_order` it is 0 when no difference is known. Then the
+    /// caller still compares the other parts, before an arbitrary answer.
+    #[inline(always)]
+    fn compare_type_parts(&self, t1: TypeId, t2: TypeId) -> i32 {
+        self.compare_types_ex::<true>(t1, t2)
+    }
+
+    // PERF: two copies, as for `compare_symbols_ex`.
+    #[inline(always)]
+    fn compare_types_ex<const IS_PART: bool>(&self, t1: TypeId, t2: TypeId) -> i32 {
         if t1 == t2 {
             return 0;
         }
-        if t1.is_nil() {
-            return -1;
+        // First sort in order of increasing type flags values. A nil type has
+        // no flags, so it is before all types, as in Go.
+        let (f1, f2) = (get_sort_order_flags(t1), get_sort_order_flags(t2));
+        if f1 != f2 {
+            return if f1 < f2 { -1 } else { 1 };
         }
-        if t2.is_nil() {
-            return 1;
-        }
-        let ty1 = self.ty(t1);
-        let ty2 = self.ty(t2);
-        // First sort in order of increasing type flags values.
-        let c = clamp_compare(get_sort_order_flags(ty1) - get_sort_order_flags(ty2));
-        if c != 0 {
-            return c;
-        }
+        self.compare_types_with_equal_flags::<IS_PART>(t1, t2)
+    }
+
+    /// The rest of `compare_types`.
+    fn compare_types_with_equal_flags<const IS_PART: bool>(&self, t1: TypeId, t2: TypeId) -> i32 {
         // Order named types by name and, in the case of aliased types, by alias type arguments.
-        // PERF: chkA. The two types are passed as read (`compare_type_names_of`).
-        let c = self.compare_type_names_of(ty1, ty2);
+        let c = self.compare_type_names(t1, t2);
         if c != 0 {
             return c;
         }
         // We have unnamed types or types with identical names. Now sort by data specific to the type.
-        if ty1.flags.intersects(
+        if t1.flags().intersects(
             TypeFlags::ANY
                 | TypeFlags::UNKNOWN
                 | TypeFlags::STRING
@@ -883,23 +882,23 @@ impl Checker {
                 | TypeFlags::NON_PRIMITIVE,
         ) {
             // Only distinguished by type IDs, handled below.
-        } else if ty1.flags.intersects(TypeFlags::OBJECT) {
+        } else if t1.flags().intersects(TypeFlags::OBJECT) {
             // Order instantiation expression types without relying on lazy symbol IDs.
             // Order other unnamed or identically named object types by symbol.
-            if ty1
-                .object_flags
+            if t1
+                .object_flags()
                 .intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
-                && ty2
-                    .object_flags
+                && t2
+                    .object_flags()
                     .intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
             {
                 let mut declaration1 = Node::NIL;
                 let mut declaration2 = Node::NIL;
-                if ty1.symbol.is_some() && !self.sym(ty1.symbol).declarations.is_empty() {
-                    declaration1 = self.sym(ty1.symbol).declarations[0];
+                if t1.symbol().is_some() && !t1.symbol().declarations().is_empty() {
+                    declaration1 = t1.symbol().declarations()[0];
                 }
-                if ty2.symbol.is_some() && !self.sym(ty2.symbol).declarations.is_empty() {
-                    declaration2 = self.sym(ty2.symbol).declarations[0];
+                if t2.symbol().is_some() && !t2.symbol().declarations().is_empty() {
+                    declaration2 = t2.symbol().declarations()[0];
                 }
                 // A single instantiation expression can produce multiple types for union constituents,
                 // so compare their source declarations before comparing the shared expression node.
@@ -908,107 +907,109 @@ impl Checker {
                     return c;
                 }
                 let c = self.compare_nodes(
-                    ty1.as_instantiation_expression_type().node,
-                    ty2.as_instantiation_expression_type().node,
+                    t1.as_instantiation_expression_type().node(),
+                    t2.as_instantiation_expression_type().node(),
                 );
                 if c != 0 {
                     return c;
                 }
             } else {
-                let c = self.compare_symbols_worker(ty1.symbol, ty2.symbol);
+                // One of them is an instantiation expression type. Its order to
+                // the other one is by symbol: declaration, name, id. Its order to
+                // its own kind is by declaration, then by expression. All of its
+                // kind have one symbol name, so the two orders only disagree
+                // when the other type has that name too (see `union_runs`).
+                if (t1.object_flags().0 ^ t2.object_flags().0)
+                    & ObjectFlags::INSTANTIATION_EXPRESSION_TYPE.0
+                    != 0
+                    && t1.symbol().name() == t2.symbol().name()
+                {
+                    self.type_order.not_transitive.set(true);
+                }
+                let c = self.compare_symbol_parts(t1.symbol(), t2.symbol());
                 if c != 0 {
                     return c;
                 }
             }
             // When object types have the same or no symbol, order by kind. We order type references before other kinds.
-            if ty1.object_flags.intersects(ObjectFlags::REFERENCE)
-                && ty2.object_flags.intersects(ObjectFlags::REFERENCE)
+            if t1.object_flags().intersects(ObjectFlags::REFERENCE)
+                && t2.object_flags().intersects(ObjectFlags::REFERENCE)
             {
-                let r1 = ty1.as_type_reference();
-                let r2 = ty2.as_type_reference();
-                let r1_target = r1.object.target;
-                let r2_target = r2.object.target;
-                if self
-                    .ty(r1_target)
-                    .object_flags
-                    .intersects(ObjectFlags::TUPLE)
-                    && self
-                        .ty(r2_target)
-                        .object_flags
-                        .intersects(ObjectFlags::TUPLE)
+                if t1.target().object_flags().intersects(ObjectFlags::TUPLE)
+                    && t2.target().object_flags().intersects(ObjectFlags::TUPLE)
                 {
                     // Tuple types have no associated symbol, instead we order by tuple element information.
                     let c = compare_tuple_types(
-                        self.ty(r1_target).as_tuple_type(),
-                        self.ty(r2_target).as_tuple_type(),
+                        t1.target().as_tuple_type(),
+                        t2.target().as_tuple_type(),
                     );
                     if c != 0 {
                         return c;
                     }
                 }
                 // Here we know we have references to instantiations of the same type because we have matching targets.
-                if r1.node.is_nil() && r2.node.is_nil() {
+                if t1.node().is_nil() && t2.node().is_nil() {
                     // Non-deferred type references with the same target are sorted by their type argument lists.
                     let c = self.compare_type_lists(
-                        &r1.resolved_type_arguments,
-                        &r2.resolved_type_arguments,
+                        &self.get(t1.resolved_type_arguments()),
+                        &self.get(t2.resolved_type_arguments()),
                     );
                     if c != 0 {
                         return c;
                     }
                 } else {
                     // Deferred type references with the same target are ordered by the source location of the reference.
-                    let c = self.compare_nodes(r1.node, r2.node);
+                    let c = self.compare_nodes(t1.node(), t2.node());
                     if c != 0 {
                         return c;
                     }
                     // Instantiations of the same deferred type reference are ordered by their associated type mappers
                     // (which reflect the mapping of in-scope type parameters to type arguments).
-                    let c = self.compare_type_mappers(
-                        ty1.as_object_type().mapper,
-                        ty2.as_object_type().mapper,
-                    );
+                    let c = self.compare_type_mappers(t1.mapper(), t2.mapper());
                     if c != 0 {
                         return c;
                     }
                 }
-            } else if ty1.object_flags.intersects(ObjectFlags::REFERENCE) {
+            } else if t1.object_flags().intersects(ObjectFlags::REFERENCE) {
                 return -1;
-            } else if ty2.object_flags.intersects(ObjectFlags::REFERENCE) {
+            } else if t2.object_flags().intersects(ObjectFlags::REFERENCE) {
                 return 1;
             } else {
                 // Order unnamed non-reference object types by kind and instantiation data.
-                let k1 = i64::from((ty1.object_flags & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
-                let k2 = i64::from((ty2.object_flags & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
+                let k1 = i64::from((t1.object_flags() & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
+                let k2 = i64::from((t2.object_flags() & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
                 let c = clamp_compare(k1 - k2);
                 if c != 0 {
                     return c;
                 }
-                if ty1.object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
-                    let r1 = ty1.as_reverse_mapped_type();
-                    let r2 = ty2.as_reverse_mapped_type();
-                    let c = self.compare_types(r1.source, r2.source);
+                if t1.object_flags().intersects(ObjectFlags::REVERSE_MAPPED) {
+                    let r1 = t1.as_reverse_mapped_type();
+                    let r2 = t2.as_reverse_mapped_type();
+                    let c = self.compare_type_parts(r1.source(), r2.source());
                     if c != 0 {
                         return c;
                     }
-                    let c = self.compare_types(r1.mapped_type, r2.mapped_type);
+                    let c = self.compare_type_parts(r1.mapped_type(), r2.mapped_type());
                     if c != 0 {
                         return c;
                     }
-                    let c = self.compare_types(r1.constraint_type, r2.constraint_type);
+                    let c = self.compare_type_parts(r1.constraint_type(), r2.constraint_type());
                     if c != 0 {
                         return c;
                     }
                 }
-                let mut m1 = ty1.as_object_type().mapper;
-                let mut m2 = ty2.as_object_type().mapper;
-                if ty1.object_flags.intersects(ObjectFlags::MAPPED) {
+                let mut m1 = t1.mapper();
+                let mut m2 = t2.mapper();
+                if t1.object_flags().intersects(ObjectFlags::MAPPED) {
                     // instantiateAnonymousType prepends a fresh type parameter mapping.
                     // Compare the effective instantiation, not the identity of that fresh parameter.
                     // PORT: Go `m.data.(*CompositeTypeMapper).m2` panics for any other mapper.
-                    let composite_m2 = |m: MapperId| match self.mapper(m) {
-                        TypeMapper::Composite(d) => d.m2,
-                        _ => panic!("interface conversion: not *checker.CompositeTypeMapper"),
+                    let composite_m2 = |m: MapperId| {
+                        assert!(
+                            m.data() == MapperData::Composite,
+                            "interface conversion: not *checker.CompositeTypeMapper"
+                        );
+                        m.m2()
                     };
                     if m1.is_some() {
                         m1 = composite_m2(m1);
@@ -1022,12 +1023,12 @@ impl Checker {
                     return c;
                 }
             }
-        } else if ty1.flags.intersects(TypeFlags::UNION) {
+        } else if t1.flags().intersects(TypeFlags::UNION) {
             // Unions are ordered by origin and then constituent type lists.
-            let o1 = ty1.as_union_type().origin;
-            let o2 = ty2.as_union_type().origin;
+            let o1 = t1.origin();
+            let o2 = t2.origin();
             if o1.is_nil() && o2.is_nil() {
-                let c = self.compare_type_lists(ty1.types(), ty2.types());
+                let c = self.compare_type_lists(&t1.types(), &t2.types());
                 if c != 0 {
                     return c;
                 }
@@ -1036,510 +1037,569 @@ impl Checker {
             } else if o2.is_nil() {
                 return -1;
             } else {
-                let c = self.compare_types(o1, o2);
+                let c = self.compare_type_parts(o1, o2);
                 if c != 0 {
                     return c;
                 }
             }
-        } else if ty1.flags.intersects(TypeFlags::INTERSECTION) {
+        } else if t1.flags().intersects(TypeFlags::INTERSECTION) {
             // Intersections are ordered by their constituent type lists.
-            let c = self.compare_type_lists(ty1.types(), ty2.types());
+            let c = self.compare_type_lists(&t1.types(), &t2.types());
             if c != 0 {
                 return c;
             }
-        } else if ty1
-            .flags
+        } else if t1
+            .flags()
             .intersects(TypeFlags::ENUM | TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
         {
             // Enum members are ordered by their symbol (and thus their declaration order).
-            let c = self.compare_symbols_worker(ty1.symbol, ty2.symbol);
+            let c = self.compare_symbol_parts(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::STRING_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::STRING_LITERAL) {
             // String literal types are ordered by their values.
-            let c = compare_strings(literal_string_value(ty1), literal_string_value(ty2));
+            let c = compare_strings(&literal_string_value(t1), &literal_string_value(t2));
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::NUMBER_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::NUMBER_LITERAL) {
             // Numeric literal types are ordered by their values.
-            let c = compare_numbers(literal_number_value(ty1), literal_number_value(ty2));
+            let c = compare_numbers(literal_number_value(t1), literal_number_value(t2));
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::BIG_INT_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::BIG_INT_LITERAL) {
             let c = self
                 .get_big_int_literal_value(t1)
                 .compare(&self.get_big_int_literal_value(t2));
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::BOOLEAN_LITERAL) {
-            let b1 = literal_bool_value(ty1);
-            let b2 = literal_bool_value(ty2);
+        } else if t1.flags().intersects(TypeFlags::BOOLEAN_LITERAL) {
+            let b1 = literal_bool_value(t1);
+            let b2 = literal_bool_value(t2);
             if b1 != b2 {
                 if b1 {
                     return 1;
                 }
                 return -1;
             }
-        } else if ty1.flags.intersects(TypeFlags::TYPE_PARAMETER) {
-            let c = self.compare_symbols_worker(ty1.symbol, ty2.symbol);
+        } else if t1.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+            let c = self.compare_symbol_parts(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::INDEX) {
-            let c = self.compare_types(ty1.as_index_type().target, ty2.as_index_type().target);
+        } else if t1.flags().intersects(TypeFlags::INDEX) {
+            let c =
+                self.compare_type_parts(t1.as_index_type().target(), t2.as_index_type().target());
             if c != 0 {
                 return c;
             }
             let c = clamp_compare(
-                i64::from(ty1.as_index_type().index_flags.0)
-                    - i64::from(ty2.as_index_type().index_flags.0),
+                i64::from(t1.as_index_type().index_flags().0)
+                    - i64::from(t2.as_index_type().index_flags().0),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let c = self.compare_types(
-                ty1.as_indexed_access_type().object_type,
-                ty2.as_indexed_access_type().object_type,
+        } else if t1.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+            let c = self.compare_type_parts(
+                t1.as_indexed_access_type().object_type(),
+                t2.as_indexed_access_type().object_type(),
             );
             if c != 0 {
                 return c;
             }
-            let c = self.compare_types(
-                ty1.as_indexed_access_type().index_type,
-                ty2.as_indexed_access_type().index_type,
+            let c = self.compare_type_parts(
+                t1.as_indexed_access_type().index_type(),
+                t2.as_indexed_access_type().index_type(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::CONDITIONAL) {
-            let n1 = ty1.as_conditional_type().root.borrow().node;
-            let n2 = ty2.as_conditional_type().root.borrow().node;
+        } else if t1.flags().intersects(TypeFlags::CONDITIONAL) {
+            let n1 = t1.as_conditional_type().root().node();
+            let n2 = t2.as_conditional_type().root().node();
             let c = self.compare_nodes(n1, n2);
             if c != 0 {
                 return c;
             }
             let c = self.compare_type_mappers(
-                ty1.as_conditional_type().mapper,
-                ty2.as_conditional_type().mapper,
+                t1.as_conditional_type().mapper(),
+                t2.as_conditional_type().mapper(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::SUBSTITUTION) {
-            let c = self.compare_types(
-                ty1.as_substitution_type().base_type,
-                ty2.as_substitution_type().base_type,
+        } else if t1.flags().intersects(TypeFlags::SUBSTITUTION) {
+            let c = self.compare_type_parts(
+                t1.as_substitution_type().base_type(),
+                t2.as_substitution_type().base_type(),
             );
             if c != 0 {
                 return c;
             }
-            let c = self.compare_types(
-                ty1.as_substitution_type().constraint,
-                ty2.as_substitution_type().constraint,
+            let c = self.compare_type_parts(
+                t1.as_substitution_type().constraint(),
+                t2.as_substitution_type().constraint(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
             let c = compare_string_slices(
-                &ty1.as_template_literal_type().texts,
-                &ty2.as_template_literal_type().texts,
+                &t1.as_template_literal_type().texts(),
+                &t2.as_template_literal_type().texts(),
             );
             if c != 0 {
                 return c;
             }
             let c = self.compare_type_lists(
-                &ty1.as_template_literal_type().types,
-                &ty2.as_template_literal_type().types,
+                &t1.as_template_literal_type().types(),
+                &t2.as_template_literal_type().types(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::STRING_MAPPING) {
-            let c = self.compare_types(
-                ty1.as_string_mapping_type().target,
-                ty2.as_string_mapping_type().target,
+        } else if t1.flags().intersects(TypeFlags::STRING_MAPPING) {
+            let c = self.compare_type_parts(
+                t1.as_string_mapping_type().target(),
+                t2.as_string_mapping_type().target(),
             );
             if c != 0 {
                 return c;
             }
         }
         // Fall back to type IDs. This results in type creation order for built-in types.
-        clamp_compare(i64::from(ty1.id.0) - i64::from(ty2.id.0))
-    }
-}
-
-// PERF: unionsort1. The union sort and the union searches decide most
-// comparisons at the first steps of `compare_types`: the sort-order flags,
-// the name, or the first value that the type's arm compares.
-// `union_sort_key` packs those steps into one `u128` per type, read once per
-// sort or per searched list, so most comparisons are one integer compare.
-//
-// The rule: when `union_sort_key(a) < union_sort_key(b)`, Go's
-// `CompareTypes(a, b)` is negative, and Go returns at one of those first
-// steps. Those steps have no effect: they come before every lazy symbol id
-// (`compareSymbolsWorker` returns at `compareNodes` there) and before every
-// case in which Go's order is not transitive (two files with the same index
-// in `compareNodes`, an instantiation expression type against another
-// object type). Equal keys say nothing, and `compare_types` decides. So a
-// keyed comparison has the sign and the effects of Go's comparison, and a
-// sort or search that uses it makes Go's comparisons in Go's order, with
-// Go's result. The fields that the key reads are set when the type is made
-// (Go reads the same fields when it compares).
-//
-// The key: `sort flags << 96 | unnamed << 95 | value` (value < 2^95).
-// - sort flags: `getSortOrderFlags`, a `u32`.
-// - unnamed: 1 when `getTypeNameSymbol` is nil (Go puts nil names last).
-// - value, for a named type: the first 11 Go bytes of the name
-//   (`go_bytes_prefix`). For an unnamed type, by the arm that it takes in
-//   `compare_types`:
-//   - any, unknown, string and the other types that only the id tells
-//     apart: the type id (Go's last step);
-//   - object, enum-like and unique symbol types: `symbol_sort_rank` of the
-//     type's symbol (`compareSymbolsWorker` and the instantiation expression
-//     branch both start with the first declarations);
-//   - intersection: the member count (Go `compareTypeLists` compares the
-//     lengths first), then the first 87 bits of the first member's key (the
-//     first members are compared next; truncation keeps the order);
-//   - string literal: the first 11 Go bytes of the value;
-//   - number literal: `number_sort_value`;
-//   - boolean literal: 0 for false, 1 for true;
-//   - template literal: the first 11 Go bytes of the first text (Go
-//     compares the text lists first, element by element);
-//   - the other arms (union, bigint literal, index and so on): 0, so the
-//     keys tie and `compare_types` decides.
-// Equal sort flags give the same arm: types with equal flags take the same
-// branch, and every enum-like unit type takes the enum branch.
-
-/// The first 11 Go bytes of `s` as an 88-bit big-endian number, in an
-/// order that never contradicts Go `strings.Compare`. ASCII bytes are their
-/// own Go bytes, and every non-ASCII unit has Go bytes of 0x80 or more (see
-/// `compare_go_strings`). So the prefix keeps the leading ASCII bytes,
-/// writes 0x80 at the first non-ASCII byte and zeros after it, and pads a
-/// short string with zeros. Equal prefixes say nothing.
-#[inline]
-fn go_bytes_prefix(s: &str) -> u128 {
-    let b = s.as_bytes();
-    let n = b.len().min(11);
-    let mut buf = [0u8; 16];
-    buf[..n].copy_from_slice(&b[..n]);
-    let x = u128::from_be_bytes(buf);
-    let high = x & 0x8080_8080_8080_8080_8080_8080_8080_8080;
-    let x = if high == 0 {
-        x
-    } else {
-        // Byte `i` (from the left) is the first byte of 0x80 or more.
-        let i = high.leading_zeros() / 8;
-        (x & !(u128::MAX >> (8 * i))) | (0x80u128 << (120 - 8 * i))
-    };
-    x >> 40
-}
-
-/// Go `cmp.Compare` order of a number literal value: NaN first, -0 equal
-/// to +0.
-#[inline]
-fn number_sort_value(n: crate::jsnum::Number) -> u64 {
-    let x = n.0;
-    if x.is_nan() {
-        return 0;
-    }
-    // -0 + 0 is +0.
-    let bits = (x + 0.0).to_bits();
-    if bits >> 63 == 1 {
-        !bits
-    } else {
-        bits | 1 << 63
-    }
-}
-
-/// Lists shorter than this are sorted without keys: a key costs about as
-/// much as a comparison, and a short list makes few comparisons.
-const KEYED_SORT_MIN: usize = 8;
-
-/// Longer lists are sorted by `sort_large_union_types`. A key pair is 8
-/// times the size of a `TypeId`, and the sort moves its elements: on lists
-/// of 10^4 to 10^6 types (eslint-plugin-svelte) a sort of the pairs ran
-/// more instructions than the plain sort.
-const KEYED_SORT_MAX: usize = 4096;
-
-/// One distinct type of a large union sort (`sort_large_union_types`).
-/// `first` and `second` are set for an unnamed intersection of 2 to 254
-/// members: its first member, and the key of its second member.
-#[derive(Clone, Copy)]
-struct LargeSortEntry {
-    key: u128,
-    second: u128,
-    first: TypeId,
-    t: TypeId,
-}
-
-impl LargeSortEntry {
-    /// The order of Go `CompareTypes(self.t, other.t)` when the entries
-    /// tell it, else `Equal`. Different keys tell it (the PERF note above).
-    /// Equal keys mean the same flags, both unnamed or both named, and for
-    /// unnamed intersections the same member count. Then two intersections
-    /// with the same first member get 0 for it in Go `compareTypeLists`,
-    /// which goes on to the second members: different keys tell their
-    /// order.
-    #[inline]
-    fn keyed_order(&self, other: &Self) -> Ordering {
-        self.key.cmp(&other.key).then_with(|| {
-            if self.first.is_some() && self.first == other.first {
-                self.second.cmp(&other.second)
-            } else {
-                Ordering::Equal
-            }
-        })
-    }
-}
-
-impl Checker {
-    /// The union sort key of `t` (see the PERF note above).
-    #[inline]
-    pub(crate) fn union_sort_key(&self, t: TypeId) -> u128 {
-        let ty = self.ty(t);
-        let flags = u128::from(get_sort_order_flags(ty) as u32) << 96;
-        let s = type_name_symbol(ty);
-        if s.is_some() {
-            return flags | go_bytes_prefix(&self.sym(s).name) << 7;
+        if self.shared_rules.type_order {
+            return self.compare_types_without_ids(t1, t2, IS_PART);
         }
-        let f = ty.flags;
-        // The branches of `compare_types`, in its order.
-        let value = if f.intersects(
-            TypeFlags::ANY
-                | TypeFlags::UNKNOWN
-                | TypeFlags::STRING
-                | TypeFlags::NUMBER
-                | TypeFlags::BOOLEAN
-                | TypeFlags::BIG_INT
-                | TypeFlags::ES_SYMBOL
-                | TypeFlags::VOID
-                | TypeFlags::UNDEFINED
-                | TypeFlags::NULL
-                | TypeFlags::NEVER
-                | TypeFlags::NON_PRIMITIVE,
-        ) {
-            u128::from(ty.id.0)
-        } else if f.intersects(TypeFlags::OBJECT) {
-            u128::from(self.symbol_sort_rank(ty.symbol))
-        } else if f.intersects(TypeFlags::UNION) {
-            0
-        } else if f.intersects(TypeFlags::INTERSECTION) {
-            let members = ty.types();
-            // More than 254 members all get 255 and tie.
-            match members.first() {
-                Some(&first) if members.len() < 255 => {
-                    (members.len() as u128) << 87 | self.union_sort_key(first) >> 41
+        clamp_compare(i64::from(t1.number()) - i64::from(t2.number()))
+    }
+
+    /// The last step of `CompareTypes` when types have no creation numbers.
+    /// Go: checker/utilities.go:625 `t1.id - t2.id`
+    #[cold]
+    #[inline(never)]
+    fn compare_types_without_ids(&self, t1: TypeId, t2: TypeId, is_part: bool) -> i32 {
+        let parts = &self.type_order.compared_parts;
+        parts.set(parts.get().wrapping_add(1));
+        let c = self.compare_type_structure(t1, t2);
+        if c != 0 || is_part {
+            return c;
+        }
+        // All that the constructors of the two types set is equal, so their
+        // order is arbitrary.
+        let place = |t: TypeId| self.shared_rules.place(t.bits());
+        place(t1).cmp(&place(t2)) as i32
+    }
+
+    /// The structure of two different types for which all that Go compares is
+    /// equal. This reads only what the constructor of a type has set. A lazy
+    /// value is not there at each time, so with it the order could change, and
+    /// the binary search in unions needs one order. 0 when all of it is equal.
+    fn compare_type_structure(&self, t1: TypeId, t2: TypeId) -> i32 {
+        // Each run makes the types of the start in Go's order, before all
+        // others.
+        let start = |t: TypeId| self.start_number(t).unwrap_or(u32::MAX);
+        let c = start(t1).cmp(&start(t2)) as i32;
+        if c != 0 {
+            return c;
+        }
+        // Most pairs are type parameters that have no parts.
+        if t1.kind() == TypeKind::TypeParameter && t1.target().is_nil() {
+            return self.compare_given_parts(t1, t2);
+        }
+        // PERF: equal parts do not change, and two types can meet the same
+        // parts many times.
+        let pair = (t1.bits().min(t2.bits()), t1.bits().max(t2.bits()));
+        if self.type_order.equal_parts.borrow().contains(&pair) {
+            return 0;
+        }
+        let c = self.compare_given_parts(t1, t2);
+        if c == 0 {
+            self.type_order.equal_parts.borrow_mut().insert(pair);
+        }
+        c
+    }
+
+    /// The number of `t` if the start of the checker made it.
+    fn start_number(&self, t: TypeId) -> Option<u32> {
+        let number = t.number();
+        let is_start = number <= self.start_type_count;
+        (is_start || self.start_type_count == 0).then_some(number)
+    }
+
+    /// The parts of two types that their constructors set and that Go
+    /// `CompareTypes` does not read.
+    fn compare_given_parts(&self, t1: TypeId, t2: TypeId) -> i32 {
+        if t1.kind() != t2.kind() {
+            return t1.kind() as i32 - t2.kind() as i32;
+        }
+        match t1.kind() {
+            // Go makes a fresh literal after its regular type, and from it.
+            TypeKind::Literal => {
+                let is_fresh = |t: TypeId| t.regular_type() != t;
+                is_fresh(t1).cmp(&is_fresh(t2)) as i32
+            }
+            TypeKind::TypeParameter => self.compare_type_parameters(t1, t2),
+            TypeKind::IndexedAccess => t1.access_flags().0.cmp(&t2.access_flags().0) as i32,
+            TypeKind::Conditional => {
+                let c = self.compare_type_parts(t1.check_type(), t2.check_type());
+                if c != 0 {
+                    return c;
                 }
-                _ => 255 << 87,
+                let c = self.compare_type_parts(t1.extends_type(), t2.extends_type());
+                if c != 0 {
+                    return c;
+                }
+                self.compare_mapper_parts(t1.combined_mapper(), t2.combined_mapper())
             }
-        } else if f
-            .intersects(TypeFlags::ENUM | TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
-        {
-            u128::from(self.symbol_sort_rank(ty.symbol))
-        } else if f.intersects(TypeFlags::STRING_LITERAL) {
-            go_bytes_prefix(literal_string_value(ty)) << 7
-        } else if f.intersects(TypeFlags::NUMBER_LITERAL) {
-            u128::from(number_sort_value(literal_number_value(ty)))
-        } else if f.intersects(TypeFlags::BOOLEAN_LITERAL) {
-            u128::from(literal_bool_value(ty))
-        } else if f.intersects(TypeFlags::TEMPLATE_LITERAL) {
-            match ty.as_template_literal_type().texts.first() {
-                Some(text) => go_bytes_prefix(text) << 7,
-                None => 0,
+            TypeKind::EvolvingArray => {
+                self.compare_type_parts(t1.element_type(), t2.element_type())
             }
-        } else {
-            0
-        };
-        flags | 1 << 95 | value
-    }
-
-    /// The order of `compareSymbolsWorker` at its declaration step, as a
-    /// number. A symbol whose first declaration is in the file at index
-    /// k >= 1 gets `k << 32 | pos` (pos with its sign bit flipped, so `u32`
-    /// order is `i32` order). A declaration in the file at index 0, in a file
-    /// that is not in `file_index_map` (Go reads 0) or in no file gets 0:
-    /// Go puts those before index k >= 1 and can tie them with each other,
-    /// so their ranks tie. No symbol or no declaration gets `u64::MAX`: both
-    /// sort after a symbol with declarations (`compareNodes` also puts a nil
-    /// node last).
-    #[inline]
-    fn symbol_sort_rank(&self, s: SymbolId) -> u64 {
-        if s.is_nil() {
-            return u64::MAX;
-        }
-        let Some(&declaration) = self.sym(s).declarations.first() else {
-            return u64::MAX;
-        };
-        let file = get_source_file_of_node(declaration);
-        match self.file_index_map.get(&file) {
-            Some(&k) if k >= 1 => {
-                (u64::from(k as u32) << 32) | u64::from(declaration.pos() as u32 ^ 0x8000_0000)
+            TypeKind::TypeReference => {
+                // Go makes the type of an array literal from the plain
+                // reference (`createArrayLiteralType`, checker.go:8328).
+                let of_literal =
+                    |t: TypeId| t.object_flags().intersects(ObjectFlags::ARRAY_LITERAL);
+                let c = of_literal(t1).cmp(&of_literal(t2)) as i32;
+                if c != 0 {
+                    return c;
+                }
+                // Two tuple targets can differ only in the nodes of their labels.
+                if self.is_tuple_type(t1) && self.is_tuple_type(t2) {
+                    let (e1, e2) = (t1.target().element_infos(), t2.target().element_infos());
+                    for (e1, e2) in e1.into_iter().zip(e2) {
+                        let c =
+                            self.compare_nodes(e1.labeled_declaration(), e2.labeled_declaration());
+                        if c != 0 {
+                            return c;
+                        }
+                    }
+                }
+                self.compare_mapper_parts(t1.mapper(), t2.mapper())
+            }
+            kind if kind.is_object() => {
+                // `f<string>` and `f<number>`: Go makes them when it checks them.
+                if kind == TypeKind::InstantiationExpression && t1.node() != t2.node() {
+                    return self.compare_nodes(t1.node(), t2.node());
+                }
+                if t1.has_given_members() && t2.has_given_members() {
+                    return match kind {
+                        TypeKind::Object => self.compare_made_types(t1, t2),
+                        _ => self.compare_given_members(t1, t2),
+                    };
+                }
+                let given = |t: TypeId| i32::from(t.has_given_members());
+                let c = given(t1) - given(t2);
+                if c != 0 {
+                    return c;
+                }
+                let c = self.compare_mapper_parts(t1.mapper(), t2.mapper());
+                if c != 0 {
+                    return c;
+                }
+                // A generic class is its own target. Two of them have one symbol
+                // when two files made the type of a class before one was final.
+                if t1.target() == t1 && t2.target() == t2 {
+                    return 0;
+                }
+                // Go instantiates the members of a union in their order.
+                self.compare_type_parts(t1.target(), t2.target())
             }
             _ => 0,
         }
     }
 
-    /// `compare_types(t1, t2)` with the keys of `t1` and `t2` first (see the
-    /// PERF note above). Callers use only the sign.
-    #[inline]
-    fn compare_keyed_types(&self, k1: u128, t1: TypeId, k2: u128, t2: TypeId) -> i32 {
-        if k1 != k2 {
-            return if k1 < k2 { -1 } else { 1 };
+    /// Type parameters with one symbol: the declared one, then its copies.
+    fn compare_type_parameters(&self, t1: TypeId, t2: TypeId) -> i32 {
+        let order = |t: TypeId| (t.is_distributed(), t.is_restrictive(), t.target().is_some());
+        let c = order(t1).cmp(&order(t2)) as i32;
+        if c != 0 {
+            return c;
         }
-        if t1 == t2 {
+        let c = self.compare_type_parts(t1.target(), t2.target());
+        if c != 0 {
+            return c;
+        }
+        if t1.is_distributed() {
+            return self.compare_type_parts(t1.constraint(), t2.constraint());
+        }
+        // The first half of the mapper maps to the type parameter itself.
+        let outer = |t: TypeId| {
+            if t.mapper().data() == MapperData::Composite {
+                t.mapper().m2()
+            } else {
+                MapperId::NIL
+            }
+        };
+        self.compare_mapper_parts(outer(t1), outer(t2))
+    }
+
+    /// `compare_type_mappers`, and also the mappers that it takes as equal.
+    fn compare_mapper_parts(&self, m1: MapperId, m2: MapperId) -> i32 {
+        if m1 == m2 {
             return 0;
         }
-        self.compare_types(t1, t2)
-    }
-
-    /// Go `slices.SortStableFunc(types, CompareTypes)`. Lists of
-    /// `KEYED_SORT_MIN` to `KEYED_SORT_MAX` types are sorted as key pairs
-    /// with keyed comparisons: Go's algorithm (`gostd`) makes the same
-    /// comparisons in the same order, and the keys only answer some of them
-    /// early, so the result and the lazy symbol ids are Go's. Longer lists
-    /// go to `sort_large_union_types` (one table entry per distinct type,
-    /// with its key and the key of its second member).
-    // Go: checker/checker.go:26410 slices.SortStableFunc(types, CompareTypes)
-    pub(crate) fn sort_union_types(&self, types: &mut [TypeId]) {
-        if types.len() > KEYED_SORT_MAX {
-            self.sort_large_union_types(types);
-            return;
+        if m1.data() != m2.data() {
+            return m1.data() as i32 - m2.data() as i32;
         }
-        // Hot sites: `sort_stable_func_hot`.
-        if types.len() < KEYED_SORT_MIN {
-            crate::gostd::slices::sort_stable_func_hot(types, |&a, &b| self.compare_types(a, b));
-            return;
-        }
-        let mut keyed = self.union_sort_keys(types);
-        crate::gostd::slices::sort_stable_func_hot(&mut keyed, |&(k1, t1), &(k2, t2)| {
-            self.compare_keyed_types(k1, t1, k2, t2)
-        });
-        for (slot, &(_, t)) in types.iter_mut().zip(&keyed) {
-            *slot = t;
-        }
-    }
-
-    /// `sort_union_types` for lists over `KEYED_SORT_MAX` (bigsort1). These
-    /// lists repeat their types (eslint-plugin-svelte: 1.6 M entries, 56 k
-    /// types) and are mostly intersections whose keys tie. So the sort moves
-    /// `u32` slots into a table with one entry per distinct type: the same
-    /// slot is the same type (Go's first step gives 0), and `keyed_order`
-    /// also reads the second members. Each answer has Go's sign with no
-    /// effect, or comes from `compare_types`, so Go's algorithm makes Go's
-    /// comparisons and gives Go's order and lazy symbol ids.
-    fn sort_large_union_types(&self, types: &mut [TypeId]) {
-        let mut slot_of: FxHashMap<TypeId, u32> = FxHashMap::default();
-        let mut table: Vec<LargeSortEntry> = Vec::new();
-        // The slots live in `types` while it is sorted (each `TypeId` holds
-        // a table index), so the sort needs no second list of its length.
-        for t in types.iter_mut() {
-            let ty = *t;
-            let slot = *slot_of.entry(ty).or_insert_with(|| {
-                table.push(self.large_sort_entry(ty));
-                (table.len() - 1) as u32
-            });
-            *t = TypeId(slot);
-        }
-        // A hot site (long lists): `sort_stable_func_hot`.
-        crate::gostd::slices::sort_stable_func_hot(types, |&a, &b| {
-            if a == b {
-                return 0;
-            }
-            let (x, y) = (&table[a.0 as usize], &table[b.0 as usize]);
-            match x.keyed_order(y) {
-                Ordering::Less => -1,
-                Ordering::Greater => 1,
-                Ordering::Equal => self.compare_types(x.t, y.t),
-            }
-        });
-        for t in types.iter_mut() {
-            *t = table[t.0 as usize].t;
-        }
-    }
-
-    /// The entry of `t` in a large union sort (`LargeSortEntry`).
-    fn large_sort_entry(&self, t: TypeId) -> LargeSortEntry {
-        let mut entry = LargeSortEntry {
-            key: self.union_sort_key(t),
-            second: 0,
-            first: TypeId::NIL,
-            t,
-        };
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::INTERSECTION) && type_name_symbol(ty).is_nil() {
-            let members = ty.types();
-            // The key holds the member count only below 255.
-            if (2..255).contains(&members.len()) {
-                entry.first = members[0];
-                entry.second = self.union_sort_key(members[1]);
-            }
-        }
-        entry
-    }
-
-    /// Go `containsType(targets, t)` for each `t` of `sources` in order, up
-    /// to the first that is not found (the loop of Go
-    /// `isTypeSubsetOfUnion`). The searches run on the entries of the
-    /// targets (`LargeSortEntry`): an entry order has Go's sign with no
-    /// effect, and a tie goes to `compare_types`, so Go's searches make Go's
-    /// comparisons in Go's order. On eslint-plugin-svelte (sources of
-    /// 43,000 to 56,000 types in unions of about the same size) the entries
-    /// decide 93% of the comparisons.
-    // PERF (unionsub1): for long searches only; making the entries costs
-    // about one comparison per type.
-    pub(crate) fn contains_types_by_entries(&self, targets: &[TypeId], sources: &[TypeId]) -> bool {
-        let table: Vec<LargeSortEntry> =
-            targets.iter().map(|&t| self.large_sort_entry(t)).collect();
-        sources.iter().all(|&t| {
-            let entry = self.large_sort_entry(t);
-            crate::gostd::slices::binary_search_func(&table, entry, |x, y| {
-                // Go's first step: the same type gives 0.
-                if x.t == y.t {
-                    return 0;
+        match m1.data() {
+            MapperData::Composite | MapperData::Merged => {
+                let c = self.compare_mapper_parts(m1.m1(), m2.m1());
+                if c != 0 {
+                    return c;
                 }
-                match x.keyed_order(y) {
-                    Ordering::Less => -1,
-                    Ordering::Greater => 1,
-                    Ordering::Equal => self.compare_types(x.t, y.t),
+                self.compare_mapper_parts(m1.m2(), m2.m2())
+            }
+            MapperData::ArrayToSingle => {
+                let c = self.compare_type_lists(&m1.sources(), &m2.sources());
+                if c != 0 {
+                    return c;
                 }
-            })
-            .1
-        })
+                self.compare_type_parts(m1.target(), m2.target())
+            }
+            _ => self.compare_type_mappers(m1, m2),
+        }
     }
 
-    /// `(union_sort_key(t), t)` for each of `types`, in order.
-    pub(crate) fn union_sort_keys(&self, types: &[TypeId]) -> Vec<(u128, TypeId)> {
-        types.iter().map(|&t| (self.union_sort_key(t), t)).collect()
+    /// Two object types of one symbol whose members the checker made: object
+    /// literals, spreads, and what is made from them.
+    ///
+    /// Such types are in Go's unions in the order in which Go made them, and
+    /// messages, declaration files and inference show that order. Go makes
+    /// them when it walks the members of a union (`mapType` in
+    /// `getSpreadType`, checker.go:13654 and 13663, and in `getRestType`,
+    /// 18230; `SameMap` in `getWidenedTypeWithContext`, 18813). One thread
+    /// makes all walks for one literal, so a type can keep its number in them.
+    /// A type comes after the types that it is made from. Types that are not of
+    /// one walk are in the order of their source types.
+    fn compare_made_types(&self, t1: TypeId, t2: TypeId) -> i32 {
+        /// How often `t` has a type of an earlier check of its literal in it, how
+        /// often it was copied since then (widened, made regular), and the type
+        /// before that.
+        fn origin(t: TypeId) -> (u32, u32, TypeId) {
+            let from = t.made_from();
+            if from.is_nil() {
+                return (0, 0, t);
+            }
+            let own = |s: TypeId| {
+                s.kind() == TypeKind::Object && s.symbol() == t.symbol() && s.has_given_members()
+            };
+            let left = own(from.left()).then(|| origin(from.left()));
+            if from.place() == 0 {
+                return left.map_or((0, 0, t), |(checks, copies, t)| (checks, copies + 1, t));
+            }
+            let right = own(from.right()).then(|| origin(from.right()).0 + 1);
+            let left = left.map(|left| left.0);
+            (left.max(right).unwrap_or(0), 0, t)
+        }
+        let (origin1, origin2) = (origin(t1), origin(t2));
+        let c = (origin1.0, origin1.1).cmp(&(origin2.0, origin2.1)) as i32;
+        if c != 0 {
+            return c;
+        }
+        let (from1, from2) = (origin1.2.made_from(), origin2.2.made_from());
+        if from1.is_some() && from2.is_some() {
+            let c = self.compare_nodes(from1.pattern(), from2.pattern());
+            if c != 0 {
+                return c;
+            }
+            let c = from1.place().cmp(&from2.place()) as i32;
+            if c != 0 {
+                return c;
+            }
+            let c = self.compare_type_parts(from1.left(), from2.left());
+            if c != 0 {
+                return c;
+            }
+            let c = self.compare_type_parts(from1.right(), from2.right());
+            if c != 0 {
+                return c;
+            }
+        } else if from1.is_some() != from2.is_some() {
+            return if from1.is_some() { 1 } else { -1 };
+        }
+        let c = self.compare_given_members(t1, t2);
+        if c != 0 {
+            return c;
+        }
+        let flags = |t: TypeId| (t.object_flags() & GIVEN_OBJECT_FLAGS).0;
+        flags(t1).cmp(&flags(t2)) as i32
     }
 
-    /// Go `slices.BinarySearchFunc(types, t, CompareTypes)` on the key pairs
-    /// of sorted types (`union_sort_keys`); `key` is the key of `t`. The
-    /// keyed comparisons have Go's signs and effects, so the search makes
-    /// Go's comparisons and gives Go's result: the index where `t` is or
-    /// would be, and whether it is there.
-    // Go: slices/sort.go:152 BinarySearchFunc
-    pub(crate) fn search_keyed_types(
-        &self,
-        keyed: &[(u128, TypeId)],
-        key: u128,
-        t: TypeId,
-    ) -> (usize, bool) {
-        crate::gostd::slices::binary_search_func(keyed, (key, t), |&(k1, t1), &(k2, t2)| {
-            self.compare_keyed_types(k1, t1, k2, t2)
-        })
+    /// The members of two types that got them from their constructors.
+    fn compare_given_members(&self, t1: TypeId, t2: TypeId) -> i32 {
+        let (t1, t2) = (
+            ResolvedMembers::of(t1.bits()),
+            ResolvedMembers::of(t2.bits()),
+        );
+        let (p1, p2) = (t1.properties(), t2.properties());
+        let c = p1.len().cmp(&p2.len()) as i32;
+        if c != 0 {
+            return c;
+        }
+        for (s1, s2) in p1.declared().zip(p2.declared()) {
+            let c = self.compare_given_properties(s1, s2);
+            if c != 0 {
+                return c;
+            }
+        }
+        let c = t1.call_signature_count() - t2.call_signature_count();
+        if c != 0 {
+            return c;
+        }
+        let c = self.compare_signature_lists(&t1.signatures(), &t2.signatures());
+        if c != 0 {
+            return c;
+        }
+        let (i1, i2) = (t1.index_infos(), t2.index_infos());
+        let c = i1.len().cmp(&i2.len()) as i32;
+        if c != 0 {
+            return c;
+        }
+        for (i1, i2) in i1.into_iter().zip(i2) {
+            let c = self.compare_type_parts(i1.key_type(), i2.key_type());
+            if c != 0 {
+                return c;
+            }
+            let c = self.compare_type_parts(i1.value_type(), i2.value_type());
+            if c != 0 {
+                return c;
+            }
+        }
+        0
     }
 
+    fn compare_given_properties(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        if s1 == s2 {
+            return 0;
+        }
+        let c = self.compare_symbol_parts(s1, s2);
+        if c != 0 {
+            return c;
+        }
+        let c = s1.flags().0.cmp(&s2.flags().0) as i32;
+        if c != 0 {
+            return c;
+        }
+        // Other check flags can come later (`isDiscriminantProperty`).
+        let is_readonly = |s: SymbolId| s.check_flags().intersects(CheckFlags::READONLY);
+        let c = is_readonly(s1).cmp(&is_readonly(s2)) as i32;
+        if c != 0 {
+            return c;
+        }
+        self.compare_type_parts(
+            self.given_type_of_property(s1),
+            self.given_type_of_property(s2),
+        )
+    }
+
+    /// The type of a property that the checker made with its type, or nil
+    /// when the type is lazy. A symbol that is merged from the symbols of
+    /// several files is also transient, but it has declarations and no
+    /// `target`.
+    pub(crate) fn given_type_of_property(&self, s: SymbolId) -> TypeId {
+        let lazy = CheckFlags::INSTANTIATED
+            | CheckFlags::MAPPED
+            | CheckFlags::REVERSE_MAPPED
+            | CheckFlags::DEFERRED_TYPE
+            | CheckFlags::LATE;
+        if !s.flags().intersects(SymbolFlags::TRANSIENT) || s.check_flags().intersects(lazy) {
+            return TypeId::NIL;
+        }
+        let links = self.value_symbol_links_without_id(s);
+        if links.target().is_some() || s.declarations().is_empty() {
+            links.resolved_type().plain()
+        } else {
+            TypeId::NIL
+        }
+    }
+
+    fn compare_signature_lists(&self, s1: &[SignatureId], s2: &[SignatureId]) -> i32 {
+        let c = s1.len().cmp(&s2.len()) as i32;
+        if c != 0 {
+            return c;
+        }
+        for (&s1, &s2) in s1.iter().zip(s2) {
+            let c = self.compare_signature_parts(s1, s2);
+            if c != 0 {
+                return c;
+            }
+        }
+        0
+    }
+
+    fn compare_signature_parts(&self, s1: SignatureId, s2: SignatureId) -> i32 {
+        if s1 == s2 {
+            return 0;
+        }
+        if s1.is_nil() || s2.is_nil() {
+            return if s1.is_nil() { -1 } else { 1 };
+        }
+        let c = self.compare_nodes(s1.declaration(), s2.declaration());
+        if c != 0 {
+            return c;
+        }
+        let c = s1.flags().0.cmp(&s2.flags().0) as i32;
+        if c != 0 {
+            return c;
+        }
+        let c = self.compare_signature_parts(s1.target(), s2.target());
+        if c != 0 {
+            return c;
+        }
+        let c = self.compare_mapper_parts(s1.mapper(), s2.mapper());
+        if c != 0 {
+            return c;
+        }
+        self.compare_signature_lists(&s1.composite().signatures(), &s2.composite().signatures())
+    }
+}
+
+/// The object flags that the constructor of an object type sets and that no
+/// lazy step changes.
+pub(crate) const GIVEN_OBJECT_FLAGS: ObjectFlags = ObjectFlags(
+    ObjectFlags::OBJECT_LITERAL.0
+        | ObjectFlags::ARRAY_LITERAL.0
+        | ObjectFlags::FRESH_LITERAL.0
+        | ObjectFlags::JSX_ATTRIBUTES.0
+        | ObjectFlags::INSTANTIATED.0
+        | ObjectFlags::CONTAINS_SPREAD.0
+        | ObjectFlags::OBJECT_REST_TYPE.0
+        | ObjectFlags::PROPAGATING_FLAGS.0,
+);
+
+/// The first 8 Go bytes of `s` as a big-endian number, in an order that
+/// never contradicts Go `strings.Compare`. ASCII bytes are their own Go
+/// bytes, and every non-ASCII unit has Go bytes of 0x80 or more (see
+/// `compare_go_strings`). So the prefix keeps the leading ASCII bytes,
+/// writes 0x80 at the first non-ASCII byte and zeros after it, and pads a
+/// short string with zeros. Equal prefixes say nothing.
+#[inline]
+fn go_bytes_prefix(s: &str) -> u64 {
+    let b = s.as_bytes();
+    let mut buf = [0u8; 8];
+    let n = b.len().min(8);
+    buf[..n].copy_from_slice(&b[..n]);
+    let x = u64::from_be_bytes(buf);
+    let high = x & 0x8080_8080_8080_8080;
+    if high == 0 {
+        return x;
+    }
+    // Byte `i` (from the left) is the first byte of 0x80 or more.
+    let i = high.leading_zeros() / 8;
+    (x & !(u64::MAX >> (8 * i))) | (0x80 << (56 - 8 * i))
+}
+
+impl Checker {
     /// Go `slices.BinarySearchFunc(types, t, CompareTypes)`: the index where
     /// `t` is or would be, and whether it is there. This is Go's search, not
     /// Rust's `binary_search_by`, which looks at other elements: it made 4%
-    /// more comparisons on realworld repos (unionsort1), and a comparison can
-    /// assign lazy symbol ids. No keys: one search reads too few elements.
+    /// more comparisons on realworld repos, and a comparison can
+    /// assign lazy symbol ids.
     // Go: slices/sort.go:152 BinarySearchFunc
     pub(crate) fn search_union_types(&self, types: &[TypeId], t: TypeId) -> (usize, bool) {
         crate::gostd::slices::binary_search_func(types, t, |&probe, &t| {
@@ -1549,32 +1609,36 @@ impl Checker {
 }
 
 // PORT: Go `t.AsLiteralType().value.(string)`; panics like the Go type assertion.
-fn literal_string_value(t: &Type) -> &str {
-    match t.as_literal_type().value.as_ref() {
-        Some(LiteralValue::String(s)) => s,
-        _ => panic!("interface conversion: interface {{}} is not string"),
+#[inline]
+pub(super) fn literal_string_value(t: TypeId) -> Name {
+    // Only a literal type has a literal kind, so the cast can come last.
+    if t.literal_kind() == LiteralKind::String {
+        return t.literal_text();
     }
+    let _ = t.as_literal_type();
+    panic!("interface conversion: interface {{}} is not string")
 }
 
 // PORT: Go `t.AsLiteralType().value.(jsnum.Number)`.
-fn literal_number_value(t: &Type) -> crate::jsnum::Number {
-    match t.as_literal_type().value.as_ref() {
-        Some(LiteralValue::Number(n)) => *n,
+fn literal_number_value(t: TypeId) -> crate::jsnum::Number {
+    match t.as_literal_type().literal_kind() {
+        LiteralKind::Number => t.literal_number(),
         _ => panic!("interface conversion: interface {{}} is not jsnum.Number"),
     }
 }
 
 // PORT: Go `t.AsLiteralType().value.(bool)`.
-fn literal_bool_value(t: &Type) -> bool {
-    match t.as_literal_type().value.as_ref() {
-        Some(LiteralValue::Bool(b)) => *b,
+fn literal_bool_value(t: TypeId) -> bool {
+    match t.as_literal_type().literal_kind() {
+        LiteralKind::True => true,
+        LiteralKind::False => false,
         _ => panic!("interface conversion: interface {{}} is not bool"),
     }
 }
 
 // PORT: Go `slices.Compare` on `[]string`: element-wise `strings.Compare`,
 // then the shorter slice is less.
-fn compare_string_slices(s1: &[String], s2: &[String]) -> i32 {
+fn compare_string_slices(s1: &[Name], s2: &[Name]) -> i32 {
     for (a, b) in s1.iter().zip(s2.iter()) {
         let c = compare_strings(a, b);
         if c != 0 {
@@ -1590,35 +1654,34 @@ fn compare_string_slices(s1: &[String], s2: &[String]) -> i32 {
     0
 }
 
-// Go: checker/utilities.go:628 getSortOrderFlags
-// PORT: takes `&Type` (pure read of one type's flags); returns Go `int` as `i64`.
-pub fn get_sort_order_flags(t: &Type) -> i64 {
+// Go: checker/utilities.go:627 getSortOrderFlags
+// PORT: returns Go `int` as `i64`.
+pub fn get_sort_order_flags(t: TypeId) -> i64 {
     // Return TypeFlagsEnum for all enum-like unit types (they'll be sorted by their symbols)
-    if t.flags
+    if t.flags()
         .intersects(TypeFlags::ENUM_LITERAL | TypeFlags::ENUM)
-        && !t.flags.intersects(TypeFlags::UNION)
+        && !t.flags().intersects(TypeFlags::UNION)
     {
         return i64::from(TypeFlags::ENUM.0);
     }
-    i64::from(t.flags.0)
+    i64::from(t.flags().0)
 }
 
 impl Checker {
-    // Go: checker/utilities.go:636 compareTypeNames
-    // PERF: chkA. It takes the two types as `compare_types` read them from
-    // the arena. unionfn1: inlined into `compare_types`, its one caller.
+    // Go: checker/utilities.go:635 compareTypeNames
+    // PERF: Inlined into `compare_types`, its one caller.
     #[inline(always)]
-    pub fn compare_type_names_of(&self, ty1: &Type, ty2: &Type) -> i32 {
-        let s1 = type_name_symbol(ty1);
-        let s2 = type_name_symbol(ty2);
+    pub fn compare_type_names(&self, t1: TypeId, t2: TypeId) -> i32 {
+        let s1 = get_type_name_symbol(t1);
+        let s2 = get_type_name_symbol(t2);
         if s1 == s2 {
-            let (a1, a2) = (ty1.alias.type_arguments(), ty2.alias.type_arguments());
-            // PERF: unionfn1. Two empty lists compare as 0 (`compare_type_lists`).
+            let (a1, a2) = (t1.alias().type_arguments(), t2.alias().type_arguments());
+            // PERF: Two empty lists compare as 0 (`compare_type_lists`).
             // Unnamed types (both symbols nil) take this branch, so skip the call.
             if a1.is_empty() && a2.is_empty() {
                 return 0;
             }
-            return self.compare_type_lists(a1, a2);
+            return self.compare_type_lists(&a1, &a2);
         }
         if s1.is_nil() {
             return 1;
@@ -1626,79 +1689,67 @@ impl Checker {
         if s2.is_nil() {
             return -1;
         }
-        let (name1, name2) = (&self.sym(s1).name, &self.sym(s2).name);
-        // Equal name ids are equal texts, which compare as 0.
-        if name1 != name2 {
-            let c = compare_strings(name1, name2);
+        // Equal names compare as 0.
+        if s1.name() != s2.name() {
+            let c = compare_strings(&s1.name(), &s2.name());
             if c != 0 {
                 return c;
             }
         }
         // Keep distinct same-named declarations together before comparing alias arguments or structure.
         // PORT: Go `t1.checker.compareSymbols` is always the worker (see `compare_types`).
-        self.compare_symbols_worker(s1, s2)
-    }
-
-    // Go: checker/utilities.go:655 getTypeNameSymbol
-    pub fn get_type_name_symbol(&self, t: TypeId) -> SymbolId {
-        type_name_symbol(self.ty(t))
-    }
-
-    // Go: checker/utilities.go:665 getObjectTypeName
-    pub fn get_object_type_name(&self, t: TypeId) -> SymbolId {
-        let ty = self.ty(t);
-        if ty
-            .object_flags
-            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
-        {
-            return ty.symbol;
+        let c = self.compare_symbol_parts(s1, s2);
+        if c != 0 {
+            return c;
         }
-        SymbolId::NIL
+        // Two names without a declaration, as `A.B` and `B`.
+        if s1.check_flags().intersects(CheckFlags::UNRESOLVED)
+            && let Some(order) = self.compare_symbols_of(t1, t2)
+        {
+            return order;
+        }
+        self.compare_type_lists(&t1.alias().type_arguments(), &t2.alias().type_arguments())
     }
 }
 
-/// Go `getTypeNameSymbol` of a type already read from the arena.
-fn type_name_symbol(ty: &Type) -> SymbolId {
-    if let Some(alias) = &ty.alias {
-        return alias.symbol;
+// Go: checker/utilities.go:654 getTypeNameSymbol
+pub fn get_type_name_symbol(t: TypeId) -> SymbolId {
+    if t.alias().is_some() {
+        return t.alias().symbol();
     }
-    if ty
-        .flags
+    if t.flags()
         .intersects(TypeFlags::TYPE_PARAMETER | TypeFlags::STRING_MAPPING)
-        || ty
-            .object_flags
+        || t.object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
     {
-        return ty.symbol;
+        return t.symbol();
     }
     SymbolId::NIL
 }
 
-// Go: checker/utilities.go:672 compareTupleTypes
-// PORT: Go takes `*TupleType`; here `&TupleType` borrowed from the type arena.
-// Go pointer equality is `std::ptr::eq`.
-pub fn compare_tuple_types(t1: &TupleType, t2: &TupleType) -> i32 {
-    if std::ptr::eq(t1, t2) {
+// Go: checker/utilities.go:671 compareTupleTypes
+pub fn compare_tuple_types(t1: TypeId, t2: TypeId) -> i32 {
+    if t1 == t2 {
         return 0;
     }
-    if t1.readonly != t2.readonly {
-        return if t1.readonly { 1 } else { -1 };
+    if t1.readonly() != t2.readonly() {
+        return if t1.readonly() { 1 } else { -1 };
     }
-    if t1.element_infos.len() != t2.element_infos.len() {
-        return t1.element_infos.len() as i32 - t2.element_infos.len() as i32;
+    let infos1 = t1.element_infos();
+    let infos2 = t2.element_infos();
+    if infos1.len() != infos2.len() {
+        return infos1.len() as i32 - infos2.len() as i32;
     }
-    for i in 0..t1.element_infos.len() {
-        let c = clamp_compare(
-            i64::from(t1.element_infos[i].flags.0) - i64::from(t2.element_infos[i].flags.0),
-        );
+    for i in 0..infos1.len() {
+        let c = clamp_compare(i64::from(infos1[i].flags().0) - i64::from(infos2[i].flags().0));
         if c != 0 {
             return c;
         }
     }
-    for i in 0..t1.element_infos.len() {
+    for i in 0..infos1.len() {
         let c = compare_element_labels(
-            t1.element_infos[i].labeled_declaration,
-            t2.element_infos[i].labeled_declaration,
+            infos1[i].labeled_declaration(),
+            infos2[i].labeled_declaration(),
         );
         if c != 0 {
             return c;
@@ -1707,7 +1758,7 @@ pub fn compare_tuple_types(t1: &TupleType, t2: &TupleType) -> i32 {
     0
 }
 
-// Go: checker/utilities.go:695 compareElementLabels
+// Go: checker/utilities.go:694 compareElementLabels
 pub fn compare_element_labels(n1: Node, n2: Node) -> i32 {
     if n1 == n2 {
         return 0;
@@ -1722,17 +1773,17 @@ pub fn compare_element_labels(n1: Node, n2: Node) -> i32 {
 }
 
 impl Checker {
-    // Go: checker/utilities.go:708 compareTypeLists
+    // Go: checker/utilities.go:707 compareTypeLists
     pub fn compare_type_lists(&self, s1: &[TypeId], s2: &[TypeId]) -> i32 {
         if s1.len() != s2.len() {
             return s1.len() as i32 - s2.len() as i32;
         }
         for (&t1, &t2) in s1.iter().zip(s2) {
-            // PERF: unionfn1. `compare_types` of a type and itself is 0.
+            // PERF: `compare_types` of a type and itself is 0.
             if t1 == t2 {
                 continue;
             }
-            let c = self.compare_types(t1, t2);
+            let c = self.compare_type_parts(t1, t2);
             if c != 0 {
                 return c;
             }
@@ -1740,7 +1791,7 @@ impl Checker {
         0
     }
 
-    // Go: checker/utilities.go:720 compareTypeMappers
+    // Go: checker/utilities.go:719 compareTypeMappers
     pub fn compare_type_mappers(&self, m1: MapperId, m2: MapperId) -> i32 {
         if m1 == m2 {
             return 0;
@@ -1751,54 +1802,64 @@ impl Checker {
         if m2.is_nil() {
             return -1;
         }
-        let kind1 = self.mapper(m1).kind();
-        let kind2 = self.mapper(m2).kind();
+        let kind1 = m1.kind();
+        let kind2 = m2.kind();
         if kind1 != kind2 {
             return kind1 as i32 - kind2 as i32;
         }
-        match (self.mapper(m1), self.mapper(m2)) {
-            (TypeMapper::Simple(m1), TypeMapper::Simple(m2)) => {
-                let c = self.compare_types(m1.source, m2.source);
+        match kind1 {
+            TypeMapperKind::Simple => {
+                let c = self.compare_type_parts(m1.source(), m2.source());
                 if c != 0 {
                     return c;
                 }
-                self.compare_types(m1.target, m2.target)
+                self.compare_type_parts(m1.target(), m2.target())
             }
-            (TypeMapper::Array(m1, _), TypeMapper::Array(m2, _)) => {
-                let c = self.compare_type_lists(&m1.sources, &m2.sources);
+            TypeMapperKind::Array => {
+                let c = self.compare_type_lists(&m1.sources(), &m2.sources());
                 if c != 0 {
                     return c;
                 }
-                self.compare_type_lists(&m1.targets, &m2.targets)
+                self.compare_type_lists(&m1.targets(), &m2.targets())
             }
-            (TypeMapper::Merged(m1), TypeMapper::Merged(m2)) => {
-                let (a1, a2, b1, b2) = (m1.m1, m1.m2, m2.m1, m2.m2);
-                let c = self.compare_type_mappers(a1, b1);
+            TypeMapperKind::Merged => {
+                let c = self.compare_type_mappers(m1.m1(), m2.m1());
                 if c != 0 {
                     return c;
                 }
-                self.compare_type_mappers(a2, b2)
+                self.compare_type_mappers(m1.m2(), m2.m2())
             }
-            // PORT: Go switches on `kind1`; kinds other than Simple, Array and
-            // Merged (all `TypeMapperKindUnknown`) fall through to `return 0`.
-            _ => 0,
+            TypeMapperKind::Unknown => 0,
         }
     }
 
-    // Go: checker/utilities.go:771 getDeclarationModifierFlagsFromSymbol
+    // Go: checker/utilities.go:770 getDeclarationModifierFlagsFromSymbol
     pub fn get_declaration_modifier_flags_from_symbol(&self, s: SymbolId) -> ModifierFlags {
         self.get_declaration_modifier_flags_from_symbol_ex(s, false /*isWrite*/)
     }
 
-    // Go: checker/utilities.go:775 getDeclarationModifierFlagsFromSymbolEx
+    /// The accessibility modifiers of `get_declaration_modifier_flags_from_symbol`.
+    // PERF: Go drops them for a symbol that is not a class member, so the
+    // declaration of such a symbol is not read here (a cache miss).
+    pub fn get_accessibility_from_symbol(&self, s: SymbolId) -> ModifierFlags {
+        let parent = s.parent();
+        if s.value_declaration().is_some()
+            && !s.check_flags().intersects(CheckFlags::SYNTHETIC)
+            && !(parent.is_some() && parent.flags().intersects(SymbolFlags::CLASS))
+        {
+            return ModifierFlags::NONE;
+        }
+        self.get_declaration_modifier_flags_from_symbol(s) & ModifierFlags::ACCESSIBILITY_MODIFIER
+    }
+
+    // Go: checker/utilities.go:774 getDeclarationModifierFlagsFromSymbolEx
     pub fn get_declaration_modifier_flags_from_symbol_ex(
         &self,
         s: SymbolId,
         is_write: bool,
     ) -> ModifierFlags {
-        let sym = self.sym(s);
-        if sym.check_flags.intersects(CheckFlags::SYNTHETIC) {
-            let check_flags = sym.check_flags;
+        let check_flags = s.check_flags();
+        if check_flags.intersects(CheckFlags::SYNTHETIC) {
             let mut access_modifier = ModifierFlags::NONE;
             if !is_write && check_flags.intersects(CheckFlags::CONTAINS_PUBLIC)
                 || is_write && check_flags.intersects(CheckFlags::CONTAINS_WRITE_PUBLIC)
@@ -1818,34 +1879,36 @@ impl Checker {
             }
             return access_modifier;
         }
-        if sym.value_declaration.is_some() {
+        // PERF: the binder looked at the declarations.
+        if check_flags.intersects(CheckFlags::NO_MODIFIERS) {
+            return ModifierFlags::NONE;
+        }
+        if s.value_declaration().is_some() {
             let mut declaration = Node::NIL;
             if is_write {
-                declaration = sym
-                    .declarations
-                    .iter()
-                    .copied()
+                declaration = s
+                    .declarations()
+                    .into_iter()
                     .find(|&d| is_set_accessor_declaration(d))
                     .unwrap_or(Node::NIL);
             }
-            if declaration.is_nil() && sym.flags.intersects(SymbolFlags::GET_ACCESSOR) {
-                declaration = sym
-                    .declarations
-                    .iter()
-                    .copied()
+            if declaration.is_nil() && s.flags().intersects(SymbolFlags::GET_ACCESSOR) {
+                declaration = s
+                    .declarations()
+                    .into_iter()
                     .find(|&d| is_get_accessor_declaration(d))
                     .unwrap_or(Node::NIL);
             }
             if declaration.is_nil() {
-                declaration = sym.value_declaration;
+                declaration = s.value_declaration();
             }
             let flags = get_combined_modifier_flags(declaration);
-            if sym.parent.is_some() && self.sym(sym.parent).flags.intersects(SymbolFlags::CLASS) {
+            if s.parent().is_some() && s.parent().flags().intersects(SymbolFlags::CLASS) {
                 return flags;
             }
             return flags.without(ModifierFlags::ACCESSIBILITY_MODIFIER);
         }
-        if sym.flags.intersects(SymbolFlags::PROTOTYPE) {
+        if s.flags().intersects(SymbolFlags::PROTOTYPE) {
             return ModifierFlags::PUBLIC | ModifierFlags::STATIC;
         }
         ModifierFlags::NONE
@@ -1857,7 +1920,7 @@ impl Checker {
 // `is_binary_operator` (Go `ast.IsXxxOperator`, generated from the same kind
 // sets), so the unprefixed names would be ambiguous through the prelude.
 
-// Go: checker/utilities.go:2002 quotedAndCommaSeparated
+// Go: checker/utilities.go:2030 quotedAndCommaSeparated
 pub fn quoted_and_comma_separated(items: &[String]) -> String {
     items
         .iter()
@@ -1866,46 +1929,46 @@ pub fn quoted_and_comma_separated(items: &[String]) -> String {
         .join(", ")
 }
 
-// Go: checker/utilities.go:814 isExponentiationOperator
+// Go: checker/utilities.go:813 isExponentiationOperator
 pub fn checker_is_exponentiation_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::AsteriskAsteriskToken
 }
 
-// Go: checker/utilities.go:818 isMultiplicativeOperator
+// Go: checker/utilities.go:817 isMultiplicativeOperator
 pub fn checker_is_multiplicative_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::AsteriskToken
         || kind == SyntaxKind::SlashToken
         || kind == SyntaxKind::PercentToken
 }
 
-// Go: checker/utilities.go:822 isMultiplicativeOperatorOrHigher
+// Go: checker/utilities.go:821 isMultiplicativeOperatorOrHigher
 pub fn checker_is_multiplicative_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_exponentiation_operator(kind) || checker_is_multiplicative_operator(kind)
 }
 
-// Go: checker/utilities.go:826 isAdditiveOperator
+// Go: checker/utilities.go:825 isAdditiveOperator
 pub fn checker_is_additive_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::PlusToken || kind == SyntaxKind::MinusToken
 }
 
-// Go: checker/utilities.go:830 isAdditiveOperatorOrHigher
+// Go: checker/utilities.go:829 isAdditiveOperatorOrHigher
 pub fn checker_is_additive_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_additive_operator(kind) || checker_is_multiplicative_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:834 isShiftOperator
+// Go: checker/utilities.go:833 isShiftOperator
 pub fn checker_is_shift_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::LessThanLessThanToken
         || kind == SyntaxKind::GreaterThanGreaterThanToken
         || kind == SyntaxKind::GreaterThanGreaterThanGreaterThanToken
 }
 
-// Go: checker/utilities.go:839 isShiftOperatorOrHigher
+// Go: checker/utilities.go:838 isShiftOperatorOrHigher
 pub fn checker_is_shift_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_shift_operator(kind) || checker_is_additive_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:843 isRelationalOperator
+// Go: checker/utilities.go:842 isRelationalOperator
 pub fn checker_is_relational_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::LessThanToken
         || kind == SyntaxKind::LessThanEqualsToken
@@ -1915,12 +1978,12 @@ pub fn checker_is_relational_operator(kind: SyntaxKind) -> bool {
         || kind == SyntaxKind::InKeyword
 }
 
-// Go: checker/utilities.go:848 isRelationalOperatorOrHigher
+// Go: checker/utilities.go:847 isRelationalOperatorOrHigher
 pub fn checker_is_relational_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_relational_operator(kind) || checker_is_shift_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:852 isEqualityOperator
+// Go: checker/utilities.go:851 isEqualityOperator
 pub fn checker_is_equality_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::EqualsEqualsToken
         || kind == SyntaxKind::EqualsEqualsEqualsToken
@@ -1928,50 +1991,31 @@ pub fn checker_is_equality_operator(kind: SyntaxKind) -> bool {
         || kind == SyntaxKind::ExclamationEqualsEqualsToken
 }
 
-// Go: checker/utilities.go:857 isEqualityOperatorOrHigher
+// Go: checker/utilities.go:856 isEqualityOperatorOrHigher
 pub fn checker_is_equality_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_equality_operator(kind) || checker_is_relational_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:861 isBitwiseOperator
+// Go: checker/utilities.go:860 isBitwiseOperator
 pub fn checker_is_bitwise_operator(kind: SyntaxKind) -> bool {
     kind == SyntaxKind::AmpersandToken
         || kind == SyntaxKind::BarToken
         || kind == SyntaxKind::CaretToken
 }
 
-// Go: checker/utilities.go:865 isBitwiseOperatorOrHigher
+// Go: checker/utilities.go:864 isBitwiseOperatorOrHigher
 pub fn checker_is_bitwise_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_bitwise_operator(kind) || checker_is_equality_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:869 isLogicalOperatorOrHigher
-pub fn checker_is_logical_operator_or_higher(kind: SyntaxKind) -> bool {
-    is_logical_binary_operator(kind) || checker_is_bitwise_operator_or_higher(kind)
-}
-
-// Go: checker/utilities.go:873 isAssignmentOperatorOrHigher
-pub fn checker_is_assignment_operator_or_higher(kind: SyntaxKind) -> bool {
-    kind == SyntaxKind::QuestionQuestionToken
-        || checker_is_logical_operator_or_higher(kind)
-        || is_assignment_operator(kind)
-}
-
-// Go: checker/utilities.go:877 isBinaryOperator
-pub fn checker_is_binary_operator(kind: SyntaxKind) -> bool {
-    checker_is_assignment_operator_or_higher(kind) || kind == SyntaxKind::CommaToken
-}
-
 impl Checker {
-    // Go: checker/utilities.go:881 isObjectLiteralType
+    // Go: checker/utilities.go:880 isObjectLiteralType
     pub fn is_object_literal_type(&self, t: TypeId) -> bool {
-        self.ty(t)
-            .object_flags
-            .intersects(ObjectFlags::OBJECT_LITERAL)
+        t.object_flags().intersects(ObjectFlags::OBJECT_LITERAL)
     }
 }
 
-// Go: checker/utilities.go:885 isDeclarationReadonly
+// Go: checker/utilities.go:884 isDeclarationReadonly
 pub fn is_declaration_readonly(declaration: Node) -> bool {
     get_combined_modifier_flags(declaration).intersects(ModifierFlags::READONLY)
         && !is_parameter_property_declaration(declaration, declaration.parent())
@@ -1979,10 +2023,10 @@ pub fn is_declaration_readonly(declaration: Node) -> bool {
 
 // orderedSetMapThreshold is the size at which an orderedSet materializes its dedup map.
 // Below this, contains() scans the values slice.
-// Go: checker/utilities.go:891 orderedSetMapThreshold
+// Go: checker/utilities.go:890 orderedSetMapThreshold
 pub const ORDERED_SET_MAP_THRESHOLD: usize = 16;
 
-// Go: checker/utilities.go:893 orderedSet
+// Go: checker/utilities.go:892 orderedSet
 // PORT: Go nil map is `None`.
 #[derive(Clone, Debug)]
 pub struct OrderedSet<T: Eq + std::hash::Hash + Clone> {
@@ -2000,7 +2044,7 @@ impl<T: Eq + std::hash::Hash + Clone> Default for OrderedSet<T> {
 }
 
 impl<T: Eq + std::hash::Hash + Clone> OrderedSet<T> {
-    // Go: checker/utilities.go:963 orderedSet.contains
+    // Go: checker/utilities.go:1003 orderedSet.contains
     pub fn contains(&self, value: &T) -> bool {
         match &self.values_by_key {
             None => self.values.contains(value),
@@ -2008,7 +2052,7 @@ impl<T: Eq + std::hash::Hash + Clone> OrderedSet<T> {
         }
     }
 
-    // Go: checker/utilities.go:971 orderedSet.add
+    // Go: checker/utilities.go:1011 orderedSet.add
     pub fn add(&mut self, value: T) {
         self.values.push(value.clone());
         // Small sets are served by a linear scan over values; only materialize the map once the set
@@ -2030,7 +2074,7 @@ impl<T: Eq + std::hash::Hash + Clone> OrderedSet<T> {
     }
 }
 
-// Go: checker/utilities.go:987 getContainingFunctionOrClassStaticBlock
+// Go: checker/utilities.go:1040 getContainingFunctionOrClassStaticBlock
 pub fn get_containing_function_or_class_static_block(node: Node) -> Node {
     find_ancestor(
         node.parent(),
@@ -2038,75 +2082,75 @@ pub fn get_containing_function_or_class_static_block(node: Node) -> Node {
     )
 }
 
-// Go: checker/utilities.go:991 isNodeDescendantOf
-// PORT: renamed; `is_node_descendant_of` is `ast.IsNodeDescendantOf` (same body).
-pub fn checker_is_node_descendant_of(mut node: Node, ancestor: Node) -> bool {
-    while node.is_some() {
-        if node == ancestor {
-            return true;
-        }
-        node = node.parent();
-    }
-    false
-}
-
 impl Checker {
-    // Go: checker/utilities.go:1001 isTypeUsableAsPropertyName
+    // Go: checker/utilities.go:1054 isTypeUsableAsPropertyName
     pub fn is_type_usable_as_property_name(&self, t: TypeId) -> bool {
-        self.ty(t)
-            .flags
+        t.flags()
             .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE)
     }
 
-    // Go: checker/utilities.go:1008 getPropertyNameFromType
+    // Go: checker/utilities.go:1061 getPropertyNameFromType
     /**
      * Gets the symbolic name for a member from its type.
      */
     pub fn get_property_name_from_type(&self, t: TypeId) -> String {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::STRING_LITERAL) {
-            return literal_string_value(ty).to_string();
+        if t.flags().intersects(TypeFlags::STRING_LITERAL) {
+            return self
+                .property_name_of_text(literal_string_value(t))
+                .to_string();
         }
-        if ty.flags.intersects(TypeFlags::NUMBER_LITERAL) {
-            return literal_number_value(ty).to_string();
+        if t.flags().intersects(TypeFlags::NUMBER_LITERAL) {
+            return literal_number_value(t).to_string();
         }
-        if ty.flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-            return ty.as_unique_es_symbol_type().name.clone();
+        if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+            return t.as_unique_es_symbol_type().name().to_string();
         }
         panic!("Unhandled case in getPropertyNameFromType")
     }
 }
 
-// Go: checker/utilities.go:1020 isNumericLiteralName
-pub fn is_numeric_literal_name(name: &str) -> bool {
-    // The intent of numeric names is that
-    //     - they are names with text in a numeric form, and that
-    //     - setting properties/indexing with them is always equivalent to doing so with the numeric literal 'numLit',
-    //         acquired by applying the abstract 'ToNumber' operation on the name's text.
-    //
-    // The subtlety is in the latter portion, as we cannot reliably say that anything that looks like a numeric literal is a numeric name.
-    // In fact, it is the case that the text of the name must be equal to 'ToString(numLit)' for this to hold.
-    //
-    // Consider the property name '"0xF00D"'. When one indexes with '0xF00D', they are actually indexing with the value of 'ToString(0xF00D)'
-    // according to the ECMAScript specification, so it is actually as if the user indexed with the string '"61453"'.
-    // Thus, the text of all numeric literals equivalent to '61543' such as '0xF00D', '0xf00D', '0170015', etc. are not valid numeric names
-    // because their 'ToString' representation is not equal to their original text.
-    // This is motivated by ECMA-262 sections 9.3.1, 9.8.1, 11.1.5, and 11.2.1.
-    //
-    // Here, we test whether 'ToString(ToNumber(name))' is exactly equal to 'name'.
-    // The '+' prefix operator is equivalent here to applying the abstract ToNumber operation.
-    // Applying the 'toString()' method on a number gives us the abstract ToString operation on a number.
-    //
-    // Note that this accepts the values 'Infinity', '-Infinity', and 'NaN', and that this is intentional.
-    // This is desired behavior, because when indexing with them as numeric entities, you are indexing
-    // with the strings '"Infinity"', '"-Infinity"', and '"NaN"' respectively.
-    crate::jsnum::from_string(name).to_string() == name
-}
+pub use crate::jsnum::is_numeric_literal_name;
 
-// Go: checker/utilities.go:1045 isThisProperty
+// Go: checker/utilities.go:1073 isThisProperty
 pub fn is_this_property(node: Node) -> bool {
     (is_property_access_expression(node) || is_element_access_expression(node))
         && node.expression().kind() == SyntaxKind::ThisKeyword
+}
+
+#[cfg(test)]
+mod merged_declaration_tests {
+    use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
+
+    /// What one declaration of a symbol says is not true for the others. Two
+    /// marks of the binder gave a false error in these programs. Go prints
+    /// nothing.
+    #[test]
+    fn a_mark_holds_for_all_declarations_of_a_symbol() {
+        // Only one declaration of `List` is in the exports of the file.
+        let list = r#"interface List { items: number[]; }
+export interface List { [Symbol.iterator](): Iterator<number>; }
+declare const list: List;
+export default list;
+"#;
+        let iterates = r#"import list from "./list";
+for (const x of list) x.toFixed();
+"#;
+        // The `prototype` of a class is static, but it has no declaration.
+        let prototype = r#"declare class C { x: number }
+declare namespace C { type prototype = string }
+declare class D { prototype: any }
+declare const Base: typeof C & D;
+class S extends Base { static m() { return super.prototype; } }
+"#;
+        for a in [iterates, prototype] {
+            let files = [("list.d.ts", list.to_string()), ("a.ts", a.to_string())];
+            let options = r#""strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "noEmit": true"#;
+            let codes: Vec<i32> = with_diagnostics_of_a(&files, options, |_, diagnostics, _| {
+                diagnostics.iter().map(|d| d.code).collect()
+            });
+            assert!(codes.is_empty(), "{codes:?}: {a}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2173,7 +2217,8 @@ pub(crate) mod union_sort_tests {
         assert!(decided > 200, "{decided}");
     }
 
-    /// `number_sort_value` order is Go `cmp.Compare` order.
+    /// `compare_numbers`, the order of number literal types, is Go
+    /// `cmp.Compare` order.
     #[test]
     fn number_sort_value_is_cmp_compare_order() {
         let v = [
@@ -2190,15 +2235,12 @@ pub(crate) mod union_sort_tests {
             1e300,
             f64::INFINITY,
         ];
-        for &a in &v {
-            for &b in &v {
-                let (a, b) = (crate::jsnum::Number(a), crate::jsnum::Number(b));
-                let c = compare_numbers(a, b);
-                assert_eq!(
-                    number_sort_value(a).cmp(&number_sort_value(b)),
-                    c.cmp(&0),
-                    "{a:?} {b:?}"
-                );
+        for (i, &a) in v.iter().enumerate() {
+            for (j, &b) in v.iter().enumerate() {
+                let c = compare_numbers(crate::jsnum::Number(a), crate::jsnum::Number(b));
+                // `v` is in order, and -0 is equal to +0.
+                let want = if a == b { Ordering::Equal } else { i.cmp(&j) };
+                assert_eq!(c.cmp(&0), want, "{a:?} {b:?}");
             }
         }
     }
@@ -2229,7 +2271,7 @@ pub(crate) mod union_sort_tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
@@ -2242,12 +2284,11 @@ pub(crate) mod union_sort_tests {
             // Then the members of the unions and intersections, which have
             // no alias.
             for i in 0..types.len() {
-                if checker
-                    .ty(types[i])
-                    .flags
+                if types[i]
+                    .flags()
                     .intersects(TypeFlags::UNION_OR_INTERSECTION)
                 {
-                    for &m in checker.ty(types[i]).types().to_vec().iter() {
+                    for m in types[i].types() {
                         if !types.contains(&m) {
                             types.push(m);
                         }
@@ -2276,15 +2317,15 @@ type H = { [P in keyof I]: 2 };
 type U = I & M & O;
 "#;
 
-    /// The `SymbolSortKey` order never contradicts `compareSymbolsWorker`,
-    /// and `sort_symbol_sort_keys` gives Go's sort (`gostd` with
+    /// The `SymbolSortKey` order never contradicts `compareSymbolsWorker`, and
+    /// `sort_symbols` gives Go's sort (`gostd` with
     /// `compare_symbols_worker`) on many orders of the symbols.
     #[test]
     fn symbol_sort_order_agrees_with_compare_symbols() {
         with_alias_types(SYMBOL_SOURCE, |c, types| {
             let mut symbols: Vec<SymbolId> = Vec::new();
             for &t in types {
-                for &s in c.get_properties_of_type(t).iter() {
+                for s in c.get_properties_of_type(t) {
                     if !symbols.contains(&s) {
                         symbols.push(s);
                     }
@@ -2300,26 +2341,30 @@ type U = I & M & O;
             let mut ties = 0;
             for a in &keys {
                 for b in &keys {
-                    if a.symbol == b.symbol {
+                    let (order_a, order_b, a, b) = (a.order, b.order, a.symbol, b.symbol);
+                    if a == b {
                         continue;
                     }
-                    assert!(a.order != NO_SORT_ORDER, "{:?}", a.name);
-                    let s = c.compare_symbols_worker(a.symbol, b.symbol).signum();
-                    match a.order.cmp(&b.order) {
-                        Ordering::Less => assert_eq!(s, -1, "{:?} {:?}", a.name, b.name),
-                        Ordering::Greater => assert_eq!(s, 1, "{:?} {:?}", a.name, b.name),
+                    assert!(order_a != NO_SORT_ORDER, "{:?}", a.name());
+                    let s = c.compare_symbols_worker(a, b).signum();
+                    match order_a.cmp(&order_b) {
+                        Ordering::Less => assert_eq!(s, -1, "{:?} {:?}", a.name(), b.name()),
+                        Ordering::Greater => assert_eq!(s, 1, "{:?} {:?}", a.name(), b.name()),
                         Ordering::Equal => ties += 1,
                     }
-                    decided += usize::from(a.order != b.order);
-                    by_name +=
-                        usize::from(a.order != b.order && !a.has_declaration && !b.has_declaration);
+                    decided += usize::from(order_a != order_b);
+                    by_name += usize::from(
+                        order_a != order_b
+                            && a.declarations().is_empty()
+                            && b.declarations().is_empty(),
+                    );
                 }
             }
             // Names that share their first 8 bytes tie (the order keeps 63
             // bits of them).
             let key = |name: &str| {
                 keys.iter()
-                    .find(|k| !k.has_declaration && &*k.name == name)
+                    .find(|k| k.symbol.declarations().is_empty() && &*k.symbol.name() == name)
                     .unwrap_or_else(|| panic!("no member {name:?} without a declaration"))
                     .order
             };
@@ -2353,7 +2398,8 @@ type U = I & M & O;
     /// Each arm of `compare_types`, and the ties: two interfaces with one
     /// name, references to one generic type, intersections with the same
     /// first member, string literals with a long shared prefix, objects
-    /// with no symbol (tuples), instantiations of one anonymous type.
+    /// with no symbol (tuples), instantiations of one anonymous type,
+    /// instantiation expression types beside other object types.
     const SOURCE: &str = r#"
 interface A { a: 1 }
 interface B { b: 1 }
@@ -2438,79 +2484,125 @@ type T69 = Promise<A> | Promise<B> | Array<A> | Array<B> | [A] | [B, A];
 type T70 = (A & B) | (A & { z: 1 }) | (Abcdefghijklmn1 & B) | (B & Abcdefghijklmn2);
 type T71 = "abcdefghijklmnop1" | "abcdefghijklmnop2" | `x${string}` | `x${number}`;
 type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeof f<number>>;
+type T73 = typeof f;
+type T74 = typeof f<string>;
+type T75 = typeof f<number>;
+type T76 = typeof f<boolean> | [string] | {} | { x: 1 };
 "#;
 
-    /// Keys never contradict `compare_types`, keys decide many pairs, and
-    /// the ties named in `SOURCE` tie.
+    /// With `SharedRules::type_order` two types can be equal in all that their
+    /// constructors set. The arbitrary order of two such parts must not decide
+    /// the order of two types that differ in another part: a user can see that
+    /// order in a message, and it would change from run to run.
     #[test]
-    fn union_sort_key_agrees_with_compare_types() {
-        with_alias_types(SOURCE, |c, types| {
-            let mut decided = 0;
-            let mut ties = 0;
-            for &a in types {
-                for &b in types {
-                    if a == b {
-                        continue;
-                    }
-                    let (ka, kb) = (c.union_sort_key(a), c.union_sort_key(b));
-                    let s = c.compare_types(a, b).signum();
-                    match ka.cmp(&kb) {
-                        Ordering::Less => assert_eq!(s, -1, "{a:?} {b:?} {ka:#x} {kb:#x}"),
-                        Ordering::Greater => assert_eq!(s, 1, "{a:?} {b:?} {ka:#x} {kb:#x}"),
-                        Ordering::Equal => ties += 1,
-                    }
-                    decided += usize::from(ka != kb);
-                }
+    fn equal_parts_do_not_decide_the_order_of_types() {
+        with_alias_types("type A = { a: 1 }; type B = { b: 1 };", |c, types| {
+            let symbol = c.new_symbol(
+                SymbolFlags::TYPE_LITERAL,
+                crate::ast::INTERNAL_SYMBOL_NAME_TYPE,
+            );
+            let twins =
+                [0, 1].map(|_| c.new_anonymous_type(symbol, SymbolTable::NIL, &[], &[], &[]));
+            let a = c.create_tuple_type(&[twins[0], types[0]]);
+            let b = c.create_tuple_type(&[twins[1], types[1]]);
+            let mut twin_orders = FxHashSet::default();
+            // All seeds can give one order by chance.
+            for seed in 0..64 {
+                c.fixed.shared_rules.type_order = true;
+                c.fixed.shared_rules.scramble = seed;
+                assert!(c.compare_types(a, b) < 0 && c.compare_types(b, a) > 0);
+                let order = c.compare_types(twins[0], twins[1]).signum();
+                assert_eq!(order, -c.compare_types(twins[1], twins[0]).signum());
+                twin_orders.insert(order);
             }
-            // The same name in two namespaces: equal keys.
-            let key = |i: usize| c.union_sort_key(types[i]);
-            assert_eq!(key(29), key(30));
-            // Names and values that share their first 11 bytes tie.
-            assert_eq!(key(63), key(64));
-            assert_eq!(key(12), key(13));
-            assert_ne!(key(14), key(15));
-            assert!(decided > 3000 && ties > 0, "{decided} {ties}");
+            assert_eq!(twin_orders.len(), 2, "the seed changes nothing");
         });
     }
 
-    /// The keyed sort and the keyed search give Go's results (`gostd` sort
-    /// and search with `compare_types`) on many orders of the types, with
-    /// duplicates.
+    /// `compare_types` is a strict total order on the types of `SOURCE`. A run
+    /// merge needs that.
+    #[test]
+    fn union_sort_key_agrees_with_compare_types() {
+        with_alias_types(SOURCE, |c, types| {
+            let mut types = types.to_vec();
+            sort_stable_func(&mut types, |&a, &b| c.compare_types(a, b));
+            types.dedup();
+            assert!(types.len() > 70, "{}", types.len());
+            for (i, &a) in types.iter().enumerate() {
+                for (j, &b) in types.iter().enumerate() {
+                    let c = (
+                        c.compare_types(a, b).signum(),
+                        -c.compare_types(b, a).signum(),
+                    );
+                    let want = i.cmp(&j) as i32;
+                    assert_eq!(c, (want, want), "{a:?} {b:?}");
+                }
+            }
+        });
+    }
+
+    /// Go `addTypesToUnion`: all members, with Go's stable sort and
+    /// `CompareTypes`, once each.
+    fn go_union_members(c: &Checker, sources: &[TypeId]) -> Vec<TypeId> {
+        let mut types = Vec::new();
+        let mut last = TypeId::NIL;
+        for &t in sources {
+            if t == last {
+                continue;
+            }
+            if t.flags().intersects(TypeFlags::UNION) {
+                types.extend(t.types());
+            } else if !t.flags().intersects(TypeFlags::NEVER) {
+                types.push(t);
+            }
+            last = t;
+        }
+        sort_stable_func(&mut types, |&a, &b| c.compare_types(a, b));
+        types.dedup();
+        types
+    }
+
+    /// The next number of a deterministic random row.
+    fn next_random(state: &mut u64) -> usize {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state as usize
+    }
+
+    /// The member list of a union and the searches in it are Go's (`gostd`
+    /// sort and search with `compare_types`), for many orders of the types
+    /// with repeated types.
     #[test]
     fn keyed_sort_and_search_match_go() {
         with_alias_types(SOURCE, |c, types| {
             let mut state = 0x9e37_79b9_7f4a_7c15u64;
-            for round in 0..64 {
-                // A deterministic shuffle with duplicates, of 8 to 80 types.
-                let n = 8 + round % 73;
-                let list: Vec<TypeId> = (0..n)
-                    .map(|_| {
-                        state ^= state << 13;
-                        state ^= state >> 7;
-                        state ^= state << 17;
-                        types[(state % types.len() as u64) as usize]
-                    })
+            for round in 0..256 {
+                let n = 2 + round % 79;
+                let mut list: Vec<TypeId> = (0..n)
+                    .map(|_| types[next_random(&mut state) % types.len()])
                     .collect();
-                let mut keyed = list.clone();
-                c.sort_union_types(&mut keyed);
-                let mut go = list.clone();
-                sort_stable_func(&mut go, |&a, &b| c.compare_types(a, b));
-                assert_eq!(keyed, go, "round {round}");
-                go.dedup();
-                let pairs = c.union_sort_keys(&go);
+                if round % 3 == 0 {
+                    // Few long runs.
+                    let middle = next_random(&mut state) % n;
+                    list[..middle].sort_by(|&a, &b| c.compare_types(a, b).cmp(&0));
+                    list[middle..].sort_by(|&a, &b| c.compare_types(a, b).cmp(&0));
+                }
+                let go = go_union_members(c, &list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
+                assert_eq!((&set[..], ordered), (&go[..], true), "round {round}");
                 for &t in types {
                     let want = binary_search_func(&go[..], t, |&a, &b| c.compare_types(a, b));
-                    let key = c.union_sort_key(t);
-                    assert_eq!(c.search_keyed_types(&pairs, key, t), want, "round {round}");
                     assert_eq!(c.search_union_types(&go, t), want, "round {round}");
+                    assert_eq!(c.contains_type(&go, t), want.1, "round {round}");
                 }
             }
         });
     }
 
-    /// `SOURCE` with intersections like eslint-plugin-svelte's: unions of
-    /// interfaces crossed with unions of interfaces, so many intersections
-    /// share their first member, and names that share 11 bytes tie.
+    /// `SOURCE` with unions of interfaces crossed with unions of interfaces,
+    /// so many intersections share their first member.
     const LARGE_SOURCE: &str = r#"
 interface SvelteShorthandAttribute { k: 1 }
 interface SvelteShorthandDirective { k: 2 }
@@ -2521,73 +2613,89 @@ type U0 = (A | B | SvelteProgram | SvelteScriptElement) & (SvelteShorthandAttrib
 type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandAttribute);
 "#;
 
-    /// Lists over `KEYED_SORT_MAX` (`sort_large_union_types`): when
-    /// `keyed_order` tells an order it is the order of `compare_types`, it
-    /// tells many pairs through the second members, and the sort gives Go's
-    /// list for shuffles with many repeated types and tied keys.
+    /// `aliases` and the members of the unions of them, once each.
+    fn with_members(aliases: &[TypeId]) -> Vec<TypeId> {
+        let mut types = aliases.to_vec();
+        for &t in aliases {
+            if t.flags().intersects(TypeFlags::UNION) {
+                types.extend(t.types());
+            }
+        }
+        types.sort_unstable_by_key(|t| t.id());
+        types.dedup();
+        types
+    }
+
+    /// Go compares two instantiation expression types by expression. It
+    /// compares one of them and a spread, which can have its symbol, by
+    /// symbol. So Go's order can have a cycle. No merge runs then, and a
+    /// union has the list of Go's sort.
     #[test]
-    fn large_union_sort_matches_go() {
-        with_alias_types(&format!("{SOURCE}{LARGE_SOURCE}"), |c, aliases| {
-            // The aliases and the members of the union aliases.
-            let mut types = aliases.to_vec();
-            for &t in aliases {
-                if c.ty(t).flags.intersects(TypeFlags::UNION) {
-                    types.extend_from_slice(c.ty(t).types());
-                }
+    fn spread_of_an_instantiation_expression_is_sorted_as_go() {
+        const SPREAD: &str = r#"
+declare function f<T>(x: T): T;
+declare namespace f { export const p: 1; }
+declare const c: boolean;
+const s = f<string>;
+const n = f<number>;
+function spread<T>(t: T) { return { ...t, ...(c ? s : {}) }; }
+type S = typeof s;
+type N = typeof n;
+type Copy = ReturnType<typeof spread>;
+"#;
+        with_alias_types(SPREAD, |c, types| {
+            let (s, n) = (types[0], types[1]);
+            let copy = *types
+                .iter()
+                .find(|&&t| t != s && t.symbol() == s.symbol())
+                .expect("a spread with the symbol of `s`");
+            assert!(!c.type_order.not_transitive.get());
+            // The later expression gets the lower symbol id.
+            assert!(symbol_number(n.symbol()) < symbol_number(s.symbol()));
+            for (a, b) in [(copy, s), (s, n), (n, copy)] {
+                assert!(c.compare_types(a, b) < 0, "{a:?} {b:?}");
             }
-            types.sort_unstable();
-            types.dedup();
-            let (mut second, mut ties) = (0, 0);
-            for &a in &types {
-                for &b in &types {
-                    if a == b {
-                        continue;
-                    }
-                    let (ea, eb) = (c.large_sort_entry(a), c.large_sort_entry(b));
-                    let s = c.compare_types(a, b).signum();
-                    match ea.keyed_order(&eb) {
-                        Ordering::Less => assert_eq!(s, -1, "{a:?} {b:?}"),
-                        Ordering::Greater => assert_eq!(s, 1, "{a:?} {b:?}"),
-                        Ordering::Equal => ties += 1,
-                    }
-                    second += usize::from(ea.key == eb.key && ea.keyed_order(&eb).is_ne());
-                }
-            }
-            assert!(second > 40 && ties > 0, "{second} {ties}");
-            let mut state = 0x2545_f491_4f6c_dd1du64;
-            for n in [KEYED_SORT_MAX + 1, 3 * KEYED_SORT_MAX + 7] {
-                let list: Vec<TypeId> = (0..n)
-                    .map(|_| {
-                        state ^= state << 13;
-                        state ^= state >> 7;
-                        state ^= state << 17;
-                        types[(state % types.len() as u64) as usize]
-                    })
-                    .collect();
-                let mut large = list.clone();
-                c.sort_union_types(&mut large);
-                let mut go = list;
-                sort_stable_func(&mut go, |&a, &b| c.compare_types(a, b));
-                assert_eq!(large, go, "n {n}");
+            for list in [
+                [copy, s, n],
+                [copy, n, s],
+                [s, copy, n],
+                [s, n, copy],
+                [n, copy, s],
+                [n, s, copy],
+            ] {
+                let go = go_union_members(c, &list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
+                assert_eq!((&set[..], ordered), (&go[..], false), "{list:?}");
             }
         });
     }
 
-    /// `contains_types_by_entries` (unionsub1) gives Go's answer: each
-    /// source searched with `compare_types` in Go's order of the targets,
-    /// up to the first miss. The types are those of
-    /// `large_union_sort_matches_go`; the targets lack some of them.
+    /// Long lists with many repeated types and unions have Go's members.
+    #[test]
+    fn large_union_sort_matches_go() {
+        with_alias_types(&format!("{SOURCE}{LARGE_SOURCE}"), |c, aliases| {
+            let types = with_members(aliases);
+            let mut state = 0x2545_f491_4f6c_dd1du64;
+            for n in [4097, 12295] {
+                let list: Vec<TypeId> = (0..n)
+                    .map(|_| types[next_random(&mut state) % types.len()])
+                    .collect();
+                let go = go_union_members(c, &list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
+                assert_eq!((&set[..], ordered), (&go[..], true), "n {n}");
+            }
+        });
+    }
+
+    /// `contains_types` gives Go's answer: each source searched with
+    /// `compare_types` in Go's order of the targets, up to the first miss.
+    /// The targets lack some of the types.
     #[test]
     fn entry_searches_match_go() {
         with_alias_types(&format!("{SOURCE}{LARGE_SOURCE}"), |c, aliases| {
-            let mut types = aliases.to_vec();
-            for &t in aliases {
-                if c.ty(t).flags.intersects(TypeFlags::UNION) {
-                    types.extend_from_slice(c.ty(t).types());
-                }
-            }
-            types.sort_unstable();
-            types.dedup();
+            let mut types = with_members(aliases);
             sort_stable_func(&mut types, |&a, &b| c.compare_types(a, b));
             let go = |targets: &[TypeId], sources: &[TypeId]| {
                 sources
@@ -2599,22 +2707,16 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
             for round in 0..64 {
                 let (mut targets, mut sources) = (Vec::new(), Vec::new());
                 for &t in &types {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
-                    if round % 2 == 0 || state % 16 != 0 {
+                    let random = next_random(&mut state);
+                    if round % 2 == 0 || random % 16 != 0 {
                         targets.push(t);
                     }
-                    if state % 3 == 0 {
+                    if random % 3 == 0 {
                         sources.push(t);
                     }
                 }
                 let want = go(&targets, &sources);
-                assert_eq!(
-                    c.contains_types_by_entries(&targets, &sources),
-                    want,
-                    "round {round}"
-                );
+                assert_eq!(c.contains_types(&targets, &sources), want, "round {round}");
                 if want {
                     found += 1
                 } else {
@@ -2622,34 +2724,27 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
                 }
                 for &t in &types {
                     let want = go(&targets, &[t]);
-                    assert_eq!(c.contains_types_by_entries(&targets, &[t]), want, "{t:?}");
+                    assert_eq!(c.contains_types(&targets, &[t]), want, "{t:?}");
                 }
             }
             assert!(found > 0 && missed > 0, "{found} {missed}");
         });
     }
 
-    /// Lists over `KEYED_SORT_MAX`: the large sort makes the comparisons of
-    /// Go's sort that have an effect, in Go's order. The one effect of
-    /// `compare_types` is a lazy symbol id: `compare_symbols_worker` falls
-    /// back to ids for two symbols with no declaration and one name (Go
-    /// makes such symbols for import attributes, checker.go:5604). So the
-    /// `LARGE_SOURCE` types get 24 anonymous types of such symbols, and the
-    /// intersections of each with `A`, and the two sorts of one shuffle,
-    /// each on its own checker, give the same list and the same ids to the
-    /// same symbols, in the same order.
+    /// The one effect of `compare_types` is a lazy symbol id:
+    /// `compare_symbols_worker` falls back to ids for two symbols with no
+    /// declaration and one name (Go makes such symbols for import
+    /// attributes, checker.go:5604). A run merge gives up there, and Go's
+    /// sort runs. So the `LARGE_SOURCE` types get 24 anonymous types of such
+    /// symbols, and the intersections of each with `A`, and
+    /// `add_types_to_union` and Go's sort of one shuffle, each on its own
+    /// checker, give the same list, and give ids to the same symbols in the
+    /// same order. Then the symbols have ids, and a merge does not give up.
     #[test]
     fn large_union_sort_assigns_go_symbol_ids() {
-        let run = |large: bool| {
+        let run = |merge: bool| {
             with_alias_types(&format!("{SOURCE}{LARGE_SOURCE}"), move |c, aliases| {
-                let mut types = aliases.to_vec();
-                for &t in aliases {
-                    if c.ty(t).flags.intersects(TypeFlags::UNION) {
-                        types.extend_from_slice(c.ty(t).types());
-                    }
-                }
-                types.sort_unstable();
-                types.dedup();
+                let mut types = with_members(aliases);
                 let a = aliases[0];
                 let bare: Vec<SymbolId> = (0..24)
                     .map(|_| {
@@ -2665,41 +2760,36 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
                     types.extend([t, both]);
                 }
                 let mut state = 0x6a09_e667_f3bc_c908u64;
-                let mut list: Vec<TypeId> = (0..=KEYED_SORT_MAX)
-                    .map(|_| {
-                        state ^= state << 13;
-                        state ^= state >> 7;
-                        state ^= state << 17;
-                        types[(state % types.len() as u64) as usize]
-                    })
+                let list: Vec<TypeId> = (0..4097)
+                    .map(|_| types[next_random(&mut state) % types.len()])
                     .collect();
-                let first = crate::ast::next_ids().1;
-                if large {
-                    c.sort_union_types(&mut list);
+                assert!(bare.iter().all(|symbol| symbol.go_id() == 0));
+                let members = if merge {
+                    let mut members = TypeSet::new();
+                    let (_, ordered) = c.add_types_to_union(&list, &mut members);
+                    assert!(!ordered, "the merge gave up");
+                    let mut again = TypeSet::new();
+                    let (_, ordered) = c.add_types_to_union(&list, &mut again);
+                    assert_eq!((&again, ordered), (&members, true));
+                    members.to_vec()
                 } else {
-                    sort_stable_func(&mut list, |&x, &y| c.compare_types(x, y));
-                }
-                let last = crate::ast::next_ids().1;
-                // The id that the sort gave each bare symbol, from 1 in the
-                // order the sort gave them; 0 for none.
-                let ids: Vec<u64> = bare
-                    .iter()
-                    .map(|&symbol| {
-                        let id = crate::ast::get_symbol_id(&c.symbols, symbol);
-                        if id <= last { id - first } else { 0 }
-                    })
-                    .collect();
-                let order: Vec<usize> = list
+                    go_union_members(c, &list)
+                };
+                // The bare symbols that the sort gave an id, in the order of
+                // their ids. Other tests of the process take ids too.
+                let mut given: Vec<usize> =
+                    (0..bare.len()).filter(|&i| bare[i].go_id() != 0).collect();
+                given.sort_by_key(|&i| bare[i].go_id());
+                let order: Vec<usize> = members
                     .iter()
                     .map(|t| types.iter().position(|x| x == t).unwrap())
                     .collect();
-                (order, last - first, ids)
+                (order, given)
             })
         };
-        let (large, go) = (run(true), run(false));
-        assert!(go.1 >= 12, "Go's sort gave {} symbol ids", go.1);
-        assert_eq!(large.1, go.1, "symbol ids given");
-        assert_eq!(large.2, go.2, "the ids of the bare symbols");
-        assert_eq!(large.0, go.0, "the order");
+        let (merged, go) = (run(true), run(false));
+        assert!(go.1.len() >= 12, "Go's sort gave {} symbol ids", go.1.len());
+        assert_eq!(merged.1, go.1, "the bare symbols with an id");
+        assert_eq!(merged.0, go.0, "the order");
     }
 }

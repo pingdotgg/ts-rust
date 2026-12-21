@@ -13,15 +13,19 @@
 //! `FLAG_DIAGNOSTICS_JSON`, the diagnostics are not printed: the reply is
 //! a JSON array of them (the API's `DiagnosticResponse`, with UTF-16
 //! positions). Otherwise the reply is empty. `ts_run` returns the exit
-//! status. A panic prints its message to stderr and exits through WASI
-//! `proc_exit`: 2 for a Go panic, 70 for any other.
+//! status. A Go panic prints its message to stderr and exits through WASI
+//! `proc_exit` with 2. Any other panic is a trap with no message in the
+//! module that npm/wasm ships (`panic=immediate-abort`, which makes the
+//! module much smaller). After a trap the host calls `ts_trapped`, which
+//! writes the output so far, and gives the exit status 70. In other builds
+//! such a panic prints its message and exits with 70.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use ts_goport::api::proto::new_diagnostic_response;
-use ts_goport::execute::execute_tsc::{GoTsc, TscCompilationHooks, command_line};
+use ts_goport::execute::execute_tsc::{GoTsc, TscCompilationHooks, command_line, is_build_flag};
 use ts_goport::execute::tsc::{DiagnosticReporter, System, new_os_system};
 use ts_goport::frontend::json::json_marshal;
 use ts_goport::frontend::tspath::normalize_path;
@@ -30,6 +34,11 @@ use ts_goport::gostd::context;
 use ts_goport::scanner_util::go_string_from_utf8;
 
 pub mod host;
+
+// The std of the shipped module needs this one: a list that drops gives its
+// pointer to it also when it is empty (scripts/wasm/std.patch).
+#[global_allocator]
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 /// Report the diagnostics as JSON in the reply, not as text on stdout.
 pub const FLAG_DIAGNOSTICS_JSON: u32 = 1;
@@ -65,12 +74,7 @@ impl TscCompilationHooks for WasmTsc {
 /// `execute_tsc::command_line`. Build mode reports through its own
 /// reporters, which `diagnostic_reporter` does not reach.
 fn is_build(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        matches!(
-            arg.to_lowercase().as_str(),
-            "-b" | "--b" | "-build" | "--build"
-        )
-    })
+    args.first().is_some_and(|arg| is_build_flag(arg))
 }
 
 /// Runs one request (see the crate comment) and returns the exit status and
@@ -126,7 +130,11 @@ mod exports {
     use std::io::Write;
 
     use ts_goport::execute::tsc::EXIT_UNPORTED;
-    use ts_goport::prelude::{EXIT_GO_PANIC, print_go_panic, record_unported, unported_report};
+    #[cfg(not(panic = "immediate-abort"))]
+    use ts_goport::prelude::record_unported;
+    use ts_goport::prelude::{
+        END_RUN, EXIT_GO_PANIC, nil_is_zero, print_go_panic, unported_report,
+    };
 
     thread_local! {
         static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -150,9 +158,13 @@ mod exports {
     #[allow(unsafe_code)]
     #[unsafe(no_mangle)]
     pub extern "C" fn ts_run() -> i32 {
-        install_panic_hook();
+        end_on_panic();
         let request = INPUT.with(|input| std::mem::take(&mut *input.borrow_mut()));
-        let (status, reply) = super::run(&String::from_utf8_lossy(&request));
+        let (mut status, reply) = super::run(&String::from_utf8_lossy(&request));
+        if !nil_is_zero() {
+            eprintln!("tsgo: the stack was full, so the output can be wrong");
+            status = EXIT_UNPORTED;
+        }
         OUTPUT.with(|output| *output.borrow_mut() = reply.into_bytes());
         status
     }
@@ -171,42 +183,60 @@ mod exports {
         OUTPUT.with(|output| output.borrow().len())
     }
 
+    /// After a trap in `ts_run`: writes the output that tsc holds back and
+    /// the names of unported code that the run hit.
+    #[allow(unsafe_code)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn ts_trapped() {
+        flush_stdout();
+        report_unported();
+    }
+
+    fn flush_stdout() {
+        ts_goport::execute::tsc::stdio::flush_cli_stdout_at_exit();
+        let _ = std::io::stdout().flush();
+    }
+
+    /// Prints the names of unported code that the run hit. True when there
+    /// is one.
+    fn report_unported() -> bool {
+        let unported = unported_report();
+        for (name, count) in &unported {
+            eprintln!("unported: {name} {count}");
+        }
+        !unported.is_empty()
+    }
+
     /// wasm cannot unwind, so a panic cannot be caught as `tsgo` catches
-    /// it (`bin/tsgo.rs` `install_panic_hook` and `finish`). This prints
-    /// what `tsgo` prints for it and ends the run with `tsgo`'s exit
-    /// status: 2 for a Go panic, 70 for any other or for unported code.
-    fn install_panic_hook() {
-        std::panic::set_hook(Box::new(|info| {
-            ts_goport::execute::tsc::stdio::flush_cli_stdout_at_exit();
-            let _ = std::io::stdout().flush();
-            let go_panic = print_go_panic(info.payload());
-            if !go_panic {
-                let message = info
-                    .payload()
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_string())
-                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                // `tsgo` counts unported code quietly.
-                if !message.starts_with("unported Go code") {
-                    let location = info
-                        .location()
-                        .map(|l| format!(" at {}:{}", l.file(), l.line()))
-                        .unwrap_or_default();
-                    eprintln!("tsgo: panic{location}: {message}");
-                    record_unported("panic");
-                }
-            }
-            let unported = unported_report();
-            for (name, count) in &unported {
-                eprintln!("unported: {name} {count}");
-            }
-            let code = if go_panic && unported.is_empty() {
-                EXIT_GO_PANIC
-            } else {
+    /// it (`bin/tsgo.rs` `install_panic_hook` and `finish`). These end the
+    /// run at the panic, with the text and the exit status of `tsgo`: 2 for
+    /// a Go panic, 70 for any other or for unported code.
+    fn end_on_panic() {
+        let _ = END_RUN.set(|panic| {
+            flush_stdout();
+            print_go_panic(panic);
+            std::process::exit(if report_unported() {
                 EXIT_UNPORTED
-            };
-            std::process::exit(code);
+            } else {
+                EXIT_GO_PANIC
+            });
+        });
+        // `immediate-abort` runs no hook: `ts_trapped` ends the run.
+        #[cfg(not(panic = "immediate-abort"))]
+        std::panic::set_hook(Box::new(|info| {
+            flush_stdout();
+            let message = info.payload_as_str().unwrap_or_default();
+            // `tsgo` counts unported code quietly.
+            if !message.starts_with("unported Go code") {
+                let location = info
+                    .location()
+                    .map(|l| format!(" at {}:{}", l.file(), l.line()))
+                    .unwrap_or_default();
+                eprintln!("tsgo: panic{location}: {message}");
+                record_unported("panic");
+            }
+            report_unported();
+            std::process::exit(EXIT_UNPORTED);
         }));
     }
 }
@@ -253,36 +283,6 @@ mod tests {
 #[cfg(all(test, target_family = "wasm"))]
 mod wasm_tests {
     use super::*;
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    /// The bytes that the test binary holds: allocated and not yet freed.
-    static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-    /// `System`, counting in `LIVE`.
-    struct Counting;
-
-    // SAFETY: each call goes to `System` with the caller's arguments.
-    #[allow(unsafe_code)]
-    unsafe impl GlobalAlloc for Counting {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            // SAFETY: the caller keeps the `GlobalAlloc::alloc` contract.
-            let ptr = unsafe { System.alloc(layout) };
-            if !ptr.is_null() {
-                LIVE.fetch_add(layout.size(), Ordering::Relaxed);
-            }
-            ptr
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            // SAFETY: the caller keeps the `GlobalAlloc::dealloc` contract.
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-
-    #[global_allocator]
-    static ALLOCATOR: Counting = Counting;
 
     /// A release frees the checker's tables at once. A second release, and
     /// a release of a checker that the pool does not have, change nothing.
@@ -300,14 +300,15 @@ mod wasm_tests {
         ]);
         // No flags: diagnostics as text, on a case-sensitive host.
         assert_eq!(run("/p\0\0-p\0."), (0, String::new()));
-        let held = LIVE.load(Ordering::Relaxed);
+        let bytes = || ts_goport::alloc::stats().bytes;
+        let held = bytes();
         ts_goport::program::release_checker(0);
-        let released = LIVE.load(Ordering::Relaxed);
+        let released = bytes();
         let freed = held - released;
-        // About 1.2 MB of 49 MB here; 0 when the checker is not dropped.
+        // About 0.45 MB of 31 MB here; 0 when the checker is not dropped.
         assert!(freed > 256 << 10, "the release freed {freed} bytes");
         ts_goport::program::release_checker(0);
         ts_goport::program::release_checker(usize::MAX);
-        assert_eq!(LIVE.load(Ordering::Relaxed), released);
+        assert_eq!(bytes(), released);
     }
 }

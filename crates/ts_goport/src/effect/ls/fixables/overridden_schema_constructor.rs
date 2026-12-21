@@ -1,62 +1,36 @@
 //! Port of Effect-TS/tsgo `internal/fixables/overridden_schema_constructor.go`.
 
-use crate::ast::visitor::{NodeVisitorHooks, new_node_visitor};
-use crate::effect::ls::fixable::{Fixable, FixableContext};
-use crate::effect::rules::overridden_schema_constructor::analyze_overridden_schema_constructor;
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
+use crate::effect::rules::overridden_schema_constructor::overridden_constructor;
 
 // Go: fixables/overridden_schema_constructor.go:12 OverriddenSchemaConstructorFix
 pub static OVERRIDDEN_SCHEMA_CONSTRUCTOR_FIX: Fixable = Fixable {
-    name: "overriddenSchemaConstructorFix",
-    description: "Remove or rewrite constructor in Schema class",
-    // Go: tsdiag.This_Schema_subclass_defines_its_own_constructor_For_Schema_classes_constructor_overrides_break_decoding_behavior_for_the_class_shape_Custom_construction_can_be_expressed_through_a_static_new_method_instead_effect_overriddenSchemaConstructor
     error_codes: &[377044],
     fix_ids: &[
         "overriddenSchemaConstructor_fix",
         "overriddenSchemaConstructor_static",
     ],
-    run: run_overridden_schema_constructor_fix,
+    fix: Fix::Popped(&[SyntaxKind::ClassDeclaration], remove_constructor),
 };
 
-// Go: fixables/overridden_schema_constructor.go:23 runOverriddenSchemaConstructorFix
-fn run_overridden_schema_constructor_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAction> {
+fn remove_constructor(ctx: &mut ActionContext<'_, '_>, class: Node) {
     let sf = ctx.source_file;
-
-    let matches = analyze_overridden_schema_constructor(ctx.tp, sf);
-    for m in matches {
-        if !m.location.intersects(ctx.span) && !ctx.span.contained_by(m.location) {
-            continue;
-        }
-
-        let mut actions = Vec::new();
-
-        // _static action: Rewrite using the static 'new' pattern (only when body exists)
-        if m.has_body && constructor_supports_static_rewrite(m.constructor_node) {
-            if let Some(action) = ctx.new_fix_action(
-                "Rewrite using the static 'new' pattern".to_string(),
-                |tracker| {
-                    let new_method = static_new_method(tracker.node_factory(), m.constructor_node);
-                    tracker.replace_node(sf, m.constructor_node, new_method, None);
-                },
-            ) {
-                actions.push(action);
-            }
-        }
-
-        // _fix action: Remove the constructor override (always available)
-        if let Some(action) =
-            ctx.new_fix_action("Remove the constructor override".to_string(), |tracker| {
-                tracker.delete(sf, m.constructor_node);
-            })
-        {
-            actions.push(action);
-        }
-
-        return actions;
+    let constructor = overridden_constructor(ctx.tp, class);
+    if constructor.is_nil() || !ctx.touches(constructor) {
+        return;
     }
-
-    Vec::new()
+    let mut parameters = constructor.parameters().iter();
+    let has_properties =
+        parameters.any(|parameter| is_parameter_property_declaration(parameter, constructor));
+    if constructor.body().kind() == SyntaxKind::Block && !has_properties {
+        ctx.action("Rewrite using the static 'new' pattern", &mut |tracker| {
+            let new_method = static_new_method(tracker.node_factory(), constructor);
+            tracker.replace(constructor, new_method);
+        });
+    }
+    ctx.action("Remove the constructor override", &mut |tracker| {
+        tracker.delete(sf, constructor);
+    });
 }
 
 // Go: fixables/overridden_schema_constructor.go:41-108 (the _static action's Run)
@@ -65,8 +39,9 @@ fn run_overridden_schema_constructor_fix(ctx: &mut FixableContext<'_, '_>) -> Ve
 /// `return _this` ends the body.
 fn static_new_method(f: &NodeFactory, ctor: Node) -> Node {
     // Build a visitor that transforms super(...) calls and this keywords
-    let mut v = new_node_visitor(
-        |node: Node, v| {
+    let mut v = VisitWith {
+        factory: f,
+        visit: &|v, node| {
             // Replace super(...) expression statements with: const _this = new this(...)
             if node.kind() == SyntaxKind::ExpressionStatement {
                 let expr = node.expression();
@@ -97,12 +72,9 @@ fn static_new_method(f: &NodeFactory, ctor: Node) -> Node {
             if node.kind() == SyntaxKind::ThisKeyword {
                 return v.factory().new_identifier("_this");
             }
-            v.visit_each_child(node)
+            visit_each_child(v, node)
         },
-        Some(f),
-        NodeVisitorHooks::default(),
-        (),
-    );
+    };
 
     // Transform the constructor body
     let new_body = v.visit_node(ctor.body());
@@ -136,18 +108,4 @@ fn static_new_method(f: &NodeFactory, ctor: Node) -> Node {
         Node::NIL,
         new_block,
     )
-}
-
-// Go: fixables/overridden_schema_constructor.go:134 constructorSupportsStaticRewrite
-fn constructor_supports_static_rewrite(ctor_node: Node) -> bool {
-    let parameters = ctor_node.parameter_list();
-    if parameters.is_nil() {
-        return true;
-    }
-    for param_node in parameters.nodes().iter() {
-        if is_parameter_property_declaration(param_node, ctor_node) {
-            return false;
-        }
-    }
-    true
 }

@@ -1,13 +1,13 @@
 use crate::ls::lsutil::prelude::*;
 
 use crate::frontend::core_nodemodules::{
-    EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES, node_core_modules,
+    EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES, is_node_core_module,
 };
 use crate::gostd::unicode;
 
 // Port of Go `ls/lsutil/utilities.go`.
 
-// Go: ls/lsutil/utilities.go:15 ProbablyUsesSemicolons
+// Go: ls/lsutil/utilities.go:16 ProbablyUsesSemicolons
 // PORT: Go `visit` is a recursive closure over the counters. Here it is a
 // nested fn that takes them by reference.
 pub fn probably_uses_semicolons(file: Node) -> bool {
@@ -93,19 +93,14 @@ pub fn probably_uses_semicolons(file: Node) -> bool {
     with_semicolon * n_statements_to_observe > without_semicolon
 }
 
-// Go: ls/lsutil/utilities.go:77 ShouldUseUriStyleNodeCoreModules
+// Go: ls/lsutil/utilities.go:78 ShouldUseUriStyleNodeCoreModules
 pub fn should_use_uri_style_node_core_modules(
     file: Node,
     program: &crate::frontend::compiler::NewProgram,
 ) -> Tristate {
     for node in source_file_imports(file).iter() {
         let text = node.text();
-        if node_core_modules().get(text).copied().unwrap_or(false)
-            && !EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES
-                .get(text)
-                .copied()
-                .unwrap_or(false)
-        {
+        if is_node_core_module(text) && !EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&text) {
             if text.starts_with("node:") {
                 return Tristate::True;
             } else {
@@ -117,7 +112,49 @@ pub fn should_use_uri_style_node_core_modules(
     program.uses_uri_style_node_core_modules()
 }
 
-// Go: ls/lsutil/utilities.go:91 QuotePreferenceFromString
+// Go: ls/lsutil/utilities.go:95 EscapeString
+// EscapeString escapes s for the contents of a string literal delimited by
+// quoteChar. It also escapes comment terminators, so the literal is safe to
+// write anywhere, including in a JSDoc comment.
+pub fn escape_string(s: &str, quote_char: QuoteChar) -> String {
+    crate::printer::utilities::escape_string(s, quote_char).replace("*/", r"*\/")
+}
+
+// Go: ls/lsutil/utilities.go:100 QuoteString
+// QuoteString returns s as a string literal delimited by quoteChar.
+pub fn quote_string(s: &str, quote_char: QuoteChar) -> String {
+    format!(
+        "{}{}{}",
+        quote_char.0,
+        escape_string(s, quote_char),
+        quote_char.0
+    )
+}
+
+// Go: ls/lsutil/utilities.go:106 QuoteCharOfLiteral
+// QuoteCharOfLiteral returns the quote character delimiting a string literal
+// or a template literal without substitutions.
+pub fn quote_char_of_literal(node: Node) -> QuoteChar {
+    if node.kind() == SyntaxKind::NoSubstitutionTemplateLiteral {
+        return QuoteChar::BACKTICK;
+    }
+    if node.token_flags().intersects(TokenFlags::SINGLE_QUOTE) {
+        return QuoteChar::SINGLE_QUOTE;
+    }
+    QuoteChar::DOUBLE_QUOTE
+}
+
+impl QuotePreference {
+    // Go: ls/lsutil/utilities.go:116 QuoteChar
+    pub fn quote_char(self) -> QuoteChar {
+        if self == QuotePreference::SINGLE {
+            return QuoteChar::SINGLE_QUOTE;
+        }
+        QuoteChar::DOUBLE_QUOTE
+    }
+}
+
+// Go: ls/lsutil/utilities.go:123 QuotePreferenceFromString
 pub fn quote_preference_from_string(str: Node) -> QuotePreference {
     if str.token_flags().intersects(TokenFlags::SINGLE_QUOTE) {
         return QuotePreference::SINGLE;
@@ -125,7 +162,7 @@ pub fn quote_preference_from_string(str: Node) -> QuotePreference {
     QuotePreference::DOUBLE
 }
 
-// Go: ls/lsutil/utilities.go:98 GetQuotePreference
+// Go: ls/lsutil/utilities.go:130 GetQuotePreference
 pub fn get_quote_preference(source_file: Node, preferences: &UserPreferences) -> QuotePreference {
     if !preferences.quote_preference.0.is_empty() && preferences.quote_preference.0 != "auto" {
         if preferences.quote_preference.0 == "single" {
@@ -144,22 +181,19 @@ pub fn get_quote_preference(source_file: Node, preferences: &UserPreferences) ->
     QuotePreference::DOUBLE
 }
 
-// Go: ls/lsutil/utilities.go:115 ModuleSymbolToValidIdentifier
-// PORT: reading `moduleSymbol.Name` needs the symbol arena, so it is the
-// first parameter (as for Go `ast` functions that take a symbol).
+// Go: ls/lsutil/utilities.go:147 ModuleSymbolToValidIdentifier
 pub fn module_symbol_to_valid_identifier(
-    symbols: &SymbolArena,
     module_symbol: SymbolId,
     force_capitalize: bool,
 ) -> String {
-    let mut module_name = symbols.sym(module_symbol).name.as_str().to_string();
-    if let Some(ambient_module_name) = try_get_ambient_module_name_from_symbol_name(&module_name) {
-        module_name = ambient_module_name.to_string();
+    let mut module_name = module_symbol.name().as_str();
+    if let Some(ambient_module_name) = try_get_ambient_module_name_from_symbol_name(module_name) {
+        module_name = ambient_module_name;
     }
-    module_specifier_to_valid_identifier(&module_name, force_capitalize)
+    module_specifier_to_valid_identifier(module_name, force_capitalize)
 }
 
-// Go: ls/lsutil/utilities.go:123 ModuleSpecifierToValidIdentifier
+// Go: ls/lsutil/utilities.go:155 ModuleSpecifierToValidIdentifier
 // PORT: Go `[]rune(s)` turns invalid UTF-8 into U+FFFD; a Rust `&str` is
 // always valid, so `chars()` gives the same runes.
 pub fn module_specifier_to_valid_identifier(
@@ -205,7 +239,7 @@ pub fn module_specifier_to_valid_identifier(
     format!("_{res_string}")
 }
 
-// Go: ls/lsutil/utilities.go:158 IsNonContextualKeyword
+// Go: ls/lsutil/utilities.go:190 IsNonContextualKeyword
 pub fn is_non_contextual_keyword(token: SyntaxKind) -> bool {
     is_keyword_kind(token) && !is_contextual_keyword(token)
 }

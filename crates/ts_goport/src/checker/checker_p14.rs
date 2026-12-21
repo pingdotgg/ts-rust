@@ -14,7 +14,7 @@ use crate::diagnostics::Message;
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/checker.go:12370 tryGetThisTypeAt
+    // Go: checker/checker.go:12411 tryGetThisTypeAt
     pub fn try_get_this_type_at(&mut self, node: Node) -> TypeId {
         self.try_get_this_type_at_ex(
             node,
@@ -23,7 +23,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:12374 TryGetThisTypeAtEx
+    // Go: checker/checker.go:12415 TryGetThisTypeAtEx
     // PORT: exported and unexported Go methods share the snake name
     // `try_get_this_type_at_ex`, so the exported one gets `_exported`.
     pub fn try_get_this_type_at_ex_exported(
@@ -45,14 +45,13 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:12382 tryGetThisTypeAtEx
+    // Go: checker/checker.go:12423 tryGetThisTypeAtEx
     pub fn try_get_this_type_at_ex(
         &mut self,
         node: Node,
         include_global_this: bool,
-        container: Node,
+        mut container: Node,
     ) -> TypeId {
-        let mut container = container;
         if container.is_nil() {
             container = self.get_this_container(
                 node, false, /*includeArrowFunctions*/
@@ -84,7 +83,7 @@ impl Checker {
                 t = self.get_type_of_symbol(symbol);
             } else {
                 let declared = self.get_declared_type_of_symbol(symbol);
-                t = self.ty(declared).as_interface_type().this_type;
+                t = declared.as_interface_type().this_type();
             }
             return self.get_flow_type_of_reference(node, t);
         }
@@ -101,14 +100,13 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:12424 getThisContainer
+    // Go: checker/checker.go:12465 getThisContainer
     pub fn get_this_container(
         &self,
-        node: Node,
+        mut node: Node,
         include_arrow_functions: bool,
         include_class_computed_property_name: bool,
     ) -> Node {
-        let mut node = node;
         loop {
             node = node.parent();
             if node.is_nil() {
@@ -176,40 +174,29 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:12471 isInParameterInitializerBeforeContainingFunction
-    // PERF: parentname1. Each step reads the parent and its kind once
-    // through a view (`NodeRef`), as Go loads `node.Parent` and its `Kind`.
-    // The walk had 4 to 5 `parent()` reads per step, each a registry
-    // lookup (checkline1). The tests and their order are Go's.
-    pub fn is_in_parameter_initializer_before_containing_function(&self, node: Node) -> bool {
-        let mut node = NodeRef::new(node);
+    // Go: checker/checker.go:12512 isInParameterInitializerBeforeContainingFunction
+    pub fn is_in_parameter_initializer_before_containing_function(&self, mut node: Node) -> bool {
         let mut in_binding_initializer = false;
-        loop {
-            let parent = node.parent();
-            if parent.is_nil() {
-                break;
-            }
-            let parent_kind = parent.kind();
-            if is_function_like_kind(parent_kind) {
-                break;
-            }
-            if parent_kind == SyntaxKind::Parameter
-                && (in_binding_initializer || parent.initializer() == node.node())
+        let mut parent = node.parent();
+        while parent.is_some() && !is_function_like(parent) {
+            if is_parameter_declaration(parent)
+                && (in_binding_initializer || parent.initializer() == node)
             {
                 return true;
             }
 
-            if parent_kind == SyntaxKind::BindingElement && parent.initializer() == node.node() {
+            if is_binding_element(parent) && parent.initializer() == node {
                 in_binding_initializer = true;
             }
 
             node = parent;
+            parent = node.parent();
         }
 
         false
     }
 
-    // Go: checker/checker.go:12490 checkThisInStaticClassFieldInitializerInDecoratedClass
+    // Go: checker/checker.go:12531 checkThisInStaticClassFieldInitializerInDecoratedClass
     pub fn check_this_in_static_class_field_initializer_in_decorated_class(
         &mut self,
         this_expression: Node,
@@ -233,7 +220,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:12499 checkThisBeforeSuper
+    // Go: checker/checker.go:12540 checkThisBeforeSuper
     pub fn check_this_before_super(
         &mut self,
         node: Node,
@@ -257,7 +244,7 @@ impl Checker {
     // Check if the given class-declaration extends null then return true.
     // Otherwise, return false
     // @param classDecl a class declaration to check if it extends null
-    // Go: checker/checker.go:12516 classDeclarationExtendsNull
+    // Go: checker/checker.go:12557 classDeclarationExtendsNull
     pub fn class_declaration_extends_null(&mut self, class_decl: Node) -> bool {
         let class_symbol = self.get_symbol_of_declaration(class_decl);
         let class_instance_type = self.get_declared_type_of_symbol(class_symbol);
@@ -265,7 +252,7 @@ impl Checker {
         base_constructor_type == self.null_widening_type
     }
 
-    // Go: checker/checker.go:12523 checkAssertion
+    // Go: checker/checker.go:12564 checkAssertion
     pub fn check_assertion(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         if node.kind() == SyntaxKind::TypeAssertionExpression {
             let file = get_source_file_of_node(node);
@@ -313,16 +300,61 @@ impl Checker {
             }
             return self.get_regular_type_of_literal_type(expr_type);
         }
-        self.assertion_links.get(node).expr_type = expr_type;
+        let early = CheckMode::INFERENTIAL
+            | CheckMode::SKIP_CONTEXT_SENSITIVE
+            | CheckMode::SKIP_GENERIC_FUNCTIONS;
+        if self.has_frames() && check_mode.intersects(early) {
+            self.job
+                .early_assertion_types
+                .insert(lasting(node), expr_type);
+        } else {
+            if check_mode.intersects(CheckMode::FORCE_TUPLE) {
+                // The text of an error about an argument checks its elements again
+                // and makes tuples of the arrays. Who reads the signature of the
+                // call does not see that.
+                self.only_for_job();
+            }
+            self.job.assertion_types.insert(lasting(node), expr_type);
+            self.job.early_assertion_types.remove(&node);
+            if self.is_for_other_job(get_source_file_of_node(node)) {
+                let _ = self.set(AssertedType(node), expr_type);
+            }
+        }
         self.check_node_deferred(node);
         self.get_type_from_type_node(type_node)
     }
 
-    // Go: checker/checker.go:12551 checkAssertionDeferred
+    /// `call` has failed. Go checks some of its arguments not again, so an
+    /// assertion in them keeps the type of the first pass. Who reads the
+    /// signature does not see that type.
+    pub(crate) fn keep_early_assertions(&mut self, call: Node) {
+        if self.job.early_assertion_types.is_empty() {
+            return;
+        }
+        // The children of a JSX element are an argument too.
+        let is_jsx = is_jsx_opening_element(call);
+        let around = if is_jsx { call.parent() } else { call };
+        let early = &mut self.job.early_assertion_types;
+        let types = early.extract_if(|&node, _| is_node_descendant_of(node, around));
+        let types: Vec<_> = types.collect();
+        if !types.is_empty() {
+            self.job.assertion_types.extend(types);
+            self.only_for_job();
+        }
+    }
+
+    // Go: checker/checker.go:12592 checkAssertionDeferred
     pub fn check_assertion_deferred(&mut self, node: Node) {
         let type_node = node.type_();
-        let links_expr_type = self.assertion_links.get(node).expr_type;
-        let base = self.get_base_type_of_literal_type(links_expr_type);
+        let known = self.job.assertion_types.get(&node).copied();
+        // Not known: another job has computed the type of the assertion, and left
+        // the node to this one. The expression can have another type by now: that
+        // of `this` comes from the call around it.
+        let mut known = known.unwrap_or_else(|| self.get(AssertedType(node)));
+        if known.is_nil() {
+            known = self.check_expression(node.expression());
+        }
+        let base = self.get_base_type_of_literal_type(known);
         let expr_type = self.get_regular_type_of_object_literal(base);
         let target_type = self.get_type_from_type_node(type_node);
         if !self.is_error_type(target_type) {
@@ -342,7 +374,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:12567 checkBinaryExpression
+    // Go: checker/checker.go:12608 checkBinaryExpression
     pub fn check_binary_expression(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         self.check_binary_like_expression(
             node.left(),
@@ -353,7 +385,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:12572 checkBinaryLikeExpression
+    // Go: checker/checker.go:12613 checkBinaryLikeExpression
     // PORT: issue #99. Go checks each operand with checkExpressionEx, which
     // recurses for an operand that is a BinaryExpression (4 frames for each
     // level of a chain). A long chain overflows a small host stack (wasm).
@@ -483,11 +515,8 @@ impl Checker {
                 right_type = self.check_non_null_type(right_type, right);
                 // if a user tries to apply a bitwise operator to 2 boolean operands
                 // try and return them a helpful suggestion
-                if self.ty(left_type).flags.intersects(TypeFlags::BOOLEAN_LIKE)
-                    && self
-                        .ty(right_type)
-                        .flags
-                        .intersects(TypeFlags::BOOLEAN_LIKE)
+                if left_type.flags().intersects(TypeFlags::BOOLEAN_LIKE)
+                    && right_type.flags().intersects(TypeFlags::BOOLEAN_LIKE)
                 {
                     let suggested_operator = self.get_suggested_boolean_operator(operator);
                     if suggested_operator != SyntaxKind::Unknown {
@@ -562,7 +591,7 @@ impl Checker {
                         | SyntaxKind::GreaterThanGreaterThanEqualsToken
                         | SyntaxKind::GreaterThanGreaterThanGreaterThanToken
                         | SyntaxKind::GreaterThanGreaterThanGreaterThanEqualsToken => {
-                            let rhs_eval = (self.evaluate.clone())(self, right, right);
+                            let rhs_eval = self.evaluate(right, right);
                             if let Some(LiteralValue::Number(num_value)) = rhs_eval.value {
                                 if num_value.abs() >= crate::jsnum::Number::new(32.0) {
                                     // Elevate from suggestion to error within an enum member
@@ -768,7 +797,7 @@ impl Checker {
                     result_type = self.get_union_type_ex(
                         &[non_nullable, right_type],
                         UnionReduction::SUBTYPE,
-                        None,
+                        TypeAliasId::NIL,
                         TypeId::NIL,
                     );
                 }
@@ -787,7 +816,7 @@ impl Checker {
                     result_type = self.get_union_type_ex(
                         &[non_nullable, right_type],
                         UnionReduction::SUBTYPE,
-                        None,
+                        TypeAliasId::NIL,
                         TypeId::NIL,
                     );
                 }
@@ -831,15 +860,14 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:12788 checkDestructuringAssignment
+    // Go: checker/checker.go:12829 checkDestructuringAssignment
     pub fn check_destructuring_assignment(
         &mut self,
         node: Node,
-        source_type: TypeId,
+        mut source_type: TypeId,
         check_mode: CheckMode,
         right_is_this: bool,
     ) -> TypeId {
-        let mut source_type = source_type;
         let mut target;
         if is_shorthand_property_assignment(node) {
             let initializer = node.object_assignment_initializer();
@@ -883,7 +911,7 @@ impl Checker {
         self.check_reference_assignment(target, source_type, check_mode)
     }
 
-    // Go: checker/checker.go:12821 checkObjectLiteralAssignment
+    // Go: checker/checker.go:12862 checkObjectLiteralAssignment
     pub fn check_object_literal_assignment(
         &mut self,
         node: Node,
@@ -907,7 +935,7 @@ impl Checker {
     }
 
     // Note: If property cannot be a SpreadAssignment, then allProperties does not need to be provided
-    // Go: checker/checker.go:12833 checkObjectLiteralDestructuringPropertyAssignment
+    // Go: checker/checker.go:12874 checkObjectLiteralDestructuringPropertyAssignment
     pub fn check_object_literal_destructuring_property_assignment(
         &mut self,
         node: Node,
@@ -934,7 +962,7 @@ impl Checker {
                 let text = self.get_property_name_from_type(expr_type);
                 let prop = self.get_property_of_type(object_literal_type, &text);
                 if prop.is_some() {
-                    self.mark_property_as_referenced(prop, property, right_is_this);
+                    self.mark_property_as_referenced(prop, property, right_is_this, property);
                     self.check_property_accessibility(
                         property,
                         false, /*isSuper*/
@@ -955,7 +983,7 @@ impl Checker {
                 expr_type,
                 access_flags,
                 name,
-                None,
+                TypeAliasId::NIL,
             );
             let t = self.get_flow_type_of_destructuring(property, element_type);
             let mut expr = property;
@@ -984,7 +1012,7 @@ impl Checker {
                     }
                 }
             }
-            let object_literal_symbol = self.ty(object_literal_type).symbol;
+            let object_literal_symbol = object_literal_type.symbol();
             let t = self.get_rest_type(object_literal_type, &non_rest_names, object_literal_symbol);
             self.check_grammar_for_disallowed_trailing_comma(
                 all_properties,
@@ -1001,7 +1029,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:12884 checkArrayLiteralAssignment
+    // Go: checker/checker.go:12925 checkArrayLiteralAssignment
     pub fn check_array_literal_assignment(
         &mut self,
         node: Node,
@@ -1059,7 +1087,7 @@ impl Checker {
         source_type
     }
 
-    // Go: checker/checker.go:12904 checkArrayLiteralDestructuringElementAssignment
+    // Go: checker/checker.go:12945 checkArrayLiteralDestructuringElementAssignment
     pub fn check_array_literal_destructuring_element_assignment(
         &mut self,
         node: Node,
@@ -1090,7 +1118,7 @@ impl Checker {
                         index_type,
                         access_flags,
                         synthetic,
-                        None,
+                        TypeAliasId::NIL,
                     );
                     let element_type = if indexed.is_some() {
                         indexed
@@ -1155,7 +1183,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:12945 checkReferenceAssignment
+    // Go: checker/checker.go:12986 checkReferenceAssignment
     pub fn check_reference_assignment(
         &mut self,
         target: Node,
@@ -1186,7 +1214,7 @@ impl Checker {
         source_type
     }
 
-    // Go: checker/checker.go:12959 reportOperatorError
+    // Go: checker/checker.go:13000 reportOperatorError
     pub fn report_operator_error(
         &mut self,
         left_type: TypeId,
@@ -1238,7 +1266,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:12980 reportOperatorErrorUnless
+    // Go: checker/checker.go:13021 reportOperatorErrorUnless
     pub fn report_operator_error_unless(
         &mut self,
         left_type: TypeId,
@@ -1258,7 +1286,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:12986 getBaseTypesIfUnrelated
+    // Go: checker/checker.go:13027 getBaseTypesIfUnrelated
     pub fn get_base_types_if_unrelated(
         &mut self,
         left_type: TypeId,
@@ -1276,26 +1304,25 @@ impl Checker {
         (effective_left, effective_right)
     }
 
-    // Go: checker/checker.go:12998 checkAssignmentOperator
+    // Go: checker/checker.go:13039 checkAssignmentOperator
     pub fn check_assignment_operator(
         &mut self,
         left: Node,
         operator: SyntaxKind,
         right: Node,
-        left_type: TypeId,
+        mut left_type: TypeId,
         right_type: TypeId,
     ) {
-        let mut left_type = left_type;
         if is_assignment_operator(operator) {
             // We ignore assignments of undefined to CommonJS exports when there are multiple assignment declarations
             if is_declaration_node(left.parent())
                 && get_assignment_declaration_kind(left.parent())
                     == JSDeclarationKind::EXPORTS_PROPERTY
             {
-                let symbol = self.symbol_node_links.get(left).resolved_symbol;
+                let symbol = self.linked_symbol(left);
                 if symbol.is_some()
-                    && self.sym(symbol).declarations.len() > 1
-                    && self.ty(right_type).flags.intersects(TypeFlags::UNDEFINED)
+                    && symbol.declarations().len() > 1
+                    && right_type.flags().intersects(TypeFlags::UNDEFINED)
                 {
                     return;
                 }
@@ -1330,13 +1357,13 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:13024 bothAreBigIntLike
+    // Go: checker/checker.go:13065 bothAreBigIntLike
     pub fn both_are_big_int_like(&mut self, left: TypeId, right: TypeId) -> bool {
         self.is_type_assignable_to_kind(left, TypeFlags::BIG_INT_LIKE)
             && self.is_type_assignable_to_kind(right, TypeFlags::BIG_INT_LIKE)
     }
 
-    // Go: checker/checker.go:13028 getSuggestedBooleanOperator
+    // Go: checker/checker.go:13069 getSuggestedBooleanOperator
     pub fn get_suggested_boolean_operator(&self, operator: SyntaxKind) -> SyntaxKind {
         match operator {
             SyntaxKind::BarToken | SyntaxKind::BarEqualsToken => SyntaxKind::BarBarToken,
@@ -1350,7 +1377,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:13040 checkArithmeticOperandType
+    // Go: checker/checker.go:13081 checkArithmeticOperandType
     pub fn check_arithmetic_operand_type(
         &mut self,
         operand: Node,
@@ -1373,7 +1400,7 @@ impl Checker {
     }
 
     // Return true if there was no error, false if there was an error.
-    // Go: checker/checker.go:13053 checkForDisallowedESSymbolOperand
+    // Go: checker/checker.go:13094 checkForDisallowedESSymbolOperand
     pub fn check_for_disallowed_es_symbol_operand(
         &mut self,
         left: Node,
@@ -1402,7 +1429,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/checker.go:13068 checkNaNEquality
+    // Go: checker/checker.go:13109 checkNaNEquality
     pub fn check_na_n_equality(
         &mut self,
         error_node: Node,
@@ -1455,29 +1482,28 @@ impl Checker {
                 diag::Did_you_mean_0,
                 args![suggestion],
             )));
-            self.add_diagnostic(err);
+            self.add_diagnostic_then_related(err);
         }
     }
 
-    // Go: checker/checker.go:13094 isGlobalNaN
+    // Go: checker/checker.go:13135 isGlobalNaN
     pub fn is_global_na_n(&mut self, expr: Node) -> bool {
         if is_identifier(expr) && expr.text() == "NaN" {
-            let global_na_n_symbol = (self.get_global_na_n_symbol_or_nil.clone())(self);
+            let global_na_n_symbol = self.get_global_na_n_symbol_or_nil();
             return global_na_n_symbol.is_some()
                 && global_na_n_symbol == self.get_resolved_symbol(expr);
         }
         false
     }
 
-    // Go: checker/checker.go:13102 isTypeEqualityComparableTo
+    // Go: checker/checker.go:13143 isTypeEqualityComparableTo
     pub fn is_type_equality_comparable_to(&mut self, source: TypeId, target: TypeId) -> bool {
-        self.ty(target).flags.intersects(TypeFlags::NULLABLE)
-            || self.is_type_comparable_to(source, target)
+        target.flags().intersects(TypeFlags::NULLABLE) || self.is_type_comparable_to(source, target)
     }
 
-    // Go: checker/checker.go:13106 checkTruthinessOfType
+    // Go: checker/checker.go:13147 checkTruthinessOfType
     pub fn check_truthiness_of_type(&mut self, t: TypeId, node: Node) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::VOID) {
+        if t.flags().intersects(TypeFlags::VOID) {
             self.error(
                 node,
                 diag::An_expression_of_type_void_cannot_be_tested_for_truthiness,
@@ -1502,7 +1528,7 @@ impl Checker {
 
     // PORT: Go `type PredicateSemantics` and its consts live in `flags.rs`.
 
-    // Go: checker/checker.go:13127 getSyntacticTruthySemantics
+    // Go: checker/checker.go:13168 getSyntacticTruthySemantics
     pub fn get_syntactic_truthy_semantics(&mut self, node: Node) -> PredicateSemantics {
         let node = skip_outer_expressions(node, OuterExpressionKinds::OEK_ALL);
         match node.kind() {
@@ -1547,7 +1573,7 @@ impl Checker {
         PredicateSemantics::SOMETIMES
     }
 
-    // Go: checker/checker.go:13156 checkNullishCoalesceOperands
+    // Go: checker/checker.go:13197 checkNullishCoalesceOperands
     pub fn check_nullish_coalesce_operands(&mut self, left: Node, right: Node) {
         if is_binary_expression(left.parent().parent()) {
             let grandparent_left = left.parent().parent().left();
@@ -1594,7 +1620,7 @@ impl Checker {
         self.check_nullish_coalesce_operand_left(left);
     }
 
-    // Go: checker/checker.go:13177 checkNullishCoalesceOperandLeft
+    // Go: checker/checker.go:13218 checkNullishCoalesceOperandLeft
     pub fn check_nullish_coalesce_operand_left(&mut self, left: Node) {
         let left_target = skip_outer_expressions(left, OuterExpressionKinds::OEK_ALL);
         let nullish_semantics = self.get_syntactic_nullishness_semantics(left_target);
@@ -1615,16 +1641,15 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:13189 getSyntacticNullishnessSemantics
+    // Go: checker/checker.go:13230 getSyntacticNullishnessSemantics
     // PORT: issue #99. Go recurses on the Right of `,` and `=` (a tail
     // call) and on the Left of `??` and `??=`, so a long `??` chain
     // recurses once for each level. Here both are a loop: `coalesce_rights`
     // keeps the Right of each `??` level on the way down, and the way up
     // combines them from the deepest level, as Go's returns do. The calls
     // with effects (`get_resolved_symbol`) come in Go's order.
-    pub fn get_syntactic_nullishness_semantics(&mut self, node: Node) -> PredicateSemantics {
+    pub fn get_syntactic_nullishness_semantics(&mut self, mut node: Node) -> PredicateSemantics {
         let mut coalesce_rights: Vec<Node> = Vec::new();
-        let mut node = node;
         let mut result = loop {
             node = skip_outer_expressions(node, OuterExpressionKinds::OEK_ALL);
             match node.kind() {
@@ -1695,7 +1720,7 @@ impl Checker {
     // does not have side effects.
     // The intent is to "smell test" an expression for correctness in positions where
     // its value is discarded (e.g. the left side of the comma operator).
-    // Go: checker/checker.go:13252 isSideEffectFree
+    // Go: checker/checker.go:13293 isSideEffectFree
     // PORT: issue #99. Go recurses on both operands of a BinaryExpression
     // (Left, then Right) and on both branches of a ConditionalExpression
     // (WhenTrue, then WhenFalse), so a long comma chain recurses once for
@@ -1704,8 +1729,7 @@ impl Checker {
     // ConditionalExpression checks its WhenTrue by a recursive call and the
     // loop goes on with its WhenFalse. The function has no effects, so the
     // result is Go's in any order.
-    pub fn is_side_effect_free(&self, node: Node) -> bool {
-        let mut node = node;
+    pub fn is_side_effect_free(&self, mut node: Node) -> bool {
         loop {
             node = skip_parentheses(node);
             match node.kind() {
@@ -1769,7 +1793,7 @@ impl Checker {
     }
 
     // Return true for "indirect calls", (i.e. `(0, x.f)(...)` or `(0, eval)(...)`), which prevents passing `this`.
-    // Go: checker/checker.go:13280 isIndirectCall
+    // Go: checker/checker.go:13321 isIndirectCall
     pub fn is_indirect_call(&self, node: Node) -> bool {
         let left = node.left();
         let right = node.right();
@@ -1782,7 +1806,7 @@ impl Checker {
             && (is_access_expression(right) || is_identifier(right) && right.text() == "eval")
     }
 
-    // Go: checker/checker.go:13288 checkInstanceOfExpression
+    // Go: checker/checker.go:13329 checkInstanceOfExpression
     pub fn check_instance_of_expression(
         &mut self,
         left: Node,
@@ -2055,7 +2079,7 @@ mod binary_chain_tests {
             let scope = crate::core::enter_program(Some(program));
             let file = program
                 .source_files()
-                .find(|file| file.info.file_name.ends_with(&format!("/{name}")))
+                .find(|file| file.info.file_name().ends_with(&format!("/{name}")))
                 .expect("the file is in the program")
                 .root;
             let mut checker = Box::new(Checker::new(0));
@@ -2163,11 +2187,17 @@ mod binary_chain_tests {
     /// References as operands, as in the issue. The flow analysis of each
     /// `v` walks back through the condition of each `v` before it, by
     /// recursion as in Go, up to Go's limit of 2000 (TS2563). That walk is
-    /// not in the binary frames: natively it needs about 650 B for each
-    /// level, about 1.3 MB at the limit. On 4 MiB the old bind (about 8.5
-    /// MB) overflowed.
+    /// not in the binary frames: a release build needs about 560 B for each
+    /// level, about 1.1 MB at the limit. On 4 MiB the old bind (about 8.5
+    /// MB) overflowed. A debug build needs about 3.6 KB for each level,
+    /// because each inlined copy of a node accessor has its own stack slots.
     #[test]
     fn logical_chains_of_references_reach_the_flow_limit() {
+        let stack = if cfg!(debug_assertions) {
+            16 << 20
+        } else {
+            4 << 20
+        };
         for (name, op) in [
             ("and.ts", " && "),
             ("or.ts", " || "),
@@ -2175,7 +2205,7 @@ mod binary_chain_tests {
         ] {
             let text = total(chain(20_000, op, &[]));
             assert_eq!(
-                check_on_a_stack(4 << 20, name, text),
+                check_on_a_stack(stack, name, text),
                 [format!("{name}(1,1): {TS2563}")],
                 "{name}"
             );

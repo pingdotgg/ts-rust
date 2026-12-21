@@ -1,121 +1,45 @@
-//! Port of Effect-TS/tsgo `internal/rules/catch_to_or_else_succeed.go`.
+// Go: internal/rules/catch_to_or_else_succeed.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// Go: rules.CatchToOrElseSucceed
-/// CatchToOrElseSucceed suggests using Effect.orElseSucceed instead of Effect.catch + Effect.succeed.
+/// CatchToOrElseSucceed suggests using Effect.orElseSucceed when a catch
+/// handler only returns Effect.succeed.
 pub static CATCH_TO_OR_ELSE_SUCCEED: Rule = Rule {
     name: "catchToOrElseSucceed",
-    group: "style",
-    description: "Suggests using Effect.orElseSucceed instead of Effect.catch + Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377095],
-    run: run_catch_to_or_else_succeed,
+    only: None,
+    check: Check::Steps(|ctx, step| {
+        if catch_to_or_else_succeed(ctx.tp, step).is_some() {
+            let name = catch_method_name(step.callee());
+            ctx.report_node(step.callee(), diag::Effect_orElseSucceed_expresses_the_same_recovery_more_directly_than_Effect_0_followed_by_Effect_succeed_effect_catchToOrElseSucceed, &[name]);
+        }
+    }),
 };
 
-fn run_catch_to_or_else_succeed(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_to_or_else_succeed(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_orElseSucceed_expresses_the_same_recovery_more_directly_than_Effect_0_followed_by_Effect_succeed_effect_catchToOrElseSucceed,
-            Vec::new(),
-            vec![m.catch_method_name.clone()],
-        ));
-    }
-    diags
+pub fn catch_to_or_else_succeed(tp: &mut TypeParser<'_>, step: Step) -> Option<Renamed> {
+    let call = caught_with(tp, step, LazyExpressionFlags::THUNK);
+    let argument = tp.argument_of(call, member!("succeed"));
+    argument.is_some().then_some(Renamed {
+        method: "orElseSucceed",
+        parts: [(call, argument), Default::default()],
+    })
 }
 
-// Go: rules.CatchToOrElseSucceedMatch
-/// CatchToOrElseSucceedMatch holds the AST nodes needed by both the diagnostic rule
-/// and the quick-fix for the catchToOrElseSucceed pattern.
-#[derive(Clone)]
-pub struct CatchToOrElseSucceedMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub callee: Node,
-    pub callee_name_node: Node,
-    pub catch_method_name: String,
-    pub succeed_call_expression: Node,
-    pub succeed_argument: Node,
+/// What the handler of the step `Effect.catch(handler)` or
+/// `Effect.catchAll(handler)` returns. Nil for another step.
+pub fn caught_with(tp: &mut TypeParser<'_>, step: Step, flags: LazyExpressionFlags) -> Node {
+    let callee = step.callee();
+    if tp.is_effect_api(callee, member!("catch")) || tp.is_effect_api(callee, member!("catchAll")) {
+        let handler = step.args().first().copied().unwrap_or(Node::NIL);
+        lazy_expression(handler, flags)
+    } else {
+        Node::NIL
+    }
 }
 
-// Go: rules.AnalyzeCatchToOrElseSucceed
-/// AnalyzeCatchToOrElseSucceed finds Effect.catch callbacks that ignore the error
-/// and return Effect.succeed, which can be simplified to Effect.orElseSucceed.
-pub fn analyze_catch_to_or_else_succeed(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<CatchToOrElseSucceedMatch> {
-    let mut matches = Vec::new();
-
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            if !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("catch"))
-                && !tp.is_node_reference_to_effect_module_api(
-                    transformation.callee,
-                    member!("catchAll"),
-                )
-            {
-                continue;
-            }
-
-            if transformation.args.is_empty() {
-                continue;
-            }
-
-            let Some(lazy) =
-                parse_lazy_expression(transformation.args[0], LazyExpressionFlags::THUNK)
-            else {
-                continue;
-            };
-
-            let expr = lazy.expression;
-            if expr.is_nil() || expr.kind() != SyntaxKind::CallExpression {
-                continue;
-            }
-            let call = expr;
-            if call.expression().is_nil() {
-                continue;
-            }
-
-            if !tp.is_node_reference_to_effect_module_api(call.expression(), member!("succeed")) {
-                continue;
-            }
-
-            let mut callee_name_node = Node::NIL;
-            let mut catch_method_name = "catch".to_string();
-            if transformation.callee.kind() == SyntaxKind::PropertyAccessExpression {
-                let prop = transformation.callee;
-                if prop.name().is_some() {
-                    callee_name_node = prop.name();
-                    catch_method_name = prop.name().text().to_string();
-                }
-            }
-
-            if call.arguments().len() < 1 {
-                continue;
-            }
-
-            matches.push(CatchToOrElseSucceedMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                callee: transformation.callee,
-                callee_name_node,
-                catch_method_name,
-                succeed_call_expression: expr,
-                succeed_argument: call.arguments().get(0),
-            });
-        }
-    }
-
-    matches
+/// The `catchAll` of the callee `Effect.catchAll`.
+pub fn catch_method_name(callee: Node) -> &'static str {
+    let name = method_of(callee);
+    if name.is_some() { name.text() } else { "catch" }
 }

@@ -37,7 +37,7 @@
 //!   `--listEmittedFiles`, `--noEmitOnError`, `--pretty`, ...). An unknown
 //!   option is TS5023 on stdout, exit 1.
 //!
-//! `.tsbuildinfo` is not written (see `perform_incremental_compilation` in
+//! `.tsbuildinfo` is not written (see `perform_compilation` in
 //! `execute::execute_tsc`).
 //!
 //! Exit codes are the tsc ones: 0, 1 when there are diagnostics and the
@@ -72,11 +72,8 @@ const UNPORTED_PREFIX: &str = "unported Go code";
 
 const USAGE: &str = "usage: goport_emit -p <tsconfig.json | project dir> --outDir <dir> [--writeRoot <dir>] [tsc options]";
 
-/// The opt-in `jemalloc` feature makes jemalloc the global allocator
-/// (see `goport.rs` `set_malloc_tunables`).
-#[cfg(all(feature = "jemalloc", not(windows)))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 fn main() {
     // Go: `System.SinceStart` counts from the process start.
@@ -408,8 +405,8 @@ impl ProgramLike for GuardedProgram {
     fn options(&self) -> &'static CompilerOptions {
         options()
     }
-    fn get_bind_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
-        guard(|| get_bind_diagnostics(file))
+    fn bind_source_files(&self) {
+        guard(bind_all);
     }
     fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
         guard(get_global_diagnostics)

@@ -12,7 +12,9 @@
 
 use crate::flags_macros::{go_enum, go_flags};
 use crate::frontend::prelude::*;
+use goport_cell::window::{self, WINDOW};
 
+use super::names::{FIRST, NameCache, Step, WORD_MASKS, first};
 use super::regexp::{RegExpParser, RegularExpressionFlags, char_code_to_reg_exp_flag};
 
 // Go: scanner/scanner.go:21 identifierVariant (ts#63996)
@@ -225,7 +227,6 @@ pub(crate) static TEXT_TO_KEYWORD: &[(&str, SyntaxKind)] = &[
     ("function", SyntaxKind::FunctionKeyword),
     ("get", SyntaxKind::GetKeyword),
     ("if", SyntaxKind::IfKeyword),
-    ("immediate", SyntaxKind::ImmediateKeyword),
     ("implements", SyntaxKind::ImplementsKeyword),
     ("import", SyntaxKind::ImportKeyword),
     ("in", SyntaxKind::InKeyword),
@@ -350,140 +351,74 @@ pub(crate) static TEXT_TO_PUNCTUATION: &[(&str, SyntaxKind)] = &[
     ("`", SyntaxKind::BacktickToken),
 ];
 
+/// The place in `KEYWORD_SLOTS` of a text with these bytes and this length.
+/// Each keyword has its own place. The factors come from a search, and
+/// `KEYWORD_SLOTS` does not compile when a new keyword needs other ones.
+const fn keyword_slot(first: u8, second: u8, last: u8, len: usize) -> usize {
+    let start = u16::from_le_bytes([first, second]) as u32;
+    ((start.wrapping_mul(0x94f27) >> 12) as usize + last as usize + len * 4) & 255
+}
+
+/// The index in `TEXT_TO_KEYWORD` of the one keyword that a text can be.
+static KEYWORD_SLOTS: [u8; 256] = {
+    let mut slots = [u8::MAX; 256];
+    let mut i = 0;
+    while i < TEXT_TO_KEYWORD.len() {
+        let text = TEXT_TO_KEYWORD[i].0.as_bytes();
+        let slot = keyword_slot(text[0], text[1], text[text.len() - 1], text.len());
+        assert!(slots[slot] == u8::MAX, "two keywords have one place");
+        assert!(text.len() <= 12, "`same_word` compares 12 bytes");
+        slots[slot] = i as u8;
+        i += 1;
+    }
+    slots
+};
+
 /// Go `textToKeyword[text]`. Returns `SyntaxKind::Unknown` (the Go zero
 /// value) on a miss.
-// PERF: a match on the length, then on the bytes, so a lookup does not hash
-// the text. It holds the same entries as `TEXT_TO_KEYWORD`
-// (`tests::text_to_keyword_matches_table` checks this). `crate::scanner_util`
-// uses it too.
+// PERF: one table read and one compare. A match on the bytes has fewer
+// instructions, but the processor guesses its branches wrong: it takes 1.4
+// times the cycles, and 5 KB of code. `crate::scanner_util` uses this too.
 pub(crate) fn text_to_keyword(text: &str) -> SyntaxKind {
-    use crate::astdata::SyntaxKind as K;
-    let b = text.as_bytes();
-    match b.len() {
-        2 => match b {
-            b"as" => K::AsKeyword,
-            b"do" => K::DoKeyword,
-            b"if" => K::IfKeyword,
-            b"in" => K::InKeyword,
-            b"is" => K::IsKeyword,
-            b"of" => K::OfKeyword,
-            _ => K::Unknown,
-        },
-        3 => match b {
-            b"any" => K::AnyKeyword,
-            b"for" => K::ForKeyword,
-            b"get" => K::GetKeyword,
-            b"let" => K::LetKeyword,
-            b"new" => K::NewKeyword,
-            b"out" => K::OutKeyword,
-            b"set" => K::SetKeyword,
-            b"try" => K::TryKeyword,
-            b"var" => K::VarKeyword,
-            _ => K::Unknown,
-        },
-        4 => match b {
-            b"case" => K::CaseKeyword,
-            b"else" => K::ElseKeyword,
-            b"enum" => K::EnumKeyword,
-            b"from" => K::FromKeyword,
-            b"null" => K::NullKeyword,
-            b"this" => K::ThisKeyword,
-            b"true" => K::TrueKeyword,
-            b"type" => K::TypeKeyword,
-            b"void" => K::VoidKeyword,
-            b"with" => K::WithKeyword,
-            _ => K::Unknown,
-        },
-        5 => match b {
-            b"async" => K::AsyncKeyword,
-            b"await" => K::AwaitKeyword,
-            b"break" => K::BreakKeyword,
-            b"catch" => K::CatchKeyword,
-            b"class" => K::ClassKeyword,
-            b"const" => K::ConstKeyword,
-            b"defer" => K::DeferKeyword,
-            b"false" => K::FalseKeyword,
-            b"infer" => K::InferKeyword,
-            b"keyof" => K::KeyOfKeyword,
-            b"never" => K::NeverKeyword,
-            b"super" => K::SuperKeyword,
-            b"throw" => K::ThrowKeyword,
-            b"using" => K::UsingKeyword,
-            b"while" => K::WhileKeyword,
-            b"yield" => K::YieldKeyword,
-            _ => K::Unknown,
-        },
-        6 => match b {
-            b"assert" => K::AssertKeyword,
-            b"bigint" => K::BigIntKeyword,
-            b"delete" => K::DeleteKeyword,
-            b"export" => K::ExportKeyword,
-            b"global" => K::GlobalKeyword,
-            b"import" => K::ImportKeyword,
-            b"module" => K::ModuleKeyword,
-            b"number" => K::NumberKeyword,
-            b"object" => K::ObjectKeyword,
-            b"public" => K::PublicKeyword,
-            b"return" => K::ReturnKeyword,
-            b"source" => K::SourceKeyword,
-            b"static" => K::StaticKeyword,
-            b"string" => K::StringKeyword,
-            b"switch" => K::SwitchKeyword,
-            b"symbol" => K::SymbolKeyword,
-            b"typeof" => K::TypeOfKeyword,
-            b"unique" => K::UniqueKeyword,
-            _ => K::Unknown,
-        },
-        7 => match b {
-            b"asserts" => K::AssertsKeyword,
-            b"boolean" => K::BooleanKeyword,
-            b"declare" => K::DeclareKeyword,
-            b"default" => K::DefaultKeyword,
-            b"extends" => K::ExtendsKeyword,
-            b"finally" => K::FinallyKeyword,
-            b"package" => K::PackageKeyword,
-            b"private" => K::PrivateKeyword,
-            b"require" => K::RequireKeyword,
-            b"unknown" => K::UnknownKeyword,
-            _ => K::Unknown,
-        },
-        8 => match b {
-            b"abstract" => K::AbstractKeyword,
-            b"accessor" => K::AccessorKeyword,
-            b"continue" => K::ContinueKeyword,
-            b"debugger" => K::DebuggerKeyword,
-            b"function" => K::FunctionKeyword,
-            b"override" => K::OverrideKeyword,
-            b"readonly" => K::ReadonlyKeyword,
-            _ => K::Unknown,
-        },
-        9 => match b {
-            b"immediate" => K::ImmediateKeyword,
-            b"interface" => K::InterfaceKeyword,
-            b"intrinsic" => K::IntrinsicKeyword,
-            b"namespace" => K::NamespaceKeyword,
-            b"protected" => K::ProtectedKeyword,
-            b"satisfies" => K::SatisfiesKeyword,
-            b"undefined" => K::UndefinedKeyword,
-            _ => K::Unknown,
-        },
-        10 => match b {
-            b"implements" => K::ImplementsKeyword,
-            b"instanceof" => K::InstanceOfKeyword,
-            _ => K::Unknown,
-        },
-        11 => match b {
-            b"constructor" => K::ConstructorKeyword,
-            _ => K::Unknown,
-        },
-        _ => K::Unknown,
+    let text = text.as_bytes();
+    let (&[first, second, ..], &[.., last]) = (text, text) else {
+        return SyntaxKind::Unknown;
+    };
+    let slot = keyword_slot(first, second, last, text.len());
+    match TEXT_TO_KEYWORD.get(KEYWORD_SLOTS[slot] as usize) {
+        Some(&(keyword, kind)) if same_word(keyword.as_bytes(), text) => kind,
+        _ => SyntaxKind::Unknown,
     }
+}
+
+/// `a == b` for a keyword and a text, of 2 to 12 bytes.
+// PERF: two or three words of 4 bytes, not a call of `memcmp`.
+#[inline]
+fn same_word(a: &[u8], b: &[u8]) -> bool {
+    /// The 4 bytes at `at`.
+    #[inline]
+    fn word(text: &[u8], at: usize) -> u32 {
+        match text[at..] {
+            [a, b, c, d, ..] => u32::from_le_bytes([a, b, c, d]),
+            _ => 0,
+        }
+    }
+    let len = a.len();
+    if len != b.len() {
+        return false;
+    }
+    if len < 4 {
+        return a[0] == b[0] && a[1] == b[1] && a[len - 1] == b[len - 1];
+    }
+    word(a, 0) == word(b, 0)
+        && word(a, len - 4) == word(b, len - 4)
+        && (len <= 8 || word(a, 4) == word(b, 4))
 }
 
 /// Go `kind, ok := textToToken[text]`.
 pub(crate) fn text_to_token(text: &str) -> Option<SyntaxKind> {
-    static MAP: std::sync::OnceLock<FxHashMap<&'static str, SyntaxKind>> =
-        std::sync::OnceLock::new();
+    static MAP: goport_cell::once::OnceLock<FxHashMap<&'static str, SyntaxKind>> =
+        goport_cell::once::OnceLock::new();
     MAP.get_or_init(|| {
         let mut m: FxHashMap<&'static str, SyntaxKind> =
             TEXT_TO_PUNCTUATION.iter().copied().collect();
@@ -519,8 +454,10 @@ pub struct ScannerState<'a> {
     pub token_start: i32,
     /// Kind of current token
     pub token: SyntaxKind,
-    /// Parsed value of current token
-    pub token_value: &'a str,
+    /// Parsed value of current token, when `token_name` is empty
+    pub(crate) token_value: &'a str,
+    /// The value of an identifier or a keyword of `scan_short`.
+    pub(crate) token_name: Name,
     /// Flags for current token
     pub token_flags: TokenFlags,
     pub comment_directives_len: usize,
@@ -536,6 +473,7 @@ impl Default for ScannerState<'_> {
             token_start: 0,
             token: SyntaxKind::Unknown,
             token_value: "",
+            token_name: Name::EMPTY,
             token_flags: TokenFlags::NONE,
             comment_directives_len: 0,
             skip_js_doc_leading_asterisks: 0,
@@ -568,14 +506,11 @@ pub struct Scanner<'a> {
 
     pub(crate) comment_directives: Vec<CommentDirective>,
 
-    /// True when the caller of `set_text` found no `GO_STRING_MARKER` in
-    /// the text (`set_text_has_no_go_string_marker`). Every slice of such a
-    /// text is its own value form, so a string token value needs no
-    /// `go_value` scan. `set_text` makes it false.
-    pub(crate) text_has_no_go_string_marker: bool,
+    /// The scanner of a parser gives names to identifiers.
+    pub names: Option<NameCache>,
 }
 
-// Go: scanner/scanner.go:225 defaultScanner
+// Go: scanner/scanner.go:270 defaultScanner
 pub(crate) fn default_scanner<'a>() -> Scanner<'a> {
     // Using a function rather than a global is intentional; this function is
     // inlined as pure code (zeroing + moves), whereas a global requires write
@@ -592,17 +527,17 @@ pub(crate) fn default_scanner<'a>() -> Scanner<'a> {
         hex_number_cache: FxHashMap::default(),
         hex_digit_cache: FxHashMap::default(),
         comment_directives: Vec::new(),
-        text_has_no_go_string_marker: false,
+        names: None,
     }
 }
 
-// Go: scanner/scanner.go:232 NewScanner
+// Go: scanner/scanner.go:277 NewScanner
 pub fn new_scanner<'a>() -> Scanner<'a> {
     default_scanner()
 }
 
 impl<'a> Scanner<'a> {
-    // Go: scanner/scanner.go:237 Reset
+    // Go: scanner/scanner.go:282 Reset
     pub fn reset(&mut self) {
         let number_cache = cleared(std::mem::take(&mut self.number_cache));
         let hex_number_cache = cleared(std::mem::take(&mut self.hex_number_cache));
@@ -614,53 +549,67 @@ impl<'a> Scanner<'a> {
     }
 }
 
-// Go: scanner/scanner.go:247 cleared
+// Go: scanner/scanner.go:292 cleared
 pub(crate) fn cleared<K, V>(mut m: FxHashMap<K, V>) -> FxHashMap<K, V> {
     m.clear();
     m
 }
 
 impl<'a> Scanner<'a> {
-    // Go: scanner/scanner.go:252 Text
+    // Go: scanner/scanner.go:297 Text
     pub fn text(&self) -> &'a str {
         self.text
     }
 
-    // Go: scanner/scanner.go:256 Token
+    // Go: scanner/scanner.go:301 Token
     pub fn token(&self) -> SyntaxKind {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:260 TokenFlags
+    // Go: scanner/scanner.go:305 TokenFlags
     pub fn token_flags(&self) -> TokenFlags {
         self.scanner_state.token_flags
     }
 
-    // Go: scanner/scanner.go:264 TokenFullStart
+    // Go: scanner/scanner.go:309 TokenFullStart
     pub fn token_full_start(&self) -> i32 {
         self.scanner_state.full_start_pos
     }
 
-    // Go: scanner/scanner.go:268 TokenStart
+    // Go: scanner/scanner.go:313 TokenStart
     pub fn token_start(&self) -> i32 {
         self.scanner_state.token_start
     }
 
-    // Go: scanner/scanner.go:272 TokenEnd
+    // Go: scanner/scanner.go:317 TokenEnd
     pub fn token_end(&self) -> i32 {
         self.scanner_state.pos
     }
 
-    // Go: scanner/scanner.go:276 TokenText
+    // Go: scanner/scanner.go:321 TokenText
     // PORT: a slice of the text (`'a`), like the Go substring, so a caller
     // can keep it after the next scan.
     pub fn token_text(&self) -> &'a str {
         &self.text[self.scanner_state.token_start as usize..self.scanner_state.pos as usize]
     }
 
-    // Go: scanner/scanner.go:280 TokenValue
+    // Go: scanner/scanner.go:325 TokenValue
     pub fn token_value(&self) -> &'a str {
-        self.scanner_state.token_value
+        if self.scanner_state.token_name.is_empty() {
+            self.scanner_state.token_value
+        } else {
+            self.scanner_state.token_name.as_str()
+        }
+    }
+
+    /// The interned `token_value`.
+    #[inline]
+    pub fn token_value_name(&self) -> Name {
+        if self.scanner_state.token_name.is_empty() {
+            Name::from(self.scanner_state.token_value)
+        } else {
+            self.scanner_state.token_name
+        }
     }
 
     /// Go `s.text[start:end]` as a token value. A slice of the text needs
@@ -671,32 +620,38 @@ impl<'a> Scanner<'a> {
     }
 
     /// Go `s.tokenValue = value`.
-    // PORT: interns the value; see `intern_token_value`.
-    pub(crate) fn set_token_value(&mut self, value: &str) {
-        self.scanner_state.token_value = intern_token_value(value);
+    pub(crate) fn put_token_value(&mut self, value: &'a str) {
+        self.scanner_state.token_value = value;
+        self.scanner_state.token_name = Name::EMPTY;
     }
 
-    // Go: scanner/scanner.go:284 TokenRange
+    /// `put_token_value` of a text that is not part of the scanned text.
+    // PORT: interns the value; see `intern_token_value`.
+    pub(crate) fn set_token_value(&mut self, value: &str) {
+        self.put_token_value(intern_token_value(value));
+    }
+
+    // Go: scanner/scanner.go:329 TokenRange
     pub fn token_range(&self) -> TextRange {
         TextRange::new(self.scanner_state.token_start, self.scanner_state.pos)
     }
 
-    // Go: scanner/scanner.go:288 CommentDirectives
+    // Go: scanner/scanner.go:333 CommentDirectives
     pub fn comment_directives(&self) -> &[CommentDirective] {
         &self.comment_directives[..self.scanner_state.comment_directives_len]
     }
 
-    // Go: scanner/scanner.go:292 Mark
+    // Go: scanner/scanner.go:337 Mark
     pub fn mark(&self) -> ScannerState<'a> {
         self.scanner_state
     }
 
-    // Go: scanner/scanner.go:296 Rewind
+    // Go: scanner/scanner.go:341 Rewind
     pub fn rewind(&mut self, state: ScannerState<'a>) {
         self.scanner_state = state;
     }
 
-    // Go: scanner/scanner.go:300 ResetPos
+    // Go: scanner/scanner.go:345 ResetPos
     pub fn reset_pos(&mut self, pos: i32) {
         if pos < 0 {
             panic!("Cannot reset token state to negative position");
@@ -706,15 +661,15 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token_start = pos;
     }
 
-    // Go: scanner/scanner.go:309 ResetTokenState
+    // Go: scanner/scanner.go:354 ResetTokenState
     pub fn reset_token_state(&mut self, pos: i32) {
         self.reset_pos(pos);
         self.scanner_state.token = SyntaxKind::Unknown;
-        self.scanner_state.token_value = "";
+        self.put_token_value("");
         self.scanner_state.token_flags = TokenFlags::NONE;
     }
 
-    // Go: scanner/scanner.go:316 SetSkipJSDocLeadingAsterisks
+    // Go: scanner/scanner.go:361 SetSkipJSDocLeadingAsterisks
     pub fn set_skip_js_doc_leading_asterisks(&mut self, skip: bool) {
         if skip {
             self.scanner_state.skip_js_doc_leading_asterisks += 1;
@@ -723,61 +678,61 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:324 SetSkipTrivia
+    // Go: scanner/scanner.go:369 SetSkipTrivia
     pub fn set_skip_trivia(&mut self, skip: bool) {
         self.skip_trivia = skip;
     }
 
-    // Go: scanner/scanner.go:328 HasUnicodeEscape
+    // Go: scanner/scanner.go:373 HasUnicodeEscape
     pub fn has_unicode_escape(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::UNICODE_ESCAPE)
     }
 
-    // Go: scanner/scanner.go:332 HasExtendedUnicodeEscape
+    // Go: scanner/scanner.go:377 HasExtendedUnicodeEscape
     pub fn has_extended_unicode_escape(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::EXTENDED_UNICODE_ESCAPE)
     }
 
-    // Go: scanner/scanner.go:336 HasPrecedingLineBreak
+    // Go: scanner/scanner.go:381 HasPrecedingLineBreak
     pub fn has_preceding_line_break(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_LINE_BREAK)
     }
 
-    // Go: scanner/scanner.go:340 HasPrecedingJSDocComment
+    // Go: scanner/scanner.go:385 HasPrecedingJSDocComment
     pub fn has_preceding_js_doc_comment(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_COMMENT)
     }
 
-    // Go: scanner/scanner.go:344 HasPrecedingJSDocLeadingAsterisks
+    // Go: scanner/scanner.go:389 HasPrecedingJSDocLeadingAsterisks
     pub fn has_preceding_js_doc_leading_asterisks(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_LEADING_ASTERISKS)
     }
 
-    // Go: scanner/scanner.go:348 HasPrecedingJSDocWithDeprecatedTag
+    // Go: scanner/scanner.go:393 HasPrecedingJSDocWithDeprecatedTag
     pub fn has_preceding_js_doc_with_deprecated_tag(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_WITH_DEPRECATED)
     }
 
-    // Go: scanner/scanner.go:352 HasPrecedingJSDocWithSeeOrLink
+    // Go: scanner/scanner.go:397 HasPrecedingJSDocWithSeeOrLink
     pub fn has_preceding_js_doc_with_see_or_link(&self) -> bool {
         self.scanner_state
             .token_flags
             .intersects(TokenFlags::PRECEDING_JS_DOC_WITH_SEE_OR_LINK)
     }
 
-    // Go: scanner/scanner.go:358 scanJSDocCommentForTags
+    // Go: scanner/scanner.go:403 scanJSDocCommentForTags
     // scanJSDocCommentForTags scans a JSDoc comment for @deprecated, @see, and @link tags,
     // setting the appropriate token flags. Called during scanning when a JSDoc comment is detected.
     // PORT: Go takes `commentText string` (a slice of `s.text`). This takes the
@@ -813,7 +768,7 @@ impl<'a> Scanner<'a> {
     }
 }
 
-// Go: scanner/scanner.go:380 hasJSDocTag
+// Go: scanner/scanner.go:425 hasJSDocTag
 // hasJSDocTag reports whether text starts with one of the given tag names followed
 // by a valid JSDoc tag terminator (whitespace, '}', '*', or end-of-string).
 pub(crate) fn has_js_doc_tag(text: &str, tags: &[&str]) -> bool {
@@ -833,40 +788,29 @@ pub(crate) fn has_js_doc_tag(text: &str, tags: &[&str]) -> bool {
 }
 
 impl<'a> Scanner<'a> {
-    // Go: scanner/scanner.go:396 SetText
+    // Go: scanner/scanner.go:441 SetText
     pub fn set_text(&mut self, text: &'a str) {
         self.text = text;
         self.end = self.text.len() as i32;
         self.scanner_state = ScannerState::default();
-        self.text_has_no_go_string_marker = false;
     }
 
-    /// Tells the scanner that the text of the last `set_text` holds no
-    /// `GO_STRING_MARKER` (`contains_go_string_marker`), so its string
-    /// token values are slices of the text with no `go_value` scan.
-    // PERF: parsefast2. Go uses the slice as is. The parser checks its
-    // whole text once; other scanners keep the scan of each value.
-    pub fn set_text_has_no_go_string_marker(&mut self, value: bool) {
-        debug_assert!(!value || !crate::scanner_util::contains_go_string_marker(self.text));
-        self.text_has_no_go_string_marker = value;
-    }
-
-    // Go: scanner/scanner.go:402 SetOnError
+    // Go: scanner/scanner.go:447 SetOnError
     pub fn set_on_error(&mut self, error_callback: Option<ErrorCallback>) {
         self.on_error = error_callback;
     }
 
-    // Go: scanner/scanner.go:406 SetLanguageVariant
+    // Go: scanner/scanner.go:451 SetLanguageVariant
     pub fn set_language_variant(&mut self, language_variant: LanguageVariant) {
         self.language_variant = language_variant;
     }
 
-    // Go: scanner/scanner.go:410 SetScriptTarget
+    // Go: scanner/scanner.go:455 SetScriptTarget
     pub fn set_script_target(&mut self, script_target: ScriptTarget) {
         self.script_target = script_target;
     }
 
-    // Go: scanner/scanner.go:414 languageVersion
+    // Go: scanner/scanner.go:459 languageVersion
     pub(crate) fn language_version(&self) -> ScriptTarget {
         if self.script_target == ScriptTarget::NONE {
             return ScriptTarget::LATEST;
@@ -874,12 +818,12 @@ impl<'a> Scanner<'a> {
         self.script_target
     }
 
-    // Go: scanner/scanner.go:421 error
+    // Go: scanner/scanner.go:466 error
     pub(crate) fn error(&mut self, diagnostic: &'static crate::diagnostics::Message) {
         self.error_at(diagnostic, self.scanner_state.pos, 0, Vec::new());
     }
 
-    // Go: scanner/scanner.go:425 errorAt
+    // Go: scanner/scanner.go:470 errorAt
     pub(crate) fn error_at(
         &mut self,
         diagnostic: &'static crate::diagnostics::Message,
@@ -892,7 +836,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:434 char
+    // Go: scanner/scanner.go:479 char
     // NOTE: even though this returns a rune, it only decodes the current byte.
     // It must be checked against utf8.RuneSelf to verify that a call to charAndSize
     // is not needed.
@@ -908,7 +852,7 @@ impl<'a> Scanner<'a> {
         -1
     }
 
-    // Go: scanner/scanner.go:442 charAt
+    // Go: scanner/scanner.go:487 charAt
     // NOTE: this returns a rune, but only decodes the byte at the offset.
     #[inline]
     pub(crate) fn char_at(&self, offset: i32) -> i32 {
@@ -921,7 +865,7 @@ impl<'a> Scanner<'a> {
         -1
     }
 
-    // Go: scanner/scanner.go:449 charAndSize
+    // Go: scanner/scanner.go:494 charAndSize
     pub(crate) fn char_and_size(&mut self) -> (i32, i32) {
         // Fast path: a single ASCII byte. The vast majority of source bytes are
         // ASCII; handling them here avoids constructing a string slice header and
@@ -936,30 +880,44 @@ impl<'a> Scanner<'a> {
     }
 
     /// The position of the first `*/` at or after `pos`, and the position
-    /// after the last line break before it, when the text up to it is
-    /// ASCII. `None` sends the multi-line comment scan to its byte loop.
+    /// after the last line break before it. `None` sends the multi-line
+    /// comment scan to its byte loop: the text up to the `*/` is not ASCII,
+    /// or it is near the end.
     fn ascii_comment_end(&self) -> Option<(i32, Option<i32>)> {
+        let bytes = self.text.as_bytes();
         let start = self.scanner_state.pos as usize;
-        let bytes = &self.text.as_bytes()[start..self.end as usize];
-        let close = memchr::memmem::find(bytes, b"*/")?;
-        let body = &bytes[..close];
-        if !body.is_ascii() {
-            return None;
+        let mut pos = start;
+        let mut line_start = None;
+        loop {
+            let word = window::read(bytes, pos)?;
+            let mut slashes = window::find(word, [b'/']);
+            let mut before = u32::MAX;
+            let mut close = None;
+            while slashes != 0 {
+                let i = slashes.trailing_zeros();
+                let slash = pos + i as usize;
+                if slash > start && bytes[slash - 1] == b'*' {
+                    before = (1 << i) - 1;
+                    close = Some(slash as i32 - 1);
+                    break;
+                }
+                slashes &= slashes - 1;
+            }
+            if window::non_ascii(word) & before != 0 {
+                return None;
+            }
+            let lines = window::find(word, [b'\n', b'\r']) & before;
+            if lines != 0 {
+                line_start = Some((pos + 32 - lines.leading_zeros() as usize) as i32);
+            }
+            if let Some(close) = close {
+                return Some((close, line_start));
+            }
+            pos += WINDOW;
         }
-        let line_start = memchr::memrchr2(b'\n', b'\r', body).map(|i| (start + i + 1) as i32);
-        Some(((start + close) as i32, line_start))
     }
 
-    /// The length of the single-line comment body at `pos`, up to the next
-    /// `\n` or `\r` or the end, when that body is ASCII. `None` sends the
-    /// single-line comment scan to its byte loop.
-    fn ascii_line_comment_len(&self) -> Option<i32> {
-        let rest = &self.text.as_bytes()[self.scanner_state.pos as usize..self.end as usize];
-        let body = &rest[..memchr::memchr2(b'\n', b'\r', rest).unwrap_or(rest.len())];
-        body.is_ascii().then_some(body.len() as i32)
-    }
-
-    // Go: scanner/scanner.go:464 scanASCIIWhile
+    // Go: scanner/scanner.go:518 scanASCIIWhile
     // scanASCIIWhile advances s.pos over the longest run of ASCII bytes for which
     // pred returns true. It stops at end-of-text, the first non-ASCII byte, or the
     // first byte where pred is false.
@@ -992,10 +950,240 @@ impl<'a> Scanner<'a> {
         scan_conflict_marker_trivia(text, self.scanner_state.pos as usize, Some(&mut report)) as i32
     }
 
-    // Go: scanner/scanner.go:477 Scan
+    // Go: scanner/scanner.go:531 Scan
     pub fn scan(&mut self) -> SyntaxKind {
+        let step = self.scan_first();
+        self.scan_rest(step)
+    }
+
+    /// The first step of `scan`. `scan_rest` gives the token.
+    // PERF: it has no call, so the parser can inline it and needs no stack
+    // for it. It reads about 80% of the tokens.
+    #[inline(always)]
+    pub(crate) fn scan_first(&mut self) -> Step {
         self.scanner_state.full_start_pos = self.scanner_state.pos;
         self.scanner_state.token_flags = TokenFlags::NONE;
+        self.scan_short()
+    }
+
+    #[inline]
+    pub(crate) fn scan_rest(&mut self, step: Step) -> SyntaxKind {
+        let token = match step {
+            Step::Token(token) => return token,
+            Step::Name(start) => self.scan_name(start as usize),
+            Step::Other => None,
+        };
+        token.unwrap_or_else(|| self.scan_any())
+    }
+
+    /// Reads one of the most frequent tokens of a parser: a name (also a
+    /// keyword) or a single byte, after one blank, or a line break and the
+    /// blanks after it.
+    #[inline(always)]
+    fn scan_short(&mut self) -> Step {
+        let Some(names) = &self.names else {
+            return Step::Other;
+        };
+        let bytes = self.text.as_bytes();
+        let mut start = self.scanner_state.pos.cast_unsigned();
+        // PERF: one bounds check for all bytes of the token.
+        let Some(mut head) = window::read_two(bytes, start) else {
+            return Step::Other;
+        };
+        let mut byte = head[0];
+        let mut blank = 0;
+        if byte == b'\n' || byte == b'\r' {
+            self.scanner_state.token_flags |= TokenFlags::PRECEDING_LINE_BREAK;
+            start = window::skip_blanks(bytes, start as usize + 1) as u32;
+            head = match window::read_two(bytes, start) {
+                Some(head) => head,
+                None => return Step::Other,
+            };
+            byte = head[0];
+        } else {
+            // PERF: an add, no branch: one blank or none is as good as random.
+            blank = usize::from(byte == b' ');
+            byte = head[blank];
+            start += blank as u32;
+        }
+        let kind = FIRST[usize::from(byte)];
+        if kind == first::NAME {
+            let word = window::at(head, blank);
+            let len = window::name_len(word);
+            if len >= WINDOW {
+                return Step::Name(start);
+            }
+            // Go: `ch < utf8.RuneSelf && ch != '\\'`.
+            let next = head[blank + len];
+            if next >= 0x80 || next == b'\\' {
+                return Step::Other;
+            }
+            let (lo, hi) = WORD_MASKS[len];
+            let Some(name) = names.short(word as u64 & lo, (word >> 64) as u64 & hi) else {
+                return Step::Name(start);
+            };
+            self.scanner_state.token_start = start.cast_signed();
+            self.scanner_state.pos = (start + len as u32).cast_signed();
+            self.scanner_state.token = name.kind;
+            self.scanner_state.token_name = name.name;
+            return Step::Token(name.kind);
+        }
+        let mut kind = SyntaxKind(u16::from(kind));
+        if kind.0 <= u16::from(first::DOT) {
+            let next = head[blank + 1];
+            if byte != b'.' || next == b'.' || next.is_ascii_digit() {
+                self.scanner_state.pos = start.cast_signed();
+                return Step::Other;
+            }
+            kind = SyntaxKind::DotToken;
+        }
+        self.scanner_state.token_start = start.cast_signed();
+        self.scanner_state.pos = start.cast_signed() + 1;
+        self.scanner_state.token = kind;
+        Step::Token(kind)
+    }
+
+    /// The first two bytes of the next token, for a look-ahead that they
+    /// answer. The first one is 0 when only a scan can tell the token: at a
+    /// `/` (it can start a comment), an escape, a byte that is not ASCII, two
+    /// bytes that can start a conflict marker, a `*` in JSDoc (no token at the
+    /// start of a line) or the end.
+    // PERF: no token is read two times and no state is saved.
+    #[inline]
+    pub(crate) fn peek(&self) -> [u8; 2] {
+        self.peek_at(self.scanner_state.pos as usize)
+    }
+
+    /// `peek` for the token after the next one, when that is a name.
+    pub(crate) fn peek_after_name(&self) -> [u8; 2] {
+        let bytes = self.text.as_bytes();
+        let start = window::skip_blanks(bytes, self.scanner_state.pos as usize);
+        match window::read(bytes, start) {
+            Some(word) if FIRST[usize::from(word as u8)] == first::NAME => {
+                self.peek_at(start + window::name_len(word))
+            }
+            _ => [0; 2],
+        }
+    }
+
+    #[inline]
+    fn peek_at(&self, pos: usize) -> [u8; 2] {
+        let bytes = self.text.as_bytes();
+        let pos = window::skip_blanks(bytes, pos);
+        let byte = |pos| bytes.get(pos).map_or(0, |&byte| byte);
+        match byte(pos) {
+            b'/' | b'\\' | 0x80.. => [0; 2],
+            b'*' if self.scanner_state.skip_js_doc_leading_asterisks != 0 => [0; 2],
+            first @ (b'<' | b'=' | b'>' | b'|') if byte(pos + 1) == first => [0; 2],
+            first => [first, byte(pos + 1)],
+        }
+    }
+
+    /// `scan` after a comment. `None`: `scan_any` reads the token.
+    #[inline(never)]
+    fn scan_after_comment(&mut self) -> Option<SyntaxKind> {
+        match self.scan_short() {
+            Step::Token(token) => Some(token),
+            Step::Name(start) => self.scan_name(start as usize),
+            Step::Other => None,
+        }
+    }
+
+    /// Reads the name at `start`, whose first byte is `first::NAME`. `None`
+    /// when it is not all ASCII, has an escape or is near the end of the
+    /// text.
+    #[inline(never)]
+    fn scan_name(&mut self, start: usize) -> Option<SyntaxKind> {
+        let names = self.names.as_mut()?;
+        let bytes = self.text.as_bytes();
+        let first = window::read(bytes, start)?;
+        let mut word = first;
+        let mut end = start;
+        let mut len = window::name_len(word);
+        while len == WINDOW {
+            end += WINDOW;
+            word = window::read(bytes, end)?;
+            len = window::name_len(word);
+        }
+        let windows = (end - start) / WINDOW;
+        end += len;
+        if *bytes.get(end)? >= 0x80 || bytes[end] == b'\\' {
+            return None;
+        }
+        let text = &self.text[start..end];
+        let (lo, hi) = WORD_MASKS[len];
+        let (lo, hi) = (word as u64 & lo, (word >> 64) as u64 & hi);
+        let name = match windows {
+            0 => names
+                .short(lo, hi)
+                .unwrap_or_else(|| names.add_short(lo, hi, text)),
+            1 => names.long([first as u64, (first >> 64) as u64, lo, hi], text),
+            _ => names.very_long(text),
+        };
+        self.scanner_state.token_start = start as i32;
+        self.scanner_state.pos = end as i32;
+        self.scanner_state.token = name.kind;
+        self.scanner_state.token_name = name.name;
+        Some(name.kind)
+    }
+
+    /// Reads the name at `pos` for `scan_js_doc_token`, where a name can have
+    /// a `-`: then it is `None`, as for a name that is not all ASCII.
+    pub(super) fn scan_js_doc_name(&mut self) -> Option<SyntaxKind> {
+        let start = self.scanner_state.pos;
+        let byte = *self.text.as_bytes().get(start as usize)?;
+        if FIRST[usize::from(byte)] != first::NAME {
+            return None;
+        }
+        let kind = self.scan_name(start as usize)?;
+        if self.char() == i32::from(b'-') {
+            self.scanner_state.pos = start;
+            return None;
+        }
+        Some(kind)
+    }
+
+    /// The first position at or after `pos` with a byte of `stops`. The end
+    /// of the text when there is none.
+    #[inline(always)]
+    pub(super) fn find_byte<const N: usize>(&self, pos: i32, stops: [u8; N]) -> i32 {
+        self.find_stop(pos, stops, |_| 0)
+    }
+
+    /// `find_byte` that also stops at a byte that is not ASCII.
+    #[inline(always)]
+    pub(super) fn find_byte_or_non_ascii<const N: usize>(&self, pos: i32, stops: [u8; N]) -> i32 {
+        self.find_stop(pos, stops, window::non_ascii)
+    }
+
+    #[inline(always)]
+    fn find_stop<const N: usize>(
+        &self,
+        pos: i32,
+        stops: [u8; N],
+        others: impl Fn(u128) -> u32,
+    ) -> i32 {
+        let bytes = self.text.as_bytes();
+        let mut pos = pos as usize;
+        while let Some(word) = window::read(bytes, pos) {
+            let found = window::find(word, stops) | others(word);
+            if found != 0 {
+                return (pos + found.trailing_zeros() as usize) as i32;
+            }
+            pos += WINDOW;
+        }
+        // The last bytes, with zeros after them.
+        let rest = &bytes[pos.min(bytes.len())..];
+        let mut last = [0; WINDOW];
+        last[..rest.len()].copy_from_slice(rest);
+        let word = u128::from_le_bytes(last);
+        let found = window::find(word, stops) | others(word);
+        (pos + (found.trailing_zeros() as usize).min(rest.len())) as i32
+    }
+
+    /// `scan` from `pos` on: every token, also after the blanks that
+    /// `scan_short` read.
+    fn scan_any(&mut self) -> SyntaxKind {
         // PORT: label for `continue` through the `'sw` block.
         'scan: loop {
             let ch = self.char();
@@ -1052,8 +1240,8 @@ impl<'a> Scanner<'a> {
                         }
                     }
                     Some(b'"' | b'\'') => {
-                        self.scanner_state.token_value =
-                            self.scan_string(false /*jsxAttributeString*/);
+                        let value = self.scan_string(false /*jsxAttributeString*/);
+                        self.put_token_value(value);
                         self.scanner_state.token = SyntaxKind::StringLiteral;
                     }
                     Some(b'`') => {
@@ -1176,13 +1364,10 @@ impl<'a> Scanner<'a> {
                         if self.char_at(1) == i32::from(b'/') {
                             self.scanner_state.pos += 2;
 
-                            // PORT: fast path for an ASCII comment; the loop
-                            // below gives the same result byte by byte.
-                            if let Some(len) = self.ascii_line_comment_len() {
-                                self.scanner_state.pos += len;
-                            }
                             loop {
-                                self.scan_ascii_while(|b| b != b'\n' && b != b'\r');
+                                // PORT: Go `scanASCIIWhile`, 16 bytes at a time.
+                                self.scanner_state.pos =
+                                    self.find_byte_or_non_ascii(self.scanner_state.pos, *b"\n\r");
                                 let (ch1, size) = self.char_and_size();
                                 if size == 0 || is_line_break(rune_to_char(ch1)) {
                                     break;
@@ -1197,6 +1382,9 @@ impl<'a> Scanner<'a> {
                             );
 
                             if self.skip_trivia {
+                                if let Some(token) = self.scan_after_comment() {
+                                    return token;
+                                }
                                 continue 'scan;
                             }
                             self.scanner_state.token = SyntaxKind::SingleLineCommentTrivia;
@@ -1263,6 +1451,9 @@ impl<'a> Scanner<'a> {
                             }
 
                             if self.skip_trivia {
+                                if let Some(token) = self.scan_after_comment() {
+                                    return token;
+                                }
                                 continue 'scan;
                             }
 
@@ -1281,6 +1472,9 @@ impl<'a> Scanner<'a> {
                         }
                     }
                     Some(b'0'..=b'9') => {
+                        if self.scan_short_number() {
+                            break 'sw;
+                        }
                         if ch == i32::from(b'0') {
                             if self.char_at(1) == i32::from(b'X')
                                 || self.char_at(1) == i32::from(b'x')
@@ -1293,7 +1487,7 @@ impl<'a> Scanner<'a> {
                                     digits = "0";
                                 }
                                 if let Some(&cached_value) = self.hex_number_cache.get(digits) {
-                                    self.scanner_state.token_value = cached_value;
+                                    self.put_token_value(cached_value);
                                 } else {
                                     let (start, end) =
                                         (start as usize, self.scanner_state.pos as usize);
@@ -1305,7 +1499,7 @@ impl<'a> Scanner<'a> {
                                         } else {
                                             intern_token_value(&format!("0x{digits}"))
                                         };
-                                    self.scanner_state.token_value = value;
+                                    self.put_token_value(value);
                                     self.hex_number_cache.insert(digits, value);
                                 }
                                 self.scanner_state.token_flags |= TokenFlags::HEX_SPECIFIER;
@@ -1523,8 +1717,7 @@ impl<'a> Scanner<'a> {
                     }
                     Some(b'\\') => {
                         if self.scan_identifier(0, IdentifierVariant::STANDARD) {
-                            self.scanner_state.token =
-                                get_identifier_token(self.scanner_state.token_value);
+                            self.scanner_state.token = get_identifier_token(self.token_value());
                         } else {
                             self.scan_invalid_character();
                         }
@@ -1557,7 +1750,7 @@ impl<'a> Scanner<'a> {
                                 1,
                                 Vec::new(),
                             );
-                            self.scanner_state.token_value = "#";
+                            self.put_token_value("#");
                         }
                         self.scanner_state.token = SyntaxKind::PrivateIdentifier;
                     }
@@ -1566,15 +1759,8 @@ impl<'a> Scanner<'a> {
                             self.scanner_state.token = SyntaxKind::EndOfFile;
                             break 'sw;
                         }
-                        // PERF: scanintern1 C1. The ASCII fast path of the
-                        // `scanIdentifier` call below, inline.
-                        if let Some(token) = self.scan_ascii_identifier() {
-                            self.scanner_state.token = token;
-                            break 'sw;
-                        }
                         if self.scan_identifier(0, IdentifierVariant::STANDARD) {
-                            self.scanner_state.token =
-                                get_identifier_token(self.scanner_state.token_value);
+                            self.scanner_state.token = get_identifier_token(self.token_value());
                             break 'sw;
                         }
                         let (mut ch, mut size) = self.char_and_size();
@@ -1587,9 +1773,8 @@ impl<'a> Scanner<'a> {
                         if is_white_space_single_line(rune_to_char(ch)) {
                             self.scanner_state.pos += size;
 
-                            // If we get here and it's not 0x0085 (nextLine), then we're handling non-ASCII whitespace.
                             // Handle skipTrivia like we do in the space case above.
-                            if ch == 0x0085 || self.skip_trivia {
+                            if self.skip_trivia {
                                 continue 'scan;
                             }
 
@@ -1616,7 +1801,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:968 processCommentDirective
+    // Go: scanner/scanner.go:1021 processCommentDirective
     pub(crate) fn process_comment_directive(&mut self, start: i32, end: i32, multiline: bool) {
         let text = self.text.as_bytes();
         let start_u = start as usize;
@@ -1667,7 +1852,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.comment_directives_len = len + 1;
     }
 
-    // Go: scanner/scanner.go:1009 ReScanLessThanToken
+    // Go: scanner/scanner.go:1062 ReScanLessThanToken
     pub fn re_scan_less_than_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token == SyntaxKind::LessThanLessThanToken {
             self.scanner_state.pos = self.scanner_state.token_start + 1;
@@ -1676,7 +1861,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1017 ReScanGreaterThanToken
+    // Go: scanner/scanner.go:1070 ReScanGreaterThanToken
     pub fn re_scan_greater_than_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token == SyntaxKind::GreaterThanToken {
             self.re_scan_greater_than_token_inner();
@@ -1684,7 +1869,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1024 reScanGreaterThanTokenInner
+    // Go: scanner/scanner.go:1077 reScanGreaterThanTokenInner
     pub(crate) fn re_scan_greater_than_token_inner(&mut self) {
         self.scanner_state.pos = self.scanner_state.token_start + 1;
         if self.char() == i32::from(b'>') {
@@ -1710,14 +1895,14 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // Go: scanner/scanner.go:1048 ReScanTemplateToken
+    // Go: scanner/scanner.go:1101 ReScanTemplateToken
     pub fn re_scan_template_token(&mut self, is_tagged_template: bool) -> SyntaxKind {
         self.scanner_state.pos = self.scanner_state.token_start;
         self.scanner_state.token = self.scan_template_and_set_token_value(!is_tagged_template);
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1054 ReScanAsteriskEqualsToken
+    // Go: scanner/scanner.go:1107 ReScanAsteriskEqualsToken
     pub fn re_scan_asterisk_equals_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token != SyntaxKind::AsteriskEqualsToken {
             panic!("'ReScanAsteriskEqualsToken' should only be called on a '*='");
@@ -1727,7 +1912,7 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1063 ReScanSlashToken
+    // Go: scanner/scanner.go:1116 ReScanSlashToken
     // PORT: Go takes `reportErrors ...bool` and reads only the first value.
     pub fn re_scan_slash_token(&mut self, report_errors: bool) -> SyntaxKind {
         let should_report_errors = report_errors;
@@ -1936,7 +2121,7 @@ impl<'a> Scanner<'a> {
                 self.scanner_state.token_start as usize,
                 self.scanner_state.pos as usize,
             );
-            self.scanner_state.token_value = value;
+            self.put_token_value(value);
             self.scanner_state.token = SyntaxKind::RegularExpressionLiteral;
         }
         self.scanner_state.token
@@ -1946,6 +2131,8 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use goport_cell::atom::{Atom, known_atom};
+    use goport_cell::known;
 
     /// Go `textToKeyword[text]` read from the table.
     fn table_keyword(text: &str) -> SyntaxKind {
@@ -1955,25 +2142,84 @@ mod tests {
             .map_or(SyntaxKind::Unknown, |&(_, kind)| kind)
     }
 
-    // `text_to_keyword` is a hand-written match. Every keyword and some near
-    // misses (longer, shorter, other case, other last byte) must give the
-    // table result.
+    /// `peek` and `peek_after_name` give the first two bytes of the token that
+    /// `scan` reads, or 0 as the first one. Only a scan goes past a comment,
+    /// the `*` of a JSDoc line and a conflict marker.
+    #[test]
+    fn peek_gives_the_token_that_scan_reads() {
+        let blanks = [
+            "",
+            " ",
+            "\n",
+            "\r\n\t",
+            "/**/",
+            " // x\n",
+            "\n * ",
+            "\n*",
+            "\u{a0}",
+            "\u{2028}",
+            "\n<<<<<<< a\n",
+            "\n=======\n",
+            "\n||||||| a\n",
+            "\n>>>>>>> a\n",
+        ];
+        let tokens = [
+            "x", "import", "[", "-1", "#x", "?.", "'s'", "*", "*/", "/", "<", "<<", "=>", "==",
+            "|", "||", ">", ">>", "\\u0061", "\u{e9}", "",
+        ];
+        let mut answers = 0;
+        for js_doc in [false, true] {
+            for blank in blanks {
+                for first in tokens {
+                    for second in tokens {
+                        let text = format!("({blank}{first}{blank}{second}");
+                        let mut s = new_scanner();
+                        s.set_text(&text);
+                        s.set_skip_js_doc_leading_asterisks(js_doc);
+                        s.scan();
+                        for peeked in [s.peek(), s.peek_after_name()] {
+                            s.scan();
+                            if peeked[0] != 0 {
+                                let mut bytes = text[s.token_start() as usize..].bytes();
+                                let scanned = [(); 2].map(|()| bytes.next().unwrap_or(0));
+                                assert_eq!(peeked, scanned, "{text:?} {js_doc}");
+                                answers += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(answers > 1500, "{answers}");
+    }
+
+    // Every keyword and some near misses (longer, shorter, other case, one
+    // other byte) must give the table result.
     #[test]
     fn text_to_keyword_matches_table() {
         for &(text, kind) in TEXT_TO_KEYWORD {
             assert_eq!(text_to_keyword(text), kind, "{text}");
-            let last = text.len() - 1;
             let near = [
                 format!("{text}s"),
-                text[..last].to_string(),
-                text.to_uppercase(),
-                format!("{}z", &text[..last]),
+                text[..text.len() - 1].to_string(),
+                text.to_ascii_uppercase(),
             ];
-            for miss in &near {
-                assert_eq!(text_to_keyword(miss), table_keyword(miss), "{miss}");
+            let other_byte = (0..text.len()).map(|i| format!("{}z{}", &text[..i], &text[i + 1..]));
+            for miss in near.into_iter().chain(other_byte) {
+                assert_eq!(text_to_keyword(&miss), table_keyword(&miss), "{miss}");
             }
         }
         assert_eq!(text_to_keyword(""), SyntaxKind::Unknown);
         assert_eq!(text_to_keyword("{"), SyntaxKind::Unknown);
+    }
+
+    /// `Node::text_is_keyword` is a range test: the first names of
+    /// `known_names.in` are the keywords.
+    #[test]
+    fn the_first_known_names_are_the_keywords() {
+        for (i, &(text, _)) in TEXT_TO_KEYWORD.iter().enumerate() {
+            assert_eq!(Atom::new(text), known_atom(i), "{text}");
+        }
+        assert_eq!(known_atom(TEXT_TO_KEYWORD.len() - 1), known!("of"));
     }
 }

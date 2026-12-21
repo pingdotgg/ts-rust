@@ -1,18 +1,18 @@
 //! Ports of internal/printer/utilities_test.go and of the printer_test.go
 //! tests that are not TestEmit or TestParenthesize*: TestNameGeneration,
 //! TestNoTrailingCommaAfterTransform, TestTrailingCommaAfterTransform,
-//! TestPartiallyEmittedExpression and TestOmitTrailingSemicolon.
+//! TestPartiallyEmittedExpression, TestOmitTrailingSemicolon,
+//! TestEmitTrailingArrayHoles and
+//! TestSyntheticLeadingCommentsIntroducingNewLine.
 //!
 //! Not ported (blocked, see bugs/S3.md): TestEscapeNonAsciiString and
 //! TestEscapeJsxAttributeString (`escape_non_ascii_string` and
 //! `escape_jsx_attribute_string` are `pub(crate)`).
 
-use super::childprog::in_child;
-use super::emittestutil::check_emit;
-use super::parsetestutil::{mark_synthetic_recursive, parse_type_script_published};
+use super::emittestutil::{check_emit, new_source_file};
+use super::parsetestutil::{mark_synthetic_recursive, parse_type_script};
 use super::{Subtests, assert_equal, must, nil};
 use ts_goport::prelude::*;
-use ts_goport::printer::CommentRange;
 use ts_goport::transformers::tstransforms::type_eraser::new_type_eraser_transformer;
 
 /// Go TestEscapeString rows: (s, quoteChar, expected).
@@ -116,15 +116,13 @@ fn test_is_recognized_triple_slash_comment() {
     t.finish();
 }
 
-// Go: printer/printer_test.go:2433 TestNameGeneration
+// Go: printer/printer_test.go:1901 TestNameGeneration
 #[test]
 fn test_name_generation() {
     let ec = new_emit_context();
     let f = ec.factory();
-    let file = f.new_source_file(
-        "/file.ts",
-        "/file.ts",
-        "",
+    let file = new_source_file(
+        f,
         f.new_node_list(&[
             f.new_variable_statement(
                 nil(),
@@ -176,66 +174,55 @@ fn test_name_generation() {
 
 /// The visitor of TestNoTrailingCommaAfterTransform and
 /// TestTrailingCommaAfterTransform: it drops each `!` (NonNullExpression).
-fn strip_non_null(emit_context: &Rc<EmitContext>, file: Node) -> Node {
-    let mut visitor = emit_context.new_node_visitor(
-        |node: Node, v: &mut ts_goport::ast::NodeVisitor<'_, ()>| match node.kind() {
+struct StripNonNull<'a>(&'a EmitContext);
+
+impl<'a> NodeVisitor<'a> for StripNonNull<'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        match node.kind() {
             SyntaxKind::NonNullExpression => node.expression(),
-            _ => node.visit_each_child(v),
-        },
-        (),
-    );
-    visitor.visit_source_file(file)
+            _ => self.visit_each_child(node),
+        }
+    }
+
+    fn factory(&self) -> &'a NodeFactory {
+        self.0.factory().as_node_factory()
+    }
+
+    fn emit_context(&self) -> Option<&'a EmitContext> {
+        Some(self.0)
+    }
 }
 
-// Go: printer/printer_test.go:2466 TestNoTrailingCommaAfterTransform
-// PORT: this test and the two below run in a child process, because the
-// printer needs the parsed file published (see
-// `parse_type_script_published`).
+fn strip_non_null(emit_context: &EmitContext, file: Node) -> Node {
+    visit_source_file(&mut StripNonNull(emit_context), file)
+}
+
+// Go: printer/printer_test.go:1934 TestNoTrailingCommaAfterTransform
 #[test]
 fn test_no_trailing_comma_after_transform() {
-    in_child(
-        module_path!(),
-        "test_no_trailing_comma_after_transform",
-        || {
-            let file = parse_type_script_published("[a!]", false /*jsx*/);
-            let emit_context = new_emit_context();
-            let file = strip_non_null(&emit_context, file);
+    let file = parse_type_script("[a!]", false /*jsx*/);
+    let emit_context = new_emit_context();
+    let file = strip_non_null(&emit_context, file);
 
-            must(check_emit(Some(emit_context), file, "[a];"));
-        },
-    );
+    must(check_emit(Some(emit_context), file, "[a];"));
 }
 
-// Go: printer/printer_test.go:2487 TestTrailingCommaAfterTransform
+// Go: printer/printer_test.go:1955 TestTrailingCommaAfterTransform
 #[test]
 fn test_trailing_comma_after_transform() {
-    in_child(
-        module_path!(),
-        "test_trailing_comma_after_transform",
-        || {
-            let file = parse_type_script_published("[a!,]", false /*jsx*/);
-            let emit_context = new_emit_context();
-            let file = strip_non_null(&emit_context, file);
+    let file = parse_type_script("[a!,]", false /*jsx*/);
+    let emit_context = new_emit_context();
+    let file = strip_non_null(&emit_context, file);
 
-            must(check_emit(Some(emit_context), file, "[a,];"));
-        },
-    );
+    must(check_emit(Some(emit_context), file, "[a,];"));
 }
 
-// Go: printer/printer_test.go:2508 TestPartiallyEmittedExpression
+// Go: printer/printer_test.go:1976 TestPartiallyEmittedExpression
 #[test]
 fn test_partially_emitted_expression() {
-    in_child(
-        module_path!(),
-        "test_partially_emitted_expression",
-        partially_emitted_expression,
-    );
-}
-
-fn partially_emitted_expression() {
     let compiler_options: &'static CompilerOptions = Box::leak(Box::default());
 
-    let file = parse_type_script_published(
+    let file = parse_type_script(
         "return ((container.parent
     .left as PropertyAccessExpression)
     .expression as PropertyAccessExpression)
@@ -244,12 +231,10 @@ fn partially_emitted_expression() {
     );
 
     let emit_context = new_emit_context();
-    let file = new_type_eraser_transformer(&super::tstransforms::transform_options(
-        compiler_options,
-        &emit_context,
-    ))
-    .expect("type eraser")
-    .transform_source_file(file);
+    let options = super::tstransforms::transform_options(compiler_options, &emit_context);
+    let mut tx = new_type_eraser_transformer(&options).expect("type eraser");
+    let file = visit_source_file(&mut *tx, file);
+    drop(tx);
     must(check_emit(
         Some(emit_context),
         file,
@@ -260,20 +245,10 @@ fn partially_emitted_expression() {
     ));
 }
 
-// Go: printer/printer_test.go:2595 TestOmitTrailingSemicolon
-// PORT: runs in a child process, because the printer needs the parsed
-// files published (see `parse_type_script_published`).
+// Go: printer/printer_test.go:2131 TestOmitTrailingSemicolon
 #[test]
 fn test_omit_trailing_semicolon() {
-    in_child(
-        module_path!(),
-        "test_omit_trailing_semicolon",
-        omit_trailing_semicolon,
-    );
-}
-
-fn omit_trailing_semicolon() {
-    let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
+    let factory = NodeFactory::new();
     let method_signature = factory.new_method_signature_declaration(
         nil(), /*modifiers*/
         factory.new_identifier("m"),
@@ -282,7 +257,7 @@ fn omit_trailing_semicolon() {
         factory.new_node_list(&[]),
         factory.new_keyword_type_node(SyntaxKind::VoidKeyword),
     );
-    let file = parse_type_script_published("interface I {}", false /*jsx*/);
+    let file = parse_type_script("interface I {}", false /*jsx*/);
 
     let mut default_printer = new_printer(
         PrinterOptions {
@@ -307,8 +282,106 @@ fn omit_trailing_semicolon() {
     let got = omit_printer.emit(method_signature, file);
     assert_eq!(got, "m(): void", "omit Emit()");
 
-    let for_file = parse_type_script_published("for (;;) {}", false /*jsx*/);
+    let for_file = parse_type_script("for (;;) {}", false /*jsx*/);
     let text = omit_printer.emit_source_file_exported(for_file);
     let got = text.strip_suffix('\n').unwrap_or(&text);
     assert_eq!(got, "for (;;) { }", "omit EmitSourceFile(for)");
+}
+
+// Go: printer/printer_test.go:1089 TestEmitTrailingArrayHoles
+#[test]
+fn test_emit_trailing_array_holes() {
+    let f = NodeFactory::new();
+    let file = new_source_file(
+        &f,
+        f.new_node_list(&[
+            f.new_expression_statement(f.new_array_literal_expression(
+                f.new_node_list(&[
+                    f.new_numeric_literal("1", TokenFlags::NONE),
+                    f.new_omitted_expression(),
+                ]),
+                false, /*multiLine*/
+            )),
+            f.new_variable_statement(
+                nil(),
+                f.new_variable_declaration_list(
+                    f.new_node_list(&[f.new_variable_declaration(
+                        f.new_binding_pattern(
+                            SyntaxKind::ArrayBindingPattern,
+                            f.new_node_list(&[
+                                f.new_binding_element(nil(), nil(), f.new_identifier("a"), nil()),
+                                f.new_binding_element(nil(), nil(), nil(), nil()),
+                            ]),
+                        ),
+                        nil(), /*exclamationToken*/
+                        nil(), /*typeNode*/
+                        f.new_identifier("b"),
+                    )]),
+                    NodeFlags::CONST,
+                ),
+            ),
+        ]),
+        f.new_token(SyntaxKind::EndOfFile),
+    );
+
+    mark_synthetic_recursive(file);
+    must(check_emit(None, file, "[1, ,];\nconst [a, ,] = b;"));
+}
+
+// Go: printer/printer_test.go:1994 TestSyntheticLeadingCommentsIntroducingNewLine
+#[test]
+fn test_synthetic_leading_comments_introducing_new_line() {
+    let comment = |text: &str| SynthesizedComment {
+        kind: SyntaxKind::MultiLineCommentTrivia,
+        loc: TextRange::new(0, 0),
+        has_leading_new_line: false,
+        has_trailing_new_line: false,
+        text: text.to_string(),
+    };
+    let mut leading = comment(" comment ");
+    leading.has_leading_new_line = true;
+    let mut trailing = comment(" comment ");
+    trailing.has_trailing_new_line = true;
+    let mut single_line = comment(" comment");
+    single_line.kind = SyntaxKind::SingleLineCommentTrivia;
+    let mut tests = vec![
+        ("inline", comment(" comment "), "/* comment */ x"),
+        ("leading newline", leading, "(\n/* comment */ x)"),
+        ("trailing newline", trailing, "(/* comment */\nx)"),
+        ("single line", single_line, "(\n// comment\nx)"),
+    ];
+    for (name, line_break) in [
+        ("LF", "\n"),
+        ("CR", "\r"),
+        ("CRLF", "\r\n"),
+        ("LS", "\u{2028}"),
+        ("PS", "\u{2029}"),
+    ] {
+        let text = format!(" first{line_break}second ");
+        tests.push((name, comment(&text), "(/* first\nsecond */ x)"));
+    }
+
+    let mut t = Subtests::new("TestSyntheticLeadingCommentsIntroducingNewLine");
+    for keyword in ["return", "throw"] {
+        for (name, comment, operand) in &tests {
+            t.run(&format!("{keyword}/{name}"), || {
+                let emit_context = new_emit_context();
+                let x = emit_context.factory().new_identifier("x");
+                emit_context.set_synthetic_leading_comments(x, vec![comment.clone()]);
+                let statement = if keyword == "throw" {
+                    emit_context.factory().new_throw_statement(x)
+                } else {
+                    emit_context.factory().new_return_statement(x)
+                };
+                let options = PrinterOptions {
+                    new_line: NewLineKind::LF,
+                    ..Default::default()
+                };
+                let mut p = new_printer(options, PrintHandlers::default(), Some(emit_context));
+                let got = p.emit(statement, nil());
+                assert_equal(got.as_str(), &format!("{keyword} {operand};"), "Emit()")
+            });
+        }
+    }
+    t.finish();
 }

@@ -24,6 +24,14 @@ pub struct VerbosityContext {
     pub truncated: Rc<Cell<bool>>,
 }
 
+// Go: checker/printer.go:294 hoverOnlyNodeBuilderFlags
+/// These flags affect only printed hover text. The entry points that return
+/// syntax trees clear them.
+const HOVER_ONLY_NODE_BUILDER_FLAGS: NodeBuilderFlags = NodeBuilderFlags(
+    NodeBuilderFlags::WRITE_TYPE_ARGUMENTS_OF_SIGNATURE.0
+        | NodeBuilderFlags::USE_INSTANTIATION_EXPRESSIONS.0,
+);
+
 /// Rust-only: Go `oldVerbosity := nodeBuilder.verbosity; nodeBuilder.verbosity = vc;
 /// defer func() { nodeBuilder.verbosity = oldVerbosity }()`. It installs `vc` on the
 /// node builder and puts the old value back on drop. A Go defer also runs when
@@ -97,21 +105,6 @@ pub fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_e
         PrinterOptions {
             remove_comments: true,
             omit_trailing_semicolon: true,
-            never_ascii_escape: true,
-            ..Default::default()
-        },
-        PrintHandlers::default(),
-        Some(emit_context),
-    )
-}
-
-// Go: checker/printer.go:36 createPrinterWithRemoveCommentsNeverAsciiEscape
-pub fn create_printer_with_remove_comments_never_ascii_escape(
-    emit_context: Rc<EmitContext>,
-) -> Printer {
-    new_printer(
-        PrinterOptions {
-            remove_comments: true,
             never_ascii_escape: true,
             ..Default::default()
         },
@@ -195,13 +188,21 @@ impl Checker {
         let _print = PrintScope::open(&node_builder);
         let _verbosity = VerbosityRestore::install(&node_builder, vc);
         self.serialization_level += 1;
+        // Fast mode, not in Go: errors are dropped from here on (`add_diagnostic`).
+        if self.serialization_level == MAX_SERIALIZATION_LEVEL {
+            self.job.hides_errors = true;
+        }
+        let facts = self.frames.values.running_codes().count();
+        self.job.texts.push(facts);
         // PORT: Go does not restore serializationLevel when TypeToTypeNode
         // panics. Go recovers a panic per LSP request (`lsp/server.go:1513`
         // `recover`) and keeps the checker, so after two such panics a Go
         // checker stays at maxSerializationLevel and every later type prints
         // as "?". The port also catches port-only `unported!` panics per
         // request, so it lowers the level before any panic continues. This
-        // differs from Go only after a Go panic inside TypeToTypeNode.
+        // differs from Go only after a Go panic inside TypeToTypeNode. Not
+        // with `--generateTrace`: Go catches the panic of one `display`
+        // (`tracing::display`), and later types print as "?".
         let type_node = match catch_unwind(AssertUnwindSafe(|| {
             self.node_builder_type_to_type_node(
                 &node_builder,
@@ -214,11 +215,15 @@ impl Checker {
         })) {
             Ok(type_node) => type_node,
             Err(payload) => {
-                self.serialization_level -= 1;
+                if self.tracer.is_none() {
+                    self.serialization_level -= 1;
+                }
+                self.job.texts.pop();
                 resume_unwind(payload);
             }
         };
         self.serialization_level -= 1;
+        self.job.texts.pop();
         if type_node.is_nil() {
             panic!("should always get typenode");
         }
@@ -232,7 +237,7 @@ impl Checker {
         };
         let source_file = source_file_of_enclosing(enclosing_declaration);
         p.write_exported(type_node, source_file, writer.clone(), None);
-        // PERF: printfast1. Go `writer.String()` hands out the builder's
+        // PERF: Go `writer.String()` hands out the builder's
         // bytes with no copy (strings.Builder); the writer is not used again.
         let result = writer.borrow_mut().take_string();
 
@@ -361,10 +366,7 @@ impl Checker {
         flags: TypeFormatFlags,
         vc: Option<&VerbosityContext>,
     ) -> String {
-        let is_constructor = self
-            .sig(signature)
-            .flags
-            .intersects(SignatureFlags::CONSTRUCT)
+        let is_constructor = signature.flags().intersects(SignatureFlags::CONSTRUCT)
             && !flags.intersects(TypeFormatFlags::WRITE_CALL_STYLE_SIGNATURE);
         let sig_output = if flags.intersects(TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE) {
             if is_constructor {
@@ -423,7 +425,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/printer.go:233 typePredicateToStringEx
+    // Go: checker/printer.go:237 typePredicateToStringEx
     pub fn type_predicate_to_string_ex(
         &mut self,
         type_predicate: TypePredicateId,
@@ -459,14 +461,14 @@ impl Checker {
     // `ValueToString`; callers use the free fn `value_to_string`
     // (checker/utilities_p2.rs).
 
-    // Go: checker/printer.go:253 formatUnionTypes
+    // Go: checker/printer.go:257 formatUnionTypes
     pub fn format_union_types(&mut self, types: &[TypeId], expanding_enum: bool) -> Vec<TypeId> {
         let mut result = Vec::new();
         let mut flags = TypeFlags::NONE;
         let mut i = 0;
         while i < types.len() {
             let t = types[i];
-            let t_flags = self.ty(t).flags;
+            let t_flags = t.flags();
             flags = flags | t_flags;
             if !t_flags.intersects(TypeFlags::NULLABLE) {
                 if t_flags.intersects(TypeFlags::BOOLEAN_LITERAL)
@@ -477,9 +479,9 @@ impl Checker {
                     } else {
                         self.get_base_type_of_enum_like_type(t)
                     };
-                    if self.ty(base_type).flags.intersects(TypeFlags::UNION) {
+                    if base_type.flags().intersects(TypeFlags::UNION) {
                         // PORT: Go reads AsUnionType().types. Type.types() returns the same slice for a union.
-                        let base_types = self.ty(base_type).types_list();
+                        let base_types = base_type.types();
                         let count = base_types.len();
                         if i + count <= types.len()
                             && self.get_regular_type_of_literal_type(types[i + count - 1])
@@ -504,7 +506,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/printer.go:288 TypeToTypeNode
+    // Go: checker/printer.go:296 TypeToTypeNode
     // PORT: `_exported` suffix, because the node builder method
     // `typeToTypeNode` has the same snake name.
     pub fn type_to_type_node_exported(
@@ -514,6 +516,7 @@ impl Checker {
         flags: NodeBuilderFlags,
         id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
     ) -> Node {
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         self.node_builder_type_to_type_node(
             &node_builder,
@@ -525,7 +528,23 @@ impl Checker {
         )
     }
 
-    // Go: checker/printer.go:293 SignatureToSignatureDeclaration
+    /// Runs `build` with the to-string node builder of the checker, for a
+    /// caller that keeps the nodes.
+    // PORT: Go releases here too (see type_to_string_ex), but the caller
+    // keeps the nodes. Inside a to-string call the to-string factory puts
+    // them in the print owner, so the call keeps its nodes.
+    fn with_node_builder<R>(
+        &mut self,
+        build: impl FnOnce(&mut Self, &Rc<RefCell<NodeBuilder>>) -> R,
+    ) -> R {
+        let node_builder = self.get_node_builder();
+        crate::ast::pin_print_scope();
+        let result = build(self, &node_builder);
+        clear_display_type_arguments(&node_builder);
+        result
+    }
+
+    // Go: checker/printer.go:302 SignatureToSignatureDeclaration
     // PORT: `_exported` suffix, as for type_to_type_node_exported.
     pub fn signature_to_signature_declaration_exported(
         &mut self,
@@ -534,24 +553,146 @@ impl Checker {
         enclosing_declaration: Node,
         flags: NodeBuilderFlags,
     ) -> Node {
-        // PORT: Go releases here too (see type_to_string_ex), but the caller
-        // keeps the node. Inside a to-string call the to-string factory puts
-        // it in the print owner, so the call keeps its nodes.
-        let node_builder = self.get_node_builder();
-        crate::ast::synthetic::pin_print_scope();
-        self.node_builder_signature_to_signature_declaration(
-            &node_builder,
-            signature,
-            kind,
-            enclosing_declaration,
-            flags,
-            InternalNodeBuilderFlags::NONE,
-            None,
-        )
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_signature_to_signature_declaration(
+                node_builder,
+                signature,
+                kind,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:309 SymbolToEntityName
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_entity_name_exported(
+        &mut self,
+        symbol: SymbolId,
+        meaning: SymbolFlags,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_entity_name(
+                node_builder,
+                symbol,
+                meaning,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:315 SymbolToExpression
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_expression_exported(
+        &mut self,
+        symbol: SymbolId,
+        meaning: SymbolFlags,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_expression(
+                node_builder,
+                symbol,
+                meaning,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:321 SymbolToParameterDeclaration
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_parameter_declaration_exported(
+        &mut self,
+        symbol: SymbolId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_parameter_declaration(
+                node_builder,
+                symbol,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:327 SymbolToTypeParameterDeclarations
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_type_parameter_declarations_exported(
+        &mut self,
+        symbol: SymbolId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Vec<Node> {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_type_parameter_declarations(
+                node_builder,
+                symbol,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:333 TypeParameterToDeclaration
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn type_parameter_to_declaration_exported(
+        &mut self,
+        parameter: TypeId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_type_parameter_to_declaration(
+                node_builder,
+                parameter,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:339 IndexInfoToIndexSignatureDeclaration
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn index_info_to_index_signature_declaration_exported(
+        &mut self,
+        info: IndexInfoId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_index_info_to_index_signature_declaration(
+                node_builder,
+                info,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
     }
 
     /// Produces declaration strings for a symbol with verbosity support for expandable hover.
-    // Go: checker/printer.go:300 ExpandSymbolForHover
+    // Go: checker/printer.go:346 ExpandSymbolForHover
     // PORT: `_exported` suffix, because the node builder method
     // `expandSymbolForHover` has the same snake name.
     pub fn expand_symbol_for_hover_exported(
@@ -571,7 +712,7 @@ impl Checker {
         } else {
             let emit_context = node_builder.borrow().emit_context();
             let mut p = create_printer_with_remove_comments(emit_context);
-            let value_declaration = self.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             let source_file = if value_declaration.is_some() {
                 get_source_file_of_node(value_declaration)
             } else {
@@ -590,7 +731,7 @@ impl Checker {
     }
 
     /// Renders a type parameter declaration (e.g. "T extends Foo") with optional verbosity support.
-    // Go: checker/printer.go:328 TypeParameterToStringEx
+    // Go: checker/printer.go:374 TypeParameterToStringEx
     pub fn type_parameter_to_string_ex(
         &mut self,
         t: TypeId,
@@ -623,27 +764,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/printer.go:348 TypeToTypeNodeEx
-    pub fn type_to_type_node_ex_exported(
-        &mut self,
-        t: TypeId,
-        enclosing_declaration: Node,
-        flags: NodeBuilderFlags,
-        internal_flags: InternalNodeBuilderFlags,
-        id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
-    ) -> Node {
-        let node_builder = self.get_node_builder_ex(id_to_symbol);
-        self.node_builder_type_to_type_node(
-            &node_builder,
-            t,
-            enclosing_declaration,
-            flags,
-            internal_flags,
-            None,
-        )
-    }
-
-    // Go: checker/printer.go:353 TypePredicateToTypePredicateNode
+    // Go: checker/printer.go:399 TypePredicateToTypePredicateNode
     // PORT: `_exported` suffix, as for type_to_type_node_exported.
     pub fn type_predicate_to_type_predicate_node_exported(
         &mut self,
@@ -664,104 +785,77 @@ impl Checker {
     }
 }
 
+/// Go `getNodeBuilder` `releaseNodes`, its second part: nested operations
+/// return during the outermost operation, so only the outermost one clears.
+fn clear_display_type_arguments(nb: &Rc<RefCell<NodeBuilder>>) {
+    // `try_borrow`, so a drop during unwinding cannot panic again.
+    if let Ok(b) = nb.try_borrow()
+        // Go `impl.ctx == nil`.
+        && b.ctx_stack.is_empty()
+    {
+        b.emit_context().clear_display_type_arguments();
+    }
+}
+
 /// The print scope of a to-string call. Go `getNodeBuilder` returns
 /// `release` (`Factory.ReleaseArenas`), which each caller defers. While the
-/// outermost scope is open, the nodes and lists that the to-string factory
-/// makes belong to the print owner (`ast::synthetic::enter_print_scope`).
-/// The end of that scope frees them, with the side data that the builder
-/// keeps for them: emit records, original links, idToSymbol entries, the
-/// cache records of fake scopes, and the serialized types under the nil key.
+/// outermost scope is open, the nodes of the to-string factory go to the
+/// print memory (`ast::enter_print_scope`). The end of that scope frees them,
+/// with the side data that the builder keeps for them: emit records, original
+/// links, idToSymbol entries, the cache records of fake scopes, and the
+/// serialized types under the nil key.
 // PORT: Go keeps these side tables, and the nodes that they reach, for the
 // life of the checker, but no Go code reads them for a node of an ended
 // call. The one later reader is the serialized type cache under an
 // enclosing declaration, and a store there pins the call
-// (`visit_and_transform_type`). `GOPORT_N1=0` turns print scopes off (an A/B
-// switch).
-struct PrintScope(Option<Rc<RefCell<NodeBuilder>>>);
+// (`visit_and_transform_type`).
+struct PrintScope(Rc<RefCell<NodeBuilder>>);
 
 impl PrintScope {
     fn open(nb: &Rc<RefCell<NodeBuilder>>) -> Self {
-        static ON: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var("GOPORT_N1").as_deref() != Ok("0"));
-        if !*ON {
-            return Self(None);
-        }
-        crate::ast::synthetic::enter_print_scope();
-        Self(Some(nb.clone()))
+        enter_print_scope();
+        Self(nb.clone())
     }
-}
 
-impl Drop for PrintScope {
-    fn drop(&mut self) {
-        let Some(nb) = self.0.take() else {
-            return;
-        };
-        // `None` for a nested scope, a pinned call and a panic.
-        let Some(ranges) = crate::ast::synthetic::exit_print_scope() else {
-            return;
-        };
-        if ranges.is_empty() {
-            return;
-        }
-        // `try_borrow`, so a drop never panics. A borrow that is still held
-        // only leaves records of freed handles, which no read can name.
-        let Ok(b) = nb.try_borrow() else {
-            return;
-        };
-        let (e, imp) = (b.emit_context(), b.impl_.clone());
-        drop(b);
-        e.forget_synthetic_slots(&ranges);
-        let Ok(mut imp) = imp.try_borrow_mut() else {
-            return;
-        };
-        let imp = &mut *imp;
-        forget_print_keys(&mut imp.id_to_symbol, &ranges);
-        if !imp.links.map_is_empty() {
-            for n in crate::ast::synthetic::print_range_nodes(&ranges) {
-                imp.links.remove(n);
-            }
+    /// Removes the side data of `nodes`, which the end of the scope frees.
+    fn forget(&self, nodes: &[Node]) {
+        let b = self.0.borrow();
+        b.emit_context().forget_nodes(nodes);
+        let mut imp = b.impl_.borrow_mut();
+        for n in nodes {
+            imp.id_to_symbol.remove(n);
+            imp.links.remove(n);
         }
         // Read only under an enclosing declaration (`visit_and_transform_type`).
-        if imp.links.has(Node::NIL) {
-            let types = &mut imp.links.get(Node::NIL).serialized_types;
+        if let Some(links) = imp.links.get_mut(&Node::NIL) {
+            let types = &mut links.serialized_types;
             if types.capacity() > 1024 {
                 *types = FxHashMap::default();
             } else {
                 types.clear();
             }
         }
+        // A big call leaves a big empty table.
+        if imp.id_to_symbol.is_empty() && imp.id_to_symbol.capacity() > 1024 {
+            imp.id_to_symbol = FxHashMap::default();
+        }
     }
 }
 
-/// Removes the entries of the freed nodes in `ranges` (from
-/// `ast::synthetic::exit_print_scope`) from `map`: one removal per node of
-/// the call, or one walk of the table when that is smaller, so the cost
-/// follows the size of the call, not of the map.
-fn forget_print_keys<V>(map: &mut FxHashMap<Node, V>, ranges: &[(u32, u32)]) {
-    if map.is_empty() {
-        return;
-    }
-    let nodes: usize = ranges.iter().map(|&(lo, hi)| (hi - lo) as usize).sum();
-    if map.capacity() <= nodes {
-        map.retain(|&n, _| !crate::ast::synthetic::in_print_ranges(ranges, n));
-    } else {
-        for n in crate::ast::synthetic::print_range_nodes(ranges) {
-            map.remove(&n);
-        }
-    }
-    // A big call leaves a big empty table.
-    if map.is_empty() && map.capacity() > 1024 {
-        *map = FxHashMap::default();
+impl Drop for PrintScope {
+    fn drop(&mut self) {
+        clear_display_type_arguments(&self.0);
+        exit_print_scope(|nodes| self.forget(nodes));
     }
 }
 
 #[cfg(test)]
 mod print_scope_tests {
-    use crate::ast::synthetic::is_print_node;
+    use crate::ast::is_print_node;
     use crate::checker::utilities_p1::union_sort_tests::with_alias_types;
     use crate::prelude::*;
 
-    /// n1free: a to-string call that stores a serialized type under an
+    /// A to-string call that stores a serialized type under an
     /// enclosing declaration pins its print scope (`pin_print_scope` in
     /// `visit_and_transform_type`). The cached node outlives the call: it
     /// left the print owner, and a later call with that declaration clones
@@ -773,15 +867,15 @@ mod print_scope_tests {
         let got = with_alias_types(SOURCE, |c, types| {
             let object = *types
                 .iter()
-                .find(|&&t| c.ty(t).flags.intersects(TypeFlags::OBJECT))
+                .find(|&&t| t.flags().intersects(TypeFlags::OBJECT))
                 .expect("U has an object member");
-            let declaration = c.sym(c.ty(object).symbol).declarations[0];
+            let declaration = object.symbol().declarations()[0];
             let first = c.type_to_string_enclosing(object, declaration);
             let impl_ = c.get_node_builder().borrow().impl_.clone();
             let cached: Vec<Node> = impl_
                 .borrow()
                 .links
-                .try_get(declaration)
+                .get(&declaration)
                 .map(|links| links.serialized_types.values().map(|e| e.node).collect())
                 .unwrap_or_default();
             let kept: Vec<(bool, SyntaxKind)> = cached

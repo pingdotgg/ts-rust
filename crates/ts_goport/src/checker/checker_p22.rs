@@ -4,7 +4,8 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::map::HSet;
+use goport_cell::small::SmallVec;
 
 // PORT: Go `core.AppendIfUnique` for type slices.
 fn append_if_unique_p22(list: &mut Vec<TypeId>, t: TypeId) {
@@ -19,9 +20,9 @@ fn or_else_type_p22(t: TypeId, fallback: TypeId) -> TypeId {
 }
 
 impl Checker {
-    // Go: checker/checker.go:19973 isValidBaseType
+    // Go: checker/checker.go:20244 isValidBaseType
     pub fn is_valid_base_type(&mut self, t: TypeId) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER) {
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             let constraint = self.get_base_constraint_of_type(t);
             if constraint.is_some() {
                 return self.is_valid_base_type(constraint);
@@ -29,121 +30,94 @@ impl Checker {
         }
         // TODO: Given that we allow type parameters here now, is this `!isGenericMappedType(type)` check really needed?
         // There's no reason a `T` should be allowed while a `Readonly<T>` should not.
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT | TypeFlags::NON_PRIMITIVE | TypeFlags::ANY)
             && !self.is_generic_mapped_type(t)
         {
             return true;
         }
         if flags.intersects(TypeFlags::INTERSECTION) {
-            return (0..self.ty(t).types().len())
-                .all(|i| self.is_valid_base_type(self.type_at(t, i)));
+            return t.types().iter().all(|&t| self.is_valid_base_type(t));
         }
         false
     }
 
     // TODO: GH#18217 If `checkBase` is undefined, we should not call this because this will always return false.
-    // Go: checker/checker.go:19987 hasBaseType
+    // Go: checker/checker.go:20258 hasBaseType
     pub fn has_base_type(&mut self, t: TypeId, check_base: TypeId) -> bool {
+        // Paths through base types only branch at types with several base types and at
+        // intersections. Searching each of those once keeps shared base types from making
+        // the search exponential, and single inheritance allocates nothing.
         // PORT: the Go recursive closure `check` is a nested fn.
-        // PERF: Go has no memo here, so a chain of classes that each list
-        // all the classes before it makes an exponential walk (corpus case
-        // intersectionConstructorReductionCrash.ts). Each step reads the
-        // arena once for `t` (once more for a reference to another type),
-        // inlines `getTargetType`, and reads resolved base types in place
-        // with no list copy.
-        fn check(c: &mut Checker, t: TypeId, check_base: TypeId) -> bool {
-            let ty = c.ty(t);
-            let object_flags = ty.object_flags;
-            if object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE) {
-                // Go: checker/checker.go:20002 getTargetType
-                let (target, target_ty) = if object_flags.intersects(ObjectFlags::REFERENCE) {
-                    // A class or interface with `Reference` is its own
-                    // target: a generic one, and also a non-generic class or
-                    // an interface that is not thisless (Go
-                    // `getDeclaredTypeOfClassOrInterface`, checker.go:17719).
-                    // PERF: its target without the `Type::target` dispatch.
-                    let target = match &ty.data {
-                        TypeData::Interface(data) => data.reference.object.target,
-                        _ => ty.target(),
-                    };
-                    (target, if target == t { ty } else { c.ty(target) })
-                } else {
-                    (t, ty)
-                };
+        fn check(
+            c: &mut Checker,
+            t: TypeId,
+            check_base: TypeId,
+            visited: &mut HSet<TypeId>,
+        ) -> bool {
+            if t.object_flags()
+                .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
+            {
+                let target = c.get_target_type(t);
                 if target == check_base {
                     return true;
                 }
-                let mut buf: SharedListBuf<TypeId> = Default::default();
-                if let Some(base_types) = target_ty
-                    .resolved_base_types()
-                    .and_then(|base_types| base_types.detach(&mut buf))
-                {
-                    return base_types.iter().any(|&b| check(c, b, check_base));
-                }
-                let base_types = c.get_base_types_shared(target);
-                return base_types.iter().any(|&b| check(c, b, check_base));
+                let base_types = c.get_base_types(target);
+                return (base_types.len() < 2 || visited.insert(target))
+                    && base_types
+                        .into_iter()
+                        .any(|b| check(c, b, check_base, visited));
             }
-            if ty.flags.intersects(TypeFlags::INTERSECTION) {
-                let types = ty.types_list();
-                return types.iter().any(|&t| check(c, t, check_base));
+            if t.flags().intersects(TypeFlags::INTERSECTION) {
+                return visited.insert(t)
+                    && t.types()
+                        .into_iter()
+                        .any(|t| check(c, t, check_base, visited));
             }
             false
         }
-        check(self, t, check_base)
+        check(self, t, check_base, &mut HSet::new())
     }
 
-    // Go: checker/checker.go:20002 getTargetType
+    // Go: checker/checker.go:20281 getTargetType
     pub fn get_target_type(&self, t: TypeId) -> TypeId {
-        if self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
-            return self.ty(t).target();
+        if t.object_flags().intersects(ObjectFlags::REFERENCE) {
+            return t.target();
         }
         t
     }
 
-    // Go: checker/checker.go:20009 getTypeWithThisArgument
+    // Go: checker/checker.go:20288 getTypeWithThisArgument
     pub fn get_type_with_this_argument(
         &mut self,
         t: TypeId,
-        this_argument: TypeId,
+        mut this_argument: TypeId,
         need_apparent_type: bool,
     ) -> TypeId {
-        let mut this_argument = this_argument;
-        if self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
-            let target = self.ty(t).target();
-            let type_parameter_count = self.ty(target).as_interface_type().type_parameters().len();
-            let args = {
-                let type_arguments = self.type_arguments_of(t);
-                (type_parameter_count == type_arguments.len()).then(|| {
-                    // PERF: room for the this-argument, and no heap
-                    // allocation for up to 8 arguments.
-                    let mut args: SmallVec<[TypeId; 8]> =
-                        SmallVec::with_capacity(type_arguments.len() + 1);
-                    // PERF: a copy loop; `extend_from_slice` calls memmove
-                    // and memcpy for a few ids.
-                    args.extend(type_arguments.iter().copied());
-                    args
-                })
-            };
-            if let Some(mut args) = args {
+        if t.object_flags().intersects(ObjectFlags::REFERENCE) {
+            let target = t.target();
+            let type_arguments = self.get_type_arguments(t);
+            if target.type_parameters().len() == type_arguments.len() {
                 if this_argument.is_nil() {
-                    this_argument = self.ty(target).as_interface_type().this_type;
+                    this_argument = target.this_type();
                 }
+                // PERF: no heap allocation for up to 8 arguments.
+                let mut args: SmallVec<[TypeId; 8]> =
+                    SmallVec::with_capacity(type_arguments.len() + 1);
+                args.extend(type_arguments);
                 args.push(this_argument);
                 return self.create_type_reference(target, &args);
             }
             return t;
-        } else if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            // PORT: Go `core.SameMap` + `core.Same` is "no element changed"
-            // (`None`) here.
-            let count = self.ty(t).types().len();
-            let Some(new_types) =
-                self.map_stored_types_if_changed(t, count, Checker::type_at, &mut |c, ty| {
-                    c.get_type_with_this_argument(ty, this_argument, need_apparent_type)
-                })
-            else {
+        } else if t.flags().intersects(TypeFlags::INTERSECTION) {
+            let types = t.types();
+            let new_types: SmallVec<[TypeId; 8]> = types
+                .iter()
+                .map(|&t| self.get_type_with_this_argument(t, this_argument, need_apparent_type))
+                .collect();
+            if new_types[..] == types[..] {
                 return t;
-            };
+            }
             return self.get_intersection_type(&new_types);
         }
         if need_apparent_type {
@@ -152,74 +126,86 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:20034 addInheritedMembers
+    // Go: checker/checker.go:20313 addInheritedMembers
     pub fn add_inherited_members(
         &mut self,
-        symbols: SymbolTable,
+        mut symbols: SymbolTable,
         base_symbols: &[SymbolId],
     ) -> SymbolTable {
-        let mut symbols = symbols;
-        // PERF: room for every base property up front, so the loop does not
-        // grow the table or rebuild its index. Entry order does not change.
-        self.symbols.reserve(symbols, base_symbols.len());
         for &base in base_symbols {
-            if !self.is_static_private_identifier_property(base) {
-                let base_name = self.sym(base).name.clone();
-                // PORT: one table lookup for the Go read and write. A nil
-                // table has no entry, so Go always writes; make it first.
+            if self.is_inherited_member(symbols, base) {
                 if symbols.is_nil() {
-                    symbols = self.symbols.new_table_with_capacity(base_symbols.len());
+                    symbols = SymbolTable::with_capacity(&self.heap, base_symbols.len());
                 }
-                self.symbols
-                    .set_if_absent_or(symbols, &base_name, base, |s| {
-                        !s.flags.intersects(SymbolFlags::VALUE)
-                    });
+                symbols.set(&self.heap, base.name(), base);
             }
         }
         symbols
     }
 
-    // Go: checker/checker.go:20048 resolveDeclaredMembers
-    // PORT: returns `t.AsInterfaceType()` borrowed from the type arena.
-    pub fn resolve_declared_members(&mut self, t: TypeId) -> &InterfaceType {
-        if !self.ty(t).as_interface_type().declared_members_resolved {
-            let symbol = self.ty(t).symbol;
-            let members = self.get_members_of_symbol(symbol);
-            {
-                let d = self.ty_mut(t).as_interface_type_mut();
-                d.declared_members_resolved = true;
-                d.declared_members = members;
-            }
-            let call_symbol = self.symbols.get(members, INTERNAL_SYMBOL_NAME_CALL);
-            let call_signatures = self.get_signatures_of_symbol(call_symbol);
-            self.ty_mut(t)
-                .as_interface_type_mut()
-                .declared_call_signatures = call_signatures.into();
-            let new_symbol = self.symbols.get(members, INTERNAL_SYMBOL_NAME_NEW);
-            let construct_signatures = self.get_signatures_of_symbol(new_symbol);
-            self.ty_mut(t)
-                .as_interface_type_mut()
-                .declared_construct_signatures = construct_signatures.into();
-            let index_infos = self.get_index_infos_of_symbol(symbol);
-            self.ty_mut(t).as_interface_type_mut().declared_index_infos = index_infos.into();
+    // Go: checker/checker.go:20326 isInheritedMember
+    /// Reports whether `add_inherited_members` would add the base symbol to
+    /// the given symbols.
+    pub(crate) fn is_inherited_member(&self, symbols: SymbolTable, base: SymbolId) -> bool {
+        if self.is_static_private_identifier_property(base) {
+            return false;
         }
-        self.ty(t).as_interface_type()
+        let s = symbols.get(base.name());
+        s.is_nil() || !s.flags().intersects(SymbolFlags::VALUE)
     }
 
-    // Go: checker/checker.go:20061 getIndexInfosOfSymbol
+    // Go: checker/checker.go:20334 resolveDeclaredMembers
+    pub fn resolve_declared_members(&mut self, t: TypeId) -> DeclaredMembers {
+        let slot = t.as_interface_type().resolved_declared_members();
+        let mut known = self.get_final(slot);
+        if known.is_some() {
+            return known;
+        }
+        known = self.get(slot);
+        if known.is_some() {
+            if self.is_unfinished(slot) {
+                // The type of an index signature asks for the members that
+                // shall have it. Who starts with the type gets another answer.
+                self.first_decides();
+            }
+            return known;
+        }
+        let frame = self.begin_fact(slot);
+        let symbol = t.symbol();
+        let members = self.get_members_of_symbol(symbol);
+        // A call for `t` inside of the line above can be complete.
+        let inner = self.get(slot);
+        let declared = DeclaredMembers::alloc(&self.heap);
+        // A reentrant call sees what is there. As in Go that is an answer of
+        // the inner call until there is a new one.
+        self.show_part(slot, declared);
+        declared.set_members(members);
+        declared.set_call_signatures(inner.call_signatures());
+        declared.set_construct_signatures(inner.construct_signatures());
+        declared.set_index_infos(inner.index_infos());
+        let call_signatures = self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
+        declared.set_call_signatures(self.list(&call_signatures));
+        let construct_signatures =
+            self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_NEW));
+        declared.set_construct_signatures(self.list(&construct_signatures));
+        let index_infos = self.get_index_infos_of_symbol(symbol);
+        declared.set_index_infos(self.list(&index_infos));
+        self.settle_part(frame, slot, declared)
+    }
+
+    // Go: checker/checker.go:20347 getIndexInfosOfSymbol
     pub fn get_index_infos_of_symbol(&mut self, symbol: SymbolId) -> Vec<IndexInfoId> {
         let index_symbol = self.get_index_symbol(symbol);
         if index_symbol.is_some() {
             let members = self.get_members_of_symbol(symbol);
-            // PORT: Go `maps.Values` order is random; ours is insertion order.
-            let sibling_symbols = self.symbols.values(members);
+            let sibling_symbols: Vec<SymbolId> = members.values().collect();
             return self.get_index_infos_of_index_symbol(index_symbol, &sibling_symbols);
         }
         Vec::new()
     }
 
     // note intentional similarities to index signature building in `checkObjectLiteral` for parity
-    // Go: checker/checker.go:20070 getIndexInfosOfIndexSymbol
+    // Go: checker/checker.go:20356 getIndexInfosOfIndexSymbol
     pub fn get_index_infos_of_index_symbol(
         &mut self,
         index_symbol: SymbolId,
@@ -233,8 +219,7 @@ impl Checker {
         let mut readonly_computed_number_property = true;
         let mut readonly_computed_symbol_property = true;
         let mut property_symbols: Vec<SymbolId> = Vec::new();
-        let declarations = self.sym(index_symbol).declarations.clone();
-        for &declaration in declarations.iter() {
+        for declaration in index_symbol.declarations() {
             if is_index_signature_declaration(declaration) {
                 let parameters = declaration.parameters();
                 let return_type_node = declaration.type_();
@@ -349,7 +334,7 @@ impl Checker {
     }
 
     // NOTE: currently does not make pattern literal indexers, eg `${number}px`
-    // Go: checker/checker.go:20157 getObjectLiteralIndexInfo
+    // Go: checker/checker.go:20443 getObjectLiteralIndexInfo
     pub fn get_object_literal_index_info(
         &mut self,
         is_readonly: bool,
@@ -366,14 +351,18 @@ impl Checker {
                 let prop_type = self.get_type_of_symbol(prop);
                 prop_types.push(prop_type);
                 if self.is_symbol_with_computed_name(prop) {
-                    components.push(self.sym(prop).declarations[0]);
+                    components.push(prop.declarations()[0]);
                 }
             }
         }
         let mut union_type = self.undefined_type;
         if !prop_types.is_empty() {
-            union_type =
-                self.get_union_type_ex(&prop_types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+            union_type = self.get_union_type_ex(
+                &prop_types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
         }
         self.new_index_info(
             key_type,
@@ -384,12 +373,12 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:20177 isSymbolWithSymbolName
+    // Go: checker/checker.go:20463 isSymbolWithSymbolName
     pub fn is_symbol_with_symbol_name(&mut self, symbol: SymbolId) -> bool {
         if self.is_known_symbol(symbol) {
             return true;
         }
-        if let Some(&decl) = self.sym(symbol).declarations.first() {
+        if let Some(&decl) = symbol.declarations().first() {
             let name = decl.name();
             if !(name.is_some() && is_computed_property_name(name)) {
                 return false;
@@ -400,28 +389,28 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20188 isSymbolWithNumericName
+    // Go: checker/checker.go:20474 isSymbolWithNumericName
     pub fn is_symbol_with_numeric_name(&mut self, symbol: SymbolId) -> bool {
-        if is_numeric_literal_name(&self.sym(symbol).name) {
+        if is_numeric_literal_name(&symbol.name()) {
             return true;
         }
-        if let Some(&decl) = self.sym(symbol).declarations.first() {
+        if let Some(&decl) = symbol.declarations().first() {
             let name = decl.name();
             return name.is_some() && self.is_numeric_name(name);
         }
         false
     }
 
-    // Go: checker/checker.go:20199 isSymbolWithComputedName
+    // Go: checker/checker.go:20485 isSymbolWithComputedName
     pub fn is_symbol_with_computed_name(&self, symbol: SymbolId) -> bool {
-        if let Some(&decl) = self.sym(symbol).declarations.first() {
+        if let Some(&decl) = symbol.declarations().first() {
             let name = decl.name();
             return name.is_some() && is_computed_property_name(name);
         }
         false
     }
 
-    // Go: checker/checker.go:20207 isNumericName
+    // Go: checker/checker.go:20493 isNumericName
     pub fn is_numeric_name(&mut self, name: Node) -> bool {
         match name.kind() {
             SyntaxKind::ComputedPropertyName => return self.is_numeric_computed_name(name),
@@ -433,7 +422,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20217 isNumericComputedName
+    // Go: checker/checker.go:20503 isNumericComputedName
     pub fn is_numeric_computed_name(&mut self, name: Node) -> bool {
         // It seems odd to consider an expression of type Any to result in a numeric name,
         // but this behavior is consistent with checkIndexedAccess
@@ -441,11 +430,9 @@ impl Checker {
         self.is_type_assignable_to_kind(t, TypeFlags::NUMBER_LIKE)
     }
 
-    // Go: checker/checker.go:20223 isValidIndexKeyType
+    // Go: checker/checker.go:20509 isValidIndexKeyType
     pub fn is_valid_index_key_type(&mut self, t: TypeId) -> bool {
-        if self
-            .ty(t)
-            .flags
+        if t.flags()
             .intersects(TypeFlags::STRING | TypeFlags::NUMBER | TypeFlags::ES_SYMBOL)
         {
             return true;
@@ -453,44 +440,25 @@ impl Checker {
         if self.is_pattern_literal_type(t) {
             return true;
         }
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) && !self.is_generic_type(t) {
-            let types = self.ty(t).types_list();
-            return types.iter().any(|&t| self.is_valid_index_key_type(t));
+        if t.flags().intersects(TypeFlags::INTERSECTION) && !self.is_generic_type(t) {
+            return t.types().iter().any(|&t| self.is_valid_index_key_type(t));
         }
         false
     }
 
-    // Go: checker/checker.go:20229 findIndexInfo
-    // PORT: Go has both a package-level `findIndexInfo` (checker.go:19594,
-    // ported elsewhere as `Checker::find_index_info`) and this `*Checker`
-    // method with the same body. Both would be `find_index_info`, so this
-    // method gets a `_method` suffix.
-    pub fn find_index_info_method(
-        &self,
-        index_infos: &[IndexInfoId],
-        key_type: TypeId,
-    ) -> IndexInfoId {
-        for &info in index_infos {
-            if self.index_info(info).key_type == key_type {
-                return info;
-            }
-        }
-        IndexInfoId::NIL
-    }
-
-    // Go: checker/checker.go:20238 getIndexSymbol
+    // Go: checker/checker.go:20524 getIndexSymbol
     pub fn get_index_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         let members = self.get_members_of_symbol(symbol);
-        self.symbols.get(members, INTERNAL_SYMBOL_NAME_INDEX)
+        members.get(INTERNAL_SYMBOL_NAME_INDEX)
     }
 
-    // Go: checker/checker.go:20242 getSignaturesOfSymbol
+    // Go: checker/checker.go:20528 getSignaturesOfSymbol
     pub fn get_signatures_of_symbol(&mut self, symbol: SymbolId) -> Vec<SignatureId> {
         if symbol.is_nil() {
             return Vec::new();
         }
         let mut result: Vec<SignatureId> = Vec::new();
-        let declarations = self.sym(symbol).declarations.clone();
+        let declarations = symbol.declarations();
         for (i, &decl) in declarations.iter().enumerate() {
             if !is_function_like(decl) {
                 continue;
@@ -519,29 +487,23 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:20272 getSignatureFromDeclaration
+    // Go: checker/checker.go:20558 getSignatureFromDeclaration
     pub fn get_signature_from_declaration(&mut self, declaration: Node) -> SignatureId {
-        let resolved = self.signature_links.get(declaration).resolved_signature;
+        let resolved = self.linked_signature(declaration);
         if resolved.is_some() {
+            self.infer_memo.read(resolved.bits());
             return resolved;
         }
         // PORT: Go `declaration.Parameters()` dereferences nil for a node
-        // that is not function-like (the API can pass any node). The port's
-        // nil list reads as empty, so it would make and register a
+        // that is not function-like (the API can pass any node). Here a
+        // missing list reads as empty, so it would make and register a
         // signature. Nothing before Go's first read has a side effect.
-        let parameter_list = declaration.parameter_list();
-        if parameter_list.is_nil() {
+        if declaration.parameter_list().is_nil() {
             // Go loads `FunctionLikeData().Parameters` of the nil data (offset 0x18): addr=0x18
             // (ast.go:200).
             crate::core::go_nil_dereference_at(0x18);
         }
-        // PERF: chkport1 item 5. Go reads `declaration.Parameters()`,
-        // `declaration.Kind` and `param.Symbol()` as plain fields. Here each
-        // one is an AST store read, so they are read once: `params` for the
-        // untyped test, the loop and `hasRestParameter`, `kind` for the kind
-        // tests (`ast.IsXxx(declaration)`).
-        let params = parameter_list.nodes();
-        let kind = declaration.kind();
+        let frame = self.begin_fact(NodeSignature(declaration));
         let mut parameters: Vec<SymbolId> = Vec::new();
         let mut flags = SignatureFlags::NONE;
         let mut this_parameter = SymbolId::NIL;
@@ -550,41 +512,32 @@ impl Checker {
         let iife = get_immediately_invoked_function_expression(declaration);
         let is_untyped_signature_in_js_file = iife.is_nil()
             && is_in_js_file(declaration)
-            && matches!(
-                kind,
-                SyntaxKind::FunctionExpression
-                    | SyntaxKind::ArrowFunction
-                    | SyntaxKind::MethodDeclaration
-                    | SyntaxKind::GetAccessor
-                    | SyntaxKind::SetAccessor
-                    | SyntaxKind::FunctionDeclaration
-                    | SyntaxKind::Constructor
-            )
-            && params.iter().all(|param| param.type_().is_nil())
+            && (is_function_expression(declaration)
+                || is_arrow_function(declaration)
+                || is_method_or_accessor(declaration)
+                || is_function_declaration(declaration)
+                || is_constructor_declaration(declaration))
+            && declaration
+                .parameters()
+                .iter()
+                .all(|param| param.type_().is_nil())
             && self
                 .get_contextual_type(declaration, ContextFlags::SIGNATURE)
                 .is_nil();
         if is_untyped_signature_in_js_file {
             flags |= SignatureFlags::IS_UNTYPED_SIGNATURE_IN_JS_FILE;
         }
-        for (i, param) in params.iter().enumerate() {
-            let param_node_symbol = param.symbol();
-            let mut param_symbol = param_node_symbol;
+        for (i, param) in declaration.parameters().iter().enumerate() {
+            let mut param_symbol = param.symbol();
             let type_node = param.type_();
             // Include parameter symbol instead of property symbol in the signature
             if param_symbol.is_some()
-                && self
-                    .sym(param_symbol)
-                    .flags
-                    .intersects(SymbolFlags::PROPERTY)
+                && param_symbol.flags().intersects(SymbolFlags::PROPERTY)
                 && !is_binding_pattern(param.name())
             {
-                let name = self.sym(param_symbol).name.clone();
-                let resolve_name = self.resolve_name.clone();
-                let resolved_symbol = resolve_name(
-                    self,
+                let resolved_symbol = self.resolve_name(
                     param,
-                    &name,
+                    param_symbol.name(),
                     SymbolFlags::VALUE,
                     None,  /*nameNotFoundMessage*/
                     false, /*isUse*/
@@ -592,9 +545,13 @@ impl Checker {
                 );
                 param_symbol = resolved_symbol;
             }
-            if i == 0 && self.sym(param_symbol).name == INTERNAL_SYMBOL_NAME_THIS {
+            if i == 0 && param_symbol.is_nil() {
+                // Go stops: the binder does not reach the parameters of `x: { set k(y`.
+                crate::core::go_nil_dereference_at(0x10);
+            }
+            if i == 0 && param_symbol.name() == INTERNAL_SYMBOL_NAME_THIS {
                 has_this_parameter = true;
-                this_parameter = param_node_symbol;
+                this_parameter = param.symbol();
             } else {
                 parameters.push(param_symbol);
             }
@@ -613,97 +570,88 @@ impl Checker {
             }
         }
         // If only one accessor includes a this-type annotation, the other behaves as if it had the same type annotation
-        if (kind == SyntaxKind::GetAccessor || kind == SyntaxKind::SetAccessor)
+        if (is_get_accessor_declaration(declaration) || is_set_accessor_declaration(declaration))
             && self.has_bindable_name(declaration)
             && (!has_this_parameter || this_parameter.is_nil())
         {
-            let other_kind = if kind == SyntaxKind::GetAccessor {
+            let other_kind = if is_get_accessor_declaration(declaration) {
                 SyntaxKind::SetAccessor
             } else {
                 SyntaxKind::GetAccessor
             };
             let symbol = self.get_symbol_of_declaration(declaration);
-            let other = get_declaration_of_kind(&self.symbols, symbol, other_kind);
+            let other = get_declaration_of_kind(symbol, other_kind);
             if other.is_some() {
                 this_parameter = self.get_annotated_accessor_this_parameter(other);
             }
         }
         let mut class_type = TypeId::NIL;
-        if kind == SyntaxKind::Constructor {
+        if is_constructor_declaration(declaration) {
+            if declaration.parent().is_nil() {
+                // Go stops at a copy, as in `get_immediately_invoked_function_expression`.
+                crate::core::go_nil_dereference_at(0x0);
+            }
             let merged = self.get_merged_symbol(declaration.parent().symbol());
             class_type = self.get_declared_type_of_class_or_interface(merged);
         }
-        let (type_parameters, type_parameters_origin) = if class_type.is_some() {
-            let type_parameters = self
-                .ty(class_type)
-                .as_interface_type()
-                .local_type_parameters()
-                .to_vec();
-            (
-                type_parameters,
-                self.class_type_parameters_origin(class_type),
-            )
+        let type_parameters = if class_type.is_some() {
+            self.class_local_type_parameters(class_type)
         } else {
-            self.get_type_parameters_from_declaration_ex(declaration)
+            self.get_type_parameters_from_declaration(declaration)
         };
-        // Go `hasRestParameter(declaration)` on the list read above.
-        if params.last().is_some_and(is_rest_parameter) {
+        if has_rest_parameter(declaration) {
             flags |= SignatureFlags::HAS_REST_PARAMETER;
         }
-        if kind == SyntaxKind::ConstructorType
-            || kind == SyntaxKind::Constructor
-            || kind == SyntaxKind::ConstructSignature
+        if is_constructor_type_node(declaration)
+            || is_constructor_declaration(declaration)
+            || is_construct_signature_declaration(declaration)
         {
             flags |= SignatureFlags::CONSTRUCT;
         }
-        if kind == SyntaxKind::ConstructorType
+        if is_constructor_type_node(declaration)
             && has_syntactic_modifier(declaration, ModifierFlags::ABSTRACT)
-            || kind == SyntaxKind::Constructor
+            || is_constructor_declaration(declaration)
                 && has_syntactic_modifier(declaration.parent(), ModifierFlags::ABSTRACT)
         {
             flags |= SignatureFlags::ABSTRACT;
         }
+        let parameters = self.list(&parameters);
         let sig = self.new_signature(
             flags,
             declaration,
-            &type_parameters,
+            type_parameters,
             this_parameter,
-            &parameters,
+            parameters,
             TypeId::NIL,          /*resolvedReturnType*/
             TypePredicateId::NIL, /*resolvedTypePredicate*/
             min_argument_count,
         );
-        self.sig_mut(sig).type_parameters_origin = type_parameters_origin;
-        self.signature_links.get(declaration).resolved_signature = sig;
-        sig
+        // `assign_contextual_parameter_types` can still write into it, so
+        // until then no other thread gets it.
+        if self.has_frames()
+            && self.is_context_sensitive_function_or_object_literal_method(declaration)
+            && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
+        {
+            self.never_final();
+        }
+        self.finish(frame, NodeSignature(declaration), sig)
     }
 
-    // Go: checker/checker.go:20348 getTypeParametersFromDeclaration
-    pub fn get_type_parameters_from_declaration(&mut self, declaration: Node) -> Vec<TypeId> {
-        self.get_type_parameters_from_declaration_ex(declaration).0
-    }
-
-    // PORT: `getTypeParametersFromDeclaration` plus the slice identity of
-    // the result (`Signature::type_parameters_origin`): Go returns the
-    // full signature's own slice, or a new one.
-    pub fn get_type_parameters_from_declaration_ex(
-        &mut self,
-        declaration: Node,
-    ) -> (Vec<TypeId>, u32) {
+    // Go: checker/checker.go:20634 getTypeParametersFromDeclaration
+    pub fn get_type_parameters_from_declaration(&mut self, declaration: Node) -> List<TypeId> {
         let sig = self.get_signature_of_full_signature_type(declaration);
         if sig.is_some() {
-            let origin = self.share_type_parameters_origin(sig);
-            return (self.sig(sig).type_parameters().to_vec(), origin);
+            return sig.type_parameters();
         }
         let mut result: Vec<TypeId> = Vec::new();
         for node in declaration.type_parameters().iter() {
             let t = self.get_declared_type_of_type_parameter(node.symbol());
             append_if_unique_p22(&mut result, t);
         }
-        (result, 0)
+        self.list(&result)
     }
 
-    // Go: checker/checker.go:20359 getAnnotatedAccessorThisParameter
+    // Go: checker/checker.go:20645 getAnnotatedAccessorThisParameter
     pub fn get_annotated_accessor_this_parameter(&mut self, accessor: Node) -> SymbolId {
         let parameter = self.get_accessor_this_parameter(accessor);
         if parameter.is_some() {
@@ -712,7 +660,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:20367 getAccessorThisParameter
+    // Go: checker/checker.go:20653 getAccessorThisParameter
     pub fn get_accessor_this_parameter(&self, accessor: Node) -> Node {
         let expected = if is_get_accessor_declaration(accessor) {
             1
@@ -728,7 +676,7 @@ impl Checker {
     /**
      * Indicates whether a declaration has an early-bound name or a dynamic name that can be late-bound.
      */
-    // Go: checker/checker.go:20377 hasBindableName
+    // Go: checker/checker.go:20663 hasBindableName
     pub fn has_bindable_name(&mut self, node: Node) -> bool {
         !has_dynamic_name(node) || self.has_late_bindable_name(node)
     }
@@ -736,7 +684,7 @@ impl Checker {
     /**
      * Indicates whether a declaration has a late-bindable dynamic name.
      */
-    // Go: checker/checker.go:20384 hasLateBindableName
+    // Go: checker/checker.go:20670 hasLateBindableName
     pub fn has_late_bindable_name(&mut self, node: Node) -> bool {
         let name = get_name_of_declaration(node);
         name.is_some() && self.is_late_bindable_name(name)
@@ -750,7 +698,7 @@ impl Checker {
      * `ElementAccessExpression` consisting only of these same three types of nodes.
      * - The type of its expression is a string or numeric literal type, or is a `unique symbol` type.
      */
-    // Go: checker/checker.go:20397 isLateBindableName
+    // Go: checker/checker.go:20683 isLateBindableName
     pub fn is_late_bindable_name(&mut self, node: Node) -> bool {
         if !is_late_bindable_ast(node) {
             return false;
@@ -763,13 +711,13 @@ impl Checker {
         self.is_type_usable_as_property_name(t)
     }
 
-    // Go: checker/checker.go:20407 hasLateBindableIndexSignature
+    // Go: checker/checker.go:20693 hasLateBindableIndexSignature
     pub fn has_late_bindable_index_signature(&mut self, node: Node) -> bool {
         let name = get_name_of_declaration(node);
         name.is_some() && self.is_late_bindable_index_signature(name)
     }
 
-    // Go: checker/checker.go:20412 isLateBindableIndexSignature
+    // Go: checker/checker.go:20698 isLateBindableIndexSignature
     pub fn is_late_bindable_index_signature(&mut self, node: Node) -> bool {
         if !is_late_bindable_ast(node) {
             return false;
@@ -782,14 +730,14 @@ impl Checker {
         self.is_type_usable_as_index_signature_declaration(t)
     }
 
-    // Go: checker/checker.go:20422 isTypeUsableAsIndexSignatureDeclaration
+    // Go: checker/checker.go:20708 isTypeUsableAsIndexSignatureDeclaration
     pub fn is_type_usable_as_index_signature_declaration(&mut self, t: TypeId) -> bool {
         let string_number_symbol_type = self.string_number_symbol_type;
         self.is_type_assignable_to(t, string_number_symbol_type)
     }
 }
 
-// Go: checker/checker.go:20426 isLateBindableAST
+// Go: checker/checker.go:20712 isLateBindableAST
 pub fn is_late_bindable_ast(node: Node) -> bool {
     let mut expr = Node::NIL;
     if is_computed_property_name(node) {
@@ -801,33 +749,36 @@ pub fn is_late_bindable_ast(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:20437 getReturnTypeOfSignature
+    // Go: checker/checker.go:20723 getReturnTypeOfSignature
     pub fn get_return_type_of_signature(&mut self, sig: SignatureId) -> TypeId {
-        if self.sig(sig).resolved_return_type.is_some() {
-            return self.sig(sig).resolved_return_type;
+        let resolved = self.get(sig.resolved_return_type());
+        if resolved.is_some() {
+            return resolved;
         }
+        let frame = self.begin_fact(sig.resolved_return_type());
         if !self.push_type_resolution(
             TypeSystemEntity::Signature(sig),
             TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
         ) {
+            self.end(frame);
             return self.error_type;
         }
-        let target = self.sig(sig).target;
-        let mapper = self.sig(sig).mapper;
-        let composite = self.sig(sig).composite.clone();
-        let declaration = self.sig(sig).declaration;
+        let target = sig.target();
+        let mapper = sig.mapper();
+        let composite = sig.composite();
+        let declaration = sig.declaration();
         let mut t: TypeId;
         if target.is_some() {
             let target_return_type = self.get_return_type_of_signature(target);
             t = self.instantiate_type(target_return_type, mapper);
-        } else if let Some(composite) = composite {
-            let mut return_types = Vec::with_capacity(composite.signatures.len());
-            for &s in &composite.signatures {
+        } else if composite.is_some() {
+            let mut return_types = Vec::with_capacity(composite.signatures().len());
+            for s in composite.signatures() {
                 return_types.push(self.get_return_type_of_signature(s));
             }
             let combined = self.get_union_or_intersection_type(
                 &return_types,
-                composite.is_union,
+                composite.is_union(),
                 UnionReduction::SUBTYPE,
             );
             t = self.instantiate_type(combined, mapper);
@@ -835,13 +786,16 @@ impl Checker {
             t = self.get_return_type_from_annotation(declaration);
             if t.is_nil() {
                 if !node_is_missing(declaration.body()) {
+                    if self.has_frames() {
+                        self.wait_for_context(declaration);
+                    }
                     t = self.get_return_type_from_body(declaration, CheckMode::NORMAL);
                 } else {
                     t = self.any_type;
                 }
             }
         }
-        let flags = self.sig(sig).flags;
+        let flags = sig.flags();
         if flags.intersects(SignatureFlags::IS_INNER_CALL_CHAIN) {
             t = self.add_optional_type_marker(t);
         } else if flags.intersects(SignatureFlags::IS_OUTER_CALL_CHAIN) {
@@ -856,7 +810,7 @@ impl Checker {
                         diag::Return_type_annotation_circularly_references_itself,
                         args![],
                     );
-                } else if self.no_implicit_any {
+                } else if self.reports_circles() {
                     let name = get_name_of_declaration(declaration);
                     if name.is_some() {
                         self.error(
@@ -875,21 +829,33 @@ impl Checker {
             }
             t = self.any_type;
         }
-        if self.sig(sig).resolved_return_type.is_nil() {
-            self.sig_mut(sig).resolved_return_type = t;
-        }
-        self.sig(sig).resolved_return_type
+        self.finish_first(frame, sig.resolved_return_type(), t)
     }
 
-    // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature
+    /// The check of a function in its context can find the return type in
+    /// another way (`assign_contextual_types`), so the type is not final before.
+    #[inline(never)]
+    fn wait_for_context(&mut self, declaration: Node) {
+        if (is_function_expression_or_arrow_function(declaration)
+            || is_object_literal_method(declaration))
+            && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
+        {
+            self.never_final();
+        }
+        if get_source_file_of_node(declaration) != self.checking_file {
+            self.job.asked_returns.push(declaration);
+        }
+    }
+
+    // Go: checker/checker.go:20773 getNonCircularReturnTypeOfSignature
     pub fn get_non_circular_return_type_of_signature(&mut self, sig: SignatureId) -> TypeId {
-        if self.is_resolving_return_type_of_signature(sig) {
+        if self.is_resolving_return_type_of_signature(sig, Node::NIL) {
             return self.any_type;
         }
         self.get_return_type_of_signature(sig)
     }
 
-    // Go: checker/checker.go:20494 getReturnTypeFromAnnotation
+    // Go: checker/checker.go:20780 getReturnTypeFromAnnotation
     pub fn get_return_type_from_annotation(&mut self, declaration: Node) -> TypeId {
         if is_constructor_declaration(declaration) {
             let merged = self.get_merged_symbol(declaration.parent().symbol());
@@ -901,14 +867,13 @@ impl Checker {
         }
         if is_get_accessor_declaration(declaration) && self.has_bindable_name(declaration) {
             let symbol = self.get_symbol_of_declaration(declaration);
-            let set_accessor =
-                get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::SetAccessor);
+            let set_accessor = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
             return self.get_annotated_accessor_type(set_accessor);
         }
         self.get_return_type_of_full_signature(declaration)
     }
 
-    // Go: checker/checker.go:20508 getSignatureOfFullSignatureType
+    // Go: checker/checker.go:20794 getSignatureOfFullSignatureType
     pub fn get_signature_of_full_signature_type(&mut self, node: Node) -> SignatureId {
         if is_in_js_file(node)
             && (is_function_declaration(node)
@@ -922,7 +887,7 @@ impl Checker {
         SignatureId::NIL
     }
 
-    // Go: checker/checker.go:20515 getParameterTypeOfFullSignature
+    // Go: checker/checker.go:20801 getParameterTypeOfFullSignature
     pub fn get_parameter_type_of_full_signature(&mut self, node: Node, parameter: Node) -> TypeId {
         let signature = self.get_signature_of_full_signature_type(node);
         if signature.is_some() {
@@ -940,7 +905,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:20527 getReturnTypeOfFullSignature
+    // Go: checker/checker.go:20813 getReturnTypeOfFullSignature
     pub fn get_return_type_of_full_signature(&mut self, node: Node) -> TypeId {
         let signature = self.get_signature_of_full_signature_type(node);
         if signature.is_some() {
@@ -949,7 +914,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:20534 getAnnotatedAccessorType
+    // Go: checker/checker.go:20820 getAnnotatedAccessorType
     pub fn get_annotated_accessor_type(&mut self, accessor: Node) -> TypeId {
         let node = self.get_annotated_accessor_type_node(accessor);
         if node.is_some() {
@@ -958,7 +923,7 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:20542 getAnnotatedAccessorTypeNode
+    // Go: checker/checker.go:20828 getAnnotatedAccessorTypeNode
     pub fn get_annotated_accessor_type_node(&self, accessor: Node) -> Node {
         if accessor.is_some() {
             match accessor.kind() {
@@ -975,7 +940,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:20554 getEffectiveSetAccessorTypeAnnotationNode
+// Go: checker/checker.go:20840 getEffectiveSetAccessorTypeAnnotationNode
 pub fn get_effective_set_accessor_type_annotation_node(node: Node) -> Node {
     let param = get_set_accessor_value_parameter(node);
     if param.is_some() {
@@ -985,7 +950,7 @@ pub fn get_effective_set_accessor_type_annotation_node(node: Node) -> Node {
 }
 
 impl Checker {
-    // Go: checker/checker.go:20562 getReturnTypeFromBody
+    // Go: checker/checker.go:20848 getReturnTypeFromBody
     pub fn get_return_type_from_body(&mut self, fn_: Node, check_mode: CheckMode) -> TypeId {
         let body = fn_.body();
         if body.is_nil() {
@@ -1028,17 +993,25 @@ impl Checker {
                 return_type = self.get_union_type_ex(
                     &return_types,
                     UnionReduction::SUBTYPE,
-                    None,
+                    TypeAliasId::NIL,
                     TypeId::NIL,
                 );
             }
             let (yield_types, next_types) =
                 self.check_and_aggregate_yield_operand_types(fn_, check_mode);
+            if yield_types.len() > 1 && yield_types.contains(&TypeId::NIL) {
+                // An operand of an async generator can have no awaited type. In
+                // a union of two or more types Go reads its flags, or its id
+                // when the other one of two is a union.
+                let id =
+                    yield_types.len() == 2 && yield_types[0].flags().intersects(TypeFlags::UNION);
+                crate::core::go_nil_dereference_at(if id { 0x8 } else { 0x0 });
+            }
             if !yield_types.is_empty() {
                 yield_type = self.get_union_type_ex(
                     &yield_types,
                     UnionReduction::SUBTYPE,
-                    None,
+                    TypeAliasId::NIL,
                     TypeId::NIL,
                 );
             }
@@ -1068,7 +1041,7 @@ impl Checker {
                     let void_type = self.void_type;
                     let t = or_else_type_p22(unwrapped, void_type);
                     has_undefined = self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
-                        c.ty(t).flags.intersects(TypeFlags::UNDEFINED)
+                        t.flags().intersects(TypeFlags::UNDEFINED)
                     });
                 }
                 if has_undefined {
@@ -1083,8 +1056,12 @@ impl Checker {
                 return return_type;
             }
             // Return a union of the return expression types.
-            return_type =
-                self.get_union_type_ex(&types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+            return_type = self.get_union_type_ex(
+                &types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
         }
         if return_type.is_some() || yield_type.is_some() || next_type.is_some() {
             if yield_type.is_some() {
@@ -1179,8 +1156,22 @@ impl Checker {
         return_type
     }
 
+    /// Does `fn_` return a call of itself with `expr`? The return type of `fn_` does
+    /// not count such a call, so nobody has checked it when the type is known.
+    // PORT: the Go `&&` chain is split so each call runs only when Go would run it.
+    pub(super) fn is_bare_self_call(&mut self, fn_: Node, expr: Node) -> bool {
+        if !is_call_expression(expr) || !is_identifier(expr.expression()) {
+            return false;
+        }
+        let callee_type = self.check_expression_cached(expr.expression());
+        let merged = self.get_merged_symbol(fn_.symbol());
+        callee_type.symbol() == merged
+            && (!is_function_expression_or_arrow_function(fn_.symbol().value_declaration())
+                || self.is_constant_reference(expr.expression()))
+    }
+
     // Returns the aggregated list of return types, plus a bool indicating a never-returning function.
-    // Go: checker/checker.go:20695 checkAndAggregateReturnExpressionTypes
+    // Go: checker/checker.go:20981 checkAndAggregateReturnExpressionTypes
     pub fn check_and_aggregate_return_expression_types(
         &mut self,
         fn_: Node,
@@ -1202,20 +1193,7 @@ impl Checker {
             if function_flags.intersects(FunctionFlags::ASYNC) && is_await_expression(expr) {
                 expr = skip_parentheses(expr.expression());
             }
-            // PORT: the Go `&&` chain is split so each call runs only when Go would run it.
-            let mut is_bare_self_call = false;
-            if is_call_expression(expr) && is_identifier(expr.expression()) {
-                let callee_type = self.check_expression_cached(expr.expression());
-                let merged = self.get_merged_symbol(fn_.symbol());
-                if self.ty(callee_type).symbol == merged
-                    && (!is_function_expression_or_arrow_function(
-                        self.sym(fn_.symbol()).value_declaration,
-                    ) || self.is_constant_reference(expr.expression()))
-                {
-                    is_bare_self_call = true;
-                }
-            }
-            if is_bare_self_call {
+            if self.is_bare_self_call(fn_, expr) {
                 has_return_of_type_never = true;
                 return false;
             }
@@ -1236,7 +1214,7 @@ impl Checker {
                 );
                 t = self.unwrap_awaited_type(awaited);
             }
-            if self.ty(t).flags.intersects(TypeFlags::NEVER) {
+            if t.flags().intersects(TypeFlags::NEVER) {
                 has_return_of_type_never = true;
             }
             if self.is_const_context(expr) {
@@ -1259,14 +1237,14 @@ impl Checker {
         (aggregated_types, false)
     }
 
-    // Go: checker/checker.go:20743 functionHasImplicitReturn
+    // Go: checker/checker.go:21029 functionHasImplicitReturn
     pub fn function_has_implicit_return(&mut self, fn_: Node) -> bool {
         let end_flow_node = fn_.end_flow_node();
         end_flow_node.is_some() && self.is_reachable_flow_node(end_flow_node)
     }
 }
 
-// Go: checker/checker.go:20748 mayReturnNever
+// Go: checker/checker.go:21034 mayReturnNever
 pub fn may_return_never(fn_: Node) -> bool {
     match fn_.kind() {
         SyntaxKind::FunctionExpression | SyntaxKind::ArrowFunction => return true,
@@ -1277,7 +1255,7 @@ pub fn may_return_never(fn_: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:20758 checkAndAggregateYieldOperandTypes
+    // Go: checker/checker.go:21044 checkAndAggregateYieldOperandTypes
     pub fn check_and_aggregate_yield_operand_types(
         &mut self,
         fn_: Node,
@@ -1298,13 +1276,15 @@ impl Checker {
                 yield_expr_type = self.get_regular_type_of_literal_type(yield_expr_type);
             }
             let any_type = self.any_type;
-            let yielded = self.get_yielded_type_of_yield_expression(
+            let yielded_type = self.get_yielded_type_of_yield_expression(
                 yield_expr,
                 yield_expr_type,
                 any_type,
                 is_async,
             );
-            append_if_unique_p22(&mut yield_types, yielded);
+            if yielded_type.is_some() {
+                append_if_unique_p22(&mut yield_types, yielded_type);
+            }
             let next_type: TypeId;
             if yield_expr.asterisk_token().is_some() {
                 let use_ = if is_async {
@@ -1329,11 +1309,10 @@ impl Checker {
         (yield_types, next_types)
     }
 
-    // Go: checker/checker.go:20784 createPromiseType
+    // Go: checker/checker.go:21072 createPromiseType
     pub fn create_promise_type(&mut self, promised_type: TypeId) -> TypeId {
         // creates a `Promise<T>` type where `T` is the promisedType argument
-        let get_global_promise_type_checked = self.get_global_promise_type_checked.clone();
-        let global_promise_type = get_global_promise_type_checked(self);
+        let global_promise_type = self.get_global_promise_type_checked();
         if global_promise_type != self.empty_generic_type {
             // if the promised type is itself a promise, get the underlying type; otherwise, fallback to the promised type
             // Unwrap an `Awaited<T>` to `T` to improve inference.
@@ -1345,11 +1324,10 @@ impl Checker {
         self.unknown_type
     }
 
-    // Go: checker/checker.go:20796 createPromiseLikeType
+    // Go: checker/checker.go:21084 createPromiseLikeType
     pub fn create_promise_like_type(&mut self, promised_type: TypeId) -> TypeId {
         // creates a `PromiseLike<T>` type where `T` is the promisedType argument
-        let get_global_promise_like_type = self.get_global_promise_like_type.clone();
-        let global_promise_like_type = get_global_promise_like_type(self);
+        let global_promise_like_type = self.get_global_promise_like_type();
         if global_promise_like_type != self.empty_generic_type {
             // if the promised type is itself a promise, get the underlying type; otherwise, fallback to the promised type
             // Unwrap an `Awaited<T>` to `T` to improve inference.
@@ -1361,7 +1339,7 @@ impl Checker {
         self.unknown_type
     }
 
-    // Go: checker/checker.go:20808 createPromiseReturnType
+    // Go: checker/checker.go:21096 createPromiseReturnType
     pub fn create_promise_return_type(&mut self, fn_: Node, promised_type: TypeId) -> TypeId {
         let promise_type = self.create_promise_type(promised_type);
         if promise_type == self.unknown_type {
@@ -1370,23 +1348,21 @@ impl Checker {
             } else {
                 diag::An_async_function_or_method_must_return_a_Promise_Make_sure_you_have_a_declaration_for_Promise_or_include_ES2015_in_your_lib_option
             };
-            self.error(fn_, message, args![]);
+            self.report_to_reader(|c| c.error(fn_, message, args![]));
             return self.error_type;
         }
-        let get_global_promise_constructor_symbol =
-            self.get_global_promise_constructor_symbol.clone();
-        if get_global_promise_constructor_symbol(self).is_nil() {
+        if self.get_global_promise_constructor_symbol().is_nil() {
             let message: &'static Message = if is_import_call(fn_) {
                 diag::A_dynamic_import_call_in_ES5_requires_the_Promise_constructor_Make_sure_you_have_a_declaration_for_the_Promise_constructor_or_include_ES2015_in_your_lib_option
             } else {
                 diag::An_async_function_or_method_in_ES5_requires_the_Promise_constructor_Make_sure_you_have_a_declaration_for_the_Promise_constructor_or_include_ES2015_in_your_lib_option
             };
-            self.error(fn_, message, args![]);
+            self.report_to_reader(|c| c.error(fn_, message, args![]));
         }
         promise_type
     }
 
-    // Go: checker/checker.go:20824 unwrapReturnType
+    // Go: checker/checker.go:21112 unwrapReturnType
     pub fn unwrap_return_type(
         &mut self,
         return_type: TypeId,
@@ -1416,14 +1392,13 @@ impl Checker {
         return_type
     }
 
-    // Go: checker/checker.go:20843 getWidenedLiteralLikeTypeForContextualReturnTypeIfNeeded
+    // Go: checker/checker.go:21131 getWidenedLiteralLikeTypeForContextualReturnTypeIfNeeded
     pub fn get_widened_literal_like_type_for_contextual_return_type_if_needed(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         contextual_signature_return_type: TypeId,
         is_async: bool,
     ) -> TypeId {
-        let mut t = t;
         if t.is_some() && self.is_unit_type(t) {
             let mut contextual_type = TypeId::NIL;
             if contextual_signature_return_type.is_nil() {
@@ -1439,15 +1414,14 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:20859 getWidenedLiteralLikeTypeForContextualIterationTypeIfNeeded
+    // Go: checker/checker.go:21147 getWidenedLiteralLikeTypeForContextualIterationTypeIfNeeded
     pub fn get_widened_literal_like_type_for_contextual_iteration_type_if_needed(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         contextual_signature_return_type: TypeId,
         kind: IterationTypeKind,
         is_async_generator: bool,
     ) -> TypeId {
-        let mut t = t;
         if t.is_some() && self.is_unit_type(t) {
             let mut contextual_type = TypeId::NIL;
             if contextual_signature_return_type.is_some() {
@@ -1462,7 +1436,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:20870 createGeneratorType
+    // Go: checker/checker.go:21158 createGeneratorType
     pub fn create_generator_type(
         &mut self,
         yield_type: TypeId,
@@ -1471,9 +1445,9 @@ impl Checker {
         is_async_generator: bool,
     ) -> TypeId {
         let resolver = if is_async_generator {
-            self.async_iteration_types_resolver.clone()
+            &ASYNC_ITERATION_TYPES_RESOLVER
         } else {
-            self.sync_iteration_types_resolver.clone()
+            &SYNC_ITERATION_TYPES_RESOLVER
         };
         let global_generator_type = (resolver.get_global_generator_type)(self);
         let resolved_yield =

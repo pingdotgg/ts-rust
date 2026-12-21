@@ -182,7 +182,7 @@ fn diagnostic_pos_past_the_text_panics_slice_bounds_out_of_range() {
     );
 }
 
-// Go: execute/incremental/buildinfotosnapshot.go:62 `t.filePaths[fileId-1]`.
+// Go: execute/incremental/buildinfotosnapshot.go:60 `t.filePaths[fileId-1]`.
 #[test]
 fn file_id_past_the_file_names_panics_index_out_of_range() {
     check(
@@ -206,7 +206,7 @@ fn file_id_zero_panics_index_out_of_range() {
     );
 }
 
-// Go: diagnostics/diagnostics.go:38 `Category.Name`, when the diagnostic is
+// Go: diagnostics/diagnostics.go:27 `Category.Name`, when the diagnostic is
 // printed (after its location).
 #[test]
 fn unhandled_category_panics_when_printed() {
@@ -219,7 +219,7 @@ fn unhandled_category_panics_when_printed() {
     );
 }
 
-// Go: diagnostics/diagnostics.go:88 `Localize`, when the message is printed
+// Go: diagnostics/diagnostics.go:83 `Localize`, when the message is printed
 // (after the location, category and code).
 #[test]
 fn unknown_message_key_panics_when_printed() {
@@ -245,7 +245,7 @@ fn module_option_of_another_json_type_panics_interface_conversion() {
     );
 }
 
-// Go: diagnostics/diagnostics.go:142 `Format`, when the message is printed
+// Go: diagnostics/diagnostics.go:129 `Format`, when the message is printed
 // with fewer `messageArgs` than it has placeholders.
 #[test]
 fn too_few_message_args_panic_when_printed() {
@@ -383,7 +383,7 @@ fn empty_message_chain_and_related_information_are_written_again() {
     );
 }
 
-// Go: diagnosticwriter/diagnosticwriter.go:266 `start+length` is a Go int,
+// Go: diagnosticwriter/diagnosticwriter.go:274 `start+length` is a Go int,
 // and `length` is the wrapped int32 difference of the ends (core/text.go:30).
 // An `end` of ±2^31 (int32 -2^31 either way) gives `38 + 2147483610`, past
 // the text, so `--pretty` panics in `text[lineMap[line]:pos]` after it

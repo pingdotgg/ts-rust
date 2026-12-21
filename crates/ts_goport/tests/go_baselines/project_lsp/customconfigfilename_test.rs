@@ -31,7 +31,7 @@ fn prefs_with_custom_config(name: &str) -> lsutil::UserPreferences {
 }
 
 child_test! {
-    // Go: customconfigfilename_test.go:28 TestCustomConfigFileName/picks up custom config and switches on preference change
+    // Go: customconfigfilename_test.go:16 TestCustomConfigFileName/picks up custom config and switches on preference change
     fn picks_up_custom_config_and_switches_on_preference_change() {
         let (session, _) = projecttestutil::setup(config_files());
 
@@ -51,7 +51,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: customconfigfilename_test.go:52 TestCustomConfigFileName/uses tsconfig.json when customConfigFileName is empty
+    // Go: customconfigfilename_test.go:16 TestCustomConfigFileName/uses tsconfig.json when customConfigFileName is empty
     fn uses_tsconfig_json_when_custom_config_file_name_is_empty() {
         let (session, _) = projecttestutil::setup(config_files());
 
@@ -68,7 +68,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: customconfigfilename_test.go:69 TestCustomConfigFileName/falls back to tsconfig.json when custom config missing
+    // Go: customconfigfilename_test.go:16 TestCustomConfigFileName/falls back to tsconfig.json when custom config missing
     fn falls_back_to_tsconfig_json_when_custom_config_missing() {
         let (session, _) = projecttestutil::setup(config_files());
 
@@ -82,7 +82,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: customconfigfilename_test.go:85 TestCustomConfigFileName/reverts to tsconfig.json when custom config preference is cleared
+    // Go: customconfigfilename_test.go:16 TestCustomConfigFileName/reverts to tsconfig.json when custom config preference is cleared
     fn reverts_to_tsconfig_json_when_custom_config_preference_is_cleared() {
         let (session, _) = projecttestutil::setup(config_files());
 
@@ -112,7 +112,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: customconfigfilename_test.go:126 TestCustomConfigFileName/schedules diagnostics refresh when custom config preference changes
+    // Go: customconfigfilename_test.go:16 TestCustomConfigFileName/schedules diagnostics refresh when custom config preference changes
     fn schedules_diagnostics_refresh_when_custom_config_preference_changes() {
         let (session, utils) = projecttestutil::setup(config_files());
 
@@ -142,7 +142,7 @@ child_test! {
 
 /// Go `lsutil.ParseUserPreferences(map[string]any{"js/ts": {"customConfigFileName": name}})`.
 fn parse_custom_config_file_name(name: &str) -> lsutil::UserPreferences {
-    let mut items = indexmap::IndexMap::new();
+    let mut items = goport_cell::index_map::IndexMap::new();
     items.insert(
         "js/ts".to_string(),
         lsp_object(vec![(
@@ -153,7 +153,7 @@ fn parse_custom_config_file_name(name: &str) -> lsutil::UserPreferences {
     lsutil::parse_user_preferences(&items)
 }
 
-// Go: customconfigfilename_test.go:156 TestCustomConfigFileName/rejects path traversal in customConfigFileName
+// Go: customconfigfilename_test.go:16 TestCustomConfigFileName/rejects path traversal in customConfigFileName
 #[test]
 fn rejects_path_traversal_in_custom_config_file_name() {
     for invalid_name in [
@@ -173,7 +173,7 @@ fn rejects_path_traversal_in_custom_config_file_name() {
     }
 }
 
-// Go: customconfigfilename_test.go:177 TestCustomConfigFileName/accepts plain base file names in customConfigFileName
+// Go: customconfigfilename_test.go:16 TestCustomConfigFileName/accepts plain base file names in customConfigFileName
 #[test]
 fn accepts_plain_base_file_names_in_custom_config_file_name() {
     for valid_name in [
@@ -190,7 +190,7 @@ fn accepts_plain_base_file_names_in_custom_config_file_name() {
 }
 
 child_test! {
-    // Go: customconfigfilename_test.go:194 TestCustomConfigFileName/cleans up inferred project when custom config covers file
+    // Go: customconfigfilename_test.go:16 TestCustomConfigFileName/cleans up inferred project when custom config covers file
     fn cleans_up_inferred_project_when_custom_config_covers_file() {
         let files_no_config = files(&[
             (

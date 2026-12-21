@@ -1,4 +1,5 @@
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 
 // This file ports tsoptions/commandlineparser.go.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -73,6 +74,7 @@ pub fn parse_command_line(
         &options,
         CompilerOptionsParser {
             compiler_options: &mut compiler_options,
+            unresolved_paths: None,
         },
     );
     // ts#64159 (commandlineparser.go:55-58): the root file names are rooted
@@ -86,7 +88,7 @@ pub fn parse_command_line(
         .map(|file_name| crate::frontend::tspath::to_rooted_path(file_name, &current_directory))
         .collect();
     let mut result = new_parsed_command_line(
-        Rc::new(compiler_options),
+        Arc::new(compiler_options),
         file_names,
         None,
         ComparePathsOptions {
@@ -184,9 +186,9 @@ impl CommandLineParser {
     // each return. Go calls `p.fs.UseCaseSensitiveFileNames()` on a nil `fs`
     // and panics; so does this.
     pub fn parse_response_file(&mut self, file_name: &str, fs: Option<&dyn Fs>) {
-        let file_name = get_normalized_absolute_path(file_name, &self.current_directory);
+        let typed_file_name = get_normalized_absolute_path(file_name, &self.current_directory);
         let path = to_path(
-            &file_name,
+            &typed_file_name,
             &self.current_directory,
             fs.expect("nil pointer dereference: fs")
                 .use_case_sensitive_file_names(),
@@ -197,7 +199,7 @@ impl CommandLineParser {
         self.response_file_stack.insert(path.clone());
 
         let (file_contents, errors) = try_read_file(
-            &file_name,
+            &typed_file_name,
             &mut |file_name: &str| {
                 let Some(fs) = fs else {
                     return (String::new(), false);
@@ -524,7 +526,10 @@ pub fn parse_list_type_option(
         | CommandLineOptionKind::NUMBER => {
             // do nothing: only string and enum/object types currently allowed as list entries
             // 				!!! we don't actually have number list options, so I didn't implement number list parsing
-            panic!("List of {} is not yet supported.", elements_opt.kind.0);
+            panic!(
+                "List of {} is not yet supported.",
+                elements_opt.kind.as_str()
+            );
         }
         _ => {
             let mut result: Vec<CompilerOptionsValue> = Vec::new();
@@ -568,12 +573,12 @@ pub fn convert_json_option_of_enum_type(
     if value.is_empty() {
         return (CompilerOptionsValue::Nil, Vec::new());
     }
-    let key = super::decls::strings_to_lower(value);
+    let key = strings::to_lower(value);
     let Some(type_map) = opt.enum_map() else {
         return (CompilerOptionsValue::Nil, Vec::new());
     };
     if let Some(val) = type_map.get(&key) {
-        return validate_json_option_value(opt, val.clone(), value_expression, source_file);
+        return validate_json_option_value(opt, val, value_expression, source_file);
     }
     (
         CompilerOptionsValue::Nil,

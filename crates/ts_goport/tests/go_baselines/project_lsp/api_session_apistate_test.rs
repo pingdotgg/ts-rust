@@ -13,6 +13,7 @@
 
 use std::rc::Rc;
 
+use super::api_util::project_handle;
 use ts_goport::api::{
     self, CreateSnapshotProgramParams, CreateSnapshotResponse, DocumentIdentifier,
     GetCurrentLanguageServerSnapshotParams, LanguageServerSnapshotChanges,
@@ -31,12 +32,12 @@ fn configured_project_id(p: &str) -> project::ID {
     project::ConfiguredProjectID(path(p)).as_id()
 }
 
-// Go: session_apistate_test.go:20 inferredProjectID
+// Go: session_apistate_test.go:24 inferredProjectID
 fn inferred_project_id() -> project::ID {
     project::ID("/dev/null/inferred".to_string())
 }
 
-// Go: session_apistate_test.go:24 syntheticProjectID
+// Go: session_apistate_test.go:28 syntheticProjectID
 fn synthetic_project_id(id: i32) -> project::SyntheticProjectID {
     project::new_synthetic_project_id(id)
 }
@@ -142,7 +143,7 @@ fn opened_files(response: &CreateSnapshotResponse) -> &Vec<api::OpenedFileOperat
         .expect("the response has no opened files")
 }
 
-// Go: session_apistate_test.go:28 TestGetCurrentLanguageServerSnapshotAdoptsChanges
+// Go: session_apistate_test.go:32 TestGetCurrentLanguageServerSnapshotAdoptsChanges
 child_test! {
     fn get_current_language_server_snapshot_adopts_changes() {
         const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
@@ -168,6 +169,8 @@ child_test! {
             response.snapshot,
             api::snapshot_handle(&project_session.snapshot())
         );
+        let project_handle = response.projects[0].handle;
+        assert_ne!(project_handle, project::Handle(0));
         assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
         assert!(utils.fs().write_file(FILE_NAME, "export const x = 2;").is_ok());
         changed_watched_file(&project_session, FILE_NAME);
@@ -185,6 +188,7 @@ child_test! {
             ),
         ));
         assert!(!unchanged.projects[0].dirty);
+        assert_eq!(unchanged.projects[0].handle, project_handle);
         assert_eq!(session.open_projects.borrow().len(), 1);
 
         let removed = nil_error(get_current(
@@ -207,6 +211,11 @@ child_test! {
             vec![configured_project_id(CONFIG_FILE_NAME)]
         );
         assert_eq!(session.open_projects.borrow().len(), 0);
+        let project_in = |snapshot| {
+            nil_error(session.get_snapshot_data(snapshot)).get_project(project_handle)
+        };
+        error_contains(project_in(removed.snapshot), "not found");
+        nil_error(project_in(response.snapshot));
 
         session.close();
         assert_eq!(session.open_projects.borrow().len(), 0);
@@ -215,7 +224,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:87 TestGetCurrentLanguageServerSnapshotRejectsStandaloneSession
+// Go: session_apistate_test.go:98 TestGetCurrentLanguageServerSnapshotRejectsStandaloneSession
 child_test! {
     fn get_current_language_server_snapshot_rejects_standalone_session() {
         let (init, _) = projecttestutil::get_session_init_options(
@@ -233,7 +242,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:98 TestOpenProjectRejectsReservedProjectID
+// Go: session_apistate_test.go:109 TestOpenProjectRejectsReservedProjectID
 child_test! {
     fn open_project_rejects_reserved_project_id() {
         let (init, _) = projecttestutil::get_session_init_options(
@@ -257,7 +266,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:111 TestGetCurrentLanguageServerSnapshotCloseAndReopenProject
+// Go: session_apistate_test.go:122 TestGetCurrentLanguageServerSnapshotCloseAndReopenProject
 child_test! {
     fn get_current_language_server_snapshot_close_and_reopen_project() {
         const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
@@ -305,7 +314,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:144 TestGetCurrentLanguageServerSnapshotCloseAndReopenFile
+// Go: session_apistate_test.go:155 TestGetCurrentLanguageServerSnapshotCloseAndReopenFile
 child_test! {
     fn get_current_language_server_snapshot_close_and_reopen_file() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
@@ -360,7 +369,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:177 TestGetCurrentLanguageServerSnapshotFlushesPendingLSPChanges
+// Go: session_apistate_test.go:188 TestGetCurrentLanguageServerSnapshotFlushesPendingLSPChanges
 child_test! {
     fn get_current_language_server_snapshot_flushes_pending_lsp_changes() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
@@ -399,7 +408,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:205 TestGetCurrentLanguageServerSnapshotReportsOpenedFilesInRequestOrder
+// Go: session_apistate_test.go:216 TestGetCurrentLanguageServerSnapshotReportsOpenedFilesInRequestOrder
 child_test! {
     fn get_current_language_server_snapshot_reports_opened_files_in_request_order() {
         const CONFIGURED_FILE: &str = "/home/projects/p/index.ts";
@@ -453,7 +462,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:246 TestGetCurrentLanguageServerSnapshotCreatesAndRemovesPrograms
+// Go: session_apistate_test.go:257 TestGetCurrentLanguageServerSnapshotCreatesAndRemovesPrograms
 child_test! {
     fn get_current_language_server_snapshot_creates_and_removes_programs() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
@@ -491,7 +500,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:277 TestOpenFilePreservesWindowsDriveLetterCase
+// Go: session_apistate_test.go:288 TestOpenFilePreservesWindowsDriveLetterCase
 // PORT: Go sets `init.Options.CurrentDirectory` after
 // `GetSessionInitOptions`; the Rust options are shared (`Rc`), so the test
 // passes the default options with that directory.
@@ -526,7 +535,7 @@ child_test! {
 
         let project = &response.projects[0];
         let snapshot = nil_error(session.get_snapshot_data(response.snapshot));
-        let program = nil_error(snapshot.get_program(&project.id));
+        let program = nil_error(snapshot.get_program(project.handle));
         assert_eq!(
             program
                 .get_source_file(FILE_NAME)
@@ -539,7 +548,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:307 TestClosingAPISessionRemovesCreatedLanguageServerPrograms
+// Go: session_apistate_test.go:318 TestClosingAPISessionRemovesCreatedLanguageServerPrograms
 child_test! {
     fn closing_api_session_removes_created_language_server_programs() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
@@ -565,7 +574,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:330 TestLanguageServerProgramOwnershipIsIsolatedByAPISession
+// Go: session_apistate_test.go:341 TestLanguageServerProgramOwnershipIsIsolatedByAPISession
 child_test! {
     fn language_server_program_ownership_is_isolated_by_api_session() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
@@ -605,7 +614,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:363 TestLanguageServerProgramReconfigurationIsIsolatedByAPISession
+// Go: session_apistate_test.go:374 TestLanguageServerProgramReconfigurationIsIsolatedByAPISession
 child_test! {
     fn language_server_program_reconfiguration_is_isolated_by_api_session() {
         const FILE_NAME: &str = "/home/projects/p/index.ts";
@@ -655,7 +664,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:397 TestOpeningProjectOwnedByAnotherAPISessionEnsuresProgram
+// Go: session_apistate_test.go:408 TestOpeningProjectOwnedByAnotherAPISessionEnsuresProgram
 child_test! {
     fn opening_project_owned_by_another_api_session_ensures_program() {
         const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
@@ -698,7 +707,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:435 TestFailedLanguageServerSnapshotOpenIsNotAdopted
+// Go: session_apistate_test.go:446 TestFailedLanguageServerSnapshotOpenIsNotAdopted
 child_test! {
     fn failed_language_server_snapshot_open_is_not_adopted() {
         let (project_session, _) = projecttestutil::setup(files(&[("/notes.txt", "text")]));
@@ -724,7 +733,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:458 TestGetCurrentLanguageServerSnapshotOpeningLSPFileEnsuresConfiguredProgram
+// Go: session_apistate_test.go:469 TestGetCurrentLanguageServerSnapshotOpeningLSPFileEnsuresConfiguredProgram
 child_test! {
     fn get_current_language_server_snapshot_opening_lsp_file_ensures_configured_program() {
         const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
@@ -781,7 +790,7 @@ child_test! {
     }
 }
 
-// Go: session_apistate_test.go:500 TestOpenProjectsWithCircularExtendsReportCircularity (ts#64755)
+// Go: session_apistate_test.go:507 TestOpenProjectsWithCircularExtendsReportCircularity (ts#64755)
 child_test! {
     fn open_projects_with_circular_extends_report_circularity() {
         const FIRST: &str = "/home/projects/p1/tsconfig.json";
@@ -811,11 +820,40 @@ child_test! {
             &bg(),
             &api::GetProjectDiagnosticsParams {
                 snapshot: response.snapshot,
-                project: configured_project_id(SECOND),
+                project: project_handle(&session, response.snapshot, &configured_project_id(SECOND)),
             },
         ));
         let codes: Vec<i32> = diagnostics.iter().map(|diagnostic| diagnostic.code).collect();
         assert_eq!(codes, [18000]);
+        session.close();
+        project_session.close();
+    }
+}
+
+// Go: session_apistate_test.go:548 TestGetCurrentLanguageServerSnapshotCloseProjectRetainsProjectForOpenFile (ts#65160)
+child_test! {
+    fn get_current_language_server_snapshot_close_project_retains_project_for_open_file() {
+        const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = projecttestutil::setup(files(&[
+            (CONFIG_FILE_NAME, "{}"),
+            (FILE_NAME, "export const value = 1;"),
+        ]));
+        let session = api::new_lsp_session(project_session.clone(), None);
+        for changes in [
+            SnapshotRequestChangesParams {
+                open_projects: vec![doc(CONFIG_FILE_NAME)],
+                open_files: Some(vec![doc(FILE_NAME)]),
+                ..Default::default()
+            },
+            SnapshotRequestChangesParams {
+                close_projects: vec![doc(CONFIG_FILE_NAME)],
+                ..Default::default()
+            },
+        ] {
+            nil_error(get_current(&session, &params(Default::default(), Some(changes))));
+        }
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
         session.close();
         project_session.close();
     }

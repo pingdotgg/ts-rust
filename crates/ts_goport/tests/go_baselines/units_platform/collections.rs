@@ -5,7 +5,7 @@
 //! those types with the operations the port uses:
 //! - `OrderedMap` is `IndexMap`: `Set` is `insert` (keeps the first
 //!   position), `Delete` is `shift_remove` (keeps the order), `Clone` is
-//!   `clone`, `UnmarshalJSONFrom` is `frontend/json_indexmap.rs`.
+//!   `clone`, `UnmarshalJSONFrom` is `frontend/json_map.rs`.
 //! - `OrderedSet` is `IndexSet` (`Delete` is `shift_remove`).
 //! - `SyncMap` is a `RefCell` map on one thread; a Go nil value is `None`.
 //! - Go `testing.AllocsPerRun(...) < 10` in the `WithSizeHint` tests: the
@@ -15,17 +15,17 @@
 
 use std::cell::RefCell;
 
-use indexmap::{IndexMap, IndexSet};
+use goport_cell::index_map::{IndexMap, IndexSet};
 use rustc_hash::FxHashMap;
 use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::json_ext::LspAny;
 
-// Go: ordered_map_test.go:138 padInt
+// Go: ordered_map_test.go:183 padInt
 fn pad_int(n: i32) -> String {
     format!("{n:10}")
 }
 
-// Go: ordered_map_test.go:13 TestOrderedMap
+// Go: ordered_map_test.go:52 TestOrderedMap
 #[test]
 fn test_ordered_map() {
     let mut m: IndexMap<i32, String> = IndexMap::new();
@@ -86,7 +86,7 @@ fn test_ordered_map() {
     assert_eq!(m.len(), 0);
 }
 
-// Go: ordered_map_test.go:106 TestOrderedMapClone
+// Go: ordered_map_test.go:145 TestOrderedMapClone
 #[test]
 fn test_ordered_map_clone() {
     let mut m: IndexMap<i32, &str> = IndexMap::new();
@@ -110,7 +110,7 @@ fn test_ordered_map_clone() {
     assert_eq!(clone.values().copied().collect::<Vec<_>>(), ["one", "two"]);
 }
 
-// Go: ordered_map_test.go:132 TestOrderedMapClear
+// Go: ordered_map_test.go:171 TestOrderedMapClear
 #[test]
 fn test_ordered_map_clear() {
     let mut m: IndexMap<i32, &str> = IndexMap::new();
@@ -122,7 +122,7 @@ fn test_ordered_map_clear() {
     assert_eq!(m.len(), 0);
 }
 
-// Go: ordered_map_test.go:148 TestOrderedMapWithSizeHint
+// Go: ordered_map_test.go:187 TestOrderedMapWithSizeHint
 // PORT: see the module comment (capacity in place of allocation count).
 #[test]
 fn test_ordered_map_with_size_hint() {
@@ -138,8 +138,23 @@ fn test_ordered_map_with_size_hint() {
     }
 }
 
-// Go: ordered_map_test.go:161 TestOrderedMapUnmarshalJSON
-// Go: ordered_map_test.go:170 testOrderedMapUnmarshalJSON (subtest UnmarshalJSONV2)
+// Go: ordered_map_test.go:228 TestOrderedMapDeleteSuffix
+#[test]
+fn test_ordered_map_delete_suffix() {
+    let mut m = IndexMap::from([(1, "one"), (2, "two"), (3, "three"), (4, "four")]);
+    for key in [4, 3, 2] {
+        let want = m.get(&key).copied();
+        assert!(want.is_some());
+        assert_eq!(m.shift_remove(&key), want);
+        assert!(!m.contains_key(&key));
+    }
+    assert_eq!(m.keys().copied().collect::<Vec<_>>(), [1]);
+    m.insert(2, "new");
+    assert_eq!(m.values().copied().collect::<Vec<_>>(), ["one", "new"]);
+}
+
+// Go: ordered_map_test.go:200 TestOrderedMapUnmarshalJSON
+// Go: ordered_map_test.go:209 testOrderedMapUnmarshalJSON (subtest UnmarshalJSONV2)
 // PORT: Go `OrderedMap[string, any]` is `IndexMap<String, LspAny>`. The
 // last Go check (a map with `int` keys) has no port: `IndexMap<i32, _>`
 // has no JSON decode, so that call does not compile.
@@ -147,7 +162,7 @@ fn test_ordered_map_with_size_hint() {
 fn test_ordered_map_unmarshal_json() {
     let mut m: IndexMap<String, LspAny> = IndexMap::new();
     let result = json_unmarshal(br#"{"a": 1, "b": "two", "c": { "d": 4 } }"#, &mut m, &[]);
-    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.message));
+    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
 
     assert_eq!(m.len(), 3);
     assert_eq!(m.get("a").cloned().unwrap_or_default(), LspAny::Number(1.0));
@@ -157,14 +172,13 @@ fn test_ordered_map_unmarshal_json() {
     );
 
     let result = json_unmarshal(b"null", &mut m, &[]);
-    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.message));
+    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
 
     let err = json_unmarshal(br#""foo""#, &mut m, &[]).expect_err("a string is not a map");
     assert!(
-        err.message
+        err.to_string()
             .contains("cannot unmarshal non-object JSON value into Map"),
-        "{}",
-        err.message
+        "{err}"
     );
 }
 

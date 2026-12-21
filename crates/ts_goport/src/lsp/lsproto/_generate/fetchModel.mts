@@ -5,8 +5,8 @@
 // PORT: port of microsoft/TypeScript tsc/internal/lsp/lsproto/_generate/fetchModel.mts
 // (pinned 673a5f17d713). Go reads the vscode-languageclient version from the
 // repository package-lock.json. This crate has no package-lock, so the ref is
-// fixed to the version that the pinned Go lock file names (10.1.1 at
-// 673a5f17d713). Both downloads are checked against their pinned sha256 values
+// fixed to the version that the pinned Go lock file names (11.0.0 at
+// 37bcb0e907ba). Both downloads are checked against their pinned sha256 values
 // before use.
 
 import crypto from "node:crypto";
@@ -21,10 +21,10 @@ const metaModelPath = path.join(__dirname, "metaModel.json");
 const metaModelSchemaPath = path.join(__dirname, "metaModelSchema.mts");
 
 // PORT: fixed version (Go: package-lock.json "node_modules/vscode-languageclient").
-const clientVersion = "10.1.1";
+const clientVersion = "11.0.0";
 
 // Pinned sha256 of the two downloads at this ref.
-const metaModelSha256 = "caae8df639a4248520a3f589fd72945365e9d8ebca5baf564161a515430d9d41";
+const metaModelSha256 = "ce9e95e3c2a1ef333f5b7d64be7c8d31138af736a3d128cd5d99165e9dd26a5d";
 const metaModelSchemaSha256 = "34adc4972d75a29af15992a95157add17eb6a4c8820fbc2a47850fb84f3170ae";
 
 const ref = `release/client/${clientVersion}`;

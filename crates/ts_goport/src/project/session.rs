@@ -27,8 +27,9 @@
 use crate::project::prelude::*;
 
 use crate::contentmapper;
+use goport_cell::once::OnceLock;
 use std::cell::Cell;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 // Go: project/session.go:36 UpdateReason
@@ -48,6 +49,7 @@ impl UpdateReason {
     pub const REQUESTED_LANGUAGE_SERVICE_PROJECT_DIRTY: UpdateReason = UpdateReason(7);
     pub const REQUESTED_LOAD_PROJECT_TREE: UpdateReason = UpdateReason(8);
     pub const REQUESTED_LANGUAGE_SERVICE_WITH_AUTO_IMPORTS: UpdateReason = UpdateReason(9);
+    // Unloads unused configured projects and cleans the file cache.
     pub const IDLE_CLEAN_DISK_CACHE: UpdateReason = UpdateReason(10);
     pub const DID_CHANGE_CONFIG_FILE: UpdateReason = UpdateReason(11);
     // tsgo#4712
@@ -56,10 +58,10 @@ impl UpdateReason {
 
 // Go: project/session.go:39 ErrNoProjectForUnknownScriptKind (tsgo#4712)
 // ErrNoProjectForUnknownScriptKind identifies requests for otherwise unsupported files.
-pub static ERR_NO_PROJECT_FOR_UNKNOWN_SCRIPT_KIND: std::sync::LazyLock<GoError> =
-    std::sync::LazyLock::new(|| gostd::errors::new("no project for unknown script kind"));
+pub static ERR_NO_PROJECT_FOR_UNKNOWN_SCRIPT_KIND: goport_cell::once::LazyLock<GoError> =
+    goport_cell::once::LazyLock::new(|| gostd::errors::new("no project for unknown script kind"));
 
-// Go: project/session.go:57 ContentMapperContributions (tsgo#4712)
+// Go: project/session.go:58 ContentMapperContributions (tsgo#4712)
 // PORT: Go `[]*contentmapper.Mapper` is `Vec<Rc<Mapper>>`.
 #[derive(Clone, Debug, Default)]
 pub struct ContentMapperContributions {
@@ -67,12 +69,12 @@ pub struct ContentMapperContributions {
     pub extensions: Vec<String>,
 }
 
-// Go: project/session.go:64 watchRequestTimeout
+// Go: project/session.go:65 watchRequestTimeout
 // watchRequestTimeout is the maximum time to wait for the client to respond to
 // a WatchFiles or UnwatchFiles request while holding the watches mutex.
 pub const WATCH_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 
-// Go: project/session.go:68 SessionOptions
+// Go: project/session.go:69 SessionOptions
 // SessionOptions are the immutable initialization options for a session.
 // Snapshots may reference them as a pointer since they never change.
 // PORT: Go `*SessionOptions` is `Rc<SessionOptions>`.
@@ -88,11 +90,15 @@ pub struct SessionOptions {
     // RunExternalCode allows configured content mappers to run their (external) processes,
     // gated on workspace trust by the client. It corresponds to the --runExternalCode CLI flag.
     pub run_external_code: bool,
+    // ts#64837. PORT: `None` is the Go nil slice: no limit on the packages of content mappers.
+    pub initial_workspace_roots: Option<Vec<String>>,
+    // ts#64108
+    pub initial_workspace_folders: Vec<ls::WorkspaceFolder>,
     pub debounce_delay: Duration,
     pub checker_pool_options: CheckerPoolOptions,
 }
 
-// Go: project/session.go:84 SessionInit
+// Go: project/session.go:87 SessionInit
 // PORT: Go nil interfaces and pointers are `None`.
 pub struct SessionInit {
     pub background_ctx: Context,
@@ -108,7 +114,7 @@ pub struct SessionInit {
     pub content_mapped_parse_cache: Option<Rc<ContentMappedParseCache>>,
 }
 
-// Go: project/session.go:104 Session
+// Go: project/session.go:107 Session
 // Session manages the state of an LSP session. It receives textDocument
 // events and requests for LanguageService objects from the LPS server
 // and processes them into immutable snapshots as the data source for
@@ -144,14 +150,14 @@ pub struct Session {
     // contentMapperRegistrationMu serializes updates and the snapshot ID keeps a stale task from
     // overwriting a newer snapshot's registration.
     // PORT: `contentMapperRegistrationMu` is dropped (one thread).
-    pub registered_content_mapper_extensions: RefCell<Vec<String>>,
+    pub registered_content_mapper_selectors: RefCell<Vec<ContentMapperSelector>>,
     pub registered_content_mapper_snapshot_id: Cell<u64>,
 
     // read-only after initialization
     pub initial_user_preferences: RefCell<lsutil::UserPreferences>,
     // current preferences
     pub workspace_user_preferences: RefCell<lsutil::UserPreferences>,
-    pub compiler_options_for_inferred_projects: RefCell<Option<Rc<CompilerOptions>>>,
+    pub compiler_options_for_inferred_projects: RefCell<Option<Arc<CompilerOptions>>>,
     // PORT: set right after the session `Rc` exists (Go assigns it after
     // the composite literal). The installer holds the session as its host,
     // so the pair is a reference cycle that lives as long as the process.
@@ -204,9 +210,9 @@ pub struct Session {
     // (see `run_pending_warm`).
     pub warm_auto_import_slow: Cell<bool>,
 
-    // idleCacheCleanTimer is a resettable timer for scheduling idle disk
-    // cache cleans. The timer resets on any file event (open, close,
-    // change, save, watch) and fires after 30 seconds of inactivity.
+    // idleCacheCleanTimer is a resettable timer for unloading unused projects
+    // and cleaning the file cache. The timer resets on any file event (open,
+    // close, change, save, watch) and fires after 30 seconds of inactivity.
     pub idle_cache_clean_timer: RefCell<Option<gostd::local::LocalTimer>>,
     // ts#64544. PORT: Go `idleCacheCleanWG` is dropped: the timer function
     // runs on the dispatch thread, so it never runs while Close waits.
@@ -232,7 +238,7 @@ pub struct Session {
     pub global_diag_publish_pending: Cell<bool>,
 }
 
-// Go: project/session.go:202 newContentMapperHost (tsgo#4712)
+// Go: project/session.go:205 newContentMapperHost (tsgo#4712)
 // newContentMapperHost creates the session's shared content mapper host when the workspace is trusted and
 // a spawner is available; otherwise it returns nil, and configured content mappers are rejected by the
 // config-file gate.
@@ -255,10 +261,10 @@ pub fn new_content_mapper_host(init: &SessionInit) -> Option<Rc<dyn contentmappe
     ))
 }
 
-// Go: project/session.go:213 NewSession
+// Go: project/session.go:216 NewSession
 pub fn new_session(init: &SessionInit) -> Rc<Session> {
     // Not in Go: a process with a session is a language server or API
-    // process, which frees the file versions it publishes again
+    // process, which frees each later parse of a file
     // (`ast::free_file_versions`).
     crate::ast::set_editor_process();
     let snapshot_host = new_snapshot_host(init);
@@ -284,7 +290,7 @@ pub fn new_session(init: &SessionInit) -> Rc<Session> {
             snapshot_host.to_path.clone(),
         ),
         content_mapper_timings: RefCell::new(contentmapper::Timings::default()),
-        registered_content_mapper_extensions: RefCell::new(Vec::new()),
+        registered_content_mapper_selectors: RefCell::new(Vec::new()),
         registered_content_mapper_snapshot_id: Cell::new(0),
         background_queue: background::new_queue(),
         start_time: Instant::now(),
@@ -352,18 +358,18 @@ impl std::ops::Deref for Session {
 // `module.ResolutionHost`, whose Rust form returns borrowed values. The
 // inherent methods keep the Go results for other callers (api session).
 impl crate::frontend::module::ResolutionHost for Session {
-    // Go: project/session.go:255 FS (ts#64291: the overlay file system)
+    // Go: project/session.go:258 FS (ts#64291: the overlay file system)
     fn fs(&self) -> &dyn vfs::Fs {
         &*self.fs
     }
 
-    // Go: project/session.go:260 GetCurrentDirectory
+    // Go: project/session.go:263 GetCurrentDirectory
     fn get_current_directory(&self) -> &str {
         &self.options.current_directory
     }
 }
 
-// Go: project/session.go:1866 NpmInstall
+// Go: project/session.go:1867 NpmInstall
 // PORT: Go `NpmInstall` implements `ata.NpmExecutor`. With this impl and
 // `module::ResolutionHost`, `Session` is an `ata::TypingsInstallerHost`.
 impl ata::NpmExecutor for Session {
@@ -386,35 +392,35 @@ impl ata::NpmExecutor for Session {
 }
 
 impl Session {
-    // Go: project/session.go:255 FS
+    // Go: project/session.go:258 FS
     // FS implements module.ResolutionHost
     pub fn fs(&self) -> Rc<dyn vfs::Fs> {
         self.fs.clone()
     }
 
-    // Go: project/session.go:260 GetCurrentDirectory
+    // Go: project/session.go:263 GetCurrentDirectory
     // GetCurrentDirectory implements module.ResolutionHost
     pub fn get_current_directory(&self) -> String {
         self.options.current_directory.clone()
     }
 
-    // Go: project/session.go:264 DefaultLibraryPath (ts#64158)
+    // Go: project/session.go:267 DefaultLibraryPath (ts#64158)
     pub fn default_library_path(&self) -> String {
         self.options.default_library_path.clone()
     }
 
-    // Go: project/session.go:269 Config
+    // Go: project/session.go:272 Config
     // Gets copy of current configuration
     pub fn config(&self) -> lsutil::UserPreferences {
         self.workspace_user_preferences.borrow().clone()
     }
 
-    // Go: project/session.go:275 backgroundContext
+    // Go: project/session.go:278 backgroundContext
     fn background_context(&self) -> Context {
         self.with_current_locale(&self.background_ctx)
     }
 
-    // Go: project/session.go:279 WithCurrentLocale (exported by ts#64163)
+    // Go: project/session.go:282 WithCurrentLocale (exported by ts#64163)
     pub fn with_current_locale(&self, ctx: &Context) -> Context {
         let Some(client) = &self.client else {
             return ctx.clone();
@@ -428,7 +434,7 @@ impl Session {
         crate::core::go_panic("ATA module resolution should not use tracing".to_string());
     }
 
-    // Go: project/session.go:286 Configure
+    // Go: project/session.go:289 Configure
     // PORT: `configureMu` and `userConfigRWMu` are dropped (one thread).
     pub fn configure(self: &Rc<Self>, config: lsutil::UserPreferences) {
         self.pending_user_config_changes.set(true);
@@ -456,13 +462,13 @@ impl Session {
         self.refresh_ata_if_needed(&old_config, &config);
     }
 
-    // Go: project/session.go:313 InitializeWithUserConfig
+    // Go: project/session.go:316 InitializeWithUserConfig
     pub fn initialize_with_user_config(self: &Rc<Self>, config: lsutil::UserPreferences) {
         *self.initial_user_preferences.borrow_mut() = config.clone();
         self.configure(config);
     }
 
-    // Go: project/session.go:318 DidOpenFile
+    // Go: project/session.go:321 DidOpenFile
     pub fn did_open_file(
         self: &Rc<Self>,
         ctx: &Context,
@@ -498,7 +504,7 @@ impl Session {
         );
     }
 
-    // Go: project/session.go:343 SetContentMapperContributions (tsgo#4712)
+    // Go: project/session.go:346 SetContentMapperContributions (tsgo#4712)
     // SetContentMapperContributions atomically replaces extension-provided inferred-project mappers and
     // discovers configured projects for matching open documents. Configured projects never consume these mappers.
     // PORT: `snapshotUpdateMu` and `pendingFileChangesMu` are dropped (one
@@ -532,7 +538,7 @@ impl Session {
         let _ = self.update_content_mapper_registrations(ctx, &snapshot);
     }
 
-    // Go: project/session.go:362 DidCloseFile
+    // Go: project/session.go:365 DidCloseFile
     pub fn did_close_file(self: &Rc<Self>, _ctx: &Context, uri: &lsproto::DocumentUri) {
         self.cancel_warm_auto_import_cache();
         self.schedule_idle_cache_clean();
@@ -544,7 +550,7 @@ impl Session {
         self.schedule_snapshot_update(UpdateReason::DID_CLOSE_FILE);
     }
 
-    // Go: project/session.go:374 DidChangeFile
+    // Go: project/session.go:377 DidChangeFile
     pub fn did_change_file(
         self: &Rc<Self>,
         _ctx: &Context,
@@ -576,7 +582,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:402 isContentMapperFile (tsgo#4712)
+    // Go: project/session.go:405 isContentMapperFile (tsgo#4712)
     // isContentMapperFile reports whether uri is a content-mapped file handled by a configured content mapper, based
     // on the extensions currently registered with the client for text document synchronization.
     pub fn is_content_mapper_file(&self, uri: &lsproto::DocumentUri) -> bool {
@@ -592,7 +598,7 @@ impl Session {
         tspath::file_extension_is_one_of(&uri.file_name(), &extensions)
     }
 
-    // Go: project/session.go:409 DidSaveFile
+    // Go: project/session.go:412 DidSaveFile
     pub fn did_save_file(self: &Rc<Self>, _ctx: &Context, uri: &lsproto::DocumentUri) {
         self.schedule_idle_cache_clean();
         self.pending_file_changes.borrow_mut().push(FileChange {
@@ -602,7 +608,7 @@ impl Session {
         });
     }
 
-    // Go: project/session.go:419 DidChangeWatchedFiles
+    // Go: project/session.go:422 DidChangeWatchedFiles
     // PORT: Go `[]*lsproto.FileEvent` is `&[lsproto::FileEvent]`.
     pub fn did_change_watched_files(
         self: &Rc<Self>,
@@ -616,10 +622,6 @@ impl Session {
         let config_file_registry = snapshot.config_file_registry.clone();
         let (content_mapper_extensions, content_mapper_watched_files) =
             snapshot.content_mapper_watch_state();
-        let content_mapper_extensions: Vec<&str> = content_mapper_extensions
-            .iter()
-            .map(String::as_str)
-            .collect();
         for change in changes {
             // Go: change.Type (a nil element panics)
             let change = change
@@ -647,7 +649,14 @@ impl Session {
             if !has_relevant_change {
                 let file_name = change.uri.file_name();
                 let path = (self.to_path)(&file_name).remove_trailing_directory_separator();
-                if content_mapper_watched_files.contains(&path) {
+                if content_mapper_watched_files.contains(&path)
+                    || !tspath::get_longest_extension_from_path(
+                        &file_name,
+                        &content_mapper_extensions,
+                        !vfs::Fs::use_case_sensitive_file_names(&*self.fs),
+                    )
+                    .is_empty()
+                {
                     has_relevant_change = true;
                     continue;
                 }
@@ -671,9 +680,7 @@ impl Session {
                             has_relevant_change = true;
                         }
                     }
-                } else if is_relevant_extension(extension)
-                    || tspath::file_extension_is_one_of(path.as_str(), &content_mapper_extensions)
-                {
+                } else if is_relevant_extension(extension) {
                     has_relevant_change = true;
                 }
             }
@@ -696,11 +703,11 @@ impl Session {
         self.schedule_idle_cache_clean();
     }
 
-    // Go: project/session.go:497 DidChangeCompilerOptionsForInferredProjects
+    // Go: project/session.go:500 DidChangeCompilerOptionsForInferredProjects
     pub fn did_change_compiler_options_for_inferred_projects(
         self: &Rc<Self>,
         ctx: &Context,
-        options: Option<Rc<CompilerOptions>>,
+        options: Option<Arc<CompilerOptions>>,
     ) {
         *self.compiler_options_for_inferred_projects.borrow_mut() = options.clone();
         self.update_snapshot_exported(
@@ -714,13 +721,13 @@ impl Session {
         );
     }
 
-    // Go: project/session.go:505 ScheduleDiagnosticsRefresh
+    // Go: project/session.go:508 ScheduleDiagnosticsRefresh
     // PORT: `_exported`, because Go also has `scheduleDiagnosticsRefresh`.
     pub fn schedule_diagnostics_refresh_exported(self: &Rc<Self>) {
         self.schedule_diagnostics_refresh(self.options.debounce_delay);
     }
 
-    // Go: project/session.go:512 scheduleDiagnosticsRefresh (tsgo#4712)
+    // Go: project/session.go:515 scheduleDiagnosticsRefresh (tsgo#4712)
     // scheduleDiagnosticsRefresh schedules a coalesced workspace diagnostics refresh after delay. A delay of
     // 0 refreshes as soon as the background queue runs the task; it is used for interactive edits (e.g. a
     // content-mapped file) where the debounce would make dependent-file diagnostics feel sluggish.
@@ -799,7 +806,7 @@ impl Session {
         });
     }
 
-    // Go: project/session.go:564 cancelDiagnosticsRefresh
+    // Go: project/session.go:567 cancelDiagnosticsRefresh
     pub fn cancel_diagnostics_refresh(&self) {
         let cancel = self.diagnostics_refresh_cancel.borrow().clone();
         if let Some(cancel) = cancel {
@@ -811,7 +818,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:575 ScheduleSnapshotUpdate
+    // Go: project/session.go:578 ScheduleSnapshotUpdate
     // PORT: the debounce sleep ends after the delay or when the context is
     // done (`after_delay_or_done`), and the task keeps a
     // `background::TaskHold` until then, as in `schedule_diagnostics_refresh`.
@@ -887,7 +894,7 @@ impl Session {
         });
     }
 
-    // Go: project/session.go:637 cancelScheduledSnapshotUpdate
+    // Go: project/session.go:640 cancelScheduledSnapshotUpdate
     pub fn cancel_scheduled_snapshot_update(&self) {
         let cancel = self.scheduled_snapshot_update_cancel.borrow().clone();
         if let Some(cancel) = cancel {
@@ -901,7 +908,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:650 cancelWarmAutoImportCache
+    // Go: project/session.go:653 cancelWarmAutoImportCache
     pub fn cancel_warm_auto_import_cache(&self) {
         let cancel = self.warm_auto_import_cancel.borrow().clone();
         if let Some(cancel) = cancel {
@@ -1173,11 +1180,11 @@ impl WarmAutoImportPreempt {
     }
 }
 
-// Go: project/session.go:659 idleCacheCleanDelay
+// Go: project/session.go:662 idleCacheCleanDelay
 pub const IDLE_CACHE_CLEAN_DELAY: Duration = Duration::from_secs(30);
 
 impl Session {
-    // Go: project/session.go:661 scheduleIdleCacheClean
+    // Go: project/session.go:664 scheduleIdleCacheClean
     // ts#64544: no timer after Close. ts#64624: the timer is stored, so
     // cancelIdleCacheClean and closeIdleCacheClean stop it (the port stored
     // it before).
@@ -1197,6 +1204,11 @@ impl Session {
             IDLE_CACHE_CLEAN_DELAY,
             Box::new(move || {
                 *s.idle_cache_clean_timer.borrow_mut() = None;
+                // PORT: this run was in the queue when the session closed. Go
+                // waits for it before it releases the snapshot.
+                if s.idle_cache_clean_closed.get() {
+                    return;
+                }
 
                 s.cancel_scheduled_snapshot_update();
 
@@ -1216,14 +1228,15 @@ impl Session {
                 );
 
                 // Go: go func() { runtime.GC() }()
-                // PORT: skipped. Rust has no garbage collector; memory the
-                // new snapshot released is freed when its last owner drops.
+                // PORT: gives the free memory back to the system, after the
+                // dispatch loop dropped what the old snapshot held.
+                gostd::local::trim_later();
             }),
         );
         *self.idle_cache_clean_timer.borrow_mut() = Some(timer);
     }
 
-    // Go: project/session.go:706 cancelIdleCacheClean
+    // Go: project/session.go:709 cancelIdleCacheClean
     pub fn cancel_idle_cache_clean(&self) {
         let timer = self.idle_cache_clean_timer.borrow_mut().take();
         if let Some(timer) = timer {
@@ -1231,16 +1244,17 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:717 closeIdleCacheClean (ts#64544)
+    // Go: project/session.go:720 closeIdleCacheClean (ts#64544)
     // PORT: Go then waits for a timer function that already runs
-    // (`idleCacheCleanWG`); on the dispatch thread none can be running.
+    // (`idleCacheCleanWG`). On the dispatch thread none can be running, and
+    // one that waits in the queue does nothing.
     pub fn close_idle_cache_clean(&self) {
         self.idle_cache_clean_closed.set(true);
         self.cancel_idle_cache_clean();
     }
 }
 
-// Go: project/session.go:730 performanceTelemetryInterval
+// Go: project/session.go:733 performanceTelemetryInterval
 pub const PERFORMANCE_TELEMETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 // PORT: Go `runtime/metrics.Sample` and `metrics.Value` (Go standard
@@ -1378,7 +1392,7 @@ fn collect_memory_stats(out: &mut dyn std::io::Read) -> Result<OsMemoryStats, Go
 }
 
 impl Session {
-    // Go: project/session.go:734 StartPerformanceTelemetry
+    // Go: project/session.go:737 StartPerformanceTelemetry
     // StartPerformanceTelemetry begins periodic collection and sending of performance
     // telemetry. It should be called once after the session is initialized.
     // PORT: Go loops over a `time.Ticker` in the background task. Here the
@@ -1429,7 +1443,7 @@ impl Session {
         });
     }
 
-    // Go: project/session.go:757 stopPerformanceTelemetry
+    // Go: project/session.go:760 stopPerformanceTelemetry
     pub fn stop_performance_telemetry(&self) {
         let cancel = self.performance_telemetry_cancel.borrow().clone();
         if let Some(cancel) = cancel {
@@ -1438,7 +1452,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:764 sendPerformanceTelemetry
+    // Go: project/session.go:767 sendPerformanceTelemetry
     pub fn send_performance_telemetry(&self, ctx: &Context) {
         if self.client.is_none() || !self.options.telemetry_enabled {
             return;
@@ -1577,7 +1591,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:886 sendProjectInfoTelemetryForNewProjects
+    // Go: project/session.go:889 sendProjectInfoTelemetryForNewProjects
     pub fn send_project_info_telemetry_for_new_projects(
         &self,
         old_snapshot: &Rc<Snapshot>,
@@ -1598,7 +1612,7 @@ impl Session {
         );
     }
 
-    // Go: project/session.go:902 sendProjectInfoTelemetry
+    // Go: project/session.go:905 sendProjectInfoTelemetry
     pub fn send_project_info_telemetry(&self, ctx: &Context, project: &Rc<RefCell<Project>>) {
         if self.client.is_none() || !self.options.telemetry_enabled {
             return;
@@ -1631,16 +1645,18 @@ impl Session {
         self.seen_projects.borrow_mut().insert(project.id());
     }
 
-    // Go: project/session.go:925 collectProjectInfoTelemetry
+    // Go: project/session.go:928 collectProjectInfoTelemetry
     // PORT: Go `map[string]string` and `map[string]any` are `IndexMap`s in
     // insertion order (PORT: Go map order is random, also in its JSON).
     pub fn collect_project_info_telemetry(&self, project: &Project) -> lsproto::TelemetryEvent {
         // Go `CompilerOptions` is nil-safe, and a nil result becomes an empty
         // `core.CompilerOptions`.
-        let opts = project.command_line.as_ref().map_or_else(
-            || Rc::new(CompilerOptions::default()),
-            |command_line| command_line.compiler_options().clone(),
-        );
+        let opts = project
+            .command_line
+            .as_ref()
+            .map_or_else(Arc::default, |command_line| {
+                command_line.compiler_options().clone()
+            });
 
         let mut config_file_name = "other".to_string();
         if project.kind == Kind::CONFIGURED {
@@ -1780,7 +1796,7 @@ impl Session {
     }
 }
 
-// Go: project/session.go:1003 setTristate
+// Go: project/session.go:1006 setTristate
 pub fn set_tristate(m: &mut IndexMap<String, LspAny>, key: &str, v: Tristate) {
     if v == Tristate::True {
         m.insert(key.to_string(), LspAny::Bool(true));
@@ -1789,7 +1805,7 @@ pub fn set_tristate(m: &mut IndexMap<String, LspAny>, key: &str, v: Tristate) {
     }
 }
 
-// Go: project/session.go:1011 boolTelemetry
+// Go: project/session.go:1014 boolTelemetry
 pub fn bool_telemetry(v: bool) -> String {
     if v {
         return "true".to_string();
@@ -1797,11 +1813,11 @@ pub fn bool_telemetry(v: bool) -> String {
     "false".to_string()
 }
 
-// Go: project/session.go:1018 countFileStats
+// Go: project/session.go:1021 countFileStats
 // PORT: Go returns `*lsproto.ProjectInfoTelemetryMeasurements`; the event
 // field holds the value.
 pub fn count_file_stats(
-    source_files: &[Rc<crate::frontend::parser::ParsedSourceFile>],
+    source_files: &[Arc<SourceFile>],
 ) -> lsproto::ProjectInfoTelemetryMeasurements {
     let mut stats = lsproto::ProjectInfoTelemetryMeasurements::default();
     for sf in source_files {
@@ -1835,12 +1851,12 @@ pub fn count_file_stats(
 }
 
 impl Session {
-    // Go: project/session.go:1045 Snapshot
+    // Go: project/session.go:1048 Snapshot
     pub fn snapshot(&self) -> Rc<Snapshot> {
         self.snapshot.borrow().clone()
     }
 
-    // Go: project/session.go:1055 getSnapshot
+    // Go: project/session.go:1058 getSnapshot
     // getSnapshot flushes pending changes and updates the session's snapshot
     // if needed for the given request. When callerRef is true, the returned
     // snapshot has an extra reference for the caller (taken atomically under
@@ -1940,7 +1956,7 @@ impl Session {
         .expect("updateSnapshot without an API request returns the snapshot")
     }
 
-    // Go: project/session.go:1126 getSnapshotAndDefaultProject
+    // Go: project/session.go:1129 getSnapshotAndDefaultProject
     // PORT: Go `project.GetProgram()` may be nil and `ls.NewLanguageService`
     // keeps it; the Rust language service needs a program, so a nil one
     // panics here (Go panics on first use).
@@ -1994,7 +2010,7 @@ impl Session {
         Ok((snapshot, project, language_service))
     }
 
-    // Go: project/session.go:1145 GetLanguageService
+    // Go: project/session.go:1148 GetLanguageService
     pub fn get_language_service(
         self: &Rc<Self>,
         ctx: &Context,
@@ -2005,7 +2021,7 @@ impl Session {
         Ok(language_service)
     }
 
-    // Go: project/session.go:1153 GetLanguageServiceAndProjectsForFile
+    // Go: project/session.go:1156 GetLanguageServiceAndProjectsForFile
     // PORT: Go `[]ls.Project` is `Vec<Rc<dyn ls::Project>>`.
     pub fn get_language_service_and_projects_for_file(
         self: &Rc<Self>,
@@ -2026,7 +2042,7 @@ impl Session {
         Ok((project, default_ls, all_projects))
     }
 
-    // Go: project/session.go:1163 GetProjectsForFile
+    // Go: project/session.go:1166 GetProjectsForFile
     pub fn get_projects_for_file(
         self: &Rc<Self>,
         ctx: &Context,
@@ -2046,7 +2062,7 @@ impl Session {
         Ok(all_projects)
     }
 
-    // Go: project/session.go:1180 GetLanguageServicesForDocumentsLoadingProjectTree
+    // Go: project/session.go:1183 GetLanguageServicesForDocumentsLoadingProjectTree
     // GetLanguageServicesForDocumentsLoadingProjectTree returns language services for
     // every project in the snapshot, loading all project trees first so that projects
     // that were never opened but reference the given documents are included. Loading the
@@ -2090,7 +2106,7 @@ impl Session {
         services
     }
 
-    // Go: project/session.go:1208 GetLanguageServiceForProjectWithFile
+    // Go: project/session.go:1211 GetLanguageServiceForProjectWithFile
     // PORT: the Go server passes `p.(*project.Project)` (a type assertion on
     // an `ls.Project`). Only `Id()` of the argument is read, so the port
     // takes the `ls::Project` interface itself.
@@ -2126,7 +2142,7 @@ impl Session {
         ))
     }
 
-    // Go: project/session.go:1229 WithSnapshotLoadingProjectTree
+    // Go: project/session.go:1232 WithSnapshotLoadingProjectTree
     // WithSnapshotLoadingProjectTree acquires a ref'd snapshot with the
     // requested project trees loaded, then calls fn. The snapshot stays alive
     // for the duration of fn.
@@ -2153,7 +2169,7 @@ impl Session {
         snapshot.deref();
     }
 
-    // Go: project/session.go:1243 WithSnapshotForDocument
+    // Go: project/session.go:1246 WithSnapshotForDocument
     pub fn with_snapshot_for_document(
         self: &Rc<Self>,
         ctx: &Context,
@@ -2173,7 +2189,7 @@ impl Session {
         snapshot.deref();
     }
 
-    // Go: project/session.go:1262 GetCurrentLanguageServiceWithAutoImports
+    // Go: project/session.go:1265 GetCurrentLanguageServiceWithAutoImports
     // GetCurrentLanguageServiceWithAutoImports flushes pending file changes, clones the
     // current snapshot with auto-import preparation for the given URI, then returns a
     // LanguageService for the default project. Use this only outside of request handling
@@ -2211,7 +2227,7 @@ impl Session {
         ))
     }
 
-    // Go: project/session.go:1284 WithLanguageServiceAndSnapshot
+    // Go: project/session.go:1287 WithLanguageServiceAndSnapshot
     // WithLanguageServiceAndSnapshot synchronously acquires a ref'd snapshot and
     // creates a language service for the given URI. fn receives both the language
     // service and the backing snapshot so it can clone the snapshot (e.g. to
@@ -2256,7 +2272,7 @@ impl Session {
         })))
     }
 
-    // Go: project/session.go:1308 GetLanguageServiceWithAutoImports
+    // Go: project/session.go:1311 GetLanguageServiceWithAutoImports
     // GetLanguageServiceWithAutoImports clones the given snapshot with auto-import
     // preparation for the given URI, without flushing pending file changes.
     // The cloned snapshot will be adopted as the session's current snapshot in the background
@@ -2292,7 +2308,7 @@ impl Session {
         ))
     }
 
-    // Go: project/session.go:1322 tryAdoptSnapshotChangeInBackground
+    // Go: project/session.go:1325 tryAdoptSnapshotChangeInBackground
     // PORT: renamed from `adoptSnapshotChangeInBackground` by ts#64163.
     pub fn try_adopt_snapshot_change_in_background(
         self: &Rc<Self>,
@@ -2311,7 +2327,7 @@ impl Session {
             });
     }
 
-    // Go: project/session.go:1335 adoptSnapshotChange
+    // Go: project/session.go:1338 adoptSnapshotChange
     // adoptSnapshotChange promotes a cloned snapshot as the session's current
     // snapshot so future requests benefit from the work already done. If the
     // session has moved on, the snapshot is discarded; the next request needing
@@ -2366,7 +2382,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1371 UpdateSnapshot
+    // Go: project/session.go:1374 UpdateSnapshot
     // PORT: Go has `UpdateSnapshot` and `updateSnapshot`; the exported one
     // ends in `_exported` (PORTING "Names").
     pub fn update_snapshot_exported(
@@ -2378,7 +2394,7 @@ impl Session {
         self.update_snapshot(ctx, overlays, change, false);
     }
 
-    // Go: project/session.go:1379 updateSnapshotRef
+    // Go: project/session.go:1382 updateSnapshotRef
     // updateSnapshotRef is like UpdateSnapshot but returns the created snapshot
     // with an extra reference for the caller. The ref is taken atomically with
     // the snapshot assignment under snapshotMu, so the snapshot is guaranteed
@@ -2394,7 +2410,7 @@ impl Session {
             .expect("updateSnapshot with callerRef returns the snapshot")
     }
 
-    // Go: project/session.go:1383 updateSnapshot
+    // Go: project/session.go:1386 updateSnapshot
     // PORT: Go passes `change` by value to `Clone` and keeps its own copy
     // for the background task, so the port clones it. A Go nil result (an
     // API error without `callerRef`, ts#64204) is `None`.
@@ -2512,7 +2528,7 @@ impl Session {
         Some(new_snapshot)
     }
 
-    // Go: project/session.go:1447 takeContentMapperTimingDelta (tsgo#4712)
+    // Go: project/session.go:1450 takeContentMapperTimingDelta (tsgo#4712)
     pub fn take_content_mapper_timing_delta(&self) -> contentmapper::Timings {
         let Some(content_mapper_host) = &self.content_mapper_host else {
             return contentmapper::Timings::default();
@@ -2523,7 +2539,7 @@ impl Session {
         delta
     }
 
-    // Go: project/session.go:1459 logContentMapperTimings (tsgo#4712)
+    // Go: project/session.go:1462 logContentMapperTimings (tsgo#4712)
     // PORT: Go `%v` of a `time.Duration` is `{:?}` (log only), as in the
     // other session logs. Go sorts the map keys.
     pub fn log_content_mapper_timings(&self, timings: &contentmapper::Timings) {
@@ -2573,7 +2589,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1503 WaitForBackgroundTasks
+    // Go: project/session.go:1506 WaitForBackgroundTasks
     // WaitForBackgroundTasks waits for all background tasks to complete.
     // This is intended to be used only for testing purposes.
     // PORT: `Queue::wait` runs `gostd::local::run_pending` until the
@@ -2594,7 +2610,7 @@ impl Session {
     }
 }
 
-// Go: project/session.go:1488 hasContentMapperOperationTimings (ts#64015)
+// Go: project/session.go:1491 hasContentMapperOperationTimings (ts#64015)
 // PORT: Go map order is random; the result does not depend on it.
 pub fn has_content_mapper_operation_timings(
     timings: &IndexMap<String, contentmapper::MapperTimings>,
@@ -2607,7 +2623,7 @@ pub fn has_content_mapper_operation_timings(
     false
 }
 
-// Go: project/session.go:1497 hasContentMapperOperationTiming (ts#64015)
+// Go: project/session.go:1500 hasContentMapperOperationTiming (ts#64015)
 pub fn has_content_mapper_operation_timing(timing: &contentmapper::MapperTimings) -> bool {
     timing.spawn.count != 0
         || timing.open_project.count != 0
@@ -2615,7 +2631,7 @@ pub fn has_content_mapper_operation_timing(timing: &contentmapper::MapperTimings
         || timing.transform.count != 0
 }
 
-// Go: project/session.go:1508 updateWatch
+// Go: project/session.go:1511 updateWatch
 // PORT: Go `*WatchedFiles[T]` arguments are `Option<&WatchedFiles<T>>`.
 // Go `logger != nil` compares the interface, which always holds the
 // session logger (a nil `*logger` for the nop logger), so it is always
@@ -2627,9 +2643,29 @@ pub fn update_watch<T>(
     old_watcher: Option<&WatchedFiles<T>>,
     new_watcher: Option<&WatchedFiles<T>>,
 ) -> Vec<GoError> {
+    let old_watchers = old_watcher.map(|w| || w.watchers());
+    let new_watchers = new_watcher.map(|w| || w.watchers());
+    update_watch_dyn(
+        ctx,
+        session,
+        logger,
+        old_watchers.as_ref().map(|f| f as &dyn Fn() -> Watchers),
+        new_watchers.as_ref().map(|f| f as &dyn Fn() -> Watchers),
+    )
+}
+
+/// `update_watch`, one function for all types of input. An argument gives
+/// `WatchedFiles::watchers`.
+fn update_watch_dyn(
+    ctx: &Context,
+    session: &Session,
+    logger: &Option<Rc<dyn logging::Logger>>,
+    old_watcher: Option<&dyn Fn() -> Watchers>,
+    new_watcher: Option<&dyn Fn() -> Watchers>,
+) -> Vec<GoError> {
     let mut errors: Vec<GoError> = Vec::new();
-    if let Some(new_watcher) = new_watcher {
-        let w = new_watcher.watchers();
+    if let Some(new_watchers) = new_watcher {
+        let w = new_watchers();
         let mut watchers = w.workspace_watchers.clone();
         watchers.extend(w.outside_workspace_watchers.iter().cloned());
         if !watchers.is_empty() {
@@ -2693,8 +2729,8 @@ pub fn update_watch<T>(
             }
         }
     }
-    if let Some(old_watcher) = old_watcher {
-        let w = old_watcher.watchers();
+    if let Some(old_watchers) = old_watcher {
+        let w = old_watchers();
         let mut watchers = w.workspace_watchers.clone();
         watchers.extend(w.outside_workspace_watchers.iter().cloned());
         if !watchers.is_empty() {
@@ -2729,11 +2765,8 @@ pub fn update_watch<T>(
 }
 
 impl Session {
-    // Go: project/session.go:1592 updateContentMapperRegistrations (tsgo#4712)
-    // updateContentMapperRegistrations computes the union of content mapper extensions across all loaded
-    // configs in the new snapshot and, when the set changes, asks the client to synchronize text documents
-    // with those extensions. This is how an otherwise unsupported file (e.g. a `.vue`) begins flowing to the server once a
-    // config that maps it is discovered.
+    // Go: project/session.go:1592 updateContentMapperRegistrations (tsgo#4712, ts#65047)
+    // updateContentMapperRegistrations synchronizes selectors from loaded configs and inferred projects.
     // PORT: `contentMapperRegistrationMu` is dropped (one thread).
     pub fn update_content_mapper_registrations(
         &self,
@@ -2744,43 +2777,38 @@ impl Session {
             return Ok(());
         };
         let content_mappers = snapshot.config_file_registry.content_mappers();
-        let mut extensions = content_mappers.extensions.clone();
-        extensions.extend(
-            snapshot
-                .inferred_project_content_mapper_extensions
-                .iter()
-                .cloned(),
-        );
-        crate::gostd::slices::stable_sort_by(&mut extensions, Ord::cmp);
-        extensions.dedup();
+        let mut selectors: Vec<ContentMapperSelector> = Vec::new();
+        for extension in &snapshot.inferred_project_content_mapper_extensions {
+            selectors.push(extension_selector(extension));
+        }
+        selectors.extend_from_slice(&content_mappers.selectors);
+        gostd::slices::stable_sort_by(&mut selectors, Ord::cmp);
+        selectors.dedup();
 
         // Background tasks may finish out of order; never let an older snapshot's task overwrite the
         // registration derived from a newer one.
         if snapshot.id() <= self.registered_content_mapper_snapshot_id.get() {
             return Ok(());
         }
-        if extensions == *self.registered_content_mapper_extensions.borrow() {
+        if selectors == *self.registered_content_mapper_selectors.borrow() {
             self.registered_content_mapper_snapshot_id
                 .set(snapshot.id());
             return Ok(());
         }
-        // RegisterContentMapperExtensions replaces the prior registration wholesale (unregistering extensions
-        // that are no longer mapped and registering the current set), so an empty set removes the registration
-        // once the last mapping config unloads. On failure we leave the state unadvanced so the next snapshot
-        // update retries.
-        if let Err(err) = client.register_content_mapper_extensions(ctx, &extensions) {
+        // Registration replaces the previous set; leave state unchanged on failure so the next update retries.
+        if let Err(err) = client.register_content_mapper_selectors(ctx, &selectors) {
             if self.options.logging_enabled {
                 self.logger.log(&err.error());
             }
             return Err(err);
         }
-        *self.registered_content_mapper_extensions.borrow_mut() = extensions;
+        *self.registered_content_mapper_selectors.borrow_mut() = selectors;
         self.registered_content_mapper_snapshot_id
             .set(snapshot.id());
         Ok(())
     }
 
-    // Go: project/session.go:1627 updateWatches
+    // Go: project/session.go:1628 updateWatches
     // PORT: the Go closures all append to `errors`, so it is a `RefCell`.
     // Go ranges over the config map (random order); the port uses the
     // `FxHashMap` order, which only changes the order of watch requests.
@@ -3028,7 +3056,7 @@ impl Session {
         Ok(())
     }
 
-    // Go: project/session.go:1710 Close
+    // Go: project/session.go:1711 Close
     // ts#64544: Close cancels the background context, waits for the
     // background tasks and releases the current snapshot.
     pub fn close(&self) {
@@ -3054,7 +3082,7 @@ impl Session {
         self.snapshot_host.close();
     }
 
-    // Go: project/session.go:1737 flushChanges
+    // Go: project/session.go:1738 flushChanges
     // PORT: Go `*lsutil.UserPreferences` is `Option<lsutil::UserPreferences>`.
     pub fn flush_changes(
         &self,
@@ -3076,7 +3104,7 @@ impl Session {
         (file_changes, overlays, pending_ata_changes, new_prefs)
     }
 
-    // Go: project/session.go:1757 flushChangesLocked
+    // Go: project/session.go:1758 flushChangesLocked
     // flushChangesLocked should only be called with s.pendingFileChangesMu held.
     pub fn flush_changes_locked(
         &self,
@@ -3101,7 +3129,7 @@ impl Session {
         (changes, overlays)
     }
 
-    // Go: project/session.go:1772 logProjectChanges
+    // Go: project/session.go:1773 logProjectChanges
     // logProjectChanges logs information about projects that have changed between snapshots
     pub fn log_project_changes(&self, old_snapshot: &Rc<Snapshot>, new_snapshot: &Rc<Snapshot>) {
         let logged_project_changes = Cell::new(false);
@@ -3145,7 +3173,7 @@ impl Session {
 }
 
 impl Session {
-    // Go: project/session.go:1804 logCacheStats
+    // Go: project/session.go:1805 logCacheStats
     pub fn log_cache_stats(&self, snapshot: &Rc<Snapshot>) {
         let mut parse_cache_size = 0;
         let mut extended_config_count = 0;
@@ -3267,7 +3295,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1870 refreshInlayHintsIfNeeded
+    // Go: project/session.go:1871 refreshInlayHintsIfNeeded
     pub fn refresh_inlay_hints_if_needed(
         &self,
         old_prefs: &lsutil::UserPreferences,
@@ -3288,7 +3316,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1878 refreshCodeLensIfNeeded
+    // Go: project/session.go:1879 refreshCodeLensIfNeeded
     pub fn refresh_code_lens_if_needed(
         &self,
         old_prefs: &lsutil::UserPreferences,
@@ -3309,7 +3337,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1886 refreshDiagnosticsIfNeeded
+    // Go: project/session.go:1887 refreshDiagnosticsIfNeeded
     pub fn refresh_diagnostics_if_needed(
         self: &Rc<Self>,
         old_prefs: &lsutil::UserPreferences,
@@ -3324,7 +3352,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1894 refreshATAIfNeeded
+    // Go: project/session.go:1895 refreshATAIfNeeded
     pub fn refresh_ata_if_needed(
         self: &Rc<Self>,
         old_prefs: &lsutil::UserPreferences,
@@ -3337,7 +3365,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1902 publishProgramDiagnostics
+    // Go: project/session.go:1903 publishProgramDiagnostics
     pub fn publish_program_diagnostics(
         &self,
         old_snapshot: &Rc<Snapshot>,
@@ -3469,7 +3497,7 @@ impl Session {
     }
 }
 
-// Go: project/session.go:1971 shouldPublishProgramDiagnostics
+// Go: project/session.go:1972 shouldPublishProgramDiagnostics
 pub fn should_publish_program_diagnostics(p: &Project, snapshot_id: u64) -> bool {
     if p.kind != Kind::CONFIGURED || p.program.is_none() || p.program_last_update != snapshot_id {
         return false;
@@ -3478,7 +3506,7 @@ pub fn should_publish_program_diagnostics(p: &Project, snapshot_id: u64) -> bool
 }
 
 impl Session {
-    // Go: project/session.go:1978 publishProjectDiagnostics
+    // Go: project/session.go:1979 publishProjectDiagnostics
     // PORT: Go `[]*ast.Diagnostic` is `&[Diagnostic]` (nil is empty).
     // ts#64159: the URI comes from the config file name, not its path key
     // (which is lower case on a case-insensitive file system).
@@ -3520,7 +3548,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:1999 EnqueuePublishGlobalDiagnostics
+    // Go: project/session.go:2000 EnqueuePublishGlobalDiagnostics
     // EnqueuePublishGlobalDiagnostics schedules a background check for new accumulated
     // global diagnostics from checker pools, re-publishing tsconfig diagnostics if changed.
     // Multiple calls are coalesced into a single background task.
@@ -3539,7 +3567,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:2008 publishGlobalDiagnostics
+    // Go: project/session.go:2009 publishGlobalDiagnostics
     pub fn publish_global_diagnostics(self: &Rc<Self>, ctx: &Context) {
         let snapshot = self.snapshot.borrow().clone();
         snapshot.ref_();
@@ -3570,7 +3598,7 @@ impl Session {
         self.global_diag_publish_pending.set(false);
     }
 
-    // Go: project/session.go:2027 triggerATAForUpdatedProjects
+    // Go: project/session.go:2028 triggerATAForUpdatedProjects
     pub fn trigger_ata_for_updated_projects(self: &Rc<Self>, new_snapshot: &Rc<Snapshot>) {
         for project in new_snapshot.project_collection.projects() {
             if !project.borrow().should_trigger_ata(new_snapshot.id()) {
@@ -3627,7 +3655,7 @@ impl Session {
                     if let Some(client) = s.client.as_ref() {
                         client.progress_start(
                             diag::Installing_types_for_0,
-                            args![project_display_name],
+                            args![&project_display_name],
                         );
                     }
                     let typings_installer = s
@@ -3681,7 +3709,7 @@ impl Session {
         }
     }
 
-    // Go: project/session.go:2077 warmAutoImportCache
+    // Go: project/session.go:2078 warmAutoImportCache
     // PORT: Go `defer cancel()` and `defer newSnapshot.Deref(s)` run on
     // every return; the port calls them on each path, in Go's defer order.
     //
@@ -3986,7 +4014,7 @@ mod tests {
         file_event: bool,
     ) -> std::thread::JoinHandle<(Duration, bool)> {
         let preempt = preempt.clone();
-        let (queued_tx, queued_rx) = std::sync::mpsc::channel();
+        let (queued_tx, queued_rx) = goport_cell::channel::channel();
         let reader = std::thread::spawn(move || {
             let mut start = None;
             let queued = preempt.on_message(file_event, &NOP, || {

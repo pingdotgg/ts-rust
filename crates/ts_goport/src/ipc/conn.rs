@@ -3,14 +3,14 @@
 //! PORT: the API session and project state live on one thread, so the
 //! handler and the connections are `Rc` values and their methods take
 //! `&self`. Go `json.Value` is `JsonValue`; Go `any` params and results are
-//! `Option<Box<dyn AnyValue>>` (nil is `None`).
+//! `Option<AnyValue>` (nil is `None`).
 
 use crate::ipc::prelude::*;
 
 use crate::frontend::json::UnmarshalerFrom;
 use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::gostd::{Context, GoError, errors};
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ipc/conn.go:10
 pub static ERR_CONN_CLOSED: LazyLock<GoError> =
@@ -27,7 +27,7 @@ pub trait Handler {
         ctx: &Context,
         method: &str,
         params: JsonValue,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError>;
+    ) -> Result<Option<AnyValue>, GoError>;
     // HandleNotification handles an incoming notification.
     fn handle_notification(
         &self,
@@ -49,22 +49,11 @@ pub trait Conn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError>;
 
     // Notify sends a notification to the client (no response expected).
-    fn notify(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> Result<(), GoError>;
-
-    // PORT: not in Go. Lets an owner find its own connection type behind
-    // `Rc<dyn Conn>` (the content mapper host's `ProcessConn`).
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        None
-    }
+    fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError>;
 }
 
 // Go: ipc/conn.go:37 UnmarshalParams

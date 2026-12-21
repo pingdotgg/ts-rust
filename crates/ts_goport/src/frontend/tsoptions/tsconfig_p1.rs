@@ -1,5 +1,7 @@
+use crate::contentmapper::FileMatcher;
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use crate::gostd::strings;
+use goport_cell::once::{LazyLock, OnceLock};
 
 // This file ports tsoptions/tsconfigparsing.go lines 1 to 900.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -8,118 +10,30 @@ use std::sync::LazyLock;
 // `Vec<Diagnostic>`. Go `*ast.SourceFile` is the source file `Node`
 // (`Node::NIL` is Go nil).
 
-/// Leaks a declaration so it has the Go pointer lifetime.
-fn leak_option(o: CommandLineOption) -> &'static CommandLineOption {
-    Box::leak(Box::new(o))
-}
-
 // Go: tsoptions/tsconfigparsing.go:27 extendsResult
 // PORT: Go `collections.Set[tspath.RootedFilePath]` is
 // `FxHashSet<&'static str>`. Readers sort the keys (`core.InsertSorted`),
 // so order does not matter. The names are config source file names
-// (`source_file_file_name`), which the file store keeps for the whole run,
-// so each entry shares the name's bytes as a Go string header does. A
-// `String` per entry used about 4.8x Go's memory on a 5,000-config
-// `extends` chain (bunprobe1 R4).
+// (`source_file_file_name`), so each entry shares the name's bytes as a Go
+// string header does. A `String` per entry used about 4.8x Go's memory on a
+// 5,000-config `extends` chain (bunprobe1 R4).
 #[derive(Clone, Debug, Default)]
 pub struct ExtendsResult {
     pub options: CompilerOptions,
-    pub include: Option<Vec<CompilerOptionsValue>>,
-    pub exclude: Option<Vec<CompilerOptionsValue>>,
-    pub files: Option<Vec<CompilerOptionsValue>>,
+    pub unresolved_paths: UnresolvedCompilerOptionPaths,
+    // PORT: Go `[]any`, nil when unset. Each value here is a `List`.
+    pub include: Option<CompilerOptionsValue>,
+    pub exclude: Option<CompilerOptionsValue>,
+    pub files: Option<CompilerOptionsValue>,
     // tsgo#4712
-    pub content_mappers: Option<Vec<CompilerOptionsValue>>,
+    pub content_mappers: Option<CompilerOptionsValue>,
+    pub content_mappers_config_file: String,
+    pub content_mapper_source_file: Node,
     pub compile_on_save: bool,
     pub extended_source_files: FxHashSet<&'static str>,
 }
 
-// Go: tsoptions/declarations_generated.go:1112 compilerOptionsDeclaration (ts#64457 generates it)
-// PORT: Go package-level vars are `LazyLock` statics of leaked
-// declarations, so Go pointer identity is `std::ptr::eq`.
-pub static COMPILER_OPTIONS_DECLARATION: LazyLock<&'static CommandLineOption> =
-    LazyLock::new(|| {
-        leak_option(CommandLineOption {
-            name: "compilerOptions",
-            kind: CommandLineOptionKind::OBJECT,
-            element_options: COMMAND_LINE_COMPILER_OPTIONS_MAP.clone(),
-            ..Default::default()
-        })
-    });
-
-// Go: tsoptions/declarations_generated.go:1135 compileOnSaveCommandLineOption (ts#64457 generates it)
-pub static COMPILE_ON_SAVE_COMMAND_LINE_OPTION: LazyLock<&'static CommandLineOption> =
-    LazyLock::new(|| {
-        leak_option(CommandLineOption {
-            name: "compileOnSave",
-            kind: CommandLineOptionKind::BOOLEAN,
-            default_value_description: CompilerOptionsValue::Bool(false),
-            ..Default::default()
-        })
-    });
-
-// Go: tsoptions/declarations_generated.go:1124 extendsOptionDeclaration (ts#64457 generates it)
-pub static EXTENDS_OPTION_DECLARATION: LazyLock<&'static CommandLineOption> = LazyLock::new(|| {
-    leak_option(CommandLineOption {
-        name: "extends",
-        kind: CommandLineOptionKind::LIST_OR_ELEMENT,
-        category: Some(diag::File_Management),
-        element_options: command_line_options_to_map(&[leak_option(CommandLineOption {
-            name: "extends",
-            kind: CommandLineOptionKind::STRING,
-            ..Default::default()
-        })]),
-        ..Default::default()
-    })
-});
-
-// Go: tsoptions/declarations_generated.go:1141 tsconfigRootOptionsMap (ts#64457 generates it)
-pub static TSCONFIG_ROOT_OPTIONS_MAP: LazyLock<&'static CommandLineOption> = LazyLock::new(|| {
-    leak_option(CommandLineOption {
-        name: "undefined", // should never be needed since this is root
-        kind: CommandLineOptionKind::OBJECT,
-        element_options: command_line_options_to_map(&[
-            *COMPILER_OPTIONS_DECLARATION,
-            *TYPE_ACQUISITION_DECLARATION,
-            *EXTENDS_OPTION_DECLARATION,
-            leak_option(CommandLineOption {
-                name: "references",
-                kind: CommandLineOptionKind::LIST, // should be a list of projectReference
-                // Category: diagnostics.Projects,
-                ..Default::default()
-            }),
-            // tsgo#4712
-            leak_option(CommandLineOption {
-                name: "contentMappers",
-                kind: CommandLineOptionKind::LIST, // list of content mapper objects
-                ..Default::default()
-            }),
-            leak_option(CommandLineOption {
-                name: "files",
-                kind: CommandLineOptionKind::LIST,
-                // Category: diagnostics.File_Management,
-                ..Default::default()
-            }),
-            leak_option(CommandLineOption {
-                name: "include",
-                kind: CommandLineOptionKind::LIST,
-                // Category: diagnostics.File_Management,
-                // DefaultValueDescription: diagnostics.if_files_is_specified_otherwise_Asterisk_Asterisk_Slash_Asterisk,
-                ..Default::default()
-            }),
-            leak_option(CommandLineOption {
-                name: "exclude",
-                kind: CommandLineOptionKind::LIST,
-                // Category: diagnostics.File_Management,
-                // DefaultValueDescription: diagnostics.Node_modules_bower_components_jspm_packages_plus_the_value_of_outDir_if_one_is_specified,
-                ..Default::default()
-            }),
-            *COMPILE_ON_SAVE_COMMAND_LINE_OPTION,
-        ]),
-        ..Default::default()
-    })
-});
-
-// Go: tsoptions/tsconfigparsing.go:37 configFileSpecs
+// Go: tsoptions/tsconfigparsing.go:39 configFileSpecs
 #[derive(Clone, Debug, Default)]
 pub struct ConfigFileSpecs {
     pub files_specs: CompilerOptionsValue,
@@ -133,6 +47,10 @@ pub struct ConfigFileSpecs {
     pub validated_files_spec_before_substitution: Vec<String>,
     pub validated_include_specs_before_substitution: Vec<String>,
     pub is_default_include_spec: bool,
+    /// The path of each `validated_files_spec` to its index. PORT: Go fills it
+    /// for each config. Here the first question fills it, because most runs
+    /// ask none.
+    pub(super) file_spec_by_path: OnceLock<FxHashMap<Path, usize>>,
 }
 
 impl ConfigFileSpecs {
@@ -165,7 +83,7 @@ impl ConfigFileSpecs {
         false
     }
 
-    // Go: tsoptions/tsconfigparsing.go:53 (*configFileSpecs).getMatchedIncludeSpec
+    // Go: tsoptions/tsconfigparsing.go:55 (*configFileSpecs).getMatchedIncludeSpec
     pub fn get_matched_include_spec(
         &self,
         file_name: &str,
@@ -190,7 +108,7 @@ impl ConfigFileSpecs {
         String::new()
     }
 
-    // Go: tsoptions/tsconfigparsing.go:66 (*configFileSpecs).getMatchedFileSpec
+    // Go: tsoptions/tsconfigparsing.go:68 (*configFileSpecs).getMatchedFileSpec
     pub fn get_matched_file_spec(
         &self,
         file_name: &str,
@@ -199,29 +117,31 @@ impl ConfigFileSpecs {
         if self.validated_files_spec.is_empty() {
             return String::new();
         }
-        let file_path = to_path(
-            file_name,
-            &compare_paths_options.current_directory,
-            compare_paths_options.use_case_sensitive_file_names,
-        );
-        for (index, spec) in self.validated_files_spec.iter().enumerate() {
-            if to_path(
-                spec,
+        let path_of = |file_name: &str| {
+            to_path(
+                file_name,
                 &compare_paths_options.current_directory,
                 compare_paths_options.use_case_sensitive_file_names,
-            ) == file_path
-            {
-                return self.validated_files_spec_before_substitution[index].clone();
+            )
+        };
+        let file_spec_by_path = self.file_spec_by_path.get_or_init(|| {
+            let mut map = FxHashMap::default();
+            for (index, spec) in self.validated_files_spec.iter().enumerate() {
+                map.entry(path_of(spec)).or_insert(index);
             }
+            map
+        });
+        match file_spec_by_path.get(&path_of(file_name)) {
+            Some(&index) => self.validated_files_spec_before_substitution[index].clone(),
+            None => String::new(),
         }
-        String::new()
     }
 }
 
 // Go: tsoptions/tsconfigparsing.go:148 FileExtensionInfo (at dc37b5249ab6)
 // tsgo#4712 removes it: extra extensions are plain strings now.
 
-// Go: tsoptions/tsconfigparsing.go:70 ExtendedConfigCache
+// Go: tsoptions/tsconfigparsing.go:72 ExtendedConfigCache
 // PORT: Go returns a shared `*ExtendedConfigCacheEntry`, so this returns
 // an `Rc`.
 pub trait ExtendedConfigCache {
@@ -270,18 +190,27 @@ impl ResolutionStack {
 
     /// Go `slices.Contains(resolutionStack, path)`.
     pub fn contains(&self, path: &Path) -> bool {
-        let mut node = self.0.as_deref();
-        while let Some(n) = node {
-            if n.path == *path {
-                return true;
-            }
-            node = n.parent.0.as_deref();
-        }
-        false
+        self.newest_first().any(|p| p == path)
+    }
+
+    fn newest_first(&self) -> impl Iterator<Item = &Path> {
+        std::iter::successors(self.0.as_deref(), |node| node.parent.0.as_deref())
+            .map(|node| &node.path)
+    }
+
+    /// The configs of the `extends` cycle back to `path`, which is in the stack:
+    /// "a -> b -> a" (ts#65091).
+    pub(super) fn cycle(&self, path: &Path) -> String {
+        let mut configs: Vec<&str> = self.newest_first().map(Path::as_str).collect();
+        configs.reverse();
+        // The first place in Go's slice.
+        let start = configs.iter().position(|config| *config == path.as_str());
+        configs.push(path.as_str());
+        configs[start.unwrap_or_default()..].join(" -> ")
     }
 }
 
-// Go: tsoptions/tsconfigparsing.go:74 ExtendedConfigCacheEntry
+// Go: tsoptions/tsconfigparsing.go:76 ExtendedConfigCacheEntry
 // PORT: Go pointers are `Option<Rc<..>>`. `ParseExtendedConfig` finishes
 // the `TsConfigSourceFile` before the entry is shared, so no `RefCell`.
 #[derive(Clone, Debug, Default)]
@@ -292,7 +221,7 @@ pub struct ExtendedConfigCacheEntry {
 }
 
 impl ExtendedConfigCacheEntry {
-    // Go: tsoptions/tsconfigparsing.go:80 (*ExtendedConfigCacheEntry).ExtendedFileNames
+    // Go: tsoptions/tsconfigparsing.go:82 (*ExtendedConfigCacheEntry).ExtendedFileNames
     pub fn extended_file_names(&self) -> &[&'static str] {
         if let Some(extended_result) = &self.extended_result {
             return &extended_result.extended_source_files;
@@ -301,19 +230,25 @@ impl ExtendedConfigCacheEntry {
     }
 }
 
-// Go: tsoptions/tsconfigparsing.go:87 parsedTsconfig
+// Go: tsoptions/tsconfigparsing.go:89 parsedTsconfig
 // PORT: Go `extendedConfigPath any` only ever holds a `[]string` (typed,
 // so never Go nil once set) or Go nil. `Some` is "set", `None` is Go nil.
+// Go `parsedCompilerOptions` is `options` with `unresolved_paths`.
 #[derive(Clone, Debug, Default)]
 pub struct ParsedTsconfig {
     pub raw: CompilerOptionsValue,
     pub options: Option<CompilerOptions>,
+    pub unresolved_paths: UnresolvedCompilerOptionPaths,
     pub type_acquisition: Option<TypeAcquisition>,
     // Note that the case of the config path has not yet been normalized, as no files have been imported into the project yet
     pub extended_config_path: Option<Vec<String>>,
+    /// The config that declares the `contentMappers` of `raw`: its name and, when it was read from
+    /// a file, its source file (ts#65105).
+    pub content_mappers_config_file: String,
+    pub content_mapper_source_file: Node,
 }
 
-// Go: tsoptions/tsconfigparsing.go:106 parseOwnConfigOfJsonSourceFile
+// Go: tsoptions/tsconfigparsing.go:110 parseOwnConfigOfJsonSourceFile
 pub fn parse_own_config_of_json_source_file(
     source_file: Node,
     host: &dyn ParseConfigHost,
@@ -321,6 +256,7 @@ pub fn parse_own_config_of_json_source_file(
     config_file_name: &str,
 ) -> (ParsedTsconfig, Vec<Diagnostic>) {
     let mut compiler_options = get_default_compiler_options(config_file_name);
+    let mut unresolved_paths = UnresolvedCompilerOptionPaths::default();
     let mut type_acquisition = get_default_type_acquisition(config_file_name);
     let mut extended_config_path: Option<Vec<String>> = None;
     let mut root_compiler_options: Vec<Node> = Vec::new();
@@ -334,7 +270,7 @@ pub fn parse_own_config_of_json_source_file(
         let mut value = value;
         let converted;
         let is_extends = |o: Option<&'static CommandLineOption>| {
-            o.is_some_and(|o| std::ptr::eq(o, *EXTENDS_OPTION_DECLARATION))
+            o.is_some_and(|o| std::ptr::eq(o, &EXTENDS_OPTION_DECLARATION))
         };
         // Ensure value is verified except for extends which is handled in its own way for error reporting
         let mut property_set_errors: Vec<Diagnostic> = Vec::new();
@@ -360,9 +296,11 @@ pub fn parse_own_config_of_json_source_file(
             {
                 // PORT: Go passes the `any` value; the parsers get a copy.
                 let parse_diagnostics = match parent_option.name {
-                    "compilerOptions" => {
-                        parse_compiler_options(option.name, value.clone(), &mut compiler_options)
+                    "compilerOptions" => CompilerOptionsParser {
+                        compiler_options: &mut compiler_options,
+                        unresolved_paths: Some(&mut unresolved_paths),
                     }
+                    .parse_option(option.name, value.clone()),
                     "typeAcquisition" => {
                         parse_type_acquisition(option.name, value.clone(), &mut type_acquisition)
                     }
@@ -372,12 +310,10 @@ pub fn parse_own_config_of_json_source_file(
             } else if !key_text.is_empty()
                 && let Some(unknown_name_diag) = extra_key_diagnostics(parent_option.name)
             {
-                if !parent_option.element_options.is_nil() {
-                    let mut possible_option = parent_option.element_options.get(key_text);
+                if let Some(element_options) = parent_option.element_options {
+                    let mut possible_option = element_options.get(key_text);
                     if possible_option.is_none() {
-                        possible_option = parent_option
-                            .element_options
-                            .get_spelling_suggestion(key_text);
+                        possible_option = element_options.get_spelling_suggestion(key_text);
                     }
                     if let Some(possible_option) = possible_option
                         && possible_option.name != key_text
@@ -405,7 +341,7 @@ pub fn parse_own_config_of_json_source_file(
                     // errors = append(errors, ast.NewCompilerDiagnostic(diagnostics.Unknown_compiler_option_0_Did_you_mean_1, keyText, core.FindKey(parentOption.ElementOptions, keyText)))
                 }
             }
-        } else if parent_option.is_some_and(|p| std::ptr::eq(p, *TSCONFIG_ROOT_OPTIONS_MAP)) {
+        } else if parent_option.is_some_and(|p| std::ptr::eq(p, &TSCONFIG_ROOT_OPTIONS_MAP)) {
             if is_extends(option) {
                 let (config_path, err) = get_extends_config_path_or_array(
                     value,
@@ -440,7 +376,7 @@ pub fn parse_own_config_of_json_source_file(
 
     let (json, err) = {
         let mut notifier = JsonConversionNotifier {
-            root_options: *TSCONFIG_ROOT_OPTIONS_MAP,
+            root_options: &TSCONFIG_ROOT_OPTIONS_MAP,
             on_property_set: Box::new(on_property_set),
         };
         convert_config_file_to_object(source_file, Some(&mut notifier))
@@ -461,30 +397,30 @@ pub fn parse_own_config_of_json_source_file(
         ParsedTsconfig {
             raw: json,
             options: Some(compiler_options),
+            unresolved_paths,
             type_acquisition: Some(type_acquisition),
             extended_config_path,
+            content_mappers_config_file: config_file_name.to_string(),
+            content_mapper_source_file: source_file,
         },
         errors,
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:209 TsConfigSourceFile
+// Go: tsoptions/tsconfigparsing.go:214 TsConfigSourceFile
 // PORT: Go `*configFileSpecs` is `Option<ConfigFileSpecs>`; readers copy
 // or borrow it and never share it. Go `[]tspath.RootedFilePath` is
 // `Vec<&'static str>`: the entries share the config source file names, as
 // in `ExtendsResult`.
+// PORT: Go embeds `*ast.SourceFile`. `source_file` is its node.
 #[derive(Clone, Debug, Default)]
-// PORT: Go embeds `*ast.SourceFile`. `source_file` is its root node, and
-// `path` and `file_name` keep its `Path()` and `FileName()`.
 pub struct TsConfigSourceFile {
     pub extended_source_files: Vec<&'static str>,
     pub config_file_specs: Option<ConfigFileSpecs>,
     pub source_file: Node,
-    pub path: Path,
-    pub file_name: String,
 }
 
-// Go: tsoptions/tsconfigparsing.go:215 tsconfigToSourceFile
+// Go: tsoptions/tsconfigparsing.go:220 tsconfigToSourceFile
 pub fn tsconfig_to_source_file(tsconfig_source_file: Option<&TsConfigSourceFile>) -> Node {
     match tsconfig_source_file {
         None => Node::NIL,
@@ -492,34 +428,25 @@ pub fn tsconfig_to_source_file(tsconfig_source_file: Option<&TsConfigSourceFile>
     }
 }
 
-// Go: tsoptions/tsconfigparsing.go:222 NewTsconfigSourceFileFromFilePath
+// Go: tsoptions/tsconfigparsing.go:227 NewTsconfigSourceFileFromFilePath
 // PORT: Go returns a pointer to a new value; this returns the value. The
-// parser keeps source text for the program, so the text is leaked.
-// PORT: Go keeps the parser fields (`ParseOptions()`) on the returned
-// `*ast.SourceFile`. The port keeps them in the parse, so the parse is
-// recorded (`program::note_parsed_source_file`), as for other parses
-// outside a program. Then the API encoder finds them for the config file
-// (`getConfigSourceFile`), and a program version that publishes the file's
-// store gives it its parser fields.
+// file is static: diagnostics keep its nodes.
 pub fn new_tsconfig_source_file_from_file_path(
     config_file_name: &str,
     config_path: Path,
     config_source_text: &str,
 ) -> TsConfigSourceFile {
-    let source_file = Rc::new(parse_source_file(
+    let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: config_file_name.to_string(),
             path: config_path,
             ..Default::default()
         },
-        FileText::Static(Box::leak(config_source_text.to_string().into_boxed_str())),
+        FileText::new(config_source_text.to_string(), false),
         ScriptKind::JSON,
-    ));
-    crate::program::note_parsed_source_file(&source_file);
+    );
     TsConfigSourceFile {
         source_file: source_file.root,
-        path: source_file.path().clone(),
-        file_name: source_file.file_name().to_string(),
         ..Default::default()
     }
 }
@@ -538,7 +465,7 @@ pub type OnPropertySet<'a> = Box<
         + 'a,
 >;
 
-// Go: tsoptions/tsconfigparsing.go:232 jsonConversionNotifier
+// Go: tsoptions/tsconfigparsing.go:237 jsonConversionNotifier
 // PORT: Go func field is a boxed `FnMut`. Callers pass
 // `Option<&mut JsonConversionNotifier>` where Go passes a nilable pointer.
 // `on_property_set` borrows the value (Go passes the map pointer that the
@@ -549,16 +476,13 @@ pub struct JsonConversionNotifier<'a> {
     pub on_property_set: OnPropertySet<'a>,
 }
 
-// Go: tsoptions/tsconfigparsing.go:237 convertConfigFileToObject
+// Go: tsoptions/tsconfigparsing.go:242 convertConfigFileToObject
 pub fn convert_config_file_to_object(
     source_file: Node,
     json_conversion_notifier: Option<&mut JsonConversionNotifier<'_>>,
 ) -> (CompilerOptionsValue, Vec<Diagnostic>) {
-    let mut root_expression = Node::NIL;
     let statements = source_file.statements();
-    if !statements.is_empty() {
-        root_expression = statements.get(0).expression();
-    }
+    let root_expression = statements.first().map_or(Node::NIL, Node::expression);
     if root_expression.is_some() && root_expression.kind() != SyntaxKind::ObjectLiteralExpression {
         let mut base_file_name = "tsconfig.json";
         if get_base_file_name(source_file_file_name(source_file)) == "jsconfig.json" {
@@ -602,7 +526,7 @@ fn is_slice_value(value: &CompilerOptionsValue) -> bool {
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:267 isCompilerOptionsValue
+// Go: tsoptions/tsconfigparsing.go:272 isCompilerOptionsValue
 // PORT: Go `reflect` kind tests are variant matches (Go `orderedMapType`, line 333, is the `Map` match). Slice kinds are `List`
 // and `StringList`; `orderedMapType` is only the `Map` variant.
 pub fn is_compiler_options_value(
@@ -652,7 +576,7 @@ fn as_string(value: &CompilerOptionsValue) -> &str {
     }
 }
 
-// Go: tsoptions/tsconfigparsing.go:301 validateJsonOptionValue
+// Go: tsoptions/tsconfigparsing.go:306 validateJsonOptionValue
 pub fn validate_json_option_value(
     opt: &CommandLineOption,
     val: CompilerOptionsValue,
@@ -688,13 +612,12 @@ pub fn validate_json_option_value(
     (val, Vec::new())
 }
 
-// Go: tsoptions/tsconfigparsing.go:326 convertJsonOptionOfListType
+// Go: tsoptions/tsconfigparsing.go:331 convertJsonOptionOfListType
 // PORT: Go returns a `[]any` that callers store in an `any`, where a nil
 // slice is not Go nil. A non-nil input stays a non-nil `List` through
 // `core.MapIndex` and `core.Filter`. A `NilList` input (an array of nulls)
 // and a value that is not an array give a `NilList`, so the option stays
-// unset. Go filters with `v != 0`, which never matches a JSON `float64`, so
-// `Number(0.0)` is kept.
+// unset.
 pub fn convert_json_option_of_list_type(
     option: &CommandLineOption,
     values: CompilerOptionsValue,
@@ -712,7 +635,7 @@ pub fn convert_json_option_of_list_type(
             .enumerate()
             .map(|(index, v)| {
                 if value_expression.is_some() {
-                    expression = value_expression.elements().get(index);
+                    expression = value_expression.elements()[index];
                 }
                 let (result, err) = convert_json_option(
                     elements,
@@ -733,6 +656,7 @@ pub fn convert_json_option_of_list_type(
                     v,
                     CompilerOptionsValue::Nil | CompilerOptionsValue::Bool(false)
                 ) && !matches!(v, CompilerOptionsValue::String(s) if s.is_empty())
+                    && !matches!(v, CompilerOptionsValue::Number(n) if *n == 0.0)
             });
         }
         return (CompilerOptionsValue::List(filtered_values), errors);
@@ -740,44 +664,37 @@ pub fn convert_json_option_of_list_type(
     (CompilerOptionsValue::NilList, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:356 configDirTemplate
+// Go: tsoptions/tsconfigparsing.go:361 configDirTemplate
 pub const CONFIG_DIR_TEMPLATE: &str = "${configDir}";
 /// `CONFIG_DIR_TEMPLATE` lowered (Go lowers it on each call).
 const CONFIG_DIR_TEMPLATE_LOWER: &str = "${configdir}";
 
-// Go: tsoptions/tsconfigparsing.go:358 startsWithConfigDirTemplate
-// PORT: Go `strings.ToLower` (`strings_to_lower`), not `to_lowercase`:
-// `${confİgDir}` (U+0130) starts with the template in Go.
-pub fn starts_with_config_dir_template(value: &CompilerOptionsValue) -> bool {
-    let CompilerOptionsValue::String(str) = value else {
-        return false;
-    };
-    super::decls::strings_to_lower(str).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
+// Go: tsoptions/tsconfigparsing.go:363 startsWithConfigDirTemplate
+// `${confİgDir}` (U+0130) starts with the template.
+pub fn starts_with_config_dir_template(value: &str) -> bool {
+    strings::to_lower(value).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
 }
 
-// Go: tsoptions/tsconfigparsing.go:362 normalizeNonListOptionValue
+// Go: tsoptions/tsconfigparsing.go:367 normalizeNonListOptionValue
 pub fn normalize_non_list_option_value(
     option: &CommandLineOption,
     base_path: &str,
     value: CompilerOptionsValue,
 ) -> CompilerOptionsValue {
-    let mut value = value;
     if option.is_file_path {
-        value = CompilerOptionsValue::String(normalize_slashes(as_string(&value)));
-        if !starts_with_config_dir_template(&value) {
-            value = CompilerOptionsValue::String(get_normalized_absolute_path(
-                as_string(&value),
-                base_path,
-            ));
+        let mut path = normalize_slashes(as_string(&value));
+        if !starts_with_config_dir_template(&path) {
+            path = get_normalized_absolute_path(&path, base_path);
         }
-        if as_string(&value).is_empty() {
-            value = CompilerOptionsValue::String(".".to_string());
+        if path.is_empty() {
+            path = ".".to_string();
         }
+        return CompilerOptionsValue::String(path);
     }
     value
 }
 
-// Go: tsoptions/tsconfigparsing.go:380 isNetworkPathValue (ts#64832)
+// Go: tsoptions/tsconfigparsing.go:385 isNetworkPathValue (ts#64832)
 // isNetworkPathValue reports whether a path written in a config file refers
 // to a network location once resolved against basePath. Checking the resolved
 // path matches what the file system refuses to access, since normalization
@@ -786,7 +703,7 @@ pub(crate) fn is_network_path_value(value: &str, base_path: &str) -> bool {
     crate::frontend::nativepath::is_network_path(&get_normalized_absolute_path(value, base_path))
 }
 
-// Go: tsoptions/tsconfigparsing.go:384 convertJsonOption (ts#64832)
+// Go: tsoptions/tsconfigparsing.go:389 convertJsonOption (ts#64832)
 pub fn convert_json_option(
     opt: &CommandLineOption,
     value: CompilerOptionsValue,
@@ -913,7 +830,7 @@ pub fn convert_json_option(
     }
 }
 
-// Go: tsoptions/tsconfigparsing.go:433 getExtendsConfigPathOrArray
+// Go: tsoptions/tsconfigparsing.go:438 getExtendsConfigPathOrArray
 // PORT: Go returns a `[]string` that may be nil. Every caller stores it in
 // an `any`, where nil and empty are both non-nil, so this returns a `Vec`.
 pub fn get_extends_config_path_or_array(
@@ -932,7 +849,7 @@ pub fn get_extends_config_path_or_array(
     }
     if value.is_nil() {
         let (_, errors) = convert_json_option(
-            *EXTENDS_OPTION_DECLARATION,
+            &EXTENDS_OPTION_DECLARATION,
             value.clone(),
             base_path,
             property_assignment,
@@ -959,7 +876,7 @@ pub fn get_extends_config_path_or_array(
         for (index, file_name) in values.iter().enumerate() {
             let mut expression = Node::NIL;
             if value_expression.is_some() {
-                expression = value_expression.elements().get(index);
+                expression = value_expression.elements()[index];
             }
             if let CompilerOptionsValue::String(file_name) = file_name {
                 let (val, err) =
@@ -969,13 +886,11 @@ pub fn get_extends_config_path_or_array(
                 }
                 errors.extend(err);
             } else {
-                // PORT: Go passes the whole `value` here, not `fileName`.
-                // Kept as Go does.
                 let (_, err) = convert_json_option(
                     EXTENDS_OPTION_DECLARATION
                         .elements()
                         .expect("extends has elements"),
-                    value.clone(),
+                    file_name.clone(),
                     base_path,
                     property_assignment,
                     expression,
@@ -986,7 +901,7 @@ pub fn get_extends_config_path_or_array(
         }
     } else {
         (_, errors) = convert_json_option(
-            *EXTENDS_OPTION_DECLARATION,
+            &EXTENDS_OPTION_DECLARATION,
             value.clone(),
             base_path,
             property_assignment,
@@ -997,7 +912,7 @@ pub fn get_extends_config_path_or_array(
     (extended_config_path_array, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:482 getExtendsConfigPath (ts#64832)
+// Go: tsoptions/tsconfigparsing.go:487 getExtendsConfigPath (ts#64832)
 pub fn get_extends_config_path(
     extended_config: &str,
     host: &dyn ParseConfigHost,
@@ -1081,27 +996,26 @@ pub fn get_extends_config_path(
     (String::new(), errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:522 tsConfigOptions
+// Go: tsoptions/tsconfigparsing.go:527 tsConfigOptions
 // PORT: Go declares this struct and never uses it. It is not ported, so no
 // `core.ProjectReference` type is needed here.
 
-// Go: tsoptions/tsconfigparsing.go:528 CommandLineOptionNameMap
-// PORT: Go map type is a newtype. A Go nil map is an empty map; every
-// non-nil map built here has entries, so `is_nil` is `is_empty`.
-#[derive(Clone, Debug, Default)]
+// Go: tsoptions/tsconfigparsing.go:533 CommandLineOptionNameMap
+// PORT: Go map type is a newtype.
+#[derive(Clone, Default)]
 pub struct CommandLineOptionNameMap(pub FxHashMap<String, &'static CommandLineOption>);
 
 impl CommandLineOptionNameMap {
-    // Go: tsoptions/tsconfigparsing.go:530 CommandLineOptionNameMap.Get
+    // Go: tsoptions/tsconfigparsing.go:535 CommandLineOptionNameMap.Get
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&'static CommandLineOption> {
         match self.0.get(name) {
             Some(opt) => Some(*opt),
-            None => self.0.get(&super::decls::strings_to_lower(name)).copied(),
+            None => self.0.get(&strings::to_lower(name)).copied(),
         }
     }
 
-    // Go: tsoptions/tsconfigparsing.go:538 CommandLineOptionNameMap.GetSpellingSuggestion
+    // Go: tsoptions/tsconfigparsing.go:543 CommandLineOptionNameMap.GetSpellingSuggestion
     // PORT: Go map order is random. The result does not depend on it: the
     // closest name wins and a tie goes to the smaller name (`compare`).
     #[must_use]
@@ -1121,15 +1035,9 @@ impl CommandLineOptionNameMap {
             },
         )
     }
-
-    /// Go `m == nil`.
-    #[must_use]
-    pub fn is_nil(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
-// Go: tsoptions/tsconfigparsing.go:547 commandLineOptionsToMap
+// Go: tsoptions/tsconfigparsing.go:552 commandLineOptionsToMap
 pub fn command_line_options_to_map(
     compiler_options: &[&'static CommandLineOption],
 ) -> CommandLineOptionNameMap {
@@ -1137,16 +1045,16 @@ pub fn command_line_options_to_map(
         FxHashMap::with_capacity_and_hasher(compiler_options.len() * 2, Default::default());
     for option in compiler_options {
         result.insert(option.name.to_string(), option);
-        result.insert(option.name.to_lowercase(), option);
+        result.insert(option.name.to_ascii_lowercase(), option);
     }
     CommandLineOptionNameMap(result)
 }
 
-// Go: tsoptions/tsconfigparsing.go:556 CommandLineCompilerOptionsMap
+// Go: tsoptions/tsconfigparsing.go:561 CommandLineCompilerOptionsMap
 pub static COMMAND_LINE_COMPILER_OPTIONS_MAP: LazyLock<CommandLineOptionNameMap> =
     LazyLock::new(|| command_line_options_to_map(&OPTIONS_DECLARATIONS));
 
-// Go: tsoptions/tsconfigparsing.go:558 convertMapToOptions
+// Go: tsoptions/tsconfigparsing.go:563 convertMapToOptions
 pub fn convert_map_to_options<O: OptionParser>(
     compiler_options: &IndexMap<String, CompilerOptionsValue>,
     mut result: O,
@@ -1158,7 +1066,7 @@ pub fn convert_map_to_options<O: OptionParser>(
     result
 }
 
-// Go: tsoptions/tsconfigparsing.go:566 convertOptionsFromJson
+// Go: tsoptions/tsconfigparsing.go:571 convertOptionsFromJson
 pub fn convert_options_from_json<O: OptionParser>(
     options_name_map: &CommandLineOptionNameMap,
     json_options: &CompilerOptionsValue,
@@ -1218,7 +1126,7 @@ pub fn convert_options_from_json<O: OptionParser>(
     (result, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:595 convertArrayLiteralExpressionToJson
+// Go: tsoptions/tsconfigparsing.go:600 convertArrayLiteralExpressionToJson
 // PORT: A Go nil `[]any` (every element converted to nil) is still a
 // non-nil `any`. It is a `NilList`, so readers can tell it from `[]`.
 pub fn convert_array_literal_expression_to_json(
@@ -1277,7 +1185,7 @@ pub fn directory_of_combined_path(file_name: &str, base_path: &str) -> String {
 // ParseConfigFileTextToJson parses the text of the tsconfig.json file
 // fileName is the path to the config file
 // jsonText is the text of the config file
-// Go: tsoptions/tsconfigparsing.go:628 ParseConfigFileTextToJson
+// Go: tsoptions/tsconfigparsing.go:633 ParseConfigFileTextToJson
 pub fn parse_config_file_text_to_json(
     file_name: &str,
     path: Path,
@@ -1289,25 +1197,32 @@ pub fn parse_config_file_text_to_json(
             path,
             ..Default::default()
         },
-        FileText::Static(Box::leak(json_text.to_string().into_boxed_str())),
+        FileText::new(json_text.to_string(), false),
         ScriptKind::JSON,
     )
     .root;
     let (config, mut errors) =
         convert_config_file_to_object(json_source_file /*jsonConversionNotifier*/, None);
-    let diagnostics = parsed_source_file_diagnostics(json_source_file);
+    let diagnostics = source_file_diagnostics(json_source_file);
     if !diagnostics.is_empty() {
         errors = vec![diagnostics[0].clone()];
     }
     (config, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:715 ParseConfigHost (at 673a5f17d713; removed by ts#64159)
+// Go: tsoptions/tsconfigparsing.go:645 ParseConfigHost (ts#64837)
 // PORT: Go `FS()` returns the `vfs.FS` interface. This returns a shared
 // `Rc<dyn Fs>`, so the resolver host can keep it.
 pub trait ParseConfigHost {
     fn fs(&self) -> Rc<dyn Fs>;
     fn get_current_directory(&self) -> String;
+
+    /// Whether a config can load the content mapper package in this directory. A host that does not
+    /// answer leaves external code authorization to the runExternalCode option (Go
+    /// `NewDefaultParseConfigHost`, tsoptions/tsconfigparsing.go:655).
+    fn is_content_mapper_package_allowed(&self, _package_directory: &str) -> bool {
+        true
+    }
 
     /// Go `getFileNamesFromConfigSpecs` on `FS()` for the config
     /// `config_file_name`: its file names, and how many of them are
@@ -1321,14 +1236,22 @@ pub trait ParseConfigHost {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> (Vec<String>, i32) {
+        let fs = self.fs();
+        let single_threaded = options.is_some_and(|options| options.single_threaded.is_true());
+        let threads = if single_threaded || !crate::frontend::bundled::is_wrapped_os_fs(&fs) {
+            1
+        } else {
+            crate::program::ThreadBudget::current().threads(false)
+        };
         get_file_names_from_config_specs(
             config_file_specs,
             base_path,
             options,
-            &*self.fs(),
-            extra_extensions,
+            &*fs,
+            mapper_matcher,
+            threads,
         )
     }
 }
@@ -1357,7 +1280,7 @@ impl ResolutionHost for ResolverHost {
     }
 }
 
-// Go: tsoptions/tsconfigparsing.go:640 ParseJsonSourceFileConfigFileContent
+// Go: tsoptions/tsconfigparsing.go:667 ParseJsonSourceFileConfigFileContent
 // PORT: Go passes a pointer that no caller uses again, so the source file
 // moves into the result.
 #[allow(clippy::too_many_arguments)]
@@ -1386,7 +1309,7 @@ pub fn parse_json_source_file_config_file_content(
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:655 convertObjectLiteralExpressionToJson
+// Go: tsoptions/tsconfigparsing.go:682 convertObjectLiteralExpressionToJson
 // PORT: Go returns a nil map when `returnValue` is false. Every caller
 // passes true; `Nil` stands for the nil map.
 pub fn convert_object_literal_expression_to_json(
@@ -1421,17 +1344,16 @@ pub fn convert_object_literal_expression_to_json(
                 args!["?"],
             ));
         }
-        let mut text_of_key = String::new();
+        let mut key_text = "";
         if !is_computed_non_literal_name(element.name()) {
-            (text_of_key, _) = try_get_text_of_property_name(element.name());
+            key_text = get_text_of_property_name(element.name());
         }
-        let key_text = text_of_key;
         let mut option: Option<&'static CommandLineOption> = None;
         if !key_text.is_empty()
             && let Some(object_option) = object_option
-            && !object_option.element_options.is_nil()
+            && let Some(element_options) = object_option.element_options
         {
-            option = object_option.element_options.get(&key_text);
+            option = element_options.get(key_text);
             if option.is_some_and(|o| o.name != key_text) {
                 option = None;
             }
@@ -1452,11 +1374,11 @@ pub fn convert_object_literal_expression_to_json(
             // Notify key value set, if user asked for it
             if let Some(notifier) = json_conversion_notifier.as_deref_mut() {
                 let err =
-                    (notifier.on_property_set)(&key_text, &value, element, object_option, option);
+                    (notifier.on_property_set)(key_text, &value, element, object_option, option);
                 errors.extend(err);
             }
             if let Some(result) = &mut result {
-                result.insert(key_text, value);
+                result.insert(key_text.to_string(), value);
             }
         }
     }
@@ -1469,7 +1391,7 @@ pub fn convert_object_literal_expression_to_json(
 // convertToJson converts the json syntax tree into the json value and report errors
 // This returns the json value (apart from checking errors) only if returnValue provided is true.
 // Otherwise it just checks the errors and returns undefined
-// Go: tsoptions/tsconfigparsing.go:707 convertToJson
+// Go: tsoptions/tsconfigparsing.go:734 convertToJson
 // PORT: Go returns `struct{}{}` for a missing root. That is a non-nil
 // value of no other type, so it is `CompilerOptionsValue::EmptyStruct`.
 pub fn convert_to_json(
@@ -1498,12 +1420,12 @@ pub fn convert_to_json(
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:727 isDoubleQuotedString
+// Go: tsoptions/tsconfigparsing.go:754 isDoubleQuotedString
 fn is_double_quoted_string(node: Node) -> bool {
     is_string_literal(node)
 }
 
-// Go: tsoptions/tsconfigparsing.go:731 convertPropertyValueToJson
+// Go: tsoptions/tsconfigparsing.go:758 convertPropertyValueToJson
 pub fn convert_property_value_to_json(
     source_file: Node,
     value_expression: Node,
@@ -1603,7 +1525,7 @@ pub fn convert_property_value_to_json(
 // jsonNode: The contents of the config file to parse
 // host: Instance of ParseConfigHost used to enumerate files in folder.
 // basePath: A root directory to resolve relative path entries in the config file to. e.g. outDir
-// Go: tsoptions/tsconfigparsing.go:785 ParseJsonConfigFileContent
+// Go: tsoptions/tsconfigparsing.go:812 ParseJsonConfigFileContent
 #[allow(clippy::too_many_arguments)]
 pub fn parse_json_config_file_content(
     json: &CompilerOptionsValue,
@@ -1634,7 +1556,7 @@ pub fn parse_json_config_file_content(
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:795 normalizeJsonValue
+// Go: tsoptions/tsconfigparsing.go:822 normalizeJsonValue
 // PORT: `CompilerOptionsValue` has no form for a Go `map[string]any` (Go
 // sorts its keys into an ordered map), so only the ordered map case is
 // ported. A Go typed slice (`reflect` case) is `StringList`; it cannot be
@@ -1663,13 +1585,10 @@ fn normalize_json_value(value: CompilerOptionsValue) -> CompilerOptionsValue {
 }
 
 // convertToObject converts the json syntax tree into the json value
-// Go: tsoptions/tsconfigparsing.go:832 convertToObject
+// Go: tsoptions/tsconfigparsing.go:859 convertToObject
 pub fn convert_to_object(source_file: Node) -> (CompilerOptionsValue, Vec<Diagnostic>) {
-    let mut root_expression = Node::NIL;
     let statements = source_file.statements();
-    if !statements.is_empty() {
-        root_expression = statements.get(0).expression();
-    }
+    let root_expression = statements.first().map_or(Node::NIL, Node::expression);
     convert_to_json(
         source_file,
         root_expression,
@@ -1678,18 +1597,15 @@ pub fn convert_to_object(source_file: Node) -> (CompilerOptionsValue, Vec<Diagno
     )
 }
 
-// Go: tsoptions/options_generated.go:297 getDefaultCompilerOptions (ts#64457 generates it)
+// Go: tsoptions/options_generated.go:301 getDefaultCompilerOptions (ts#64457 generates it)
 pub fn get_default_compiler_options(config_file_name: &str) -> CompilerOptions {
     let mut options = CompilerOptions::default();
     if !config_file_name.is_empty() && get_base_file_name(config_file_name) == "jsconfig.json" {
         let depth = 2;
-        options = CompilerOptions {
-            allow_js: Tristate::True,
-            max_node_module_js_depth: Some(depth),
-            skip_lib_check: Tristate::True,
-            no_emit: Tristate::True,
-            ..Default::default()
-        };
+        options.allow_js = Tristate::True;
+        options.max_node_module_js_depth = Some(depth);
+        options.skip_lib_check = Tristate::True;
+        options.no_emit = Tristate::True;
     }
     options
 }

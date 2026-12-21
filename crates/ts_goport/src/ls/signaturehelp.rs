@@ -473,9 +473,9 @@ impl LanguageService {
                 c.get_symbol_at_location_exported(get_expression_from_invocation(argument_info));
             if call_target_symbol.is_nil()
                 && use_full_prefix
-                && c.sig(resolved_signature).declaration.is_some()
+                && resolved_signature.declaration().is_some()
             {
-                call_target_symbol = c.sig(resolved_signature).declaration.symbol();
+                call_target_symbol = resolved_signature.declaration().symbol();
             }
         }
 
@@ -486,9 +486,8 @@ impl LanguageService {
         // no prefix (as we already do when there is no call target symbol) rather than
         // leaking the internal name.
         if call_target_symbol.is_some()
-            && !c
-                .sym(call_target_symbol)
-                .name
+            && !call_target_symbol
+                .name()
                 .starts_with(INTERNAL_SYMBOL_NAME_PREFIX)
         {
             if use_full_prefix {
@@ -540,7 +539,7 @@ impl LanguageService {
             item_seen += item.len() as i32;
         }
 
-        debug_assert!(selected_item_index != -1);
+        crate::go_assert!(selected_item_index != -1);
         let mut flattened_signatures: Vec<SignatureInformation> = Vec::new();
         for item in items {
             flattened_signatures.extend(item);
@@ -712,7 +711,7 @@ impl LanguageService {
 
         // Generate documentation from the signature's declaration
         let mut documentation: Option<String> = None;
-        let declaration = c.sig(candidate).declaration;
+        let declaration = candidate.declaration();
         if declaration.is_some() {
             let doc = get_documentation_from_declaration(
                 &self.documentation_location_mapper(Feature::SIGNATURE_HELP),
@@ -739,11 +738,8 @@ impl LanguageService {
             label_dpw.borrow_mut().write_from(&info.writer.borrow());
             label_dpw.borrow_mut().write_from(&suffix_dpw.borrow());
 
-            // PORT: the display parts writer records symbol runs while the
-            // printer runs and classifies them from the checker when the runs
-            // are read.
             let label = label_dpw.borrow().string();
-            let colorized_runs = label_dpw.borrow().get_runs(c);
+            let colorized_runs = label_dpw.borrow().get_runs();
             result.push(SignatureInformation {
                 label,
                 documentation: documentation.clone(),
@@ -826,15 +822,14 @@ impl LanguageService {
             Some(emit_context.clone()),
         );
 
-        let type_parameters: Vec<TypeId> = if c.sig(candidate_signature).target.is_some() {
-            let target = c.sig(candidate_signature).target;
-            c.sig(target).type_parameters.clone()
+        let type_parameters = if candidate_signature.target().is_some() {
+            candidate_signature.target().type_parameters()
         } else {
-            c.sig(candidate_signature).type_parameters.clone()
+            candidate_signature.type_parameters()
         };
         let mut signature_help_type_parameters: Vec<SignatureHelpParameter> =
             Vec::with_capacity(type_parameters.len());
-        for &type_parameter in &type_parameters {
+        for type_parameter in type_parameters {
             signature_help_type_parameters.push(
                 create_signature_help_parameter_for_type_parameter(
                     type_parameter,
@@ -848,10 +843,9 @@ impl LanguageService {
         }
 
         let mut this_parameter: Vec<SignatureHelpParameter> = Vec::new();
-        let candidate_this_parameter = c.sig(candidate_signature).this_parameter;
-        if candidate_this_parameter.is_some() {
+        if candidate_signature.this_parameter().is_some() {
             this_parameter = vec![self.create_signature_help_parameter_for_parameter(
-                candidate_this_parameter,
+                candidate_signature.this_parameter(),
                 enclosing_declaration,
                 &builder,
                 &mut p,
@@ -913,11 +907,6 @@ impl LanguageService {
                 // Use a temporary writer for p.Write since the printer calls Clear() on its writer
                 let temp_dpw = new_display_parts_writer(vs_capability);
                 p.write_exported(param_node, source_file, temp_dpw.clone(), None);
-                // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` here (signaturehelp.go:573).
-                // It only lets the GC take nodes that nothing reaches. Here these nodes
-                // belong to the program version of the request and go with it
-                // (`ast::synthetic` owners); only the checker's to-string builder frees
-                // its nodes per call (`PrintScope` in checker/printer_impl.rs).
                 let param_label = temp_dpw.borrow().string();
                 param_dpw.borrow_mut().write_from(&temp_dpw.borrow());
 
@@ -963,11 +952,11 @@ impl LanguageService {
             Some(emit_context.clone()),
         );
 
-        let candidate_type_parameters = c.sig(candidate_signature).type_parameters.clone();
+        let candidate_type_parameters = candidate_signature.type_parameters();
         let mut signature_help_type_parameters: Vec<SignatureHelpParameter> =
             Vec::with_capacity(candidate_type_parameters.len());
         if !candidate_type_parameters.is_empty() {
-            for &type_parameter in &candidate_type_parameters {
+            for type_parameter in candidate_type_parameters {
                 signature_help_type_parameters.push(
                     create_signature_help_parameter_for_type_parameter(
                         type_parameter,
@@ -1034,11 +1023,6 @@ impl LanguageService {
                 // Use a temporary writer for p.Write since the printer calls Clear() on its writer
                 let temp_dpw = new_display_parts_writer(vs_capability);
                 p.write_exported(param_node, source_file, temp_dpw.clone(), None);
-                // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` here (signaturehelp.go:652).
-                // It only lets the GC take nodes that nothing reaches. Here these nodes
-                // belong to the program version of the request and go with it
-                // (`ast::synthetic` owners); only the checker's to-string builder frees
-                // its nodes per call (`PrintScope` in checker/printer_impl.rs).
                 let param_label = temp_dpw.borrow().string();
                 param_dpw.borrow_mut().write_from(&temp_dpw.borrow());
 
@@ -1061,10 +1045,7 @@ impl LanguageService {
             } else {
                 match parameter_list.last() {
                     Some(&last) => {
-                        last.is_some()
-                            && c.sym(last)
-                                .check_flags
-                                .intersects(CheckFlags::REST_PARAMETER)
+                        last.is_some() && last.check_flags().intersects(CheckFlags::REST_PARAMETER)
                     }
                     None => false,
                 }
@@ -1096,11 +1077,11 @@ impl LanguageService {
         c: &mut Checker,
         doc_format: &lsproto::MarkupKind,
     ) -> SignatureHelpParameter {
-        let check_flags = c.sym(parameter).check_flags;
+        let check_flags = parameter.check_flags();
         let is_optional = check_flags.intersects(CheckFlags::OPTIONAL_PARAMETER);
         let is_rest = check_flags.intersects(CheckFlags::REST_PARAMETER);
         let mut documentation: Option<lsproto::StringOrMarkupContent> = None;
-        let value_declaration = c.sym(parameter).value_declaration;
+        let value_declaration = parameter.value_declaration();
         if value_declaration.is_some() {
             let doc = get_documentation_from_declaration(
                 &self.documentation_location_mapper(Feature::SIGNATURE_HELP),
@@ -1146,11 +1127,6 @@ impl LanguageService {
         doc_format: &lsproto::MarkupKind,
     ) -> SignatureHelpParameter {
         // ts#64649: the caller's node builder.
-        // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` in a defer (signaturehelp.go:700).
-        // It only lets the GC take nodes that nothing reaches. Here these nodes
-        // belong to the program version of the request and go with it
-        // (`ast::synthetic` owners); only the checker's to-string builder frees
-        // its nodes per call (`PrintScope` in checker/printer_impl.rs).
         let parameter_node = c.node_builder_symbol_to_parameter_declaration(
             builder,
             parameter,
@@ -1174,11 +1150,6 @@ pub fn create_signature_help_parameter_for_type_parameter(
     p: &mut Printer,
 ) -> SignatureHelpParameter {
     // ts#64649: the caller's node builder.
-    // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` in a defer (signaturehelp.go:706).
-    // It only lets the GC take nodes that nothing reaches. Here these nodes
-    // belong to the program version of the request and go with it
-    // (`ast::synthetic` owners); only the checker's to-string builder frees
-    // its nodes per call (`PrintScope` in checker/printer_impl.rs).
     let type_parameter_node = c.node_builder_type_parameter_to_declaration(
         builder,
         t,
@@ -1414,9 +1385,9 @@ pub fn get_containing_argument_info(
     while !is_source_file(n) && (is_manually_invoked || !is_block(n)) {
         // If the node is not a subspan of its parent, this is a big problem.
         // There have been crashes that might be caused by this violation.
-        debug_assert!(
+        crate::go_assert!(
             range_contains_range(n.parent().loc(), n.loc()),
-            "Not a subspan. Child: {:?}, parent: {:?}",
+            "Not a subspan. Child: Kind{:?}, parent: Kind{:?}",
             n.kind(),
             n.parent().kind()
         );
@@ -1544,8 +1515,7 @@ pub fn get_immediately_containing_argument_info(
     } else if is_template_head(node)
         && parent.parent().kind() == SyntaxKind::TaggedTemplateExpression
     {
-        let template_expression = parent;
-        let tag_expression = template_expression.parent();
+        let tag_expression = parent.parent();
 
         let mut argument_index = 1;
         if is_inside_template_literal(node, position, source_file) {
@@ -1553,7 +1523,6 @@ pub fn get_immediately_containing_argument_info(
         }
         return get_argument_list_info_for_template(tag_expression, argument_index, source_file);
     } else if is_template_span(parent) && is_tagged_template_expression(parent.parent().parent()) {
-        let template_span = parent;
         let tag_expression = parent.parent().parent();
 
         // If we're just after a template tail, don't show signature help.
@@ -1561,10 +1530,7 @@ pub fn get_immediately_containing_argument_info(
             return None;
         }
 
-        let span_index = index_of_node(
-            template_span.parent().template_spans().nodes(),
-            template_span,
-        );
+        let span_index = index_of_node(parent.parent().template_spans().nodes(), parent);
         let argument_index =
             get_argument_index_for_template_piece(span_index, node, position, source_file);
 
@@ -1634,7 +1600,7 @@ pub fn get_argument_index_for_template_piece(
     // Example: f  `# abcd $#{#  1 + 1#  }# efghi ${ #"#hello"#  }  #  `
     //              ^       ^ ^       ^   ^          ^ ^      ^     ^
     // Case:        1       1 3       2   1          3 2      2     1
-    debug_assert!(
+    crate::go_assert!(
         position >= node.loc().pos(),
         "Assumed 'position' could not occur before node."
     );
@@ -1679,29 +1645,25 @@ pub struct ContextualSignatureLocationInfo {
 pub fn get_spread_element_count(node: Node, c: &mut Checker) -> i32 {
     let spread_type = c.get_type_at_location(node.expression());
     if c.is_tuple_type_exported(spread_type) {
-        let target = c.ty(spread_type).target();
-        // PORT: Go tests `tupleType == nil`. Its type assertion panics instead
-        // of returning nil, as the Rust accessor does, so the test is dropped.
-        let tuple_type = c.ty(target).as_tuple_type();
-        let element_flags = tuple_type.element_flags();
-        let fixed_length = tuple_type.fixed_length();
-        if fixed_length == 0 {
-            return 0;
-        }
-
-        let first_optional_index = element_flags
-            .iter()
-            .position(|f| !f.intersects(ElementFlags::REQUIRED))
-            .map_or(-1, |i| i as i32);
-        if first_optional_index < 0 {
-            return fixed_length;
-        }
-        return first_optional_index;
+        // PORT: Go tests `tupleType == nil`. The target of a tuple type is
+        // always a tuple type, so the test is dropped.
+        return get_required_tuple_element_count(spread_type.target().as_tuple_type());
     }
     0
 }
 
-// Go: ls/signaturehelp.go:1105 getArgumentIndex
+// Go: ls/signaturehelp.go:1093 getRequiredTupleElementCount
+pub fn get_required_tuple_element_count(tuple_type: TypeId) -> i32 {
+    let fixed_length = tuple_type.fixed_length();
+    tuple_type
+        .element_infos()
+        .iter()
+        .take(fixed_length as usize)
+        .position(|info| !info.flags().intersects(ElementFlags::REQUIRED))
+        .map_or(fixed_length, |i| i as i32)
+}
+
+// Go: ls/signaturehelp.go:1101 getArgumentIndex
 pub fn get_argument_index(
     node: Node,
     arguments: NodeList,
@@ -1715,7 +1677,7 @@ pub fn get_argument_index(
     )
 }
 
-// Go: ls/signaturehelp.go:1109 getArgumentCount
+// Go: ls/signaturehelp.go:1105 getArgumentCount
 pub fn get_argument_count(
     node: Node,
     arguments: NodeList,
@@ -1729,7 +1691,7 @@ pub fn get_argument_count(
     )
 }
 
-// Go: ls/signaturehelp.go:1113 getArgumentIndexOrCount
+// Go: ls/signaturehelp.go:1109 getArgumentIndexOrCount
 pub fn get_argument_index_or_count(arguments: &[Node], node: Node, c: &mut Checker) -> i32 {
     let mut argument_index: i32 = 0;
     let mut skip_comma = false;
@@ -1772,7 +1734,7 @@ pub fn get_argument_index_or_count(arguments: &[Node], node: Node, c: &mut Check
     argument_count
 }
 
-// Go: ls/signaturehelp.go:1155 argumentOrParameterListInfo
+// Go: ls/signaturehelp.go:1151 argumentOrParameterListInfo
 #[derive(Clone, Copy, Debug)]
 pub struct ArgumentOrParameterListInfo {
     pub list: NodeList,
@@ -1781,7 +1743,7 @@ pub struct ArgumentOrParameterListInfo {
     pub arguments_span: TextRange,
 }
 
-// Go: ls/signaturehelp.go:1162 getArgumentOrParameterListInfo
+// Go: ls/signaturehelp.go:1158 getArgumentOrParameterListInfo
 pub fn get_argument_or_parameter_list_info(
     node: Node,
     source_file: Node,
@@ -1800,7 +1762,7 @@ pub fn get_argument_or_parameter_list_info(
     })
 }
 
-// Go: ls/signaturehelp.go:1179 getApplicableSpanForArguments
+// Go: ls/signaturehelp.go:1175 getApplicableSpanForArguments
 pub fn get_applicable_span_for_arguments(
     argument_list: NodeList,
     node: Node,
@@ -1834,7 +1796,7 @@ pub fn get_applicable_span_for_arguments(
     TextRange::new(applicable_span_start, applicable_span_end)
 }
 
-// Go: ls/signaturehelp.go:1211 ensureMinimumSpanSize
+// Go: ls/signaturehelp.go:1207 ensureMinimumSpanSize
 // ensureMinimumSpanSize ensures that a span includes at least one position.
 // TextRange.Contains uses a half-open interval, so an empty span would not contain
 // the cursor immediately after typing an opening paren in a call like foo(bar(|)).
@@ -1845,14 +1807,14 @@ pub fn ensure_minimum_span_size(start: i32, end: i32) -> i32 {
     end
 }
 
-// Go: ls/signaturehelp.go:1218 argumentOrParameterListAndIndex
+// Go: ls/signaturehelp.go:1214 argumentOrParameterListAndIndex
 #[derive(Clone, Copy, Debug)]
 pub struct ArgumentOrParameterListAndIndex {
     pub list: NodeList,
     pub argument_index: i32,
 }
 
-// Go: ls/signaturehelp.go:1223 getArgumentOrParameterListAndIndex
+// Go: ls/signaturehelp.go:1219 getArgumentOrParameterListAndIndex
 pub fn get_argument_or_parameter_list_and_index(
     node: Node,
     source_file: Node,
@@ -1885,25 +1847,23 @@ pub fn get_argument_or_parameter_list_and_index(
     }
 }
 
-// Go: ls/signaturehelp.go:1251 getChildListThatStartsWithOpenerToken
+// Go: ls/signaturehelp.go:1247 getChildListThatStartsWithOpenerToken
 pub fn get_child_list_that_starts_with_opener_token(parent: Node, opener_token: Node) -> NodeList {
     if is_call_expression(parent) {
-        let parent_call_expression = parent;
         if opener_token.kind() == SyntaxKind::LessThanToken {
-            return parent_call_expression.type_argument_list();
+            return parent.type_argument_list();
         }
-        return parent_call_expression.argument_list();
+        return parent.argument_list();
     } else if is_new_expression(parent) {
-        let parent_new_expression = parent;
         if opener_token.kind() == SyntaxKind::LessThanToken {
-            return parent_new_expression.type_argument_list();
+            return parent.type_argument_list();
         }
-        return parent_new_expression.argument_list();
+        return parent.argument_list();
     }
     NodeList::NIL
 }
 
-// Go: ls/signaturehelp.go:1268 tryGetParameterInfo
+// Go: ls/signaturehelp.go:1264 tryGetParameterInfo
 pub fn try_get_parameter_info(
     starting_token: Node,
     source_file: Node,
@@ -1921,7 +1881,7 @@ pub fn try_get_parameter_info(
         return None;
     }
 
-    let symbol = c.ty(non_nullable_contextual_type).symbol;
+    let symbol = non_nullable_contextual_type.symbol();
     if symbol.is_nil() {
         return None;
     }
@@ -1936,7 +1896,7 @@ pub fn try_get_parameter_info(
     let contextual_invocation = ContextualInvocation {
         signature,
         node: starting_token,
-        symbol: choose_better_symbol(&c.symbols, symbol),
+        symbol: choose_better_symbol(symbol),
     };
     Some(ArgumentListInfo {
         is_type_parameter_list: false,
@@ -1950,11 +1910,10 @@ pub fn try_get_parameter_info(
     })
 }
 
-// Go: ls/signaturehelp.go:1309 chooseBetterSymbol
-// PORT: symbol data lives in the checker arena, so the arena is the first parameter.
-pub fn choose_better_symbol(symbols: &SymbolArena, s: SymbolId) -> SymbolId {
-    if symbols.sym(s).name.as_str() == INTERNAL_SYMBOL_NAME_TYPE {
-        for &d in symbols.sym(s).declarations.iter() {
+// Go: ls/signaturehelp.go:1305 chooseBetterSymbol
+pub fn choose_better_symbol(s: SymbolId) -> SymbolId {
+    if s.name() == INTERNAL_SYMBOL_NAME_TYPE {
+        for d in s.declarations() {
             if is_function_type_node(d) && can_have_symbol(d.parent()) {
                 return d.parent().symbol();
             }
@@ -1963,7 +1922,7 @@ pub fn choose_better_symbol(symbols: &SymbolArena, s: SymbolId) -> SymbolId {
     s
 }
 
-// Go: ls/signaturehelp.go:1320 getContextualSignatureLocationInfo
+// Go: ls/signaturehelp.go:1316 getContextualSignatureLocationInfo
 pub fn get_contextual_signature_location_info(
     node: Node,
     source_file: Node,
@@ -2021,7 +1980,7 @@ pub fn get_contextual_signature_location_info(
     }
 }
 
-// Go: ls/signaturehelp.go:1368 getHighestBinary
+// Go: ls/signaturehelp.go:1364 getHighestBinary
 pub fn get_highest_binary(b: Node) -> Node {
     if is_binary_expression(b.parent()) {
         return get_highest_binary(b.parent());
@@ -2029,7 +1988,7 @@ pub fn get_highest_binary(b: Node) -> Node {
     b
 }
 
-// Go: ls/signaturehelp.go:1375 countBinaryExpressionParameters
+// Go: ls/signaturehelp.go:1371 countBinaryExpressionParameters
 pub fn count_binary_expression_parameters(b: Node) -> i32 {
     if is_binary_expression(b.left()) {
         return count_binary_expression_parameters(b.left()) + 1;
@@ -2037,7 +1996,7 @@ pub fn count_binary_expression_parameters(b: Node) -> i32 {
     2
 }
 
-// Go: ls/signaturehelp.go:1382 getTokenFromNodeList
+// Go: ls/signaturehelp.go:1378 getTokenFromNodeList
 pub fn get_token_from_node_list(
     node_list: NodeList,
     node_list_parent: Node,
@@ -2075,7 +2034,7 @@ pub fn get_token_from_node_list(
     tokens
 }
 
-// Go: ls/signaturehelp.go:1406 getArgumentListInfoForTemplate
+// Go: ls/signaturehelp.go:1402 getArgumentListInfoForTemplate
 pub fn get_argument_list_info_for_template(
     tag_expression: Node,
     argument_index: i32,
@@ -2087,7 +2046,7 @@ pub fn get_argument_list_info_for_template(
         argument_count = tag_expression.template().template_spans().nodes().len() as i32 + 1;
     }
     if argument_index != 0 {
-        debug_assert!(argument_index < argument_count);
+        crate::go_assert!(argument_index < argument_count);
     }
     Some(ArgumentListInfo {
         is_type_parameter_list: false,
@@ -2103,7 +2062,7 @@ pub fn get_argument_list_info_for_template(
     })
 }
 
-// Go: ls/signaturehelp.go:1424 getApplicableRangeForTaggedTemplate
+// Go: ls/signaturehelp.go:1420 getApplicableRangeForTaggedTemplate
 pub fn get_applicable_range_for_tagged_template(
     tagged_template: Node,
     source_file: Node,

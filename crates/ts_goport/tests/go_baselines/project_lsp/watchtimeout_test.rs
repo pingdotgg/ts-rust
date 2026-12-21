@@ -17,7 +17,7 @@ use super::projecttestutil::{self, TypingsInstallerOptions, files};
 use super::util::*;
 
 child_test! {
-    // Go: watchtimeout_test.go:31 TestUpdateWatchTimeoutAndRollback/watch retries on next snapshot update after timeout with same watcher identity
+    // Go: watchtimeout_test.go:18 TestUpdateWatchTimeoutAndRollback/watch retries on next snapshot update after timeout with same watcher identity
     fn watch_retries_on_next_snapshot_update_after_timeout_with_same_watcher_identity() {
         let files = files(&[
             (

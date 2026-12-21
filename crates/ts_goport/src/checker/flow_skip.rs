@@ -1,11 +1,8 @@
-//! flowskip1: skip a flow walk that can only return the declared type and
+//! Skips a flow walk that can only return the declared type and
 //! makes nothing on its way (Bun `is_never_narrowed`,
 //! `sema/check/flow.rs:4766-4886`, made exact against Go's walk).
 //!
-//! The Go model is in `studies/flowskip1/go-model.md` with the fixes in
-//! `studies/flowskip1/go-model-fix.md` (under
-//! `target/continuation-r97-goport`). In short: when every flow node that
-//! Go's walk visits is inert for the reference R, `getTypeAtFlowNode`
+//! In short: when every flow node that Go's walk visits is inert for the reference R, `getTypeAtFlowNode`
 //! (flow.go:117) visits a fixed path pi(u) from the flow node u of R:
 //! - assignments, calls and array mutations continue at their antecedent;
 //! - conditions and switch clauses nest on their antecedent;
@@ -19,9 +16,14 @@
 //! no lasting state and returns the declared type. A node is inert for R
 //! when no role of its expression can match R (mention families), every
 //! identifier that Go resolves there for R's class is resolved already, a
-//! call has a cached "none" effects signature (flow.go:2047), and the node
+//! call says nothing (`has_no_effects`, flow.go:288 and 2047), and the node
 //! has no key name resolution (flow.go:1753) and no union-making `&&`/`||`
 //! (flow.go:539-551).
+//!
+//! When the first node that mentions R is an assignment, the caller asks for
+//! its type first. When this is the declared type, each label on the path
+//! before it returns that type at once. When it is another type, Go's walk
+//! runs from u and does not ask for the type of the assignment again.
 //!
 //! Index (per checker, per static file): the forest of "next" pointers of
 //! pi, an Euler tour of it, and per mention key the sorted entry and exit
@@ -29,38 +31,31 @@
 //! is two binary searches. Per class of reference (kind x union declared
 //! type x constant reference), candidates that are settled and have nothing
 //! to check per walk are joined to their parent (union-find), so a walk
-//! over settled nodes costs about O(1). A file is indexed only once its
-//! walks have taken 16 steps per flow node (sampled: one walk in 4 at
-//! first, then the gap doubles up to 128), so files with short walks pay
-//! almost nothing: a countdown per walk. From half of that on, the gap is
-//! at most 32, a measured walk also takes a cheap look along its path for
-//! the common refusals (`flow_skip_sample`), and the file needs 8 steps per
-//! flow node that pass it: files whose walks the index would mostly refuse
-//! (tests with assertion calls, walks that end at the reference's own
-//! declaration) get no index (flowskip4).
+//! over settled nodes costs about O(1).
 //!
-//! `GOPORT_FLOWSKIP`: unset or `1` on, `0` off, `verify` indexes every file,
-//! tests each walk, then runs Go's walk anyway, and panics when the skip
-//! would differ (result, counters of made things and effects, visited nodes,
-//! depth). `GOPORT_FLOWSKIP_STATS=<file>` writes the process totals of the
-//! tests to `<file>` (updated after at least 256 tests per checker: the
-//! inline countdown does not flush, and its walks are not in the counts).
-//! Its writes cost
-//! instructions (VS Code +0.17%): leave it unset when you count them.
-//! `GOPORT_FLOWSKIP_BUILD_STEPS`, `GOPORT_FLOWSKIP_MIN_STEPS`,
-//! `GOPORT_FLOWSKIP_SAMPLE_EVERY` and `GOPORT_FLOWSKIP_CONFIRM_STEPS` (`0`
-//! turns the look off) set the tuning values for A/B runs.
+//! A file gets an index only when its long walks took as many steps as the
+//! index costs (`flow_skip_count`). A walk counts itself, and only when the
+//! index would skip it, so most projects have no index and pay nothing.
+//!
+//! `GOPORT_FLOWSKIP=0` turns the index off. In the unit tests, Go's walk runs
+//! for each skipped one, and a skip that would differ panics
+//! (`flow_skip_verify`: result, counters of made things and effects, visited
+//! nodes, depth).
+//!
+//! The second part of this file is not the index: `read_condition` keeps in
+//! the flow node of a condition which references it mentions, so that a walk
+//! passes most conditions without `narrowType` (`passes_condition`).
 
+use crate::gostd::slices::stable_sort_by;
 use crate::prelude::*;
-use smallvec::SmallVec;
-use std::cell::Cell;
+use goport_cell::map::HMap;
+use goport_cell::once::OnceLock;
+use goport_cell::small::SmallVec;
 use std::hash::Hasher;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const NONE: u32 = u32::MAX;
 
-/// Reference kinds (go-model-fix.md "Class").
+/// Reference kinds.
 const K_IDENT: u8 = 0;
 const K_THIS: u8 = 1;
 /// An access chain on an identifier root.
@@ -70,14 +65,14 @@ const K_ACC_THIS: u8 = 3;
 const KINDS: usize = 4;
 
 /// Mention and chain-site families. A `_U` family comes from a
-/// discriminant role (`getDiscriminantPropertyAccess`, flow.go:1436), which
+/// discriminant role (`getDiscriminantPropertyAccess`, flow.go:1442), which
 /// runs only when the declared type is a union.
 const F_IDENT: u8 = 1;
 const F_IDENT_U: u8 = 2;
 const F_ACC: u8 = 3;
 const F_ACC_U: u8 = 4;
 /// Matched against each proper prefix of an access reference
-/// (`containsMatchingReference`, flow.go:1841, and the `in` operand,
+/// (`containsMatchingReference`, flow.go:1859, and the `in` operand,
 /// flow.go:523).
 const F_ACCP: u8 = 5;
 /// Chain sites: the root identifier of an access target or source whose
@@ -101,232 +96,43 @@ const S_JOINED: u8 = 1;
 const S_EXTRAS: u8 = 2;
 const S_BLOCKED: u8 = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlowSkipMode {
-    Off,
-    On,
-    Verify,
-}
-
-/// `GOPORT_FLOWSKIP`, read once per process.
-pub fn flow_skip_mode_from_env() -> FlowSkipMode {
-    static MODE: OnceLock<FlowSkipMode> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("GOPORT_FLOWSKIP").as_deref() {
-        Ok("0") => FlowSkipMode::Off,
-        Ok("verify") => FlowSkipMode::Verify,
-        _ => FlowSkipMode::On,
-    })
-}
-
-/// A tuning value from the environment (read once per process), else
-/// `default`.
-fn tuning(name: &'static str, default: u32) -> u32 {
-    static VALUES: OnceLock<FxHashMap<&'static str, u32>> = OnceLock::new();
-    let values = VALUES.get_or_init(|| {
-        [
-            "GOPORT_FLOWSKIP_BUILD_STEPS",
-            "GOPORT_FLOWSKIP_MIN_STEPS",
-            "GOPORT_FLOWSKIP_SAMPLE_EVERY",
-            "GOPORT_FLOWSKIP_CONFIRM_STEPS",
-            "GOPORT_FLOWSKIP_NEAR_GAP",
-        ]
-        .into_iter()
-        .filter_map(|n| Some((n, std::env::var(n).ok()?.parse().ok()?)))
-        .collect()
-    });
-    values.get(name).copied().unwrap_or(default)
-}
-
-/// Why a test said no (stats only).
-#[derive(Clone, Copy, Debug)]
-#[repr(usize)]
-enum Refusal {
-    Kind,
-    Inline,
-    File,
-    Counting,
-    Short,
-    Unreached,
-    Mention,
-    Chain,
-    Depth,
-    Unsettled,
-    Blocked,
-    Extras,
-    Root,
-    Cross,
-}
-const REFUSALS: usize = 14;
-const REFUSAL_NAMES: [&str; REFUSALS] = [
-    "kind",
-    "inline",
-    "file",
-    "counting",
-    "short",
-    "unreached",
-    "mention",
-    "chain",
-    "depth",
-    "unsettled",
-    "blocked",
-    "extras",
-    "root",
-    "cross",
-];
-
-/// Counters of the tests of one checker (`GOPORT_FLOWSKIP_STATS`).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FlowSkipStats {
-    pub tested: u64,
-    pub skipped: u64,
-    pub skipped_steps: u64,
-    refused: [u64; REFUSALS],
-    pub built: u64,
-    pub built_nodes: u64,
-    pub build_ns: u64,
-}
-
-const STAT_SLOTS: usize = 6 + REFUSALS;
-static STATS_TOTAL: [AtomicU64; STAT_SLOTS] = [const { AtomicU64::new(0) }; STAT_SLOTS];
-
-fn stats_path() -> Option<&'static str> {
-    static PATH: OnceLock<Option<String>> = OnceLock::new();
-    PATH.get_or_init(|| std::env::var("GOPORT_FLOWSKIP_STATS").ok())
-        .as_deref()
-}
-
-impl FlowSkipStats {
-    fn slots(&self) -> [u64; STAT_SLOTS] {
-        let mut s = [0; STAT_SLOTS];
-        s[0] = self.tested;
-        s[1] = self.skipped;
-        s[2] = self.skipped_steps;
-        s[3] = self.built;
-        s[4] = self.built_nodes;
-        s[5] = self.build_ns;
-        s[6..].copy_from_slice(&self.refused);
-        s
-    }
-
-    /// Adds the counts since the last flush to the process totals and
-    /// writes the totals to the stats file.
-    fn flush(&mut self, flushed: &mut FlowSkipStats) {
-        let Some(path) = stats_path() else {
-            *flushed = *self;
-            return;
-        };
-        let now = self.slots();
-        let old = flushed.slots();
-        for i in 0..STAT_SLOTS {
-            STATS_TOTAL[i].fetch_add(now[i] - old[i], Ordering::Relaxed);
-        }
-        *flushed = *self;
-        let total: Vec<u64> = STATS_TOTAL
-            .iter()
-            .map(|a| a.load(Ordering::Relaxed))
-            .collect();
-        let mut text = format!(
-            "tested {} skipped {} skipped_steps {} built {} built_nodes {} build_ms {}",
-            total[0],
-            total[1],
-            total[2],
-            total[3],
-            total[4],
-            total[5] / 1_000_000
-        );
-        for (i, name) in REFUSAL_NAMES.iter().enumerate() {
-            text.push_str(&format!(" {name} {}", total[6 + i]));
-        }
-        text.push('\n');
-        let _ = std::fs::write(path, text);
-    }
-}
-
-/// Verify mode: what Go's walk did.
-#[derive(Debug, Default)]
-pub struct FlowSkipRecording {
-    pub visited: Vec<FlowNodeId>,
-    pub max_depth: i32,
-}
+/// A file gets an index when its long walks took this many steps for each of
+/// its flow nodes. Half and four times of it give the same instructions.
+const BUILD_STEPS: u32 = 64;
+/// A walk with fewer steps does not count, and is not tested when its file has
+/// an index: it is cheaper than the test.
+pub(crate) const MIN_STEPS: u32 = 32;
 
 /// The flow skip state of one checker (`Checker::flow_skip`).
 pub struct FlowSkip {
-    pub mode: FlowSkipMode,
-    /// A file is indexed when the steps of its walks so far reach this many
-    /// per flow node of the file (and `confirm_steps` holds). The index
-    /// costs about as much as 5 to 8 skipped walk steps per flow node, and
-    /// it pays only for the walks after it that it skips. Without the look
-    /// of `confirm_steps`, 16 cost VS Code and TypeORM 0.1 to 0.3%
-    /// instructions in indexes whose later walks were refused. 24 and 32
-    /// with the look made T3 server's 4 checkers index their files later
-    /// (flowskip4). Files below it pay only the sample.
-    pub build_steps: u32,
-    /// A walk with fewer loop turns to its root (and no move to an outer
-    /// function there) is not tested: Go's walk is cheaper than the test.
-    pub min_steps: u32,
-    /// While a file is counted, the gap between measured walks grows from
-    /// `FIRST_GAP` up to this many walks.
-    pub sample_every: u32,
-    /// When not 0, a file is indexed only when also the steps of its
-    /// measured walks that pass the look of `flow_skip_sample` reach this
-    /// many per flow node (looked at from half of `build_steps` on).
-    pub confirm_steps: u32,
-    /// The largest gap once the count passed half of `build_steps` (0: no
-    /// such limit), so a file near the threshold is decided soon. Without
-    /// it, T3 server's 4 checkers indexed their files later (default
-    /// instructions -0.01% against -0.10% with it; flowskip4).
-    pub near_gap: u32,
+    is_on: bool,
+    /// Some file has an index.
+    has_index: bool,
     files: FxHashMap<u32, FileState>,
-    /// The last counted file and its live count. Its entry in `files` is
-    /// stale until another counted file takes its place, so a walk that only
-    /// counts needs no map lookup (a lookup per walk cost VS Code +0.17%
-    /// instructions). An `Option`, not a `NONE` sentinel: `NONE` is the
-    /// synthetic flow file (`SYNTHETIC_FLOW_FILE`), which must reach the
-    /// lookup and become `Unsupported`.
-    hot_file: Option<u32>,
-    hot: Count,
-    /// Port counter of effect sites, read by verify mode: effects signature
-    /// misses, `ensureAssignmentsMarked` writes, `isExhaustiveSwitchStatement`
-    /// and `isReachableFlowNode` calls, entity-name key resolutions.
-    pub effects: u64,
-    /// Verify mode: set while Go's walk of a skipped reference runs.
-    pub recording: Option<Box<FlowSkipRecording>>,
-    pub stats: FlowSkipStats,
-    stats_flushed: FlowSkipStats,
-    /// Tests: each tested reference and whether the test skipped it.
-    pub trace: Option<Vec<(Node, bool)>>,
+    /// The last file that was found without an index.
+    plain_file: Option<u32>,
     /// Final answers of `isConstantReference` for identifier symbols.
     constant_references: FxHashMap<SymbolId, bool>,
+    /// The memory of `read_condition`.
+    events: Vec<Ev>,
+    #[cfg(test)]
+    verify: Verify,
 }
 
 impl Default for FlowSkip {
     fn default() -> Self {
-        let mode = flow_skip_mode_from_env();
         FlowSkip {
-            mode,
-            // Verify mode indexes every file at once, so it tests every walk.
-            build_steps: tuning(
-                "GOPORT_FLOWSKIP_BUILD_STEPS",
-                if mode == FlowSkipMode::Verify { 0 } else { 16 },
+            is_on: crate::read_once!(
+                bool,
+                crate::switch::var("GOPORT_FLOWSKIP").as_deref() != Some("0")
             ),
-            min_steps: tuning("GOPORT_FLOWSKIP_MIN_STEPS", 8),
-            sample_every: tuning("GOPORT_FLOWSKIP_SAMPLE_EVERY", SAMPLE_EVERY).max(1),
-            confirm_steps: tuning("GOPORT_FLOWSKIP_CONFIRM_STEPS", 8),
-            near_gap: tuning("GOPORT_FLOWSKIP_NEAR_GAP", 32),
+            has_index: false,
             files: FxHashMap::default(),
-            hot_file: None,
-            hot: Count {
-                countdown: 0,
-                gap: 0,
-                measured: 0,
-                probed: 0,
-            },
-            effects: 0,
-            recording: None,
-            stats: FlowSkipStats::default(),
-            stats_flushed: FlowSkipStats::default(),
-            trace: None,
+            plain_file: None,
             constant_references: FxHashMap::default(),
+            events: Vec::new(),
+            #[cfg(test)]
+            verify: Verify::default(),
         }
     }
 }
@@ -334,69 +140,15 @@ impl Default for FlowSkip {
 impl std::fmt::Debug for FlowSkip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FlowSkip")
-            .field("mode", &self.mode)
             .field("files", &self.files.len())
             .finish_non_exhaustive()
     }
 }
 
-/// The count of a file before it is indexed. The last walk of each gap is
-/// measured (`flow_skip_sample`, weighted by the gap), and the gap
-/// doubles from `FIRST_GAP` up to `sample_every`: a new file is judged on
-/// small gaps, so one long walk of a file with few walks does not index it
-/// (query-core lost 0.15% that way with a fixed gap of 32). `countdown` is
-/// the walks up to the next measured one, `measured` the weighted steps
-/// measured so far. The file is indexed when they reach
-/// `FlowSkip::build_steps` per flow node, read at each measured walk, so a
-/// later change of `build_steps` reaches a file that is counted already.
-/// The other walks pay only the countdown.
-#[derive(Clone, Copy)]
-struct Count {
-    countdown: u32,
-    gap: u32,
-    measured: u64,
-    /// The part of `measured` that passed the look of `flow_skip_sample`
-    /// (looked at from half of `build_steps` on).
-    probed: u64,
-}
-
 enum FileState {
-    /// Not indexed yet (`FlowSkip::hot` holds the live count of the hot
-    /// file).
-    Counting(Count),
+    /// Not indexed yet: the steps of its long walks.
+    Counting(u32),
     Built(Box<FileIndex>),
-    /// Not a static file: never indexed.
-    Unsupported,
-}
-
-/// A measured walk counts at most this many steps.
-const DRY_CAP: u32 = 256;
-/// The first gap between measured walks of a file.
-const FIRST_GAP: u32 = 4;
-/// The largest gap (`FlowSkip::sample_every`). The estimate needs few
-/// samples: a file is worth an index only when it has many walks. A gap of
-/// 4 cost VS Code +0.13% instructions. With 32, T3 server indexes 57 files
-/// (63 with a fixed gap of 4), but the skipped steps stay the same (38.28 M,
-/// flowskip3). 128 with `FlowSkip::near_gap` 32 against 32: fewer samples
-/// in the many files that never come near an index (flowskip4).
-const SAMPLE_EVERY: u32 = 128;
-
-/// The name that an assignment flow node assigns when it is a plain
-/// identifier or an identifier declaration, else "".
-fn assigned_name(node: Node) -> &'static str {
-    let target = unwrap_target(node);
-    match target.kind() {
-        SyntaxKind::Identifier => target.text(),
-        SyntaxKind::VariableDeclaration | SyntaxKind::BindingElement => {
-            let name = target.name();
-            if name.is_some() && is_identifier(name) {
-                name.text()
-            } else {
-                ""
-            }
-        }
-        _ => "",
-    }
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -448,9 +200,9 @@ enum Ev {
     /// `isMatchingReference(R, x)` with x a target (flow.go:1597). The flag
     /// marks a discriminant role (union declared type only).
     M(Node, bool),
-    /// `optionalChainContainsReference(x, R)` (flow.go:1851).
+    /// `optionalChainContainsReference(x, R)` (flow.go:1869).
     Oc(Node),
-    /// `containsMatchingReference(R, x)` (flow.go:1841), and the match of
+    /// `containsMatchingReference(R, x)` (flow.go:1859), and the match of
     /// `R.Expression()` with the `in` operand (flow.go:523). Access kinds.
     Cm(Node),
     /// An identifier in an N position at alias depth d < 5: M, resolved
@@ -464,9 +216,8 @@ enum Ev {
     Block,
 }
 
-/// Go `getReferenceCandidate` (flow.go:1861), which only reads the tree.
-fn reference_candidate(node: Node) -> Node {
-    let mut node = node;
+/// Go `getReferenceCandidate` (flow.go:1879), which only reads the tree.
+fn reference_candidate(mut node: Node) -> Node {
     loop {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression => node = node.expression(),
@@ -485,8 +236,7 @@ fn reference_candidate(node: Node) -> Node {
 
 /// The target side of `isMatchingReference` (flow.go:1598-1604): Paren,
 /// NonNull, the left of any assignment and the right of a comma.
-fn unwrap_target(node: Node) -> Node {
-    let mut node = node;
+fn unwrap_target(mut node: Node) -> Node {
     loop {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression | SyntaxKind::NonNullExpression => {
@@ -508,8 +258,7 @@ fn unwrap_target(node: Node) -> Node {
 
 /// The source side of `isMatchingReference` (flow.go:1620-1621, 1645-1646):
 /// Paren, NonNull, Satisfies and the right of a comma.
-fn unwrap_source(node: Node) -> Node {
-    let mut node = node;
+fn unwrap_source(mut node: Node) -> Node {
     loop {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression
@@ -530,7 +279,7 @@ enum Chain {
     /// Names from the top down, and the root (an identifier or `this`).
     Ok(SmallVec<[&'static str; 4]>, Node),
     /// An element access with an entity name argument: Go resolves the key
-    /// (`tryGetNameFromEntityNameExpression`, flow.go:1753).
+    /// (`tryGetNameFromEntityNameExpression`, flow.go:1771).
     KeySite,
     /// No reference of the port's kinds can match it, and nothing below is
     /// evaluated.
@@ -575,18 +324,32 @@ struct Scan {
 }
 
 impl Scan {
-    /// Go `narrowType` (flow.go:377) on `e` at alias depth `d`.
+    /// Go `getTypeAtFlowCondition` (flow.go:354) after the walk of the
+    /// antecedent.
+    fn condition(&mut self, flow: FlowNodeId) {
+        let flags = flow.flags();
+        if flags.intersects(FlowFlags::NON_NULLISH) {
+            // narrowTypeByOptionality (flow.go:421) has the events of
+            // narrowTypeByTruthiness.
+            let node = skip_outer_expressions(flow.node(), OuterExpressionKinds::OEK_ALL);
+            self.t(node, false);
+        } else {
+            self.n(flow.node(), flags.intersects(FlowFlags::TRUE_CONDITION), 0);
+        }
+    }
+
+    /// Go `narrowType` (flow.go:383) on `e` at alias depth `d`.
     fn n(&mut self, e: Node, at: bool, d: u8) {
-        if is_expression_of_optional_chain_root(e) || {
-            let (parent, parent_kind) = node_parent_and_kind(e);
-            parent_kind == SyntaxKind::BinaryExpression
+        let parent = e.parent();
+        if is_expression_of_optional_chain_root(e)
+            || is_binary_expression(parent)
                 && matches!(
                     parent.operator_token().kind(),
                     SyntaxKind::QuestionQuestionToken | SyntaxKind::QuestionQuestionEqualsToken
                 )
                 && parent.left() == e
-        } {
-            // narrowTypeByOptionality (flow.go:415)
+        {
+            // narrowTypeByOptionality (flow.go:421)
             self.out.push(Ev::M(e, false));
             self.d(e);
             return;
@@ -615,7 +378,7 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByTruthiness` (flow.go:428).
+    /// Go `narrowTypeByTruthiness` (flow.go:434).
     fn t(&mut self, e: Node, at: bool) {
         self.out.push(Ev::M(e, false));
         if self.strict && at {
@@ -624,7 +387,7 @@ impl Scan {
         self.d(e);
     }
 
-    /// Go `getCandidateDiscriminantPropertyAccess` (flow.go:1457) for an
+    /// Go `getCandidateDiscriminantPropertyAccess` (flow.go:1463) for an
     /// ordinary reference.
     fn d(&mut self, x: Node) {
         if is_access_expression(x) {
@@ -634,8 +397,8 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByCallExpression` (flow.go:444) with
-    /// `hasMatchingArgument` (flow.go:1886). The `hasOwnProperty` match of
+    /// Go `narrowTypeByCallExpression` (flow.go:450) with
+    /// `hasMatchingArgument` (flow.go:1904). The `hasOwnProperty` match of
     /// `R.Expression()` (flow.go:459) is part of the CM site of the callee
     /// object: `getReferenceCandidate` strips a subset of what the target
     /// side of `isMatchingReference` strips.
@@ -653,7 +416,7 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByBinaryExpression` (flow.go:469).
+    /// Go `narrowTypeByBinaryExpression` (flow.go:475).
     fn binary(&mut self, e: Node, at: bool, d: u8) {
         let operator = e.operator_token().kind();
         match operator {
@@ -686,7 +449,7 @@ impl Scan {
                 }
                 self.d(left);
                 self.d(right);
-                // isMatchingConstructorReference (flow.go:750)
+                // isMatchingConstructorReference (flow.go:756)
                 for side in [left, right] {
                     let name = if is_property_access_expression(side) {
                         side.name()
@@ -716,7 +479,7 @@ impl Scan {
                 self.n(expr, at, d);
             }
             SyntaxKind::InstanceOfKeyword => {
-                // narrowTypeByInstanceof (flow.go:811)
+                // narrowTypeByInstanceof (flow.go:817)
                 let left = reference_candidate(e.left());
                 self.out.push(Ev::M(left, false));
                 if at && self.strict {
@@ -750,7 +513,7 @@ impl Scan {
         }
     }
 
-    /// Go `narrowTypeByTypeof` (flow.go:614) when the operand does not match.
+    /// Go `narrowTypeByTypeof` (flow.go:620) when the operand does not match.
     fn typeof_(&mut self, type_of_expr: Node) {
         let target = reference_candidate(type_of_expr.expression());
         self.out.push(Ev::M(target, false));
@@ -760,7 +523,7 @@ impl Scan {
         self.d(target);
     }
 
-    /// Go `getTypeAtSwitchClause` (flow.go:1059) after the walk of the
+    /// Go `getTypeAtSwitchClause` (flow.go:1065) after the walk of the
     /// antecedent.
     fn switch(&mut self, switch_statement: Node) {
         let expr = skip_parentheses(switch_statement.expression());
@@ -794,6 +557,157 @@ impl Scan {
             self.out.push(Ev::Oc(expr));
         }
     }
+}
+
+impl Checker {
+    /// Keeps in the flow node of a condition what it mentions. Not while a
+    /// name in it is not resolved: Go resolves it in the first walk that
+    /// compares it, which can report an error.
+    #[inline(never)]
+    pub(crate) fn read_condition(&mut self, flow: FlowNodeId) {
+        if self.flow_bit.is_empty() {
+            return;
+        }
+        let mut scan = Scan {
+            strict: self.strict_null_checks,
+            out: std::mem::take(&mut self.flow_skip.events),
+        };
+        scan.condition(flow);
+        if let Some(mentions) = self.mentions_of(&scan.out) {
+            flow.set_mentions(self.flow_bit, mentions);
+        }
+        scan.out.clear();
+        self.flow_skip.events = scan.out;
+    }
+
+    /// What `events` mention. `None` when a name is not resolved.
+    fn mentions_of(&mut self, events: &[Ev]) -> Option<Mentions> {
+        let mut mentions = Mentions::default();
+        for &event in events {
+            mentions = mentions
+                | match event {
+                    Ev::M(x, false) => self.mentions_of_operand(x, Mentions::root)?,
+                    Ev::M(x, true) => self.mentions_of_operand(x, Mentions::root)?.objects(),
+                    Ev::Cm(x) => self.mentions_of_operand(x, Mentions::inside)?,
+                    Ev::Oc(x) if is_optional_chain(x) => self.mentions_of_chain(x)?,
+                    Ev::Oc(_) => Mentions::default(),
+                    Ev::NIdent(x, assume_true, depth) => {
+                        self.mentions_of_alias(x, assume_true, depth)?
+                            | self.mentions_of_operand(x, Mentions::root)?
+                            | self.mentions_of_discriminant(x)?
+                    }
+                    Ev::DIdent(x) => self.mentions_of_discriminant(x)?,
+                    Ev::Block => Mentions::ALL,
+                };
+        }
+        Some(mentions)
+    }
+
+    /// The operand `x` compared with the reference, or with a part of it.
+    /// `alone` gives what an `x` that is only a root mentions.
+    fn mentions_of_operand(&self, x: Node, alone: fn(Name) -> Mentions) -> Option<Mentions> {
+        let mut keys = Mentions::default();
+        let mut first = None;
+        let mut node = x;
+        let root = loop {
+            node = unwrap_target(node);
+            match node.kind() {
+                SyntaxKind::PropertyAccessExpression => first = Some(node.name().text_name()),
+                SyntaxKind::ElementAccessExpression => {
+                    keys = Mentions::ACCESS;
+                    first = Some(Name::default());
+                }
+                SyntaxKind::Identifier => {
+                    if self.linked_symbol(node).is_nil() {
+                        return None;
+                    }
+                    break node.text_name();
+                }
+                SyntaxKind::ThisKeyword => break Name::default(),
+                // Only a part of an optional chain matches through it.
+                SyntaxKind::SatisfiesExpression => {}
+                // No reference matches it.
+                _ => return Some(keys),
+            }
+            node = node.expression();
+        };
+        Some(match first {
+            None => alone(root),
+            Some(first) => keys | Mentions::property(root, first),
+        })
+    }
+
+    /// The parts of the optional chain `x` that can be the reference.
+    fn mentions_of_chain(&self, x: Node) -> Option<Mentions> {
+        let mut mentions = Mentions::default();
+        let mut node = x;
+        while is_optional_chain(node) {
+            node = node.expression();
+            let part = unwrap_source(node);
+            // The port reads the key before it looks at the reference.
+            if is_element_access_expression(part)
+                && is_entity_name_expression(part.argument_expression())
+            {
+                return Some(Mentions::ALL);
+            }
+            mentions = mentions | self.mentions_of_operand(part, Mentions::root)?;
+        }
+        Some(mentions)
+    }
+
+    /// The identifier `x` as an alias of a condition (flow.go:386-396).
+    fn mentions_of_alias(&mut self, x: Node, assume_true: bool, depth: u8) -> Option<Mentions> {
+        let symbol = self.linked_symbol(x);
+        if symbol.is_nil() {
+            return None;
+        }
+        let declaration = symbol.value_declaration();
+        if !self.is_constant_variable(symbol)
+            || !is_variable_declaration(declaration)
+            || declaration.type_().is_some()
+            || declaration.initializer().is_nil()
+        {
+            return Some(Mentions::default());
+        }
+        let mut scan = Scan {
+            strict: self.strict_null_checks,
+            out: Vec::new(),
+        };
+        scan.n(declaration.initializer(), assume_true, depth + 1);
+        Some(Mentions::ALIAS | self.mentions_of(&scan.out)?)
+    }
+
+    /// The identifier `x` as an alias of a discriminant (flow.go:1477-1491).
+    fn mentions_of_discriminant(&mut self, x: Node) -> Option<Mentions> {
+        let symbol = self.linked_symbol(x);
+        if symbol.is_nil() {
+            return None;
+        }
+        if !self.is_constant_variable(symbol) {
+            return Some(Mentions::default());
+        }
+        let object = discriminant_object(symbol.value_declaration());
+        if object.is_nil() {
+            return Some(Mentions::default());
+        }
+        self.mentions_of(&[Ev::M(object, true)])
+    }
+}
+
+/// `o` for the declaration of `x` in `const x = o.p` and `const { p: x } = o`.
+fn discriminant_object(declaration: Node) -> Node {
+    let initializer = get_candidate_variable_declaration_initializer(declaration);
+    if initializer.is_some() && is_access_expression(initializer) {
+        return initializer.expression();
+    }
+    if is_binding_element(declaration) && declaration.initializer().is_nil() {
+        let initializer =
+            get_candidate_variable_declaration_initializer(declaration.parent().parent());
+        if is_identifier(initializer) || is_access_expression(initializer) {
+            return initializer;
+        }
+    }
+    Node::NIL
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -888,7 +802,7 @@ impl Out {
         }
     }
 
-    /// `optionalChainContainsReference(x, R)` (flow.go:1851): each prefix
+    /// `optionalChainContainsReference(x, R)` (flow.go:1869): each prefix
     /// of the chain is a source of `isMatchingReference` with R as the
     /// target.
     fn oc(&mut self, x: Node) {
@@ -909,7 +823,7 @@ impl Out {
                 SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                     // The port reads the name of an element access source
                     // before it looks at the target (flow_p2.rs
-                    // is_matching_reference_kind), for every kind.
+                    // is_matching_reference), for every kind.
                     if src.kind() == SyntaxKind::ElementAccessExpression
                         && is_entity_name_expression(src.argument_expression())
                     {
@@ -923,7 +837,7 @@ impl Out {
         }
     }
 
-    /// `containsMatchingReference(R, x)` (flow.go:1841): each proper prefix
+    /// `containsMatchingReference(R, x)` (flow.go:1859): each proper prefix
     /// of an access reference is a source with x as the target.
     fn cm(&mut self, x: Node) {
         let t = unwrap_target(x);
@@ -998,9 +912,11 @@ struct ClassState {
     extras: FxHashMap<u32, Extras>,
 }
 
+/// The candidates and flow nodes of one long file.
 struct FileIndex {
-    flows: &'static [FlowNode],
-    file: usize,
+    flows: Vec<FlowNodeId>,
+    /// The place of each flow node in `flows`.
+    numbers: HMap<FlowNodeId, u32>,
     parent: Vec<u32>,
     root_kind: Vec<u8>,
     nest: Vec<u32>,
@@ -1017,6 +933,8 @@ struct FileIndex {
     /// sorted; `mention_range[key]` is the part of both lists with `key`.
     mention_in: Vec<u32>,
     mention_out: Vec<u32>,
+    /// `(node, tout)` for each place of `mention_in`.
+    mention_node: Vec<(u32, u32)>,
     mention_range: FxHashMap<u64, (u32, u32)>,
     /// Chain sites sorted by key, then tin: key, tin, tout, root.
     chain_sites: Vec<(u64, u32, u32, Node)>,
@@ -1039,49 +957,80 @@ impl Class {
 
 const CLASSES: usize = KINDS * 6;
 
-/// Static next pointer of a flow node: the node Go's walk visits after it
-/// when the node is inert (pi in go-model.md 2.2), and whether that step
-/// nests. A root has kind `ROOT_*`.
-fn next_of(flows: &[FlowNode], file: usize, flow: &FlowNode) -> Result<(u32, u32), u8> {
-    let flags = flow.flags;
-    let local = |id: FlowNodeId| -> Result<u32, u8> {
-        if id.is_nil() || id.file_index() != file || id.local_index() >= flows.len() {
-            Err(ROOT_BLOCKED)
-        } else {
-            Ok(id.local_index() as u32)
+/// The number of flow nodes of `file`, or `None` when the file version can be
+/// freed or is not bound.
+fn static_flow_count(file: u32) -> Option<u32> {
+    Some(static_go_file(file as usize)?.file_bind.get()?.flow_count)
+}
+
+/// The flow nodes that the nodes of `file` name, and all their antecedents.
+fn flow_nodes_of(file: u32) -> (Vec<FlowNodeId>, HMap<FlowNodeId, u32>) {
+    fn add(flow: FlowNodeId, flows: &mut Vec<FlowNodeId>, numbers: &mut HMap<FlowNodeId, u32>) {
+        if flow.is_some() && !numbers.contains(flow) {
+            numbers.insert(flow, flows.len() as u32);
+            flows.push(flow);
         }
-    };
+    }
+    let (mut flows, mut numbers) = (Vec::new(), HMap::new());
+    let source = static_go_file(file as usize).expect("a counted file is static");
+    let mut nodes = vec![source.root];
+    while let Some(node) = nodes.pop() {
+        for flow in [
+            node.flow_node(),
+            node.fallthrough_flow_node(),
+            node.end_flow_node(),
+            node.return_flow_node(),
+        ] {
+            add(flow, &mut flows, &mut numbers);
+        }
+        node.for_each_child(|child| {
+            nodes.push(child);
+            false
+        });
+    }
+    let mut i = 0;
+    while i < flows.len() {
+        let flow = flows[i];
+        i += 1;
+        add(flow.antecedent(), &mut flows, &mut numbers);
+        for antecedent in flow.antecedents() {
+            add(antecedent, &mut flows, &mut numbers);
+        }
+    }
+    (flows, numbers)
+}
+
+/// Static next pointer of a flow node: the node Go's walk visits after it
+/// when the node is inert (pi), and whether that step
+/// nests. A root has kind `ROOT_*`.
+fn next_of(flow: FlowNodeId) -> Result<(FlowNodeId, u32), u8> {
+    let flags = flow.flags();
     if flags.intersects(FlowFlags::ASSIGNMENT | FlowFlags::CALL) {
-        Ok((local(flow.antecedent)?, 0))
+        Ok((flow.antecedent(), 0))
     } else if flags.intersects(FlowFlags::CONDITION | FlowFlags::SWITCH_CLAUSE) {
-        Ok((local(flow.antecedent)?, 1))
+        Ok((flow.antecedent(), 1))
     } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
-        match flow.antecedents.len() {
+        match flow.antecedents().len() {
             0 => Err(ROOT_BLOCKED),
-            1 => Ok((local(flow.antecedents[0])?, 0)),
+            1 => Ok((flow.antecedents()[0], 0)),
             _ => {
-                let first = local(flow.antecedents[0])?;
-                let first_flow = &flows[first as usize];
+                let first = flow.antecedents()[0];
                 // The first empty switch clause is the bypass (flow.go:1260).
-                let bypass = first_flow.flags.intersects(FlowFlags::SWITCH_CLAUSE)
-                    && first_flow.antecedents[0].0 as u32 == first_flow.antecedents[1].0 as u32;
-                if bypass {
-                    Ok((local(flow.antecedents[1])?, 1))
-                } else {
-                    Ok((first, 1))
-                }
+                let bypass = first.flags().intersects(FlowFlags::SWITCH_CLAUSE)
+                    && first.as_flow_switch_clause_data().is_empty();
+                Ok((flow.antecedents()[usize::from(bypass)], 1))
             }
         }
     } else if flags.intersects(FlowFlags::LOOP_LABEL) {
         // A loop label with 2+ antecedents writes `flowLoopCache`
         // (flow.go:1325): not in v1.
-        if flow.antecedents.len() == 1 {
-            Ok((local(flow.antecedents[0])?, 0))
+        if flow.antecedents().len() == 1 {
+            Ok((flow.antecedents()[0], 0))
         } else {
             Err(ROOT_BLOCKED)
         }
     } else if flags.intersects(FlowFlags::ARRAY_MUTATION) {
-        Ok((local(flow.antecedent)?, 0))
+        Ok((flow.antecedent(), 0))
     } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
         Err(ROOT_BLOCKED)
     } else if flags.intersects(FlowFlags::START) {
@@ -1098,19 +1047,20 @@ fn is_candidate(flags: FlowFlags) -> bool {
 }
 
 impl FileIndex {
-    fn build(file: usize, flows: &'static [FlowNode], strict: bool) -> FileIndex {
+    fn build(file: u32, strict: bool) -> FileIndex {
+        let (flows, numbers) = flow_nodes_of(file);
         let n = flows.len();
         let mut parent = vec![NONE; n];
         let mut root_kind = vec![0u8; n];
         let mut nest_self = vec![0u32; n];
         let mut cand_of = vec![NONE; n];
         let mut cands: Vec<Cand> = Vec::new();
-        for (i, flow) in flows.iter().enumerate() {
-            match next_of(flows, file, flow) {
-                Ok((p, nest)) => {
-                    parent[i] = p;
+        for (i, &flow) in flows.iter().enumerate() {
+            match next_of(flow) {
+                Ok((next, nest)) => {
+                    parent[i] = numbers.at(next);
                     nest_self[i] = nest;
-                    if is_candidate(flow.flags) {
+                    if is_candidate(flow.flags()) {
                         cand_of[i] = cands.len() as u32;
                         cands.push(Cand {
                             node: i as u32,
@@ -1205,25 +1155,25 @@ impl FileIndex {
             if tin[i] == NONE {
                 continue;
             }
-            let flow = &flows[i];
+            let flow = flows[i];
             scan.out.clear();
-            let flags = flow.flags;
+            let flags = flow.flags();
             if flags.intersects(FlowFlags::ASSIGNMENT) {
-                scan.assignment(flow.node);
+                scan.assignment(flow.node());
             } else if flags.intersects(FlowFlags::CALL) {
-                cand.call = flow.node;
+                cand.call = flow.node();
                 continue;
             } else if flags.intersects(FlowFlags::CONDITION) {
-                scan.n(flow.node, flags.intersects(FlowFlags::TRUE_CONDITION), 0);
+                scan.condition(flow);
             } else {
-                scan.switch(flow.node);
+                scan.switch(flow.node());
             }
             out.clear();
             for &ev in &scan.out {
                 out.event(ev);
             }
             cand.blocked = out.blocked;
-            out.resolves.sort_unstable_by_key(|r| r.0);
+            stable_sort_by(&mut out.resolves, |a, b| a.0.bits().cmp(&b.0.bits()));
             cand.res_start = res_pool.len() as u32;
             for &(x, bits) in &out.resolves {
                 let merge = res_pool.len() as u32 > cand.res_start;
@@ -1236,20 +1186,22 @@ impl FileIndex {
             cand.alias_start = alias_pool.len() as u32;
             alias_pool.extend_from_slice(&out.aliases);
             cand.alias_end = alias_pool.len() as u32;
-            out.mentions.sort_unstable();
+            stable_sort_by(&mut out.mentions, Ord::cmp);
             out.mentions.dedup();
             for &key in &out.mentions {
-                mention_in.push((key, tin[i]));
+                mention_in.push((key, tin[i], i as u32));
                 mention_out.push((key, tout[i]));
             }
-            out.chains.sort_unstable();
+            stable_sort_by(&mut out.chains, |a, b| {
+                (a.0, a.1.bits()).cmp(&(b.0, b.1.bits()))
+            });
             out.chains.dedup();
             for &(key, root) in &out.chains {
                 chain_sites.push((key, tin[i], tout[i], root));
             }
         }
-        mention_in.sort_unstable();
-        mention_out.sort_unstable();
+        stable_sort_by(&mut mention_in, Ord::cmp);
+        stable_sort_by(&mut mention_out, Ord::cmp);
         let mut mention_range = FxHashMap::default();
         let mut start = 0;
         while start < mention_in.len() {
@@ -1261,12 +1213,14 @@ impl FileIndex {
             mention_range.insert(key, (start as u32, end as u32));
             start = end;
         }
-        let mention_in = mention_in.into_iter().map(|e| e.1).collect();
-        let mention_out = mention_out.into_iter().map(|e| e.1).collect();
-        chain_sites.sort_unstable_by_key(|s| (s.0, s.1));
+        let nodes = mention_in.iter().map(|e| e.2);
+        let mention_node = nodes.map(|node| (node, tout[node as usize])).collect();
+        let mention_in = mention_in.iter().map(|e| e.1).collect();
+        let mention_out = mention_out.iter().map(|e| e.1).collect();
+        stable_sort_by(&mut chain_sites, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         FileIndex {
             flows,
-            file,
+            numbers,
             parent,
             root_kind,
             nest,
@@ -1280,6 +1234,7 @@ impl FileIndex {
             alias_pool,
             mention_in,
             mention_out,
+            mention_node,
             mention_range,
             chain_sites,
             classes: (0..CLASSES).map(|_| None).collect(),
@@ -1297,6 +1252,16 @@ impl FileIndex {
             - self.mention_out[a..b].partition_point(|&t| t <= p)
     }
 
+    /// The first one of these nodes. `None` also when it is far.
+    fn first_mention_on_path(&self, key: u64, p: u32) -> Option<usize> {
+        let &(a, b) = self.mention_range.get(&key)?;
+        let (a, b) = (a as usize, b as usize);
+        let end = a + self.mention_in[a..b].partition_point(|&t| t <= p);
+        let near = &self.mention_node[a.max(end.saturating_sub(64))..end];
+        let (node, _) = near.iter().rfind(|(_, tout)| *tout > p)?;
+        Some(*node as usize)
+    }
+
     fn class_state(&mut self, class: Class) -> &mut ClassState {
         let slot = &mut self.classes[class.index()];
         slot.get_or_insert_with(|| {
@@ -1306,6 +1271,23 @@ impl FileIndex {
                 extras: FxHashMap::default(),
             })
         })
+    }
+}
+
+/// True when `get_type_at_flow_assignment` visits no other node for `flow`.
+fn flow_skip_ends_at(reference: Node, flow: FlowNodeId) -> bool {
+    if !flow.flags().intersects(FlowFlags::ASSIGNMENT) {
+        return false;
+    }
+    let node = flow.node();
+    if is_variable_declaration(node) {
+        // `for (const x in reference)`, and `const f = () => {}` for `f.a`.
+        !is_for_in_statement(node.parent().parent())
+            && (is_identifier(reference)
+                || node.initializer().is_nil()
+                || !is_function_expression_or_arrow_function(node.initializer()))
+    } else {
+        get_assignment_target_kind(node) != AssignmentKind::COMPOUND
     }
 }
 
@@ -1339,33 +1321,26 @@ enum Settle {
 // Checker side
 // ──────────────────────────────────────────────────────────────────────
 
-/// Values that a skipped walk must not change (verify mode).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Snapshot {
-    types: u32,
-    symbols: u32,
-    signatures: u32,
-    diagnostics: i32,
-    suggestions: i32,
-    union_of_unions: usize,
-    flow_loop_cache: usize,
-    last_flow_node: FlowNodeId,
-    flow_node_reachable: usize,
-    flow_analysis_disabled: bool,
-    flow_invocation_count: i32,
-    effects: u64,
-    resolve_names: u64,
-}
-
 impl Checker {
     fn flow_skip_resolved(&self, node: Node) -> bool {
-        self.symbol_node_links
-            .try_get(node)
-            .is_some_and(|links| links.resolved_symbol.is_some())
+        self.linked_symbol(node).is_some()
+    }
+
+    /// True when `flow` declares or assigns another variable with the name of
+    /// `reference`.
+    fn flow_skip_declares_other(&mut self, reference: Node, flow: FlowNodeId) -> bool {
+        if !is_identifier(reference) || !flow.flags().intersects(FlowFlags::ASSIGNMENT) {
+            return false;
+        }
+        let node = flow.node();
+        let is_known = is_binding_element(node)
+            || is_variable_declaration(node) && !is_for_in_statement(node.parent().parent())
+            || is_identifier(node) && self.flow_skip_resolved(node);
+        is_known && !self.is_matching_reference(reference, node)
     }
 
     /// Kind and keys of `reference`, or `None` when the kind is not one
-    /// the index knows (P2 in go-model.md 2.4).
+    /// the index knows.
     fn flow_skip_ref_keys(&self, reference: Node, union: bool) -> Option<RefKeys> {
         let mut mentions = SmallVec::new();
         let mut chains = SmallVec::new();
@@ -1374,7 +1349,7 @@ impl Checker {
                 if is_this_in_type_query(reference) {
                     return None;
                 }
-                let symbol = self.symbol_node_links.try_get(reference)?.resolved_symbol;
+                let symbol = self.linked_symbol(reference);
                 if symbol.is_nil() || symbol == self.unknown_symbol {
                     return None;
                 }
@@ -1421,7 +1396,7 @@ impl Checker {
                             if is_this_in_type_query(x) {
                                 return None;
                             }
-                            let symbol = self.symbol_node_links.try_get(x)?.resolved_symbol;
+                            let symbol = self.linked_symbol(x);
                             if symbol.is_nil() || symbol == self.unknown_symbol {
                                 return None;
                             }
@@ -1463,13 +1438,13 @@ impl Checker {
         }
     }
 
-    /// Go `isConstantReference(R)` (flow.go:1814) when it is pure: `None`
-    /// when Go's call would write state (go-model-fix.md item 4).
-    fn flow_skip_constant_reference(&mut self, node: Node) -> Option<bool> {
+    /// Go `isConstantReference(R)` (flow.go:1832) when it is pure: `None`
+    /// when Go's call would write state.
+    pub(crate) fn flow_skip_constant_reference(&mut self, node: Node) -> Option<bool> {
         match node.kind() {
             SyntaxKind::ThisKeyword => Some(true),
             SyntaxKind::Identifier => {
-                let symbol = self.symbol_node_links.try_get(node)?.resolved_symbol;
+                let symbol = self.linked_symbol(node);
                 if symbol.is_nil() {
                     return None;
                 }
@@ -1477,48 +1452,39 @@ impl Checker {
                     return Some(true);
                 }
                 if self.is_parameter_or_mutable_local_variable(symbol) {
-                    // isSymbolAssigned: ensureAssignmentsMarked (flow.go:2674)
+                    // isSymbolAssigned: ensureAssignmentsMarked (flow.go:2693)
                     // writes nothing when its function is marked already.
-                    let parent = find_ancestor(
-                        self.sym(symbol).value_declaration,
-                        is_function_or_source_file,
-                    );
+                    let parent =
+                        find_ancestor(symbol.value_declaration(), is_function_or_source_file);
                     if parent.is_some()
-                        && !self.node_links.try_get(parent).is_some_and(|links| {
-                            links.flags.intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
-                        })
+                        && !self
+                            .find_node_links(parent)
+                            .flags()
+                            .intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
                     {
                         return None;
                     }
-                    let assigned = self
-                        .marked_assignment_symbol_links
-                        .try_get(symbol)
-                        .is_some_and(|links| links.last_assignment_pos != 0);
-                    if !assigned {
+                    if self
+                        .find_marked_assignment_symbol_links(symbol)
+                        .last_assignment_pos()
+                        == 0
+                    {
                         return Some(true);
                     }
                 }
-                let value_declaration = self.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 Some(value_declaration.is_some() && is_function_expression(value_declaration))
             }
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 if !self.flow_skip_constant_reference_cached(node.expression())? {
                     return Some(false);
                 }
-                let symbol = self
-                    .symbol_node_links
-                    .try_get(node)
-                    .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+                let symbol = self.linked_symbol(node);
                 if symbol.is_nil() {
                     return Some(false);
                 }
                 // isReadonlyAssignmentDeclaration checks expressions: not pure.
-                if self
-                    .sym(symbol)
-                    .declarations
-                    .iter()
-                    .any(|&d| is_call_expression(d))
-                {
+                if symbol.declarations().iter().any(|&d| is_call_expression(d)) {
                     return None;
                 }
                 Some(self.is_readonly_symbol(symbol))
@@ -1527,11 +1493,43 @@ impl Checker {
         }
     }
 
-    /// The flow skip test (go-model.md 4.4 with go-model-fix.md): true when
-    /// Go's walk of `reference` from `flow` visits only inert nodes and
-    /// returns `declared_type`. The caller has checked P1 (no explicit flow
-    /// node) and P3 (declared == initial, not auto). Returns the nesting
-    /// count of the path for verify mode.
+    /// Counts a walk from `flow` of `steps` loop turns that met nothing about
+    /// its reference. The index of the file would skip such a walk, so the
+    /// file gets one when these walks cost as much as the index.
+    #[cold]
+    pub(crate) fn flow_skip_count(&mut self, flow: FlowNodeId, steps: u32) {
+        // Only a static file (the CLI case) is indexed: its flow nodes live
+        // for the process. A flow node that the checker made is in no file.
+        let Some(file) = flow.file() else {
+            return;
+        };
+        let Some(nodes) = static_flow_count(file) else {
+            return;
+        };
+        let state = self.flow_skip.files.entry(file);
+        if self.flow_skip.is_on
+            && let FileState::Counting(count) = state.or_insert(FileState::Counting(0))
+        {
+            *count = count.saturating_add(steps);
+            if *count / BUILD_STEPS >= nodes {
+                self.flow_skip_build(file);
+            }
+        }
+    }
+
+    fn flow_skip_build(&mut self, file: u32) {
+        let index = FileIndex::build(file, self.strict_null_checks);
+        let fs = &mut self.flow_skip;
+        fs.files.insert(file, FileState::Built(Box::new(index)));
+        fs.has_index = true;
+        fs.plain_file = None;
+    }
+
+    /// The flow skip test: `Some` when Go's walk of `reference` from `flow`
+    /// visits only inert nodes before it ends or comes to an assignment of the
+    /// reference. Gives that assignment or nil. The walk returns
+    /// `declared_type` when it gets that type there. The caller has checked P1
+    /// (no explicit flow node) and P3 (declared == initial, not auto).
     #[inline]
     pub(crate) fn flow_skip_test(
         &mut self,
@@ -1539,240 +1537,45 @@ impl Checker {
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-    ) -> Option<u32> {
-        // The common case where no file is indexed (VS Code): a walk of the
-        // hot counted file that is not measured pays only the countdown. It
-        // counts inline walks too, and the stats leave it out: each
-        // instruction here is paid by every walk.
-        let fs = &mut self.flow_skip;
-        if fs.hot_file == Some(flow.file_index() as u32)
-            && fs.hot.countdown > 1
-            && fs.trace.is_none()
-        {
-            fs.hot.countdown -= 1;
+    ) -> Option<FlowNodeId> {
+        #[cfg(test)]
+        if self.flow_skip.verify.is_on {
+            return self.flow_skip_verify(reference, declared_type, flow_container, flow);
+        }
+        if !self.flow_skip.has_index {
             return None;
         }
-        self.flow_skip_test_full(reference, declared_type, flow_container, flow)
+        self.flow_skip_test_worker(reference, declared_type, flow_container, flow)
+            .map(|(node, _)| node)
     }
 
-    /// `flow_skip_test` past its countdown.
+    /// Also gives the nesting count of the path.
     #[inline(never)]
-    fn flow_skip_test_full(
-        &mut self,
-        reference: Node,
-        declared_type: TypeId,
-        flow_container: Node,
-        flow: FlowNodeId,
-    ) -> Option<u32> {
-        self.flow_skip.stats.tested += 1;
-        if self.flow_skip.stats.tested - self.flow_skip.stats_flushed.tested >= 256 {
-            let mut flushed = self.flow_skip.stats_flushed;
-            self.flow_skip.stats.flush(&mut flushed);
-            self.flow_skip.stats_flushed = flushed;
-        }
-        let result = self.flow_skip_test_worker(reference, declared_type, flow_container, flow);
-        if let Some(trace) = self.flow_skip.trace.as_mut() {
-            trace.push((reference, result.is_ok()));
-        }
-        match result {
-            Ok(nest) => {
-                self.flow_skip.stats.skipped += 1;
-                Some(nest)
-            }
-            Err(why) => {
-                self.flow_skip.stats.refused[why as usize] += 1;
-                None
-            }
-        }
-    }
-
     fn flow_skip_test_worker(
         &mut self,
         reference: Node,
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-    ) -> Result<u32, Refusal> {
-        if self.inline_level != 0 {
-            return Err(Refusal::Inline);
-        }
-        let file = flow.file_index();
-        if self.flow_skip.hot_file != Some(file as u32) {
-            let count = match self.flow_skip.files.entry(file as u32) {
-                std::collections::hash_map::Entry::Occupied(entry) => match entry.into_mut() {
-                    FileState::Unsupported => return Err(Refusal::File),
-                    FileState::Built(_) => None,
-                    FileState::Counting(count) => Some(*count),
-                },
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    // Only a static file (the CLI case) is indexed: its flow
-                    // nodes live for the process.
-                    if static_go_file(file)
-                        .and_then(|g| g.flow_nodes.get())
-                        .is_none()
-                    {
-                        entry.insert(FileState::Unsupported);
-                        return Err(Refusal::File);
-                    }
-                    let gap = FIRST_GAP.min(self.flow_skip.sample_every);
-                    let count = Count {
-                        countdown: gap,
-                        gap,
-                        measured: 0,
-                        probed: 0,
-                    };
-                    entry.insert(FileState::Counting(count));
-                    Some(count)
-                }
-            };
-            if let Some(count) = count {
-                // The hot file's count goes back to its entry.
-                let fs = &mut self.flow_skip;
-                if let Some(hot_file) = fs.hot_file
-                    && let Some(FileState::Counting(old)) = fs.files.get_mut(&hot_file)
-                {
-                    *old = fs.hot;
-                }
-                fs.hot_file = Some(file as u32);
-                fs.hot = count;
-            }
-        }
-        if self.flow_skip.hot_file == Some(file as u32) {
-            let sample_every = self.flow_skip.sample_every;
-            let build_steps = self.flow_skip.build_steps;
-            let hot = &mut self.flow_skip.hot;
-            if build_steps > 0 {
-                hot.countdown -= 1;
-                if hot.countdown > 0 {
-                    return Err(Refusal::Counting);
-                }
-                let weight = hot.gap;
-                hot.gap = hot.gap.saturating_mul(2).min(sample_every);
-                hot.countdown = hot.gap;
-                let flows = static_go_file(file)
-                    .and_then(|g| g.flow_nodes.get())
-                    .expect("a counted file is static");
-                let u = flow.local_index();
-                let n = flows.len() as u64;
-                let confirm_steps = u64::from(self.flow_skip.confirm_steps);
-                let check = confirm_steps > 0 && hot.measured * 2 >= u64::from(build_steps) * n;
-                let (steps, passed) = if u < flows.len() {
-                    self.flow_skip_sample(reference, declared_type, flows, file, u, check)
-                } else {
-                    (0, false)
-                };
-                let near_gap = self.flow_skip.near_gap;
-                let hot = &mut self.flow_skip.hot;
-                let steps = u64::from(steps) * u64::from(weight);
-                hot.measured += steps;
-                if passed {
-                    hot.probed += steps;
-                }
-                if near_gap > 0 && hot.measured * 2 >= u64::from(build_steps) * n {
-                    hot.gap = hot.gap.min(near_gap);
-                    hot.countdown = hot.countdown.min(hot.gap);
-                }
-                if hot.measured < u64::from(build_steps) * n || hot.probed < confirm_steps * n {
-                    return Err(Refusal::Counting);
-                }
-            }
-            let flows = static_go_file(file)
-                .and_then(|g| g.flow_nodes.get())
-                .expect("a counted file is static");
-            let start = std::time::Instant::now();
-            let index = FileIndex::build(file, flows.as_slice(), self.strict_null_checks);
-            self.flow_skip
-                .files
-                .insert(file as u32, FileState::Built(Box::new(index)));
-            self.flow_skip.hot_file = None;
-            let stats = &mut self.flow_skip.stats;
-            stats.built += 1;
-            stats.built_nodes += flows.len() as u64;
-            stats.build_ns += start.elapsed().as_nanos() as u64;
+    ) -> Option<(FlowNodeId, u32)> {
+        let file = flow.file()?;
+        if self.flow_skip.plain_file == Some(file) || self.inline_level != 0 {
+            return None;
         }
         let mut files = std::mem::take(&mut self.flow_skip.files);
-        let Some(FileState::Built(index)) = files.get_mut(&(file as u32)) else {
-            unreachable!("the file index was built above");
-        };
-        let result = self.flow_skip_check(index, reference, declared_type, flow_container, flow);
-        if result.is_ok() {
-            self.flow_skip.stats.skipped_steps += u64::from(index.steps[flow.local_index()]);
-        }
-        self.flow_skip.files = files;
-        result
-    }
-
-    /// The steps of pi(u) to its root (no move to an outer function, at
-    /// most `DRY_CAP`): the length of Go's walk when nothing narrows. With
-    /// `check`, also whether the index can skip the walk as far as a cheap
-    /// look sees (flowskip4): it is at least `min_steps` long, its reference
-    /// has an indexed kind, no assignment on the path assigns the
-    /// reference's root name (Go's walk stops there; the index refuses a
-    /// mention), and no call on the path has a real effects signature
-    /// (blocked; calls that Go has not resolved yet pass). The files that
-    /// fail it are tests with assertion calls and code whose walks end at
-    /// their own declarations: VS Code test files and TypeORM query
-    /// runners were indexed, and 0 to 30% of their counted steps were
-    /// skipped. The look costs about 500 instructions, so it runs only
-    /// for files past half of `build_steps`.
-    fn flow_skip_sample(
-        &self,
-        reference: Node,
-        declared_type: TypeId,
-        flows: &[FlowNode],
-        file: usize,
-        u: usize,
-        check: bool,
-    ) -> (u32, bool) {
-        let mut root = reference;
-        if check {
-            while matches!(
-                root.kind(),
-                SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
-            ) {
-                root = root.expression();
-            }
-        }
-        let root = if check && root.kind() == SyntaxKind::Identifier {
-            root.text()
+        let skip = if let Some(FileState::Built(index)) = files.get_mut(&file) {
+            self.flow_skip_check(index, reference, declared_type, flow_container, flow)
         } else {
-            ""
+            self.flow_skip.plain_file = Some(file);
+            None
         };
-        let mut passed = check;
-        let mut x = u;
-        let mut steps = 1;
-        while steps < DRY_CAP {
-            let flow = &flows[x];
-            if passed {
-                if flow.flags.intersects(FlowFlags::ASSIGNMENT) {
-                    passed = root.is_empty() || assigned_name(flow.node) != root;
-                } else if flow.flags.intersects(FlowFlags::CALL)
-                    && let Some(links) = self.signature_links.try_get(flow.node)
-                {
-                    let signature = links.effects_signature;
-                    passed = signature.is_nil() || signature == self.unknown_signature;
-                }
-            }
-            match next_of(flows, file, flow) {
-                Ok((p, _)) => x = p as usize,
-                Err(_) => break,
-            }
-            steps += 1;
-        }
-        let passed = passed
-            && steps >= self.flow_skip.min_steps
-            && self
-                .flow_skip_ref_keys(
-                    reference,
-                    self.ty(declared_type).flags.intersects(TypeFlags::UNION),
-                )
-                .is_some();
-        (steps, passed)
+        self.flow_skip.files = files;
+        skip
     }
 
     /// Follows pi(u) through the index: first the static tests of every
     /// segment (mentions, chain sites, depth, roots), then the candidates of
-    /// the class (go-model.md 4.4).
+    /// the class.
     fn flow_skip_check(
         &mut self,
         index: &mut FileIndex,
@@ -1780,35 +1583,55 @@ impl Checker {
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-    ) -> Result<u32, Refusal> {
-        let u = flow.local_index();
-        if u >= index.flows.len() || index.tin[u] == NONE {
-            return Err(Refusal::Unreached);
+    ) -> Option<(FlowNodeId, u32)> {
+        let u = index.numbers.get(flow)? as usize;
+        if index.tin[u] == NONE {
+            return None;
         }
-        if index.steps[u] < self.flow_skip.min_steps {
+        if index.steps[u] < self.flow_skip_min_steps() {
             // A short walk: test it only when its root may move to the
             // containing function.
             let root = index.root_of[u] as usize;
-            if index.root_kind[root] != ROOT_START || index.flows[root].node.is_nil() {
-                return Err(Refusal::Short);
+            if index.root_kind[root] != ROOT_START || index.flows[root].node().is_nil() {
+                return None;
             }
         }
-        let union = self.ty(declared_type).flags.intersects(TypeFlags::UNION);
-        let Some(keys) = self.flow_skip_ref_keys(reference, union) else {
-            return Err(Refusal::Kind);
-        };
+        let union = declared_type.flags().intersects(TypeFlags::UNION);
+        let keys = self.flow_skip_ref_keys(reference, union)?;
         let mut segments: SmallVec<[u32; 4]> = SmallVec::new();
         let mut seg = u;
         let mut total_nest = 0u32;
+        // The assignment where the walk ends, and its entry number.
+        let mut node = FlowNodeId::NIL;
+        let mut end = 0;
         loop {
             let p = index.tin[seg];
             if p == NONE {
-                return Err(Refusal::Unreached);
+                return None;
             }
+            let mut mention = None;
             for &key in &keys.mentions {
-                if index.mentions_on_path(key, p) > 0 {
-                    return Err(Refusal::Mention);
+                let mut p = p;
+                while index.mentions_on_path(key, p) > 0 {
+                    let m = index.first_mention_on_path(key, p)?;
+                    if self.flow_skip_declares_other(reference, index.flows[m]) {
+                        p = index.tin[index.parent[m] as usize];
+                        continue;
+                    }
+                    if index.tin[m] >= end {
+                        end = index.tin[m];
+                        mention = Some(m);
+                    }
+                    break;
                 }
+            }
+            total_nest += index.nest[seg];
+            if let Some(m) = mention {
+                node = index.flows[m];
+                if m == seg || !flow_skip_ends_at(reference, node) {
+                    return None;
+                }
+                total_nest -= index.nest[m];
             }
             for &key in &keys.chains {
                 let first = index.chain_sites.partition_point(|s| s.0 < key);
@@ -1816,23 +1639,25 @@ impl Checker {
                     if k != key || site_tin > p {
                         break;
                     }
-                    if site_tout > p && !self.flow_skip_resolved(root) {
-                        return Err(Refusal::Chain);
+                    if site_tout > p && site_tin > end && !self.flow_skip_resolved(root) {
+                        return None;
                     }
                 }
             }
-            total_nest += index.nest[seg];
             if total_nest >= 2000 {
-                return Err(Refusal::Depth);
+                return None;
             }
             segments.push(seg as u32);
+            if node.is_some() {
+                break;
+            }
             let root = index.root_of[seg] as usize;
             match index.root_kind[root] {
                 ROOT_UNREACHABLE => break,
                 ROOT_START => {
                     // Go's rule for moving to the containing function
                     // (flow.go:189).
-                    let container = index.flows[root].node;
+                    let container = index.flows[root].node();
                     let crosses = container.is_some()
                         && container != flow_container
                         && match keys.kind {
@@ -1843,16 +1668,9 @@ impl Checker {
                     if !crosses {
                         break;
                     }
-                    let outer = container.flow_node();
-                    if outer.is_nil()
-                        || outer.file_index() != index.file
-                        || outer.local_index() >= index.flows.len()
-                    {
-                        return Err(Refusal::Cross);
-                    }
-                    seg = outer.local_index();
+                    seg = index.numbers.get(container.flow_node())? as usize;
                 }
-                _ => return Err(Refusal::Root),
+                _ => return None,
             }
         }
         let cr = match self.flow_skip_constant_reference_cached(reference) {
@@ -1865,22 +1683,23 @@ impl Checker {
             union,
             cr,
         };
-        for &seg in &segments {
+        for (i, &seg) in segments.iter().enumerate() {
+            let end = if i + 1 == segments.len() { end } else { 0 };
             // Candidates on the path, through the joined ones.
             let mut s = find(&mut index.class_state(class).next, seg);
             loop {
                 let ci = index.cand_of[s as usize];
-                if ci == NONE {
+                if ci == NONE || end != 0 && index.tin[s as usize] <= end {
                     break;
                 }
                 let st = index.class_state(class).state[ci as usize];
                 match st {
-                    S_BLOCKED => return Err(Refusal::Blocked),
+                    S_BLOCKED => return None,
                     S_EXTRAS => {
                         let state = index.class_state(class);
                         let extras = &state.extras[&ci];
                         if !self.flow_skip_extras_ok(extras, &keys) {
-                            return Err(Refusal::Extras);
+                            return None;
                         }
                     }
                     _ => match self.flow_skip_settle(index, ci, class) {
@@ -1896,13 +1715,13 @@ impl Checker {
                             state.state[ci as usize] = S_EXTRAS;
                             state.extras.insert(ci, extras);
                             if !ok {
-                                return Err(Refusal::Extras);
+                                return None;
                             }
                         }
-                        Settle::Unsettled => return Err(Refusal::Unsettled),
+                        Settle::Unsettled => return None,
                         Settle::Blocked => {
                             index.class_state(class).state[ci as usize] = S_BLOCKED;
-                            return Err(Refusal::Blocked);
+                            return None;
                         }
                     },
                 }
@@ -1910,7 +1729,15 @@ impl Checker {
                 s = find(&mut index.class_state(class).next, parent);
             }
         }
-        Ok(total_nest)
+        Some((node, total_nest))
+    }
+
+    fn flow_skip_min_steps(&self) -> u32 {
+        #[cfg(test)]
+        if self.flow_skip.verify.is_on {
+            return 0;
+        }
+        MIN_STEPS
     }
 
     /// `flow_skip_constant_reference` with the answer for an identifier
@@ -1921,10 +1748,7 @@ impl Checker {
         if reference.kind() != SyntaxKind::Identifier {
             return self.flow_skip_constant_reference(reference);
         }
-        let symbol = self
-            .symbol_node_links
-            .try_get(reference)
-            .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+        let symbol = self.linked_symbol(reference);
         if let Some(&known) = self.flow_skip.constant_references.get(&symbol) {
             return Some(known);
         }
@@ -1946,7 +1770,7 @@ impl Checker {
     }
 
     /// Whether candidate `ci` is inert for every walk of `class` once its
-    /// extras pass (go-model.md 4.3).
+    /// extras pass.
     fn flow_skip_settle(&mut self, index: &FileIndex, ci: u32, class: Class) -> Settle {
         let cand = &index.cands[ci as usize];
         let k = usize::from(class.kind);
@@ -1957,16 +1781,17 @@ impl Checker {
         }
         if cand.call.is_some() {
             // getTypeAtFlowCall (flow.go:288): a cached "none" effects
-            // signature continues; a real one nests or reads a return type.
-            let Some(links) = self.signature_links.try_get(cand.call) else {
+            // signature continues, and so does a call that a walk passed.
+            // Another one nests or reads a return type. A lookup that still
+            // runs can set the signature again.
+            let signature =
+                self.get_final(self.find_signature_links(cand.call).effects_signature());
+            if signature.is_nil()
+                || self.effects_lookups != 0
+                || signature != self.unknown_signature
+                    && !index.flows[cand.node as usize].has_no_effects(self.flow_bit)
+            {
                 return Settle::Unsettled;
-            };
-            let signature = links.effects_signature;
-            if signature.is_nil() {
-                return Settle::Unsettled;
-            }
-            if signature != self.unknown_signature {
-                return Settle::Blocked;
             }
         }
         let bits = slot(class.kind, false)
@@ -2015,15 +1840,12 @@ impl Checker {
         class: Class,
         extras: &mut Extras,
     ) -> Result<(), Settle> {
-        let symbol = self
-            .symbol_node_links
-            .try_get(x)
-            .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+        let symbol = self.linked_symbol(x);
         if symbol.is_nil() {
             return Err(Settle::Unsettled);
         }
         if self.is_constant_variable(symbol) {
-            let declaration = self.sym(symbol).value_declaration;
+            let declaration = symbol.value_declaration();
             if declaration.is_some()
                 && is_variable_declaration(declaration)
                 && declaration.type_().is_nil()
@@ -2057,34 +1879,18 @@ impl Checker {
         class: Class,
         extras: &mut Extras,
     ) -> Result<(), Settle> {
-        let symbol = self
-            .symbol_node_links
-            .try_get(x)
-            .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+        let symbol = self.linked_symbol(x);
         if symbol.is_nil() {
             return Err(Settle::Unsettled);
         }
         if !self.is_constant_variable(symbol) {
             return Ok(());
         }
-        let declaration = self.sym(symbol).value_declaration;
-        let initializer = get_candidate_variable_declaration_initializer(declaration);
-        let target = if initializer.is_some() && is_access_expression(initializer) {
-            initializer.expression()
-        } else if is_binding_element(declaration) && declaration.initializer().is_nil() {
-            let initializer =
-                get_candidate_variable_declaration_initializer(declaration.parent().parent());
-            if initializer.is_some()
-                && (is_identifier(initializer) || is_access_expression(initializer))
-            {
-                initializer
-            } else {
-                return Ok(());
-            }
-        } else {
+        let object = discriminant_object(symbol.value_declaration());
+        if object.is_nil() {
             return Ok(());
-        };
-        self.flow_skip_extras_of(&[Ev::M(target, true)], class, extras)
+        }
+        self.flow_skip_extras_of(&[Ev::M(object, true)], class, extras)
     }
 
     /// Adds the meaning of alias `events` for `class` to `extras`: its
@@ -2129,59 +1935,125 @@ impl Checker {
         }
         Ok(())
     }
+}
 
-    // ──────────────────────────────────────────────────────────────────
-    // Verify mode
-    // ──────────────────────────────────────────────────────────────────
+// ──────────────────────────────────────────────────────────────────────
+// Unit tests: Go's walk checks each skip
+// ──────────────────────────────────────────────────────────────────────
 
-    fn flow_skip_snapshot(&self, resolve_names: u64) -> Snapshot {
+#[cfg(test)]
+#[derive(Default)]
+struct Verify {
+    is_on: bool,
+    /// Port counter of effect sites (`note_flow_effect`): effects signature
+    /// misses, `ensureAssignmentsMarked` writes, `isExhaustiveSwitchStatement`
+    /// and `isReachableFlowNode` calls, entity-name key and name resolutions.
+    effects: u64,
+    /// Set while Go's walk of a skipped reference runs.
+    recording: Option<Recording>,
+    /// Each tested reference and whether the test skipped it.
+    trace: Vec<(Node, bool)>,
+}
+
+/// What Go's walk did.
+#[cfg(test)]
+#[derive(Default)]
+struct Recording {
+    visited: Vec<FlowNodeId>,
+    max_depth: i32,
+    /// The assignment of the skip, and the state when the walk came there.
+    end: FlowNodeId,
+    at_end: Option<Snapshot>,
+}
+
+/// Values that a skipped walk must not change.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Snapshot {
+    types: u32,
+    symbols: u32,
+    signatures: u32,
+    diagnostics: i32,
+    suggestions: i32,
+    /// Go `unionOfUnionTypes` and `flowLoopCache`.
+    facts: usize,
+    last_flow_node: FlowNodeId,
+    flow_node_reachable: usize,
+    flow_analysis_disabled: bool,
+    flow_invocation_count: i32,
+    effects: u64,
+}
+
+impl Checker {
+    /// Marks a place where a walk changes state.
+    #[inline(always)]
+    pub(crate) fn note_flow_effect(&mut self) {
+        #[cfg(test)]
+        {
+            self.flow_skip.verify.effects += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+impl Checker {
+    fn flow_skip_snapshot(&self) -> Snapshot {
         Snapshot {
             types: self.type_count,
             symbols: self.symbol_count,
             signatures: self.signature_count,
-            diagnostics: self.diagnostics.count,
-            suggestions: self.suggestion_diagnostics.count,
-            union_of_unions: self.union_of_union_types.len(),
-            flow_loop_cache: self.flow_loop_cache.len(),
+            diagnostics: self.job.diagnostics.count,
+            suggestions: self.job.suggestion_diagnostics.count,
+            facts: self.frames.facts(),
             last_flow_node: self.last_flow_node,
             flow_node_reachable: self.flow_node_reachable.len(),
             flow_analysis_disabled: self.flow_analysis_disabled,
             flow_invocation_count: self.flow_invocation_count,
-            effects: self.flow_skip.effects,
-            resolve_names,
+            effects: self.flow_skip.verify.effects,
         }
     }
 
-    /// Records one loop turn of `get_type_at_flow_node` (verify mode).
-    #[cold]
+    /// Records one loop turn of `get_type_at_flow_node`.
     pub(crate) fn flow_skip_record(&mut self, flow: FlowNodeId, depth: i32) {
-        if let Some(recording) = self.flow_skip.recording.as_deref_mut() {
-            recording.visited.push(flow);
+        let Some(mut recording) = self.flow_skip.verify.recording.take() else {
+            return;
+        };
+        if recording.at_end.is_none() {
             recording.max_depth = recording.max_depth.max(depth);
+            if flow == recording.end {
+                recording.at_end = Some(self.flow_skip_snapshot());
+            } else {
+                recording.visited.push(flow);
+            }
         }
+        self.flow_skip.verify.recording = Some(recording);
     }
 
-    /// pi(u) as Go's walk visits it (verify mode).
+    /// pi(u) as Go's walk visits it.
     fn flow_skip_path(
         &self,
         reference: Node,
         flow_container: Node,
         flow: FlowNodeId,
+        end: FlowNodeId,
     ) -> Vec<FlowNodeId> {
-        let file = flow.file_index();
-        let Some(FileState::Built(index)) = self.flow_skip.files.get(&(file as u32)) else {
+        let file = flow.file().and_then(|file| self.flow_skip.files.get(&file));
+        let Some(FileState::Built(index)) = file else {
             return Vec::new();
         };
         let mut path = Vec::new();
-        let mut x = flow.local_index();
+        let mut x = index.numbers.at(flow) as usize;
         loop {
-            path.push(FlowNodeId::new(file, x));
+            if index.flows[x] == end {
+                return path;
+            }
+            path.push(index.flows[x]);
             if index.root_kind[x] == 0 {
                 x = index.parent[x] as usize;
                 continue;
             }
             if index.root_kind[x] == ROOT_START {
-                let container = index.flows[x].node;
+                let container = index.flows[x].node();
                 let kind = reference.kind();
                 if container.is_some()
                     && container != flow_container
@@ -2189,7 +2061,7 @@ impl Checker {
                     && kind != SyntaxKind::ElementAccessExpression
                     && !(kind == SyntaxKind::ThisKeyword && !is_arrow_function(container))
                 {
-                    x = container.flow_node().local_index();
+                    x = index.numbers.at(container.flow_node()) as usize;
                     continue;
                 }
             }
@@ -2197,54 +2069,58 @@ impl Checker {
         }
     }
 
-    /// Verify mode: runs Go's walk of a reference that the test skips and
-    /// panics when the walk does anything that the skip leaves out.
-    pub(crate) fn flow_skip_verify(
+    /// `flow_skip_test` for a unit test: every file has an index, and Go's
+    /// walk of each reference that is skipped runs too. Panics when that walk
+    /// does anything that the skip leaves out.
+    fn flow_skip_verify(
         &mut self,
         reference: Node,
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-        nest: u32,
-    ) -> TypeId {
-        let path = self.flow_skip_path(reference, flow_container, flow);
-        let calls = Rc::new(Cell::new(0u64));
-        let resolve_name = self.resolve_name.clone();
+    ) -> Option<FlowNodeId> {
+        if let Some(file) = flow.file()
+            && !self.flow_skip.files.contains_key(&file)
+            && static_flow_count(file).is_some()
         {
-            let calls = calls.clone();
-            let inner = resolve_name.clone();
-            self.resolve_name = Rc::new(
-                move |c, location, name, meaning, not_found, is_use, exclude| {
-                    calls.set(calls.get() + 1);
-                    inner(c, location, name, meaning, not_found, is_use, exclude)
-                },
-            );
+            self.flow_skip_build(file);
         }
-        let before = self.flow_skip_snapshot(0);
+        let skip = self.flow_skip_test_worker(reference, declared_type, flow_container, flow);
+        let trace = &mut self.flow_skip.verify.trace;
+        trace.push((reference, skip.is_some()));
+        let (node, nest) = skip?;
+        let path = self.flow_skip_path(reference, flow_container, flow, node);
+        let before = self.flow_skip_snapshot();
         // A walk that is not inert can start other walks, which a nested
         // verify records on its own.
-        let outer = self.flow_skip.recording.replace(Box::default());
+        let outer = self.flow_skip.verify.recording.replace(Recording {
+            end: node,
+            ..Recording::default()
+        });
         let result = self.flow_walk(
             reference,
             declared_type,
             declared_type,
             flow_container,
             flow,
+            None,
         );
-        let recording = std::mem::replace(&mut self.flow_skip.recording, outer)
+        let recording = std::mem::replace(&mut self.flow_skip.verify.recording, outer)
             .expect("the recording of this walk");
-        let after = self.flow_skip_snapshot(calls.get());
-        self.resolve_name = resolve_name;
-        let expected = before;
-        let problem = if result != declared_type {
+        let after = match recording.at_end {
+            Some(at_end) => at_end,
+            None => self.flow_skip_snapshot(),
+        };
+        // The type at the assignment decides, and Go's walk gave it.
+        let problem = if result != declared_type && node.is_nil() {
             let result_text = self.type_to_string(result);
             let declared_text = self.type_to_string(declared_type);
             Some(format!(
                 "the walk returned type {:?} ({result_text}), not the declared type {:?} ({declared_text})",
-                self.ty(result).id,
-                self.ty(declared_type).id,
+                result.id(),
+                declared_type.id(),
             ))
-        } else if after != expected {
+        } else if after != before {
             Some(format!(
                 "the walk changed state: before {before:?} after {after:?}"
             ))
@@ -2259,8 +2135,8 @@ impl Checker {
                 "visited {} nodes, the path has {}; first difference at {first}: walk {:?} path {:?}",
                 recording.visited.len(),
                 path.len(),
-                recording.visited.get(first).map(|f| f.get_flow().flags),
-                path.get(first).map(|f| f.get_flow().flags)
+                recording.visited.get(first).map(|f| f.flags()),
+                path.get(first).map(|f| f.flags())
             ))
         } else if recording.max_depth != nest as i32 + 1 {
             Some(format!(
@@ -2272,15 +2148,15 @@ impl Checker {
         };
         if let Some(problem) = problem {
             let source_file = get_source_file_of_node(reference);
-            panic!(
-                "flowskip verify: {} pos {} reference `{}` ({:?}): {problem}",
+            std::panic!(
+                "flow skip: {} pos {} reference `{}` ({:?}): {problem}",
                 source_file_file_name(source_file),
                 reference.pos(),
                 get_text_of_node(reference),
                 reference.kind()
             );
         }
-        result
+        Some(node)
     }
 }
 
@@ -2316,14 +2192,13 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
-            checker.flow_skip.mode = FlowSkipMode::Verify;
-            checker.flow_skip.build_steps = 0;
-            checker.flow_skip.min_steps = 0;
-            checker.flow_skip.trace = Some(Vec::new());
+            checker.flow_skip.verify.is_on = true;
+            // A late checker of the test process has no bit of its own.
+            checker.flow_bit = crate::ast::checker_bit(18);
             let ctx = crate::gostd::context::background();
             let codes: Vec<i32> = checker
                 .get_diagnostics(&ctx, file, false)
@@ -2332,11 +2207,10 @@ mod tests {
                 .collect();
             let trace = checker
                 .flow_skip
+                .verify
                 .trace
-                .take()
-                .unwrap()
-                .into_iter()
-                .map(|(node, skipped)| (get_text_of_node(node), node.end(), skipped))
+                .iter()
+                .map(|&(node, skipped)| (get_text_of_node(node), node.end(), skipped))
                 .collect();
             (codes, trace)
         });
@@ -2361,9 +2235,9 @@ mod tests {
             .collect()
     }
 
-    /// A flow id in the synthetic flow file reaches the file lookup and is
-    /// refused there. With a `u32::MAX` "no hot file" sentinel it matched
-    /// the empty hot file and panicked at "a counted file is static".
+    /// A flow node that the checker made is in no file. The test refuses it
+    /// and does not take it for a node of the hot file, also while there is
+    /// no hot file.
     #[test]
     fn synthetic_flow_file_is_refused() {
         let dir = std::env::temp_dir().join(format!(
@@ -2384,24 +2258,22 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
-        let (result, unsupported) =
-            crate::program::with_type_checker_for_file(file, move |checker| {
-                checker.flow_skip.build_steps = 0;
-                let flow = FlowNodeId::new(SYNTHETIC_FLOW_FILE, 0);
-                let result = checker.flow_skip_test(file, checker.any_type, file, flow);
-                let unsupported = matches!(
-                    checker.flow_skip.files.get(&(SYNTHETIC_FLOW_FILE as u32)),
-                    Some(FileState::Unsupported)
-                );
-                (result, unsupported)
-            });
+        let (result, files) = crate::program::with_type_checker_for_file(file, move |checker| {
+            checker.flow_skip.verify.is_on = true;
+            let flow =
+                checker.new_synthetic_flow_node(FlowFlags::START, Node::NIL, FlowNodeId::NIL);
+            let result = checker
+                .flow_skip_test(file, checker.any_type, file, flow)
+                .is_some();
+            (result, checker.flow_skip.files.len())
+        });
         drop(scope);
         crate::program::release_program(program);
-        assert_eq!(result, None);
-        assert!(unsupported);
+        assert!(!result);
+        assert_eq!(files, 0);
     }
 
     /// Plain walks through conditions on other names are skipped, and
@@ -2510,5 +2382,73 @@ mod tests {
         let (codes, trace) = check_with_skip("switch_true", source, r#""strict": true"#);
         assert_eq!(codes, Vec::<i32>::new());
         assert_eq!(skipped_at(&trace, source, "return x", "x"), vec![false]);
+    }
+
+    /// `isReachableFlowNode` can start another lookup of the same flow node,
+    /// and the answers can differ: the type of `C.fail` (or the return type
+    /// of `u`) is not known yet in the inner one. In Go the outer answer
+    /// counts, which comes last.
+    #[test]
+    fn the_last_reachability_answer_counts() {
+        let options = r#""strict": true, "allowUnreachableCode": false"#;
+        let source = "declare const c: boolean;\n\
+            class Base { static fail(): never { throw 0; } }\n\
+            function early() { return z; }\n\
+            C.fail();\n\
+            if (c) { }\n\
+            let k: number | string = 1;\n\
+            const z = k;\n\
+            let B = Base;\n\
+            class C extends B { }\n\
+            const q: number = z;\n\
+            early();\n";
+        let (codes, _) = check_with_skip("last_answer", source, options);
+        assert_eq!(codes, vec![2449, 7027, 7027, 2322]);
+        let source = "declare const c: boolean;\n\
+            function f() { return c ? z : 1; }\n\
+            declare const u: (() => never) | typeof n;\n\
+            const z = (u(), z);\n\
+            const y = f();\n\
+            function die(x: unknown): never { throw 0; }\n\
+            if (c) { }\n\
+            const g = () => y;\n\
+            const n = () => die(g());\n";
+        let (codes, _) = check_with_skip("last_answer_2", source, options);
+        assert_eq!(
+            codes,
+            vec![7023, 2577, 7022, 2448, 7027, 7022, 7027, 7023, 7023]
+        );
+    }
+
+    /// The index keeps that a call has no effects signature. `C.as` has none
+    /// yet while the type of `B` is made, and narrows `v` later.
+    #[test]
+    fn an_effects_signature_of_a_running_lookup_is_not_kept() {
+        let source = "declare let v: string | number, w: string | number;\n\
+            class Base { static as(x: unknown): asserts x is string { } }\n\
+            function early() { return z; }\n\
+            C.as(v);\n\
+            let k: number | string = 1;\n\
+            const z = k;\n\
+            let B = (w, w, Base);\n\
+            class C extends B { }\n\
+            const s: string = v;\n";
+        let (codes, _) = check_with_skip("running_lookup", source, r#""strict": true"#);
+        assert_eq!(codes, vec![2449, 2695, 2695]);
+    }
+
+    /// The parts of an optional chain match through `satisfies`, which other
+    /// operands do not (flow.go:1620). Two names can have the same bit in
+    /// `Mentions`, so there is more than one condition.
+    #[test]
+    fn satisfies_in_an_optional_chain_narrows() {
+        let source = "declare const a: { b: { c?: { d: number } } };\n\
+            declare const k: number, l: number, m: number, n: number;\n\
+            if ((a.b satisfies object).c?.d === k) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === l) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === m) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === n) { a.b.c.d; }\n";
+        let (codes, _) = check_with_skip("satisfies_chain", source, r#""strict": true"#);
+        assert_eq!(codes, Vec::<i32>::new());
     }
 }

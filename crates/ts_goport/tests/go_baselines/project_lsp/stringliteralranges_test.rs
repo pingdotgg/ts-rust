@@ -195,7 +195,7 @@ fn check_rename_span(
 
 child_test! {
     // followups19 item 2: Go `getRenameInfoSuccess` steps the end of a
-    // literal back one Go byte (rename.go:443 `end--`). The literal
+    // literal back one Go byte (rename.go:558 `end--`). The literal
     // `"ab` + a real U+FDD0 (3 Go bytes, two marker chars in the port
     // form) ends 2 bytes into the U+FDD0 there, and Go counts each of
     // those bytes as 1 UTF-16 unit: (0,8)-(0,12). `end -= 1` on port
@@ -417,7 +417,9 @@ child_test! {
     // pathPrefix)`, :1575 `fragment[len(pathPrefix):]`), so `ab\xe6\x97*`
     // matches and gives "ab\xe6\x97z" from src/y/z.ts. Go N (lspcases.py
     // paths-rawkey, positions 9 to 12; its JSON writes each raw byte as
-    // U+FFFD). Rust `starts_with` on the port forms found no item.
+    // U+FFFD). Rust `starts_with` on the port forms found no item. The edit
+    // has each raw byte as the escape `\uFFFD` from ts#65608 on
+    // (tsgo-oracle-37bcb0e907ba, the same requests).
     fn path_mapping_completion_of_a_raw_byte_key_matches_go_bytes() {
         let tsconfig = go_string_from_bytes(
             b"{\"compilerOptions\":{\"allowJs\":true,\"checkJs\":true,\"noLib\":true,\"types\":[],\
@@ -438,11 +440,12 @@ child_test! {
         );
         let name = go_string_from_bytes(b"ab\xe6\x97z".to_vec());
         let detail = go_string_from_bytes(b"ab\xe6\x97z.ts".to_vec());
+        let edit = r"ab\uFFFD\uFFFDz";
         let want: Vec<Vec<String>> = [9, 10, 11, 14]
             .into_iter()
             .map(|position| {
                 vec![format!(
-                    "{name:?} kind=17 detail={detail:?} sort=\"11\" edit={name:?}@0:9-0:12 data={name:?}@{position}"
+                    "{name:?} kind=17 detail={detail:?} sort=\"11\" edit={edit:?}@0:9-0:12 data={name:?}@{position}"
                 )]
             })
             .collect();

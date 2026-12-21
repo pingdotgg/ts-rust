@@ -153,7 +153,7 @@ with the pinned `nightly-2026-06-17` and `-Zthreads=8` (the job count, at most 8
 - Output does not change. `tsgo -p` with emit and `goport -p` on Query core, Hono, zod and effect
   are byte-equal to 1.93.0 bins, the quick gate is equal item for item, and `perf.sh` run time is
   equal within 1%.
-- 1.95.0 is the shipped toolchain: `build-release.sh` and `build-pgo.sh` (shipped and timing bins),
+- 1.95.0 is the shipped toolchain: `build-release.sh` (shipped and timing bins),
   `release.yml`, CI (`fmt`, `clippy`, tests) and the candidate evidence builds (see below) set it.
   `--profile goport` through `run-cargo-capped.sh` and `fmt` or `clippy` there use the default
   toolchain, as does any command with `RUSTUP_TOOLCHAIN` or a `+toolchain` argument. For timing,
@@ -216,7 +216,7 @@ Run it on zbook:
 
 - for every integration candidate, before it merges
 - for every change to `crates/ts_goport/src/{ls,lsp,project,api}/`, `program.rs` or the allocator
-  (jemalloc features, `set_malloc_tunables` in `src/bin/tsgo.rs`)
+  (`parts/goport_cell/src/alloc.rs`)
 
 ```
 flock /tmp/goport-lsguard.lock scripts/goport/ls_edit_bench.py \
@@ -327,16 +327,15 @@ Root decision of 2026-10-11 (state note `tbxperf0-result-2026-10-11`; data in `t
   4; cup2: 3) perf runs under `sudo -n` and the binary under `setpriv` as the user.
 - Env: tsgo runs under `env -i` on every host, so sudo's env reset does not change what it sees. It gets HOME,
   `PATH=/usr/local/bin:/usr/bin:/bin`, `LC_ALL=C`, `GOPORT_LAUNCH=0` and the caller's `GOPORT_*` (not
-  `GOPORT_PIN*`), `_RJEM_MALLOC_CONF`, `MALLOC_*`, `GLIBC_TUNABLES`, `GOMAXPROCS`, `GOGC`, `GOMEMLIMIT` and
+  `GOPORT_PIN*`), `GOMAXPROCS`, `GOGC`, `GOMEMLIMIT` and
   `GODEBUG`. `perf.sh env` prints the ones set. host.txt records them on its `env` line (`none` when no one is
   set), and `compare` refuses two runs with a different env. `testbox.sh perf` passes them on to the testbox.
-  For an A/B of a variable (for example `GOPORT_LIB_SNAPSHOT=0`), put both sides in one run: one side is a
+  For an A/B of a variable (for example `GOPORT_FAST=1`), put both sides in one run: one side is a
   wrapper script that sets the variable and execs the bin (the start of bash counts on that side).
 - Time like against like: every Rust side is a stable build. On a testbox, build with
   `TS_CARGO_NIGHTLY=0 TS_CARGO_INCREMENTAL=0 TS_CARGO_JOBS=32 scripts/run-cargo-capped.sh build --release ...`.
-  Release builds (PGO and BOLT) of a revision timing run on a testbox too: `testbox.sh release-build` (see
-  "Blacksmith testboxes"). Both sides of a timing are the same kind of build: testbox builds against testbox
-  builds, never against zbook LBR builds.
+  Release builds (PGO) of a revision timing run on a testbox too: `testbox.sh release-build` (see
+  "Blacksmith testboxes"). Both sides of a timing are the same kind of build.
 
 ## Remote runners
 
@@ -407,7 +406,7 @@ scripts/goport/testbox.sh tests <out-dir> <base results.json>   # build-goport-t
 scripts/goport/testbox.sh np-suite --bins <bins dir> <label> [<base label>]
                                                                  # np-suite.sh run on <bins dir>/tsgo, then np-suite.sh diff
 scripts/goport/testbox.sh perf <label> <bin>... [-- --noEmit]   # perf.sh: instructions:u and RSS (see "Timing")
-scripts/goport/testbox.sh release-build <out-dir>               # build-release.sh at HEAD, BOLT from instrumentation counts
+scripts/goport/testbox.sh release-build <out-dir>               # build-release.sh at HEAD
 scripts/goport/testbox.sh push <bins dir>                       # then run gate.sh, lsp_oracle.py or api_oracle.py as on zbook,
                                                                  # from the zbook path, so the manifest names the same scripts:
                                                                  # run bash -c 'cd /home/theo/Code/sandbox/ts-rust && GOPORT_PIN=<pin> bash scripts/goport/gate.sh ...'
@@ -457,13 +456,9 @@ scripts/goport/testbox.sh stop                                  # or release (se
   checkout's np-suite dir, and `perf` in the main checkout's perf dir. None replaces an existing dir.
 - `np-suite --bins <dir>` pushes `<dir>/tsgo` (checked against `<dir>/bins.sha256`) and runs on it, so
   meta.txt names its zbook path and sha256; another sha256 there is an error. Revision evidence uses it with
-  the candidate's release bins. Without `--bins` the step builds a stable release tsgo on the testbox, and
-  that build is not always byte-equal to another build of the same commit: jemalloc's configure takes
-  `LG_VADDR` from the build CPU's virtual address bits (cpuid). The perf host records show two testbox CPU
-  models: cpu family 26 model 68 (48 bits) and model 2 (EPYC Turin). On 2026-10-24 the npint98w build of
-  c428ad2d2 gave tsgo `6a4e7a3a7784`, the side build `54433ccd1aa8`; a rebuild with
-  `JEMALLOC_SYS_WITH_LG_VADDR=57` gives `6a4e7a3a7784` (npbuild1). `testbox-build.log` starts with the tree,
-  rustc and CPU, and `--expect <sha256>` warns when the built tsgo differs.
+  the candidate's release bins. Without `--bins` the step builds a stable release tsgo on the testbox.
+  `testbox-build.log` starts with the tree, rustc and CPU, and `--expect <sha256>` warns when the built
+  tsgo differs.
 - `perf`: pushes the bins to their zbook paths, runs `perf.sh --mode both` (3 rounds; `--mode` and `--rounds`
   pass through, and so do `-- <tsgo arg>...` and the variables of `perf.sh env`) and fetches the label dir. Without a saved testbox it warms one up
   (`TESTBOX_IDLE` 30) and stops it at the end. Read the instructions and the RSS: wall is not valid there.
@@ -501,15 +496,9 @@ scripts/goport/testbox.sh stop                                  # or release (se
     (21 minutes, 2.6 MB). The first took 18 minutes; the second 15, almost all of it the scan of the files
     that were there.
 - Release builds: `release-build` runs `crates/ts_goport/scripts/build-release.sh` at HEAD (pushed; crates/,
-  Cargo.toml and Cargo.lock clean) with `RELEASE_BOLT_PROFILE=instrument` and fetches `<out>/bin` (BUILD.txt,
-  COMMIT, bins.sha256) and the logs. `NAME=VALUE` arguments pass on to the script (`RELEASE_*`, `BOLT_*`,
-  `PGO_*`). The guest has no branch stack sampling, so `llvm-bolt -instrument` makes a counting copy of each bin,
-  which runs the same training; the five copies train at once. The step installs what the runner image lacks:
-  the script's rustc with llvm-tools, BOLT 23 from apt.llvm.org (zbook has 23.1.1) and qemu-user. The build dirs
-  are outside the sticky `target/`. On R195 source (tbxrel1, 2026-10-11) a build took 16 minutes with the
-  fetch (zbook: 17). Against the two zbook LBR builds: st instructions:u +0.04 to +0.30%, peak RSS the same or
-  up to 11% lower, mini-743d wall -4.3 to +0.5% (7 of 9 cells lower in both builds), same output. The RSS and wall come from the profile (every block that
-  ran is in the hot text, not in `.text.cold`), the instructions from the PGO build on the testbox.
+  Cargo.toml and Cargo.lock clean) and fetches `<out>/bin` (tsgo, the lib files, BUILD.txt, COMMIT, bins.sha256) and
+  the logs. `NAME=VALUE` arguments pass on to the script (`RELEASE_*`). The build dirs are outside
+  the sticky `target/`.
 - Times (2026-10-10, cold target): `tests` 502 s (test bins 3.6 min, suite 4.7 min), `np-suite` 112 s. With
   the R189 bins: the full gate 8.4 min, the LSP batteries 3 min, the API batteries 1 min. `perf` with two bins
   (2026-10-11): 2 minutes with the warmup (perf.sh itself 47 s at 3 rounds, 76 s at 5).

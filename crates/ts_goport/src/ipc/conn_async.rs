@@ -11,7 +11,7 @@
 //! goroutines allow. So the responses can come in a different order than
 //! in Go.
 //!
-//! PORT: the reads have two forms.
+//! PORT: the reads have three forms.
 //! - With `read_on_thread` (`--api --async`), `run` reads on a thread of
 //!   its own, as Go's `Run` goroutine reads: it checks `ctx` before each
 //!   read (Go :83), so it reads exactly 1 message after `ctx` is done. The
@@ -49,10 +49,13 @@
 //!   deferred function of `Run` closes the pending calls, the call returns
 //!   `terminal`, and the panic leaves `run` once that handler returns (Go's
 //!   deferred function waits for the handlers).
+//! - With `run_turn` (an API connection of the LSP server), a thread of the
+//!   owner reads, and the owner gives each message to `run_turn`. Only a
+//!   `call` reads on the dispatch thread, as in the second form.
 
 use crate::ipc::prelude::*;
 
-use crate::core::{GoThread, go_recover};
+use crate::core::{GoThread, go_recover, with_defers};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::gostd::context::Done;
 use crate::gostd::{Context, GoError, context, errors};
@@ -191,40 +194,75 @@ impl AsyncConn {
     pub fn run(&self, ctx: &Context) -> Result<(), GoError> {
         // Go: ipc/conn_async.go:69
         let (handler_ctx, cancel_handlers) = context::with_cancel(ctx);
-        // Go: defer func() { c.closePendingCalls(err); cancelHandlers(); c.handlers.Wait(); ... }()
-        // PORT: `RunDefer` runs the first two calls on every exit, also when
-        // the loop panics. The handlers run inline (file header), so when
-        // the loop ends no handler is active and `handlers.Wait()`
-        // (ts#64163) has nothing to wait for. The cancel still reaches a
-        // context that a handler kept. The join of the request error comes
-        // after the guard, because a panic discards Go's result too.
-        let mut deferred = RunDefer {
-            conn: self,
-            cancel_handlers: cancel_handlers.clone(),
-            err: None,
-        };
-        let read_protocol = self.read_protocol.borrow_mut().take();
-        let mut result = match read_protocol {
-            Some(protocol) => {
-                let inbox = start_reader(ctx, cancel_handlers, protocol);
-                let reader = Rc::new(RunReader {
-                    _cancel_waker: inbox.record_cancel(ctx),
-                    inbox,
-                    handler_ctx,
-                });
-                *self.reader.borrow_mut() = Some(reader.clone());
-                self.run_loop_on_reader(&reader)
-            }
-            None => self.run_loop(ctx, &handler_ctx),
-        };
-        deferred.err = result.as_ref().err().cloned();
-        drop(deferred);
-        let request_err = self.request_errors.borrow_mut().take();
-        if let Some(request_err) = request_err {
-            result = Err(errors::join([result.err(), Some(request_err)])
-                .expect("the request error is non-nil"));
-        }
+        let (cancel, err) = (cancel_handlers.clone(), RefCell::new(None));
+        let mut result = with_defers(|defers| {
+            // Go: defer func() { c.closePendingCalls(err); cancelHandlers(); c.handlers.Wait(); ... }()
+            // PORT: the first two calls. The handlers run inline (file
+            // header), so when the loop ends no handler is active and
+            // `handlers.Wait()` (ts#64163) has nothing to wait for. The cancel
+            // still reaches a context that a handler kept. The join of the
+            // request error comes after `with_defers`, because a panic
+            // discards Go's result too.
+            defers.defer(|| {
+                self.close_pending_calls(err.borrow().as_ref());
+                cancel();
+            });
+            let read_protocol = self.read_protocol.borrow_mut().take();
+            let result = match read_protocol {
+                Some(protocol) => {
+                    let inbox = start_reader(ctx, cancel_handlers, protocol);
+                    let reader = Rc::new(RunReader {
+                        _cancel_waker: inbox.record_cancel(ctx),
+                        inbox,
+                        handler_ctx,
+                    });
+                    *self.reader.borrow_mut() = Some(reader.clone());
+                    self.run_loop_on_reader(&reader)
+                }
+                None => self.run_loop(ctx, &handler_ctx),
+            };
+            *err.borrow_mut() = result.as_ref().err().cloned();
+            result
+        });
+        self.join_request_error(&mut result);
         result
+    }
+
+    /// PORT: not in Go. One turn of `run`, for an owner that reads the
+    /// messages itself and has other work on this thread between them: the LSP
+    /// server has one dispatch thread for all its connections. It handles the
+    /// message that the owner read (`None`: a `call` took it). `Some`: the read
+    /// loop ended with this result, and the owner cancels `ctx` (Go
+    /// `cancelHandlers`). A panic is one of Go's `Run`: the owner then calls
+    /// `close_pending_calls`.
+    pub fn run_turn(
+        &self,
+        ctx: &Context,
+        read: Option<Result<Message, GoError>>,
+    ) -> Option<Result<(), GoError>> {
+        self.running.set(true);
+        let mut result = match read {
+            Some(Err(err)) => read_loop_result(err),
+            read => {
+                if let Some(Ok(msg)) = read {
+                    self.dispatch(ctx, msg, None);
+                }
+                self.loop_end(ctx)?
+            }
+        };
+        self.close_pending_calls(result.as_ref().err());
+        self.join_request_error(&mut result);
+        Some(result)
+    }
+
+    /// The end of the deferred function of Go `Run`: the error of a request
+    /// goes to the result.
+    fn join_request_error(&self, result: &mut Result<(), GoError>) {
+        if let Some(request_err) = self.request_errors.borrow_mut().take() {
+            let err = std::mem::replace(result, Ok(())).err();
+            *result =
+                Err(errors::join([err, Some(request_err)]).expect("the request error is non-nil"));
+        }
     }
 
     /// The loop of Go `Run`, without its deferred function. Requests and
@@ -232,18 +270,7 @@ impl AsyncConn {
     fn run_loop(&self, ctx: &Context, handler_ctx: &Context) -> Result<(), GoError> {
         self.running.set(true);
         loop {
-            // PORT: a read in `call` panicked. Go's `Run` panicked at that
-            // read, before it checked `ctx` again.
-            if let Some(payload) = self.read_panic.take() {
-                resume_unwind(payload);
-            }
-            if let Some(err) = ctx.err() {
-                return Err(err);
-            }
-
-            // PORT: when a read in `call` ended the read loop, there is
-            // nothing more to read.
-            if let Some(end) = self.read_loop_end.borrow().clone() {
+            if let Some(end) = self.loop_end(ctx) {
                 return end;
             }
             let result = self.protocol.borrow_mut().read_message();
@@ -254,6 +281,21 @@ impl AsyncConn {
 
             self.dispatch(handler_ctx, msg, None);
         }
+    }
+
+    /// The end of the loop of Go `Run` before its next read, if it ends there.
+    fn loop_end(&self, ctx: &Context) -> Option<Result<(), GoError>> {
+        // PORT: a read in `call` panicked. Go's `Run` panicked at that read,
+        // before it checked `ctx` again.
+        if let Some(payload) = self.read_panic.take() {
+            resume_unwind(payload);
+        }
+        if let Some(err) = ctx.err() {
+            return Some(Err(err));
+        }
+        // PORT: when a read in `call` ended the read loop, there is nothing
+        // more to read.
+        self.read_loop_end.borrow().clone()
     }
 
     /// The loop of Go `Run` when `run` reads on its thread: the dispatch
@@ -388,7 +430,7 @@ impl AsyncConn {
     // PORT: Go closes each pending response channel, and the `Call` that
     // waits on it returns `terminal`. Here a call whose entry is gone
     // without a response returns `terminal` when it looks again.
-    fn close_pending_calls(&self, run_err: Option<&GoError>) {
+    pub fn close_pending_calls(&self, run_err: Option<&GoError>) {
         self.record_terminal_error_locked(run_err);
         self.close_pending_calls_locked();
     }
@@ -466,7 +508,7 @@ impl AsyncConn {
             let write_err = self
                 .protocol
                 .borrow_mut()
-                .write_response(msg.id.as_ref(), Some(Box::new(snapshot)));
+                .write_response(msg.id.as_ref(), Some(AnyValue::new(snapshot)));
             if let Err(write_err) = write_err {
                 return Err(errors::errorf(
                     format!(
@@ -582,7 +624,7 @@ impl AsyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         // Create unique request ID
         self.seq.set(self.seq.get() + 1);
@@ -787,7 +829,7 @@ impl AsyncConn {
         ctx: &Context,
         id: &jsonrpc::ID,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
         reader: &RunReader,
         terminal: GoError,
     ) -> Result<JsonValue, GoError> {
@@ -837,7 +879,7 @@ impl AsyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let _ = ctx;
         let reader = self.reader.borrow().clone();
@@ -855,23 +897,6 @@ impl AsyncConn {
         self.protocol
             .borrow_mut()
             .write_notification(method, params)
-    }
-}
-
-/// The first part of the deferred function of Go `Run`: close the pending
-/// calls with Go's named result `err`, then cancel the handler context. Its
-/// `Drop` runs on a normal return and when the loop panics (Go runs a
-/// deferred function while a panic unwinds; `err` is then nil).
-struct RunDefer<'a> {
-    conn: &'a AsyncConn,
-    cancel_handlers: context::CancelFunc,
-    err: Option<GoError>,
-}
-
-impl Drop for RunDefer<'_> {
-    fn drop(&mut self) {
-        self.conn.close_pending_calls(self.err.as_ref());
-        (self.cancel_handlers)();
     }
 }
 
@@ -1225,17 +1250,12 @@ impl Conn for AsyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         AsyncConn::call(self, ctx, method, params)
     }
 
-    fn notify(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> Result<(), GoError> {
+    fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError> {
         AsyncConn::notify(self, ctx, method, params)
     }
 }
@@ -1255,13 +1275,17 @@ impl Conn for AsyncConn {
 pub(crate) mod tests {
     use super::*;
     use crate::gostd::context;
+    use goport_cell::channel::{self as mpsc, Receiver, RecvTimeoutError, Sender, SyncSender};
     use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixStream;
     use std::sync::Mutex;
-    use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
     use std::time::Duration;
 
-    // Go: ipc/conn_async_test.go:19 noOpHandler
+    /// PORT: a test that hangs ends after this time, which no slow machine
+    /// needs. Go's `synctest` finds a deadlock itself.
+    const DEADLOCK: Duration = Duration::from_secs(60);
+
+    // Go: ipc/conn_async_test.go:20 noOpHandler
     pub(crate) struct NoOpHandler;
 
     impl Handler for NoOpHandler {
@@ -1270,7 +1294,7 @@ pub(crate) mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             Ok(None)
         }
 
@@ -1322,7 +1346,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:29 queuedProtocol
+    // Go: ipc/conn_async_test.go:30 queuedProtocol
     struct QueuedProtocol {
         messages: Vec<Message>,
         response_err: Option<GoError>,
@@ -1340,7 +1364,7 @@ pub(crate) mod tests {
             &mut self,
             _id: Option<&jsonrpc::ID>,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1348,7 +1372,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1356,7 +1380,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             _id: Option<&jsonrpc::ID>,
-            _result: Option<Box<dyn AnyValue>>,
+            _result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.response_err.clone().map_or(Ok(()), Err)
         }
@@ -1370,7 +1394,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:59 blockingHandler
+    // Go: ipc/conn_async_test.go:60 blockingHandler
     // PORT: Go `started` is a buffered channel. Go `<-h.release` returns when
     // the test closes `release`; here the test drops the sender, and `recv`
     // returns.
@@ -1385,7 +1409,7 @@ pub(crate) mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             self.started.send(()).expect("started");
             let _ = self.release.recv();
             Ok(None)
@@ -1403,7 +1427,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:76 contextHandler
+    // Go: ipc/conn_async_test.go:77 contextHandler
     // PORT: Go waits for the handler context to be done and returns its
     // error. The Rust handler runs inline, before `run` reads the EOF that
     // cancels the context, so a wait would never end. The handler keeps its
@@ -1418,7 +1442,7 @@ pub(crate) mod tests {
             ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             self.contexts.send(ctx.clone()).expect("contexts");
             ctx.err().map_or(Ok(None), Err)
         }
@@ -1434,7 +1458,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:88 TestAsyncConnRunWaitsForHandlers
+    // Go: ipc/conn_async_test.go:89 TestAsyncConnRunWaitsForHandlers
     // PORT: Go receives both `started` signals before it checks `Run`. Here
     // the notification handler starts only after the request handler
     // returns, so the test checks `Run` after the first signal and receives
@@ -1478,10 +1502,10 @@ pub(crate) mod tests {
         runner.join().expect("run thread");
     }
 
-    // Go: ipc/conn_async_test.go:120 TestAsyncConnRunCancelsHandlersOnEOF
+    // Go: ipc/conn_async_test.go:121 TestAsyncConnRunCancelsHandlersOnEOF
     // PORT: see `ContextHandler`. Go's handler returns once `Run` cancels its
-    // context at EOF; here the test checks that `run` returned nil within the
-    // same limit and cancelled the context that the handler got.
+    // context at EOF; here the test checks that `run` returned nil and
+    // cancelled the context that the handler got.
     #[test]
     fn test_async_conn_run_cancels_handlers_on_eof() {
         let (contexts, contexts_rx) = mpsc::channel();
@@ -1502,7 +1526,7 @@ pub(crate) mod tests {
                 .expect("runDone");
         });
 
-        match run_done_rx.recv_timeout(Duration::from_secs(1)) {
+        match run_done_rx.recv_timeout(DEADLOCK) {
             Ok(result) => assert!(result.is_ok(), "{result:?}"),
             Err(_) => panic!("Run did not cancel active handlers after EOF"),
         }
@@ -1533,7 +1557,7 @@ pub(crate) mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.0.write_request(id, method, params)
         }
@@ -1541,7 +1565,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.0.write_notification(method, params)
         }
@@ -1549,7 +1573,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.0.write_response(id, result)
         }
@@ -1601,7 +1625,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Go: ipc/conn_async_test.go:138 TestAsyncConnResponseWriteFailureWithNilTransport
+    // Go: ipc/conn_async_test.go:132 TestAsyncConnResponseWriteFailureWithNilTransport
     #[test]
     fn test_async_conn_response_write_failure_with_nil_transport() {
         let response_err = response_write_failed();
@@ -1625,7 +1649,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Go: ipc/conn_async_test.go:153 closeSignal
+    // Go: ipc/conn_async_test.go:147 closeSignal
     // PORT: Go closes the `closed` channel once; here `close` drops the
     // sender once, and the receiver's `recv` returns.
     struct CloseSignal {
@@ -1652,7 +1676,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:171 failingResponseProtocol
+    // Go: ipc/conn_async_test.go:165 failingResponseProtocol
     struct FailingResponseProtocol {
         closed: Receiver<()>,
         request_read: bool,
@@ -1674,7 +1698,7 @@ pub(crate) mod tests {
             &mut self,
             _id: Option<&jsonrpc::ID>,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1682,7 +1706,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1690,7 +1714,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             _id: Option<&jsonrpc::ID>,
-            _result: Option<Box<dyn AnyValue>>,
+            _result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Err(self.response_err.clone())
         }
@@ -1749,7 +1773,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Go: ipc/conn_async_test.go:202 TestAsyncConnCallReturnsWhenPeerCloses
+    // Go: ipc/conn_async_test.go:196 TestAsyncConnCallReturnsWhenPeerCloses
     #[test]
     fn test_async_conn_call_returns_when_peer_closes() {
         let (client, server) = UnixStream::pair().expect("socket pair");
@@ -1787,8 +1811,8 @@ pub(crate) mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-            Ok(Some(Box::new(true)))
+        ) -> Result<Option<AnyValue>, GoError> {
+            Ok(Some(AnyValue::new(true)))
         }
 
         fn handle_notification(
@@ -1850,7 +1874,7 @@ pub(crate) mod tests {
         assert_eq!(result.0, b"1");
     }
 
-    // Go: ipc/conn_async_test.go:224 TestAsyncConnCallAfterReadLoopFailureReturnsImmediately
+    // Go: ipc/conn_async_test.go:218 TestAsyncConnCallAfterReadLoopFailureReturnsImmediately
     #[test]
     fn test_async_conn_call_after_read_loop_failure_returns_immediately() {
         let (client, server) = UnixStream::pair().expect("socket pair");
@@ -1867,7 +1891,7 @@ pub(crate) mod tests {
         // PORT: Go drains the server end (`io.Copy(io.Discard, server)`) so a
         // write cannot block on `net.Pipe`; the socket buffer covers that here.
 
-        let (ctx, cancel) = context::with_timeout(&background, Duration::from_secs(1));
+        let (ctx, cancel) = context::with_timeout(&background, DEADLOCK);
         let err = conn
             .call(&ctx, "transform", None)
             .expect_err("call fails after the read loop ended");
@@ -1893,7 +1917,7 @@ pub(crate) mod tests {
         drop(server);
     }
 
-    // Go: ipc/conn_async_test.go:247 TestAsyncConnTerminalErrorIncludesResponseWriteFailure
+    // Go: ipc/conn_async_test.go:243 TestAsyncConnTerminalErrorIncludesResponseWriteFailure
     #[test]
     fn test_async_conn_terminal_error_includes_response_write_failure() {
         let response_err = response_write_failed();
@@ -1928,7 +1952,9 @@ pub(crate) mod tests {
         assert_eq!(err.error().matches(&response_err.error()).count(), 1);
     }
 
-    // Go: ipc/conn_async_test.go:264 TestAsyncConnRunWaitsForRequestAfterPeerCloses
+    // Go: ipc/conn_async_test.go:260 TestAsyncConnRunWaitsForRequestAfterPeerCloses
+    // PORT: Go's `synctest.Wait` returns when every goroutine waits. Here the
+    // test looks for 100 ms that the run does not end.
     #[test]
     fn test_async_conn_run_waits_for_request_after_peer_closes() {
         let (client, server) = UnixStream::pair().expect("socket pair");
@@ -1960,7 +1986,7 @@ pub(crate) mod tests {
         client_protocol
             .write_request(Some(&jsonrpc::new_id_int(1)), "transform", None)
             .expect("assert.NilError");
-        if started_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+        if started_rx.recv_timeout(DEADLOCK).is_err() {
             panic!("request handler did not start");
         }
         client.close().expect("assert.NilError");
@@ -1975,7 +2001,7 @@ pub(crate) mod tests {
         assert!(handler_blocked);
 
         drop(release);
-        let Ok((run, call, notify)) = run_done_rx.recv_timeout(Duration::from_secs(1)) else {
+        let Ok((run, call, notify)) = run_done_rx.recv_timeout(DEADLOCK) else {
             panic!("connection did not stop after request handler completed");
         };
         for err in [run, call, notify] {
@@ -2006,7 +2032,7 @@ pub(crate) mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             if self.write_request_panics {
                 panic!("write request panicked");
@@ -2017,7 +2043,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.queued.write_notification(method, params)
         }
@@ -2025,7 +2051,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.queued.write_response(id, result)
         }
@@ -2089,7 +2115,7 @@ pub(crate) mod tests {
             ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             let conn = self.conn.get().and_then(std::rc::Weak::upgrade);
             let conn = conn.expect("the connection is set");
             let err = conn
@@ -2198,7 +2224,7 @@ pub(crate) mod tests {
             ctx: &Context,
             method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             let done = |ctx: &Context| {
                 ctx.done()
                     .is_some_and(|done| done.wait_timeout(Duration::from_secs(1)))
@@ -2319,7 +2345,7 @@ pub(crate) mod tests {
                     self.notes.send(note).expect("notes");
                     return Ok(None);
                 }
-                _ => return Ok(Some(Box::new(true))),
+                _ => return Ok(Some(AnyValue::new(true))),
             }
             let conn = conn();
             if method == "late" {
@@ -2368,7 +2394,7 @@ pub(crate) mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_request(id, method, params)
         }
@@ -2376,7 +2402,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_notification(method, params)
         }
@@ -2384,7 +2410,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_response(id, result)
         }

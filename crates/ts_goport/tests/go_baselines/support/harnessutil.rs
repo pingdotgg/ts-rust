@@ -1,30 +1,29 @@
 //! Go: internal/testutil/harnessutil/harnessutil.go, the parts that the tsc
 //! runner uses: `FakeTSVersion` and `TracerForBaselining`.
 
-use rustc_hash::FxHashMap;
 use ts_goport::core::version;
 use ts_goport::diagnostics::Message;
 use ts_goport::diagnostics_loc::message_localize;
 use ts_goport::execute::tsc::compile::{Writer, write_str};
 use ts_goport::frontend::tspath::{ComparePathsOptions, Path, to_path};
 
-// Go: harnessutil.go:43 FakeTSVersion
+// Go: harnessutil.go:44 FakeTSVersion
 pub const FAKE_TS_VERSION: &str = "FakeTSVersion";
 
-// Go: harnessutil.go:503 TracerForBaselining
+// Go: harnessutil.go:544 TracerForBaselining
 // PORT: Go `builder *strings.Builder` is the shared output buffer of the
 // test system (`Writer`). The methods that change the package.json cache
 // take `&mut self`; the test system keeps the tracer in a `RefCell`.
 pub struct TracerForBaselining {
     opts: ComparePathsOptions,
-    package_json_cache: FxHashMap<Path, bool>,
+    package_json_cache: std::collections::HashMap<Path, bool>,
     builder: Writer,
     /// The bytes of `builder`, for `string` (Go `builder.String()`).
     builder_bytes: Option<std::rc::Rc<std::cell::RefCell<Vec<u8>>>>,
 }
 
 impl TracerForBaselining {
-    // Go: harnessutil.go:510 NewTracerForBaselining
+    // Go: harnessutil.go:551 NewTracerForBaselining
     // PORT: `builder_bytes` is the buffer behind `builder` when the caller
     // has it, so `string` can read it back.
     pub fn new(
@@ -34,26 +33,26 @@ impl TracerForBaselining {
     ) -> TracerForBaselining {
         TracerForBaselining {
             opts,
-            package_json_cache: FxHashMap::default(),
+            package_json_cache: Default::default(),
             builder,
             builder_bytes,
         }
     }
 
-    // Go: harnessutil.go:519 Trace
+    // Go: harnessutil.go:560 Trace
     pub fn trace(&mut self, msg: &'static Message, args: Vec<String>) {
         let builder = self.builder.clone();
         let text = message_localize(msg, &ts_goport::locale::DEFAULT, &args);
         self.trace_with_writer(&builder, &text, true);
     }
 
-    // Go: harnessutil.go:523 TraceWithWriter
+    // Go: harnessutil.go:564 TraceWithWriter
     pub fn trace_with_writer(&mut self, w: &Writer, msg: &str, use_package_json_cache: bool) {
         let line = self.sanitize_trace(msg, use_package_json_cache);
         write_str(w, &format!("{line}\n"));
     }
 
-    // Go: harnessutil.go:527 sanitizeTrace
+    // Go: harnessutil.go:568 sanitizeTrace
     fn sanitize_trace(&mut self, msg: &str, use_package_json_cache: bool) -> String {
         // Version
         let quoted_version = format!("'{}'", version());
@@ -131,7 +130,7 @@ impl TracerForBaselining {
         )
     }
 
-    // Go: harnessutil.go:582 String
+    // Go: harnessutil.go:623 String
     pub fn string(&self) -> String {
         self.builder_bytes
             .as_ref()
@@ -139,8 +138,8 @@ impl TracerForBaselining {
             .unwrap_or_default()
     }
 
-    // Go: harnessutil.go:586 Reset
+    // Go: harnessutil.go:627 Reset
     pub fn reset(&mut self) {
-        self.package_json_cache = FxHashMap::default();
+        self.package_json_cache = Default::default();
     }
 }

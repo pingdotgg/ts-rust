@@ -2,7 +2,7 @@
 //! changes (watchcfg1).
 //!
 //! PORT: Go appends to the `downStream` of a reused task in each new graph
-//! (build/orchestrator.go:247 `setupBuildTask`), so the list keeps the
+//! (build/orchestrator.go:227 `setupBuildTask`), so the list keeps the
 //! downstream tasks of every older graph. In the port those old tasks were
 //! an `Rc` cycle with their upstream tasks, and each config change of a
 //! downstream project kept its old task for the rest of the session. The
@@ -65,7 +65,7 @@ fn config_changes_leave_one_downstream_task() {
                     kind: EventKind::Update,
                     path: format!("{PROJECT}/app/tsconfig.json"),
                 }]);
-                w.do_cycle();
+                w.do_cycle(&context::background());
                 let out = sys.output_text();
                 assert!(
                     out.contains("Found 0 errors. Watching for file changes."),

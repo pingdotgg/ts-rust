@@ -16,16 +16,16 @@ use ts_goport::lsp::lsproto;
 use super::lsptestutil::{self, LspClient, result_response};
 use super::projecttestutil::files;
 
-// Go: server_completion_test.go:19 initCompletionClient
+// Go: server_completion_test.go:20 initCompletionClient
 pub(super) fn init_completion_client(cwd: &str, entries: &[(&str, &str)]) -> LspClient {
     let on_server_request: lsptestutil::ServerRequestHandler = Arc::new(|req| {
         if req.method == lsproto::Method::WORKSPACE_CONFIGURATION {
-            return Some(result_response(req, Box::new(vec![LspAny::Null])));
+            return Some(result_response(req, vec![LspAny::Null]));
         }
         if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY
             || req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY
         {
-            return Some(result_response(req, Box::new(lsproto::Null)));
+            return Some(result_response(req, lsproto::Null));
         }
         None
     });
@@ -49,7 +49,7 @@ pub(super) fn init_completion_client(cwd: &str, entries: &[(&str, &str)]) -> Lsp
         lsproto::InitializedParams::default(),
     );
 
-    let mut settings = indexmap::IndexMap::new();
+    let mut settings = goport_cell::index_map::IndexMap::new();
     settings.insert("typescript".to_string(), LspAny::Null);
     client.send_notification(
         &lsproto::WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,
@@ -61,7 +61,7 @@ pub(super) fn init_completion_client(cwd: &str, entries: &[(&str, &str)]) -> Lsp
     client
 }
 
-// Go: server_completion_test.go:65 completionItems
+// Go: server_completion_test.go:66 completionItems
 fn completion_items(resp: Option<lsproto::CompletionResponse>) -> Vec<lsproto::CompletionItem> {
     let Some(resp) = resp else {
         return Vec::new();
@@ -72,7 +72,7 @@ fn completion_items(resp: Option<lsproto::CompletionResponse>) -> Vec<lsproto::C
     resp.items.unwrap_or_default()
 }
 
-// Go: server_completion_test.go:75 findCompletionItem
+// Go: server_completion_test.go:76 findCompletionItem
 fn find_completion_item<'a>(
     items: &'a [lsproto::CompletionItem],
     label: &str,
@@ -137,7 +137,7 @@ fn assert_some_var_auto_import(
 const TSCONFIG: &str = r#"{"compilerOptions": {"module": "esnext", "target": "esnext"}}"#;
 
 child_test! {
-    // Go: server_completion_test.go:86 TestCompletionAfterFileClose
+    // Go: server_completion_test.go:87 TestCompletionAfterFileClose
     fn completion_after_file_close() {
         let client = init_completion_client(
             "/home/projects",
@@ -161,7 +161,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:131 TestCompletionWithConcurrentFileClose
+    // Go: server_completion_test.go:132 TestCompletionWithConcurrentFileClose
     fn completion_with_concurrent_file_close() {
         let client = init_completion_client(
             "/home/projects",
@@ -188,7 +188,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:176 TestCompletionForUnopenedFile
+    // Go: server_completion_test.go:177 TestCompletionForUnopenedFile
     fn completion_for_unopened_file() {
         let client = init_completion_client(
             "/home/projects",
@@ -206,7 +206,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:200 TestAutoImportCompletionForUnopenedFile
+    // Go: server_completion_test.go:201 TestAutoImportCompletionForUnopenedFile
     fn auto_import_completion_for_unopened_file() {
         let client = init_completion_client(
             "/home/projects",
@@ -224,7 +224,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_completion_test.go:235 TestCompletionSnapshotFreezing
+    // Go: server_completion_test.go:236 TestCompletionSnapshotFreezing
     fn completion_snapshot_freezing() {
         let client = init_completion_client(
             "/home/projects",
@@ -345,13 +345,13 @@ child_test! {
 child_test! {
     // PORT: no Go counterpart (followups24, R171 reviewer). A member
     // completion of a name that is not an identifier inserts `[name]`, and
-    // Go quotes the name unless it starts with a decimal digit
-    // (ls/completions.go:3711 quotePropertyName, `unicode.IsDigit` at
-    // go1.27.1, Unicode 17.0.0). U+10D40 and U+1CCF0 are Nd from Unicode
-    // 16.0; the port's old Unicode 15.0.0 table quoted them. U+0660 is Nd in
-    // both. Each item is Go N's (tsgo-oracle-673a5f17d713, followups24
-    // lspcases.py nd-member).
-    fn member_completion_of_a_name_that_starts_with_a_unicode_17_digit_is_not_quoted() {
+    // Go quotes the name unless it is the text of a number
+    // (ls/completions.go:3740 quotePropertyName, ts#65608). Before ts#65608
+    // Go did not quote a name that starts with a decimal digit of Unicode
+    // 17.0.0, as the first 3 names here: `o[\u{660}z]` is an error. Each item
+    // is Go's at pin 37bcb0e907ba (tsgo-oracle-37bcb0e907ba, the same
+    // request).
+    fn member_completion_of_a_name_that_starts_with_a_unicode_17_digit_is_quoted() {
         let client = init_completion_client(
             "/home/projects",
             &[
@@ -363,7 +363,7 @@ child_test! {
         open(
             &client,
             &a_uri,
-            "const o = { \"\u{10D40}x\": 1, \"\u{1CCF0}y\": 2, \"\u{660}z\": 3, \"w v\": 4 };\no.",
+            "const o = { \"\u{10D40}x\": 1, \"\u{1CCF0}y\": 2, \"\u{660}z\": 3, \"w v\": 4, \"0\": 5, \"1.50\": 6 };\no.",
         );
         let (msg, resp) = client.send_request(
             &lsproto::TEXT_DOCUMENT_COMPLETION_INFO,
@@ -398,10 +398,12 @@ child_test! {
         assert_eq!(
             items,
             [
+                "0 | [0] | .0 | [0]@1:1-1:2",
+                "1.50 | [\"1.50\"] | .1.50 | [\"1.50\"]@1:1-1:2",
                 "w v | [\"w v\"] | .w v | [\"w v\"]@1:1-1:2",
-                "\u{660}z | [\u{660}z] | .\u{660}z | [\u{660}z]@1:1-1:2",
-                "\u{10D40}x | [\u{10D40}x] | .\u{10D40}x | [\u{10D40}x]@1:1-1:2",
-                "\u{1CCF0}y | [\u{1CCF0}y] | .\u{1CCF0}y | [\u{1CCF0}y]@1:1-1:2",
+                "\u{660}z | [\"\u{660}z\"] | .\u{660}z | [\"\u{660}z\"]@1:1-1:2",
+                "\u{10D40}x | [\"\u{10D40}x\"] | .\u{10D40}x | [\"\u{10D40}x\"]@1:1-1:2",
+                "\u{1CCF0}y | [\"\u{1CCF0}y\"] | .\u{1CCF0}y | [\"\u{1CCF0}y\"]@1:1-1:2",
             ]
         );
     }
@@ -776,6 +778,7 @@ mod completion_internal {
             spawn: None,
             progress_delay: Duration::ZERO,
             set_parent_process_id: None,
+            run_external_code: false,
         });
         let item = lsproto::CompletionItem {
             data: Some(lsproto::CompletionItemData {

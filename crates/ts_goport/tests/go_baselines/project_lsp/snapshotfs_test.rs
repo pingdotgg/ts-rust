@@ -1,25 +1,29 @@
 //! Port of Go `internal/project/snapshotfs_test.go` (`TestSnapshotFSBuilder`,
 //! `TestSnapshotFS`, `TestSourceFS`, `TestAutoImportBuilderFS`,
 //! `TestRealpathAliasLifecycle`, `TestExpandAndFilterWatchEvents`). No
-//! program is built, so the tests run in the test process.
+//! program is built, so the tests run in the test process, except the two
+//! that make a session (`process_file_changes`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
+use ts_goport::ls::lsutil::UserPreferences;
 use ts_goport::lsp::lsproto;
 use ts_goport::project::{
-    AutoImportBuilderFS, CachedDirectory, CachedFile, FileBase, FileChangeSummary, FileContent,
-    FileHandle, FileHandleSource, FileSource, LayeredFileSystem, Overlay, RealpathAliasSet,
-    SnapshotFS, SnapshotFSBuilder, layer_overlay_file_system, new_cached_file,
-    new_cached_file_handle, new_overlay_fs, new_snapshot_fs_builder_from_source, new_source_fs,
+    AutoImportBuilderFS, CachedDirectory, CachedFile, ConfigFileRegistry, FileBase,
+    FileChangeSummary, FileContent, FileHandle, FileHandleSource, FileSource, LayeredFileSystem,
+    Overlay, RealpathAliasSet, SnapshotFS, SnapshotFSBuilder, layer_overlay_file_system,
+    new_cached_file, new_cached_file_handle, new_overlay_fs, new_snapshot_fs_builder_from_source,
+    new_source_fs,
 };
 
-use super::util::uri;
+use super::projecttestutil::files;
+use super::util::{bare_session, uri};
 use crate::support::vfstest::{self, MapFile};
 
 type CacheFiles = FxHashMap<Path, Rc<RefCell<CachedFile>>>;
@@ -28,12 +32,12 @@ type Aliases = FxHashMap<Path, Rc<RefCell<RealpathAliasSet>>>;
 type Overlays = IndexMap<Path, Rc<Overlay>>;
 
 fn p(s: &str) -> Path {
-    Path(s.to_string())
+    Path::from(s.to_string())
 }
 
 // Go: snapshotfs_test.go:18 toPath
 fn to_path() -> Rc<dyn Fn(&str) -> Path> {
-    Rc::new(|file_name: &str| Path(file_name.to_string()))
+    Rc::new(|file_name: &str| Path::from(file_name.to_string()))
 }
 
 fn text_fs(entries: &[(&str, &str)], case_sensitive: bool) -> Rc<dyn Fs> {
@@ -48,7 +52,7 @@ fn text(s: &str) -> MapFile {
     MapFile::from(s)
 }
 
-// Go: snapshotfs_test.go:17 newSnapshotFSBuilder (ts#64291: a test helper)
+// Go: snapshotfs_test.go:18 newSnapshotFSBuilder (ts#64291: a test helper)
 /// Go `newSnapshotFSBuilder(fs, prevOverlays{}, overlays, cacheFiles, cacheDirectories, aliases, UTF16, toPath)`:
 /// layers the overlays over `fs`. The maps are new (owned) or shared with a
 /// previous snapshot (`Rc`).
@@ -265,7 +269,7 @@ fn alias_has(aliases: &Aliases, realpath: &str, symlink: &str) -> bool {
 // TestSnapshotFSBuilder
 // ---------------------------------------------------------------------------
 
-// Go: snapshotfs_test.go:22 TestSnapshotFSBuilder/builds directory tree on file add
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/builds directory tree on file add
 #[test]
 fn builder_builds_directory_tree_on_file_add() {
     let b = empty_builder(text_fs(&[("/src/foo.ts", "const foo = 1;")], false));
@@ -298,7 +302,7 @@ fn builder_builds_directory_tree_on_file_add() {
     );
 }
 
-// Go: snapshotfs_test.go:62 TestSnapshotFSBuilder/builds nested directory tree
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/builds nested directory tree
 #[test]
 fn builder_builds_nested_directory_tree() {
     let b = empty_builder(text_fs(
@@ -322,7 +326,7 @@ fn builder_builds_nested_directory_tree() {
     assert!(dir_has(d, "/", "/src"));
 }
 
-// Go: snapshotfs_test.go:97 TestSnapshotFSBuilder/removes directory entries on file delete
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/removes directory entries on file delete
 #[test]
 fn builder_removes_directory_entries_on_file_delete() {
     let b = builder(
@@ -359,7 +363,7 @@ fn builder_removes_directory_entries_on_file_delete() {
     );
 }
 
-// Go: snapshotfs_test.go:147 TestSnapshotFSBuilder/removes only empty directories on file delete
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/removes only empty directories on file delete
 #[test]
 fn builder_removes_only_empty_directories_on_file_delete() {
     let b = builder(
@@ -425,7 +429,7 @@ fn builder_removes_only_empty_directories_on_file_delete() {
     );
 }
 
-// Go: snapshotfs_test.go:211 TestSnapshotFSBuilder/adds file to existing directory
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/adds file to existing directory
 #[test]
 fn builder_adds_file_to_existing_directory() {
     let b = builder(
@@ -462,7 +466,7 @@ fn builder_adds_file_to_existing_directory() {
     );
 }
 
-// Go: snapshotfs_test.go:257 TestSnapshotFSBuilder/no change when no files added or deleted
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/no change when no files added or deleted
 #[test]
 fn builder_no_change_when_no_files_added_or_deleted() {
     let b = builder(
@@ -484,7 +488,7 @@ fn builder_no_change_when_no_files_added_or_deleted() {
     assert!(dir_has(&snapshot.cache_directories, "/src", "/src/foo.ts"));
 }
 
-// Go: snapshotfs_test.go:355 TestSnapshotFSBuilder/overlay files are returned over disk files
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/overlay files are returned over disk files
 #[test]
 fn builder_overlay_files_are_returned_over_disk_files() {
     let b = builder(
@@ -499,7 +503,7 @@ fn builder_overlay_files_are_returned_over_disk_files() {
     assert_eq!(file_content(b.get_file("/src/foo.ts")), "const foo = 999;");
 }
 
-// Go: snapshotfs_test.go:325 TestSnapshotFSBuilder/multiple files added and deleted in single cycle
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/multiple files added and deleted in single cycle
 #[test]
 fn builder_multiple_files_added_and_deleted_in_single_cycle() {
     let b = builder(
@@ -594,7 +598,7 @@ fn builder_multiple_files_added_and_deleted_in_single_cycle() {
     assert!(!dir_has(d, "/", "/other"), "root should not contain /other");
 }
 
-// Go: snapshotfs_test.go:484 TestSnapshotFSBuilder/overlay directories are computed from overlays
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/overlay directories are computed from overlays
 #[test]
 fn builder_overlay_directories_are_computed_from_overlays() {
     let b = builder(
@@ -632,7 +636,7 @@ fn builder_overlay_directories_are_computed_from_overlays() {
     );
 }
 
-// Go: snapshotfs_test.go:470 TestSnapshotFSBuilder/GetAccessibleEntries combines disk and overlay
+// Go: snapshotfs_test.go:73 TestSnapshotFSBuilder/GetAccessibleEntries combines disk and overlay
 #[test]
 fn builder_get_accessible_entries_combines_disk_and_overlay() {
     let b = builder(
@@ -683,7 +687,7 @@ fn snapshot_fs(
     })
 }
 
-// Go: snapshotfs_test.go:508 TestSnapshotFS/GetFile returns overlay file
+// Go: snapshotfs_test.go:581 TestSnapshotFS/GetFile returns overlay file
 #[test]
 fn snapshot_fs_get_file_returns_overlay_file() {
     let s = snapshot_fs(
@@ -695,7 +699,7 @@ fn snapshot_fs_get_file_returns_overlay_file() {
     assert_eq!(file_content(s.get_file("/src/foo.ts")), "overlay content");
 }
 
-// Go: snapshotfs_test.go:534 TestSnapshotFS/GetFile returns disk file when not in overlay
+// Go: snapshotfs_test.go:581 TestSnapshotFS/GetFile returns disk file when not in overlay
 #[test]
 fn snapshot_fs_get_file_returns_disk_file_when_not_in_overlay() {
     let s = snapshot_fs(
@@ -707,7 +711,7 @@ fn snapshot_fs_get_file_returns_disk_file_when_not_in_overlay() {
     assert_eq!(file_content(s.get_file("/src/foo.ts")), "disk content");
 }
 
-// Go: snapshotfs_test.go:558 TestSnapshotFS/GetFile reads from fs when not cached
+// Go: snapshotfs_test.go:581 TestSnapshotFS/GetFile reads from fs when not cached
 #[test]
 fn snapshot_fs_get_file_reads_from_fs_when_not_cached() {
     let s = snapshot_fs(
@@ -719,7 +723,7 @@ fn snapshot_fs_get_file_reads_from_fs_when_not_cached() {
     assert_eq!(file_content(s.get_file("/src/foo.ts")), "fs content");
 }
 
-// Go: snapshotfs_test.go:578 TestSnapshotFS/GetFile returns nil for non-existent file
+// Go: snapshotfs_test.go:581 TestSnapshotFS/GetFile returns nil for non-existent file
 #[test]
 fn snapshot_fs_get_file_returns_nil_for_non_existent_file() {
     let s = snapshot_fs(
@@ -734,7 +738,7 @@ fn snapshot_fs_get_file_returns_nil_for_non_existent_file() {
     );
 }
 
-// Go: snapshotfs_test.go:685 TestSnapshotFS/isOpenFile returns true for overlays
+// Go: snapshotfs_test.go:581 TestSnapshotFS/isOpenFile returns true for overlays
 #[test]
 fn snapshot_fs_is_open_file_returns_true_for_overlays() {
     // ts#64291: the overlay file system answers it.
@@ -757,7 +761,7 @@ fn snapshot_fs_is_open_file_returns_true_for_overlays() {
     );
 }
 
-// Go: snapshotfs_test.go:618 TestSnapshotFS/GetFileByPath uses provided path
+// Go: snapshotfs_test.go:581 TestSnapshotFS/GetFileByPath uses provided path
 #[test]
 fn snapshot_fs_get_file_by_path_uses_provided_path() {
     let s = snapshot_fs(
@@ -773,7 +777,7 @@ fn snapshot_fs_get_file_by_path_uses_provided_path() {
     );
 }
 
-// Go: snapshotfs_test.go:724 TestSnapshotFS/GetAccessibleEntries combines disk and overlay directories
+// Go: snapshotfs_test.go:581 TestSnapshotFS/GetAccessibleEntries combines disk and overlay directories
 #[test]
 fn snapshot_fs_get_accessible_entries_combines_disk_and_overlay_directories() {
     let s = snapshot_fs(
@@ -812,7 +816,7 @@ fn plain_snapshot(entries: &[(&str, &str)]) -> Rc<SnapshotFS> {
     )
 }
 
-// Go: snapshotfs_test.go:698 TestSourceFS/tracks files when tracking enabled
+// Go: snapshotfs_test.go:742 TestSourceFS/tracks files when tracking enabled
 #[test]
 fn source_fs_tracks_files_when_tracking_enabled() {
     let snapshot = plain_snapshot(&[("/src/foo.ts", "content")]);
@@ -828,7 +832,7 @@ fn source_fs_tracks_files_when_tracking_enabled() {
     assert!(source_fs.seen_file(&p("/src/foo.ts")));
 }
 
-// Go: snapshotfs_test.go:726 TestSourceFS/does not track files when tracking disabled
+// Go: snapshotfs_test.go:742 TestSourceFS/does not track files when tracking disabled
 #[test]
 fn source_fs_does_not_track_files_when_tracking_disabled() {
     let snapshot = plain_snapshot(&[("/src/foo.ts", "content")]);
@@ -841,7 +845,7 @@ fn source_fs_does_not_track_files_when_tracking_disabled() {
     assert!(!source_fs.seen_file(&p("/src/foo.ts")));
 }
 
-// Go: snapshotfs_test.go:751 TestSourceFS/DisableTracking stops tracking
+// Go: snapshotfs_test.go:742 TestSourceFS/DisableTracking stops tracking
 #[test]
 fn source_fs_disable_tracking_stops_tracking() {
     let snapshot = plain_snapshot(&[("/src/foo.ts", "content"), ("/src/bar.ts", "content")]);
@@ -859,29 +863,7 @@ fn source_fs_disable_tracking_stops_tracking() {
     assert!(!source_fs.seen_file(&p("/src/bar.ts")));
 }
 
-// PORT: not in Go. `SourceFS::without_tracking` (H3) tracks no read in
-// its callback, and the tracking comes back after it, also when the
-// callback panics.
-#[test]
-fn source_fs_without_tracking_restores_tracking_after_a_panic() {
-    let snapshot = plain_snapshot(&[("/src/foo.ts", "content"), ("/src/bar.ts", "content")]);
-    let source_fs = new_source_fs(true /* tracking */, snapshot, to_path());
-
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        source_fs.without_tracking(|| {
-            source_fs.get_file("/src/foo.ts");
-            panic!("the callback panics");
-        })
-    }));
-    assert!(caught.is_err());
-    assert!(!source_fs.seen_file(&p("/src/foo.ts")));
-
-    // The tracking is on again.
-    source_fs.get_file("/src/bar.ts");
-    assert!(source_fs.seen_file(&p("/src/bar.ts")));
-}
-
-// Go: snapshotfs_test.go:781 TestSourceFS/FileExists returns true for files in source
+// Go: snapshotfs_test.go:742 TestSourceFS/FileExists returns true for files in source
 #[test]
 fn source_fs_file_exists_returns_true_for_files_in_source() {
     let snapshot = plain_snapshot(&[("/src/foo.ts", "content")]);
@@ -891,7 +873,7 @@ fn source_fs_file_exists_returns_true_for_files_in_source() {
     assert!(!Fs::file_exists(&*source_fs, "/src/nonexistent.ts"));
 }
 
-// Go: snapshotfs_test.go:802 TestSourceFS/ReadFile returns content for files in source
+// Go: snapshotfs_test.go:742 TestSourceFS/ReadFile returns content for files in source
 #[test]
 fn source_fs_read_file_returns_content_for_files_in_source() {
     let snapshot = plain_snapshot(&[("/src/foo.ts", "file content")]);
@@ -909,7 +891,7 @@ fn source_fs_read_file_returns_content_for_files_in_source() {
 // TestAutoImportBuilderFS
 // ---------------------------------------------------------------------------
 
-// Go: snapshotfs_test.go:842 TestAutoImportBuilderFS/symlink cache mismatch: file cached at symlink path, missed at realpath after deletion
+// Go: snapshotfs_test.go:865 TestAutoImportBuilderFS/symlink cache mismatch: file cached at symlink path, missed at realpath after deletion
 #[test]
 fn auto_import_builder_fs_symlink_cache_mismatch() {
     // Create a VFS with a real file and a symlinked directory pointing to it.
@@ -958,7 +940,7 @@ fn auto_import_builder_fs_symlink_cache_mismatch() {
 // TestRealpathAliasLifecycle
 // ---------------------------------------------------------------------------
 
-// Go: snapshotfs_test.go:901 TestRealpathAliasLifecycle/alias recorded when reading symlinked node_modules file
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/alias recorded when reading symlinked node_modules file
 #[test]
 fn alias_recorded_when_reading_symlinked_node_modules_file() {
     let b = empty_builder(any_fs(
@@ -1019,7 +1001,7 @@ fn alias_recorded_when_reading_symlinked_node_modules_file() {
     );
 }
 
-// Go: snapshotfs_test.go:942 TestRealpathAliasLifecycle/no alias recorded for files outside node_modules
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/no alias recorded for files outside node_modules
 #[test]
 fn no_alias_recorded_for_files_outside_node_modules() {
     let b = empty_builder(any_fs(
@@ -1064,7 +1046,7 @@ fn next_builder(fs: Rc<dyn Fs>, prev: &SnapshotFS) -> Rc<SnapshotFSBuilder> {
     )
 }
 
-// Go: snapshotfs_test.go:967 TestRealpathAliasLifecycle/aliases carried over across snapshots
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/aliases carried over across snapshots
 #[test]
 fn aliases_carried_over_across_snapshots() {
     let test_fs = mylib_fs(Vec::new());
@@ -1092,7 +1074,7 @@ fn aliases_carried_over_across_snapshots() {
     ));
 }
 
-// Go: snapshotfs_test.go:1007 TestRealpathAliasLifecycle/alias pruned when symlinked file is deleted
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/alias pruned when symlinked file is deleted
 #[test]
 fn alias_pruned_when_symlinked_file_is_deleted() {
     let test_fs = mylib_fs(vec![(
@@ -1155,7 +1137,7 @@ fn two_symlink_fs() -> Rc<dyn Fs> {
     )])
 }
 
-// Go: snapshotfs_test.go:1066 TestRealpathAliasLifecycle/multiple symlinks to same realpath
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/multiple symlinks to same realpath
 #[test]
 fn multiple_symlinks_to_same_realpath() {
     let b = empty_builder(two_symlink_fs());
@@ -1189,7 +1171,7 @@ fn multiple_symlinks_to_same_realpath() {
     ));
 }
 
-// Go: snapshotfs_test.go:1099 TestRealpathAliasLifecycle/multiple symlinks pruned individually
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/multiple symlinks pruned individually
 #[test]
 fn multiple_symlinks_pruned_individually() {
     let test_fs = two_symlink_fs();
@@ -1229,7 +1211,7 @@ fn multiple_symlinks_pruned_individually() {
     );
 }
 
-// Go: snapshotfs_test.go:1145 TestRealpathAliasLifecycle/expandRealpathAliases expands change events
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/expandRealpathAliases expands change events
 #[test]
 fn expand_realpath_aliases_expands_change_events() {
     let b = empty_builder(mylib_fs(Vec::new()));
@@ -1240,6 +1222,9 @@ fn expand_realpath_aliases_expands_change_events() {
     let mut change = FileChangeSummary::default();
     change
         .changed
+        .insert(uri("file:///packages/mylib/package.json"));
+    change
+        .disk_changed
         .insert(uri("file:///packages/mylib/package.json"));
 
     let expanded = snapshot.expand_realpath_aliases(change);
@@ -1257,9 +1242,21 @@ fn expand_realpath_aliases_expands_change_events() {
             .contains(&uri("file:///project/node_modules/mylib/package.json")),
         "symlink event should be added"
     );
+    assert!(
+        expanded
+            .disk_changed
+            .contains(&uri("file:///packages/mylib/package.json")),
+        "original disk event should remain"
+    );
+    assert!(
+        expanded
+            .disk_changed
+            .contains(&uri("file:///project/node_modules/mylib/package.json")),
+        "symlink disk event should be added"
+    );
 }
 
-// Go: snapshotfs_test.go:1176 TestRealpathAliasLifecycle/expandRealpathAliases expands delete events
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/expandRealpathAliases expands delete events
 #[test]
 fn expand_realpath_aliases_expands_delete_events() {
     let b = empty_builder(mylib_fs(Vec::new()));
@@ -1282,7 +1279,61 @@ fn expand_realpath_aliases_expands_delete_events() {
     );
 }
 
-// Go: snapshotfs_test.go:1205 TestRealpathAliasLifecycle/expandRealpathAliases is a no-op with no aliases
+/// Go `(&Snapshot{fs, ProjectCollection: &ProjectCollection{}, ConfigFileRegistry:
+/// &ConfigFileRegistry{}}).processFileChanges(builder, change, nil, nil, nil, nil)`.
+/// PORT: a snapshot has a host, so it comes from an empty session.
+fn process_file_changes(
+    fs: Rc<SnapshotFS>,
+    builder: &Rc<SnapshotFSBuilder>,
+    change: FileChangeSummary,
+) -> FileChangeSummary {
+    let session = bare_session(files(&[]));
+    let snapshot = session.snapshot_host.new_snapshot(
+        1,
+        fs,
+        Rc::new(ConfigFileRegistry::default()),
+        None,
+        UserPreferences::default(),
+        None,
+        None,
+    );
+    snapshot.process_file_changes(
+        builder,
+        change,
+        &None,
+        None,
+        &Overlays::default(),
+        &Overlays::default(),
+    )
+}
+
+child_test! {
+    // Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/directory delete invalidates cached realpath and alias
+    // PORT: Go writes the caches and the aliases as literals; here a first
+    // builder reads both names of the file.
+    fn directory_delete_invalidates_cached_realpath_and_alias() {
+        const REALPATH: &str = "/packages/mylib/package.json";
+        const ALIAS_PATH: &str = "/project/node_modules/mylib/package.json";
+        let first = empty_builder(mylib_fs(Vec::new()));
+        first.get_file(REALPATH).expect("the real file");
+        first.get_file(ALIAS_PATH).expect("the alias");
+        let (snapshot_fs, _) = first.finalize();
+        assert!(alias_has(&snapshot_fs.node_modules_realpath_aliases, REALPATH, ALIAS_PATH));
+
+        let builder = next_builder(text_fs(&[], false), &snapshot_fs);
+        let mut change = FileChangeSummary::default();
+        change.deleted.insert(uri("file:///packages/mylib"));
+
+        let change = process_file_changes(snapshot_fs, &builder, change);
+
+        for name in [REALPATH, ALIAS_PATH] {
+            assert!(change.deleted.contains(&uri(&format!("file://{name}"))), "{name}");
+            assert!(!builder.cache_files.load(&p(name)).1, "{name}");
+        }
+    }
+}
+
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/expandRealpathAliases is a no-op with no aliases
 // PORT: Go leaves the other SnapshotFS fields nil; they are empty here.
 #[test]
 fn expand_realpath_aliases_is_a_no_op_with_no_aliases() {
@@ -1296,7 +1347,49 @@ fn expand_realpath_aliases_is_a_no_op_with_no_aliases() {
     assert!(expanded.changed.contains(&uri("file:///some/file.ts")));
 }
 
-// Go: snapshotfs_test.go:1267 TestRealpathAliasLifecycle/markDirtyFiles invalidates symlinked file via realpath event
+child_test! {
+    // Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/created cache expansion does not change excessive event classification
+    fn created_cache_expansion_does_not_change_excessive_event_classification() {
+        let mut entries: Vec<(String, MapFile)> = (0..1001)
+            .map(|i| (format!("/packages/pkg/file{i}.ts"), text("export {}")))
+            .collect();
+        entries.push((
+            "/project/node_modules/pkg".to_string(),
+            vfstest::symlink("/packages/pkg"),
+        ));
+        entries.push(("/project/src/index.ts".to_string(), text("export {}")));
+        let test_fs = vfstest::from_map(entries, true);
+        let builder1 = empty_builder(test_fs.clone());
+        for i in 0..1001 {
+            assert!(
+                builder1
+                    .get_file(&format!("/project/node_modules/pkg/file{i}.ts"))
+                    .is_some()
+            );
+        }
+        assert!(builder1.get_file("/project/src/index.ts").is_some());
+        let (snapshot1, _) = builder1.finalize();
+
+        test_fs.remove("/packages/pkg").unwrap();
+        test_fs.write_file("/packages/pkg", "replacement file").unwrap();
+        let builder2 = next_builder(test_fs, &snapshot1);
+        let mut change = FileChangeSummary {
+            includes_watch_change_outside_node_modules: true,
+            ..Default::default()
+        };
+        change.created.insert(uri("file:///packages/pkg"));
+
+        let change = process_file_changes(snapshot1, &builder2, change);
+
+        assert!(change.has_excessive_watch_events());
+        assert!(
+            builder2.cache_files.load(&p("/project/src/index.ts")).1,
+            "the original event batch should use the normal path"
+        );
+    }
+}
+
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/markDirtyFiles invalidates symlinked file via realpath event
 #[test]
 fn mark_dirty_files_invalidates_symlinked_file_via_realpath_event() {
     let test_fs = any_fs(
@@ -1360,7 +1453,119 @@ fn mark_dirty_files_invalidates_symlinked_file_via_realpath_event() {
     );
 }
 
-// Go: snapshotfs_test.go:1280 TestRealpathAliasLifecycle/alias clone isolation between snapshots
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/created realpath events reload cached symlink alias
+#[test]
+fn created_realpath_events_reload_cached_symlink_alias() {
+    const ALIAS: &str = "/project/node_modules/mylib/package.json";
+    const REAL: &str = "/packages/mylib/package.json";
+    let alias_uri = uri(&format!("file://{ALIAS}"));
+    let test_fs = any_fs(
+        vec![
+            (
+                "/project/node_modules/mylib",
+                vfstest::symlink("/packages/mylib"),
+            ),
+            (REAL, text(r#"{"name": "mylib", "main": "index.js"}"#)),
+        ],
+        false,
+    );
+
+    let builder1 = empty_builder(test_fs.clone());
+    assert!(builder1.get_file(ALIAS).is_some());
+    let (snapshot1, _) = builder1.finalize();
+
+    test_fs.write_file(REAL, r#"{"name": "mylib"}"#).unwrap();
+
+    let builder2 = next_builder(test_fs.clone(), &snapshot1);
+    let mut change = FileChangeSummary::default();
+    change.created.insert(uri("file:///packages/mylib"));
+
+    let change = snapshot1.expand_realpath_aliases(change);
+    assert!(change.created.contains(&alias_uri));
+    let change = builder2.mark_dirty_files(change);
+    assert!(change.created.contains(&alias_uri));
+
+    assert_eq!(
+        file_content(builder2.get_file(ALIAS)),
+        r#"{"name": "mylib"}"#
+    );
+
+    let (snapshot2, _) = builder2.finalize();
+    test_fs.write_file(REAL, r#"{"name": "updated"}"#).unwrap();
+
+    let builder3 = next_builder(test_fs, &snapshot2);
+    let mut excessive_change = FileChangeSummary {
+        includes_watch_change_outside_node_modules: true,
+        ..Default::default()
+    };
+    for i in 0..1001 {
+        excessive_change
+            .created
+            .insert(uri(&format!("file:///generated/file{i}.ts")));
+    }
+    excessive_change
+        .created
+        .insert(uri("file:///packages/mylib"));
+    assert!(excessive_change.has_excessive_watch_events());
+    let excessive_change = snapshot2.expand_realpath_aliases(excessive_change);
+    assert!(excessive_change.created.contains(&alias_uri));
+    assert!(builder3.watch_changes_overlap_cache(
+        &excessive_change,
+        &IndexMap::default(),
+        &IndexMap::default()
+    ));
+
+    builder3.invalidate_cache();
+    assert_eq!(
+        file_content(builder3.get_file(ALIAS)),
+        r#"{"name": "updated"}"#
+    );
+}
+
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/markDirtyFiles invalidates existing cached file on created event
+#[test]
+fn mark_dirty_files_invalidates_existing_cached_file_on_created_event() {
+    const HELPER: &str = "/project/src/helper.ts";
+    const HELPER_URI: &str = "file:///project/src/helper.ts";
+    let test_fs = text_fs(&[(HELPER, "export const other = 1;")], true);
+
+    // Build first snapshot — read the file.
+    let builder1 = empty_builder(test_fs.clone());
+    assert_eq!(
+        file_content(builder1.get_file(HELPER)),
+        "export const other = 1;"
+    );
+    let (snapshot1, _) = builder1.finalize();
+
+    // Modify the file on disk (e.g. via atomic save rename).
+    test_fs
+        .write_file(HELPER, "export const thing = 1;")
+        .unwrap();
+
+    // Build second snapshot — simulate Created event.
+    let builder2 = next_builder(test_fs, &snapshot1);
+
+    let mut change = FileChangeSummary::default();
+    change.created.insert(uri(HELPER_URI));
+
+    let change = builder2.mark_dirty_files(change);
+    assert!(change.created.contains(&uri(HELPER_URI)));
+
+    // Reading the file should return the updated content.
+    assert_eq!(
+        file_content(builder2.get_file(HELPER)),
+        "export const thing = 1;"
+    );
+
+    let (snapshot2, _) = builder2.finalize();
+    let file = snapshot2
+        .cache_files
+        .get(&p(HELPER))
+        .expect("file should still be in cacheFiles");
+    assert_eq!(file.content(), "export const thing = 1;");
+}
+
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/alias clone isolation between snapshots
 #[test]
 fn alias_clone_isolation_between_snapshots() {
     let test_fs = mylib_fs(vec![
@@ -1410,7 +1615,7 @@ fn alias_clone_isolation_between_snapshots() {
     );
 }
 
-// Go: snapshotfs_test.go:1330 TestRealpathAliasLifecycle/adding symlink to inherited realpath key does not mutate previous snapshot
+// Go: snapshotfs_test.go:926 TestRealpathAliasLifecycle/adding symlink to inherited realpath key does not mutate previous snapshot
 #[test]
 fn adding_symlink_to_inherited_realpath_key_does_not_mutate_previous_snapshot() {
     let test_fs = two_symlink_fs();
@@ -1477,7 +1682,7 @@ fn adding_symlink_to_inherited_realpath_key_does_not_mutate_previous_snapshot() 
 // TestExpandAndFilterWatchEvents
 // ---------------------------------------------------------------------------
 
-// Go: snapshotfs_test.go:1408 TestExpandAndFilterWatchEvents/preserves node_modules directory deletion even when untracked
+// Go: snapshotfs_test.go:1628 TestExpandAndFilterWatchEvents/preserves node_modules directory deletion even when untracked
 #[test]
 fn preserves_node_modules_directory_deletion_even_when_untracked() {
     let b = empty_builder(text_fs(
@@ -1498,7 +1703,7 @@ fn preserves_node_modules_directory_deletion_even_when_untracked() {
     );
 }
 
-// Go: snapshotfs_test.go:1425 TestExpandAndFilterWatchEvents/preserves deletion of a package directory inside node_modules
+// Go: snapshotfs_test.go:1628 TestExpandAndFilterWatchEvents/preserves deletion of a package directory inside node_modules
 #[test]
 fn preserves_deletion_of_a_package_directory_inside_node_modules() {
     let b = empty_builder(text_fs(
@@ -1521,7 +1726,7 @@ fn preserves_deletion_of_a_package_directory_inside_node_modules() {
     );
 }
 
-// Go: snapshotfs_test.go:1439 TestExpandAndFilterWatchEvents/drops irrelevant untracked deletion outside node_modules
+// Go: snapshotfs_test.go:1628 TestExpandAndFilterWatchEvents/drops irrelevant untracked deletion outside node_modules
 #[test]
 fn drops_irrelevant_untracked_deletion_outside_node_modules() {
     let b = empty_builder(text_fs(
@@ -1541,7 +1746,7 @@ fn drops_irrelevant_untracked_deletion_outside_node_modules() {
     );
 }
 
-// Go: snapshotfs_test.go:1500 TestExpandAndFilterWatchEvents/preserves exact content mapper dependencies (tsgo#4712)
+// Go: snapshotfs_test.go:1628 TestExpandAndFilterWatchEvents/preserves exact content mapper dependencies (tsgo#4712)
 #[test]
 fn preserves_exact_content_mapper_dependencies() {
     let b = empty_builder(text_fs(
@@ -1572,7 +1777,7 @@ fn preserves_exact_content_mapper_dependencies() {
     );
 }
 
-// Go: snapshotfs_test.go:1453 TestExpandAndFilterWatchEvents/expands tracked directory deletion into file deletions
+// Go: snapshotfs_test.go:1628 TestExpandAndFilterWatchEvents/expands tracked directory deletion into file deletions
 #[test]
 fn expands_tracked_directory_deletion_into_file_deletions() {
     let b = builder(
@@ -1604,8 +1809,10 @@ fn expands_tracked_directory_deletion_into_file_deletions() {
 // PORT: no Go counterpart (editfuzz2 R1). Go ranges over a small directory
 // map, which gives a rotation of its insertion order. The port keeps
 // insertion order: the open files of a directory come in the order they
-// were opened, and its cached files in the order they were read. The order
-// of the path hashes gave orders that Go never gives.
+// were opened. The order of the path hashes gave orders that Go never gives.
+// Go adds the files that it read in the random order of a sync map
+// (`Finalize`, dirty/syncmap.go:322). Here they come in the order of their
+// names, not in the order in which the parse workers read them.
 #[test]
 fn accessible_entries_keep_the_open_order_and_the_read_order() {
     let names: Vec<String> = [5, 2, 7, 1, 8, 3, 6, 4]
@@ -1632,5 +1839,7 @@ fn accessible_entries_keep_the_open_order_and_the_read_order() {
         assert!(read.get_file(path).is_some());
     }
     let (snapshot, _) = read.finalize();
-    assert_eq!(snapshot.get_accessible_entries("/src").files, names);
+    let mut sorted = names;
+    sorted.sort();
+    assert_eq!(snapshot.get_accessible_entries("/src").files, sorted);
 }

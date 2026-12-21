@@ -328,7 +328,7 @@ pub fn root_length(p: &str) -> i32 {
 
 // Go: internal.go:30 SplitPath
 pub fn split_path(p: &str) -> (String, String) {
-    let p: String = normalize_path(p).into();
+    let p = normalize_path_cow(p);
     let l = root_length(&p) as usize;
     let root_name = p[..l].to_string();
     let rest: String = remove_trailing_directory_separator(&p[l..]).into();
@@ -410,7 +410,7 @@ impl Common {
 
             if entry_type.intersects(FileMode::SYMLINK) {
                 // Easy case; UNIX-like system will clearly mark symlinks.
-                if let Some(stat) = self.stat(&format!("{}/{}", path, entry.name())) {
+                if let Some(stat) = self.stat(&resolve_directory(path, entry.name())) {
                     add_to_result(&mut result, entry.name, stat.mode(), true);
                 }
                 continue;
@@ -420,7 +420,7 @@ impl Common {
                 if let Some(is_reparse_point) = self.is_reparse_point {
                     // Could be a Windows junction or other reparse point.
                     // Check using the OS-specific helper.
-                    let full_path = format!("{}/{}", path, entry.name());
+                    let full_path = resolve_directory(path, entry.name());
                     if is_reparse_point(&full_path) {
                         if let Some(stat) = self.stat(&full_path) {
                             add_to_result(&mut result, entry.name, stat.mode(), true);
@@ -475,12 +475,12 @@ impl Common {
     }
 }
 
-// Go: internal.go:158 decodeBytes
+// Go: internal.go:159 decodeBytes
 // PORT: takes the bytes instead of a Go string that holds them. Go returns
 // the bytes unchanged, so a Go string can hold invalid UTF-8. A Rust String
 // cannot, so the text is the port form of the Go string
 // (`scanner_util::go_string_from_bytes`, see `scanner_util::GO_STRING_MARKER`).
-fn decode_bytes(mut s: Vec<u8>) -> (String, bool) {
+pub(super) fn decode_bytes(mut s: Vec<u8>) -> (String, bool) {
     if s.len() >= 2 {
         match [s[0], s[1]] {
             [0xFF, 0xFE] => {
@@ -505,7 +505,7 @@ fn decode_bytes(mut s: Vec<u8>) -> (String, bool) {
     (crate::scanner_util::go_string_from_bytes(s), true)
 }
 
-// Go: internal.go:176 decodeUtf16
+// Go: internal.go:177 decodeUtf16
 // PORT: `order binary.ByteOrder` is `big_endian`. Go `binary.Read` reads
 // len(s)/2 values and ignores an odd last byte; it cannot fail here.
 // `utf16.Decode` replaces unpaired surrogates with U+FFFD, like

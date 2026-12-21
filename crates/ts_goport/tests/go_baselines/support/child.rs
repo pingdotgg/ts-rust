@@ -197,6 +197,7 @@ fn sys_from_state(state: SysState, mode: SysMode) -> TestSys {
                 .map(|libs| libs.into_iter().collect::<FxHashSet<String>>()),
         )),
         written_files: Arc::new(Mutex::new(state.written_files.into_iter().collect())),
+        observer: Arc::default(),
     };
     let mut sys = TestSys::new(
         shared,
@@ -665,11 +666,33 @@ pub fn command_line_in_process(
 /// process, which must be a child process of its own (see
 /// `run_test_in_child`): it installs the OS override for the new system.
 pub fn new_in_process_test_sys(input: &TscInput) -> Rc<TestSys> {
-    let state = export_state(&new_test_sys(input, false));
-    let sys = Rc::new(sys_from_state(state, SysMode::Child));
+    in_process_test_sys(&new_test_sys(input, false))
+}
+
+/// The state of `sys` as a test system for this process (see
+/// `new_in_process_test_sys`). Commands that ran in children of their own
+/// can come before it.
+pub fn in_process_test_sys(sys: &TestSys) -> Rc<TestSys> {
+    let sys = Rc::new(sys_from_state(export_state(sys), SysMode::Child));
     install_override(sys.shared(), sys.get_current_directory());
     sys
 }
+
+/// Defines a test for each `name => expression`. Each test runs the
+/// expression in a child process of its own (`run_test_in_child`). Go runs
+/// them as subtests.
+macro_rules! tests_in_child {
+    ($($name:ident => $body:expr),* $(,)?) => {$(
+        #[test]
+        fn $name() {
+            // The name of a test does not have the name of the crate.
+            let path = concat!(module_path!(), "::", stringify!($name));
+            let (_, test) = path.split_once("::").expect("the path of a test");
+            $crate::support::child::run_test_in_child(test, || $body);
+        }
+    )*};
+}
+pub(crate) use tests_in_child;
 
 /// Runs `body` in a child process of its own (this test binary again,
 /// test `test`, the libtest name of the calling test) and fails when that
@@ -1049,7 +1072,7 @@ pub fn command_child_entry() {
             apply_child_state(&sys, state);
 
             sys.mock_watch_backend().send_changed_paths(&changes);
-            watcher.do_cycle();
+            watcher.do_cycle(&context::background());
 
             let mut enc = Enc::default();
             enc.buf.extend_from_slice(WATCH_RESPONSE_MAGIC);

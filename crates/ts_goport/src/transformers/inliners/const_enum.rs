@@ -1,57 +1,42 @@
 //! Port of `transformers/inliners/constenum.go`.
 
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, Transformer, TransformerBox, TransformerVisit,
-};
-use crate::transformers::tstransforms::TxVisit;
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 // Go: transformers/inliners/constenum.go:15 ConstEnumInliningTransformer
-pub struct ConstEnumInliningTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct ConstEnumInliningTransformer<'a> {
+    emit_context: &'a EmitContext,
     compiler_options: &'static CompilerOptions,
-    current_source_file: Node,
     emit_resolver: Rc<dyn EmitResolver>,
 }
 
 // Go: transformers/inliners/constenum.go:22 NewConstEnumInliningTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_const_enum_inlining_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_const_enum_inlining_transformer<'a>(
+    opt: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context.clone();
+    let emit_context = opt.context;
     if compiler_options.get_isolated_modules() {
         crate::gostd::debug::fail("const enums are not inlined under isolated modules");
     }
     let tx = ConstEnumInliningTransformer {
         emit_context,
         compiler_options,
-        current_source_file: Node::NIL,
         emit_resolver: opt.emit_resolver.clone(),
     };
     Some(Box::new(tx))
 }
 
-impl Transformer for ConstEnumInliningTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(ConstEnumInliningTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for ConstEnumInliningTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl ConstEnumInliningTransformer<'_> {
     // Go: transformers/inliners/constenum.go:32 ConstEnumInliningTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
-                let ec = self.emit_context.clone();
+                let ec = self.emit_context;
                 let f = ec.factory();
                 let parse = ec.parse_node(node);
                 if parse.is_nil() {

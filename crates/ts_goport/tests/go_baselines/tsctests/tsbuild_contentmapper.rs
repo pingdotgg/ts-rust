@@ -26,7 +26,7 @@ fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(std::string::ToString::to_string).collect()
 }
 
-// Go: tscbuild_test.go:301 TestBuildContentMapperIdentity
+// Go: tscbuild_test.go:486 TestBuildContentMapperIdentity
 #[test]
 fn build_content_mapper_identity() {
     let inputs = vec![TscInput {
@@ -71,7 +71,7 @@ fn build_content_mapper_identity() {
     run_tsc_inputs("contentMapperIdentity", inputs, WatchFilter::NonWatch);
 }
 
-// Go: tscbuild_test.go:347 TestBuildContentMapperOptionDiagnostics
+// Go: tscbuild_test.go:532 TestBuildContentMapperOptionDiagnostics
 #[test]
 fn build_content_mapper_option_diagnostics() {
     // Verify that mapper option diagnostics are represented by the standard build

@@ -26,10 +26,10 @@ pub fn new_pipe_listener(dir: &str) -> Result<PipeListener, GoError> {
     listen_in_private_pipe_directory(dir.to_string())
 }
 
-// Go: ipc/transport_unix.go:21 newPrivatePipeListener (ts#64818)
+// Go: ipc/transport_unix.go:21 newPrivatePipeListener (ts#64818, ts#65373)
 // PORT: Go ignores the name on Unix; the directory is a new temp directory.
 pub fn new_private_pipe_listener(_name: &str) -> Result<PipeListener, GoError> {
-    let dir = match mkdir_temp("tsgo-api-") {
+    let dir = match mkdir_temp("typescript-api-") {
         Ok(dir) => dir,
         Err(err) => return Err(wrap("create private socket directory", err)),
     };
@@ -446,7 +446,7 @@ mod tests {
     use crate::ipc::transport::{new_pipe_transport, new_private_pipe_transport};
 
     // Go: ipc/transport_unix_test.go:17 privatePipeHelperEnv
-    const PRIVATE_PIPE_HELPER_ENV: &str = "TSGO_PRIVATE_PIPE_HELPER";
+    const PRIVATE_PIPE_HELPER_ENV: &str = "TS_PRIVATE_PIPE_HELPER";
     const PERMISSIONS_TEST: &str = "ipc::transport_unix::tests::test_pipe_transport_permissions";
 
     /// Go `filepath.Dir(path)` of a socket path.
@@ -461,7 +461,7 @@ mod tests {
     // Go: ipc/transport_unix_test.go:19 TestPipeTransportClosePreservesReplacement
     #[test]
     fn test_pipe_transport_close_preserves_replacement() {
-        let transport = new_private_pipe_transport("tsgo-api-test")
+        let transport = new_private_pipe_transport("typescript-api-test")
             .unwrap_or_else(|err| panic!("{}", err.error()));
         let socket_path = transport.path();
         if let Err(close_err) = transport.close() {
@@ -489,14 +489,14 @@ mod tests {
     // PORT: no Go test. Go's Close wakes an Accept that waits on another
     // goroutine (internal/poll/fd_unix.go FD.Close, `evict`): the Accept
     // fails with net.ErrClosed, and the cleanup removes the socket and its
-    // directory (bump E L5 round 2, B2).
+    // directory.
     #[test]
     fn close_ends_a_waiting_accept() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         use std::time::Duration;
 
         let transport = Arc::new(
-            new_private_pipe_transport("tsgo-api-test")
+            new_private_pipe_transport("typescript-api-test")
                 .unwrap_or_else(|err| panic!("{}", err.error())),
         );
         let socket_path = transport.path();
@@ -529,8 +529,7 @@ mod tests {
     }
 
     // PORT: no Go test. A NUL byte in the path is EINVAL in Go
-    // (`syscall.BytePtrFromString`); std fails with no errno. Go N' text:
-    // w2/l5-skeptic/probe/nul-go-Np.txt.
+    // (`syscall.BytePtrFromString`); std fails with no errno. The text is Go's.
     #[test]
     fn nul_byte_in_pipe_path_is_einval() {
         let err = new_pipe_transport("a\0b").err().expect("a NUL byte fails");
@@ -591,14 +590,17 @@ mod tests {
     fn test_pipe_transport_permissions_helper() {
         rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o002));
 
-        let transport = new_private_pipe_transport("tsgo-api-test")
+        let transport = new_private_pipe_transport("typescript-api-test")
             .unwrap_or_else(|err| panic!("{}", err.error()));
 
         let socket_path = transport.path();
         assert_mode(&dir_of(&socket_path), 0o700);
         assert_mode(&socket_path, 0o600);
 
-        let explicit_dir = path_join(&os_temp_dir(), &format!("tsgo-api-{}", std::process::id()));
+        let explicit_dir = path_join(
+            &os_temp_dir(),
+            &format!("typescript-api-{}", std::process::id()),
+        );
         let explicit_transport =
             new_pipe_transport(&explicit_dir).unwrap_or_else(|err| panic!("{}", err.error()));
         assert_mode(&explicit_dir, 0o700);

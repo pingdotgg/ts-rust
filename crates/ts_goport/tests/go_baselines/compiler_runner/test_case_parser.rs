@@ -11,7 +11,7 @@ use super::harness::get_config_name_from_file_name;
 use super::runner::SRC_FOLDER;
 use crate::tsoptions::tsoptionstest::new_vfs_parse_config_host_with_symlinks;
 
-// Go: test_case_parser.go:25 rawCompilerSettings
+// Go: test_case_parser.go:26 rawCompilerSettings
 // This maps a compiler setting to its value as written in the test file. For example, if a test file contains:
 //
 //	// @target: esnext, es2015
@@ -20,7 +20,7 @@ use crate::tsoptions::tsoptionstest::new_vfs_parse_config_host_with_symlinks;
 // PORT: a Go map; only lookups and an unordered walk read it.
 pub type RawCompilerSettings = BTreeMap<String, String>;
 
-// Go: test_case_parser.go:28 testUnit
+// Go: test_case_parser.go:29 testUnit
 // All the necessary information to turn a multi file test into useful units for later compilation
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestUnit {
@@ -28,7 +28,7 @@ pub struct TestUnit {
     pub name: String,
 }
 
-// Go: test_case_parser.go:33 testCaseContent
+// Go: test_case_parser.go:34 testCaseContent
 pub struct TestCaseContent {
     pub test_unit_data: Vec<TestUnit>,
     pub ts_config: Option<Rc<ParsedCommandLine>>,
@@ -36,22 +36,30 @@ pub struct TestCaseContent {
     pub symlinks: BTreeMap<String, String>,
 }
 
-// Go: test_case_parser.go:47 fourslashDirectives
+// Go: test_case_parser.go:48 fourslashDirectives
 // File-specific directives used by fourslash tests
 // tsgo#4712 adds "noopen".
 const FOURSLASH_DIRECTIVES: &[&str] = &["emitthisfile", "noopen"];
 
-// Go: test_case_parser.go:51 makeUnitsFromTest
+// Go: test_case_parser.go:52 makeUnitsFromTest
 // Given a test file containing // @FileName directives,
 // return an array of named units of code to be added to an existing compiler instance.
 pub fn make_units_from_test(code: &str, file_name: &str) -> TestCaseContent {
     let (mut test_units, symlinks, raw_current_directory, global_options, _) =
-        parse_test_files_and_symlinks(code, file_name, |filename, content, _file_options| {
-            Ok(TestUnit {
-                content: content.to_string(),
-                name: filename.to_string(),
-            })
-        });
+        parse_test_files_and_symlinks_with_options(
+            code,
+            file_name,
+            |filename, content, _file_options| {
+                Ok(TestUnit {
+                    content: content.to_string(),
+                    name: filename.to_string(),
+                })
+            },
+            ParseTestFilesOptions {
+                validate_option_values: true,
+                ..ParseTestFilesOptions::default()
+            },
+        );
 
     // ts#64159 (test_case_parser.go:60): a raw current directory is rooted
     // against `srcFolder`.
@@ -132,16 +140,23 @@ pub fn make_units_from_test(code: &str, file_name: &str) -> TestCaseContent {
     }
 }
 
-// Go: test_case_parser.go:120 ParseTestFilesOptions
+// Go: test_case_parser.go:122 ParseTestFilesOptions
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ParseTestFilesOptions {
     /// If true, allows test content to appear before the first @Filename directive.
     /// In this case, an implicit first file is created using the fileName parameter.
     /// This matches the behavior of the TypeScript fourslash test harness.
     pub allow_implicit_first_file: bool,
+    /// If true, global directives that name a known enum or boolean compiler option
+    /// (e.g. `@target`, `@module`) are checked against that option's legal values, and
+    /// an illegal value (e.g. a typo like `@module: commojs`) causes a panic. This is
+    /// only enabled for compiler/transpile test parsing; it is not used by consumers
+    /// that intentionally parse arbitrary or legacy content, such as the fourslash test
+    /// parser or the parser fuzzer.
+    pub validate_option_values: bool,
 }
 
-/// The result of `parse_test_files_and_symlinks`: units, symlinks, the
+/// The result of `parse_test_files_and_symlinks_with_options`: units, symlinks, the
 /// current directory, the global options and the parse error.
 pub type ParsedTestFiles<T> = (
     Vec<T>,
@@ -151,24 +166,11 @@ pub type ParsedTestFiles<T> = (
     Option<String>,
 );
 
-// Go: test_case_parser.go:130 ParseTestFilesAndSymlinks
+// Go: test_case_parser.go:147 ParseTestFilesAndSymlinksWithOptions
 // Given a test file containing // @FileName and // @symlink directives,
 // return an array of named units of code to be added to an existing compiler instance,
 // along with a map of symlinks and the current directory.
-pub fn parse_test_files_and_symlinks<T>(
-    code: &str,
-    file_name: &str,
-    parse_file: impl FnMut(&str, &str, &BTreeMap<String, String>) -> Result<T, String>,
-) -> ParsedTestFiles<T> {
-    parse_test_files_and_symlinks_with_options(
-        code,
-        file_name,
-        parse_file,
-        ParseTestFilesOptions::default(),
-    )
-}
-
-// Go: test_case_parser.go:138 ParseTestFilesAndSymlinksWithOptions
+// PORT: Go `ParseTestFilesAndSymlinks` (:139) is this with no options; nothing here calls it.
 pub fn parse_test_files_and_symlinks_with_options<T>(
     code: &str,
     file_name: &str,
@@ -220,8 +222,20 @@ pub fn parse_test_files_and_symlinks_with_options<T>(
                     current_file_options.insert(meta_data_name, meta_data_value);
                 } else {
                     // Global option
-                    // PORT: Go ignores a duplicate global option with another
-                    // value (a panic there would break submodule tests).
+                    if let Some(existing_value) = global_options.get(&meta_data_name)
+                        && *existing_value != meta_data_value
+                    {
+                        panic!(
+                            "Duplicate global option '{meta_data_name}': {meta_data_value:?} conflicts with previously set value {existing_value:?}"
+                        );
+                    }
+                    if options.validate_option_values {
+                        let value = meta_data_value.strip_suffix(';');
+                        validate_global_option_value(
+                            &meta_data_name,
+                            value.unwrap_or(&meta_data_value),
+                        );
+                    }
                     global_options.insert(meta_data_name, meta_data_value);
                 }
                 continue;
@@ -335,7 +349,7 @@ pub fn parse_test_files_and_symlinks_with_options<T>(
     )
 }
 
-// Go: test_case_parser.go:281 extractCompilerSettings
+// Go: test_case_parser.go:292 extractCompilerSettings
 pub fn extract_compiler_settings(content: &str) -> RawCompilerSettings {
     let mut opts = RawCompilerSettings::new();
 
@@ -350,7 +364,7 @@ pub fn extract_compiler_settings(content: &str) -> RawCompilerSettings {
     opts
 }
 
-// Go: test_case_parser.go:291 parseSymlinkFromTest
+// Go: test_case_parser.go:302 parseSymlinkFromTest
 fn parse_symlink_from_test(line: &str, symlinks: &mut BTreeMap<String, String>) -> bool {
     let Some((target, link)) = go_regex::match_link_line(line) else {
         return false;
@@ -358,6 +372,60 @@ fn parse_symlink_from_test(line: &str, symlinks: &mut BTreeMap<String, String>) 
 
     symlinks.insert(link.trim().to_string(), target.trim().to_string());
     true
+}
+
+// Go: test_case_parser.go:317 validateGlobalOptionValue
+/// Panics if `value` is not a legal value for a known enum or boolean
+/// compiler option (e.g. `@target: es212` or `@module: commojs`). Values that are legal but
+/// unsupported-as-of-implementation (e.g. `@module: amd`) are not rejected here; that is handled
+/// separately by the test runner. Options not recognized as compiler options (e.g. harness-only
+/// directives like `@noImplicitReferences`) are left to downstream harness validation.
+fn validate_global_option_value(name: &str, value: &str) {
+    let Some(option) = OPTIONS_DECLARATIONS
+        .iter()
+        .find(|option| option.name.eq_ignore_ascii_case(name))
+    else {
+        return;
+    };
+    let mut legal_values: Vec<String> = match option.kind {
+        CommandLineOptionKind::ENUM => option
+            .enum_map()
+            .expect("enum option has a map")
+            .keys()
+            .map(|key| key.to_string())
+            .collect(),
+        CommandLineOptionKind::BOOLEAN => vec!["true".to_string(), "false".to_string()],
+        _ => return,
+    };
+
+    // Values may be a comma-separated list used to generate multiple test variations
+    // (e.g. `@target: es5, es2015`), and may include a `*` wildcard or `-`/`!` exclusion prefix.
+    // Excluded values (e.g. `-es3`) are not validated, matching the test runner's tolerance of
+    // exclusions that no longer correspond to a recognized value (e.g. a removed option like "es3").
+    let mut has_selector = false;
+    let mut illegal = None;
+    for token in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        has_selector = true;
+        if token != "*"
+            && !token.starts_with(['-', '!'])
+            && !legal_values.contains(&token.to_lowercase())
+        {
+            illegal = Some(token);
+            break;
+        }
+    }
+    if option.kind == CommandLineOptionKind::ENUM {
+        legal_values.sort();
+    }
+    let legal_values = legal_values.join(", ");
+    if let Some(token) = illegal {
+        panic!(
+            "Illegal value {token:?} for global option '{name}'; expected one of: {legal_values}"
+        );
+    }
+    if !has_selector {
+        panic!("Missing value for global option '{name}'; expected one of: {legal_values}");
+    }
 }
 
 // Go: test_case_parser_test.go:10 TestMakeUnitsFromTest
@@ -384,4 +452,43 @@ function bar() { return "b"; }"#;
     assert!(actual.ts_config.is_none());
     assert!(actual.ts_config_file_unit_data.is_none());
     assert_eq!(actual.symlinks, BTreeMap::new());
+}
+
+// Go: test_case_parser_test.go:44 TestMakeUnitsFromTestGlobalOptionValidation
+#[test]
+fn test_make_units_from_test_global_option_validation() {
+    for (name, code, should_panic) in [
+        (
+            "identical duplicate",
+            "// @strict: true\n// @strict: true\nlet x = 1;",
+            false,
+        ),
+        (
+            "conflicting duplicate",
+            "// @strict: true\n// @strict: false\nlet x = 1;",
+            true,
+        ),
+        (
+            "illegal enum value",
+            "// @module: commojs\nlet x = 1;",
+            true,
+        ),
+        ("illegal boolean value", "// @strict: yes\nlet x = 1;", true),
+        ("empty value", "// @strict:\nlet x = 1;", true),
+        (
+            "variations and exclusions",
+            "// @target: es5, es2015, -es3\n// @module: *\nlet x = 1;",
+            false,
+        ),
+        (
+            "unknown harness directive",
+            "// @noImplicitReferences: whatever\nlet x = 1;",
+            false,
+        ),
+    ] {
+        let parsed = std::panic::catch_unwind(|| {
+            make_units_from_test(code, "test.ts");
+        });
+        assert_eq!(parsed.is_err(), should_panic, "{name}");
+    }
 }

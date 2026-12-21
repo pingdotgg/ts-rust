@@ -42,14 +42,14 @@ impl ReferenceMap {
 
     /// `get_references` that shares the stored set.
     #[must_use]
-    pub fn get_references_arc(&self, path: &str) -> Option<Arc<FxIndexSet<Path>>> {
+    pub fn get_references_arc(&self, path: &Path) -> Option<Arc<FxIndexSet<Path>>> {
         self.references.get(path).cloned()
     }
 
     // Go: incremental/referencemap.go:28 getPathsWithReferences
     #[must_use]
-    pub fn get_paths_with_references(&self) -> Vec<Path> {
-        self.references.keys().cloned().collect()
+    pub fn get_paths_with_references(&self) -> impl Iterator<Item = &Path> {
+        self.references.keys()
     }
 
     // Go: incremental/referencemap.go:32 getReferencedBy

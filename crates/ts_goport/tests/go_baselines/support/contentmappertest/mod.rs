@@ -45,8 +45,8 @@ pub use protocol::{HandlerResult, MapperHandler, ProjectLifecycleHandler};
 #[allow(unused_imports)]
 pub use registry::{
     COMPONENT_MAPPER, DIAGNOSTIC_CODE_COLLISION_MAPPER, DUPLICATE_MAPPER,
-    DUPLICATE_PROJECTION_MAPPER, DYNAMIC_VERBATIM_MAPPER, FAILING_MAPPER, HOISTING_MAPPER,
-    LISP_MAPPER, MODULE_VERBATIM_MAPPER, PREFIXED_SUPPLEMENTAL_MAPPER,
+    DUPLICATE_PROJECTION_MAPPER, DYNAMIC_VERBATIM_MAPPER, FAILING_MAPPER, FORMAT_VERBATIM_MAPPER,
+    HOISTING_MAPPER, LISP_MAPPER, MODULE_VERBATIM_MAPPER, PREFIXED_SUPPLEMENTAL_MAPPER,
     SUPPLEMENTAL_DIAGNOSTICS_MAPPER, SUPPLEMENTAL_GLOBALS_MAPPER, SUPPLEMENTAL_MAPPER,
     SUPPLEMENTAL_MODULE_MAPPER, SYNTHESIZING_MAPPER, TRANSFORMING_MAPPER, UNMAPPED_FOLDING_MAPPER,
     VERBATIM_MAPPER,
@@ -63,11 +63,12 @@ mod prelude {
     pub use ts_goport::contentmapper::{
         self, CloseProjectParams, DiagnosticDirectivePolicy, DiagnosticDirectives,
         InitializeResult, MappedOutput, OpenProjectParams, OpenProjectResult,
-        OptionDiagnosticResult, PositionEncoding, SupplementalOutput, TransformParams,
-        TransformResult, UnusedExpectDirectiveDiagnostic,
+        OptionDiagnosticResult, PositionEncoding, SpanMapSegment, SupplementalOutput,
+        TransformParams, TransformResult, UnusedExpectDirectiveDiagnostic,
     };
     pub use ts_goport::frontend::json::json_unmarshal;
     pub use ts_goport::frontend::json_ext::{AnyValue, JsonValue};
+    pub use ts_goport::frontend::json_shape::{Json, Shaped};
     pub use ts_goport::gostd::{Context, GoError, errors, strconv};
     pub use ts_goport::ipc;
     pub use ts_goport::spanmap::{self, Feature, Kind, Segment, SpanMap};

@@ -3,11 +3,11 @@
 
 use crate::effect::diag;
 use crate::effect::directives::to_category;
-use crate::effect::etscore::{EFFECT_PLUGIN_NAME, Severity, diagnostics_enabled};
+use crate::effect::etscore::{EFFECT_PLUGIN_NAME, OverrideOptions, Severity, diagnostics_enabled};
 use crate::effect::rule::{UNKNOWN_RULE_NAME_NAME, UNUSED_DIRECTIVE_NAME, by_name};
 use crate::effect::rules;
 use crate::frontend::tsoptions::errors::create_diagnostic_for_node_in_source_file_or_compiler_diagnostic;
-use crate::frontend::tsoptions::tsconfig_p2::for_each_tsconfig_prop_array;
+use crate::frontend::tsoptions::tsconfig_p2::find_tsconfig_prop;
 use crate::prelude::*;
 
 // Go: effectconfigcheck.validate
@@ -23,29 +23,25 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
     if !diagnostics_enabled(Some(config)) {
         return Vec::new();
     }
-    let severity = config
-        .diagnostic_severity
-        .as_ref()
-        .and_then(|m| m.get(UNKNOWN_RULE_NAME_NAME).copied())
-        .unwrap_or(Severity::Warning);
+    let severities = config.base.diagnostic_severity.as_ref();
+    let severity = severities.and_then(|severities| severities.get(UNKNOWN_RULE_NAME_NAME));
+    let severity = severity.unwrap_or(Severity::Warning);
     if severity.is_off() {
         return Vec::new();
     }
 
     let plugin = effect_plugin_syntax(source_file);
     let mut result = Vec::new();
-    let mut check = |severities: Option<&IndexMap<String, Severity>>, syntax: Node| {
-        let Some(severities) = severities else {
-            return;
-        };
-        let mut unknown: Vec<&String> = severities
-            .keys()
-            .filter(|name| {
-                name.as_str() != UNUSED_DIRECTIVE_NAME
-                    && name.as_str() != UNKNOWN_RULE_NAME_NAME
-                    && by_name(rules::ALL, name).is_none()
-            })
-            .collect();
+    let mut check = |options: &OverrideOptions, syntax: Node| {
+        let known = [UNUSED_DIRECTIVE_NAME, UNKNOWN_RULE_NAME_NAME];
+        let mut unknown: Vec<&str> = Vec::new();
+        if let Some(severities) = &options.diagnostic_severity {
+            for (name, _) in severities.entries() {
+                if !known.contains(&name) && by_name(rules::ALL, name).is_none() {
+                    unknown.push(name);
+                }
+            }
+        }
         crate::gostd::slices::stable_sort_by(&mut unknown, Ord::cmp);
         for name in unknown {
             let property = find_property(syntax, name);
@@ -58,16 +54,13 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
                 source_file,
                 node,
                 diag::Unknown_Effect_diagnostic_rule_0_in_diagnosticSeverity_effect_unknownRuleName,
-                vec![name.clone()],
+                vec![name.to_string()],
             );
             diagnostic.category = to_category(severity);
             result.push(diagnostic);
         }
     };
-    check(
-        config.diagnostic_severity.as_ref(),
-        property_value(plugin, "diagnosticSeverity"),
-    );
+    check(&config.base, property_value(plugin, "diagnosticSeverity"));
 
     let local_overrides: Vec<Node> = array_elements(property_value(plugin, "overrides"))
         .into_iter()
@@ -80,14 +73,13 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
             let local = local_overrides[(i as i64 - local_start) as usize];
             syntax = property_value(property_value(local, "options"), "diagnosticSeverity");
         }
-        check(o.options.diagnostic_severity.as_ref(), syntax);
+        check(&o.options, syntax);
     }
     result
 }
 
 fn effect_plugin_syntax(source_file: Node) -> Node {
-    let compiler_options =
-        for_each_tsconfig_prop_array(source_file, "compilerOptions", Some).unwrap_or(Node::NIL);
+    let compiler_options = find_tsconfig_prop(source_file, "compilerOptions").unwrap_or(Node::NIL);
     if compiler_options.is_nil() {
         return Node::NIL;
     }
@@ -121,9 +113,9 @@ fn property_value(node: Node, name: &str) -> Node {
     Node::NIL
 }
 
-fn array_elements(node: Node) -> Vec<Node> {
+fn array_elements(node: Node) -> NodeSlice {
     if node.is_some() && is_array_literal_expression(node) {
-        return node.elements().to_vec();
+        return node.elements();
     }
-    Vec::new()
+    NodeSlice::NIL
 }

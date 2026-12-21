@@ -29,8 +29,7 @@ impl OptionsSyntax {
         } else {
             String::new()
         };
-        let compiler_options_property =
-            for_each_tsconfig_prop_array(source_file, "compilerOptions", Some);
+        let compiler_options_property = find_tsconfig_prop(source_file, "compilerOptions");
         let mut compiler_options_object_literal = Node::NIL;
         if let Some(compiler_options_property) = compiler_options_property
             && compiler_options_property.initializer().is_some()
@@ -44,6 +43,13 @@ impl OptionsSyntax {
             compiler_options_property,
             compiler_options_object_literal,
         }
+    }
+
+    // Go: program.go:1282 forEachOptionPathsSyntax (closure)
+    /// The object of the option `paths`.
+    fn paths_object_literal(&self) -> Option<Node> {
+        let paths = find_property_assignment(self.compiler_options_object_literal, &["paths"])?;
+        Some(paths.initializer()).filter(|paths| is_object_literal_expression(*paths))
     }
 }
 
@@ -62,7 +68,7 @@ fn marshal_json_string(value: &str) -> String {
 // methods that return the index of the new diagnostic in
 // `program_diagnostics`, so a caller can still add a message chain.
 impl NewProgram {
-    // Go: program.go:947 createOptionDiagnosticInObjectLiteralSyntax (closure)
+    // Go: program.go:1102 createOptionDiagnosticInObjectLiteralSyntax (closure)
     #[allow(clippy::too_many_arguments)]
     fn create_option_diagnostic_in_object_literal_syntax(
         &mut self,
@@ -74,30 +80,23 @@ impl NewProgram {
         message: &'static Message,
         args: &[String],
     ) -> Option<usize> {
-        let diag = for_each_property_assignment(
-            object_literal,
-            key1,
-            |property: Node| {
-                Some(create_diagnostic_for_node_in_source_file(
-                    syntax.source_file,
-                    if on_key {
-                        property.name()
-                    } else {
-                        property.initializer()
-                    },
-                    message,
-                    args.to_vec(),
-                ))
-            },
-            &[key2],
-        );
-        diag.map(|diag| {
-            self.program_diagnostics.push(diag);
-            self.program_diagnostics.len() - 1
-        })
+        let property = find_property_assignment(object_literal, &[key1, key2])?;
+        let node = if on_key {
+            property.name()
+        } else {
+            property.initializer()
+        };
+        self.program_diagnostics
+            .push(create_diagnostic_for_node_in_source_file(
+                syntax.source_file,
+                node,
+                message,
+                args.to_vec(),
+            ));
+        Some(self.program_diagnostics.len() - 1)
     }
 
-    // Go: program.go:957 createCompilerOptionsDiagnostic (closure)
+    // Go: program.go:1112 createCompilerOptionsDiagnostic (closure)
     fn create_compiler_options_diagnostic(
         &mut self,
         syntax: &OptionsSyntax,
@@ -118,7 +117,7 @@ impl NewProgram {
         self.program_diagnostics.len() - 1
     }
 
-    // Go: program.go:969 createDiagnosticForOption (closure)
+    // Go: program.go:1124 createDiagnosticForOption (closure)
     fn create_diagnostic_for_option(
         &mut self,
         syntax: &OptionsSyntax,
@@ -143,7 +142,7 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:977 createDiagnosticForOptionName (closure)
+    // Go: program.go:1132 createDiagnosticForOptionName (closure)
     fn create_diagnostic_for_option_name(
         &mut self,
         syntax: &OptionsSyntax,
@@ -162,7 +161,7 @@ impl NewProgram {
         );
     }
 
-    // Go: program.go:984 createOptionValueDiagnostic (closure)
+    // Go: program.go:1139 createOptionValueDiagnostic (closure)
     fn create_option_value_diagnostic(
         &mut self,
         syntax: &OptionsSyntax,
@@ -173,7 +172,7 @@ impl NewProgram {
         self.create_diagnostic_for_option(syntax, false /*onKey*/, option1, "", message, args);
     }
 
-    // Go: program.go:988 createRemovedOptionDiagnostic (closure)
+    // Go: program.go:1143 createRemovedOptionDiagnostic (closure)
     fn create_removed_option_diagnostic(
         &mut self,
         syntax: &OptionsSyntax,
@@ -203,9 +202,7 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:1131 createDiagnosticForOptionPaths (closure)
-    // PORT: Go `forEachOptionPathsSyntax` (program.go:1127) is inlined; it is
-    // `ForEachPropertyAssignment(getCompilerOptionsObjectLiteralSyntax(), "paths", callback)`.
+    // Go: program.go:1286 createDiagnosticForOptionPaths (closure)
     fn create_diagnostic_for_option_paths(
         &mut self,
         syntax: &OptionsSyntax,
@@ -214,32 +211,18 @@ impl NewProgram {
         message: &'static Message,
         args: &[String],
     ) -> usize {
-        let diag = for_each_property_assignment(
-            syntax.compiler_options_object_literal,
-            "paths",
-            |path_prop: Node| {
-                if is_object_literal_expression(path_prop.initializer()) {
-                    return self.create_option_diagnostic_in_object_literal_syntax(
-                        syntax,
-                        path_prop.initializer(),
-                        on_key,
-                        key,
-                        "",
-                        message,
-                        args,
-                    );
-                }
-                None
-            },
-            &[],
-        );
+        let diag = syntax.paths_object_literal().and_then(|paths| {
+            self.create_option_diagnostic_in_object_literal_syntax(
+                syntax, paths, on_key, key, "", message, args,
+            )
+        });
         match diag {
             Some(diag) => diag,
             None => self.create_compiler_options_diagnostic(syntax, message, args),
         }
     }
 
-    // Go: program.go:1144 createDiagnosticForOptionPathKeyValue (closure)
+    // Go: program.go:1299 createDiagnosticForOptionPathKeyValue (closure)
     fn create_diagnostic_for_option_path_key_value(
         &mut self,
         syntax: &OptionsSyntax,
@@ -248,49 +231,28 @@ impl NewProgram {
         message: &'static Message,
         args: &[String],
     ) -> usize {
-        let diag = for_each_property_assignment(
-            syntax.compiler_options_object_literal,
-            "paths",
-            |path_prop: Node| {
-                if is_object_literal_expression(path_prop.initializer()) {
-                    return for_each_property_assignment(
-                        path_prop.initializer(),
-                        key,
-                        |key_props: Node| {
-                            let initializer = key_props.initializer();
-                            if is_array_literal_expression(initializer) {
-                                let elements = initializer.element_list();
-                                if elements.is_some() && elements.nodes().len() > value_index {
-                                    let diag = create_diagnostic_for_node_in_source_file(
-                                        syntax.source_file,
-                                        elements.nodes().get(value_index),
-                                        message,
-                                        args.to_vec(),
-                                    );
-                                    self.program_diagnostics.push(diag);
-                                    return Some(self.program_diagnostics.len() - 1);
-                                }
-                            }
-                            None
-                        },
-                        &[],
-                    );
-                }
-                None
-            },
-            &[],
-        );
-        match diag {
-            Some(diag) => diag,
-            None => self.create_compiler_options_diagnostic(syntax, message, args),
+        if let Some(paths) = syntax.paths_object_literal()
+            && let Some(key_props) = find_property_assignment(paths, &[key])
+            && is_array_literal_expression(key_props.initializer())
+            && key_props.initializer().elements().len() > value_index
+        {
+            let diag = create_diagnostic_for_node_in_source_file(
+                syntax.source_file,
+                key_props.initializer().elements()[value_index],
+                message,
+                args.to_vec(),
+            );
+            self.program_diagnostics.push(diag);
+            return self.program_diagnostics.len() - 1;
         }
+        self.create_compiler_options_diagnostic(syntax, message, args)
     }
 
-    // Go: program.go:914 (*Program).verifyCompilerOptions (ts#64581: external outputs, ts#64832)
+    // Go: program.go:1069 (*Program).verifyCompilerOptions (ts#64581: external outputs, ts#64832)
     pub fn verify_compiler_options(&mut self) {
         // PORT: Go holds a `*core.CompilerOptions`. The `Rc` is cloned so
         // `self` can be borrowed mutably.
-        let options: Rc<CompilerOptions> = self.opts.config.compiler_options().clone();
+        let options: Arc<CompilerOptions> = self.opts.config.compiler_options().clone();
         let syntax = OptionsSyntax::new(self);
         let syntax = &syntax;
 
@@ -474,7 +436,7 @@ impl NewProgram {
             // PORT: the diagnostics are collected first, then added, so the
             // loop over `self.files` does not overlap the mutable borrow.
             let mut not_listed: Vec<Rc<ProcessingDiagnostic>> = Vec::new();
-            for file in &self.files {
+            for file in self.files.iter() {
                 // ts#64407
                 let root_path = match file.canonical_source_file() {
                     Some(canonical) => canonical.path().clone(),
@@ -490,7 +452,7 @@ impl NewProgram {
                             file: file.path().clone(),
                             diagnostic_reason: None,
                             message: diag::File_0_is_not_listed_within_the_file_list_of_project_1_Projects_must_list_all_files_or_use_an_include_pattern,
-                            args: args![file.file_name(), syntax.config_file_path],
+                            args: args![file.file_name(), &syntax.config_file_path],
                         }),
                     }));
                 }
@@ -692,7 +654,7 @@ impl NewProgram {
             // Check if rootDir inferred changed and issue diagnostic
             let dir = self.common_source_directory();
             let mut emitted_files: Vec<String> = Vec::new();
-            for file in &self.files {
+            for file in self.files.iter() {
                 // #4699: Go `sourceFileMayBeEmitted(file, p, false, false)`.
                 if !file.is_declaration_file && source_file_may_be_emitted(file, self, false, false)
                 {
@@ -706,8 +668,10 @@ impl NewProgram {
                 &self.base_directory(),
                 self.use_case_sensitive_file_names(),
             );
+            // `dir` ends with a separator.
+            let compared = ensure_trailing_directory_separator(&dir59);
             if !dir59.is_empty()
-                && compare_rooted_text(&dir, &dir59, self.use_case_sensitive_file_names()) != 0
+                && compare_rooted_text(&dir, &compared, self.use_case_sensitive_file_names()) != 0
             {
                 // change in layout
                 let option1 = if !options.out_file.is_empty() {
@@ -730,11 +694,11 @@ impl NewProgram {
                     diag::The_common_source_directory_of_0_is_1_The_rootDir_setting_must_be_explicitly_set_to_this_or_another_path_to_adjust_your_output_s_file_layout,
                     &args![
                         get_base_file_name(&options.config_file_path),
-                        // ts#64159 (program.go:1261): the relative path with the
-                        // file system's case sensitivity, or the absolute one on
-                        // another root (rule R4), which
-                        // `get_relative_path_from_file` already gives.
-                        get_relative_path_from_file(&options.config_file_path, &dir59, &self.case_sensitivity())
+                        ensure_path_is_non_module_name(&relative_name_from_directory(
+                            &get_directory_path(&options.config_file_path),
+                            &dir59,
+                            self.use_case_sensitive_file_names(),
+                        ))
                     ],
                 );
                 self.program_diagnostics[diag].add_message_chain(Some(new_compiler_diagnostic(
@@ -800,7 +764,7 @@ impl NewProgram {
                     syntax,
                     "jsxFactory",
                     diag::Invalid_value_for_jsxFactory_0_is_not_a_valid_identifier_or_qualified_name,
-                    &args![options.jsx_factory],
+                    &args![&options.jsx_factory],
                 );
             }
         } else if !options.react_namespace.is_empty()
@@ -812,7 +776,7 @@ impl NewProgram {
                 syntax,
                 "reactNamespace",
                 diag::Invalid_value_for_reactNamespace_0_is_not_a_valid_identifier,
-                &args![options.react_namespace],
+                &args![&options.react_namespace],
             );
         }
 
@@ -840,7 +804,7 @@ impl NewProgram {
                     syntax,
                     "jsxFragmentFactory",
                     diag::Invalid_value_for_jsxFragmentFactory_0_is_not_a_valid_identifier_or_qualified_name,
-                    &args![options.jsx_fragment_factory],
+                    &args![&options.jsx_fragment_factory],
                 );
             }
         }
@@ -955,7 +919,7 @@ impl NewProgram {
                 syntax,
                 "module",
                 diag::Option_module_must_be_set_to_0_when_option_moduleResolution_is_set_to_1,
-                &args![module_resolution_name, module_resolution_name],
+                &args![&module_resolution_name, &module_resolution_name],
             );
         }
 
@@ -969,7 +933,7 @@ impl NewProgram {
             let mut emit_file_names: Vec<String> = Vec::new();
             // ts#64581: the content-mapped files of this project whose mapper
             // writes a runtime output.
-            let external_output_source_files: Vec<Rc<ParsedSourceFile>> = self
+            let external_output_source_files: Vec<Arc<SourceFile>> = self
                 .source_files()
                 .iter()
                 .filter(|source_file| {
@@ -986,8 +950,7 @@ impl NewProgram {
             for_each_emitted_file(
                 self,
                 &options,
-                |emit_file_names_of_file: &OutputPaths,
-                 _source_file: Option<&Rc<ParsedSourceFile>>| {
+                |emit_file_names_of_file: &OutputPaths, _source_file: Option<&Arc<SourceFile>>| {
                     emit_file_names.push(emit_file_names_of_file.js_file_path().to_string());
                     emit_file_names
                         .push(emit_file_names_of_file.source_map_file_path().to_string());
@@ -1015,7 +978,7 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:1382 verifyEmitFilePath (closure)
+    // Go: program.go:1537 verifyEmitFilePath (closure)
     // Verify that all the emit files are unique and don't overwrite input files
     fn verify_emit_file_path(
         &mut self,
@@ -1063,20 +1026,20 @@ impl NewProgram {
         }
     }
 
-    // Go: program.go:1422 (*Program).blockEmittingOfFile
+    // Go: program.go:1577 (*Program).blockEmittingOfFile
     pub fn block_emitting_of_file(&mut self, emit_file_name: &str, diag: Diagnostic) {
         let path = self.to_path(emit_file_name);
         self.has_emit_blocking_diagnostics.insert(path);
         self.program_diagnostics.push(diag);
     }
 
-    // Go: program.go:1427 (*Program).IsEmitBlocked
+    // Go: program.go:1582 (*Program).IsEmitBlocked
     pub fn is_emit_blocked(&self, emit_file_name: &str) -> bool {
         self.has_emit_blocking_diagnostics
             .contains(&self.to_path(emit_file_name))
     }
 
-    // Go: program.go:1431 (*Program).verifyProjectReferences
+    // Go: program.go:1586 (*Program).verifyProjectReferences
     pub fn verify_project_references(&mut self) {
         let build_info_file_name = if !self.options().suppress_output_path_check.is_true() {
             self.opts.config.get_build_info_file_name()
@@ -1088,7 +1051,7 @@ impl NewProgram {
         // after the range ends.
         let mut diagnostics: Vec<Diagnostic> = Vec::new();
         let mut blocked_paths: Vec<Path> = Vec::new();
-        // Go: program.go:1433 createDiagnosticForReference (closure)
+        // Go: program.go:1588 createDiagnosticForReference (closure)
         let create_diagnostic_for_reference =
             |diagnostics: &mut Vec<Diagnostic>,
              config: &ParsedCommandLine,
@@ -1117,7 +1080,7 @@ impl NewProgram {
                         parent,
                         index,
                         diag::File_0_not_found,
-                        args![ref_.path],
+                        args![&ref_.path],
                     );
                     return true;
                 };
@@ -1131,7 +1094,7 @@ impl NewProgram {
                             parent,
                             index,
                             diag::Referenced_project_0_must_have_setting_composite_Colon_true,
-                            args![ref_.path],
+                            args![&ref_.path],
                         );
                     }
                     if ref_options.no_emit.is_true() {
@@ -1140,7 +1103,7 @@ impl NewProgram {
                             parent,
                             index,
                             diag::Referenced_project_0_may_not_disable_emit,
-                            args![ref_.path],
+                            args![&ref_.path],
                         );
                     }
                 }
@@ -1150,7 +1113,7 @@ impl NewProgram {
                         parent,
                         index,
                         diag::Cannot_write_file_0_because_it_will_overwrite_tsbuildinfo_file_generated_by_referenced_project_1,
-                        args![build_info_file_name, ref_.path],
+                        args![&build_info_file_name, &ref_.path],
                     );
                     blocked_paths.push(self.to_path(&build_info_file_name));
                 }
@@ -1162,7 +1125,7 @@ impl NewProgram {
     }
 }
 
-// Go: program.go:1468 hasZeroOrOneAsteriskCharacter
+// Go: program.go:1623 hasZeroOrOneAsteriskCharacter
 pub fn has_zero_or_one_asterisk_character(str: &str) -> bool {
     let mut seen_asterisk = false;
     for ch in str.chars() {
@@ -1178,7 +1141,7 @@ pub fn has_zero_or_one_asterisk_character(str: &str) -> bool {
     true
 }
 
-// Go: program.go:1483 moduleResolutionSupportsPackageJsonExportsAndImports
+// Go: program.go:1638 moduleResolutionSupportsPackageJsonExportsAndImports
 pub fn module_resolution_supports_package_json_exports_and_imports(
     module_resolution: ModuleResolutionKind,
 ) -> bool {
@@ -1187,7 +1150,7 @@ pub fn module_resolution_supports_package_json_exports_and_imports(
         || module_resolution == ModuleResolutionKind::BUNDLER
 }
 
-// Go: program.go:1488 emitModuleKindIsNonNodeESM
+// Go: program.go:1643 emitModuleKindIsNonNodeESM
 pub fn emit_module_kind_is_non_node_esm(module_kind: ModuleKind) -> bool {
     module_kind >= ModuleKind::ES2015 && module_kind <= ModuleKind::ES_NEXT
 }

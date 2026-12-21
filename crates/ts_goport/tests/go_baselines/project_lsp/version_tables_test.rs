@@ -1,12 +1,12 @@
-//! PORT: no Go counterpart. Go's GC frees a program with its tables when no
-//! snapshot, request or goroutine holds it. The port keeps the program
-//! shell leaked and frees the per-version tables
-//! (`program::VersionTables`) at the release (lsshells M2a). A thread that
-//! was seeded from the program before the release (a checker, bind, emit
-//! or search thread, `program::WorkerSeed`) keeps its copy until it ends.
+//! PORT: no Go counterpart. Go's GC frees a program when no snapshot,
+//! request or goroutine holds it. The port keeps the program shell and frees
+//! the tables of the version (`program::VersionTables`) at the release. A
+//! thread that was seeded from the program before the release (a checker,
+//! bind, emit or search thread, `program::WorkerSeed`) keeps them until it
+//! ends.
 
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use ts_goport::core::{GoProgram, enter_program};
@@ -18,6 +18,7 @@ use super::projecttestutil::{FileMap, files, wrapped_map_fs};
 use super::util::*;
 
 const CONFIG: &str = "/home/projects/TS/p1/tsconfig.json";
+const INDEX_FILE: &str = "/home/projects/TS/p1/index.ts";
 const INDEX_URI: &str = "file:///home/projects/TS/p1/index.ts";
 const INDEX_TEXT: &str = "import { a } from './a';\nexport const x = a + 1;";
 const A_FILE: &str = "/home/projects/TS/p1/a.ts";
@@ -25,7 +26,7 @@ const A_FILE: &str = "/home/projects/TS/p1/a.ts";
 fn p1_files() -> FileMap {
     files(&[
         (CONFIG, "{}"),
-        ("/home/projects/TS/p1/index.ts", INDEX_TEXT),
+        (INDEX_FILE, INDEX_TEXT),
         (A_FILE, "export const a = 1;"),
         ("/home/projects/TS/p1/b.ts", "export const b = 1;"),
     ])
@@ -70,6 +71,11 @@ fn version_and_probe(p: &NewProgram) -> (&'static GoProgram, VersionTablesProbe)
     (version, probe)
 }
 
+/// True when `new` shares the maps of `old` (Go `ReuseProgram`).
+fn reused(new: &NewProgram, old: &NewProgram) -> bool {
+    Arc::ptr_eq(&new.resolved_modules, &old.resolved_modules)
+}
+
 /// Waits until `probe` sees the tables freed.
 fn wait_freed(probe: &VersionTablesProbe) {
     let deadline = Instant::now() + Duration::from_mins(1);
@@ -99,7 +105,7 @@ child_test! {
         let (_, live) = version_and_probe(&p3);
         assert!(clone.is_freed(), "the released clone keeps its tables");
         assert!(!live.is_freed());
-        assert_eq!(sem_diag_count(&p3, "/home/projects/TS/p1/index.ts"), 0);
+        assert_eq!(sem_diag_count(&p3, INDEX_FILE), 0);
         let _program = ls_program::enter(&p3);
         assert!(program::get_source_file(A_FILE).is_some());
     }
@@ -179,16 +185,12 @@ child_test! {
 }
 
 child_test! {
-    env &[("GOPORT_CHECK_VERSION_TABLES", "1")];
-    // editfast1: a body edit replaces index.ts in place (Go `ReuseProgram`),
-    // so the tables of the new version start from the old version's. An
-    // edit that adds a program file (an import of a file that the config
-    // does not list) builds them from the files alone, and the next body
-    // edit starts from those. With GOPORT_CHECK_VERSION_TABLES=1 each
-    // reused build is also compared with a full build.
+    // A body edit replaces index.ts in place (Go `ReuseProgram`), so the new
+    // version shares the maps of the old one. An edit that adds a program
+    // file (an import of a file that the config does not list) makes new
+    // maps, and the next body edit shares those.
     fn version_tables_reuse_only_files_replaced_in_place() {
         const B_FILE: &str = "/home/projects/TS/p1/b.ts";
-        const INDEX_FILE: &str = "/home/projects/TS/p1/index.ts";
         let session = bare_session(files(&[
             (CONFIG, r#"{"files": ["index.ts"]}"#),
             (INDEX_FILE, INDEX_TEXT),
@@ -196,22 +198,18 @@ child_test! {
             (B_FILE, "export const b = 1;"),
         ]));
         open(&session, INDEX_URI, INDEX_TEXT);
-        let reused = |p: &NewProgram| {
-            ls_program::version_tables_reused(ls_program::program_version(p))
-        };
         let p1 = program(&session, INDEX_URI);
         let count = p1.source_files().len();
-        assert!(!reused(&p1), "a first load builds its tables");
 
         body_edit(&session, 2, "2");
         let p2 = program(&session, INDEX_URI);
         assert_eq!(p2.source_files().len(), count);
-        assert!(reused(&p2), "a body edit starts from the old tables");
+        assert!(reused(&p2, &p1), "a body edit shares the maps");
 
         import_edit(&session, 3);
         let p3 = program(&session, INDEX_URI);
         assert_eq!(p3.source_files().len(), count + 1, "b.ts joins the program");
-        assert!(!reused(&p3), "a new program file gives a full build");
+        assert!(!reused(&p3, &p2), "a new program file gives a full build");
         assert_eq!(sem_diag_count(&p3, INDEX_FILE), 0);
         {
             let _program = ls_program::enter(&p3);
@@ -222,9 +220,53 @@ child_test! {
         edit(&session, INDEX_URI, 4, (2, 21), (2, 22), "3");
         let p4 = program(&session, INDEX_URI);
         assert_eq!(p4.source_files().len(), count + 1);
-        assert!(reused(&p4), "a body edit after a full build starts from its tables");
+        assert!(reused(&p4, &p3), "a body edit after a full build shares its maps");
         assert_eq!(sem_diag_count(&p4, INDEX_FILE), 0);
         let _program = ls_program::enter(&p4);
         assert!(program::get_source_file(B_FILE).is_some());
+    }
+}
+
+child_test! {
+    // Two packages have their own copies of pkg@1.0.0, so the second copy
+    // redirects to the first one. An edit of either copy makes a new program
+    // (Go `ReuseProgram`, program.go:388), where both are the file of the
+    // first copy again. An edit of another file shares the maps.
+    fn replaced_file_in_redirect_group_takes_the_full_build() {
+        const DIR: &str = "/home/projects/TS/p1/node_modules";
+        const COPY_TEXT: &str = "export declare const p: number;\n";
+        let copies = ["a", "b"].map(|name| format!("{DIR}/{name}/node_modules/pkg/index.d.ts"));
+        let index = "import { a } from 'a';\nimport { b } from 'b';\nexport const x: number = a + b;\n";
+        let mut all = files(&[(CONFIG, r#"{"compilerOptions":{"types":[]}}"#), (INDEX_FILE, index)]);
+        for (name, copy) in ["a", "b"].iter().zip(&copies) {
+            let package = |name: &str, version: &str| format!(r#"{{"name":"{name}"{version},"types":"index.d.ts"}}"#);
+            let types = format!("import {{ p }} from 'pkg';\nexport declare const {name}: typeof p;\n");
+            all.extend(files(&[
+                (&format!("{DIR}/{name}/package.json"), &package(name, "")),
+                (&format!("{DIR}/{name}/index.d.ts"), &types),
+                (&format!("{DIR}/{name}/node_modules/pkg/package.json"), &package("pkg", r#","version":"1.0.0""#)),
+                (copy, COPY_TEXT),
+            ]));
+        }
+        let session = bare_session(all);
+        open(&session, INDEX_URI, index);
+        for copy in &copies {
+            open(&session, &format!("file://{copy}"), COPY_TEXT);
+        }
+        let mut old = program(&session, INDEX_URI);
+        edit(&session, INDEX_URI, 2, (2, 25), (2, 26), "b");
+        let new = program(&session, INDEX_URI);
+        assert!(reused(&new, &old), "index.ts is not in the group");
+        old = new;
+        // The new type of `p` in the second copy has no effect.
+        for (copy, errors) in [(&copies[1], 0), (&copies[0], 1)] {
+            edit(&session, &format!("file://{copy}"), 2, (0, 24), (0, 30), "string");
+            let new = program(&session, INDEX_URI);
+            assert!(!reused(&new, &old), "{copy} is in the group");
+            let [first, second] = copies.each_ref().map(|copy| new.get_source_file(copy).expect("a copy").root);
+            assert_eq!(first, second, "one file for both copies");
+            assert_eq!(sem_diag_count(&new, INDEX_FILE), errors);
+            old = new;
+        }
     }
 }

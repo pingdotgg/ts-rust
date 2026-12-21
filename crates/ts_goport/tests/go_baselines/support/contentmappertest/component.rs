@@ -72,7 +72,7 @@ impl ComponentWriter {
 }
 
 // Go: component.go:36 transformComponent
-fn transform_component(content: &str) -> Result<(String, JsonValue), GoError> {
+fn transform_component(content: &str) -> Result<(String, Vec<SpanMapSegment>), GoError> {
     let mut w = ComponentWriter::default();
     let bytes = content.as_bytes();
 
@@ -145,11 +145,11 @@ fn transform_component(content: &str) -> Result<(String, JsonValue), GoError> {
         Feature::DEFINITION | Feature::REFERENCES,
     );
 
-    let mappings = spanmap::new(&w.segments).marshal()?;
-    Ok((w.virtual_, JsonValue(mappings)))
+    let mappings = spanmap::new(&w.segments).tuples();
+    Ok((w.virtual_, mappings))
 }
 
-// Go: component.go:127 componentNameRange
+// Go: component.go:123 componentNameRange
 fn component_name_range(content: &str) -> Option<(usize, usize)> {
     let component_start = content.find("<component")?;
     let tag_end_rel = content[component_start..].find('>')?;
@@ -160,12 +160,12 @@ fn component_name_range(content: &str) -> Option<(usize, usize)> {
     Some((start, start + end_rel))
 }
 
-// Go: component.go:149 isIdentifierStart
+// Go: component.go:145 isIdentifierStart
 fn is_identifier_start(ch: u8) -> bool {
     ch == b'_' || ch == b'$' || ch.is_ascii_uppercase() || ch.is_ascii_lowercase()
 }
 
-// Go: component.go:153 isIdentifierPart
+// Go: component.go:149 isIdentifierPart
 fn is_identifier_part(ch: u8) -> bool {
     is_identifier_start(ch) || ch.is_ascii_digit()
 }

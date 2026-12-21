@@ -1,23 +1,14 @@
 //! Port of the TestParenthesize* tests of internal/printer/printer_test.go:
 //! factory trees that the printer must parenthesize.
 //!
-//! PORT: Go `var factory ast.NodeFactory` is `NodeFactory::new()` (the
-//! synthetic arena). Go `factory.NewSourceFile(ast.SourceFileParseOptions{
-//! FileName: "/file.ts", Path: "/file.ts"}, "", statements, eof)` is
-//! `new_source_file(&f, statements, eof)`.
+//! PORT: Go `var factory ast.NodeFactory` is `NodeFactory::new()`.
 
-use super::emittestutil::check_emit;
+use super::emittestutil::{check_emit, new_source_file};
 use super::parsetestutil::mark_synthetic_recursive;
 use super::{Subtests, must, nil};
 use ts_goport::prelude::*;
 
-/// Go `factory.NewSourceFile(ast.SourceFileParseOptions{FileName: "/file.ts",
-/// Path: "/file.ts"}, "", statements, endOfFileToken)`.
-fn new_source_file(f: &NodeFactory, statements: NodeList, end_of_file_token: Node) -> Node {
-    f.new_source_file("/file.ts", "/file.ts", "", statements, end_of_file_token)
-}
-
-// Go: printer/printer_test.go:592 TestParenthesizeDecorator
+// Go: printer/printer_test.go:24 TestParenthesizeDecorator
 #[test]
 fn parenthesize_decorator() {
     let f = NodeFactory::new();
@@ -43,7 +34,7 @@ fn parenthesize_decorator() {
     must(check_emit(None, file, "@(a + b)\nclass C {\n}"));
 }
 
-// Go: printer/printer_test.go:624 TestParenthesizeComputedPropertyName
+// Go: printer/printer_test.go:56 TestParenthesizeComputedPropertyName
 #[test]
 fn parenthesize_computed_property_name() {
     let f = NodeFactory::new();
@@ -78,7 +69,7 @@ fn parenthesize_computed_property_name() {
     must(check_emit(None, file, "class C {\n    [(a, b)];\n}"));
 }
 
-// Go: printer/printer_test.go:661 TestParenthesizeArrayLiteral
+// Go: printer/printer_test.go:93 TestParenthesizeArrayLiteral
 #[test]
 fn parenthesize_array_literal() {
     let f = NodeFactory::new();
@@ -104,7 +95,7 @@ fn parenthesize_array_literal() {
     must(check_emit(None, file, "[(a, b)];"));
 }
 
-// Go: printer/printer_test.go:691 TestParenthesizePropertyAccess1
+// Go: printer/printer_test.go:123 TestParenthesizePropertyAccess1
 #[test]
 fn parenthesize_property_access1() {
     let f = NodeFactory::new();
@@ -132,7 +123,7 @@ fn parenthesize_property_access1() {
     must(check_emit(None, file, "(a, b).c;"));
 }
 
-// Go: printer/printer_test.go:719 TestParenthesizePropertyAccess2
+// Go: printer/printer_test.go:151 TestParenthesizePropertyAccess2
 #[test]
 fn parenthesize_property_access2() {
     let f = NodeFactory::new();
@@ -159,7 +150,7 @@ fn parenthesize_property_access2() {
     must(check_emit(None, file, "(a?.b).c;"));
 }
 
-// Go: printer/printer_test.go:746 TestParenthesizePropertyAccess3
+// Go: printer/printer_test.go:178 TestParenthesizePropertyAccess3
 #[test]
 fn parenthesize_property_access3() {
     let f = NodeFactory::new();
@@ -185,7 +176,7 @@ fn parenthesize_property_access3() {
     must(check_emit(None, file, "(new a).b;"));
 }
 
-// Go: printer/printer_test.go:772 TestParenthesizeElementAccess1
+// Go: printer/printer_test.go:204 TestParenthesizeElementAccess1
 #[test]
 fn parenthesize_element_access1() {
     let f = NodeFactory::new();
@@ -213,7 +204,7 @@ fn parenthesize_element_access1() {
     must(check_emit(None, file, "(a, b)[c];"));
 }
 
-// Go: printer/printer_test.go:800 TestParenthesizeElementAccess2
+// Go: printer/printer_test.go:232 TestParenthesizeElementAccess2
 #[test]
 fn parenthesize_element_access2() {
     let f = NodeFactory::new();
@@ -240,7 +231,7 @@ fn parenthesize_element_access2() {
     must(check_emit(None, file, "(a?.b)[c];"));
 }
 
-// Go: printer/printer_test.go:827 TestParenthesizeElementAccess3
+// Go: printer/printer_test.go:259 TestParenthesizeElementAccess3
 #[test]
 fn parenthesize_element_access3() {
     let f = NodeFactory::new();
@@ -266,7 +257,7 @@ fn parenthesize_element_access3() {
     must(check_emit(None, file, "(new a)[b];"));
 }
 
-// Go: printer/printer_test.go:853 TestParenthesizeCall1
+// Go: printer/printer_test.go:285 TestParenthesizeCall1
 #[test]
 fn parenthesize_call1() {
     let f = NodeFactory::new();
@@ -293,7 +284,7 @@ fn parenthesize_call1() {
     must(check_emit(None, file, "(a, b)();"));
 }
 
-// Go: printer/printer_test.go:882 TestParenthesizeCall2
+// Go: printer/printer_test.go:314 TestParenthesizeCall2
 #[test]
 fn parenthesize_call2() {
     let f = NodeFactory::new();
@@ -319,7 +310,7 @@ fn parenthesize_call2() {
     must(check_emit(None, file, "(a?.b)();"));
 }
 
-// Go: printer/printer_test.go:910 TestParenthesizeCall3
+// Go: printer/printer_test.go:342 TestParenthesizeCall3
 #[test]
 fn parenthesize_call3() {
     let f = NodeFactory::new();
@@ -344,7 +335,7 @@ fn parenthesize_call3() {
     must(check_emit(None, file, "(new C)();"));
 }
 
-// Go: printer/printer_test.go:937 TestParenthesizeCall4
+// Go: printer/printer_test.go:369 TestParenthesizeCall4
 #[test]
 fn parenthesize_call4() {
     let f = NodeFactory::new();
@@ -370,7 +361,7 @@ fn parenthesize_call4() {
     must(check_emit(None, file, "a((b, c));"));
 }
 
-// Go: printer/printer_test.go:967 TestParenthesizeNew1
+// Go: printer/printer_test.go:399 TestParenthesizeNew1
 #[test]
 fn parenthesize_new1() {
     let f = NodeFactory::new();
@@ -395,7 +386,7 @@ fn parenthesize_new1() {
     must(check_emit(None, file, "new (a, b)();"));
 }
 
-// Go: printer/printer_test.go:994 TestParenthesizeNew2
+// Go: printer/printer_test.go:426 TestParenthesizeNew2
 #[test]
 fn parenthesize_new2() {
     let f = NodeFactory::new();
@@ -420,7 +411,7 @@ fn parenthesize_new2() {
     must(check_emit(None, file, "new (C());"));
 }
 
-// Go: printer/printer_test.go:1021 TestParenthesizeNew3
+// Go: printer/printer_test.go:453 TestParenthesizeNew3
 #[test]
 fn parenthesize_new3() {
     let f = NodeFactory::new();
@@ -444,7 +435,7 @@ fn parenthesize_new3() {
     must(check_emit(None, file, "new C((a, b));"));
 }
 
-// Go: printer/printer_test.go:1049 TestParenthesizeTaggedTemplate1
+// Go: printer/printer_test.go:481 TestParenthesizeTaggedTemplate1
 #[test]
 fn parenthesize_tagged_template1() {
     let f = NodeFactory::new();
@@ -473,7 +464,7 @@ fn parenthesize_tagged_template1() {
     must(check_emit(None, file, "(a, b) ``;"));
 }
 
-// Go: printer/printer_test.go:1078 TestParenthesizeTaggedTemplate2
+// Go: printer/printer_test.go:510 TestParenthesizeTaggedTemplate2
 #[test]
 fn parenthesize_tagged_template2() {
     let f = NodeFactory::new();
@@ -501,7 +492,7 @@ fn parenthesize_tagged_template2() {
     must(check_emit(None, file, "(a?.b) ``;"));
 }
 
-// Go: printer/printer_test.go:1106 TestParenthesizeTypeAssertion1
+// Go: printer/printer_test.go:538 TestParenthesizeTypeAssertion1
 #[test]
 fn parenthesize_type_assertion1() {
     let f = NodeFactory::new();
@@ -525,7 +516,7 @@ fn parenthesize_type_assertion1() {
     must(check_emit(None, file, "<T>(a + b);"));
 }
 
-// Go: printer/printer_test.go:1135 TestParenthesizeArrowFunction1
+// Go: printer/printer_test.go:567 TestParenthesizeArrowFunction1
 #[test]
 fn parenthesize_arrow_function1() {
     let f = NodeFactory::new();
@@ -537,7 +528,7 @@ fn parenthesize_arrow_function1() {
             f.new_node_list(&[]),
             nil(), /*returnType*/
             nil(), /*fullSignature*/
-            f.new_token(SyntaxKind::EqualsGreaterThanToken),
+            nil(), /*equalsGreaterThanToken*/
             // will be parenthesized on emit:
             f.new_object_literal_expression(f.new_node_list(&[]), false /*multiLine*/),
         ))]),
@@ -548,7 +539,7 @@ fn parenthesize_arrow_function1() {
     must(check_emit(None, file, "() => ({});"));
 }
 
-// Go: printer/printer_test.go:1163 TestParenthesizeArrowFunction2
+// Go: printer/printer_test.go:595 TestParenthesizeArrowFunction2
 #[test]
 fn parenthesize_arrow_function2() {
     let f = NodeFactory::new();
@@ -576,7 +567,7 @@ fn parenthesize_arrow_function2() {
     must(check_emit(None, file, "() => ({}.a);"));
 }
 
-// Go: printer/printer_test.go:1196 TestParenthesizeDelete
+// Go: printer/printer_test.go:628 TestParenthesizeDelete
 #[test]
 fn parenthesize_delete() {
     let f = NodeFactory::new();
@@ -599,7 +590,7 @@ fn parenthesize_delete() {
     must(check_emit(None, file, "delete (a + b);"));
 }
 
-// Go: printer/printer_test.go:1221 TestParenthesizeVoid
+// Go: printer/printer_test.go:653 TestParenthesizeVoid
 #[test]
 fn parenthesize_void() {
     let f = NodeFactory::new();
@@ -622,7 +613,7 @@ fn parenthesize_void() {
     must(check_emit(None, file, "void (a + b);"));
 }
 
-// Go: printer/printer_test.go:1246 TestParenthesizeTypeOf
+// Go: printer/printer_test.go:678 TestParenthesizeTypeOf
 #[test]
 fn parenthesize_type_of() {
     let f = NodeFactory::new();
@@ -645,7 +636,7 @@ fn parenthesize_type_of() {
     must(check_emit(None, file, "typeof (a + b);"));
 }
 
-// Go: printer/printer_test.go:1271 TestParenthesizeAwait
+// Go: printer/printer_test.go:703 TestParenthesizeAwait
 #[test]
 fn parenthesize_await() {
     let f = NodeFactory::new();
@@ -668,7 +659,7 @@ fn parenthesize_await() {
     must(check_emit(None, file, "await (a + b);"));
 }
 
-// Go: printer/printer_test.go:1422 TestParenthesizeConditional1
+// Go: printer/printer_test.go:854 TestParenthesizeConditional1
 #[test]
 fn parenthesize_conditional1() {
     let f = NodeFactory::new();
@@ -695,7 +686,7 @@ fn parenthesize_conditional1() {
     must(check_emit(None, file, "(a, b) ? c : d;"));
 }
 
-// Go: printer/printer_test.go:1451 TestParenthesizeConditional2
+// Go: printer/printer_test.go:883 TestParenthesizeConditional2
 #[test]
 fn parenthesize_conditional2() {
     let f = NodeFactory::new();
@@ -722,7 +713,7 @@ fn parenthesize_conditional2() {
     must(check_emit(None, file, "(a = b) ? c : d;"));
 }
 
-// Go: printer/printer_test.go:1480 TestParenthesizeConditional3
+// Go: printer/printer_test.go:912 TestParenthesizeConditional3
 #[test]
 fn parenthesize_conditional3() {
     let f = NodeFactory::new();
@@ -751,7 +742,7 @@ fn parenthesize_conditional3() {
     must(check_emit(None, file, "(() => { }) ? a : b;"));
 }
 
-// Go: printer/printer_test.go:1514 TestParenthesizeConditional4
+// Go: printer/printer_test.go:946 TestParenthesizeConditional4
 #[test]
 fn parenthesize_conditional4() {
     let f = NodeFactory::new();
@@ -772,7 +763,7 @@ fn parenthesize_conditional4() {
     must(check_emit(None, file, "(yield) ? a : b;"));
 }
 
-// Go: printer/printer_test.go:1537 TestParenthesizeConditional5
+// Go: printer/printer_test.go:969 TestParenthesizeConditional5
 #[test]
 fn parenthesize_conditional5() {
     let f = NodeFactory::new();
@@ -799,7 +790,7 @@ fn parenthesize_conditional5() {
     must(check_emit(None, file, "a ? (b, c) : d;"));
 }
 
-// Go: printer/printer_test.go:1566 TestParenthesizeConditional6
+// Go: printer/printer_test.go:998 TestParenthesizeConditional6
 #[test]
 fn parenthesize_conditional6() {
     let f = NodeFactory::new();
@@ -826,7 +817,7 @@ fn parenthesize_conditional6() {
     must(check_emit(None, file, "a ? b : (c, d);"));
 }
 
-// Go: printer/printer_test.go:1595 TestParenthesizeYield1
+// Go: printer/printer_test.go:1027 TestParenthesizeYield1
 #[test]
 fn parenthesize_yield1() {
     let f = NodeFactory::new();
@@ -850,7 +841,7 @@ fn parenthesize_yield1() {
     must(check_emit(None, file, "yield (a, b);"));
 }
 
-// Go: printer/printer_test.go:1625 TestParenthesizeSpreadElement1
+// Go: printer/printer_test.go:1057 TestParenthesizeSpreadElement1
 #[test]
 fn parenthesize_spread_element1() {
     let f = NodeFactory::new();
@@ -876,7 +867,7 @@ fn parenthesize_spread_element1() {
     must(check_emit(None, file, "[...(a, b)];"));
 }
 
-// Go: printer/printer_test.go:1657 TestParenthesizeSpreadElement2
+// Go: printer/printer_test.go:1125 TestParenthesizeSpreadElement2
 #[test]
 fn parenthesize_spread_element2() {
     let f = NodeFactory::new();
@@ -905,7 +896,7 @@ fn parenthesize_spread_element2() {
     must(check_emit(None, file, "a(...(b, c));"));
 }
 
-// Go: printer/printer_test.go:1692 TestParenthesizeSpreadElement3
+// Go: printer/printer_test.go:1160 TestParenthesizeSpreadElement3
 #[test]
 fn parenthesize_spread_element3() {
     let f = NodeFactory::new();
@@ -932,7 +923,7 @@ fn parenthesize_spread_element3() {
     must(check_emit(None, file, "new a(...(b, c));"));
 }
 
-// Go: printer/printer_test.go:1725 TestParenthesizeExpressionWithTypeArguments
+// Go: printer/printer_test.go:1193 TestParenthesizeExpressionWithTypeArguments
 #[test]
 fn parenthesize_expression_with_type_arguments() {
     let f = NodeFactory::new();
@@ -958,7 +949,7 @@ fn parenthesize_expression_with_type_arguments() {
     must(check_emit(None, file, "(a, b)<c>;"));
 }
 
-// Go: printer/printer_test.go:1758 TestParenthesizeAsExpression
+// Go: printer/printer_test.go:1226 TestParenthesizeAsExpression
 #[test]
 fn parenthesize_as_expression() {
     let f = NodeFactory::new();
@@ -982,7 +973,7 @@ fn parenthesize_as_expression() {
     must(check_emit(None, file, "(a, b) as c;"));
 }
 
-// Go: printer/printer_test.go:1787 TestParenthesizeSatisfiesExpression
+// Go: printer/printer_test.go:1255 TestParenthesizeSatisfiesExpression
 #[test]
 fn parenthesize_satisfies_expression() {
     let f = NodeFactory::new();
@@ -1006,7 +997,7 @@ fn parenthesize_satisfies_expression() {
     must(check_emit(None, file, "(a, b) satisfies c;"));
 }
 
-// Go: printer/printer_test.go:1816 TestParenthesizeNonNullExpression
+// Go: printer/printer_test.go:1284 TestParenthesizeNonNullExpression
 #[test]
 fn parenthesize_non_null_expression() {
     let f = NodeFactory::new();
@@ -1030,7 +1021,7 @@ fn parenthesize_non_null_expression() {
     must(check_emit(None, file, "(a, b)!;"));
 }
 
-// Go: printer/printer_test.go:1842 TestParenthesizeExpressionStatement1
+// Go: printer/printer_test.go:1310 TestParenthesizeExpressionStatement1
 #[test]
 fn parenthesize_expression_statement1() {
     let f = NodeFactory::new();
@@ -1046,7 +1037,7 @@ fn parenthesize_expression_statement1() {
     must(check_emit(None, file, "({});"));
 }
 
-// Go: printer/printer_test.go:1863 TestParenthesizeExpressionStatement2
+// Go: printer/printer_test.go:1331 TestParenthesizeExpressionStatement2
 #[test]
 fn parenthesize_expression_statement2() {
     let f = NodeFactory::new();
@@ -1069,7 +1060,7 @@ fn parenthesize_expression_statement2() {
     must(check_emit(None, file, "(function () { });"));
 }
 
-// Go: printer/printer_test.go:1893 TestParenthesizeExpressionStatement3
+// Go: printer/printer_test.go:1361 TestParenthesizeExpressionStatement3
 #[test]
 fn parenthesize_expression_statement3() {
     let f = NodeFactory::new();
@@ -1089,7 +1080,7 @@ fn parenthesize_expression_statement3() {
     must(check_emit(None, file, "class {\n};"));
 }
 
-// Go: printer/printer_test.go:1917 TestParenthesizeExpressionDefault1
+// Go: printer/printer_test.go:1385 TestParenthesizeExpressionDefault1
 #[test]
 fn parenthesize_expression_default1() {
     let f = NodeFactory::new();
@@ -1115,7 +1106,7 @@ fn parenthesize_expression_default1() {
     must(check_emit(None, file, "export default (class {\n});"));
 }
 
-// Go: printer/printer_test.go:1945 TestParenthesizeExpressionDefault2
+// Go: printer/printer_test.go:1413 TestParenthesizeExpressionDefault2
 #[test]
 fn parenthesize_expression_default2() {
     let f = NodeFactory::new();
@@ -1144,7 +1135,7 @@ fn parenthesize_expression_default2() {
     must(check_emit(None, file, "export default (function () { });"));
 }
 
-// Go: printer/printer_test.go:1981 TestParenthesizeExpressionDefault3
+// Go: printer/printer_test.go:1449 TestParenthesizeExpressionDefault3
 #[test]
 fn parenthesize_expression_default3() {
     let f = NodeFactory::new();
@@ -1170,7 +1161,7 @@ fn parenthesize_expression_default3() {
     must(check_emit(None, file, "export default (a, b);"));
 }
 
-// Go: printer/printer_test.go:2007 TestParenthesizeArrayType
+// Go: printer/printer_test.go:1475 TestParenthesizeArrayType
 #[test]
 fn parenthesize_array_type() {
     let f = NodeFactory::new();
@@ -1195,7 +1186,7 @@ fn parenthesize_array_type() {
     must(check_emit(None, file, "type _ = (a | b)[];"));
 }
 
-// Go: printer/printer_test.go:2036 TestParenthesizeOptionalType
+// Go: printer/printer_test.go:1504 TestParenthesizeOptionalType
 #[test]
 fn parenthesize_optional_type() {
     let f = NodeFactory::new();
@@ -1220,7 +1211,7 @@ fn parenthesize_optional_type() {
     must(check_emit(None, file, "type _ = [\n    (a | b)?\n];"));
 }
 
-// Go: printer/printer_test.go:2071 TestParenthesizeUnionType1
+// Go: printer/printer_test.go:1539 TestParenthesizeUnionType1
 #[test]
 fn parenthesize_union_type1() {
     let f = NodeFactory::new();
@@ -1247,7 +1238,7 @@ fn parenthesize_union_type1() {
     must(check_emit(None, file, "type _ = a | (() => b);"));
 }
 
-// Go: printer/printer_test.go:2104 TestParenthesizeUnionType2
+// Go: printer/printer_test.go:1572 TestParenthesizeUnionType2
 #[test]
 fn parenthesize_union_type2() {
     let f = NodeFactory::new();
@@ -1276,7 +1267,7 @@ fn parenthesize_union_type2() {
     must(check_emit(None, file, "type _ = (infer a extends b) | c;"));
 }
 
-// Go: printer/printer_test.go:2139 TestParenthesizeIntersectionType
+// Go: printer/printer_test.go:1607 TestParenthesizeIntersectionType
 #[test]
 fn parenthesize_intersection_type() {
     let f = NodeFactory::new();
@@ -1302,7 +1293,7 @@ fn parenthesize_intersection_type() {
     must(check_emit(None, file, "type _ = a & (b | c);"));
 }
 
-// Go: printer/printer_test.go:2173 TestParenthesizeReadonlyTypeOperator1
+// Go: printer/printer_test.go:1641 TestParenthesizeReadonlyTypeOperator1
 #[test]
 fn parenthesize_readonly_type_operator1() {
     let f = NodeFactory::new();
@@ -1328,7 +1319,7 @@ fn parenthesize_readonly_type_operator1() {
     must(check_emit(None, file, "type _ = readonly (a | b);"));
 }
 
-// Go: printer/printer_test.go:2203 TestParenthesizeReadonlyTypeOperator2
+// Go: printer/printer_test.go:1671 TestParenthesizeReadonlyTypeOperator2
 #[test]
 fn parenthesize_readonly_type_operator2() {
     let f = NodeFactory::new();
@@ -1354,7 +1345,7 @@ fn parenthesize_readonly_type_operator2() {
     must(check_emit(None, file, "type _ = readonly (keyof a);"));
 }
 
-// Go: printer/printer_test.go:2229 TestParenthesizeKeyofTypeOperator
+// Go: printer/printer_test.go:1697 TestParenthesizeKeyofTypeOperator
 #[test]
 fn parenthesize_keyof_type_operator() {
     let f = NodeFactory::new();
@@ -1380,7 +1371,7 @@ fn parenthesize_keyof_type_operator() {
     must(check_emit(None, file, "type _ = keyof (a | b);"));
 }
 
-// Go: printer/printer_test.go:2259 TestParenthesizeIndexedAccessType
+// Go: printer/printer_test.go:1727 TestParenthesizeIndexedAccessType
 #[test]
 fn parenthesize_indexed_access_type() {
     let f = NodeFactory::new();
@@ -1406,7 +1397,7 @@ fn parenthesize_indexed_access_type() {
     must(check_emit(None, file, "type _ = (a | b)[c];"));
 }
 
-// Go: printer/printer_test.go:2289 TestParenthesizeConditionalType1
+// Go: printer/printer_test.go:1757 TestParenthesizeConditionalType1
 #[test]
 fn parenthesize_conditional_type1() {
     let f = NodeFactory::new();
@@ -1439,7 +1430,7 @@ fn parenthesize_conditional_type1() {
     ));
 }
 
-// Go: printer/printer_test.go:2320 TestParenthesizeConditionalType2
+// Go: printer/printer_test.go:1788 TestParenthesizeConditionalType2
 #[test]
 fn parenthesize_conditional_type2() {
     let f = NodeFactory::new();
@@ -1473,7 +1464,7 @@ fn parenthesize_conditional_type2() {
     ));
 }
 
-// Go: printer/printer_test.go:2350 TestParenthesizeConditionalType3
+// Go: printer/printer_test.go:1818 TestParenthesizeConditionalType3
 #[test]
 fn parenthesize_conditional_type3() {
     let f = NodeFactory::new();
@@ -1515,7 +1506,7 @@ fn parenthesize_conditional_type3() {
     ));
 }
 
-// Go: printer/printer_test.go:2389 TestParenthesizeConditionalType4
+// Go: printer/printer_test.go:1857 TestParenthesizeConditionalType4
 #[test]
 fn parenthesize_conditional_type4() {
     let f = NodeFactory::new();
@@ -1563,7 +1554,7 @@ fn parenthesize_conditional_type4() {
     ));
 }
 
-// Go: printer/printer_test.go:1296 isBinaryOperator
+// Go: printer/printer_test.go:728 isBinaryOperator
 fn is_binary_operator(token: SyntaxKind) -> bool {
     matches!(
         token,
@@ -1612,7 +1603,7 @@ fn is_binary_operator(token: SyntaxKind) -> bool {
     )
 }
 
-// Go: printer/printer_test.go:1345 makeSide
+// Go: printer/printer_test.go:777 makeSide
 fn make_side(label: &str, kind: SyntaxKind, factory: &NodeFactory) -> Node {
     if kind == SyntaxKind::Identifier || kind == SyntaxKind::Unknown {
         factory.new_identifier(label)
@@ -1639,7 +1630,7 @@ fn make_side(label: &str, kind: SyntaxKind, factory: &NodeFactory) -> Node {
     }
 }
 
-// Go: printer/printer_test.go:1372 TestParenthesizeBinary
+// Go: printer/printer_test.go:804 TestParenthesizeBinary
 #[test]
 fn parenthesize_binary() {
     use SyntaxKind as K;
@@ -1688,7 +1679,7 @@ fn parenthesize_binary() {
     t.finish();
 }
 
-// Go: printer/printer_test.go:2526 TestParenthesizeBinaryExpressionMixingNullishCoalescing
+// Go: printer/printer_test.go:2063 TestParenthesizeBinaryExpressionMixingNullishCoalescing
 #[test]
 fn parenthesize_binary_expression_mixing_nullish_coalescing() {
     use SyntaxKind as K;

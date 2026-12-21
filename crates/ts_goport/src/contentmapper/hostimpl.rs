@@ -2,13 +2,17 @@
 //!
 //! PORT: threads. The host, its projects and its connections are
 //! dispatch-thread values (see the module comment in `mod.rs`): Go's
-//! `lifecycleMu` and `mu` are dropped, and the maps are `RefCell`s. Go holds
-//! `mu` across some protocol calls; here each call runs with no map
-//! borrowed. Other threads share the spawned process (`ProcessExitState`, an
+//! `lifecycleMu` and `mu` are dropped, and the maps are `RefCell`s. Other
+//! threads share the spawned process (`ProcessExitState`, an
 //! `ipc::ReadWriteCloser`), its connection (`MuxConn`, whose read loop runs
 //! on its own thread), the timing collector and the stderr logger, so these
 //! use `Arc`, `Mutex` and atomics. A parse worker sends the transform
 //! requests of an open project through a `ConcurrentTransform`.
+//!
+//! PORT: wasm can start no process (execute/tsc/compile.rs `spawn_process`)
+//! and no thread, so each dial fails there. A `Connection` has a `Threads`
+//! field, so it has no value on wasm, and the compiler leaves the mapper
+//! protocol (ipc and the requests) out of the module.
 //!
 //! PORT: Go map iteration order is random. The host maps are `IndexMap`s in
 //! insertion order, so the order of the close calls is fixed.
@@ -18,33 +22,24 @@ use crate::contentmapper::prelude::*;
 use crate::contentmapper::muxconn::{MuxConn, ProtocolFactory};
 
 use crate::flags_macros::go_enum;
-use crate::frontend::json_ext::{
-    AnyValue, marshal_field, unmarshal_string_as, unmarshal_struct_fields, unmarshal_uint_as,
-    write_object_end, write_object_start,
-};
+use crate::frontend::json_ext::AnyValue;
+use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::stringutil_ls::equate_string_case_insensitive;
 use crate::gostd::context::{self, AfterFuncStop, CancelFunc};
 use crate::gostd::slices::sort_func;
 use crate::ipc::{Conn as _, Handler as _, Protocol as _, ReadWriteCloser as _};
 use crate::locale::Locale;
-use crate::options_json::{CompilerOptionsJSON, marshal_field_omitempty};
+use crate::switch::{THREADS, Threads};
+use goport_cell::once::OnceLock;
+use goport_cell::shape::Ref;
+use goport_util::json_struct;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::io::Write;
 use std::rc::Weak;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-
-/// wasm cannot start a process (execute/tsc/compile.rs `spawn_process`), so
-/// no mapper has a connection there: its dial always fails. The wasm build
-/// calls this where a connection would be used, so that the compiler leaves
-/// the mapper protocol (ipc and the requests) out of the wasm module.
-// PORT: not in Go.
-#[cfg(target_family = "wasm")]
-fn no_mapper_connection() {
-    unreachable!("wasm cannot start a content mapper process");
-}
 
 // PORT: Go mutexes do not poison.
 fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -85,7 +80,7 @@ pub const METHOD_OPEN_PROJECT: &str = "openProject";
 pub const METHOD_CLOSE_PROJECT: &str = "closeProject";
 pub const METHOD_TRANSFORM: &str = "transform";
 
-// Go: contentmapper/hostimpl.go:43 InitializeParams
+// Go: contentmapper/protocol_generated.go:21 InitializeParams
 // InitializeParams is the parameter object for the initialize request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitializeParams {
@@ -95,41 +90,12 @@ pub struct InitializeParams {
     pub position_encodings: Vec<PositionEncoding>,
 }
 
-impl MarshalerTo for InitializeParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field_omitempty(enc, first, "locale", &self.locale)?;
-        marshal_field(enc, first, "positionEncodings", &self.position_encodings)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" InitializeParams {
+    locale: "locale" omitempty,
+    position_encodings: "positionEncodings" plain,
+});
 
-impl UnmarshalerFrom for InitializeParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.InitializeParams", |name, dec| {
-                match name {
-                    "locale" => json_unmarshal_decode(dec, &mut self.locale)?,
-                    "positionEncodings" => {
-                        json_unmarshal_decode(dec, &mut self.position_encodings)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = InitializeParams::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:51 InitializeResult
+// Go: contentmapper/protocol_generated.go:29 InitializeResult
 // InitializeResult is the mapper's response to the initialize request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitializeResult {
@@ -139,39 +105,12 @@ pub struct InitializeResult {
     pub diagnostic_source: String,
 }
 
-impl MarshalerTo for InitializeResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "positionEncoding", &self.position_encoding)?;
-        marshal_field(enc, first, "diagnosticSource", &self.diagnostic_source)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" InitializeResult {
+    position_encoding: "positionEncoding" plain,
+    diagnostic_source: "diagnosticSource" plain,
+});
 
-impl UnmarshalerFrom for InitializeResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.InitializeResult", |name, dec| {
-                match name {
-                    "positionEncoding" => json_unmarshal_decode(dec, &mut self.position_encoding)?,
-                    "diagnosticSource" => json_unmarshal_decode(dec, &mut self.diagnostic_source)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = InitializeResult::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:59 OpenProjectParams
+// Go: contentmapper/protocol_generated.go:37 OpenProjectParams
 // OpenProjectParams is the parameter object for the openProject request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OpenProjectParams {
@@ -185,43 +124,14 @@ pub struct OpenProjectParams {
     pub compiler_options: JsonValue,
 }
 
-impl MarshalerTo for OpenProjectParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "configFileName", &self.config_file_name)?;
-        marshal_field(enc, first, "projectHandle", &self.project_handle)?;
-        marshal_field_omitempty(enc, first, "options", &self.options)?;
-        marshal_field(enc, first, "compilerOptions", &self.compiler_options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" OpenProjectParams {
+    config_file_name: "configFileName" plain,
+    project_handle: "projectHandle" plain,
+    options: "options" omitempty,
+    compiler_options: "compilerOptions" plain,
+});
 
-impl UnmarshalerFrom for OpenProjectParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.OpenProjectParams", |name, dec| {
-                match name {
-                    "configFileName" => json_unmarshal_decode(dec, &mut self.config_file_name)?,
-                    "projectHandle" => json_unmarshal_decode(dec, &mut self.project_handle)?,
-                    "options" => json_unmarshal_decode(dec, &mut self.options)?,
-                    "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = OpenProjectParams::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:72 OpenProjectResult
+// Go: contentmapper/protocol_generated.go:50 OpenProjectResult
 // OpenProjectResult is the mapper's response to an openProject request. ConfigIdentity and WatchedFiles
 // may only be returned by mappers that declare dynamicConfig.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -234,43 +144,13 @@ pub struct OpenProjectResult {
     pub option_diagnostics: Vec<OptionDiagnosticResult>,
 }
 
-impl MarshalerTo for OpenProjectResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "configIdentity", &self.config_identity)?;
-        marshal_field_omitempty(enc, first, "watchedFiles", &self.watched_files)?;
-        marshal_field_omitempty(enc, first, "optionDiagnostics", &self.option_diagnostics)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" OpenProjectResult {
+    config_identity: "configIdentity" plain,
+    watched_files: "watchedFiles" omitempty,
+    option_diagnostics: "optionDiagnostics" omitempty,
+});
 
-impl UnmarshalerFrom for OpenProjectResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.OpenProjectResult", |name, dec| {
-                match name {
-                    "configIdentity" => json_unmarshal_decode(dec, &mut self.config_identity)?,
-                    "watchedFiles" => json_unmarshal_decode(dec, &mut self.watched_files)?,
-                    "optionDiagnostics" => {
-                        json_unmarshal_decode(dec, &mut self.option_diagnostics)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = OpenProjectResult::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:81 OptionDiagnosticResult
+// Go: contentmapper/protocol_generated.go:59 OptionDiagnosticResult
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OptionDiagnosticResult {
     pub path: Vec<JsonValue>,
@@ -278,76 +158,22 @@ pub struct OptionDiagnosticResult {
     pub code: i32,
 }
 
-impl MarshalerTo for OptionDiagnosticResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "path", &self.path)?;
-        marshal_field(enc, first, "messageText", &self.message_text)?;
-        marshal_field(enc, first, "code", &self.code)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" OptionDiagnosticResult {
+    path: "path" plain,
+    message_text: "messageText" plain,
+    code: "code" plain,
+});
 
-impl UnmarshalerFrom for OptionDiagnosticResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.OptionDiagnosticResult", |name, dec| {
-                match name {
-                    "path" => json_unmarshal_decode(dec, &mut self.path)?,
-                    "messageText" => json_unmarshal_decode(dec, &mut self.message_text)?,
-                    "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = OptionDiagnosticResult::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:88 CloseProjectParams
+// Go: contentmapper/protocol_generated.go:67 CloseProjectParams
 // CloseProjectParams is the parameter object for the closeProject request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CloseProjectParams {
     pub project_handle: String,
 }
 
-impl MarshalerTo for CloseProjectParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "projectHandle", &self.project_handle)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for CloseProjectParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.CloseProjectParams", |name, dec| {
-                match name {
-                    "projectHandle" => json_unmarshal_decode(dec, &mut self.project_handle)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = CloseProjectParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" CloseProjectParams {
+    project_handle: "projectHandle" plain,
+});
 
 // Go: contentmapper/hostimpl.go:93 PositionEncoding
 // PositionEncoding is the coordinate space a mapper uses for mappings and diagnostics.
@@ -361,25 +187,9 @@ impl PositionEncoding {
     pub const UTF16: PositionEncoding = PositionEncoding(Cow::Borrowed("utf-16"));
 }
 
-impl MarshalerTo for PositionEncoding {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
+goport_cell::shape_newtype!(Json, PositionEncoding, "contentmapper.PositionEncoding");
 
-impl UnmarshalerFrom for PositionEncoding {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let mut s = String::new();
-        unmarshal_string_as(dec, &mut s, "contentmapper.PositionEncoding")?;
-        self.0 = Cow::Owned(s);
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:101 TransformParams
+// Go: contentmapper/protocol_generated.go:81 TransformParams
 // TransformParams is the parameter object for the transform request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TransformParams {
@@ -391,41 +201,13 @@ pub struct TransformParams {
     pub project_handle: String,
 }
 
-impl MarshalerTo for TransformParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "fileName", &self.file_name)?;
-        marshal_field(enc, first, "content", &self.content)?;
-        marshal_field(enc, first, "projectHandle", &self.project_handle)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" TransformParams {
+    file_name: "fileName" plain,
+    content: "content" plain,
+    project_handle: "projectHandle" plain,
+});
 
-impl UnmarshalerFrom for TransformParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.TransformParams", |name, dec| {
-                match name {
-                    "fileName" => json_unmarshal_decode(dec, &mut self.file_name)?,
-                    "content" => json_unmarshal_decode(dec, &mut self.content)?,
-                    "projectHandle" => json_unmarshal_decode(dec, &mut self.project_handle)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = TransformParams::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:111 MappedOutput
+// Go: contentmapper/protocol_generated.go:91 MappedOutput
 // MappedOutput is virtual source text and its mapping to an original input.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MappedOutput {
@@ -433,140 +215,49 @@ pub struct MappedOutput {
     pub text: String,
     // Extension determines the virtual source file's syntax.
     pub extension: String,
-    // Mappings is the span map's tuple-array JSON (see spanmap.Marshal), expressed in the selected
-    // position encoding. Absent or empty means the output is fully synthesized.
-    pub mappings: JsonValue,
+    // Mappings lists the span map tuples in the selected position encoding. Absent, null, or empty mappings describe
+    // fully synthesized output.
+    pub mappings: Vec<SpanMapSegment>,
     // DiagnosticDirectives describe framework directives that suppress TypeScript diagnostics in
     // virtual ranges and optionally report an error when no diagnostic is produced.
     // PORT: Go `*DiagnosticDirectives`; nil is `None`.
     pub diagnostic_directives: Option<DiagnosticDirectives>,
 }
 
-impl MappedOutput {
-    /// The members of `MappedOutput`, for the structs that embed it (Go
-    /// inlines an embedded struct's fields).
-    fn marshal_fields(
-        &self,
-        enc: &mut String,
-        first: &mut bool,
-    ) -> std::result::Result<(), JsonError> {
-        marshal_field(enc, first, "text", &self.text)?;
-        marshal_field(enc, first, "extension", &self.extension)?;
-        marshal_field_omitempty(enc, first, "mappings", &self.mappings)?;
-        marshal_field_omitempty(
-            enc,
-            first,
-            "diagnosticDirectives",
-            &self.diagnostic_directives,
-        )
-    }
+json_struct!("contentmapper" MappedOutput {
+    text: "text" plain,
+    extension: "extension" plain,
+    mappings: "mappings" omitempty,
+    diagnostic_directives: "diagnosticDirectives" omitempty,
+});
 
-    /// Decodes one member of `MappedOutput`; false for an unknown name.
-    fn unmarshal_field(
-        &mut self,
-        name: &str,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<bool, JsonError> {
-        match name {
-            "text" => json_unmarshal_decode(dec, &mut self.text)?,
-            "extension" => json_unmarshal_decode(dec, &mut self.extension)?,
-            "mappings" => json_unmarshal_decode(dec, &mut self.mappings)?,
-            "diagnosticDirectives" => json_unmarshal_decode(dec, &mut self.diagnostic_directives)?,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-}
+// Go: contentmapper/protocol_generated.go:104 SpanMapSegment
+pub use spanmap::SegmentTuple as SpanMapSegment;
 
-impl MarshalerTo for MappedOutput {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        self.marshal_fields(enc, first)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for MappedOutput {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "contentmapper.MappedOutput", |name, dec| {
-            self.unmarshal_field(name, dec)
-        })?;
-        if !is_object {
-            *self = MappedOutput::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:125 DiagnosticDirectivePolicy
+// Go: contentmapper/protocol_generated.go:107 DiagnosticDirectivePolicy
 // DiagnosticDirectivePolicy is the numeric policy stored in a mapped diagnostic directive tuple.
 go_enum!(DiagnosticDirectivePolicy, u8 {
     IGNORE = 0;
     EXPECT = 1;
 });
 
-impl MarshalerTo for DiagnosticDirectivePolicy {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        u32::from(self.0).marshal_json_to(enc)
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    DiagnosticDirectivePolicy,
+    "contentmapper.DiagnosticDirectivePolicy"
+);
 
-impl UnmarshalerFrom for DiagnosticDirectivePolicy {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        self.0 = unmarshal_uint_as::<u8>(dec, "contentmapper.DiagnosticDirectivePolicy")?;
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:132 UnusedExpectDirectiveDiagnostic
+// Go: contentmapper/protocol_generated.go:115 UnusedExpectDirectiveDiagnostic
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnusedExpectDirectiveDiagnostic {
     pub code: i32,
     pub message_text: String,
 }
 
-impl MarshalerTo for UnusedExpectDirectiveDiagnostic {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "code", &self.code)?;
-        marshal_field(enc, first, "messageText", &self.message_text)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for UnusedExpectDirectiveDiagnostic {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(
-            dec,
-            "contentmapper.UnusedExpectDirectiveDiagnostic",
-            |name, dec| {
-                match name {
-                    "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                    "messageText" => json_unmarshal_decode(dec, &mut self.message_text)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            },
-        )?;
-        if !is_object {
-            *self = UnusedExpectDirectiveDiagnostic::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" UnusedExpectDirectiveDiagnostic {
+    code: "code" plain,
+    message_text: "messageText" plain,
+});
 
 // Go: contentmapper/hostimpl.go:138 DiagnosticDirectives
 // DiagnosticDirectives shares unused-expect diagnostics across compact directive tuples.
@@ -576,46 +267,12 @@ pub struct DiagnosticDirectives {
     pub directives: Vec<MappedDiagnosticDirective>,
 }
 
-impl MarshalerTo for DiagnosticDirectives {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(
-            enc,
-            first,
-            "unusedExpectDirectiveDiagnostics",
-            &self.unused_expect_directive_diagnostics,
-        )?;
-        marshal_field(enc, first, "directives", &self.directives)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" DiagnosticDirectives {
+    unused_expect_directive_diagnostics: "unusedExpectDirectiveDiagnostics" plain,
+    directives: "directives" plain,
+});
 
-impl UnmarshalerFrom for DiagnosticDirectives {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.DiagnosticDirectives", |name, dec| {
-                match name {
-                    "unusedExpectDirectiveDiagnostics" => {
-                        json_unmarshal_decode(dec, &mut self.unused_expect_directive_diagnostics)?;
-                    }
-                    "directives" => json_unmarshal_decode(dec, &mut self.directives)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = DiagnosticDirectives::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:146 MappedDiagnosticDirective
+// Go: contentmapper/protocol_generated.go:130 MappedDiagnosticDirective
 // MappedDiagnosticDirective is encoded as
 // [originalStart, originalLength, virtualStart, virtualEnd, policy, unusedExpectDirectiveIndex?].
 // An omitted index selects the only unused-expect diagnostic and is invalid when there is not exactly one.
@@ -630,9 +287,14 @@ pub struct MappedDiagnosticDirective {
     pub unused_expect_directive_index: Option<i32>,
 }
 
-// Go: contentmapper/hostimpl.go:160 MappedDiagnosticDirective.MarshalJSONTo
-impl MarshalerTo for MappedDiagnosticDirective {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
+// Go: contentmapper/protocol_generated.go:150 MappedDiagnosticDirective.MarshalJSONTo
+// Go: contentmapper/protocol_generated.go:158 MappedDiagnosticDirective.UnmarshalJSONFrom
+// PORT: Go returns plain `fmt.Errorf` errors from the method; here they are
+// `JsonError`s with the same text (the JSON layer wraps method errors).
+impl Custom<Json> for MappedDiagnosticDirective {
+    const NAME: &'static str = "contentmapper.MappedDiagnosticDirective";
+
+    fn write(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
         let mut tuple: Vec<i32> = vec![
             self.original_start,
             self.original_length,
@@ -645,29 +307,19 @@ impl MarshalerTo for MappedDiagnosticDirective {
         }
         tuple.marshal_json_to(enc)
     }
-}
 
-// Go: contentmapper/hostimpl.go:168 MappedDiagnosticDirective.UnmarshalJSONFrom
-// PORT: Go returns plain `fmt.Errorf` errors from the method; here they are
-// `JsonError`s with the same text (the JSON layer wraps method errors).
-impl UnmarshalerFrom for MappedDiagnosticDirective {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> std::result::Result<(), JsonError> {
         let mut tuple: Vec<JsonValue> = Vec::new();
         json_unmarshal_decode(dec, &mut tuple)?;
         if tuple.len() != 5 && tuple.len() != 6 {
-            return Err(JsonError {
-                message: format!(
-                    "diagnostic directive tuple must contain 5 or 6 elements, got {}",
-                    tuple.len()
-                ),
-            });
+            return Err(JsonError::new(format!(
+                "diagnostic directive tuple must contain 5 or 6 elements, got {}",
+                tuple.len()
+            )));
         }
         *self = MappedDiagnosticDirective::default();
-        let element_error = |i: usize, err: JsonError| JsonError {
-            message: format!("invalid diagnostic directive tuple element {i}: {err}"),
+        let element_error = |i: usize, err: JsonError| {
+            err.wrapped(format!("invalid diagnostic directive tuple element {i}"))
         };
         json_unmarshal(&tuple[0].0, &mut self.original_start, &[])
             .map_err(|e| element_error(0, e))?;
@@ -686,36 +338,19 @@ impl UnmarshalerFrom for MappedDiagnosticDirective {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, MappedDiagnosticDirective);
 
-// Go: contentmapper/hostimpl.go:193 SupplementalOutput
+// Go: contentmapper/protocol_generated.go:182 SupplementalOutput
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SupplementalOutput {
     pub mapped_output: MappedOutput,
 }
 
-impl MarshalerTo for SupplementalOutput {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        self.mapped_output.marshal_json_to(enc)
-    }
-}
+json_struct!("contentmapper" SupplementalOutput {
+    mapped_output: "" inline,
+});
 
-impl UnmarshalerFrom for SupplementalOutput {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.SupplementalOutput", |name, dec| {
-                self.mapped_output.unmarshal_field(name, dec)
-            })?;
-        if !is_object {
-            *self = SupplementalOutput::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:198 TransformResult
+// Go: contentmapper/protocol_generated.go:188 TransformResult
 // TransformResult is the canonical output for one input file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TransformResult {
@@ -726,40 +361,13 @@ pub struct TransformResult {
     pub supplemental: Vec<SupplementalOutput>,
 }
 
-impl MarshalerTo for TransformResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        self.mapped_output.marshal_fields(enc, first)?;
-        marshal_field_omitempty(enc, first, "diagnostics", &self.diagnostics)?;
-        marshal_field_omitempty(enc, first, "supplemental", &self.supplemental)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" TransformResult {
+    mapped_output: "" inline,
+    diagnostics: "diagnostics" omitempty,
+    supplemental: "supplemental" omitempty,
+});
 
-impl UnmarshalerFrom for TransformResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.TransformResult", |name, dec| {
-                match name {
-                    "diagnostics" => json_unmarshal_decode(dec, &mut self.diagnostics)?,
-                    "supplemental" => json_unmarshal_decode(dec, &mut self.supplemental)?,
-                    _ => return self.mapped_output.unmarshal_field(name, dec),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = TransformResult::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:207 Diagnostic
+// Go: contentmapper/protocol_generated.go:197 Diagnostic
 // Diagnostic is an error reported by a mapper in original-source coordinates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Diagnostic {
@@ -771,260 +379,264 @@ pub struct Diagnostic {
     pub code: i32,
 }
 
-impl MarshalerTo for Diagnostic {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "messageText", &self.message_text)?;
-        marshal_field(enc, first, "start", &self.start)?;
-        marshal_field(enc, first, "length", &self.length)?;
-        marshal_field(enc, first, "code", &self.code)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("contentmapper" Diagnostic {
+    message_text: "messageText" plain,
+    start: "start" plain,
+    length: "length" plain,
+    code: "code" plain,
+});
 
-impl UnmarshalerFrom for Diagnostic {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "contentmapper.Diagnostic", |name, dec| {
-            match name {
-                "messageText" => json_unmarshal_decode(dec, &mut self.message_text)?,
-                "start" => json_unmarshal_decode(dec, &mut self.start)?,
-                "length" => json_unmarshal_decode(dec, &mut self.length)?,
-                "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = Diagnostic::default();
-        }
-        Ok(())
-    }
-}
-
-// Go: contentmapper/hostimpl.go:218 dialFunc
-// dialFunc establishes a running connection to a mapper. In production it spawns the mapper's process;
-// tests substitute an in-memory connection. It returns the connection and a closer that tears it down.
-// PORT: Go's `io.Closer` is the spawned process connection.
-type DialFunc = Rc<
-    dyn Fn(
-        &Context,
-        &Rc<Mapper>,
-        &Locale,
-    ) -> std::result::Result<
-        (
-            Rc<dyn ipc::Conn>,
-            Arc<dyn ProcessExitState>,
-            PositionEncoding,
-            String,
-        ),
-        GoError,
-    >,
->;
-
-// Go: contentmapper/hostimpl.go:221 host
+// Go: contentmapper/hostimpl.go:39 host
 // host manages one child process per mapper identity. It is the production implementation of Host.
 // PORT: Go unexported `host`; other packages see it through the `Host`
-// interface, so the Rust name is `HostImpl` (as `CompilerHostImpl`). Go nil
-// maps after Close are `None`. `this` gives the project leases and the
-// acquire releases their `*host` pointer.
+// interface, so the Rust name is `HostImpl` (as `CompilerHostImpl`). Close
+// sets Go's maps to nil; here it sets `closed` and empties them. Go has the
+// projects of all leases in `projects`; here each lease has its own. `this`
+// gives the project leases their `*host` pointer.
 pub struct HostImpl {
     ctx: Context,
-    cancel: CancelFunc,
-    stop: AfterFuncStop,
-    dial: DialFunc,
+    /// Go `cancel` and `stop`. `None` on wasm: nothing ends `ctx` there, and
+    /// no process would need it.
+    end: Option<(CancelFunc, AfterFuncStop)>,
+    // What Go's `dial` captures (see `HostImpl::dial`).
+    spawner: Rc<dyn Spawner>,
+    logger: Option<Logger>,
     timing: Arc<TimingCollector>,
 
     diagnostic_locale: RefCell<Locale>,
 
-    conns: RefCell<Option<IndexMap<String, Rc<RefCell<MapperConn>>>>>,
-    projects: RefCell<Option<IndexMap<String, Rc<RefCell<ProjectEntry>>>>>,
-    project_leases: RefCell<Option<IndexMap<String, Rc<ProjectLease>>>>,
+    closed: Cell<bool>,
+    conns: RefCell<IndexMap<String, MapperConn>>,
+    project_leases: RefCell<Vec<Rc<ProjectLease>>>,
     next_project_id: Cell<u64>,
 
     // PORT: Go's `AfterFunc(ctx, h.Close)` runs on another goroutine. The
     // host is dispatch-thread state, so the context callback closes only
-    // the processes, which it reaches through this list (see `new_with_dial`).
+    // the processes, which it reaches through this list (see
+    // `new_host_with_options`).
     processes: Arc<Mutex<Vec<std::sync::Weak<dyn ProcessExitState>>>>,
     this: Weak<HostImpl>,
 }
 
-// Go: contentmapper/hostimpl.go:238 projectEntry
+// Go: contentmapper/hostimpl.go:56 projectEntry
+// PORT: Go `spec` is the spec of the lease.
 struct ProjectEntry {
     mapper: Rc<Mapper>,
-    spec: ProjectSpec,
     project_handle: String,
-    opened: bool,
+    /// `None` when Go `opened` is false.
+    open: Option<OpenProject>,
+}
+
+impl ProjectEntry {
+    /// The open project, after `ProjectLease::open`.
+    fn opened(&self) -> &OpenProject {
+        match &self.open {
+            Some(open) => open,
+            None => std::panic!("the content mapper project is not open"),
+        }
+    }
+}
+
+/// What a mapper answered when it opened a project.
+struct OpenProject {
+    /// The connection of the mapper's identity. It lives as long as the
+    /// project is open: the lease retains it, and `set_locale` and `close`
+    /// end both.
+    connection: Connection,
     config_identity: String,
     watched_files: Vec<String>,
     option_diagnostics: Vec<OptionDiagnostic>,
 }
 
-// Go: contentmapper/hostimpl.go:248 mapperConn
+// Go: contentmapper/hostimpl.go:66 mapperConn
 #[derive(Default)]
 struct MapperConn {
-    conn: Option<Rc<dyn ipc::Conn>>,
-    closer: Option<Arc<dyn ProcessExitState>>,
-    // err, when non-nil, records that this mapper failed to start; it is cached so we do not repeatedly
-    // try (and fail) to spawn a broken mapper.
-    err: Option<GoError>,
-    position_encoding: PositionEncoding,
-    diagnostic_source: String,
+    // The connection, or the error with which this mapper failed to start; it is cached so we do not repeatedly
+    // try (and fail) to spawn a broken mapper. `None` before the first use.
+    dialed: Option<std::result::Result<Connection, GoError>>,
     // refs is the number of active Acquire calls retaining this identity.
     refs: i32,
 }
 
-// Go: contentmapper/hostimpl.go:260 operationTiming
-// PORT: Go `operationTiming` and `OperationTiming` (host.go) are both
-// `OperationTiming` in Rust; the unexported one is `OperationTimingImpl`.
-// The parse workers record transforms too (`ConcurrentTransform`), so the
-// collectors keep Go's atomics and mutex.
-#[derive(Default)]
-struct OperationTimingImpl {
-    count: AtomicU64,
-    /// Nanoseconds (Go `atomic.Int64` of a `time.Duration`).
-    duration: AtomicU64,
+/// A mapper process that answered the initialize request, with what a
+/// request needs. Threads can share it.
+// PORT: Go starts the read loop of `conn` on a goroutine and closes the
+// process when it ends: `go func() { _ = conn.Run(ctx); _ = rwc.Close() }()`.
+// `MuxConn` reads on its own thread, as `Run` does, so that the parse
+// workers can call the mapper too (`ConcurrentTransform`). A call that
+// fails because the connection ended (a read or a write failed) closes the
+// process, which is where Go's read loop ends. A call that ends with `ctx`
+// or with the mapper's error response leaves the process open, as in Go.
+#[derive(Clone)]
+struct Connection {
+    conn: Arc<MuxConn>,
+    /// Go `closer`.
+    process: Arc<dyn ProcessExitState>,
+    position_encoding: PositionEncoding,
+    diagnostic_source: String,
+    /// The context and the timings of the host, and the mapper's identity.
+    ctx: Context,
+    timing: Arc<TimingCollector>,
+    identity: String,
+    _reader: Threads,
 }
 
-impl OperationTimingImpl {
-    // Go: contentmapper/hostimpl.go:265 operationTiming.record
-    fn record(&self, start: Instant) {
-        self.count.fetch_add(1, Ordering::Relaxed);
-        self.duration.fetch_add(
-            u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-            Ordering::Relaxed,
-        );
+/// The error text prefix of Go `ipc.AsyncConn.Call` for an error response.
+const IPC_REMOTE_ERROR_PREFIX: &str = "ipc: remote error [";
+
+impl Connection {
+    /// `MuxConn::call`, then the process close of a call that failed
+    /// because the connection ended.
+    fn call(
+        &self,
+        ctx: &Context,
+        method: &str,
+        params: AnyValue,
+    ) -> std::result::Result<JsonValue, GoError> {
+        let result = self.conn.call(ctx, method, Some(params));
+        if let Err(err) = &result
+            && ctx.err().is_none()
+            && !err.error().starts_with(IPC_REMOTE_ERROR_PREFIX)
+        {
+            let _ = self.process.close();
+        }
+        result
     }
 
-    // Go: contentmapper/hostimpl.go:270 operationTiming.snapshot
-    fn snapshot(&self) -> OperationTiming {
-        OperationTiming {
-            count: self.count.load(Ordering::Relaxed),
-            duration: Duration::from_nanos(self.duration.load(Ordering::Relaxed)),
+    /// `call` with the context of the host, and its time in `operation`.
+    fn request(
+        &self,
+        operation: Operation,
+        method: &str,
+        params: AnyValue,
+    ) -> std::result::Result<JsonValue, GoError> {
+        let start = self.timing.start_request();
+        let result = self.call(&self.ctx, method, params);
+        self.timing.finish_request(&self.identity, operation, start);
+        result
+    }
+
+    // Go: contentmapper/hostimpl.go:590 host.transformLocked
+    // PORT: Go gets the connection again here, and tests the handle; the
+    // caller has the connection of an open project, whose handle is set.
+    fn transform(
+        &self,
+        project_handle: &str,
+        file_name: &str,
+        content: &str,
+    ) -> std::result::Result<Result, GoError> {
+        let params = AnyValue::new(TransformParams {
+            file_name: file_name.to_string(),
+            content: content.to_string(),
+            project_handle: project_handle.to_string(),
+        });
+        let raw = self
+            .request(|timings| &mut timings.transform, METHOD_TRANSFORM, params)
+            .map_err(|err| {
+                new_transform_error(TransformErrorKind::REQUEST, Some(err)).to_go_error()
+            })?;
+        decode_transform_result(
+            &raw,
+            content,
+            &self.position_encoding,
+            &self.diagnostic_source,
+        )
+        .map_err(|err| new_transform_error(TransformErrorKind::RESPONSE, Some(err)).to_go_error())
+    }
+
+    /// Panics with the panic of the read loop, when it had one. The loading
+    /// thread calls it after a call that failed.
+    // PORT: a panic of the read loop ends the process in Go. Here it
+    // panics on the loading thread, in the first call after it.
+    fn raise_read_panic(&self) {
+        if let Some(payload) = self.conn.take_read_panic() {
+            std::panic::resume_unwind(payload);
         }
     }
 }
 
-// Go: contentmapper/hostimpl.go:274 timingCollector
+/// Closes the processes of `connections` and joins the errors.
+fn close_all(connections: Vec<Connection>) -> std::result::Result<(), GoError> {
+    let mut errs = Vec::new();
+    for connection in connections {
+        errs.push(connection.process.close().err());
+    }
+    errors::join(errs).map_or(Ok(()), Err)
+}
+
+/// The timing of one operation of a mapper.
+type Operation = fn(&mut MapperTimings) -> &mut OperationTiming;
+
+// Go: contentmapper/hostimpl.go:92 timingCollector
+// PORT: Go has atomic counters for each operation (`operationTiming`,
+// `mapperTimingCollector`) beside the fields that `mu` guards. Here `mu`
+// guards the timings too, so that a snapshot is a copy of them. The parse
+// workers record transforms (`ConcurrentTransform`).
+#[derive(Default)]
 struct TimingCollector {
     mu: Mutex<TimingState>,
 }
 
-/// The fields of Go `timingCollector` that its `mu` guards.
+#[derive(Default)]
 struct TimingState {
-    mappers: IndexMap<String, Arc<MapperTimingCollector>>,
+    /// `request_wait` without the wait that goes on now.
+    timings: Timings,
     active_requests: u64,
-    request_wait_start: Instant,
-    request_wait_elapsed: Duration,
+    /// When `active_requests` became more than 0.
+    request_wait_start: Option<Instant>,
 }
 
-// Go: contentmapper/hostimpl.go:282 mapperTimingCollector
-// PORT: Go's `owner` pointer is a `Weak`, so the collector and its mapper
-// entries do not keep each other alive.
-#[derive(Default)]
-struct MapperTimingCollector {
-    spawn: OperationTimingImpl,
-    initialize: OperationTimingImpl,
-    open_project: OperationTimingImpl,
-    close_project: OperationTimingImpl,
-    transform: OperationTimingImpl,
-    owner: std::sync::Weak<TimingCollector>,
+impl TimingState {
+    // Go: contentmapper/hostimpl.go:83 operationTiming.record, :109 timingCollector.mapper
+    fn record(&mut self, identity: &str, operation: Operation, start: Instant) {
+        let timing = operation(
+            self.timings
+                .mappers
+                .entry(identity.to_string())
+                .or_default(),
+        );
+        timing.count += 1;
+        timing.duration += start.elapsed();
+    }
+
+    fn running_wait(&self) -> Duration {
+        self.request_wait_start
+            .map_or(Duration::ZERO, |start| start.elapsed())
+    }
 }
 
 impl TimingCollector {
-    /// Go `&timingCollector{mappers: make(map[string]*mapperTimingCollector)}`.
-    fn new() -> TimingCollector {
-        TimingCollector {
-            mu: Mutex::new(TimingState {
-                mappers: IndexMap::new(),
-                active_requests: 0,
-                request_wait_start: Instant::now(),
-                request_wait_elapsed: Duration::ZERO,
-            }),
-        }
-    }
-
-    // Go: contentmapper/hostimpl.go:291 timingCollector.mapper
-    fn mapper(self: &Arc<Self>, identity: &str) -> Arc<MapperTimingCollector> {
-        let mut state = lock(&self.mu);
-        if let Some(timing) = state.mappers.get(identity) {
-            return timing.clone();
-        }
-        let timing = Arc::new(MapperTimingCollector {
-            owner: Arc::downgrade(self),
-            ..Default::default()
-        });
-        state.mappers.insert(identity.to_string(), timing.clone());
-        timing
-    }
-
-    // Go: contentmapper/hostimpl.go:302 timingCollector.snapshot
+    // Go: contentmapper/hostimpl.go:120 timingCollector.snapshot, :88 operationTiming.snapshot
     fn snapshot(&self) -> Timings {
-        let (request_wait, mappers) = {
-            let state = lock(&self.mu);
-            let mut request_wait = state.request_wait_elapsed;
-            if state.active_requests != 0 {
-                request_wait += state.request_wait_start.elapsed();
-            }
-            (request_wait, state.mappers.clone())
-        };
-        let mut result = Timings {
-            mappers: IndexMap::with_capacity(mappers.len()),
-            request_wait,
-        };
-        for (identity, timing) in mappers {
-            result.mappers.insert(
-                identity,
-                MapperTimings {
-                    spawn: timing.spawn.snapshot(),
-                    initialize: timing.initialize.snapshot(),
-                    open_project: timing.open_project.snapshot(),
-                    close_project: timing.close_project.snapshot(),
-                    transform: timing.transform.snapshot(),
-                },
-            );
-        }
-        result
-    }
-}
-
-impl MapperTimingCollector {
-    fn owner(&self) -> Arc<TimingCollector> {
-        self.owner
-            .upgrade()
-            .expect("content mapper timing collector outlives its host")
+        let state = lock(&self.mu);
+        let mut timings = state.timings.clone();
+        timings.request_wait += state.running_wait();
+        timings
     }
 
-    // Go: contentmapper/hostimpl.go:324 mapperTimingCollector.startRequest
+    // Go: contentmapper/hostimpl.go:142 mapperTimingCollector.startRequest
     fn start_request(&self) -> Instant {
-        let owner = self.owner();
-        let mut state = lock(&owner.mu);
-        if state.active_requests == 0 {
-            state.request_wait_start = Instant::now();
-        }
+        let mut state = lock(&self.mu);
         state.active_requests += 1;
-        drop(state);
-        Instant::now()
+        let now = Instant::now();
+        state.request_wait_start.get_or_insert(now);
+        now
     }
 
-    // Go: contentmapper/hostimpl.go:334 mapperTimingCollector.finishRequest
-    fn finish_request(&self, operation: &OperationTimingImpl, start: Instant) {
-        operation.record(start);
-        let owner = self.owner();
-        let mut state = lock(&owner.mu);
+    // Go: contentmapper/hostimpl.go:152 mapperTimingCollector.finishRequest
+    fn finish_request(&self, identity: &str, operation: Operation, start: Instant) {
+        let mut state = lock(&self.mu);
+        state.record(identity, operation, start);
         state.active_requests -= 1;
         if state.active_requests == 0 {
-            let elapsed = state.request_wait_start.elapsed();
-            state.request_wait_elapsed += elapsed;
+            let wait = state.running_wait();
+            state.timings.request_wait += wait;
+            state.request_wait_start = None;
         }
     }
 }
 
-// Go: contentmapper/hostimpl.go:349 Spawner
+// Go: contentmapper/hostimpl.go:167 Spawner
 // Spawner starts a child process, returning its stdio as an io.ReadWriteCloser (Read is the
 // process's stdout, Write is its stdin) whose Close tears the process down. This seam keeps os/exec out
 // of this package: production hosts spawn a real process, tests supply an in-process pipe.
@@ -1039,7 +651,7 @@ pub trait Spawner {
     ) -> std::result::Result<Arc<dyn ProcessExitState>, GoError>;
 }
 
-// Go: contentmapper/hostimpl.go:353 processExitState
+// Go: contentmapper/hostimpl.go:171 processExitState
 // PORT: Go type-asserts the spawned `io.ReadWriteCloser` for
 // `ExitCode() (int, bool)`. Rust has no dynamic interface check, so a
 // spawned process is this trait: an `ipc::ReadWriteCloser` whose
@@ -1058,12 +670,12 @@ pub type SpawnFn = dyn Fn(
     Option<Box<dyn Write + Send>>,
 ) -> std::result::Result<Arc<dyn ProcessExitState>, GoError>;
 
-// Go: contentmapper/hostimpl.go:358 SpawnerFunc
+// Go: contentmapper/hostimpl.go:176 SpawnerFunc
 // SpawnerFunc adapts a spawn function to the Spawner interface.
 pub struct SpawnerFunc(pub Box<SpawnFn>);
 
 impl Spawner for SpawnerFunc {
-    // Go: contentmapper/hostimpl.go:360 SpawnerFunc.Spawn
+    // Go: contentmapper/hostimpl.go:178 SpawnerFunc.Spawn
     fn spawn(
         &self,
         command: &[String],
@@ -1074,12 +686,12 @@ impl Spawner for SpawnerFunc {
     }
 }
 
-// Go: contentmapper/hostimpl.go:365 Logger
+// Go: contentmapper/hostimpl.go:183 Logger
 // Logger receives content mapper protocol and process output as complete log lines.
 // PORT: the stderr lines come from the spawner's thread, so it is `Send + Sync`.
 pub type Logger = Arc<dyn Fn(&str) + Send + Sync>;
 
-// Go: contentmapper/hostimpl.go:368 HostOptions
+// Go: contentmapper/hostimpl.go:186 HostOptions
 // HostOptions configures optional content mapper process logging.
 // PORT: Go nil `Logger` is `None`.
 #[derive(Clone, Default)]
@@ -1087,7 +699,7 @@ pub struct HostOptions {
     pub logger: Option<Logger>,
 }
 
-// Go: contentmapper/hostimpl.go:372 loggingProtocol
+// Go: contentmapper/hostimpl.go:190 loggingProtocol
 // PORT: Go embeds `ipc.Protocol`; the methods below forward to `protocol`.
 struct LoggingProtocol {
     protocol: Box<dyn ipc::Protocol>,
@@ -1096,8 +708,8 @@ struct LoggingProtocol {
 }
 
 impl LoggingProtocol {
-    // Go: contentmapper/hostimpl.go:378 loggingProtocol.log
-    fn log(&self, direction: &str, message: &dyn MarshalerTo) {
+    // Go: contentmapper/hostimpl.go:196 loggingProtocol.log
+    fn log(&self, direction: &str, message: Ref<'_, Json>) {
         match crate::frontend::json::json_marshal_dyn(message, &[]) {
             Err(err) => (self.logger)(&format!(
                 "[content mapper: {}] {}: <failed to serialize: {}>",
@@ -1112,16 +724,16 @@ impl LoggingProtocol {
 }
 
 impl ipc::Protocol for LoggingProtocol {
-    // Go: contentmapper/hostimpl.go:387 loggingProtocol.ReadMessage
+    // Go: contentmapper/hostimpl.go:205 loggingProtocol.ReadMessage
     fn read_message(&mut self) -> std::result::Result<ipc::Message, GoError> {
         let message = self.protocol.read_message();
         if let Ok(message) = &message {
-            self.log("receive", message);
+            self.log("receive", Ref::new(message));
         }
         message
     }
 
-    // Go: contentmapper/hostimpl.go:395 loggingProtocol.WriteRequest
+    // Go: contentmapper/hostimpl.go:213 loggingProtocol.WriteRequest
     // PORT: Go logs a message that shares `params` with the write. The Rust
     // params are owned, so the message is logged first and the params move
     // on to the write.
@@ -1129,7 +741,7 @@ impl ipc::Protocol for LoggingProtocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> std::result::Result<(), GoError> {
         let mut message = jsonrpc::RequestMessage {
             id: id.cloned(),
@@ -1137,44 +749,44 @@ impl ipc::Protocol for LoggingProtocol {
             params,
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         let params = message.params.take();
         self.protocol.write_request(id, method, params)
     }
 
-    // Go: contentmapper/hostimpl.go:401 loggingProtocol.WriteNotification
+    // Go: contentmapper/hostimpl.go:219 loggingProtocol.WriteNotification
     fn write_notification(
         &mut self,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> std::result::Result<(), GoError> {
         let mut message = jsonrpc::RequestMessage {
             method: method.to_string(),
             params,
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         let params = message.params.take();
         self.protocol.write_notification(method, params)
     }
 
-    // Go: contentmapper/hostimpl.go:407 loggingProtocol.WriteResponse
+    // Go: contentmapper/hostimpl.go:225 loggingProtocol.WriteResponse
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> std::result::Result<(), GoError> {
         let mut message = jsonrpc::ResponseMessage {
             id: id.cloned(),
             result,
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         let result = message.result.take();
         self.protocol.write_response(id, result)
     }
 
-    // Go: contentmapper/hostimpl.go:413 loggingProtocol.WriteError
+    // Go: contentmapper/hostimpl.go:231 loggingProtocol.WriteError
     fn write_error(
         &mut self,
         id: Option<&jsonrpc::ID>,
@@ -1185,12 +797,12 @@ impl ipc::Protocol for LoggingProtocol {
             error: Some(response_error.clone()),
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         self.protocol.write_error(id, response_error)
     }
 }
 
-// Go: contentmapper/hostimpl.go:419 stderrLogger
+// Go: contentmapper/hostimpl.go:237 stderrLogger
 // PORT: Go keeps `pending` as a string of raw bytes. Here it is bytes too,
 // so a character split between two writes stays whole; each complete line
 // goes to the logger as text (invalid UTF-8 becomes U+FFFD).
@@ -1201,7 +813,7 @@ struct StderrLogger {
 }
 
 impl StderrLogger {
-    // Go: contentmapper/hostimpl.go:426 stderrLogger.Write
+    // Go: contentmapper/hostimpl.go:244 stderrLogger.Write
     fn write(&self, data: &[u8]) -> usize {
         let mut pending = lock(&self.pending);
         pending.extend_from_slice(data);
@@ -1216,7 +828,7 @@ impl StderrLogger {
         data.len()
     }
 
-    // Go: contentmapper/hostimpl.go:441 stderrLogger.flush
+    // Go: contentmapper/hostimpl.go:259 stderrLogger.flush
     fn flush(&self) {
         let mut pending = lock(&self.pending);
         if !pending.is_empty() {
@@ -1225,7 +837,7 @@ impl StderrLogger {
         }
     }
 
-    // Go: contentmapper/hostimpl.go:450 stderrLogger.log
+    // Go: contentmapper/hostimpl.go:268 stderrLogger.log
     fn log(&self, message: &[u8]) {
         (self.logger)(&format!(
             "[content mapper: {}] stderr: {}",
@@ -1250,46 +862,17 @@ impl Write for StderrLoggerWriter {
     }
 }
 
-// Go: contentmapper/hostimpl.go:454 loggedProcess
-// PORT: Go embeds `io.ReadWriteCloser`, which does not promote the spawned
-// value's `ExitCode` method, so a logged process reports no exit state
-// (`exit_code` keeps the default).
-struct LoggedProcess {
+// Go: contentmapper/hostimpl.go:283 closeOnceReadWriteCloser, :272 loggedProcess
+/// A started process that closes once, and then writes what is left of its
+/// stderr to the log.
+struct StartedProcess {
     inner: Arc<dyn ProcessExitState>,
-    stderr: Arc<StderrLogger>,
-}
-
-impl ipc::ReadWriteCloser for LoggedProcess {
-    fn read(&self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.inner.read(buf)
-    }
-
-    fn write(&self, buf: &[u8]) -> std::io::Result<usize> {
-        self.inner.write(buf)
-    }
-
-    fn flush(&self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
-
-    // Go: contentmapper/hostimpl.go:459 loggedProcess.Close
-    fn close(&self) -> std::result::Result<(), GoError> {
-        let err = self.inner.close();
-        self.stderr.flush();
-        err
-    }
-}
-
-impl ProcessExitState for LoggedProcess {}
-
-// Go: contentmapper/hostimpl.go:465 closeOnceReadWriteCloser
-struct CloseOnceReadWriteCloser {
-    inner: Arc<dyn ProcessExitState>,
+    stderr: Option<Arc<StderrLogger>>,
     // Go `once` and `err`.
-    once: OnceLock<std::result::Result<(), GoError>>,
+    closed: OnceLock<std::result::Result<(), GoError>>,
 }
 
-impl ipc::ReadWriteCloser for CloseOnceReadWriteCloser {
+impl ipc::ReadWriteCloser for StartedProcess {
     fn read(&self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.inner.read(buf)
     }
@@ -1302,124 +885,49 @@ impl ipc::ReadWriteCloser for CloseOnceReadWriteCloser {
         self.inner.flush()
     }
 
-    // Go: contentmapper/hostimpl.go:471 closeOnceReadWriteCloser.Close
+    // Go: contentmapper/hostimpl.go:289 closeOnceReadWriteCloser.Close, :277 loggedProcess.Close
     fn close(&self) -> std::result::Result<(), GoError> {
-        self.once.get_or_init(|| self.inner.close()).clone()
+        self.closed
+            .get_or_init(|| {
+                let err = self.inner.close();
+                if let Some(stderr) = &self.stderr {
+                    stderr.flush();
+                }
+                err
+            })
+            .clone()
     }
 }
 
-impl ProcessExitState for CloseOnceReadWriteCloser {
-    // Go: contentmapper/hostimpl.go:476 closeOnceReadWriteCloser.ExitCode
+impl ProcessExitState for StartedProcess {
+    // Go: contentmapper/hostimpl.go:294 closeOnceReadWriteCloser.ExitCode
+    // PORT: Go `loggedProcess` embeds `io.ReadWriteCloser`, which does not
+    // promote the spawned value's `ExitCode` method, so a logged process
+    // reports no exit state.
     fn exit_code(&self) -> (i32, bool) {
-        self.inner.exit_code()
-    }
-}
-
-/// The error text prefix of Go `ipc.AsyncConn.Call` for an error response.
-const IPC_REMOTE_ERROR_PREFIX: &str = "ipc: remote error [";
-
-// PORT: Go runs the connection's read loop on a goroutine and closes the
-// process when it ends: `go func() { _ = conn.Run(ctx); _ = rwc.Close() }()`.
-// `MuxConn` reads on its own thread, as `Run` does, so that the parse
-// workers can call the mapper too (`ConcurrentTransform`). This connection
-// closes the process when a call fails because the connection ended (a read
-// or a write failed), which is where Go's read loop ends. A call that ends
-// with `ctx` or with the mapper's error response leaves the process open,
-// as in Go.
-#[derive(Clone)]
-struct ProcessConn {
-    conn: Arc<MuxConn>,
-    rwc: Arc<dyn ProcessExitState>,
-}
-
-impl ProcessConn {
-    /// `MuxConn::call`, then the process close of a call that failed
-    /// because the connection ended. Any thread can call it.
-    fn call_any_thread(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> std::result::Result<JsonValue, GoError> {
-        let result = ipc::Conn::call(&*self.conn, ctx, method, params);
-        if let Err(err) = &result {
-            self.close_if_ended(ctx, err);
+        match self.stderr {
+            Some(_) => (0, false),
+            None => self.inner.exit_code(),
         }
-        result
-    }
-
-    fn close_if_ended(&self, ctx: &Context, err: &GoError) {
-        if ctx.err().is_none() && !err.error().starts_with(IPC_REMOTE_ERROR_PREFIX) {
-            let _ = self.rwc.close();
-        }
-    }
-}
-
-impl ipc::Conn for ProcessConn {
-    fn run(&self, ctx: &Context) -> std::result::Result<(), GoError> {
-        let result = ipc::Conn::run(&*self.conn, ctx);
-        let _ = self.rwc.close();
-        result
-    }
-
-    // PORT: a panic of the read loop ends the process in Go. Here it
-    // panics on the loading thread, in the first call after it.
-    fn call(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> std::result::Result<JsonValue, GoError> {
-        let result = self.call_any_thread(ctx, method, params);
-        if result.is_err()
-            && let Some(payload) = self.conn.take_read_panic()
-        {
-            std::panic::resume_unwind(payload);
-        }
-        result
-    }
-
-    fn notify(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> std::result::Result<(), GoError> {
-        let result = ipc::Conn::notify(&*self.conn, ctx, method, params);
-        if let Err(err) = &result {
-            self.close_if_ended(ctx, err);
-        }
-        result
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
     }
 }
 
 // PORT: not in Go, where the parse goroutines call `projectLease.Transform`
 // (hostimpl.go:1000) on an open project. The project is dispatch-thread
 // state; this is what a parse worker needs to send the transform request of
-// a file of an open project, as `transform_locked` does: the mapper's
-// connection, which threads can share (`MuxConn`), the project handle, the
-// host context, the timing and what decoding needs. The loader disables it
-// when the mapper fails (`disable`), so that the workers send no more.
+// a file of an open project. The loader disables it when the mapper fails
+// (`disable`), so that the workers send no more.
 pub struct ConcurrentTransform {
-    conn: ProcessConn,
-    ctx: Context,
+    connection: Connection,
     project_handle: String,
-    position_encoding: PositionEncoding,
-    diagnostic_source: String,
-    timing: Arc<MapperTimingCollector>,
     disabled: AtomicBool,
 }
 
 impl ConcurrentTransform {
-    /// The transform of `content` of `file_name`, as `transform_locked`
+    /// The transform of `content` of `file_name`, as `Project::transform`
     /// makes it, errors and timings included. `None` when the mapper is
     /// disabled, or when the connection's read loop panicked: then the
     /// loader transforms the file itself, and its call panics.
-    // Go: contentmapper/hostimpl.go:772 host.transformLocked
     pub fn transform(
         &self,
         file_name: &str,
@@ -1428,39 +936,13 @@ impl ConcurrentTransform {
         if self.disabled.load(Ordering::Relaxed) {
             return None;
         }
-        let start = self.timing.start_request();
-        let raw = self.conn.call_any_thread(
-            &self.ctx,
-            METHOD_TRANSFORM,
-            Some(Box::new(TransformParams {
-                file_name: file_name.to_string(),
-                content: content.to_string(),
-                project_handle: self.project_handle.clone(),
-            })),
-        );
-        self.timing.finish_request(&self.timing.transform, start);
-        let raw = match raw {
-            Ok(raw) => raw,
-            Err(_) if self.conn.conn.read_panicked() => return None,
-            Err(err) => {
-                return Some(Err(new_transform_error(
-                    TransformErrorKind::REQUEST,
-                    Some(err),
-                )
-                .to_go_error()));
-            }
-        };
-        Some(
-            decode_transform_result(
-                &raw,
-                content,
-                &self.position_encoding,
-                &self.diagnostic_source,
-            )
-            .map_err(|err| {
-                new_transform_error(TransformErrorKind::RESPONSE, Some(err)).to_go_error()
-            }),
-        )
+        let result = self
+            .connection
+            .transform(&self.project_handle, file_name, content);
+        if result.is_err() && self.connection.conn.read_panicked() {
+            return None;
+        }
+        Some(result)
     }
 
     /// Stops the transforms that the workers start after this: the loader
@@ -1470,7 +952,7 @@ impl ConcurrentTransform {
     }
 }
 
-// Go: contentmapper/hostimpl.go:487 NewHost
+// Go: contentmapper/hostimpl.go:305 NewHost
 // NewHost creates a Host that spawns each mapper's process via the given spawner and drives it over a
 // JSON-RPC connection. The host's lifetime is bound to ctx: cancelling it (e.g. the CLI's signal context
 // on SIGINT, or a build/watch session ending) tears every mapper process down, so owners of a session
@@ -1483,147 +965,8 @@ pub fn new_host(
     new_host_with_options(ctx, spawner, diagnostic_locale, HostOptions::default())
 }
 
-// Go: contentmapper/hostimpl.go:492 NewHostWithOptions
+// Go: contentmapper/hostimpl.go:310 NewHostWithOptions, :373 newWithDial
 // NewHostWithOptions creates a Host with optional protocol and process logging.
-pub fn new_host_with_options(
-    ctx: &Context,
-    spawner: Rc<dyn Spawner>,
-    diagnostic_locale: Locale,
-    options: HostOptions,
-) -> Rc<dyn Host> {
-    let logger = options.logger;
-    let timing = Arc::new(TimingCollector::new());
-    let dial_timing = timing.clone();
-    let dial: DialFunc = Rc::new(
-        move |ctx: &Context, mapper: &Rc<Mapper>, diagnostic_locale: &Locale| {
-            if mapper.manifest.exec.is_empty() {
-                return Err(errors::new(format!(
-                    "content mapper {} declares no command to run",
-                    gostd::strconv::quote(&mapper.definition.package)
-                )));
-            }
-            let mapper_timing = dial_timing.mapper(&mapper.identity());
-            let diagnostic_name = mapper.diagnostic_name();
-            let spawn_start = Instant::now();
-            // Go `io.Discard`.
-            let mut stderr: Option<Box<dyn Write + Send>> = None;
-            let mut stderr_log: Option<Arc<StderrLogger>> = None;
-            if let Some(logger) = &logger {
-                let log = Arc::new(StderrLogger {
-                    mapper_name: diagnostic_name.clone(),
-                    logger: logger.clone(),
-                    pending: Mutex::new(Vec::new()),
-                });
-                stderr = Some(Box::new(StderrLoggerWriter(log.clone())));
-                stderr_log = Some(log);
-            }
-            let spawned = spawner.spawn(&mapper.manifest.exec, &mapper.package_directory, stderr);
-            mapper_timing.spawn.record(spawn_start);
-            let mut rwc: Arc<dyn ProcessExitState> = match spawned {
-                Ok(rwc) => {
-                    // PORT: not in Go (see `no_mapper_connection`).
-                    #[cfg(target_family = "wasm")]
-                    no_mapper_connection();
-                    rwc
-                }
-                Err(err) => {
-                    return Err(InitializeError {
-                        kind: InitializeErrorKind::PROCESS_START,
-                        mapper_name: diagnostic_name,
-                        command: mapper.manifest.exec[0].clone(),
-                        detail: err.error(),
-                        ..Default::default()
-                    }
-                    .to_go_error());
-                }
-            };
-            if let Some(stderr_log) = stderr_log {
-                rwc = Arc::new(LoggedProcess {
-                    inner: rwc,
-                    stderr: stderr_log,
-                });
-            }
-            let rwc: Arc<dyn ProcessExitState> = Arc::new(CloseOnceReadWriteCloser {
-                inner: rwc,
-                once: OnceLock::new(),
-            });
-            let transport: Arc<dyn ipc::ReadWriteCloser> = rwc.clone();
-            let protocol_logger = logger
-                .clone()
-                .map(|logger| (diagnostic_name.clone(), logger));
-            let new_protocol: ProtocolFactory = Arc::new(move || {
-                let protocol: Box<dyn ipc::Protocol> =
-                    Box::new(ipc::new_jsonrpc_protocol(transport.clone()));
-                match &protocol_logger {
-                    Some((mapper_name, logger)) => Box::new(LoggingProtocol {
-                        protocol,
-                        mapper_name: mapper_name.clone(),
-                        logger: logger.clone(),
-                    }),
-                    None => protocol,
-                }
-            });
-            // Go starts the read loop here (`go conn.Run(ctx)`); `MuxConn`
-            // starts its reader thread.
-            let conn: Rc<dyn ipc::Conn> = Rc::new(ProcessConn {
-                conn: MuxConn::start(Some(rwc.clone()), new_protocol, Arc::new(RejectHandler)),
-                rwc: rwc.clone(),
-            });
-            let (initialize_ctx, cancel) = context::with_timeout(ctx, INITIALIZE_TIMEOUT);
-            let initialize_start = mapper_timing.start_request();
-            let handshake_result = handshake(&initialize_ctx, &conn, diagnostic_locale);
-            mapper_timing.finish_request(&mapper_timing.initialize, initialize_start);
-            let initialize_ctx_err = initialize_ctx.err();
-            cancel();
-            match handshake_result {
-                Ok((position_encoding, diagnostic_source)) => {
-                    Ok((conn, rwc, position_encoding, diagnostic_source))
-                }
-                Err(err) => {
-                    let (exit_code, exited) = rwc.exit_code();
-                    let _ = rwc.close();
-                    if let Some(mut initialize_error) = errors::as_type::<InitializeError>(&err) {
-                        // PORT: Go sets the name on the error it found; that
-                        // error is `err` itself, so the port returns a copy.
-                        initialize_error.mapper_name = diagnostic_name;
-                        return Err(initialize_error.to_go_error());
-                    }
-                    if exited {
-                        return Err(InitializeError {
-                            kind: InitializeErrorKind::PROCESS_EXIT,
-                            mapper_name: diagnostic_name,
-                            exit_code,
-                            ..Default::default()
-                        }
-                        .to_go_error());
-                    }
-                    if initialize_ctx_err.is_some()
-                        || errors::is(&err, &context::CANCELED)
-                        || errors::is(&err, &context::DEADLINE_EXCEEDED)
-                    {
-                        return Err(InitializeError {
-                            kind: InitializeErrorKind::NO_RESPONSE,
-                            mapper_name: diagnostic_name,
-                            timeout_seconds: INITIALIZE_TIMEOUT_SECONDS,
-                            ..Default::default()
-                        }
-                        .to_go_error());
-                    }
-                    Err(InitializeError {
-                        kind: InitializeErrorKind::REQUEST,
-                        mapper_name: diagnostic_name,
-                        detail: err.error(),
-                        ..Default::default()
-                    }
-                    .to_go_error())
-                }
-            }
-        },
-    );
-    new_with_dial(ctx, diagnostic_locale, timing, dial)
-}
-
-// Go: contentmapper/hostimpl.go:555 newWithDial
 // PORT: Go's `AfterFunc(ctx, func() { _ = h.Close() })` would close the
 // host from another goroutine. The host is dispatch-thread state, so the
 // callback closes the spawned processes (the part of Close that other
@@ -1632,25 +975,25 @@ pub fn new_host_with_options(
 // Go has no close at drop, and neither has the host. A mapper process
 // closes at `close`, when `ctx` ends (the callback above), or when the last
 // project lease or `acquire` that uses its identity is released
-// (`release`). The leases and the acquire releases hold the host (`rc`), as
-// Go's `*host` pointers do, and the `MuxConn` reader thread holds each
+// (`release`). The leases and the acquire releases hold the host (`this`),
+// as Go's `*host` pointers do, and the `MuxConn` reader thread holds each
 // process, as Go's `Run` goroutine holds `rwc`. So, as in Go, an owner that
 // drops the host while a project or an acquire is not released leaves
 // those processes running until `ctx` ends. The owners follow Go's: `tsc`
 // closes its project, `tsc -b` closes the host, and the watcher and the LSP
 // session end with their context.
-fn new_with_dial(
+pub fn new_host_with_options(
     ctx: &Context,
+    spawner: Rc<dyn Spawner>,
     diagnostic_locale: Locale,
-    timing: Arc<TimingCollector>,
-    dial: DialFunc,
-) -> Rc<HostImpl> {
-    let (host_ctx, cancel) = context::with_cancel(ctx);
+    options: HostOptions,
+) -> Rc<dyn Host> {
     let processes: Arc<Mutex<Vec<std::sync::Weak<dyn ProcessExitState>>>> =
         Arc::new(Mutex::new(Vec::new()));
-    let stop = {
+    let (host_ctx, end) = if THREADS {
+        let (host_ctx, cancel) = context::with_cancel(ctx);
         let processes = processes.clone();
-        context::after_func(ctx, move || {
+        let stop = context::after_func(ctx, move || {
             let processes: Vec<Arc<dyn ProcessExitState>> = lock(&processes)
                 .iter()
                 .filter_map(std::sync::Weak::upgrade)
@@ -1658,18 +1001,21 @@ fn new_with_dial(
             for process in processes {
                 let _ = process.close();
             }
-        })
+        });
+        (host_ctx, Some((cancel, stop)))
+    } else {
+        (ctx.clone(), None)
     };
     Rc::new_cyclic(|this| HostImpl {
         ctx: host_ctx,
-        cancel,
-        stop,
-        dial,
-        timing,
+        end,
+        spawner,
+        logger: options.logger,
+        timing: Arc::default(),
         diagnostic_locale: RefCell::new(diagnostic_locale),
-        conns: RefCell::new(Some(IndexMap::new())),
-        projects: RefCell::new(Some(IndexMap::new())),
-        project_leases: RefCell::new(Some(IndexMap::new())),
+        closed: Cell::new(false),
+        conns: RefCell::default(),
+        project_leases: RefCell::default(),
         next_project_id: Cell::new(0),
         processes,
         this: this.clone(),
@@ -1677,546 +1023,264 @@ fn new_with_dial(
 }
 
 impl HostImpl {
-    fn rc(&self) -> Rc<HostImpl> {
-        self.this.upgrade().expect("content mapper host is alive")
-    }
-
-    // Go: contentmapper/hostimpl.go:650 host.openProjectLocked
-    fn open_project_locked(
-        &self,
-        ctx: &Context,
-        entry: &Rc<RefCell<ProjectEntry>>,
-    ) -> std::result::Result<(), GoError> {
-        if entry.borrow().opened {
-            return Ok(());
-        }
-        let mapper = entry.borrow().mapper.clone();
-        let (conn, _, diagnostic_source) = self.conn_for_locked(&mapper)?;
-        // PORT: not in Go (see `no_mapper_connection`).
-        #[cfg(target_family = "wasm")]
-        no_mapper_connection();
-        let (config_file_name, project_handle, compiler_options) = {
-            let entry = entry.borrow();
-            (
-                entry.spec.config_file_name.clone(),
-                entry.project_handle.clone(),
-                entry.spec.compiler_options.clone(),
-            )
+    // Go: contentmapper/hostimpl.go:495 the `dial` function of NewHostWithOptions
+    /// Starts the process of `mapper` and makes the initialize request.
+    fn dial(&self, mapper: &Mapper) -> std::result::Result<Connection, GoError> {
+        let Some(command) = mapper.manifest.exec.first() else {
+            return Err(errors::new(format!(
+                "content mapper {} declares no command to run",
+                gostd::strconv::quote(&mapper.definition.package)
+            )));
         };
-        // Go `json.Marshal(entry.spec.CompilerOptions)`; a nil pointer is `null`.
-        let compiler_options = match &compiler_options {
-            None => "null".to_string(),
-            Some(options) => {
-                json_marshal(&CompilerOptionsJSON(options), &[]).map_err(errors::from_value)?
-            }
-        };
-        let mapper_timing = self.timing.mapper(&mapper.identity());
-        let start = mapper_timing.start_request();
-        let raw = conn.call(
-            ctx,
-            METHOD_OPEN_PROJECT,
-            Some(Box::new(OpenProjectParams {
-                config_file_name,
-                project_handle,
-                options: mapper.definition.options.clone(),
-                // PORT: a `json.Value` holds Go bytes; the text is in the
-                // port form.
-                compiler_options: JsonValue(
-                    crate::scanner_util::go_string_bytes(&compiler_options).into_owned(),
-                ),
-            })),
-        );
-        mapper_timing.finish_request(&mapper_timing.open_project, start);
-        let raw = raw?;
-        let malformed = || {
-            ProjectError {
-                kind: ProjectErrorKind::MALFORMED_RESPONSE,
+        let failed = |error: InitializeError| {
+            InitializeError {
+                mapper_name: mapper.diagnostic_name(),
+                ..error
             }
             .to_go_error()
         };
-        let mut result = OpenProjectResult::default();
-        if json_unmarshal(&raw.0, &mut result, &[]).is_err() {
-            return Err(malformed());
-        }
-        if mapper.manifest.dynamic_config && result.config_identity.is_empty() {
-            return Err(ProjectError {
-                kind: ProjectErrorKind::MISSING_CONFIG_IDENTITY,
-            }
-            .to_go_error());
-        }
-        if !mapper.manifest.dynamic_config && !result.config_identity.is_empty() {
-            return Err(ProjectError {
-                kind: ProjectErrorKind::UNEXPECTED_CONFIG_IDENTITY,
-            }
-            .to_go_error());
-        }
-        if !mapper.manifest.dynamic_config && !result.watched_files.is_empty() {
-            return Err(ProjectError {
-                kind: ProjectErrorKind::UNEXPECTED_WATCHED_FILES,
-            }
-            .to_go_error());
-        }
-        let mut entry = entry.borrow_mut();
-        entry.config_identity = result.config_identity.clone();
-        // ts#64159: a watched file is kept as a rooted file path, normalized.
-        // A URL with a query or fragment is not one.
-        entry.watched_files = vec![String::new(); result.watched_files.len()];
-        for (i, file_name) in result.watched_files.iter().enumerate() {
-            let Some(typed_file_name) = try_rooted_file_path_from_absolute(file_name) else {
-                return Err(ProjectError {
-                    kind: ProjectErrorKind::NON_ABSOLUTE_WATCHED_FILE,
-                }
-                .to_go_error());
-            };
-            entry.watched_files[i] = typed_file_name;
-        }
-        entry.option_diagnostics = Vec::with_capacity(result.option_diagnostics.len());
-        for diagnostic in &result.option_diagnostics {
-            let mut path = vec![OptionPathSegment::default(); diagnostic.path.len()];
-            for (j, raw_segment) in diagnostic.path.iter().enumerate() {
-                match json_value_kind(raw_segment) {
-                    b'"' => {
-                        let mut property = String::new();
-                        if json_unmarshal(&raw_segment.0, &mut property, &[]).is_err() {
-                            return Err(malformed());
-                        }
-                        path[j].property = property;
-                    }
-                    b'0' => {
-                        let mut index: i32 = 0;
-                        if json_unmarshal(&raw_segment.0, &mut index, &[]).is_err() || index < 0 {
-                            return Err(malformed());
-                        }
-                        path[j].index = index;
-                        path[j].is_index = true;
-                    }
-                    _ => return Err(malformed()),
-                }
-            }
-            let option_diagnostic = OptionDiagnostic {
-                mapper: entry.mapper.clone(),
-                path,
-                source: diagnostic_source.clone(),
-                code: diagnostic.code,
-                message_text: diagnostic.message_text.clone(),
-            };
-            entry.option_diagnostics.push(option_diagnostic);
-        }
-        entry.opened = true;
-        Ok(())
-    }
-
-    // Go: contentmapper/hostimpl.go:730 host.closeProject
-    fn close_project(
-        &self,
-        mapper: &Mapper,
-        conn: &Rc<dyn ipc::Conn>,
-        project_handle: &str,
-    ) -> std::result::Result<(), GoError> {
-        let mapper_timing = self.timing.mapper(&mapper.identity());
-        let start = mapper_timing.start_request();
-        let result = conn.call(
-            &self.ctx,
-            METHOD_CLOSE_PROJECT,
-            Some(Box::new(CloseProjectParams {
-                project_handle: project_handle.to_string(),
-            })),
-        );
-        mapper_timing.finish_request(&mapper_timing.close_project, start);
-        result.map(|_| ())
-    }
-
-    // Go: contentmapper/hostimpl.go:772 host.transformLocked
-    fn transform_locked(
-        &self,
-        mapper: &Rc<Mapper>,
-        request: Request,
-        project_handle: &str,
-    ) -> std::result::Result<Result, GoError> {
-        if project_handle.is_empty() {
-            return Err(errors::new("content mapper project handle is required"));
-        }
-        let (conn, position_encoding, diagnostic_source) = match self.conn_for(mapper) {
-            Ok(conn) => conn,
-            Err(err) => {
-                return Err(
-                    new_transform_error(TransformErrorKind::INITIALIZE, Some(err)).to_go_error(),
-                );
-            }
-        };
-        // PORT: not in Go (see `no_mapper_connection`).
-        #[cfg(target_family = "wasm")]
-        no_mapper_connection();
-        let mapper_timing = self.timing.mapper(&mapper.identity());
-        let start = mapper_timing.start_request();
-        let raw = conn.call(
-            &self.ctx,
-            METHOD_TRANSFORM,
-            Some(Box::new(TransformParams {
-                file_name: request.file_name.clone(),
-                content: request.content.clone(),
-                project_handle: project_handle.to_string(),
-            })),
-        );
-        mapper_timing.finish_request(&mapper_timing.transform, start);
-        let raw = match raw {
-            Ok(raw) => raw,
-            Err(err) => {
-                return Err(
-                    new_transform_error(TransformErrorKind::REQUEST, Some(err)).to_go_error()
-                );
-            }
-        };
-        match decode_transform_result(
-            &raw,
-            &request.content,
-            &position_encoding,
-            &diagnostic_source,
-        ) {
-            Ok(decoded) => Ok(decoded),
-            Err(err) => {
-                Err(new_transform_error(TransformErrorKind::RESPONSE, Some(err)).to_go_error())
-            }
-        }
-    }
-
-    // Go: contentmapper/hostimpl.go:827 host.connFor
-    // connFor returns the connection for a mapper's identity, spawning its process on first use. Mappers
-    // sharing an identity share a single process.
-    fn conn_for(
-        &self,
-        mapper: &Rc<Mapper>,
-    ) -> std::result::Result<(Rc<dyn ipc::Conn>, PositionEncoding, String), GoError> {
-        self.conn_for_locked(mapper)
-    }
-
-    // PORT: not in Go (see `ConcurrentTransform`). What a parse worker can
-    // send the transforms of the project of `entry` with, once the project
-    // is open. `None` before (Go opens it on the first transform, here the
-    // loader's), and when the mapper's connection is not a process
-    // connection (a test dialer). It never dials.
-    fn concurrent_transform(
-        &self,
-        mapper: &Rc<Mapper>,
-        entry: &Rc<RefCell<ProjectEntry>>,
-    ) -> Option<Arc<ConcurrentTransform>> {
-        let project_handle = {
-            let entry = entry.borrow();
-            if !entry.opened || entry.project_handle.is_empty() {
-                return None;
-            }
-            entry.project_handle.clone()
-        };
         let identity = mapper.identity();
-        let conn = self.conns.borrow().as_ref()?.get(&identity)?.clone();
-        let conn = conn.borrow();
-        let process = conn
-            .conn
-            .as_ref()?
-            .as_any()?
-            .downcast_ref::<ProcessConn>()?
-            .clone();
-        Some(Arc::new(ConcurrentTransform {
-            conn: process,
+        let spawn_start = Instant::now();
+        let stderr_log = match &self.logger {
+            Some(logger) if THREADS => Some(Arc::new(StderrLogger {
+                mapper_name: mapper.diagnostic_name(),
+                logger: logger.clone(),
+                pending: Mutex::new(Vec::new()),
+            })),
+            _ => None,
+        };
+        // `None` is Go `io.Discard`.
+        let stderr: Option<Box<dyn Write + Send>> = match &stderr_log {
+            Some(log) => Some(Box::new(StderrLoggerWriter(log.clone()))),
+            None => None,
+        };
+        let spawned = self
+            .spawner
+            .spawn(&mapper.manifest.exec, &mapper.package_directory, stderr);
+        lock(&self.timing.mu).record(&identity, |timings| &mut timings.spawn, spawn_start);
+        let inner = spawned.map_err(|err| {
+            failed(InitializeError {
+                kind: InitializeErrorKind::PROCESS_START,
+                command: command.clone(),
+                detail: err.error(),
+                ..Default::default()
+            })
+        })?;
+        // Nothing after this is in a wasm module.
+        let reader = Threads::default();
+        let process: Arc<dyn ProcessExitState> = Arc::new(StartedProcess {
+            inner,
+            stderr: stderr_log,
+            closed: OnceLock::new(),
+        });
+        let transport: Arc<dyn ipc::ReadWriteCloser> = process.clone();
+        let protocol_logger = self
+            .logger
+            .clone()
+            .map(|logger| (mapper.diagnostic_name(), logger));
+        let new_protocol: ProtocolFactory = Arc::new(move || {
+            let protocol: Box<dyn ipc::Protocol> =
+                Box::new(ipc::new_jsonrpc_protocol(transport.clone()));
+            match &protocol_logger {
+                Some((mapper_name, logger)) => Box::new(LoggingProtocol {
+                    protocol,
+                    mapper_name: mapper_name.clone(),
+                    logger: logger.clone(),
+                }),
+                None => protocol,
+            }
+        });
+        let mut connection = Connection {
+            // Go starts the read loop here (`go conn.Run(ctx)`); `MuxConn`
+            // starts its reader thread.
+            conn: MuxConn::start(Some(process.clone()), new_protocol, Arc::new(RejectHandler)),
+            process,
+            position_encoding: PositionEncoding::default(),
+            diagnostic_source: String::new(),
             ctx: self.ctx.clone(),
-            project_handle,
-            position_encoding: conn.position_encoding.clone(),
-            diagnostic_source: conn.diagnostic_source.clone(),
-            timing: self.timing.mapper(&identity),
-            disabled: AtomicBool::new(false),
+            timing: self.timing.clone(),
+            identity,
+            _reader: reader,
+        };
+        let (initialize_ctx, cancel) = context::with_timeout(&self.ctx, INITIALIZE_TIMEOUT);
+        let initialize_start = self.timing.start_request();
+        let diagnostic_locale = self.diagnostic_locale.borrow().clone();
+        let result = handshake(&initialize_ctx, &mut connection, &diagnostic_locale);
+        self.timing.finish_request(
+            &connection.identity,
+            |timings| &mut timings.initialize,
+            initialize_start,
+        );
+        let initialize_ctx_err = initialize_ctx.err();
+        cancel();
+        let Err(err) = result else {
+            lock(&self.processes).push(Arc::downgrade(&connection.process));
+            return Ok(connection);
+        };
+        let (exit_code, exited) = connection.process.exit_code();
+        let _ = connection.process.close();
+        // PORT: Go sets the name on the error it found; that error is `err`
+        // itself, so the port returns a copy.
+        if let Some(initialize_error) = errors::as_type::<InitializeError>(&err) {
+            return Err(failed(initialize_error));
+        }
+        Err(failed(if exited {
+            InitializeError {
+                kind: InitializeErrorKind::PROCESS_EXIT,
+                exit_code,
+                ..Default::default()
+            }
+        } else if initialize_ctx_err.is_some()
+            || errors::is(&err, &context::CANCELED)
+            || errors::is(&err, &context::DEADLINE_EXCEEDED)
+        {
+            InitializeError {
+                kind: InitializeErrorKind::NO_RESPONSE,
+                timeout_seconds: INITIALIZE_TIMEOUT_SECONDS,
+                ..Default::default()
+            }
+        } else {
+            InitializeError {
+                kind: InitializeErrorKind::REQUEST,
+                detail: err.error(),
+                ..Default::default()
+            }
         }))
     }
 
-    // Go: contentmapper/hostimpl.go:833 host.connForLocked
-    fn conn_for_locked(
-        &self,
-        mapper: &Rc<Mapper>,
-    ) -> std::result::Result<(Rc<dyn ipc::Conn>, PositionEncoding, String), GoError> {
-        let identity = mapper.identity();
-        let entry = {
-            let mut conns = self.conns.borrow_mut();
-            let Some(conns) = conns.as_mut() else {
-                return Err(errors::new("content mapper host is closed"));
+    // Go: contentmapper/hostimpl.go:645 host.connFor, :651 host.connForLocked
+    // connFor returns the connection for a mapper's identity, spawning its process on first use. Mappers
+    // sharing an identity share a single process.
+    fn connection(&self, mapper: &Mapper) -> std::result::Result<Connection, GoError> {
+        if self.closed.get() {
+            return Err(errors::new("content mapper host is closed"));
+        }
+        let mut conns = self.conns.borrow_mut();
+        let conn = conns.entry(mapper.identity()).or_default();
+        conn.dialed.get_or_insert_with(|| self.dial(mapper)).clone()
+    }
+
+    /// Adds a reference to the process of `mapper`.
+    fn retain(&self, mapper: &Mapper) {
+        let mut conns = self.conns.borrow_mut();
+        conns.entry(mapper.identity()).or_default().refs += 1;
+    }
+
+    // Go: contentmapper/hostimpl.go:887 host.release
+    /// Removes a reference that `retain` added for each mapper.
+    fn release<'a>(&self, mappers: impl Iterator<Item = &'a Rc<Mapper>>) {
+        let mut connections = Vec::new();
+        let mut conns = self.conns.borrow_mut();
+        for mapper in mappers {
+            let identity = mapper.identity();
+            let Some(conn) = conns.get_mut(&identity) else {
+                continue;
             };
-            conns
-                .entry(identity)
-                .or_insert_with(|| Rc::new(RefCell::new(MapperConn::default())))
-                .clone()
-        };
-        {
-            let entry = entry.borrow();
-            if let Some(err) = &entry.err {
-                return Err(err.clone());
-            }
-            if let Some(conn) = &entry.conn {
-                return Ok((
-                    conn.clone(),
-                    entry.position_encoding.clone(),
-                    entry.diagnostic_source.clone(),
-                ));
-            }
-        }
-        let diagnostic_locale = self.diagnostic_locale.borrow().clone();
-        let dialed = (self.dial)(&self.ctx, mapper, &diagnostic_locale);
-        let mut entry = entry.borrow_mut();
-        match dialed {
-            Ok((conn, closer, position_encoding, diagnostic_source)) => {
-                lock(&self.processes).push(Arc::downgrade(&closer));
-                entry.conn = Some(conn.clone());
-                entry.closer = Some(closer);
-                entry.err = None;
-                entry.position_encoding = position_encoding.clone();
-                entry.diagnostic_source = diagnostic_source.clone();
-                Ok((conn, position_encoding, diagnostic_source))
-            }
-            Err(err) => {
-                entry.conn = None;
-                entry.closer = None;
-                entry.err = Some(err.clone());
-                entry.position_encoding = PositionEncoding::default();
-                entry.diagnostic_source = String::new();
-                Err(err)
-            }
-        }
-    }
-
-    // Go: contentmapper/hostimpl.go:1069 host.release
-    fn release(&self, identities: &[String]) {
-        let mut closers: Vec<Arc<dyn ProcessExitState>> = Vec::new();
-        {
-            let mut conns = self.conns.borrow_mut();
-            if let Some(conns) = conns.as_mut() {
-                for identity in identities {
-                    let Some(entry) = conns.get(identity).cloned() else {
-                        continue;
-                    };
-                    let mut entry = entry.borrow_mut();
-                    entry.refs -= 1;
-                    if entry.refs == 0 {
-                        conns.shift_remove(identity);
-                        if let Some(closer) = &entry.closer {
-                            closers.push(closer.clone());
-                        }
-                    }
+            conn.refs -= 1;
+            if conn.refs == 0 {
+                if let Some(Ok(connection)) = conn.dialed.take() {
+                    connections.push(connection);
                 }
+                conns.shift_remove(&identity);
             }
         }
-        for closer in closers {
-            let _ = closer.close();
-        }
+        drop(conns);
+        let _ = close_all(connections);
     }
 
-    /// The project entry for `key`, or `None` (Go reads a nil map or a
-    /// missing key as nil).
-    fn project_entry(&self, key: &str) -> Option<Rc<RefCell<ProjectEntry>>> {
-        self.projects.borrow().as_ref()?.get(key).cloned()
-    }
-
-    /// The live connection of `identity`, or `None`.
-    fn live_conn(&self, identity: &str) -> Option<Rc<dyn ipc::Conn>> {
-        let conns = self.conns.borrow();
-        let entry = conns.as_ref()?.get(identity)?.clone();
-        let conn = entry.borrow().conn.clone();
-        // PORT: not in Go (see `no_mapper_connection`).
-        #[cfg(target_family = "wasm")]
-        if conn.is_some() {
-            no_mapper_connection();
+    /// Ends all connections and open projects.
+    fn take_connections(&self) -> Vec<Connection> {
+        for lease in self.project_leases.borrow().iter() {
+            for entry in lease.entries.borrow_mut().values_mut() {
+                entry.open = None;
+            }
         }
-        conn
+        let mut connections = Vec::new();
+        for conn in self.conns.borrow_mut().values_mut() {
+            if let Some(Ok(connection)) = conn.dialed.take() {
+                connections.push(connection);
+            }
+        }
+        connections
     }
 }
 
 impl Host for HostImpl {
-    // Go: contentmapper/hostimpl.go:562 host.Timings
+    // Go: contentmapper/hostimpl.go:380 host.Timings
     fn timings(&self) -> Timings {
         self.timing.snapshot()
     }
 
-    // Go: contentmapper/hostimpl.go:566 host.SetLocale
+    // Go: contentmapper/hostimpl.go:384 host.SetLocale
     fn set_locale(&self, diagnostic_locale: Locale) {
         if self.diagnostic_locale.borrow().string() == diagnostic_locale.string() {
             return;
         }
         *self.diagnostic_locale.borrow_mut() = diagnostic_locale;
-
-        let mut closers: Vec<Arc<dyn ProcessExitState>> = Vec::new();
-        if let Some(conns) = self.conns.borrow().as_ref() {
-            for entry in conns.values() {
-                let mut entry = entry.borrow_mut();
-                if let Some(closer) = entry.closer.take() {
-                    closers.push(closer);
-                }
-                entry.conn = None;
-                entry.err = None;
-                entry.position_encoding = PositionEncoding::default();
-                entry.diagnostic_source = String::new();
-            }
-        }
-        if let Some(projects) = self.projects.borrow().as_ref() {
-            for project in projects.values() {
-                project.borrow_mut().opened = false;
-            }
-        }
-        for closer in closers {
-            let _ = closer.close();
-        }
+        let _ = close_all(self.take_connections());
     }
 
-    // Go: contentmapper/hostimpl.go:595 host.Project
+    // Go: contentmapper/hostimpl.go:413 host.Project
     fn project(&self, spec: ProjectSpec) -> Option<Rc<dyn Project>> {
-        let key = project_spec_key(&spec);
-        if self.projects.borrow().is_none() {
+        if self.closed.get() {
             return None;
         }
-        let existing = self
-            .project_leases
-            .borrow()
-            .as_ref()
-            .and_then(|leases| leases.get(&key).cloned());
-        if let Some(lease) = existing {
-            return Some(lease.retain_locked());
-        }
-        let mut entries: IndexMap<*const Mapper, String> =
-            IndexMap::with_capacity(spec.mappers.len());
-        {
-            let mut projects = self.projects.borrow_mut();
-            let projects = projects.as_mut().expect("checked above");
-            let mut conns = self.conns.borrow_mut();
-            for mapper in &spec.mappers {
-                let entry_key = format!("{}:{}", mapper.identity(), self.next_project_id.get());
-                self.next_project_id.set(self.next_project_id.get() + 1);
-                let entry = ProjectEntry {
-                    mapper: mapper.clone(),
-                    spec: spec.clone(),
-                    project_handle: entry_key.clone(),
-                    opened: false,
-                    config_identity: String::new(),
-                    watched_files: Vec::new(),
-                    option_diagnostics: Vec::new(),
-                };
-                projects.insert(entry_key.clone(), Rc::new(RefCell::new(entry)));
-                // PORT: Go writes to `h.conns`, which is nil only after Close
-                // (when `h.projects` is nil too).
-                if let Some(conns) = conns.as_mut() {
-                    let conn_entry = conns
-                        .entry(mapper.identity())
-                        .or_insert_with(|| Rc::new(RefCell::new(MapperConn::default())));
-                    conn_entry.borrow_mut().refs += 1;
+        let mut leases = self.project_leases.borrow_mut();
+        let lease = match leases.iter().find(|lease| lease.is_for(&spec)) {
+            Some(lease) => lease.clone(),
+            None => {
+                let mut entries = IndexMap::with_capacity(spec.mappers.len());
+                for mapper in &spec.mappers {
+                    let id = self.next_project_id.get();
+                    self.next_project_id.set(id + 1);
+                    self.retain(mapper);
+                    let entry = ProjectEntry {
+                        mapper: mapper.clone(),
+                        project_handle: format!("{}:{id}", mapper.identity()),
+                        open: None,
+                    };
+                    entries.insert(Rc::as_ptr(mapper), entry);
                 }
-                entries.insert(Rc::as_ptr(mapper), entry_key);
+                let lease = Rc::new(ProjectLease {
+                    host: self.this.upgrade().expect("content mapper host is alive"),
+                    spec,
+                    entries: RefCell::new(entries),
+                    refs: Cell::new(0),
+                });
+                leases.push(lease.clone());
+                lease
             }
-        }
-        let lease = Rc::new(ProjectLease {
-            host: self.rc(),
-            key: key.clone(),
-            mappers: spec.mappers,
-            entries,
-            refs: Cell::new(1),
-            once: Cell::new(false),
-        });
-        if let Some(leases) = self.project_leases.borrow_mut().as_mut() {
-            leases.insert(key, lease.clone());
-        }
-        Some(lease)
-    }
-
-    // Go: contentmapper/hostimpl.go:738 host.Acquire
-    fn acquire(&self, mappers: &[Rc<Mapper>]) -> Rc<dyn Fn()> {
-        let mut seen: FxHashSet<String> = FxHashSet::default();
-        let mut identities: Vec<String> = Vec::with_capacity(mappers.len());
-        if let Some(conns) = self.conns.borrow_mut().as_mut() {
-            for mapper in mappers {
-                let identity = mapper.identity();
-                if seen.contains(&identity) {
-                    continue;
-                }
-                seen.insert(identity.clone());
-                identities.push(identity.clone());
-                let entry = conns
-                    .entry(identity)
-                    .or_insert_with(|| Rc::new(RefCell::new(MapperConn::default())));
-                entry.borrow_mut().refs += 1;
-            }
-        }
-        // Go `sync.OnceFunc(func() { h.release(identities) })`.
-        let host = self.rc();
-        let released = Cell::new(false);
-        Rc::new(move || {
-            if released.replace(true) {
-                return;
-            }
-            host.release(&identities);
-        })
-    }
-
-    // Go: contentmapper/hostimpl.go:763 host.Transform
-    // Transform sends the file's content to the mapper's process and decodes the transformed result.
-    fn transform(
-        &self,
-        mapper: &Rc<Mapper>,
-        request: Request,
-    ) -> std::result::Result<Result, GoError> {
-        let project = self.project(ProjectSpec {
-            config_file_name: String::new(),
-            mappers: vec![mapper.clone()],
-            compiler_options: Some(Rc::new(CompilerOptions::default())),
-        });
-        // Go calls a method on the nil interface that a closed host returns.
-        let Some(project) = project else {
-            panic!("runtime error: invalid memory address or nil pointer dereference");
         };
-        let result = project.transform(mapper, request);
-        // Go: defer project.Close()
-        let _ = project.close();
-        result
+        lease.refs.set(lease.refs.get() + 1);
+        Some(Rc::new(RetainedProject {
+            lease,
+            closed: Cell::new(false),
+        }))
     }
 
-    // Go: contentmapper/hostimpl.go:800 host.Close
+    // Go: contentmapper/hostimpl.go:618 host.Close
     // Close shuts down every mapper process. It is safe to call more than once and is invoked automatically
     // when the context passed to New is cancelled.
+    // PORT: Go cancels before it takes the lifecycle lock, so that a request of another goroutine ends
+    // (ts#65492). One thread has this host: no request is open here, and there is no such lock.
     fn close(&self) -> std::result::Result<(), GoError> {
-        (self.stop)();
-        (self.cancel)();
-        let mut closers: Vec<Arc<dyn ProcessExitState>> = Vec::new();
-        if let Some(conns) = self.conns.borrow_mut().take() {
-            for mc in conns.values() {
-                if let Some(closer) = &mc.borrow().closer {
-                    closers.push(closer.clone());
-                }
-            }
+        if let Some((cancel, stop)) = &self.end {
+            cancel();
+            stop();
         }
-        *self.projects.borrow_mut() = None;
-        // PORT: dropping the leases also ends the `Rc` cycle between the
-        // host and its leases.
-        *self.project_leases.borrow_mut() = None;
-        let mut errs: Vec<GoError> = Vec::new();
-        for closer in closers {
-            if let Err(err) = closer.close() {
-                errs.push(err);
-            }
+        self.closed.set(true);
+        let connections = self.take_connections();
+        self.conns.take();
+        // PORT: this also ends the `Rc` cycle between the host and its
+        // leases.
+        for lease in self.project_leases.take() {
+            lease.entries.take();
         }
-        match errors::join(errs) {
-            None => Ok(()),
-            Some(err) => Err(err),
-        }
+        close_all(connections)
     }
 }
 
-// Go: contentmapper/hostimpl.go:627 projectSpecKey
-// PORT: Go `%p` of a nil pointer prints `0x0`, as Rust `{:p}` of a null pointer.
-fn project_spec_key(spec: &ProjectSpec) -> String {
-    let compiler_options: *const CompilerOptions = spec
-        .compiler_options
-        .as_ref()
-        .map_or(std::ptr::null(), Rc::as_ptr);
-    let mut key = format!("{}\x00{:p}", spec.config_file_name, compiler_options);
-    for mapper in &spec.mappers {
-        key.push_str(&format!("\x00{:p}", Rc::as_ptr(mapper)));
-    }
-    key
-}
-
-// Go: contentmapper/hostimpl.go:636 combinedIdentity
+// Go: contentmapper/hostimpl.go:454 combinedIdentity
 // PORT: Go `hex.EncodeToString` of the big-endian `Bytes()` of an
 // `xxh3.Uint128` is `{:032x}` of the `u128`.
 fn combined_identity(
@@ -2263,45 +1327,165 @@ fn json_value_kind(value: &JsonValue) -> u8 {
     }
 }
 
-// Go: contentmapper/hostimpl.go:855 projectLease
-// PORT: Go `map[*Mapper]string` is an `IndexMap` keyed by the mapper's `Rc`
-// pointer, in insertion order. `refs` and `once` are cells (dispatch thread).
+// Go: contentmapper/hostimpl.go:673 projectLease
+// PORT: Go has the entries in `host.projects` and their keys here, by
+// mapper pointer. They are in the order of the mappers. The lease has none
+// after its last release, and after the close of the host.
 struct ProjectLease {
     host: Rc<HostImpl>,
-    key: String,
-    mappers: Vec<Rc<Mapper>>,
-    entries: IndexMap<*const Mapper, String>,
+    spec: ProjectSpec,
+    entries: RefCell<IndexMap<*const Mapper, ProjectEntry>>,
     refs: Cell<i32>,
-    once: Cell<bool>,
-}
-
-// Go: contentmapper/hostimpl.go:864 retainedProject
-// PORT: Go embeds `*projectLease`; every method but Close forwards to it.
-struct RetainedProject {
-    project_lease: Rc<ProjectLease>,
-    once: Cell<bool>,
 }
 
 impl ProjectLease {
-    // Go: contentmapper/hostimpl.go:869 projectLease.retainLocked
-    fn retain_locked(self: &Rc<Self>) -> Rc<dyn Project> {
-        self.refs.set(self.refs.get() + 1);
-        Rc::new(RetainedProject {
-            project_lease: self.clone(),
-            once: Cell::new(false),
+    // Go: contentmapper/hostimpl.go:445 projectSpecKey
+    /// Whether the lease is for `spec`: Go keys the leases by the name of
+    /// the config file and the pointers of the options and the mappers.
+    fn is_for(&self, spec: &ProjectSpec) -> bool {
+        let options = |spec: &ProjectSpec| spec.compiler_options.as_ref().map(Arc::as_ptr);
+        options(&self.spec) == options(spec)
+            && self.spec.config_file_name == spec.config_file_name
+            && self.spec.mappers.len() == spec.mappers.len()
+            && std::iter::zip(&self.spec.mappers, &spec.mappers).all(|(a, b)| Rc::ptr_eq(a, b))
+    }
+
+    // Go: contentmapper/hostimpl.go:468 host.openProjectLocked
+    /// Opens the project of `entry` at its mapper on first use.
+    fn open(&self, entry: &mut ProjectEntry) -> std::result::Result<(), GoError> {
+        if entry.open.is_none() {
+            let connection = self.host.connection(&entry.mapper)?;
+            entry.open = Some(self.open_project(entry, connection)?);
+        }
+        Ok(())
+    }
+
+    fn open_project(
+        &self,
+        entry: &ProjectEntry,
+        connection: Connection,
+    ) -> std::result::Result<OpenProject, GoError> {
+        let mapper = &entry.mapper;
+        let dynamic_config = mapper.manifest.dynamic_config;
+        // Go `json.Marshal(entry.spec.CompilerOptions)`; a nil pointer is `null`.
+        let compiler_options = match &self.spec.compiler_options {
+            None => "null".to_string(),
+            Some(options) => json_marshal(&**options, &[]).map_err(errors::from_value)?,
+        };
+        let params = AnyValue::new(OpenProjectParams {
+            config_file_name: self.spec.config_file_name.clone(),
+            project_handle: entry.project_handle.clone(),
+            options: mapper.definition.options.clone(),
+            // PORT: a `json.Value` holds Go bytes; the text is in the
+            // port form.
+            compiler_options: JsonValue(
+                crate::scanner_util::go_string_bytes(&compiler_options).into_owned(),
+            ),
+        });
+        let raw = connection
+            .request(
+                |timings| &mut timings.open_project,
+                METHOD_OPEN_PROJECT,
+                params,
+            )
+            .inspect_err(|_| connection.raise_read_panic())?;
+        let invalid = |kind| ProjectError { kind }.to_go_error();
+        let malformed = || invalid(ProjectErrorKind::MALFORMED_RESPONSE);
+        let mut result = OpenProjectResult::default();
+        if json_unmarshal(&raw.0, &mut result, &[]).is_err() {
+            return Err(malformed());
+        }
+        if dynamic_config && result.config_identity.is_empty() {
+            return Err(invalid(ProjectErrorKind::MISSING_CONFIG_IDENTITY));
+        }
+        if !dynamic_config && !result.config_identity.is_empty() {
+            return Err(invalid(ProjectErrorKind::UNEXPECTED_CONFIG_IDENTITY));
+        }
+        if !dynamic_config && !result.watched_files.is_empty() {
+            return Err(invalid(ProjectErrorKind::UNEXPECTED_WATCHED_FILES));
+        }
+        // ts#64159: a watched file is kept as a rooted file path, normalized.
+        // A URL with a query or fragment is not one.
+        let mut watched_files = Vec::with_capacity(result.watched_files.len());
+        for file_name in &result.watched_files {
+            let Some(typed_file_name) = try_rooted_file_path_from_absolute(file_name) else {
+                return Err(invalid(ProjectErrorKind::NON_ABSOLUTE_WATCHED_FILE));
+            };
+            watched_files.push(typed_file_name);
+        }
+        let mut option_diagnostics = Vec::with_capacity(result.option_diagnostics.len());
+        for diagnostic in result.option_diagnostics {
+            let mut path = Vec::with_capacity(diagnostic.path.len());
+            for raw_segment in &diagnostic.path {
+                let mut segment = OptionPathSegment::default();
+                let valid = match json_value_kind(raw_segment) {
+                    b'"' => json_unmarshal(&raw_segment.0, &mut segment.property, &[]).is_ok(),
+                    b'0' => {
+                        segment.is_index = true;
+                        json_unmarshal(&raw_segment.0, &mut segment.index, &[]).is_ok()
+                            && segment.index >= 0
+                    }
+                    _ => false,
+                };
+                if !valid {
+                    return Err(malformed());
+                }
+                path.push(segment);
+            }
+            option_diagnostics.push(OptionDiagnostic {
+                mapper: mapper.clone(),
+                path,
+                source: connection.diagnostic_source.clone(),
+                code: diagnostic.code,
+                message_text: diagnostic.message_text,
+            });
+        }
+        Ok(OpenProject {
+            connection,
+            config_identity: result.config_identity,
+            watched_files,
+            option_diagnostics,
         })
     }
 
-    /// Go `p.entries[mapper]`, the lookup that also reports `ok`.
-    fn entry_key(&self, mapper: &Rc<Mapper>) -> Option<&String> {
-        self.entries.get(&Rc::as_ptr(mapper))
+    /// The transform identity of the mapper of `entry` in this project.
+    fn identity(&self, entry: &mut ProjectEntry) -> std::result::Result<String, GoError> {
+        let compiler_options = self.spec.compiler_options.as_deref();
+        if !entry.mapper.manifest.dynamic_config {
+            return Ok(static_identity(&entry.mapper, compiler_options));
+        }
+        self.open(entry)?;
+        Ok(combined_identity(
+            &entry.mapper,
+            &entry.opened().config_identity,
+            compiler_options,
+        ))
     }
 
-    // Go: contentmapper/hostimpl.go:1031 projectLease.release
-    fn release(&self) -> std::result::Result<(), GoError> {
-        let host = &self.host;
+    /// Closes the open projects at their mappers and joins the errors.
+    fn close_projects(&self) -> std::result::Result<(), GoError> {
         let mut result: Option<GoError> = None;
-        let mut released_identities: Vec<String> = Vec::new();
+        for entry in self.entries.borrow_mut().values_mut() {
+            let Some(OpenProject { connection, .. }) = entry.open.take() else {
+                continue;
+            };
+            // Go: contentmapper/hostimpl.go:548 host.closeProject
+            let closed = connection
+                .request(
+                    |timings| &mut timings.close_project,
+                    METHOD_CLOSE_PROJECT,
+                    AnyValue::new(CloseProjectParams {
+                        project_handle: entry.project_handle.clone(),
+                    }),
+                )
+                .inspect_err(|_| connection.raise_read_panic());
+            result = errors::join([result, closed.err()]);
+        }
+        result.map_or(Ok(()), Err)
+    }
+
+    // Go: contentmapper/hostimpl.go:849 projectLease.release
+    fn release(&self) -> std::result::Result<(), GoError> {
         self.refs.set(self.refs.get() - 1);
         if self.refs.get() < 0 {
             panic!("content mapper project reference count below zero");
@@ -2309,277 +1493,145 @@ impl ProjectLease {
         if self.refs.get() != 0 {
             return Ok(());
         }
-        {
-            let mut leases = host.project_leases.borrow_mut();
-            if let Some(leases) = leases.as_mut() {
-                if leases
-                    .get(&self.key)
-                    .is_some_and(|lease| std::ptr::eq(Rc::as_ptr(lease), self))
-                {
-                    leases.shift_remove(&self.key);
-                }
-            }
-        }
-        for key in self.entries.values() {
-            let Some(entry) = host.project_entry(key) else {
-                continue;
-            };
-            let (opened, mapper, project_handle) = {
-                let entry = entry.borrow();
-                (
-                    entry.opened,
-                    entry.mapper.clone(),
-                    entry.project_handle.clone(),
-                )
-            };
-            if opened {
-                if let Some(conn) = host.live_conn(&mapper.identity()) {
-                    result = errors::join([
-                        result,
-                        host.close_project(&mapper, &conn, &project_handle).err(),
-                    ]);
-                }
-            }
-            if let Some(projects) = host.projects.borrow_mut().as_mut() {
-                projects.shift_remove(key);
-            }
-            released_identities.push(mapper.identity());
-        }
-        host.release(&released_identities);
-        match result {
-            None => Ok(()),
-            Some(err) => Err(err),
-        }
+        let host = &self.host;
+        host.project_leases
+            .borrow_mut()
+            .retain(|lease| !std::ptr::eq(&**lease, self));
+        let result = self.close_projects();
+        let entries = self.entries.take();
+        host.release(entries.values().map(|entry| &entry.mapper));
+        result
     }
 }
 
-impl Project for ProjectLease {
-    // Go: contentmapper/hostimpl.go:879 projectLease.Refresh
+// Go: contentmapper/hostimpl.go:682 retainedProject
+// PORT: Go gives the lease itself for its first reference; here every
+// reference is this type, with its own `once`.
+struct RetainedProject {
+    lease: Rc<ProjectLease>,
+    closed: Cell<bool>,
+}
+
+impl Project for RetainedProject {
+    // Go: contentmapper/hostimpl.go:697 projectLease.Refresh
     fn refresh(&self) -> std::result::Result<(), GoError> {
-        let host = &self.host;
-        if host.projects.borrow().is_none() {
-            return Ok(());
-        }
-        let mut result: Option<GoError> = None;
-        for key in self.entries.values() {
-            let Some(entry) = host.project_entry(key) else {
-                continue;
-            };
-            let (opened, mapper, project_handle) = {
-                let entry = entry.borrow();
-                (
-                    entry.opened,
-                    entry.mapper.clone(),
-                    entry.project_handle.clone(),
-                )
-            };
-            if !opened {
-                continue;
-            }
-            if let Some(conn) = host.live_conn(&mapper.identity()) {
-                result = errors::join([
-                    result,
-                    host.close_project(&mapper, &conn, &project_handle).err(),
-                ]);
-            }
-            entry.borrow_mut().opened = false;
-        }
-        match result {
-            None => Ok(()),
-            Some(err) => Err(err),
-        }
+        self.lease.close_projects()
     }
 
-    // Go: contentmapper/hostimpl.go:901 projectLease.Identities
+    // Go: contentmapper/hostimpl.go:719 projectLease.Identities
     fn identities(&self) -> std::result::Result<Vec<String>, GoError> {
-        let host = &self.host;
-        if host.projects.borrow().is_none() {
-            return Ok(Vec::new());
-        }
-        let mut identities: Vec<String> = Vec::with_capacity(self.entries.len());
-        for mapper in &self.mappers {
-            let key = self.entry_key(mapper).cloned().unwrap_or_default();
-            let Some(entry) = host.project_entry(&key) else {
-                continue;
-            };
-            let compiler_options = entry.borrow().spec.compiler_options.clone();
-            if mapper.manifest.dynamic_config {
-                host.open_project_locked(&host.ctx, &entry)?;
-                let config_identity = entry.borrow().config_identity.clone();
-                identities.push(combined_identity(
-                    mapper,
-                    &config_identity,
-                    compiler_options.as_deref(),
-                ));
-            } else {
-                identities.push(static_identity(mapper, compiler_options.as_deref()));
+        let mut entries = self.lease.entries.borrow_mut();
+        let mut identities: Vec<String> = Vec::with_capacity(entries.len());
+        for mapper in &self.lease.spec.mappers {
+            if let Some(entry) = entries.get_mut(&Rc::as_ptr(mapper)) {
+                identities.push(self.lease.identity(entry)?);
             }
         }
         Ok(identities)
     }
 
-    // Go: contentmapper/hostimpl.go:929 projectLease.Identity
+    // Go: contentmapper/hostimpl.go:747 projectLease.Identity
     fn identity(&self, mapper: &Rc<Mapper>) -> std::result::Result<String, GoError> {
-        let host = &self.host;
-        if host.projects.borrow().is_none() {
-            return Ok(String::new());
+        let mut entries = self.lease.entries.borrow_mut();
+        match entries.get_mut(&Rc::as_ptr(mapper)) {
+            Some(entry) => self.lease.identity(entry),
+            None => Ok(String::new()),
         }
-        let Some(key) = self.entry_key(mapper) else {
-            return Ok(String::new());
-        };
-        let Some(entry) = host.project_entry(key) else {
-            return Ok(String::new());
-        };
-        let compiler_options = entry.borrow().spec.compiler_options.clone();
-        if mapper.manifest.dynamic_config {
-            host.open_project_locked(&host.ctx, &entry)?;
-            let config_identity = entry.borrow().config_identity.clone();
-            return Ok(combined_identity(
-                mapper,
-                &config_identity,
-                compiler_options.as_deref(),
-            ));
-        }
-        Ok(static_identity(mapper, compiler_options.as_deref()))
     }
 
-    // Go: contentmapper/hostimpl.go:955 projectLease.WatchedFiles
+    // Go: contentmapper/hostimpl.go:773 projectLease.WatchedFiles
+    // PORT: only a mapper with `dynamicConfig` can have watched files.
     fn watched_files(&self) -> std::result::Result<Vec<String>, GoError> {
-        let host = &self.host;
-        if host.projects.borrow().is_none() {
-            return Ok(Vec::new());
-        }
         let mut files: Vec<String> = Vec::new();
-        for key in self.entries.values() {
-            let Some(entry) = host.project_entry(key) else {
-                continue;
-            };
-            if entry.borrow().mapper.manifest.dynamic_config {
-                host.open_project_locked(&host.ctx, &entry)?;
+        for entry in self.lease.entries.borrow_mut().values_mut() {
+            if entry.mapper.manifest.dynamic_config {
+                self.lease.open(entry)?;
+                files.extend_from_slice(&entry.opened().watched_files);
             }
-            files.extend(entry.borrow().watched_files.iter().cloned());
         }
         crate::gostd::slices::stable_sort_by(&mut files, Ord::cmp);
         files.dedup();
         Ok(files)
     }
 
-    // Go: contentmapper/hostimpl.go:980 projectLease.Diagnostics
+    // Go: contentmapper/hostimpl.go:798 projectLease.Diagnostics
     fn diagnostics(&self) -> Vec<OptionDiagnostic> {
-        let host = &self.host;
-        if host.projects.borrow().is_none() {
-            return Vec::new();
-        }
+        let entries = self.lease.entries.borrow();
         let mut diagnostics: Vec<OptionDiagnostic> = Vec::new();
-        for mapper in &self.mappers {
-            let key = self.entry_key(mapper).cloned().unwrap_or_default();
-            let Some(entry) = host.project_entry(&key) else {
-                continue;
-            };
-            let entry = entry.borrow();
-            if !entry.opened {
-                continue;
+        for mapper in &self.lease.spec.mappers {
+            if let Some(entry) = entries.get(&Rc::as_ptr(mapper))
+                && let Some(open) = &entry.open
+            {
+                diagnostics.extend_from_slice(&open.option_diagnostics);
             }
-            diagnostics.extend(entry.option_diagnostics.iter().cloned());
         }
         diagnostics
     }
 
-    // Go: contentmapper/hostimpl.go:1002 projectLease.Transform
+    // Go: contentmapper/hostimpl.go:820 projectLease.Transform
     fn transform(
         &self,
         mapper: &Rc<Mapper>,
         request: Request,
     ) -> std::result::Result<Result, GoError> {
-        let host = &self.host;
-        let key = self.entry_key(mapper).cloned().unwrap_or_default();
-        let Some(entry) = host.project_entry(&key) else {
+        let mut entries = self.lease.entries.borrow_mut();
+        let Some(entry) = entries.get_mut(&Rc::as_ptr(mapper)) else {
             return Err(errors::new("content mapper project is closed"));
         };
-        if let Err(err) = host.open_project_locked(&host.ctx, &entry) {
-            if errors::as_type::<InitializeError>(&err).is_some() {
-                return Err(
-                    new_transform_error(TransformErrorKind::INITIALIZE, Some(err)).to_go_error(),
-                );
-            }
-            return Err(new_transform_error(TransformErrorKind::PROJECT, Some(err)).to_go_error());
+        if let Err(err) = self.lease.open(entry) {
+            let kind = if errors::as_type::<InitializeError>(&err).is_some() {
+                TransformErrorKind::INITIALIZE
+            } else {
+                TransformErrorKind::PROJECT
+            };
+            return Err(new_transform_error(kind, Some(err)).to_go_error());
         }
-        let handle = entry.borrow().project_handle.clone();
-        host.transform_locked(mapper, request, &handle)
+        let connection = &entry.opened().connection;
+        connection
+            .transform(&entry.project_handle, &request.file_name, &request.content)
+            .inspect_err(|_| connection.raise_read_panic())
     }
 
-    // PORT: not in Go (see `ConcurrentTransform`).
+    // PORT: not in Go (see `ConcurrentTransform`). `None` before the
+    // project is open: Go opens it on the first transform, here the
+    // loader's. It never dials.
     fn concurrent_transform(&self, mapper: &Rc<Mapper>) -> Option<Arc<ConcurrentTransform>> {
-        let host = &self.host;
-        let entry = host.project_entry(self.entry_key(mapper)?)?;
-        host.concurrent_transform(mapper, &entry)
+        let entries = self.lease.entries.borrow();
+        let entry = entries.get(&Rc::as_ptr(mapper))?;
+        let Some(open) = &entry.open else {
+            return None;
+        };
+        Some(Arc::new(ConcurrentTransform {
+            connection: open.connection.clone(),
+            project_handle: entry.project_handle.clone(),
+            disabled: AtomicBool::new(false),
+        }))
     }
 
-    // Go: contentmapper/hostimpl.go:1023 projectLease.Close
+    // Go: contentmapper/hostimpl.go:841 projectLease.Close, :692 retainedProject.Close
     fn close(&self) -> std::result::Result<(), GoError> {
-        if self.once.replace(true) {
+        if self.closed.replace(true) {
             return Ok(());
         }
-        self.release()
+        self.lease.release()
     }
 }
 
-impl Project for RetainedProject {
-    fn refresh(&self) -> std::result::Result<(), GoError> {
-        self.project_lease.refresh()
-    }
-
-    fn identities(&self) -> std::result::Result<Vec<String>, GoError> {
-        self.project_lease.identities()
-    }
-
-    fn identity(&self, mapper: &Rc<Mapper>) -> std::result::Result<String, GoError> {
-        self.project_lease.identity(mapper)
-    }
-
-    fn watched_files(&self) -> std::result::Result<Vec<String>, GoError> {
-        self.project_lease.watched_files()
-    }
-
-    fn diagnostics(&self) -> Vec<OptionDiagnostic> {
-        self.project_lease.diagnostics()
-    }
-
-    fn transform(
-        &self,
-        mapper: &Rc<Mapper>,
-        request: Request,
-    ) -> std::result::Result<Result, GoError> {
-        Project::transform(&*self.project_lease, mapper, request)
-    }
-
-    fn concurrent_transform(&self, mapper: &Rc<Mapper>) -> Option<Arc<ConcurrentTransform>> {
-        Project::concurrent_transform(&*self.project_lease, mapper)
-    }
-
-    // Go: contentmapper/hostimpl.go:874 retainedProject.Close
-    fn close(&self) -> std::result::Result<(), GoError> {
-        if self.once.replace(true) {
-            return Ok(());
-        }
-        self.project_lease.release()
-    }
-}
-
-// Go: contentmapper/hostimpl.go:1093 handshake
+// Go: contentmapper/hostimpl.go:911 handshake
+/// Makes the initialize request and sets what the mapper answers in
+/// `connection`.
 fn handshake(
     ctx: &Context,
-    conn: &Rc<dyn ipc::Conn>,
+    connection: &mut Connection,
     diagnostic_locale: &Locale,
-) -> std::result::Result<(PositionEncoding, String), GoError> {
-    let raw = conn.call(
-        ctx,
-        METHOD_INITIALIZE,
-        Some(Box::new(InitializeParams {
-            locale: diagnostic_locale.string(),
-            position_encodings: vec![PositionEncoding::UTF8, PositionEncoding::UTF16],
-        })),
-    )?;
+) -> std::result::Result<(), GoError> {
+    let params = AnyValue::new(InitializeParams {
+        locale: diagnostic_locale.string(),
+        position_encodings: vec![PositionEncoding::UTF8, PositionEncoding::UTF16],
+    });
+    let raw = connection
+        .call(ctx, METHOD_INITIALIZE, params)
+        .inspect_err(|_| connection.raise_read_panic())?;
     let mut res = InitializeResult::default();
     if let Err(err) = json_unmarshal(&raw.0, &mut res, &[]) {
         return Err(InitializeError {
@@ -2634,10 +1686,12 @@ fn handshake(
         }
         .to_go_error());
     }
-    Ok((res.position_encoding, res.diagnostic_source))
+    connection.position_encoding = res.position_encoding;
+    connection.diagnostic_source = res.diagnostic_source;
+    Ok(())
 }
 
-// Go: contentmapper/hostimpl.go:1123 decodeTransformResult
+// Go: contentmapper/hostimpl.go:941 decodeTransformResult
 fn decode_transform_result(
     raw: &JsonValue,
     original_text: &str,
@@ -2715,7 +1769,7 @@ fn decode_transform_result(
     Ok(result)
 }
 
-// Go: contentmapper/hostimpl.go:1172 decodeMappedOutput
+// Go: contentmapper/hostimpl.go:990 decodeMappedOutput
 fn decode_mapped_output<'a>(
     output: &'a MappedOutput,
     original_text: &'a str,
@@ -2738,8 +1792,8 @@ fn decode_mapped_output<'a>(
     // A successful transform always carries a span map. Absent or empty mappings describe fully
     // synthesized output (no segment corresponds to the original), so decode to an empty map rather than
     // nil, which would mean "not content-mapped".
-    if !output.mappings.0.is_empty() {
-        let mappings = spanmap::unmarshal(&output.mappings.0)?;
+    if !output.mappings.is_empty() {
+        let mappings = spanmap::from_tuples(&output.mappings)?;
         result.mappings = Some(Arc::new(normalize_mappings(
             &mappings,
             &virtual_positions,
@@ -2757,7 +1811,7 @@ fn decode_mapped_output<'a>(
     Ok((result, original_positions))
 }
 
-// Go: contentmapper/hostimpl.go:1210 normalizeDiagnosticDirectives
+// Go: contentmapper/hostimpl.go:1028 normalizeDiagnosticDirectives
 fn normalize_diagnostic_directives(
     diagnostic_directives: Option<&DiagnosticDirectives>,
     virtual_positions: &PositionNormalizer<'_>,
@@ -2879,7 +1933,7 @@ fn normalize_diagnostic_directives(
     Ok(result)
 }
 
-// Go: contentmapper/hostimpl.go:1293 normalizeMappings
+// Go: contentmapper/hostimpl.go:1111 normalizeMappings
 fn normalize_mappings(
     mappings: &spanmap::SpanMap,
     virtual_positions: &PositionNormalizer<'_>,
@@ -2925,7 +1979,7 @@ fn normalize_mappings(
     Ok(spanmap::new(&segments))
 }
 
-// Go: contentmapper/hostimpl.go:1318 positionNormalizer
+// Go: contentmapper/hostimpl.go:1136 positionNormalizer
 struct PositionNormalizer<'a> {
     text: &'a str,
     encoding: PositionEncoding,
@@ -2933,7 +1987,7 @@ struct PositionNormalizer<'a> {
     length: i32,
 }
 
-// Go: contentmapper/hostimpl.go:1325 newPositionNormalizer
+// Go: contentmapper/hostimpl.go:1143 newPositionNormalizer
 fn new_position_normalizer<'a>(
     text: &'a str,
     encoding: &PositionEncoding,
@@ -2960,12 +2014,12 @@ fn new_position_normalizer<'a>(
 }
 
 impl PositionNormalizer<'_> {
-    // Go: contentmapper/hostimpl.go:1339 positionNormalizer.normalizeTextPos
+    // Go: contentmapper/hostimpl.go:1157 positionNormalizer.normalizeTextPos
     fn normalize_text_pos(&self, position: i32) -> std::result::Result<i32, GoError> {
         self.normalize(position)
     }
 
-    // Go: contentmapper/hostimpl.go:1344 positionNormalizer.normalize
+    // Go: contentmapper/hostimpl.go:1162 positionNormalizer.normalize
     fn normalize(&self, position: i32) -> std::result::Result<i32, GoError> {
         if position < 0 {
             return Err(errors::new(format!("position {position} is negative")));
@@ -2998,25 +2052,25 @@ impl PositionNormalizer<'_> {
     }
 }
 
-// Go: contentmapper/hostimpl.go:1366 rejectHandler
+// Go: contentmapper/hostimpl.go:1184 rejectHandler
 // rejectHandler rejects any request initiated by the mapper. The content mapper protocol is currently
 // parent-driven only; a request from the child is a protocol violation.
 struct RejectHandler;
 
 impl ipc::Handler for RejectHandler {
-    // Go: contentmapper/hostimpl.go:1368 rejectHandler.HandleRequest
+    // Go: contentmapper/hostimpl.go:1186 rejectHandler.HandleRequest
     fn handle_request(
         &self,
         ctx: &Context,
         method: &str,
         params: JsonValue,
-    ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> std::result::Result<Option<AnyValue>, GoError> {
         Err(errors::new(format!(
             "content mapper sent an unexpected request: {method}"
         )))
     }
 
-    // Go: contentmapper/hostimpl.go:1372 rejectHandler.HandleNotification
+    // Go: contentmapper/hostimpl.go:1190 rejectHandler.HandleNotification
     fn handle_notification(
         &self,
         ctx: &Context,
@@ -3038,11 +2092,12 @@ mod tests {
     use super::*;
     use crate::gostd::context::background;
     use crate::ipc::{Protocol as _, ReadWriteCloser as _};
+    use goport_cell::channel as mpsc;
     use std::io::Read;
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
+    use std::sync::Once;
     use std::sync::atomic::AtomicI32;
-    use std::sync::{Once, mpsc};
 
     /// One end of Go `net.Pipe`.
     struct PipeEnd {
@@ -3087,7 +2142,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError>;
+        ) -> std::result::Result<Option<AnyValue>, GoError>;
 
         /// Go `interface{ handlesProjects() }`.
         fn handles_projects(&self) -> bool {
@@ -3095,7 +2150,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:211 noOpProjectMapper, applied by `fakeSpawner.Spawn`.
+    // Go: host_test.go:241 noOpProjectMapper, applied by `fakeSpawner.Spawn`.
     struct HandlerAdapter(Arc<dyn MapperHandler>);
 
     impl ipc::Handler for HandlerAdapter {
@@ -3104,10 +2159,12 @@ mod tests {
             _ctx: &Context,
             method: &str,
             params: JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             if !self.0.handles_projects() {
                 match method {
-                    METHOD_OPEN_PROJECT => return Ok(Some(Box::new(OpenProjectResult::default()))),
+                    METHOD_OPEN_PROJECT => {
+                        return Ok(Some(AnyValue::new(OpenProjectResult::default())));
+                    }
                     METHOD_CLOSE_PROJECT => return Ok(None),
                     _ => {}
                 }
@@ -3137,8 +2194,8 @@ mod tests {
         errors::new(format!("unexpected method {method}"))
     }
 
-    fn initialize_result(source: &str) -> Box<dyn AnyValue> {
-        Box::new(InitializeResult {
+    fn initialize_result(source: &str) -> AnyValue {
+        AnyValue::new(InitializeResult {
             position_encoding: PositionEncoding::UTF8,
             diagnostic_source: source.to_string(),
         })
@@ -3149,12 +2206,12 @@ mod tests {
     struct FakeMapper;
 
     impl MapperHandler for FakeMapper {
-        // Go: host_test.go:66 fakeMapper.HandleRequest
+        // Go: host_test.go:102 fakeMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => Ok(Some(initialize_result("vue"))),
                 METHOD_TRANSFORM => {
@@ -3166,12 +2223,12 @@ mod tests {
                         kind: spanmap::Kind::VERBATIM,
                         ..Default::default()
                     }])
-                    .marshal()?;
-                    Ok(Some(Box::new(TransformResult {
+                    .tuples();
+                    Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
-                            mappings: JsonValue(mappings),
+                            mappings,
                             ..Default::default()
                         },
                         diagnostics: vec![Diagnostic {
@@ -3188,20 +2245,20 @@ mod tests {
         }
     }
 
-    type ResponseFn = dyn Fn(TransformParams) -> Box<dyn AnyValue> + Send + Sync;
+    type ResponseFn = dyn Fn(TransformParams) -> AnyValue + Send + Sync;
 
-    // Go: host_test.go:43 responseMapper
+    // Go: host_test.go:79 responseMapper
     struct ResponseMapper {
         response: Box<ResponseFn>,
     }
 
     impl MapperHandler for ResponseMapper {
-        // Go: host_test.go:47 responseMapper.HandleRequest
+        // Go: host_test.go:83 responseMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => Ok(Some(initialize_result("mapper"))),
                 METHOD_TRANSFORM => {
@@ -3214,20 +2271,20 @@ mod tests {
     }
 
     fn response_mapper(
-        response: impl Fn(TransformParams) -> Box<dyn AnyValue> + Send + Sync + 'static,
+        response: impl Fn(TransformParams) -> AnyValue + Send + Sync + 'static,
     ) -> Arc<dyn MapperHandler> {
         Arc::new(ResponseMapper {
             response: Box::new(response),
         })
     }
 
-    // Go: host_test.go:97 unicodeMapper
+    // Go: host_test.go:130 unicodeMapper
     struct UnicodeMapper {
         encoding: PositionEncoding,
         source: Option<String>,
     }
 
-    // Go: host_test.go:102 protocolDiagnosticDirectives
+    // Go: host_test.go:135 protocolDiagnosticDirectives
     fn protocol_diagnostic_directives(
         directives: Vec<MappedDiagnosticDirective>,
         unused: Vec<UnusedExpectDirectiveDiagnostic>,
@@ -3239,12 +2296,12 @@ mod tests {
     }
 
     impl MapperHandler for UnicodeMapper {
-        // Go: host_test.go:109 unicodeMapper.HandleRequest
+        // Go: host_test.go:142 unicodeMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => {
                     let p: InitializeParams = unmarshal_params(params)?;
@@ -3259,7 +2316,7 @@ mod tests {
                         )));
                     }
                     let source = self.source.clone().unwrap_or_else(|| "mapper".to_string());
-                    Ok(Some(Box::new(InitializeResult {
+                    Ok(Some(AnyValue::new(InitializeResult {
                         position_encoding: self.encoding.clone(),
                         diagnostic_source: source,
                     })))
@@ -3271,7 +2328,7 @@ mod tests {
                     } else if self.encoding == PositionEncoding::UTF16 {
                         (1, 2)
                     } else {
-                        return Ok(Some(Box::new(TransformResult {
+                        return Ok(Some(AnyValue::new(TransformResult {
                             mapped_output: MappedOutput {
                                 text: p.content,
                                 extension: ".ts".to_string(),
@@ -3281,25 +2338,21 @@ mod tests {
                         })));
                     };
                     let verbatim = spanmap::Kind::VERBATIM.0;
-                    let mappings = json_marshal(
-                        &vec![
-                            vec![0, emoji_length, 0, emoji_length, verbatim],
-                            vec![
-                                emoji_length,
-                                text_length - emoji_length,
-                                emoji_length,
-                                text_length - emoji_length,
-                                verbatim,
-                            ],
+                    let mappings = vec![
+                        vec![0, emoji_length, 0, emoji_length, verbatim],
+                        vec![
+                            emoji_length,
+                            text_length - emoji_length,
+                            emoji_length,
+                            text_length - emoji_length,
+                            verbatim,
                         ],
-                        &[],
-                    )
-                    .map_err(errors::from_value)?;
-                    Ok(Some(Box::new(TransformResult {
+                    ];
+                    Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
-                            mappings: JsonValue(mappings.into_bytes()),
+                            mappings,
                             diagnostic_directives: protocol_diagnostic_directives(
                                 vec![MappedDiagnosticDirective {
                                     original_start: emoji_length,
@@ -3326,24 +2379,24 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:173 invalidDiagnosticMapper
+    // Go: host_test.go:203 invalidDiagnosticMapper
     struct InvalidDiagnosticMapper {
         encoding: PositionEncoding,
     }
 
     impl MapperHandler for InvalidDiagnosticMapper {
-        // Go: host_test.go:177 invalidDiagnosticMapper.HandleRequest
+        // Go: host_test.go:207 invalidDiagnosticMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
             _params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
-                METHOD_INITIALIZE => Ok(Some(Box::new(InitializeResult {
+                METHOD_INITIALIZE => Ok(Some(AnyValue::new(InitializeResult {
                     position_encoding: self.encoding.clone(),
                     diagnostic_source: "mapper".to_string(),
                 }))),
-                METHOD_TRANSFORM => Ok(Some(Box::new(TransformResult {
+                METHOD_TRANSFORM => Ok(Some(AnyValue::new(TransformResult {
                     mapped_output: MappedOutput {
                         extension: ".ts".to_string(),
                         ..Default::default()
@@ -3361,7 +2414,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:205 fakeSpawner
+    // Go: host_test.go:235 fakeSpawner
     // fakeSpawner serves each spawn request with an in-process mapper over a net.Pipe, counting spawns so
     // tests can assert process consolidation. When handler is nil it serves a fakeMapper.
     #[derive(Default)]
@@ -3379,7 +2432,7 @@ mod tests {
     }
 
     impl Spawner for FakeSpawner {
-        // Go: host_test.go:224 fakeSpawner.Spawn
+        // Go: host_test.go:254 fakeSpawner.Spawn
         fn spawn(
             &self,
             _command: &[String],
@@ -3403,7 +2456,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:238 countingReadWriteCloser
+    // Go: host_test.go:268 countingReadWriteCloser
     struct CountingReadWriteCloser {
         inner: Arc<PipeEnd>,
         closes: Arc<AtomicI32>,
@@ -3423,7 +2476,7 @@ mod tests {
             self.inner.flush()
         }
 
-        // Go: host_test.go:244 countingReadWriteCloser.Close
+        // Go: host_test.go:274 countingReadWriteCloser.Close
         fn close(&self) -> std::result::Result<(), GoError> {
             self.once.call_once(|| {
                 self.closes.fetch_add(1, Ordering::SeqCst);
@@ -3476,8 +2529,8 @@ mod tests {
         }
     }
 
-    fn default_options() -> Option<Rc<CompilerOptions>> {
-        Some(Rc::new(CompilerOptions::default()))
+    fn default_options() -> Option<Arc<CompilerOptions>> {
+        Some(Arc::new(CompilerOptions::default()))
     }
 
     fn assert_error_contains<T>(result: std::result::Result<T, GoError>, text: &str) {
@@ -3491,7 +2544,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:249 TestRunnerTransform
+    // Go: host_test.go:279 TestRunnerTransform
     #[test]
     fn test_runner_transform() {
         let r = new_host(
@@ -3525,7 +2578,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:265 TestHostLogging
+    // Go: host_test.go:295 TestHostLogging
     #[test]
     fn test_host_logging() {
         let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -3564,7 +2617,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:295 TestHostDiscardsStderrWithoutLogging
+    // Go: host_test.go:325 TestHostDiscardsStderrWithoutLogging
     // PORT: Go compares `stderr` with `io.Discard`; the port passes `None`.
     #[test]
     fn test_host_discards_stderr_without_logging() {
@@ -3581,7 +2634,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:311 TestMapperDiagnosticName
+    // Go: host_test.go:341 TestMapperDiagnosticName
     #[test]
     fn test_mapper_diagnostic_name() {
         let tests: [(Mapper, &str); 3] = [
@@ -3624,7 +2677,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:326 TestRunnerTransformResponseValidation
+    // Go: host_test.go:356 TestRunnerTransformResponseValidation
     #[test]
     fn test_runner_transform_response_validation() {
         let mapper = vue_mapper_with_extension();
@@ -3633,7 +2686,7 @@ mod tests {
         let host = new_host(
             &test_ctx(),
             fake_spawner(response_mapper(|_p| {
-                Box::new(JsonValue(br#"{"text":1}"#.to_vec()))
+                AnyValue::new(JsonValue(br#"{"text":1}"#.to_vec()))
             })),
             locale::DEFAULT,
         );
@@ -3642,7 +2695,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:414 exitedReadWriteCloser
+    // Go: host_test.go:441 exitedReadWriteCloser
     struct ExitedReadWriteCloser {
         inner: Arc<PipeEnd>,
         exit_code: i32,
@@ -3667,13 +2720,13 @@ mod tests {
     }
 
     impl ProcessExitState for ExitedReadWriteCloser {
-        // Go: host_test.go:419 exitedReadWriteCloser.ExitCode
+        // Go: host_test.go:446 exitedReadWriteCloser.ExitCode
         fn exit_code(&self) -> (i32, bool) {
             (self.exit_code, true)
         }
     }
 
-    // Go: host_test.go:423 exitOnCloseReadWriteCloser
+    // Go: host_test.go:450 exitOnCloseReadWriteCloser
     struct ExitOnCloseReadWriteCloser {
         inner: Arc<PipeEnd>,
         exited: AtomicBool,
@@ -3692,7 +2745,7 @@ mod tests {
             self.inner.flush()
         }
 
-        // Go: host_test.go:428 exitOnCloseReadWriteCloser.Close
+        // Go: host_test.go:455 exitOnCloseReadWriteCloser.Close
         fn close(&self) -> std::result::Result<(), GoError> {
             self.exited.store(true, Ordering::SeqCst);
             self.inner.close()
@@ -3700,13 +2753,13 @@ mod tests {
     }
 
     impl ProcessExitState for ExitOnCloseReadWriteCloser {
-        // Go: host_test.go:433 exitOnCloseReadWriteCloser.ExitCode
+        // Go: host_test.go:460 exitOnCloseReadWriteCloser.ExitCode
         fn exit_code(&self) -> (i32, bool) {
             (1, self.exited.load(Ordering::SeqCst))
         }
     }
 
-    // Go: host_test.go:437 closeSignalReadWriteCloser
+    // Go: host_test.go:464 closeSignalReadWriteCloser
     struct CloseSignalReadWriteCloser {
         inner: Arc<PipeEnd>,
         closed: mpsc::SyncSender<()>,
@@ -3726,7 +2779,7 @@ mod tests {
             self.inner.flush()
         }
 
-        // Go: host_test.go:430 closeSignalReadWriteCloser.Close
+        // Go: host_test.go:470 closeSignalReadWriteCloser.Close
         fn close(&self) -> std::result::Result<(), GoError> {
             let err = self.inner.close();
             self.once.call_once(|| {
@@ -3738,7 +2791,7 @@ mod tests {
 
     impl ProcessExitState for CloseSignalReadWriteCloser {}
 
-    // Go: host_test.go:342 TestHostClosesProcessWhenReadLoopFails
+    // Go: host_test.go:372 TestHostClosesProcessWhenReadLoopFails
     #[test]
     fn test_host_closes_process_when_read_loop_fails() {
         let (closed_tx, closed_rx) = mpsc::sync_channel::<()>(1);
@@ -3776,7 +2829,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:377 TestHostReportsInitializationTimeoutBeforeClosingProcess
+    // Go: host_test.go:402 TestHostReportsInitializationTimeoutBeforeClosingProcess
     // PORT: Go's mapper waits for the test context. This one reads until the
     // host closes its end, which it does at the initialize deadline.
     #[test]
@@ -3816,7 +2869,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:397 TestHostReportsProcessExitBeforeInitialization
+    // Go: host_test.go:424 TestHostReportsProcessExitBeforeInitialization
     #[test]
     fn test_host_reports_process_exit_before_initialization() {
         let spawner = SpawnerFunc(Box::new(
@@ -3843,7 +2896,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:449 TestRunnerTransformDiagnosticDirectives
+    // Go: host_test.go:476 TestRunnerTransformDiagnosticDirectives
     #[test]
     fn test_runner_transform_diagnostic_directives() {
         let mapper = vue_mapper_with_extension();
@@ -3851,7 +2904,7 @@ mod tests {
             let host = new_host(
                 &test_ctx(),
                 fake_spawner(response_mapper(move |_p| {
-                    Box::new(TransformResult {
+                    AnyValue::new(TransformResult {
                         mapped_output: output.clone(),
                         ..Default::default()
                     })
@@ -4050,7 +3103,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:592 TestMappedDiagnosticDirectiveJSON
+    // Go: host_test.go:619 TestMappedDiagnosticDirectiveJSON
     #[test]
     fn test_mapped_diagnostic_directive_json() {
         let tests: [(&str, MappedDiagnosticDirective, &str); 2] = [
@@ -4127,13 +3180,13 @@ mod tests {
         assert_eq!(decoded, diagnostic_directives);
     }
 
-    // Go: host_test.go:659 TestRunnerTransformSupplementalOutputs
+    // Go: host_test.go:686 TestRunnerTransformSupplementalOutputs
     #[test]
     fn test_runner_transform_supplemental_outputs() {
         let host = new_host(
             &test_ctx(),
             fake_spawner(response_mapper(|_p| {
-                Box::new(TransformResult {
+                AnyValue::new(TransformResult {
                     mapped_output: MappedOutput {
                         text: "export default 1;".to_string(),
                         extension: ".ts".to_string(),
@@ -4188,13 +3241,13 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:690 TestRunnerTransformInvalidSupplementalDiagnosticDirective
+    // Go: host_test.go:717 TestRunnerTransformInvalidSupplementalDiagnosticDirective
     #[test]
     fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
         let host = new_host(
             &test_ctx(),
             fake_spawner(response_mapper(|_p| {
-                Box::new(TransformResult {
+                AnyValue::new(TransformResult {
                     mapped_output: MappedOutput {
                         text: "export {};".to_string(),
                         extension: ".ts".to_string(),
@@ -4244,7 +3297,87 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:716 TestRunnerRejectsInvalidVirtualExtension
+    // Go: host_test.go:743 TestRunnerTransformSpanMapTuples
+    #[test]
+    fn test_runner_transform_span_map_tuples() {
+        for supplemental in [false, true] {
+            let host = new_host(
+                &test_ctx(),
+                fake_spawner(response_mapper(move |_p| {
+                    let output = |tuples: &[&[i32]]| MappedOutput {
+                        text: "abcde".to_string(),
+                        extension: ".ts".to_string(),
+                        mappings: tuples.iter().map(|t| t.to_vec()).collect(),
+                        ..Default::default()
+                    };
+                    let wrong = output(&[&[0, 1, 0, 1]]);
+                    let (mapped_output, supplemental) = if supplemental {
+                        (
+                            output(&[]),
+                            vec![SupplementalOutput {
+                                mapped_output: wrong,
+                            }],
+                        )
+                    } else {
+                        (wrong, Vec::new())
+                    };
+                    AnyValue::new(TransformResult {
+                        mapped_output,
+                        supplemental,
+                        ..Default::default()
+                    })
+                })),
+                locale::DEFAULT,
+            );
+            let mapper = vue_mapper_with_extension();
+            assert_error_contains(
+                host.transform(&mapper, request("/a.vue", "abcde")),
+                "span map segment 0: expected 5 or 6 values, got 4",
+            );
+            let _ = host.close();
+        }
+    }
+
+    // Go: host_test.go:30 TestMappedOutputMappingsJSON
+    #[test]
+    fn test_mapped_output_mappings_json() {
+        let output = MappedOutput {
+            text: "abcde".to_string(),
+            extension: ".ts".to_string(),
+            mappings: vec![
+                vec![0, 3, 10, 3, spanmap::Kind::VERBATIM.0],
+                vec![3, 2, 20, 2, spanmap::Kind::ALIAS.0, 0],
+            ],
+            ..Default::default()
+        };
+        let decode = |data: &str| {
+            let mut decoded = MappedOutput::default();
+            json_unmarshal(data.as_bytes(), &mut decoded, &[])
+                .map(|()| decoded)
+                .map_err(|error| error.to_string())
+        };
+        let data = json_marshal(&output, &[]).expect("json_marshal");
+        assert_eq!(
+            data,
+            r#"{"text":"abcde","extension":".ts","mappings":[[0,3,10,3,0],[3,2,20,2,2,0]]}"#
+        );
+        assert_eq!(decode(&data), Ok(output));
+        for data in [
+            r#"{"text":"","extension":".ts"}"#,
+            r#"{"text":"","extension":".ts","mappings":null}"#,
+            r#"{"text":"","extension":".ts","mappings":[]}"#,
+        ] {
+            assert!(decode(data).is_ok_and(|output| output.mappings.is_empty()));
+        }
+        for data in [
+            r#"{"mappings":[[0,1,0,1,"verbatim"]]}"#,
+            r#"{"mappings":[[0,2147483648,0,1,0]]}"#,
+        ] {
+            assert!(decode(data).is_err(), "{data}");
+        }
+    }
+
+    // Go: host_test.go:772 TestRunnerRejectsInvalidVirtualExtension
     #[test]
     fn test_runner_rejects_invalid_virtual_extension() {
         for supplemental in [false, true] {
@@ -4264,7 +3397,7 @@ mod tests {
                                 },
                             }];
                         }
-                        Box::new(TransformResult {
+                        AnyValue::new(TransformResult {
                             mapped_output: MappedOutput {
                                 text: "export {};".to_string(),
                                 extension: canonical_extension,
@@ -4286,7 +3419,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:743 TestRunnerPositionEncodings
+    // Go: host_test.go:799 TestRunnerPositionEncodings
     #[test]
     fn test_runner_position_encodings() {
         for encoding in [PositionEncoding::UTF8, PositionEncoding::UTF16] {
@@ -4325,7 +3458,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:778 TestRunnerRejectsUnsupportedPositionEncoding
+    // Go: host_test.go:834 TestRunnerRejectsUnsupportedPositionEncoding
     #[test]
     fn test_runner_rejects_unsupported_position_encoding() {
         let r = new_host(
@@ -4344,7 +3477,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:787 TestRunnerRejectsInvalidDiagnosticSource
+    // Go: host_test.go:843 TestRunnerRejectsInvalidDiagnosticSource
     #[test]
     fn test_runner_rejects_invalid_diagnostic_source() {
         for source in [
@@ -4379,7 +3512,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:806 TestRunnerRejectsPositionsInsideUnicodeCharacters
+    // Go: host_test.go:862 TestRunnerRejectsPositionsInsideUnicodeCharacters
     #[test]
     fn test_runner_rejects_positions_inside_unicode_characters() {
         for (encoding, content) in [
@@ -4402,7 +3535,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:826 TestRunnerConsolidatesByIdentity
+    // Go: host_test.go:882 TestRunnerConsolidatesByIdentity
     #[test]
     fn test_runner_consolidates_by_identity() {
         let spawner = Rc::new(FakeSpawner::default());
@@ -4432,7 +3565,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:846 TestRunnerLeaseLifecycle
+    // Go: host_test.go:902 TestRunnerLeaseLifecycle
     #[test]
     fn test_runner_lease_lifecycle() {
         let spawner = Rc::new(FakeSpawner::default());
@@ -4482,7 +3615,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:882 recordingMapper
+    // Go: host_test.go:938 recordingMapper
     // recordingMapper captures project configuration and lifecycle requests for host protocol tests.
     #[derive(Default)]
     struct RecordingState {
@@ -4509,17 +3642,17 @@ mod tests {
     }
 
     impl MapperHandler for RecordingMapper {
-        // Go: host_test.go:903 recordingMapper.handlesProjects
+        // Go: host_test.go:960 recordingMapper.handlesProjects
         fn handles_projects(&self) -> bool {
             true
         }
 
-        // Go: host_test.go:913 recordingMapper.HandleRequest
+        // Go: host_test.go:970 recordingMapper.HandleRequest
         fn handle_request(
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => {
                     let p: InitializeParams = unmarshal_params(params)?;
@@ -4541,7 +3674,7 @@ mod tests {
                         && self.config_identity.is_none()
                         && self.option_diagnostics.is_empty()
                     {
-                        return Ok(Some(Box::new(OpenProjectResult::default())));
+                        return Ok(Some(AnyValue::new(OpenProjectResult::default())));
                     }
                     if self.dynamic_config && watched_files.is_none() {
                         watched_files = Some(vec![tspath::combine_paths(
@@ -4557,7 +3690,7 @@ mod tests {
                     if let Some(identity) = &self.config_identity {
                         config_identity = identity.clone();
                     }
-                    Ok(Some(Box::new(OpenProjectResult {
+                    Ok(Some(AnyValue::new(OpenProjectResult {
                         config_identity,
                         watched_files: watched_files.unwrap_or_default(),
                         option_diagnostics: self.option_diagnostics.clone(),
@@ -4575,7 +3708,7 @@ mod tests {
                         state.transform_handle = p.project_handle.clone();
                         state.transform_params = String::from_utf8_lossy(&params.0).into_owned();
                     }
-                    Ok(Some(Box::new(TransformResult {
+                    Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
@@ -4601,7 +3734,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             self.0.handle_request(method, params)
         }
     }
@@ -4631,7 +3764,7 @@ mod tests {
     fn project_spec(
         config_file_name: &str,
         mappers: &[&Rc<Mapper>],
-        compiler_options: &Option<Rc<CompilerOptions>>,
+        compiler_options: &Option<Arc<CompilerOptions>>,
     ) -> ProjectSpec {
         ProjectSpec {
             config_file_name: config_file_name.to_string(),
@@ -4640,7 +3773,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:984 TestProjectLifecycle
+    // Go: host_test.go:1041 TestProjectLifecycle
     #[test]
     fn test_project_lifecycle() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -4700,7 +3833,7 @@ mod tests {
             .project(project_spec(
                 "/repo/options/tsconfig.json",
                 &[&dynamic_a],
-                &Some(Rc::new(CompilerOptions {
+                &Some(Arc::new(CompilerOptions {
                     jsx: JsxEmit::REACT,
                     ..Default::default()
                 })),
@@ -4779,7 +3912,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:1089 TestProjectMethodsAfterHostClose
+    // Go: host_test.go:1146 TestProjectMethodsAfterHostClose
     #[test]
     fn test_project_methods_after_host_close() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -4840,7 +3973,7 @@ mod tests {
             .kind
     }
 
-    // Go: host_test.go:1127 TestProjectRejectsRelativeWatchedFiles
+    // Go: host_test.go:1233 TestProjectRejectsRelativeWatchedFiles
     #[test]
     fn test_project_rejects_relative_watched_files() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -4926,7 +4059,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:1150 TestDynamicProjectRequiresConfigIdentity
+    // Go: host_test.go:1256 TestDynamicProjectRequiresConfigIdentity
     #[test]
     fn test_dynamic_project_requires_config_identity() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -4965,7 +4098,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:1174 TestStaticMapperRejectsDynamicProjectResponseFields
+    // Go: host_test.go:1280 TestStaticMapperRejectsDynamicProjectResponseFields
     #[test]
     fn test_static_mapper_rejects_dynamic_project_response_fields() {
         let tests: [(&str, RecordingMapper, ProjectErrorKind); 2] = [
@@ -5010,7 +4143,7 @@ mod tests {
         }
     }
 
-    // Go: host_test.go:1206 TestProjectRejectsInvalidOptionDiagnosticPath
+    // Go: host_test.go:1312 TestProjectRejectsInvalidOptionDiagnosticPath
     #[test]
     fn test_project_rejects_invalid_option_diagnostic_path() {
         let mapper_process = Arc::new(RecordingMapper {
@@ -5046,7 +4179,7 @@ mod tests {
         let _ = host.close();
     }
 
-    // Go: host_test.go:1230 TestRunnerForwardsProjectOptions
+    // Go: host_test.go:1336 TestRunnerForwardsProjectOptions
     #[test]
     fn test_runner_forwards_project_options() {
         let mapper_process = Arc::new(RecordingMapper::default());
@@ -5072,7 +4205,7 @@ mod tests {
             },
             ..Default::default()
         });
-        let compiler_options = Rc::new(CompilerOptions {
+        let compiler_options = Arc::new(CompilerOptions {
             target: ScriptTarget::ES2020,
             strict: Tristate::True,
             ..Default::default()
@@ -5088,7 +4221,7 @@ mod tests {
             .transform(&mapper_definition, request("/a.vue", "x"))
             .expect("transform");
 
-        let want = json_marshal(&CompilerOptionsJSON(&compiler_options), &[]).expect("marshal");
+        let want = json_marshal(&*compiler_options, &[]).expect("marshal");
         {
             let state = lock(&mapper_process.state);
             assert_eq!(state.received, want);
@@ -5101,7 +4234,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:1262 TestHostSetLocaleRestartsMapper
+    // Go: host_test.go:1368 TestHostSetLocaleRestartsMapper
     #[test]
     fn test_host_set_locale_restarts_mapper() {
         let mapper_process = Arc::new(RecordingMapper::default());
@@ -5129,7 +4262,7 @@ mod tests {
         let _ = r.close();
     }
 
-    // Go: host_test.go:1290 TestHostSetLocaleWaitsForTransform
+    // Go: host_test.go:1396 TestHostSetLocaleWaitsForTransform
     // PORT: Go runs the transform and SetLocale on two goroutines and checks
     // that SetLocale waits for the transform. The port's host is
     // dispatch-thread state, so a transform and SetLocale cannot overlap;

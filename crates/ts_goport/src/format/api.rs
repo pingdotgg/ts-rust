@@ -92,7 +92,9 @@ pub fn format_span(
     )
 }
 
-// Go: format/api.go:81 FormatNodeGivenIndentation
+// Go: format/api.go:83 FormatNodeGivenIndentation
+/// Formats a printed fragment. `node` is the root of the walk, and `file` has
+/// the text, with the comments outside the range of the node.
 pub fn format_node_given_indentation(
     ctx: &Context,
     node: Node,
@@ -101,7 +103,7 @@ pub fn format_node_given_indentation(
     initial_indentation: i32,
     delta: i32,
 ) -> Vec<TextChange> {
-    let text_range = TextRange::new(node.pos(), node.end());
+    let text_range = TextRange::new(0, source_file_text(file).len() as i32);
     new_formatting_scanner(
         &source_file_text(file),
         language_variant,
@@ -120,7 +122,7 @@ pub fn format_node_given_indentation(
     )
 }
 
-// Go: format/api.go:101 formatNodeLines
+// Go: format/api.go:103 formatNodeLines
 pub fn format_node_lines(
     ctx: &Context,
     source_file: Node,
@@ -136,7 +138,7 @@ pub fn format_node_lines(
     format_span(ctx, span, source_file, request_kind)
 }
 
-// Go: format/api.go:111 FormatDocument
+// Go: format/api.go:113 FormatDocument
 pub fn format_document(ctx: &Context, source_file: Node) -> Vec<TextChange> {
     format_span(
         ctx,
@@ -146,7 +148,7 @@ pub fn format_document(ctx: &Context, source_file: Node) -> Vec<TextChange> {
     )
 }
 
-// Go: format/api.go:115 FormatSelection
+// Go: format/api.go:117 FormatSelection
 pub fn format_selection(ctx: &Context, source_file: Node, start: i32, end: i32) -> Vec<TextChange> {
     format_span(
         ctx,
@@ -159,7 +161,7 @@ pub fn format_selection(ctx: &Context, source_file: Node, start: i32, end: i32) 
     )
 }
 
-// Go: format/api.go:119 FormatOnOpeningCurly
+// Go: format/api.go:121 FormatOnOpeningCurly
 pub fn format_on_opening_curly(ctx: &Context, source_file: Node, position: i32) -> Vec<TextChange> {
     let opening_curly =
         find_immediately_preceding_token_of_kind(position, SyntaxKind::OpenBraceToken, source_file);
@@ -195,7 +197,7 @@ pub fn format_on_opening_curly(ctx: &Context, source_file: Node, position: i32) 
     )
 }
 
-// Go: format/api.go:142 FormatOnClosingCurly
+// Go: format/api.go:144 FormatOnClosingCurly
 pub fn format_on_closing_curly(ctx: &Context, source_file: Node, position: i32) -> Vec<TextChange> {
     let preceding_token = find_immediately_preceding_token_of_kind(
         position,
@@ -210,7 +212,7 @@ pub fn format_on_closing_curly(ctx: &Context, source_file: Node, position: i32) 
     )
 }
 
-// Go: format/api.go:147 FormatOnSemicolon
+// Go: format/api.go:149 FormatOnSemicolon
 pub fn format_on_semicolon(ctx: &Context, source_file: Node, position: i32) -> Vec<TextChange> {
     let semicolon =
         find_immediately_preceding_token_of_kind(position, SyntaxKind::SemicolonToken, source_file);
@@ -222,7 +224,7 @@ pub fn format_on_semicolon(ctx: &Context, source_file: Node, position: i32) -> V
     )
 }
 
-// Go: format/api.go:152 FormatOnEnter
+// Go: format/api.go:154 FormatOnEnter
 pub fn format_on_enter(ctx: &Context, source_file: Node, position: i32) -> Vec<TextChange> {
     let line = get_ecma_line_of_position(source_file, position);
     if line == 0 {

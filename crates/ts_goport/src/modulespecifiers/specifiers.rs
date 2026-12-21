@@ -4,11 +4,11 @@ use crate::prelude::*;
 
 use super::compare::count_path_components;
 use super::deps;
-use super::packagejson::{ExportsOrImports, JSONValue, VersionPaths};
 use super::preferences::{ModuleSpecifierPreferences, get_module_specifier_preferences};
 use super::tspath;
 use super::types::*;
 use super::util::*;
+use crate::frontend::packagejson::{ExportsOrImports, JSONValueType, JsonAny, VersionPaths};
 
 // Go: modulespecifiers/specifiers.go:19 GetModuleSpecifiers
 // PORT: `checker` is `&mut` because the Rust checker methods take `&mut self`.
@@ -68,7 +68,7 @@ pub fn get_module_specifiers_with_info(
         };
     }
 
-    let module_source_file = get_source_file_of_module(checker.symbols(), module_symbol);
+    let module_source_file = get_source_file_of_module(module_symbol);
     if module_source_file.is_nil() {
         return ModuleSpecifiersResult::default();
     }
@@ -137,7 +137,7 @@ fn try_get_module_name_from_ambient_module(
     module_symbol: SymbolId,
     checker: &mut dyn CheckerShape,
 ) -> AmbientModuleInfo {
-    let declarations = checker.symbols().sym(module_symbol).declarations.clone();
+    let declarations = module_symbol.declarations();
     for decl in &declarations {
         if is_module_with_string_literal_name(*decl)
             && (!is_module_augmentation_external(*decl)
@@ -173,15 +173,14 @@ fn try_get_module_name_from_ambient_module(
             continue;
         }
 
-        let symbols = checker.symbols();
-        let sym = symbols.get(
-            symbols.sym(possible_container.symbol()).exports,
-            INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
-        );
+        let sym = possible_container
+            .symbol()
+            .exports()
+            .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         if sym.is_nil() {
             continue;
         }
-        let export_assignment_decl = symbols.sym(sym).value_declaration;
+        let export_assignment_decl = sym.value_declaration();
         if export_assignment_decl.is_nil()
             || export_assignment_decl.kind() != SyntaxKind::ExportAssignment
         {
@@ -191,12 +190,7 @@ fn try_get_module_name_from_ambient_module(
         if export_symbol.is_nil() {
             continue;
         }
-        if checker
-            .symbols()
-            .sym(export_symbol)
-            .flags
-            .intersects(SymbolFlags::ALIAS)
-        {
+        if export_symbol.flags().intersects(SymbolFlags::ALIAS) {
             export_symbol = checker.get_aliased_symbol(export_symbol);
         }
         // TODO: Possible strada bug - isn't this insufficient in the presence of merge symbols?
@@ -418,7 +412,7 @@ pub fn get_each_file_name_of_module(
                         continue;
                     };
                     for symlink_directory in symlink_set {
-                        let option = tspath::resolve_path(symlink_directory, &[&relative]);
+                        let option = tspath::resolve_relative_file(symlink_directory, &relative);
                         results.push(ModulePath {
                             is_in_node_modules: contains_node_modules(&option),
                             is_redirect: *target == reference_redirect,
@@ -458,7 +452,7 @@ fn compute_module_specifiers(
     options: ModuleSpecifierOptions,
     for_auto_import: bool,
 ) -> (Vec<String>, ResultKind) {
-    let info = get_info(&importing_source_file.file_name(), host);
+    let info = get_info(importing_source_file.file_name(), host);
     let preferences = get_module_specifier_preferences(
         user_preferences,
         host,
@@ -476,15 +470,15 @@ fn compute_module_specifiers(
             info.use_case_sensitive_file_names,
         );
         let mut existing_import = Node::NIL;
-        for import_specifier in &imports {
+        for import_specifier in imports {
             let resolved_module = host.get_resolved_module_from_module_specifier(
                 importing_source_file.node(),
-                *import_specifier,
+                import_specifier,
             );
             if let Some(resolved_module) = resolved_module.filter(|r| r.is_resolved()) {
                 // ts#64159 (specifiers.go:371): Go compares `ResolvedPath`.
                 if resolved_module.resolved_path == target_path {
-                    existing_import = *import_specifier;
+                    existing_import = import_specifier;
                     break;
                 }
             }
@@ -648,13 +642,10 @@ fn get_local_module_specifier(
     }
     if relative_path.is_empty() {
         relative_path = process_ending(
-            &ensure_path_is_non_module_name(&tspath::get_relative_path_from_directory(
+            &ensure_path_is_non_module_name(&tspath::relative_name_from_directory(
                 source_directory,
                 module_file_name,
-                &tspath::ComparePathsOptions {
-                    use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
-                    current_directory: host.get_current_directory(),
-                },
+                host.use_case_sensitive_file_names(),
             )),
             module_file_name,
             &allowed_endings,
@@ -1215,14 +1206,17 @@ fn try_directory_with_package_json(
         let conditions = deps::get_conditions(options, import_mode);
 
         let mut from_exports = String::new();
-        if let Some(content) = package_json_content.filter(|c| c.fields.exports.is_present()) {
+        let exports = package_json_content
+            .map(|content| &content.fields.path_fields.exports)
+            .filter(|exports| exports.is_present());
+        if let Some(exports) = exports {
             from_exports = try_get_module_name_from_exports(
                 options,
                 host,
                 &path_obj.file_name,
                 &package_root_path,
                 &package_name,
-                &content.fields.exports,
+                exports,
                 &conditions,
             );
         }
@@ -1233,7 +1227,7 @@ fn try_directory_with_package_json(
                 ..Default::default()
             };
         }
-        if package_json_content.is_some_and(|c| c.fields.exports.is_present()) {
+        if exports.is_some() {
             return PkgJsonDirAttemptResult {
                 module_file_to_try: path_obj.file_name.clone(),
                 blocked_by_exports: true,
@@ -1244,12 +1238,12 @@ fn try_directory_with_package_json(
 
     let mut version_paths = VersionPaths::default();
     if let Some(content) = package_json_content {
-        if matches!(content.fields.types_versions, JSONValue::Object(_)) {
-            version_paths = content.get_version_paths().clone();
+        if content.fields.path_fields.types_versions.type_ == JSONValueType::OBJECT {
+            version_paths = content.get_version_paths(None);
         }
     }
     let version_paths_paths = version_paths.get_paths();
-    if let Some(paths) = &version_paths_paths {
+    if let Some(paths) = version_paths_paths {
         let sub_module_name = &path_obj.file_name[package_root_path.len() + 1..];
         let from_paths = try_get_module_name_from_paths(
             sub_module_name,
@@ -1275,19 +1269,19 @@ fn try_directory_with_package_json(
     // If the file is the main module, it can be imported by the package name
     let mut main_file_relative = "index.js".to_string();
     if let Some(content) = package_json_content {
-        if content.fields.typings.valid {
-            main_file_relative = content.fields.typings.value.clone();
-        } else if content.fields.types.valid {
-            main_file_relative = content.fields.types.value.clone();
-        } else if content.fields.main.valid {
-            main_file_relative = content.fields.main.value.clone();
+        let paths = &content.fields.path_fields;
+        if let Some(main) = [&paths.typings, &paths.types, &paths.main]
+            .into_iter()
+            .find(|main| main.valid)
+        {
+            main_file_relative = main.value.clone();
         }
     }
 
     if !main_file_relative.is_empty()
         && !(maybe_blocked_by_types_versions
             && deps::match_pattern_or_exact(
-                &deps::try_parse_patterns(version_paths_paths.as_ref()),
+                &deps::try_parse_patterns(version_paths_paths),
                 &main_file_relative,
             ) != deps::Pattern::default())
     {
@@ -1297,7 +1291,8 @@ fn try_directory_with_package_json(
         // package got pulled into the program anyway, e.g. transitively through a file that *is* reachable. It
         // happens very easily in fourslash tests though, since every test file listed gets included. See
         // importNameCodeFix_typesVersions.ts for an example.)
-        let package_type = package_json_content.map_or("", |c| c.fields.type_.value.as_str());
+        let package_type =
+            package_json_content.map_or("", |c| c.fields.header_fields.type_.value.as_str());
         if is_package_main_file(
             &module_file_to_try,
             &package_root_path,
@@ -1456,14 +1451,12 @@ fn try_get_module_name_from_package_json_imports(
         .get_contents()
         .expect("package.json contents")
         .fields
+        .path_fields
         .imports;
-    match imports {
-        JSONValue::NotPresent | JSONValue::Array(_) | JSONValue::String(_) => {
-            return String::new(); // not present or invalid for imports
-        }
-        JSONValue::Object(top) => {
+    match &imports.value {
+        JsonAny::ExportsObject(top) => {
             let conditions = deps::get_conditions(options, import_mode);
-            for (k, value) in top {
+            for (k, value) in top.iter() {
                 if k == "#" || k == "#/" || !k.starts_with('#') {
                     continue; // invalid imports entry
                 }
@@ -1496,7 +1489,7 @@ fn try_get_module_name_from_package_json_imports(
                 }
             }
         }
-        _ => {}
+        _ => {} // not present or invalid for imports
     }
 
     String::new()
@@ -1636,9 +1629,8 @@ fn try_get_module_name_from_exports_or_imports(
     is_imports: bool,
     prefer_ts_extension: bool,
 ) -> String {
-    match exports {
-        JSONValue::NotPresent => String::new(),
-        JSONValue::String(str_value) => {
+    match &exports.value {
+        JsonAny::String(str_value) => {
             // possible strada bug? Always uses compilerOptions of the host project, not those applicable to the targeted package.json!
             let mut output_file = String::new();
             let mut declaration_file = String::new();
@@ -1667,10 +1659,6 @@ fn try_get_module_name_from_exports_or_imports(
                 && tspath::has_implementation_ts_file_extension(target_file_path);
 
             let case_sensitive = host.use_case_sensitive_file_names();
-            let compare_opts = tspath::ComparePathsOptions {
-                use_case_sensitive_file_names: case_sensitive,
-                current_directory: host.get_current_directory(),
-            };
 
             match mode {
                 MatchingMode::Exact => {
@@ -1705,6 +1693,10 @@ fn try_get_module_name_from_exports_or_imports(
                         ),
                         "",
                     );
+                    let fragment_of = |file: &str| {
+                        tspath::relative_path_from_directory(&path_or_pattern, file, case_sensitive)
+                            .unwrap_or_default()
+                    };
                     // Go: packageSpecifier.Resolve(strValue, fragment) (ts#64159).
                     let from_fragment = |fragment: &str| {
                         tspath::resolve_path_without_trailing_directory_separator(
@@ -1725,11 +1717,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            target_file_path,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(target_file_path);
                         return from_fragment(&fragment);
                     }
                     if !extension_swapped_target.is_empty()
@@ -1739,11 +1727,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &extension_swapped_target,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&extension_swapped_target);
                         return from_fragment(&fragment);
                     }
                     if !can_try_ts_extension
@@ -1753,11 +1737,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            target_file_path,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(target_file_path);
                         return from_fragment(&fragment);
                     }
                     if !output_file.is_empty()
@@ -1767,11 +1747,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &output_file,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&output_file);
                         return tspath::combine_paths(package_name, &[&fragment]);
                     }
                     if !declaration_file.is_empty()
@@ -1781,11 +1757,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &declaration_file,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&declaration_file);
                         let js_extension = get_js_extension_for_file(&declaration_file, options);
                         let fragment_with_js_extension =
                             tspath::change_extension(&fragment, js_extension);
@@ -1885,8 +1857,8 @@ fn try_get_module_name_from_exports_or_imports(
             }
             String::new()
         }
-        JSONValue::Array(arr) => {
-            for e in arr {
+        JsonAny::ExportsArray(arr) => {
+            for e in arr.iter() {
                 let result = try_get_module_name_from_exports_or_imports(
                     options,
                     host,
@@ -1905,9 +1877,9 @@ fn try_get_module_name_from_exports_or_imports(
             }
             String::new()
         }
-        JSONValue::Object(obj) => {
+        JsonAny::ExportsObject(obj) => {
             // conditional mapping
-            for (key, value) in obj {
+            for (key, value) in obj.iter() {
                 if key == "default"
                     || conditions.iter().any(|c| c == key)
                     || conditions.iter().any(|c| c == "types")
@@ -1932,7 +1904,6 @@ fn try_get_module_name_from_exports_or_imports(
             }
             String::new()
         }
-        JSONValue::Null => String::new(),
         _ => String::new(),
     }
 }
@@ -2053,7 +2024,7 @@ fn get_module_specifier_with_preferences(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulespecifiers::packagejson::InfoCacheEntry;
+    use crate::frontend::packagejson::{self, InfoCacheEntry};
     use crate::modulespecifiers::symlinks::KnownSymlinks;
     use std::sync::Arc;
 
@@ -2067,7 +2038,7 @@ mod tests {
         fn common_source_directory(&self) -> String {
             unreachable!()
         }
-        fn content_mapper_extensions(&self) -> Vec<String> {
+        fn content_mapper_extension_for_file_name(&self, _: &str) -> String {
             unreachable!()
         }
         fn content_mapper_extension_rewrites(
@@ -2084,13 +2055,13 @@ mod tests {
     }
 
     impl ModuleSpecifierGenerationHost for CaseHost {
-        fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>> {
+        fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>> {
             unreachable!()
         }
         fn common_source_directory(&self) -> String {
             unreachable!()
         }
-        fn content_mapper_extensions(&self) -> Vec<String> {
+        fn content_mapper_extension_for_file_name(&self, _: &str) -> String {
             unreachable!()
         }
         fn content_mapper_extension_rewrites(
@@ -2167,13 +2138,15 @@ mod tests {
             ("./SRC/", "pkg/SRC/a.js"),
             ("./src/", "pkg/src/a.js"),
         ] {
+            let package_json = format!(r#"{{ "exports": "{target}" }}"#);
+            let fields = packagejson::parse(package_json.as_bytes()).unwrap();
             let got = try_get_module_name_from_exports_or_imports(
                 &CompilerOptions::default(),
                 &host,
                 "/project/node_modules/pkg/src/a.js",
                 "/project/node_modules/pkg",
                 "pkg",
-                &JSONValue::String(target.to_string()),
+                &fields.path_fields.exports,
                 &[],
                 MatchingMode::Directory,
                 false,

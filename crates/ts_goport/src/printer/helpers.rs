@@ -1,7 +1,5 @@
 //! Port of `printer/helpers.go`.
 
-use crate::prelude::*;
-
 // Go: printer/helpers.go:3 Priority
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Priority {

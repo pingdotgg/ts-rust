@@ -19,6 +19,7 @@
 //! old program is freed after the next build has reported its status.
 
 use crate::contentmapper::{self, Mapper, SourceFiles};
+use crate::emitter::program_emit::WriteFile;
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::execute_tsc::{get_trace_from_sys, new_frontend_program, os_write_file};
 use crate::execute::incremental;
@@ -33,22 +34,26 @@ use crate::execute::tsc::emit::{EmitInput, emit_files_and_report_errors};
 use crate::execute::watchmanager::{
     WatchBackend, WatchManager, can_watch_directory, new_dir_watch_set, new_watch_manager,
 };
+use crate::frontend::outputpaths::ForceEmitPaths;
 use crate::frontend::prelude::*;
 use crate::frontend::vfs::trackingvfs;
 use crate::fswatch;
 use crate::gostd::{Context, GoError};
-use std::sync::Arc;
+use crate::program::{
+    get_output_paths_for_source_file, get_source_file_by_path, source_file_may_be_emitted,
+};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-// Go: execute/watcher.go:25 cachedSourceFile
+// Go: execute/watcher.go:26 cachedSourceFile
 // PORT: Go `time.Time` is `Option<SystemTime>` (`None` = zero), as in
 // `vfs::FileInfo`.
 pub struct CachedSourceFile {
-    pub file: Rc<ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub mod_time: Option<SystemTime>,
 }
 
-// Go: execute/watcher.go:30 watchCompilerHost
+// Go: execute/watcher.go:31 watchCompilerHost
 // PORT: the embedded Go `compiler.CompilerHost` is the `compiler_host`
 // field; the trait impl below forwards to it. Go `*collections.SyncMap`
 // shared with the watcher is `Rc<RefCell<FxHashMap>>` (one thread).
@@ -61,61 +66,36 @@ pub struct WatchCompilerHost {
     pub config_parses: RefCell<FxHashMap<Path, Rc<CachedSourceFile>>>,
 }
 
-/// PORT: not in Go. Records a new parse that a watch host keeps for later
-/// builds (`WatchCompilerHost::get_source_file`, the build host's
-/// `watch_source_file`). A kept parse can be left out of the program that
-/// loaded it and be a program file of a later one: Go keeps one copy of a
-/// package that two `node_modules` directories hold with the same name and
-/// version (filesparser.go:448, the other path maps to the kept file at
-/// :473), and its watcher keeps the parse of the other copy, because that
-/// path is in `FilesByPath` (watcher.go:516). When the versions differ
-/// later, the next program takes that parse. So the publish of this
-/// program gives the store its complete Go file
-/// (`program::note_parsed_source_file`), where it gave it the name only
-/// and the next build stopped with exit 70 ("published as a store that is
-/// not a source file"). A new parse of a path that this thread published
-/// before gets its `FileVersion` here, as `program::mark_freeable_parses`
-/// gives one to the files of the program, so it is freed with its last
-/// holder, also when no program takes it. Without one, each edit of the
-/// left-out copy published a static store (9 MiB for each edit of a
-/// 335 KB `.d.ts` copy).
-pub(crate) fn note_kept_parse(file: &Rc<ParsedSourceFile>) {
-    if crate::ast::is_published(file.store) {
-        return;
-    }
-    if file.version.get().is_none() && crate::ast::freeable_path(&file.path().0) {
-        let _ = file.version.set(crate::ast::FileVersion::new(file.store));
-    }
-    crate::program::note_parsed_source_file(file);
-}
-
 impl WatchCompilerHost {
     /// PORT: not in Go. The parse that the source file cache had before a
     /// config change, when a parse now gives the same file: the same text
     /// (a bundled lib never changes), and the same parse options or options
-    /// that the parse did not read (`parse_with_options`, which then gives
-    /// a copy with the new options). Go parses every file again after a
-    /// config change (`doBuild` empties `sourceFileCache`, watcher.go:409),
-    /// and so did the port, on one thread in watchfree1: a query-core build
-    /// after a tsconfig edit took 1.8 times as long as Go, and an effect
-    /// build after a `moduleDetection` edit 2.7 times. The parse and the
-    /// bind of a file read only its text and its parse options, so the
-    /// output does not change. The Go language server parse cache keys a
+    /// that the parse did not read (`is_parse_with`). Go parses every file
+    /// again after a config change (`doBuild` empties `sourceFileCache`,
+    /// watcher.go:409), and so did the port, on one thread in watchfree1: a
+    /// query-core build after a tsconfig edit took 1.8 times as long as Go,
+    /// and an effect build after a `moduleDetection` edit 2.7 times. The
+    /// parse and the bind of a file read only its text and its parse
+    /// options, so the output does not change. The kept file has its old
+    /// `parse_options`; the options of a file of a program are
+    /// `NewProgram::parse_options_of`. The Go language server parse cache keys a
     /// parse by the same fields (project/parsecache.go:16 `ParseCacheKey`).
     /// The text is read as Go reads it for its parse. A file with
     /// diagnostics in the old snapshot is not in `config_parses` (see
     /// `Watcher::do_build`). The parse workers parse the files that this
     /// does not give (`prefetch_parses`).
-    fn reuse_parse(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn reuse_parse(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let old = self.config_parses.borrow_mut().remove(&opts.path)?;
-        let file = crate::frontend::parser::parse_with_options(&old.file, opts)?;
+        if !old.file.is_parse_with(opts) {
+            return None;
+        }
         if !crate::frontend::bundled::is_bundled(&opts.file_name) {
             let (text, ok) = self.compiler_host.fs().read_file(&opts.file_name);
             if !ok || text != old.file.text() {
                 return None;
             }
         }
-        Some(file)
+        Some(old.file.clone())
     }
 }
 
@@ -136,8 +116,8 @@ impl CompilerHost for WatchCompilerHost {
         self.compiler_host.trace(msg, args);
     }
 
-    // Go: execute/watcher.go:35 (*watchCompilerHost).GetSourceFile
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    // Go: execute/watcher.go:36 (*watchCompilerHost).GetSourceFile
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let info = self.compiler_host.fs().stat(&opts.file_name);
 
         let cached = self.cache.borrow().get(&opts.path).cloned();
@@ -154,7 +134,12 @@ impl CompilerHost for WatchCompilerHost {
             .or_else(|| self.compiler_host.get_source_file(opts));
         if let Some(file) = &file {
             if let Some(info) = &info {
-                note_kept_parse(file);
+                // PORT: not in Go. The next parse of the path is freeable,
+                // also when no program has this one: Go keeps one copy of a
+                // package that two `node_modules` directories hold with the
+                // same name and version (filesparser.go:448), and the
+                // watcher keeps the parse of the other copy.
+                crate::ast::note_published_path(file.path());
                 self.cache.borrow_mut().insert(
                     opts.path.clone(),
                     Rc::new(CachedSourceFile {
@@ -205,47 +190,38 @@ impl CompilerHost for WatchCompilerHost {
     // and a build after an overflow or a config change. Go parses every
     // file of those builds on goroutines. After a config change the workers
     // skip the parses that `reuse_parse` probably gives
-    // (`cached_source_file_refs`), so they parse the files with old
-    // diagnostics and the files whose parse read changed options. A worker
-    // parse of a published path is a freeable file version
-    // (`freeable_worker_parses`).
+    // (`cached_source_files`), so they parse the files with old
+    // diagnostics and the files whose parse read changed options.
     fn prefetch_parses(&self) -> bool {
         self.cache.borrow().is_empty() && self.compiler_host.prefetch_parses()
     }
 
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`). The
-    // parses from before a config change, each for the module indicator
-    // options that its parse read, if any (`FileRefs::of_kept_parse`).
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
+    // PORT: not in Go (see `CompilerHost::cached_source_files`). The parses
+    // from before a config change.
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
         self.config_parses
             .borrow()
             .values()
-            .map(|cached| {
-                let refs = FileRefs::of_kept_parse(&cached.file);
-                (cached.file.file_name().to_string(), Arc::new(refs))
-            })
+            .map(|cached| &cached.file)
+            .map(|file| (file.file_name().to_string(), CachedFile::kept_parse(file)))
             .collect()
-    }
-
-    // PORT: not in Go (see `CompilerHost::freeable_worker_parses`).
-    fn freeable_worker_parses(&self) -> bool {
-        true
     }
 }
 
-// Go: execute/watcher.go:58 Watcher
+// Go: execute/watcher.go:59 Watcher
 // PORT: Go `*tsoptions.ParsedCommandLine` is `Rc<ParsedCommandLine>`. Go
 // `*collections.OrderedMap[string, any]` is
 // `Option<IndexMap<String, CompilerOptionsValue>>` (as in build/host.rs).
 // Go `*incremental.Program` and `*tsc.ExtendedConfigCache` are `Option`s
 // (nil before `start`). Go `*collections.Set` of seen files is a plain
 // set (empty before the first build, which Go's nil set reads as). Go
-// `time.Time` is `Option<SystemTime>`.
+// `time.Time` is `Option<SystemTime>`. Go `*collections.SyncMap` of emitted
+// files is a map behind a lock, because the emit threads write it.
 pub struct Watcher {
     sys: Rc<dyn System>,
     config_file_name: String,
     config: Rc<ParsedCommandLine>,
-    compiler_options_from_command_line: Rc<CompilerOptions>,
+    compiler_options_from_command_line: Arc<CompilerOptions>,
     command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
     report_diagnostic: DiagnosticReporter,
     report_error_summary: DiagnosticsReporter,
@@ -274,6 +250,8 @@ pub struct Watcher {
 
     wm: Rc<RefCell<WatchManager>>,
     seen_files: FxHashSet<Path>, // all build dependencies (for event filtering)
+    seen_directories: FxHashSet<Path>,
+    emitted_files: Arc<Mutex<FxHashMap<Path, Path>>>, // output → source; empty source for build info
     config_mtimes: FxHashMap<String, Option<SystemTime>>,
     watch_set_dirty: bool,
     // forceFullRebuild records a reason that requires a full NewProgram rebuild
@@ -291,10 +269,10 @@ pub struct Watcher {
     full_builds: i32,
 }
 
-// Go: execute/watcher.go:103 `var _ tsc.Watcher = (*Watcher)(nil)`
+// Go: execute/watcher.go:105 `var _ tsc.Watcher = (*Watcher)(nil)`
 impl crate::execute::tsc::Watcher for Watcher {
-    fn do_cycle(&mut self) {
-        Watcher::do_cycle(self);
+    fn do_cycle(&mut self, ctx: &Context) {
+        Watcher::do_cycle(self, ctx);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -323,11 +301,11 @@ pub(crate) fn test_watch_backend() -> Option<Rc<dyn WatchBackend>> {
     TEST_WATCH_BACKEND.with(|slot| slot.borrow().clone())
 }
 
-// Go: execute/watcher.go:104 createWatcher
+// Go: execute/watcher.go:107 createWatcher
 pub fn create_watcher(
     sys: Rc<dyn System>,
     config_parse_result: Rc<ParsedCommandLine>,
-    compiler_options_from_command_line: Rc<CompilerOptions>,
+    compiler_options_from_command_line: Arc<CompilerOptions>,
     command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
     report_diagnostic: DiagnosticReporter,
     report_error_summary: DiagnosticsReporter,
@@ -371,6 +349,8 @@ pub fn create_watcher(
         source_file_cache: Rc::new(RefCell::new(FxHashMap::default())),
         wm: Rc::new(RefCell::new(wm)),
         seen_files: FxHashSet::default(),
+        seen_directories: FxHashSet::default(),
+        emitted_files: Arc::default(),
         config_mtimes: FxHashMap::default(),
         watch_set_dirty: false,
         force_full_rebuild: false,
@@ -385,13 +365,13 @@ pub fn create_watcher(
 }
 
 impl Watcher {
-    // Go: execute/watcher.go:136 (*Watcher).start
+    // Go: execute/watcher.go:139 (*Watcher).start
     pub fn start(&mut self, ctx: &Context) {
         // PORT: not in Go. From the second build on, a new parse of a file
         // that an earlier build published is a freeable file version
-        // (`ast::set_watch_process`, `program::mark_freeable_parses`), so
-        // it is freed with its last holder, as Go's GC frees an old
-        // `*ast.SourceFile`. The first version of each file stays static.
+        // (`ast::freeable_path`), so it is freed with its last holder, as
+        // Go's GC frees an old `*ast.SourceFile`. The first version of each
+        // file stays static.
         crate::ast::set_watch_process();
         self.content_mapper_host =
             new_content_mapper_host(ctx, &self.sys, self.config.compiler_options());
@@ -443,7 +423,7 @@ impl Watcher {
             args![],
         ));
         self.watch_set_dirty = true;
-        if self.do_build().is_err() {
+        if self.do_build(ctx).is_err() {
             self.wm.borrow().force_overflow();
         }
         self.wm.borrow().unlock();
@@ -452,7 +432,7 @@ impl Watcher {
             // The content mapper host closes itself when ctx is cancelled (see contentmapper.New).
             // PORT: Go passes the method value `w.DoCycle`.
             let wm = Rc::clone(&self.wm);
-            wm.borrow().run_loop(ctx, &mut || self.do_cycle());
+            wm.borrow().run_loop(ctx, &mut || self.do_cycle(ctx));
         }
 
         // Go: if w.contentMapperHost != nil && w.testing == nil { defer w.contentMapperHost.Close() }
@@ -464,7 +444,7 @@ impl Watcher {
         }
     }
 
-    // Go: execute/watcher.go:178 (*Watcher).replaceContentMapperProject
+    // Go: execute/watcher.go:181 (*Watcher).replaceContentMapperProject
     fn replace_content_mapper_project(&mut self, config: &ParsedCommandLine) {
         let Some(host) = &self.content_mapper_host else {
             return;
@@ -480,7 +460,7 @@ impl Watcher {
         self.content_mapper_project = project;
     }
 
-    // Go: execute/watcher.go:193 (*Watcher).contentMapperWatchedFiles
+    // Go: execute/watcher.go:196 (*Watcher).contentMapperWatchedFiles
     fn content_mapper_watched_files(&self) -> Vec<String> {
         let mut files = Vec::new();
         for mapper in self.config.content_mappers() {
@@ -511,7 +491,7 @@ impl Watcher {
             .collect()
     }
 
-    // Go: execute/watcher.go:213 (*Watcher).computeDesiredWatches
+    // Go: execute/watcher.go:216 (*Watcher).computeDesiredWatches
     // PORT: Go ranges over `WildcardDirectories()` (a map, random order).
     pub fn compute_desired_watches(&self, seen_file_paths: &[String]) -> FxHashMap<String, bool> {
         let cwd = self.sys.get_current_directory();
@@ -590,14 +570,14 @@ impl Watcher {
         self.wm.borrow().resolve_desired_dirs(&coverage.dirs())
     }
 
-    // Go: execute/watcher.go:282 (*Watcher).reconcileWatches
+    // Go: execute/watcher.go:285 (*Watcher).reconcileWatches
     pub fn reconcile_watches(&self, seen_file_paths: &[String]) -> Result<(), GoError> {
         let desired_dirs = self.compute_desired_watches(seen_file_paths);
         self.wm.borrow().reconcile_watches(&desired_dirs)
     }
 
     // Go: execute/watcher.go:271 (*Watcher).comparePathsOptions (at 673a5f17d713; ts#64159
-    // makes it caseSensitivity, execute/watcher.go:287)
+    // makes it caseSensitivity, execute/watcher.go:290)
     pub fn compare_paths_options(&self) -> ComparePathsOptions {
         ComparePathsOptions {
             use_case_sensitive_file_names: self.sys.fs().use_case_sensitive_file_names(),
@@ -605,15 +585,16 @@ impl Watcher {
         }
     }
 
-    // Go: execute/watcher.go:291 (*Watcher).DoCycle
+    // Go: execute/watcher.go:294 (*Watcher).DoCycle
     // PORT: Go unlocks with `defer`; the port unlocks before each return.
-    pub fn do_cycle(&mut self) {
-        // PORT: Go's symbol id counters are per process
-        // (`program::carry_symbol_ids_of_every_pool`).
-        let _carry_ids = crate::program::carry_symbol_ids_of_every_pool();
+    pub fn do_cycle(&mut self, ctx: &Context) {
         self.wm.borrow().lock();
+        if ctx.err().is_some() {
+            self.wm.borrow().unlock();
+            return;
+        }
 
-        let (changed_paths, overflow) = self.wm.borrow().drain_events();
+        let (mut changed_paths, overflow) = self.wm.borrow().drain_events();
         let has_events = !changed_paths.is_empty() || overflow;
 
         if self.recheck_ts_config(self.content_mapper_manifest_changed(&changed_paths)) {
@@ -623,7 +604,9 @@ impl Watcher {
 
         if has_events && !overflow && !self.config_modified {
             // Filter fswatch events against known dependencies
-            if self.is_relevant_change(&changed_paths) {
+            let event_count = changed_paths.len();
+            self.filter_relevant_changes(&mut changed_paths);
+            if !changed_paths.is_empty() {
                 self.evict_changed_source_files(&changed_paths);
                 let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
                 let cwd = self.sys.get_current_directory();
@@ -633,14 +616,18 @@ impl Watcher {
                     self.content_mapper_watched_paths(&cwd, case_sensitive);
                 let mut content_mapper_config_changed = false;
                 // PORT: Go ranges over a map (random order). Only flags are set.
-                for event_path in changed_paths.keys() {
-                    if self.sys.fs().directory_exists(event_path) {
+                for (event_path, kind) in &changed_paths {
+                    let p = to_path(event_path, &cwd, case_sensitive);
+                    if self.is_directory_change(event_path, &p) {
                         // A watched directory changed: the wildcard file set may have
                         // changed, so reload file names on the next build.
                         self.watch_set_dirty = true;
+                        if *kind == fswatch::EventKind::Delete || self.seen_directories.contains(&p)
+                        {
+                            self.force_full_rebuild = true;
+                        }
                         continue;
                     }
-                    let p = to_path(event_path, &cwd, case_sensitive);
                     if content_mapper_watched_files.contains(&p) {
                         content_mapper_config_changed = true;
                         self.force_full_rebuild = true;
@@ -691,8 +678,7 @@ impl Watcher {
                     write_str(
                         debug_log,
                         &format!(
-                            "[watch] DoCycle: {} event(s) not relevant to compilation, skipping rebuild\n",
-                            changed_paths.len()
+                            "[watch] DoCycle: {event_count} event(s) not relevant to compilation, skipping rebuild\n"
                         ),
                     );
                 }
@@ -723,56 +709,63 @@ impl Watcher {
             diag::File_change_detected_Starting_incremental_compilation,
             args![],
         ));
-        if self.do_build().is_err() {
+        if self.do_build(ctx).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             self.wm.borrow().force_overflow();
         }
         self.wm.borrow().unlock();
     }
 
-    // Go: execute/watcher.go:390 (*Watcher).isRelevantChange
-    // PORT: Go map iteration order is random; `changed_paths` is an
-    // `FxHashMap`. The result does not depend on the order.
-    pub fn is_relevant_change(
-        &self,
-        changed_paths: &FxHashMap<String, fswatch::EventKind>,
-    ) -> bool {
+    // Go: execute/watcher.go:401 (*Watcher).filterRelevantChanges
+    /// Removes the events that cannot change the compilation.
+    fn filter_relevant_changes(&self, changed_paths: &mut FxHashMap<String, fswatch::EventKind>) {
         let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
         let cwd = self.sys.get_current_directory();
-        let content_mapper_watched_files = self.content_mapper_watched_paths(&cwd, case_sensitive);
-        for event_path in changed_paths.keys() {
-            let p = to_path(event_path, &cwd, case_sensitive);
-            if content_mapper_watched_files.contains(&p) {
-                return true;
-            }
-            if self.seen_files.contains(&p) {
-                return true;
-            }
-            if self.config.config_file.is_some()
-                && self.config.possibly_matches_file_name(event_path)
-            {
-                return true;
-            }
-            if self.config.config_file.is_some() && self.config.possibly_matches_directory_name(&p)
-            {
-                return true;
-            }
-            if self.sys.fs().directory_exists(event_path)
-                && self.wm.borrow().is_path_under_watch(event_path)
-            {
-                return true;
+        let options = self.config.compiler_options();
+        let mut supported_extensions = get_supported_extensions_with_json_if_resolve_json_module(
+            Some(options),
+            get_supported_extensions(options, &self.config.content_mapper_extensions()),
+        )
+        .concat();
+        if !case_sensitive {
+            for extension in &mut supported_extensions {
+                *extension = to_file_name_lower_case(extension);
             }
         }
-        false
+        let content_mapper_watched_files = self.content_mapper_watched_paths(&cwd, case_sensitive);
+        let emitted_files = self.lock_emitted_files();
+        changed_paths.retain(|event_path, _| {
+            let p = to_path(event_path, &cwd, case_sensitive);
+            if content_mapper_watched_files.contains(&p) || self.seen_files.contains(&p) {
+                return true;
+            }
+            if self.is_directory_change(event_path, &p) {
+                self.wm.borrow().is_path_under_watch(event_path)
+                    && (self.seen_directories.contains(&p)
+                        || !self.config.is_excluded_directory(event_path))
+            } else {
+                !emitted_files.contains_key(&p)
+                    && (supported_extensions.iter())
+                        .any(|extension| file_extension_is(&p, extension))
+                    && self.config.config_file.is_some()
+                    && self.config.possibly_matches_file_name(event_path)
+            }
+        });
     }
 
-    // Go: execute/watcher.go:419 (*Watcher).doBuild
-    pub fn do_build(&mut self) -> Result<(), GoError> {
-        // PORT: Go's symbol id counters are per process, so the next program
-        // counts on from the ids of the last one. Its checker pool hands them
-        // back before the next program is made (`program::carry_symbol_ids_of`).
-        if let Some(version) = self.program.as_ref().and_then(|program| program.program) {
-            crate::program::carry_symbol_ids_of(version);
+    // Go: execute/watcher.go:435 (*Watcher).isDirectoryChange
+    // PORT: `key` is the path key of `path`, which each caller has.
+    fn is_directory_change(&self, path: &str, key: &Path) -> bool {
+        // Events do not distinguish files from directories. A former directory may
+        // now be absent or a file after a coalesced update, but its dependencies
+        // must still invalidate the file set and module resolutions.
+        self.sys.fs().directory_exists(path) || self.seen_directories.contains(key)
+    }
+
+    // Go: execute/watcher.go:445 (*Watcher).doBuild
+    pub fn do_build(&mut self, ctx: &Context) -> Result<(), GoError> {
+        if let Some(err) = ctx.err() {
+            return Err(err);
         }
         // PORT: the full build below can still use the parses of the old
         // cache (`WatchCompilerHost::reuse_parse`); Go drops them here.
@@ -786,7 +779,7 @@ impl Watcher {
             // A file that has diagnostics in the old snapshot is parsed
             // again, as in Go: the new snapshot can copy them, and Go's
             // error summary groups errors by file object
-            // (diagnosticwriter.go:479 getErrorSummary). A copy keeps the
+            // (diagnosticwriter.go:489 getErrorSummary). A copy keeps the
             // old object, so Go shows a file whose copied and new errors
             // meet in one build twice.
             if let Some(program) = &self.program {
@@ -855,14 +848,17 @@ impl Watcher {
                 config_parses: RefCell::default(),
             });
 
-            if self.try_update_program(&host) {
+            if self.try_update_program(ctx, &host) {
                 self.fast_path_builds += 1;
                 // PORT: the reused program's version is current for the build,
                 // as in the full build below.
                 let _program =
                     crate::core::enter_program(self.program.as_ref().and_then(|p| p.program));
-                let result = self.compile_and_emit();
+                let result = self.compile_and_emit(ctx);
                 cached.disable_and_clear_cache();
+                if let Some(err) = ctx.err() {
+                    return Err(err);
+                }
 
                 self.config_mtimes = FxHashMap::with_capacity_and_hasher(
                     self.config_file_paths.len(),
@@ -947,23 +943,26 @@ impl Watcher {
         // PORT: a new program version, current for the rest of the build.
         // Its new parses of files that an earlier build published are
         // freeable file versions (see `start`).
-        let np = new_frontend_program(host.clone(), self.config.clone());
+        let np = new_frontend_program(ctx, host.clone(), self.config.clone());
         // The old parses that the program did not take go now, as Go's GC
         // frees them after the new program is made.
         drop(watch_host.config_parses.take());
-        crate::program::mark_freeable_parses(&np);
+        let np = match np {
+            Ok(np) => np,
+            Err(err) => {
+                cached.disable_and_clear_cache();
+                return Err(err);
+            }
+        };
         let version = crate::program::new_program_version(&np, None);
+        version.set_run_context(ctx);
         drop(np);
         let _program = crate::core::enter_program(Some(version));
         let mut program = incremental::program::new_program(
             self.program.as_ref(),
-            incremental::incremental::create_host(host),
             Some(self.sys_now()),
             self.testing.is_some(),
         );
-        // PORT: Go passes a nil incremental host. The Rust `new_program`
-        // takes a host, so the field is cleared after.
-        program.host = None;
         // PORT: Go drops the old program here, and its GC frees it later
         // (watcher.go:482). The old checker pool stops without a wait
         // (`release_program_in_background`): the old checkers are freed on
@@ -979,16 +978,31 @@ impl Watcher {
             .as_ref()
             .and_then(|old| old.program)
             .map(|_| self.get_program());
+        if !self.program_ready {
+            program.for_each_emitted_declaration_file(|output, source_file| {
+                // Restored emit signatures confirm prior emission. Do not track these
+                // output probes as input dependencies.
+                if self.sys.fs().file_exists(output) {
+                    self.lock_emitted_files().insert(
+                        self.path_key(output),
+                        source_file_info(source_file).path().clone(),
+                    );
+                }
+            });
+        }
         self.retire_program(program);
         self.program_ready = true;
         self.full_builds += 1;
 
-        let result = self.compile_and_emit();
+        let result = self.compile_and_emit(ctx);
         cached.disable_and_clear_cache();
+        if let Some(err) = ctx.err() {
+            return Err(err);
+        }
 
         // PORT: Go's module specifier lookups read package.json files through
         // the program's resolver, whose file system is `tfs`
-        // (module/resolver.go:1755 getPackageJsonInfo), so the lookups of
+        // (module/resolver.go:2051 getPackageJsonInfo), so the lookups of
         // this build are seen files. The port's lookups run on the checker
         // threads on the OS file system, and the program's `HostFsCache`
         // keeps their entries (modulespecifiers/host.rs). It is new in each
@@ -1010,8 +1024,15 @@ impl Watcher {
         let cwd = self.sys.get_current_directory();
         let seen_slice: Vec<String> = tfs.seen_files.borrow().iter().cloned().collect();
         self.seen_files = FxHashSet::with_capacity_and_hasher(seen_slice.len(), Default::default());
+        self.seen_directories.clear();
         for p in &seen_slice {
-            self.seen_files.insert(to_path(p, &cwd, case_sensitive));
+            let path = to_path(p, &cwd, case_sensitive);
+            let mut dir = path.get_directory_path();
+            // Go: AddIfAbsent. The parent of a root is the root.
+            while self.seen_directories.insert(dir.clone()) {
+                dir = dir.get_directory_path();
+            }
+            self.seen_files.insert(path);
         }
 
         self.config_mtimes =
@@ -1088,13 +1109,13 @@ impl Watcher {
         self.retired_program = None;
     }
 
-    // Go: execute/watcher.go:558 (*Watcher).tryUpdateProgram
+    // Go: execute/watcher.go:614 (*Watcher).tryUpdateProgram
     // PORT: Go `w.program.GetProgram()` is `get_program`. The parses and the
     // reuse run with no current program, as `program::update_program_version`
     // does. A reused program gets a new program version that shares the
     // unchanged frontend data of the old one; the old version is released as
     // in `do_build`.
-    fn try_update_program(&mut self, host: &Rc<dyn CompilerHost>) -> bool {
+    fn try_update_program(&mut self, ctx: &Context, host: &Rc<dyn CompilerHost>) -> bool {
         let old_version = self
             .program
             .as_ref()
@@ -1122,7 +1143,7 @@ impl Watcher {
         };
 
         if let Some(old_file) = old_program.files_by_path().get(changed_path) {
-            if let Some(new_file) = host.get_source_file(old_file.parse_options()) {
+            if let Some(new_file) = host.get_source_file(&old_program.parse_options_of(old_file)) {
                 if !equal_jsx_implicit_import(old_program.options(), old_file, &new_file) {
                     return false;
                 }
@@ -1137,19 +1158,14 @@ impl Watcher {
         let (new_program, _, reused) = old_program.reuse_program(changed_path, host.clone(), None);
         if reused {
             let np = Rc::new(new_program.expect("ReuseProgram returns the reused program"));
-            // The new parse of the changed file is a freeable file version
-            // (see `start`).
-            crate::program::mark_freeable_parses(&np);
             let version = crate::program::new_program_version(&np, Some(old_version));
+            version.set_run_context(ctx);
             let _program = crate::core::enter_program(Some(version));
             let mut program = incremental::program::new_program(
                 self.program.as_ref(),
-                incremental::incremental::create_host(host.clone()),
                 Some(self.sys_now()),
                 self.testing.is_some(),
             );
-            // PORT: Go passes a nil incremental host (see `do_build`).
-            program.host = None;
             // PORT: Go replaces the program and its GC frees the old one
             // later (watcher.go:567). The old checker pool stops without a
             // wait, as in `do_build`, and the old snapshot is freed after
@@ -1159,7 +1175,7 @@ impl Watcher {
         reused
     }
 
-    // Go: execute/watcher.go:597 (*Watcher).FastPathBuilds
+    // Go: execute/watcher.go:653 (*Watcher).FastPathBuilds
     /// FastPathBuilds reports how many builds reused an existing program via the
     /// UpdateProgram single-file fast path. It is intended for tests that need to
     /// verify which build path was taken.
@@ -1167,7 +1183,7 @@ impl Watcher {
         self.fast_path_builds
     }
 
-    // Go: execute/watcher.go:601 (*Watcher).FullBuilds
+    // Go: execute/watcher.go:657 (*Watcher).FullBuilds
     /// FullBuilds reports how many builds constructed a full program via NewProgram.
     /// It is intended for tests that need to verify which build path was taken.
     pub fn full_builds(&self) -> i32 {
@@ -1201,15 +1217,19 @@ impl Watcher {
         testing.on_program(program);
     }
 
-    // Go: execute/watcher.go:615 (*Watcher).evictChangedSourceFiles
+    // Go: execute/watcher.go:671 (*Watcher).evictChangedSourceFiles
     pub fn evict_changed_source_files(
         &self,
         changed_paths: &FxHashMap<String, fswatch::EventKind>,
     ) {
         let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
         let cwd = self.sys.get_current_directory();
+        let mut changed_directories: FxHashSet<Path> = FxHashSet::default();
         for event_path in changed_paths.keys() {
             let p = to_path(event_path, &cwd, case_sensitive);
+            if self.seen_directories.contains(&p) {
+                changed_directories.insert(p.clone());
+            }
             if self.source_file_cache.borrow().contains_key(&p) {
                 if let Some(debug_log) = &self.wm.borrow().debug_log {
                     write_str(
@@ -1220,29 +1240,112 @@ impl Watcher {
                 self.source_file_cache.borrow_mut().remove(&p);
             }
         }
+        if changed_directories.is_empty() {
+            return;
+        }
+        self.source_file_cache.borrow_mut().retain(|path, _| {
+            let mut dir = path.get_directory_path();
+            loop {
+                if changed_directories.contains(&dir) {
+                    return false;
+                }
+                let parent = dir.get_directory_path();
+                if dir == parent {
+                    return true;
+                }
+                dir = parent;
+            }
+        });
     }
 
-    // Go: execute/watcher.go:628 (*Watcher).compileAndEmit
+    /// The path key of `path`.
+    fn path_key(&self, path: &str) -> Path {
+        to_path(
+            path,
+            &self.sys.get_current_directory(),
+            self.sys.fs().use_case_sensitive_file_names(),
+        )
+    }
+
+    fn lock_emitted_files(&self) -> std::sync::MutexGuard<'_, FxHashMap<Path, Path>> {
+        (self.emitted_files.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // Go: execute/watcher.go:703 (*Watcher).pruneEmittedFiles
+    /// Forgets the emitted files that the new program does not write any more.
+    // PORT: `program` is the frontend program of the current program version.
+    fn prune_emitted_files(&self, program: &NewProgram) {
+        let build_info_path = self.path_key(&self.config.get_build_info_file_name());
+        self.lock_emitted_files()
+            .retain(|output_path, source_path| {
+                if source_path.is_empty() {
+                    return *output_path == build_info_path;
+                }
+                let source_file = get_source_file_by_path(source_path);
+                if source_file.is_nil()
+                    || options().no_emit.is_true()
+                    || !source_file_may_be_emitted(source_file, false)
+                {
+                    return false;
+                }
+                let paths = get_output_paths_for_source_file(
+                    source_file,
+                    program,
+                    ForceEmitPaths::default(),
+                );
+                [
+                    paths.js_file_path(),
+                    paths.source_map_file_path(),
+                    paths.declaration_file_path(),
+                    paths.declaration_map_path(),
+                    paths.external_output_file_path(),
+                ]
+                .iter()
+                .any(|path| !path.is_empty() && self.path_key(path) == *output_path)
+            });
+    }
+
+    // Go: execute/watcher.go:734 (*Watcher).compileAndEmit
     // PORT: `EmitInput.Program` is the current program (see tsc/emit.rs);
-    // `do_build` makes the build's version current. Go leaves `WriteFile`
-    // nil; see `os_write_file`.
-    pub fn compile_and_emit(&self) -> CompileAndEmitResult {
+    // `do_build` makes the build's version current. Go writes with the file
+    // system of the program's host; see `os_write_file`.
+    pub fn compile_and_emit(&self, ctx: &Context) -> CompileAndEmitResult {
         let program = self.program.as_ref().expect("the watch program is set");
-        emit_files_and_report_errors(&EmitInput {
-            sys: &*self.sys,
-            program_like: program,
-            config: Some(&self.config),
-            report_diagnostic: self.report_diagnostic.clone(),
-            report_error_summary: self.report_error_summary.clone(),
-            writer: self.sys.writer(),
-            write_file: Some(os_write_file()),
-            compile_times: Rc::new(RefCell::new(CompileTimes::default())),
-            testing: self.testing.clone(),
-            testing_m_times_cache: None,
-        })
+        self.prune_emitted_files(&self.get_program());
+        let cwd = self.sys.get_current_directory();
+        let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
+        let emitted_files = self.emitted_files.clone();
+        let os_write_file = os_write_file();
+        let write_file: WriteFile = Arc::new(move |file_name, text, data| {
+            os_write_file(file_name, text, data)?;
+            let source_path = if data.source_file.is_some() {
+                source_file_info(data.source_file).path().clone()
+            } else {
+                Path::EMPTY
+            };
+            let output_path = to_path(file_name, &cwd, case_sensitive);
+            let mut emitted_files = emitted_files.lock().unwrap_or_else(PoisonError::into_inner);
+            emitted_files.insert(output_path, source_path);
+            Ok(())
+        });
+        emit_files_and_report_errors(
+            ctx,
+            &EmitInput {
+                sys: &*self.sys,
+                program_like: program,
+                config: Some(&self.config),
+                report_diagnostic: self.report_diagnostic.clone(),
+                report_error_summary: self.report_error_summary.clone(),
+                writer: self.sys.writer(),
+                write_file: Some(write_file),
+                compile_times: Rc::new(RefCell::new(CompileTimes::default())),
+                testing: self.testing.clone(),
+                testing_m_times_cache: None,
+            },
+        )
     }
 
-    // Go: execute/watcher.go:642 (*Watcher).contentMapperManifestChanged
+    // Go: execute/watcher.go:762 (*Watcher).contentMapperManifestChanged
     // PORT: Go looks up the map by key; the order does not matter.
     // ts#64544: the event paths and the manifest compare by path key, so a
     // manifest event with other casing counts on a case-insensitive file
@@ -1275,7 +1378,7 @@ impl Watcher {
         false
     }
 
-    // Go: execute/watcher.go:663 (*Watcher).recheckTsConfig
+    // Go: execute/watcher.go:783 (*Watcher).recheckTsConfig
     pub fn recheck_ts_config(&mut self, force: bool) -> bool {
         if self.config_file_name.is_empty() {
             return false;
@@ -1332,7 +1435,7 @@ impl Watcher {
         false
     }
 
-    // Go: execute/watcher.go:705 (*Watcher).parseConfigFile
+    // Go: execute/watcher.go:825 (*Watcher).parseConfigFile
     pub fn parse_config_file(&mut self) -> Option<Rc<ParsedCommandLine>> {
         let extended_config_cache = Rc::new(TscExtendedConfigCache::default());
         let (config_parse_result, errors) = get_parsed_command_line_of_config_file(
@@ -1366,33 +1469,21 @@ impl Watcher {
     }
 }
 
-// Go: execute/watcher.go:603 equalJSXImplicitImport
-// PORT: the files are frontend `ParsedSourceFile`s (the new one is not
-// published), so the base comes from the file loader's
-// `get_jsx_implicit_import_base_of_file`, Go `ast.GetJSXImplicitImportBase`
-// on the parser's pragmas.
+// Go: execute/watcher.go:659 equalJSXImplicitImport
 fn equal_jsx_implicit_import(
     options: &CompilerOptions,
-    old_file: &ParsedSourceFile,
-    new_file: &ParsedSourceFile,
+    old_file: &SourceFile,
+    new_file: &SourceFile,
 ) -> bool {
-    let is_jsx = |file: &ParsedSourceFile| {
+    let is_jsx = |file: &SourceFile| {
         file.script_kind == ScriptKind::JSX || file.script_kind == ScriptKind::TSX
     };
     if !is_jsx(old_file) && !is_jsx(new_file) {
         return true;
     }
-    let old_import = crate::ast::get_jsx_runtime_import(
-        &crate::frontend::compiler::file_loader::get_jsx_implicit_import_base_of_file(
-            options, old_file,
-        ),
-        options,
-    );
-    let new_import = crate::ast::get_jsx_runtime_import(
-        &crate::frontend::compiler::file_loader::get_jsx_implicit_import_base_of_file(
-            options, new_file,
-        ),
-        options,
-    );
+    let old_import =
+        get_jsx_runtime_import(&get_jsx_implicit_import_base(options, old_file), options);
+    let new_import =
+        get_jsx_runtime_import(&get_jsx_implicit_import_base(options, new_file), options);
     old_import == new_import
 }

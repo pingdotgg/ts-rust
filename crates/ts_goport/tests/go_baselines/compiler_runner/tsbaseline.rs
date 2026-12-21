@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ts_goport::api::to_rooted_path;
@@ -257,7 +258,7 @@ fn iterate_error_baseline(
             ));
         }
 
-        for info in &diag.related_information {
+        for info in diag.related_information() {
             let mut location = String::new();
             if info.file.is_some() {
                 location = format!(" {}", format_location(info.file, info.pos, &format_opts()));
@@ -632,11 +633,11 @@ pub fn do_js_emit_baseline(
             let file_name = to_rooted_path(&file.unit_name, &result.current_directory);
             let file_parse_result = parse_source_file(
                 &SourceFileParseOptions {
-                    path: Path(file_name.clone()),
+                    path: Path::from(file_name.clone()),
                     file_name,
                     ..SourceFileParseOptions::default()
                 },
-                &*Box::leak(file.content.clone().into_boxed_str()),
+                FileText::Shared(file.content.as_str().into()),
                 ScriptKind::JSON,
             );
             if !file_parse_result.diagnostics.is_empty() {
@@ -1186,6 +1187,7 @@ pub struct TypeAndSymbolResults {
 
 // Go: type_symbol_baseline.go:30 DoTypeAndSymbolBaseline
 // PORT: the program is the current one (see `CompilationResult::enter`).
+// `served`: see `TypeWriterWalker::served`.
 // A panic in one subtest is caught by `catch`, as Go `RecoverAndFail`.
 pub fn do_type_and_symbol_baseline(
     baseline_path: &str,
@@ -1193,6 +1195,7 @@ pub fn do_type_and_symbol_baseline(
     all_files: &[TestFile],
     opts: &Options,
     has_error_baseline: bool,
+    served: Option<Rc<NewProgram>>,
     catch: impl Fn(&str, &mut dyn FnMut() -> Result<(), String>) -> Result<(), String>,
 ) -> TypeAndSymbolResults {
     // The full walker simulates the types that you would get from doing a full
@@ -1210,7 +1213,9 @@ pub fn do_type_and_symbol_baseline(
     // These types are equivalent, but depend on what order the compiler observed
     // certain parts of the program.
 
-    let full_walker = std::cell::RefCell::new(new_type_writer_walker(has_error_baseline));
+    let mut full_walker = new_type_writer_walker(has_error_baseline);
+    full_walker.served = served;
+    let full_walker = std::cell::RefCell::new(full_walker);
 
     let types = catch(
         &format!("Panic on creating type baseline for test {header}"),

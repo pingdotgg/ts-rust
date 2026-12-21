@@ -28,8 +28,12 @@ impl Client for NoopClient {
     fn unwatch_files(&self, _: &Context, _: WatcherID) -> Result<(), GoError> {
         Ok(())
     }
-    // Go: extendedconfigcache_test.go:28 noopClient.RegisterContentMapperExtensions (tsgo#4712)
-    fn register_content_mapper_extensions(&self, _: &Context, _: &[String]) -> Result<(), GoError> {
+    // Go: extendedconfigcache_test.go:27 noopClient.RegisterContentMapperSelectors (tsgo#4712, ts#65047)
+    fn register_content_mapper_selectors(
+        &self,
+        _: &Context,
+        _: &[project::ContentMapperSelector],
+    ) -> Result<(), GoError> {
         Ok(())
     }
     fn refresh_diagnostics(&self, _: &Context) -> Result<(), GoError> {
@@ -56,15 +60,15 @@ impl Client for NoopClient {
     fn is_active(&self) -> bool {
         true
     }
-    // Go: extendedconfigcache_test.go:52 noopClient.GetLocale
+    // Go: extendedconfigcache_test.go:51 noopClient.GetLocale
     fn get_locale(&self) -> ts_goport::locale::Locale {
         ts_goport::locale::DEFAULT
     }
-    // Go: extendedconfigcache_test.go:54 noopClient.SetLocale
+    // Go: extendedconfigcache_test.go:53 noopClient.SetLocale
     fn set_locale(&self, _: &str) {}
 }
 
-// Go: extendedconfigcache_test.go:57 setup
+// Go: extendedconfigcache_test.go:65 setup
 fn setup(files: FileMap) -> Rc<Session> {
     let (_, fs) = projecttestutil::wrapped_map_fs(files, false /*useCaseSensitiveFileNames*/);
     let logger: Rc<dyn logging::Logger> = logging::new_test_logger();
@@ -94,7 +98,7 @@ fn flush_close_project(session: &Rc<Session>, file_uri: &str, untitled_seq: &mut
     open(session, &format!("untitled:Untitled-{untitled_seq}"), "");
 }
 
-// Go: extendedconfigcache_test.go:91 ownerCount
+// Go: extendedconfigcache_test.go:100 ownerCount
 fn owner_count(session: &Session, path: &tspath::Path) -> usize {
     session
         .extended_config_cache
@@ -104,7 +108,7 @@ fn owner_count(session: &Session, path: &tspath::Path) -> usize {
         .map_or(0, |entry| entry.owners.borrow().len())
 }
 
-// Go: extendedconfigcache_test.go:99 assertNoEntry
+// Go: extendedconfigcache_test.go:108 assertNoEntry
 fn assert_no_entry(session: &Session, file_name: &str) {
     let path = (session.to_path)(file_name);
     assert!(
@@ -117,7 +121,7 @@ fn assert_no_entry(session: &Session, file_name: &str) {
     );
 }
 
-// Go: extendedconfigcache_test.go:106 expectedExtendedOwnerCounts
+// Go: extendedconfigcache_test.go:115 expectedExtendedOwnerCounts
 fn expected_extended_owner_counts(
     session: &Session,
     snapshot: &Snapshot,
@@ -138,17 +142,17 @@ fn expected_extended_owner_counts(
     result
 }
 
-// Go: extendedconfigcache_test.go:120 assertExtendedOwnerCountsMatchRegistry
+// Go: extendedconfigcache_test.go:128 assertExtendedOwnerCountsMatchRegistry
 fn assert_extended_owner_counts_match_registry(session: &Session, snapshot: &Snapshot) {
     let expected = expected_extended_owner_counts(session, snapshot);
     for (path, want) in expected {
         let got = owner_count(session, &path);
-        assert_eq!(got, want, "extended config {} owner count mismatch", path.0);
+        assert_eq!(got, want, "extended config {} owner count mismatch", path);
     }
 }
 
 child_test! {
-    // Go: extendedconfigcache_test.go:129 TestExtendedConfigCacheOwnership/multi-extends shared ancestor counted once
+    // Go: extendedconfigcache_test.go:58 TestExtendedConfigCacheOwnership/multi-extends shared ancestor counted once
     fn multi_extends_shared_ancestor_counted_once() {
         let files = files(&[
             (
@@ -207,10 +211,11 @@ child_test! {
     }
 }
 
-// Go: extendedconfigcache_test.go:307 testParseConfigHost
-struct TestParseConfigHost {
-    fs: Rc<dyn Fs>,
-    cwd: String,
+/// Go `tsoptions.NewDefaultParseConfigHost(fs)`, with the current directory
+/// `cwd` (Go paths are rooted, so its host has none).
+pub(super) struct TestParseConfigHost {
+    pub fs: Rc<dyn Fs>,
+    pub cwd: String,
 }
 
 impl tsoptions::ParseConfigHost for TestParseConfigHost {
@@ -223,7 +228,7 @@ impl tsoptions::ParseConfigHost for TestParseConfigHost {
 }
 
 child_test! {
-    // Go: extendedconfigcache_test.go:177 TestExtendedConfigCacheOwnership/ExtendedSourceFiles can contain same path twice (case-insensitive)
+    // Go: extendedconfigcache_test.go:58 TestExtendedConfigCacheOwnership/ExtendedSourceFiles can contain same path twice (case-insensitive)
     fn extended_source_files_can_contain_same_path_twice_case_insensitive() {
         let files = files(&[
             (
@@ -268,7 +273,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: extendedconfigcache_test.go:210 TestExtendedConfigCacheOwnership/project system dedupes case-only extends via cache
+    // Go: extendedconfigcache_test.go:58 TestExtendedConfigCacheOwnership/project system dedupes case-only extends via cache
     fn project_system_dedupes_case_only_extends_via_cache() {
         let files = files(&[
             (
@@ -301,7 +306,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: extendedconfigcache_test.go:234 TestExtendedConfigCacheOwnership/transitive extended config ownership with new project
+    // Go: extendedconfigcache_test.go:58 TestExtendedConfigCacheOwnership/transitive extended config ownership with new project
     fn transitive_extended_config_ownership_with_new_project() {
         let files = files(&[
             (

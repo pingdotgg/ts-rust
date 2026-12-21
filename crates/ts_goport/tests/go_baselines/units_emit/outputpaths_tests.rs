@@ -5,7 +5,9 @@ use ts_goport::frontend::outputpaths::{
     get_output_declaration_file_name_worker, get_output_js_file_name_worker,
     get_source_file_path_in_new_dir,
 };
-use ts_goport::frontend::tspath::{ComparePathsOptions, ExtensionRewrite};
+use ts_goport::frontend::tspath::{
+    ComparePathsOptions, ExtensionRewrite, get_longest_extension_from_path,
+};
 use ts_goport::options::{CompilerOptions, Tristate};
 
 // Go: outputpaths/outputpaths_test.go:34 TestContentMapperOutputExtensionCaseInsensitivePaths (ts#64581)
@@ -17,6 +19,7 @@ fn test_content_mapper_output_extension_case_insensitive_paths() {
         content_mapper_extension_rewrites: vec![ExtensionRewrite {
             source: ".y.z".to_string(),
             target: ".mjs".to_string(),
+            runtime: false,
         }],
     };
     let options = CompilerOptions {
@@ -69,7 +72,7 @@ fn test_get_source_file_name_in_new_dir_canonicalization_shrinks_common_director
     assert_eq!(actual, "/out/a.ts");
 }
 
-// Go: outputpaths/outputpaths_test.go:59 TestGetBuildInfoFileNameAcrossRoots (ts#64159)
+// Go: outputpaths/outputpaths_test.go:78 TestGetBuildInfoFileNameAcrossRoots (ts#64159)
 #[test]
 fn test_get_build_info_file_name_across_roots() {
     let mut failures = Vec::new();
@@ -125,8 +128,9 @@ impl OutputPathsHost for TestOutputPathsHost {
     fn common_source_directory(&self) -> String {
         self.common_source_directory.to_string()
     }
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mapper_extensions.clone()
+    // Go: outputpaths/outputpaths_test.go:22 outputPathsHost.ContentMapperExtensionForFileName (ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        get_longest_extension_from_path(file_name, &self.content_mapper_extensions, true)
     }
     // Go: outputpaths/outputpaths_test.go:26 outputPathsHost.ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {

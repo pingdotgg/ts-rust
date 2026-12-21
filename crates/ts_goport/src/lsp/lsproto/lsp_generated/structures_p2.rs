@@ -10,7 +10,7 @@ use crate::lsp::lsproto::prelude::*;
 
 // A completion item represents a text snippet that is
 // proposed to complete text that is being typed.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct CompletionItem {
     // The label of this completion item.
     //
@@ -150,197 +150,31 @@ pub struct CompletionItem {
     pub data: Option<CompletionItemData>,
 }
 
-impl UnmarshalerFrom for CompletionItem {
-    // Go: (s *CompletionItem) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"label\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"labelDetails\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"kind\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"tags\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"detail\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"documentation\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"deprecated\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"preselect\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"sortText\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"filterText\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"insertText\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"insertTextFormat\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"insertTextMode\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textEdit\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textEditText\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"additionalTextEdits\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"commitCharacters\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"command\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"data\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.label),
-            1 => json_unmarshal_decode(dec, &mut self.label_details),
-            2 => json_unmarshal_decode(dec, &mut self.kind),
-            3 => json_unmarshal_decode(dec, &mut self.tags),
-            4 => json_unmarshal_decode(dec, &mut self.detail),
-            5 => json_unmarshal_decode(dec, &mut self.documentation),
-            6 => json_unmarshal_decode(dec, &mut self.deprecated),
-            7 => json_unmarshal_decode(dec, &mut self.preselect),
-            8 => json_unmarshal_decode(dec, &mut self.sort_text),
-            9 => json_unmarshal_decode(dec, &mut self.filter_text),
-            10 => json_unmarshal_decode(dec, &mut self.insert_text),
-            11 => json_unmarshal_decode(dec, &mut self.insert_text_format),
-            12 => json_unmarshal_decode(dec, &mut self.insert_text_mode),
-            13 => json_unmarshal_decode(dec, &mut self.text_edit),
-            14 => json_unmarshal_decode(dec, &mut self.text_edit_text),
-            15 => json_unmarshal_decode(dec, &mut self.additional_text_edits),
-            16 => json_unmarshal_decode(dec, &mut self.commit_characters),
-            17 => json_unmarshal_decode(dec, &mut self.command),
-            _ => json_unmarshal_decode(dec, &mut self.data),
-        })
-    }
-}
-
-impl MarshalerTo for CompletionItem {
-    // PORT: Go marshals CompletionItem with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "label", &self.label)?;
-        marshal_opt_field(enc, &mut first, "labelDetails", &self.label_details)?;
-        marshal_opt_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "tags", &self.tags)?;
-        marshal_opt_field(enc, &mut first, "detail", &self.detail)?;
-        marshal_opt_field(enc, &mut first, "documentation", &self.documentation)?;
-        marshal_opt_field(enc, &mut first, "deprecated", &self.deprecated)?;
-        marshal_opt_field(enc, &mut first, "preselect", &self.preselect)?;
-        marshal_opt_field(enc, &mut first, "sortText", &self.sort_text)?;
-        marshal_opt_field(enc, &mut first, "filterText", &self.filter_text)?;
-        marshal_opt_field(enc, &mut first, "insertText", &self.insert_text)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "insertTextFormat",
-            &self.insert_text_format,
-        )?;
-        marshal_opt_field(enc, &mut first, "insertTextMode", &self.insert_text_mode)?;
-        marshal_opt_field(enc, &mut first, "textEdit", &self.text_edit)?;
-        marshal_opt_field(enc, &mut first, "textEditText", &self.text_edit_text)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "additionalTextEdits",
-            &self.additional_text_edits,
-        )?;
-        marshal_opt_field(enc, &mut first, "commitCharacters", &self.commit_characters)?;
-        marshal_opt_field(enc, &mut first, "command", &self.command)?;
-        marshal_opt_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CompletionItem {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.label.is_empty()
-            && self.label_details.is_none()
-            && self.kind.is_none()
-            && self.tags.is_none()
-            && self.detail.is_none()
-            && self.documentation.is_none()
-            && self.deprecated.is_none()
-            && self.preselect.is_none()
-            && self.sort_text.is_none()
-            && self.filter_text.is_none()
-            && self.insert_text.is_none()
-            && self.insert_text_format.is_none()
-            && self.insert_text_mode.is_none()
-            && self.text_edit.is_none()
-            && self.text_edit_text.is_none()
-            && self.additional_text_edits.is_none()
-            && self.commit_characters.is_none()
-            && self.command.is_none()
-            && self.data.is_none()
-    }
-}
+json_type!(CompletionItem: Message {
+    label: "label" REQUIRED,
+    label_details: "labelDetails" OMIT_ZERO | NO_NULL,
+    kind: "kind" OMIT_ZERO | NO_NULL,
+    tags: "tags" OMIT_ZERO | NO_NULL,
+    detail: "detail" OMIT_ZERO | NO_NULL,
+    documentation: "documentation" OMIT_ZERO | NO_NULL,
+    deprecated: "deprecated" OMIT_ZERO | NO_NULL,
+    preselect: "preselect" OMIT_ZERO | NO_NULL,
+    sort_text: "sortText" OMIT_ZERO | NO_NULL,
+    filter_text: "filterText" OMIT_ZERO | NO_NULL,
+    insert_text: "insertText" OMIT_ZERO | NO_NULL,
+    insert_text_format: "insertTextFormat" OMIT_ZERO | NO_NULL,
+    insert_text_mode: "insertTextMode" OMIT_ZERO | NO_NULL,
+    text_edit: "textEdit" OMIT_ZERO | NO_NULL,
+    text_edit_text: "textEditText" OMIT_ZERO | NO_NULL,
+    additional_text_edits: "additionalTextEdits" OMIT_ZERO | NO_NULL,
+    commit_characters: "commitCharacters" OMIT_ZERO | NO_NULL,
+    command: "command" OMIT_ZERO | NO_NULL,
+    data: "data" OMIT_ZERO | NO_NULL,
+});
 
 // Represents a collection of items to be presented
 // in the editor.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct CompletionList {
     // This list it not complete. Further typing results in recomputing this list.
     //
@@ -388,66 +222,15 @@ pub struct CompletionList {
     pub items: Vec<CompletionItem>,
 }
 
-impl UnmarshalerFrom for CompletionList {
-    // Go: (s *CompletionList) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"isIncomplete\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"itemDefaults\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"applyKind\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"items\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.is_incomplete),
-            1 => json_unmarshal_decode(dec, &mut self.item_defaults),
-            2 => json_unmarshal_decode(dec, &mut self.apply_kind),
-            _ => json_unmarshal_decode(dec, &mut self.items),
-        })
-    }
-}
-
-impl MarshalerTo for CompletionList {
-    // PORT: Go marshals CompletionList with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "isIncomplete", &self.is_incomplete)?;
-        marshal_opt_field(enc, &mut first, "itemDefaults", &self.item_defaults)?;
-        marshal_opt_field(enc, &mut first, "applyKind", &self.apply_kind)?;
-        marshal_field(enc, &mut first, "items", &self.items)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CompletionList {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        !self.is_incomplete
-            && self.item_defaults.is_none()
-            && self.apply_kind.is_none()
-            && self.items.is_empty()
-    }
-}
+json_type!(CompletionList: Message {
+    is_incomplete: "isIncomplete" REQUIRED,
+    item_defaults: "itemDefaults" OMIT_ZERO | NO_NULL,
+    apply_kind: "applyKind" OMIT_ZERO | NO_NULL,
+    items: "items" REQUIRED | NO_NULL,
+});
 
 // Registration options for a CompletionRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct CompletionRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -486,97 +269,17 @@ pub struct CompletionRegistrationOptions {
     pub completion_item: Option<ServerCompletionItemOptions>,
 }
 
-impl UnmarshalerFrom for CompletionRegistrationOptions {
-    // Go: (s *CompletionRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"triggerCharacters\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"allCommitCharacters\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"resolveProvider\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"completionItem\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            2 => json_unmarshal_decode(dec, &mut self.trigger_characters),
-            3 => json_unmarshal_decode(dec, &mut self.all_commit_characters),
-            4 => json_unmarshal_decode(dec, &mut self.resolve_provider),
-            _ => json_unmarshal_decode(dec, &mut self.completion_item),
-        })
-    }
-}
-
-impl MarshalerTo for CompletionRegistrationOptions {
-    // PORT: Go marshals CompletionRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "triggerCharacters",
-            &self.trigger_characters,
-        )?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "allCommitCharacters",
-            &self.all_commit_characters,
-        )?;
-        marshal_opt_field(enc, &mut first, "resolveProvider", &self.resolve_provider)?;
-        marshal_opt_field(enc, &mut first, "completionItem", &self.completion_item)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CompletionRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.trigger_characters.is_none()
-            && self.all_commit_characters.is_none()
-            && self.resolve_provider.is_none()
-            && self.completion_item.is_none()
-    }
-}
+json_type!(CompletionRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    trigger_characters: "triggerCharacters" OMIT_ZERO | NO_NULL,
+    all_commit_characters: "allCommitCharacters" OMIT_ZERO | NO_NULL,
+    resolve_provider: "resolveProvider" OMIT_ZERO | NO_NULL,
+    completion_item: "completionItem" OMIT_ZERO | NO_NULL,
+});
 
 // Parameters for a HoverRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct HoverParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -605,66 +308,15 @@ impl HasTextDocumentPosition for HoverParams {
     }
 }
 
-impl UnmarshalerFrom for HoverParams {
-    // Go: (s *HoverParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"verbosityLevel\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            2 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            _ => json_unmarshal_decode(dec, &mut self.verbosity_level),
-        })
-    }
-}
-
-impl MarshalerTo for HoverParams {
-    // PORT: Go marshals HoverParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(enc, &mut first, "verbosityLevel", &self.verbosity_level)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for HoverParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero()
-            && self.position.is_zero()
-            && self.work_done_token.is_none()
-            && self.verbosity_level.is_none()
-    }
-}
+json_type!(HoverParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    verbosity_level: "verbosityLevel" OMIT_ZERO | NO_NULL,
+});
 
 // The result of a hover request.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct Hover {
     // The hover's content
     pub contents: MarkupContentOrStringOrMarkedStringWithLanguageOrMarkedStrings,
@@ -680,71 +332,15 @@ pub struct Hover {
     pub vs_raw_content: Option<VSContainerElement>,
 }
 
-impl UnmarshalerFrom for Hover {
-    // Go: (s *Hover) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"contents\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"range\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"canIncreaseVerbosity\"",
-                required: false,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"_vs_rawContent\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.contents),
-            1 => json_unmarshal_decode(dec, &mut self.range),
-            2 => json_unmarshal_decode(dec, &mut self.can_increase_verbosity),
-            _ => json_unmarshal_decode(dec, &mut self.vs_raw_content),
-        })
-    }
-}
-
-impl MarshalerTo for Hover {
-    // PORT: Go marshals Hover with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "contents", &self.contents)?;
-        marshal_opt_field(enc, &mut first, "range", &self.range)?;
-        marshal_field_omitzero(
-            enc,
-            &mut first,
-            "canIncreaseVerbosity",
-            &self.can_increase_verbosity,
-        )?;
-        marshal_opt_field(enc, &mut first, "_vs_rawContent", &self.vs_raw_content)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for Hover {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.contents.is_zero()
-            && self.range.is_none()
-            && !self.can_increase_verbosity
-            && self.vs_raw_content.is_none()
-    }
-}
+json_type!(Hover: Message {
+    contents: "contents" REQUIRED,
+    range: "range" OMIT_ZERO | NO_NULL,
+    can_increase_verbosity: "canIncreaseVerbosity" OMIT_ZERO,
+    vs_raw_content: "_vs_rawContent" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a HoverRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct HoverRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -753,54 +349,13 @@ pub struct HoverRegistrationOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for HoverRegistrationOptions {
-    // Go: (s *HoverRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for HoverRegistrationOptions {
-    // PORT: Go marshals HoverRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for HoverRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero() && self.work_done_progress.is_none()
-    }
-}
+json_type!(HoverRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Parameters for a SignatureHelpRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct SignatureHelpParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -832,68 +387,17 @@ impl HasTextDocumentPosition for SignatureHelpParams {
     }
 }
 
-impl UnmarshalerFrom for SignatureHelpParams {
-    // Go: (s *SignatureHelpParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"context\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            2 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            _ => json_unmarshal_decode(dec, &mut self.context),
-        })
-    }
-}
-
-impl MarshalerTo for SignatureHelpParams {
-    // PORT: Go marshals SignatureHelpParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(enc, &mut first, "context", &self.context)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SignatureHelpParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero()
-            && self.position.is_zero()
-            && self.work_done_token.is_none()
-            && self.context.is_none()
-    }
-}
+json_type!(SignatureHelpParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    context: "context" OMIT_ZERO | NO_NULL,
+});
 
 // Signature help represents the signature of something
 // callable. There can be multiple signature but only one
 // active and only one active parameter.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct SignatureHelp {
     // One or more signatures.
     pub signatures: Vec<Option<SignatureInformation>>,
@@ -931,58 +435,14 @@ pub struct SignatureHelp {
     pub active_parameter: Option<UintegerOrNull>,
 }
 
-impl UnmarshalerFrom for SignatureHelp {
-    // Go: (s *SignatureHelp) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"signatures\"",
-                required: true,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"activeSignature\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"activeParameter\"",
-                required: false,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.signatures),
-            1 => json_unmarshal_decode(dec, &mut self.active_signature),
-            _ => json_unmarshal_decode(dec, &mut self.active_parameter),
-        })
-    }
-}
-
-impl MarshalerTo for SignatureHelp {
-    // PORT: Go marshals SignatureHelp with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "signatures", &self.signatures)?;
-        marshal_opt_field(enc, &mut first, "activeSignature", &self.active_signature)?;
-        marshal_opt_field(enc, &mut first, "activeParameter", &self.active_parameter)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SignatureHelp {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.signatures.is_empty()
-            && self.active_signature.is_none()
-            && self.active_parameter.is_none()
-    }
-}
+json_type!(SignatureHelp: Message {
+    signatures: "signatures" REQUIRED | NO_NULL,
+    active_signature: "activeSignature" OMIT_ZERO | NO_NULL,
+    active_parameter: "activeParameter" OMIT_ZERO,
+});
 
 // Registration options for a SignatureHelpRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct SignatureHelpRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -1002,81 +462,15 @@ pub struct SignatureHelpRegistrationOptions {
     pub retrigger_characters: Option<Vec<String>>,
 }
 
-impl UnmarshalerFrom for SignatureHelpRegistrationOptions {
-    // Go: (s *SignatureHelpRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"triggerCharacters\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"retriggerCharacters\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            2 => json_unmarshal_decode(dec, &mut self.trigger_characters),
-            _ => json_unmarshal_decode(dec, &mut self.retrigger_characters),
-        })
-    }
-}
-
-impl MarshalerTo for SignatureHelpRegistrationOptions {
-    // PORT: Go marshals SignatureHelpRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "triggerCharacters",
-            &self.trigger_characters,
-        )?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "retriggerCharacters",
-            &self.retrigger_characters,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SignatureHelpRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.trigger_characters.is_none()
-            && self.retrigger_characters.is_none()
-    }
-}
+json_type!(SignatureHelpRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    trigger_characters: "triggerCharacters" OMIT_ZERO | NO_NULL,
+    retrigger_characters: "retriggerCharacters" OMIT_ZERO | NO_NULL,
+});
 
 // Parameters for a DefinitionRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DefinitionParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -1106,71 +500,15 @@ impl HasTextDocumentPosition for DefinitionParams {
     }
 }
 
-impl UnmarshalerFrom for DefinitionParams {
-    // Go: (s *DefinitionParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            2 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            _ => json_unmarshal_decode(dec, &mut self.partial_result_token),
-        })
-    }
-}
-
-impl MarshalerTo for DefinitionParams {
-    // PORT: Go marshals DefinitionParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DefinitionParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero()
-            && self.position.is_zero()
-            && self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-    }
-}
+json_type!(DefinitionParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a DefinitionRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DefinitionRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -1179,54 +517,13 @@ pub struct DefinitionRegistrationOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for DefinitionRegistrationOptions {
-    // Go: (s *DefinitionRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for DefinitionRegistrationOptions {
-    // PORT: Go marshals DefinitionRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DefinitionRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero() && self.work_done_progress.is_none()
-    }
-}
+json_type!(DefinitionRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Parameters for a ReferencesRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct ReferenceParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -1258,79 +555,16 @@ impl HasTextDocumentPosition for ReferenceParams {
     }
 }
 
-impl UnmarshalerFrom for ReferenceParams {
-    // Go: (s *ReferenceParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"context\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            2 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            3 => json_unmarshal_decode(dec, &mut self.partial_result_token),
-            _ => json_unmarshal_decode(dec, &mut self.context),
-        })
-    }
-}
-
-impl MarshalerTo for ReferenceParams {
-    // PORT: Go marshals ReferenceParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        marshal_field(enc, &mut first, "context", &self.context)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ReferenceParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero()
-            && self.position.is_zero()
-            && self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-            && self.context.is_none()
-    }
-}
+json_type!(ReferenceParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+    context: "context" REQUIRED | NO_NULL,
+});
 
 // Registration options for a ReferencesRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct ReferenceRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -1339,54 +573,13 @@ pub struct ReferenceRegistrationOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for ReferenceRegistrationOptions {
-    // Go: (s *ReferenceRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for ReferenceRegistrationOptions {
-    // PORT: Go marshals ReferenceRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ReferenceRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero() && self.work_done_progress.is_none()
-    }
-}
+json_type!(ReferenceRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Parameters for a DocumentHighlightRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentHighlightParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -1416,68 +609,12 @@ impl HasTextDocumentPosition for DocumentHighlightParams {
     }
 }
 
-impl UnmarshalerFrom for DocumentHighlightParams {
-    // Go: (s *DocumentHighlightParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            2 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            _ => json_unmarshal_decode(dec, &mut self.partial_result_token),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentHighlightParams {
-    // PORT: Go marshals DocumentHighlightParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentHighlightParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero()
-            && self.position.is_zero()
-            && self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-    }
-}
+json_type!(DocumentHighlightParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+});
 
 // A document highlight is a range inside a text document which deserves
 // special attention. Usually a document highlight is visualized by changing
@@ -1491,49 +628,13 @@ pub struct DocumentHighlight {
     pub kind: Option<DocumentHighlightKind>,
 }
 
-impl UnmarshalerFrom for DocumentHighlight {
-    // Go: (s *DocumentHighlight) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"kind\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.range),
-            _ => json_unmarshal_decode(dec, &mut self.kind),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentHighlight {
-    // PORT: Go marshals DocumentHighlight with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_opt_field(enc, &mut first, "kind", &self.kind)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentHighlight {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.range.is_zero() && self.kind.is_none()
-    }
-}
+json_type!(copy DocumentHighlight: Message {
+    range: "range" REQUIRED,
+    kind: "kind" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a DocumentHighlightRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentHighlightRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -1542,54 +643,13 @@ pub struct DocumentHighlightRegistrationOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for DocumentHighlightRegistrationOptions {
-    // Go: (s *DocumentHighlightRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentHighlightRegistrationOptions {
-    // PORT: Go marshals DocumentHighlightRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentHighlightRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero() && self.work_done_progress.is_none()
-    }
-}
+json_type!(DocumentHighlightRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Parameters for a DocumentSymbolRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentSymbolParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -1609,64 +669,15 @@ impl HasTextDocumentURI for DocumentSymbolParams {
     }
 }
 
-impl UnmarshalerFrom for DocumentSymbolParams {
-    // Go: (s *DocumentSymbolParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.partial_result_token),
-            _ => json_unmarshal_decode(dec, &mut self.text_document),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentSymbolParams {
-    // PORT: Go marshals DocumentSymbolParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentSymbolParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-            && self.text_document.is_zero()
-    }
-}
+json_type!(DocumentSymbolParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+    text_document: "textDocument" REQUIRED,
+});
 
 // Represents information about programming constructs like variables, classes,
 // interfaces etc.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct SymbolInformation {
     // The name of this symbol.
     pub name: String,
@@ -1702,85 +713,20 @@ pub struct SymbolInformation {
     pub location: Location,
 }
 
-impl UnmarshalerFrom for SymbolInformation {
-    // Go: (s *SymbolInformation) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"name\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"tags\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"containerName\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"deprecated\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"location\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.name),
-            1 => json_unmarshal_decode(dec, &mut self.kind),
-            2 => json_unmarshal_decode(dec, &mut self.tags),
-            3 => json_unmarshal_decode(dec, &mut self.container_name),
-            4 => json_unmarshal_decode(dec, &mut self.deprecated),
-            _ => json_unmarshal_decode(dec, &mut self.location),
-        })
-    }
-}
-
-impl MarshalerTo for SymbolInformation {
-    // PORT: Go marshals SymbolInformation with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "name", &self.name)?;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "tags", &self.tags)?;
-        marshal_opt_field(enc, &mut first, "containerName", &self.container_name)?;
-        marshal_opt_field(enc, &mut first, "deprecated", &self.deprecated)?;
-        marshal_field(enc, &mut first, "location", &self.location)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SymbolInformation {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.name.is_empty()
-            && self.kind.is_zero()
-            && self.tags.is_none()
-            && self.container_name.is_none()
-            && self.deprecated.is_none()
-            && self.location.is_zero()
-    }
-}
+json_type!(SymbolInformation: Message {
+    name: "name" REQUIRED,
+    kind: "kind" REQUIRED,
+    tags: "tags" OMIT_ZERO | NO_NULL,
+    container_name: "containerName" OMIT_ZERO | NO_NULL,
+    deprecated: "deprecated" OMIT_ZERO | NO_NULL,
+    location: "location" REQUIRED,
+});
 
 // Represents programming constructs like variables, classes, interfaces etc.
 // that appear in a document. Document symbols can be hierarchical and they
 // have two ranges: one that encloses its definition and one that points to
 // its most interesting range, e.g. the range of an identifier.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentSymbol {
     // The name of this symbol. Will be displayed in the user interface and therefore must not be
     // an empty string or a string only consisting of white spaces.
@@ -1815,98 +761,19 @@ pub struct DocumentSymbol {
     pub children: Option<Vec<DocumentSymbol>>,
 }
 
-impl UnmarshalerFrom for DocumentSymbol {
-    // Go: (s *DocumentSymbol) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"name\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"detail\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"tags\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"deprecated\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"selectionRange\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"children\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.name),
-            1 => json_unmarshal_decode(dec, &mut self.detail),
-            2 => json_unmarshal_decode(dec, &mut self.kind),
-            3 => json_unmarshal_decode(dec, &mut self.tags),
-            4 => json_unmarshal_decode(dec, &mut self.deprecated),
-            5 => json_unmarshal_decode(dec, &mut self.range),
-            6 => json_unmarshal_decode(dec, &mut self.selection_range),
-            _ => json_unmarshal_decode(dec, &mut self.children),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentSymbol {
-    // PORT: Go marshals DocumentSymbol with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "name", &self.name)?;
-        marshal_opt_field(enc, &mut first, "detail", &self.detail)?;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "tags", &self.tags)?;
-        marshal_opt_field(enc, &mut first, "deprecated", &self.deprecated)?;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_field(enc, &mut first, "selectionRange", &self.selection_range)?;
-        marshal_opt_field(enc, &mut first, "children", &self.children)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentSymbol {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.name.is_empty()
-            && self.detail.is_none()
-            && self.kind.is_zero()
-            && self.tags.is_none()
-            && self.deprecated.is_none()
-            && self.range.is_zero()
-            && self.selection_range.is_zero()
-            && self.children.is_none()
-    }
-}
+json_type!(DocumentSymbol: Message {
+    name: "name" REQUIRED,
+    detail: "detail" OMIT_ZERO | NO_NULL,
+    kind: "kind" REQUIRED,
+    tags: "tags" OMIT_ZERO | NO_NULL,
+    deprecated: "deprecated" OMIT_ZERO | NO_NULL,
+    range: "range" REQUIRED,
+    selection_range: "selectionRange" REQUIRED,
+    children: "children" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a DocumentSymbolRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentSymbolRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -1921,63 +788,14 @@ pub struct DocumentSymbolRegistrationOptions {
     pub label: Option<String>,
 }
 
-impl UnmarshalerFrom for DocumentSymbolRegistrationOptions {
-    // Go: (s *DocumentSymbolRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"label\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.label),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentSymbolRegistrationOptions {
-    // PORT: Go marshals DocumentSymbolRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "label", &self.label)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentSymbolRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.label.is_none()
-    }
-}
+json_type!(DocumentSymbolRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    label: "label" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a CodeActionRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct CodeActionParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -2003,82 +821,19 @@ impl HasTextDocumentURI for CodeActionParams {
     }
 }
 
-impl UnmarshalerFrom for CodeActionParams {
-    // Go: (s *CodeActionParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"context\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.partial_result_token),
-            2 => json_unmarshal_decode(dec, &mut self.text_document),
-            3 => json_unmarshal_decode(dec, &mut self.range),
-            _ => json_unmarshal_decode(dec, &mut self.context),
-        })
-    }
-}
-
-impl MarshalerTo for CodeActionParams {
-    // PORT: Go marshals CodeActionParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_field(enc, &mut first, "context", &self.context)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CodeActionParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-            && self.text_document.is_zero()
-            && self.range.is_zero()
-            && self.context.is_none()
-    }
-}
+json_type!(CodeActionParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+    text_document: "textDocument" REQUIRED,
+    range: "range" REQUIRED,
+    context: "context" REQUIRED | NO_NULL,
+});
 
 // Represents a reference to a command. Provides a title which
 // will be used to represent a command in the UI and, optionally,
 // an array of arguments which will be passed to the command handler
 // function when invoked.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Command {
     // Title of the command, like `save`.
     pub title: String,
@@ -2096,69 +851,18 @@ pub struct Command {
     pub arguments: Option<Vec<LspAny>>,
 }
 
-impl UnmarshalerFrom for Command {
-    // Go: (s *Command) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"title\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"tooltip\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"command\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"arguments\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.title),
-            1 => json_unmarshal_decode(dec, &mut self.tooltip),
-            2 => json_unmarshal_decode(dec, &mut self.command),
-            _ => json_unmarshal_decode(dec, &mut self.arguments),
-        })
-    }
-}
-
-impl MarshalerTo for Command {
-    // PORT: Go marshals Command with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "title", &self.title)?;
-        marshal_opt_field(enc, &mut first, "tooltip", &self.tooltip)?;
-        marshal_field(enc, &mut first, "command", &self.command)?;
-        marshal_opt_field(enc, &mut first, "arguments", &self.arguments)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for Command {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.title.is_empty()
-            && self.tooltip.is_none()
-            && self.command.is_empty()
-            && self.arguments.is_none()
-    }
-}
+json_type!(Command: Message {
+    title: "title" REQUIRED,
+    tooltip: "tooltip" OMIT_ZERO | NO_NULL,
+    command: "command" REQUIRED,
+    arguments: "arguments" OMIT_ZERO | NO_NULL,
+});
 
 // A code action represents a change that can be performed in code, e.g. to fix a problem or
 // to refactor code.
 //
 // A CodeAction must set either `edit` and/or a `command`. If both are supplied, the `edit` is applied first, then the `command` is executed.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct CodeAction {
     // A short, human-readable, title for this code action.
     pub title: String,
@@ -2217,106 +921,20 @@ pub struct CodeAction {
     pub tags: Option<Vec<CodeActionTag>>,
 }
 
-impl UnmarshalerFrom for CodeAction {
-    // Go: (s *CodeAction) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"title\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"kind\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"diagnostics\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"isPreferred\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"disabled\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"edit\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"command\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"data\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"tags\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.title),
-            1 => json_unmarshal_decode(dec, &mut self.kind),
-            2 => json_unmarshal_decode(dec, &mut self.diagnostics),
-            3 => json_unmarshal_decode(dec, &mut self.is_preferred),
-            4 => json_unmarshal_decode(dec, &mut self.disabled),
-            5 => json_unmarshal_decode(dec, &mut self.edit),
-            6 => json_unmarshal_decode(dec, &mut self.command),
-            7 => json_unmarshal_decode(dec, &mut self.data),
-            _ => json_unmarshal_decode(dec, &mut self.tags),
-        })
-    }
-}
-
-impl MarshalerTo for CodeAction {
-    // PORT: Go marshals CodeAction with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "title", &self.title)?;
-        marshal_opt_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "diagnostics", &self.diagnostics)?;
-        marshal_opt_field(enc, &mut first, "isPreferred", &self.is_preferred)?;
-        marshal_opt_field(enc, &mut first, "disabled", &self.disabled)?;
-        marshal_opt_field(enc, &mut first, "edit", &self.edit)?;
-        marshal_opt_field(enc, &mut first, "command", &self.command)?;
-        marshal_opt_field(enc, &mut first, "data", &self.data)?;
-        marshal_opt_field(enc, &mut first, "tags", &self.tags)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CodeAction {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.title.is_empty()
-            && self.kind.is_none()
-            && self.diagnostics.is_none()
-            && self.is_preferred.is_none()
-            && self.disabled.is_none()
-            && self.edit.is_none()
-            && self.command.is_none()
-            && self.data.is_none()
-            && self.tags.is_none()
-    }
-}
+json_type!(CodeAction: Message {
+    title: "title" REQUIRED,
+    kind: "kind" OMIT_ZERO | NO_NULL,
+    diagnostics: "diagnostics" OMIT_ZERO | NO_NULL,
+    is_preferred: "isPreferred" OMIT_ZERO | NO_NULL,
+    disabled: "disabled" OMIT_ZERO | NO_NULL,
+    edit: "edit" OMIT_ZERO | NO_NULL,
+    command: "command" OMIT_ZERO | NO_NULL,
+    data: "data" OMIT_ZERO | NO_NULL,
+    tags: "tags" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a CodeActionRequest.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct CodeActionRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -2353,79 +971,16 @@ pub struct CodeActionRegistrationOptions {
     pub resolve_provider: Option<bool>,
 }
 
-impl UnmarshalerFrom for CodeActionRegistrationOptions {
-    // Go: (s *CodeActionRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"codeActionKinds\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"documentation\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"resolveProvider\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            2 => json_unmarshal_decode(dec, &mut self.code_action_kinds),
-            3 => json_unmarshal_decode(dec, &mut self.documentation),
-            _ => json_unmarshal_decode(dec, &mut self.resolve_provider),
-        })
-    }
-}
-
-impl MarshalerTo for CodeActionRegistrationOptions {
-    // PORT: Go marshals CodeActionRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "codeActionKinds", &self.code_action_kinds)?;
-        marshal_opt_field(enc, &mut first, "documentation", &self.documentation)?;
-        marshal_opt_field(enc, &mut first, "resolveProvider", &self.resolve_provider)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CodeActionRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.code_action_kinds.is_none()
-            && self.documentation.is_none()
-            && self.resolve_provider.is_none()
-    }
-}
+json_type!(CodeActionRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    code_action_kinds: "codeActionKinds" OMIT_ZERO | NO_NULL,
+    documentation: "documentation" OMIT_ZERO | NO_NULL,
+    resolve_provider: "resolveProvider" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a WorkspaceSymbolRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct WorkspaceSymbolParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -2448,75 +1003,19 @@ pub struct WorkspaceSymbolParams {
     pub text_document: Option<TextDocumentIdentifier>,
 }
 
-impl UnmarshalerFrom for WorkspaceSymbolParams {
-    // Go: (s *WorkspaceSymbolParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"query\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.partial_result_token),
-            2 => json_unmarshal_decode(dec, &mut self.query),
-            _ => json_unmarshal_decode(dec, &mut self.text_document),
-        })
-    }
-}
-
-impl MarshalerTo for WorkspaceSymbolParams {
-    // PORT: Go marshals WorkspaceSymbolParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        marshal_field(enc, &mut first, "query", &self.query)?;
-        marshal_opt_field(enc, &mut first, "textDocument", &self.text_document)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkspaceSymbolParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-            && self.query.is_empty()
-            && self.text_document.is_none()
-    }
-}
+json_type!(WorkspaceSymbolParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+    query: "query" REQUIRED,
+    text_document: "textDocument" OMIT_ZERO | NO_NULL,
+});
 
 // A special workspace symbol that supports locations without a range.
 //
 // See also SymbolInformation.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct WorkspaceSymbol {
     // The name of this symbol.
     pub name: String,
@@ -2547,79 +1046,14 @@ pub struct WorkspaceSymbol {
     pub data: Option<WorkspaceSymbolData>,
 }
 
-impl UnmarshalerFrom for WorkspaceSymbol {
-    // Go: (s *WorkspaceSymbol) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"name\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"tags\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"containerName\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"location\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"data\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.name),
-            1 => json_unmarshal_decode(dec, &mut self.kind),
-            2 => json_unmarshal_decode(dec, &mut self.tags),
-            3 => json_unmarshal_decode(dec, &mut self.container_name),
-            4 => json_unmarshal_decode(dec, &mut self.location),
-            _ => json_unmarshal_decode(dec, &mut self.data),
-        })
-    }
-}
-
-impl MarshalerTo for WorkspaceSymbol {
-    // PORT: Go marshals WorkspaceSymbol with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "name", &self.name)?;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "tags", &self.tags)?;
-        marshal_opt_field(enc, &mut first, "containerName", &self.container_name)?;
-        marshal_field(enc, &mut first, "location", &self.location)?;
-        marshal_opt_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkspaceSymbol {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.name.is_empty()
-            && self.kind.is_zero()
-            && self.tags.is_none()
-            && self.container_name.is_none()
-            && self.location.is_zero()
-            && self.data.is_none()
-    }
-}
+json_type!(WorkspaceSymbol: Message {
+    name: "name" REQUIRED,
+    kind: "kind" REQUIRED,
+    tags: "tags" OMIT_ZERO | NO_NULL,
+    container_name: "containerName" OMIT_ZERO | NO_NULL,
+    location: "location" REQUIRED,
+    data: "data" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a WorkspaceSymbolRequest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2633,54 +1067,13 @@ pub struct WorkspaceSymbolRegistrationOptions {
     pub resolve_provider: Option<bool>,
 }
 
-impl UnmarshalerFrom for WorkspaceSymbolRegistrationOptions {
-    // Go: (s *WorkspaceSymbolRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"resolveProvider\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.resolve_provider),
-        })
-    }
-}
-
-impl MarshalerTo for WorkspaceSymbolRegistrationOptions {
-    // PORT: Go marshals WorkspaceSymbolRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "resolveProvider", &self.resolve_provider)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkspaceSymbolRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none() && self.resolve_provider.is_none()
-    }
-}
+json_type!(copy WorkspaceSymbolRegistrationOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    resolve_provider: "resolveProvider" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a CodeLensRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct CodeLensParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -2700,67 +1093,18 @@ impl HasTextDocumentURI for CodeLensParams {
     }
 }
 
-impl UnmarshalerFrom for CodeLensParams {
-    // Go: (s *CodeLensParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.partial_result_token),
-            _ => json_unmarshal_decode(dec, &mut self.text_document),
-        })
-    }
-}
-
-impl MarshalerTo for CodeLensParams {
-    // PORT: Go marshals CodeLensParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CodeLensParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-            && self.text_document.is_zero()
-    }
-}
+json_type!(CodeLensParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+    text_document: "textDocument" REQUIRED,
+});
 
 // A code lens represents a command that should be shown along with
 // source text, like the number of references, a way to run tests, etc.
 //
 // A code lens is _unresolved_ when no command is associated to it. For performance
 // reasons the creation of a code lens and resolving should be done in two stages.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct CodeLens {
     // The range in which this code lens is valid. Should only span a single line.
     pub range: Range,
@@ -2773,56 +1117,14 @@ pub struct CodeLens {
     pub data: Option<CodeLensData>,
 }
 
-impl UnmarshalerFrom for CodeLens {
-    // Go: (s *CodeLens) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"command\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"data\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.range),
-            1 => json_unmarshal_decode(dec, &mut self.command),
-            _ => json_unmarshal_decode(dec, &mut self.data),
-        })
-    }
-}
-
-impl MarshalerTo for CodeLens {
-    // PORT: Go marshals CodeLens with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_opt_field(enc, &mut first, "command", &self.command)?;
-        marshal_opt_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CodeLens {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.range.is_zero() && self.command.is_none() && self.data.is_none()
-    }
-}
+json_type!(CodeLens: Message {
+    range: "range" REQUIRED,
+    command: "command" OMIT_ZERO | NO_NULL,
+    data: "data" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a CodeLensRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct CodeLensRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -2834,63 +1136,14 @@ pub struct CodeLensRegistrationOptions {
     pub resolve_provider: Option<bool>,
 }
 
-impl UnmarshalerFrom for CodeLensRegistrationOptions {
-    // Go: (s *CodeLensRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"resolveProvider\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.resolve_provider),
-        })
-    }
-}
-
-impl MarshalerTo for CodeLensRegistrationOptions {
-    // PORT: Go marshals CodeLensRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "resolveProvider", &self.resolve_provider)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CodeLensRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.resolve_provider.is_none()
-    }
-}
+json_type!(CodeLensRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    resolve_provider: "resolveProvider" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a DocumentLinkRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentLinkParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -2910,64 +1163,15 @@ impl HasTextDocumentURI for DocumentLinkParams {
     }
 }
 
-impl UnmarshalerFrom for DocumentLinkParams {
-    // Go: (s *DocumentLinkParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"partialResultToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.partial_result_token),
-            _ => json_unmarshal_decode(dec, &mut self.text_document),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentLinkParams {
-    // PORT: Go marshals DocumentLinkParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentLinkParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-            && self.partial_result_token.is_none()
-            && self.text_document.is_zero()
-    }
-}
+json_type!(DocumentLinkParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+    text_document: "textDocument" REQUIRED,
+});
 
 // A document link is a range in a text document that links to an internal or external resource, like another
 // text document or a web site.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentLink {
     // The range this link applies to.
     pub range: Range,
@@ -2989,66 +1193,15 @@ pub struct DocumentLink {
     pub data: Option<DocumentLinkData>,
 }
 
-impl UnmarshalerFrom for DocumentLink {
-    // Go: (s *DocumentLink) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"target\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"tooltip\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"data\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.range),
-            1 => json_unmarshal_decode(dec, &mut self.target),
-            2 => json_unmarshal_decode(dec, &mut self.tooltip),
-            _ => json_unmarshal_decode(dec, &mut self.data),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentLink {
-    // PORT: Go marshals DocumentLink with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_opt_field(enc, &mut first, "target", &self.target)?;
-        marshal_opt_field(enc, &mut first, "tooltip", &self.tooltip)?;
-        marshal_opt_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentLink {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.range.is_zero()
-            && self.target.is_none()
-            && self.tooltip.is_none()
-            && self.data.is_none()
-    }
-}
+json_type!(DocumentLink: Message {
+    range: "range" REQUIRED,
+    target: "target" OMIT_ZERO | NO_NULL,
+    tooltip: "tooltip" OMIT_ZERO | NO_NULL,
+    data: "data" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a DocumentLinkRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentLinkRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -3060,63 +1213,14 @@ pub struct DocumentLinkRegistrationOptions {
     pub resolve_provider: Option<bool>,
 }
 
-impl UnmarshalerFrom for DocumentLinkRegistrationOptions {
-    // Go: (s *DocumentLinkRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"resolveProvider\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.resolve_provider),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentLinkRegistrationOptions {
-    // PORT: Go marshals DocumentLinkRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "resolveProvider", &self.resolve_provider)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentLinkRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.resolve_provider.is_none()
-    }
-}
+json_type!(DocumentLinkRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    resolve_provider: "resolveProvider" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a DocumentFormattingRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentFormattingParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -3135,56 +1239,14 @@ impl HasTextDocumentURI for DocumentFormattingParams {
     }
 }
 
-impl UnmarshalerFrom for DocumentFormattingParams {
-    // Go: (s *DocumentFormattingParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"options\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.text_document),
-            _ => json_unmarshal_decode(dec, &mut self.options),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentFormattingParams {
-    // PORT: Go marshals DocumentFormattingParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentFormattingParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none() && self.text_document.is_zero() && self.options.is_none()
-    }
-}
+json_type!(DocumentFormattingParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    text_document: "textDocument" REQUIRED,
+    options: "options" REQUIRED | NO_NULL,
+});
 
 // Registration options for a DocumentFormattingRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentFormattingRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -3193,54 +1255,13 @@ pub struct DocumentFormattingRegistrationOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for DocumentFormattingRegistrationOptions {
-    // Go: (s *DocumentFormattingRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentFormattingRegistrationOptions {
-    // PORT: Go marshals DocumentFormattingRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentFormattingRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero() && self.work_done_progress.is_none()
-    }
-}
+json_type!(DocumentFormattingRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a DocumentRangeFormattingRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentRangeFormattingParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -3262,66 +1283,15 @@ impl HasTextDocumentURI for DocumentRangeFormattingParams {
     }
 }
 
-impl UnmarshalerFrom for DocumentRangeFormattingParams {
-    // Go: (s *DocumentRangeFormattingParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"options\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.text_document),
-            2 => json_unmarshal_decode(dec, &mut self.range),
-            _ => json_unmarshal_decode(dec, &mut self.options),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentRangeFormattingParams {
-    // PORT: Go marshals DocumentRangeFormattingParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_field(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentRangeFormattingParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-            && self.text_document.is_zero()
-            && self.range.is_zero()
-            && self.options.is_none()
-    }
-}
+json_type!(DocumentRangeFormattingParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    text_document: "textDocument" REQUIRED,
+    range: "range" REQUIRED,
+    options: "options" REQUIRED | NO_NULL,
+});
 
 // Registration options for a DocumentRangeFormattingRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentRangeFormattingRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -3335,65 +1305,16 @@ pub struct DocumentRangeFormattingRegistrationOptions {
     pub ranges_support: Option<bool>,
 }
 
-impl UnmarshalerFrom for DocumentRangeFormattingRegistrationOptions {
-    // Go: (s *DocumentRangeFormattingRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"rangesSupport\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.ranges_support),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentRangeFormattingRegistrationOptions {
-    // PORT: Go marshals DocumentRangeFormattingRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "rangesSupport", &self.ranges_support)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentRangeFormattingRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.ranges_support.is_none()
-    }
-}
+json_type!(DocumentRangeFormattingRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    ranges_support: "rangesSupport" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a DocumentRangesFormattingRequest.
 //
 // Since: 3.18.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentRangesFormattingParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -3415,66 +1336,15 @@ impl HasTextDocumentURI for DocumentRangesFormattingParams {
     }
 }
 
-impl UnmarshalerFrom for DocumentRangesFormattingParams {
-    // Go: (s *DocumentRangesFormattingParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"ranges\"",
-                required: true,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"options\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.text_document),
-            2 => json_unmarshal_decode(dec, &mut self.ranges),
-            _ => json_unmarshal_decode(dec, &mut self.options),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentRangesFormattingParams {
-    // PORT: Go marshals DocumentRangesFormattingParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "ranges", &self.ranges)?;
-        marshal_field(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentRangesFormattingParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-            && self.text_document.is_zero()
-            && self.ranges.is_empty()
-            && self.options.is_none()
-    }
-}
+json_type!(DocumentRangesFormattingParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    text_document: "textDocument" REQUIRED,
+    ranges: "ranges" REQUIRED | NO_NULL,
+    options: "options" REQUIRED | NO_NULL,
+});
 
 // The parameters of a DocumentOnTypeFormattingRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentOnTypeFormattingParams {
     // The document to format.
     pub text_document: TextDocumentIdentifier,
@@ -3508,66 +1378,15 @@ impl HasTextDocumentPosition for DocumentOnTypeFormattingParams {
     }
 }
 
-impl UnmarshalerFrom for DocumentOnTypeFormattingParams {
-    // Go: (s *DocumentOnTypeFormattingParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"ch\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"options\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            2 => json_unmarshal_decode(dec, &mut self.ch),
-            _ => json_unmarshal_decode(dec, &mut self.options),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentOnTypeFormattingParams {
-    // PORT: Go marshals DocumentOnTypeFormattingParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_field(enc, &mut first, "ch", &self.ch)?;
-        marshal_field(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentOnTypeFormattingParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero()
-            && self.position.is_zero()
-            && self.ch.is_empty()
-            && self.options.is_none()
-    }
-}
+json_type!(DocumentOnTypeFormattingParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    ch: "ch" REQUIRED,
+    options: "options" REQUIRED | NO_NULL,
+});
 
 // Registration options for a DocumentOnTypeFormattingRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentOnTypeFormattingRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -3580,68 +1399,14 @@ pub struct DocumentOnTypeFormattingRegistrationOptions {
     pub more_trigger_character: Option<Vec<String>>,
 }
 
-impl UnmarshalerFrom for DocumentOnTypeFormattingRegistrationOptions {
-    // Go: (s *DocumentOnTypeFormattingRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"firstTriggerCharacter\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"moreTriggerCharacter\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.first_trigger_character),
-            _ => json_unmarshal_decode(dec, &mut self.more_trigger_character),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentOnTypeFormattingRegistrationOptions {
-    // PORT: Go marshals DocumentOnTypeFormattingRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "firstTriggerCharacter",
-            &self.first_trigger_character,
-        )?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "moreTriggerCharacter",
-            &self.more_trigger_character,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentOnTypeFormattingRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.first_trigger_character.is_empty()
-            && self.more_trigger_character.is_none()
-    }
-}
+json_type!(DocumentOnTypeFormattingRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    first_trigger_character: "firstTriggerCharacter" REQUIRED,
+    more_trigger_character: "moreTriggerCharacter" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a RenameRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct RenameParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -3672,66 +1437,15 @@ impl HasTextDocumentPosition for RenameParams {
     }
 }
 
-impl UnmarshalerFrom for RenameParams {
-    // Go: (s *RenameParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"newName\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            2 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            _ => json_unmarshal_decode(dec, &mut self.new_name),
-        })
-    }
-}
-
-impl MarshalerTo for RenameParams {
-    // PORT: Go marshals RenameParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_field(enc, &mut first, "newName", &self.new_name)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for RenameParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero()
-            && self.position.is_zero()
-            && self.work_done_token.is_none()
-            && self.new_name.is_empty()
-    }
-}
+json_type!(RenameParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    new_name: "newName" REQUIRED,
+});
 
 // Registration options for a RenameRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct RenameRegistrationOptions {
     // A document selector to identify the scope of the registration. If set to null
     // the document selector provided on the client side will be used.
@@ -3745,62 +1459,13 @@ pub struct RenameRegistrationOptions {
     pub prepare_provider: Option<bool>,
 }
 
-impl UnmarshalerFrom for RenameRegistrationOptions {
-    // Go: (s *RenameRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"documentSelector\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"prepareProvider\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.document_selector),
-            1 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.prepare_provider),
-        })
-    }
-}
+json_type!(RenameRegistrationOptions: Message {
+    document_selector: "documentSelector" REQUIRED,
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    prepare_provider: "prepareProvider" OMIT_ZERO | NO_NULL,
+});
 
-impl MarshalerTo for RenameRegistrationOptions {
-    // PORT: Go marshals RenameRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "documentSelector", &self.document_selector)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "prepareProvider", &self.prepare_provider)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for RenameRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.document_selector.is_zero()
-            && self.work_done_progress.is_none()
-            && self.prepare_provider.is_none()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct PrepareRenameParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -3826,56 +1491,14 @@ impl HasTextDocumentPosition for PrepareRenameParams {
     }
 }
 
-impl UnmarshalerFrom for PrepareRenameParams {
-    // Go: (s *PrepareRenameParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            1 => json_unmarshal_decode(dec, &mut self.position),
-            _ => json_unmarshal_decode(dec, &mut self.work_done_token),
-        })
-    }
-}
-
-impl MarshalerTo for PrepareRenameParams {
-    // PORT: Go marshals PrepareRenameParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for PrepareRenameParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero() && self.position.is_zero() && self.work_done_token.is_none()
-    }
-}
+json_type!(PrepareRenameParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+});
 
 // The parameters of a ExecuteCommandRequest.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct ExecuteCommandParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
@@ -3887,56 +1510,14 @@ pub struct ExecuteCommandParams {
     pub arguments: Option<Vec<LspAny>>,
 }
 
-impl UnmarshalerFrom for ExecuteCommandParams {
-    // Go: (s *ExecuteCommandParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneToken\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"command\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"arguments\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_token),
-            1 => json_unmarshal_decode(dec, &mut self.command),
-            _ => json_unmarshal_decode(dec, &mut self.arguments),
-        })
-    }
-}
-
-impl MarshalerTo for ExecuteCommandParams {
-    // PORT: Go marshals ExecuteCommandParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        marshal_field(enc, &mut first, "command", &self.command)?;
-        marshal_opt_field(enc, &mut first, "arguments", &self.arguments)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ExecuteCommandParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none() && self.command.is_empty() && self.arguments.is_none()
-    }
-}
+json_type!(ExecuteCommandParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    command: "command" REQUIRED,
+    arguments: "arguments" OMIT_ZERO | NO_NULL,
+});
 
 // Registration options for a ExecuteCommandRequest.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExecuteCommandRegistrationOptions {
     pub work_done_progress: Option<bool>,
 
@@ -3944,54 +1525,13 @@ pub struct ExecuteCommandRegistrationOptions {
     pub commands: Vec<String>,
 }
 
-impl UnmarshalerFrom for ExecuteCommandRegistrationOptions {
-    // Go: (s *ExecuteCommandRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"commands\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.commands),
-        })
-    }
-}
-
-impl MarshalerTo for ExecuteCommandRegistrationOptions {
-    // PORT: Go marshals ExecuteCommandRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_field(enc, &mut first, "commands", &self.commands)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ExecuteCommandRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none() && self.commands.is_empty()
-    }
-}
+json_type!(ExecuteCommandRegistrationOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    commands: "commands" REQUIRED | NO_NULL,
+});
 
 // The parameters passed via an apply workspace edit request.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct ApplyWorkspaceEditParams {
     // An optional label of the workspace edit. This label is
     // presented in the user interface for example on an undo
@@ -4007,58 +1547,16 @@ pub struct ApplyWorkspaceEditParams {
     pub metadata: Option<WorkspaceEditMetadata>,
 }
 
-impl UnmarshalerFrom for ApplyWorkspaceEditParams {
-    // Go: (s *ApplyWorkspaceEditParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"label\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"edit\"",
-                required: true,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"metadata\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.label),
-            1 => json_unmarshal_decode(dec, &mut self.edit),
-            _ => json_unmarshal_decode(dec, &mut self.metadata),
-        })
-    }
-}
-
-impl MarshalerTo for ApplyWorkspaceEditParams {
-    // PORT: Go marshals ApplyWorkspaceEditParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "label", &self.label)?;
-        marshal_field(enc, &mut first, "edit", &self.edit)?;
-        marshal_opt_field(enc, &mut first, "metadata", &self.metadata)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ApplyWorkspaceEditParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.label.is_none() && self.edit.is_none() && self.metadata.is_none()
-    }
-}
+json_type!(ApplyWorkspaceEditParams: Message {
+    label: "label" OMIT_ZERO | NO_NULL,
+    edit: "edit" REQUIRED | NO_NULL,
+    metadata: "metadata" OMIT_ZERO | NO_NULL,
+});
 
 // The result returned from the apply workspace edit request.
 //
 // Since: 3.17 renamed from ApplyWorkspaceEditResponse
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct ApplyWorkspaceEditResult {
     // Indicates whether the edit was applied or not.
     pub applied: bool,
@@ -4074,55 +1572,13 @@ pub struct ApplyWorkspaceEditResult {
     pub failed_change: Option<u32>,
 }
 
-impl UnmarshalerFrom for ApplyWorkspaceEditResult {
-    // Go: (s *ApplyWorkspaceEditResult) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"applied\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"failureReason\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"failedChange\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.applied),
-            1 => json_unmarshal_decode(dec, &mut self.failure_reason),
-            _ => json_unmarshal_decode(dec, &mut self.failed_change),
-        })
-    }
-}
+json_type!(ApplyWorkspaceEditResult: Message {
+    applied: "applied" REQUIRED,
+    failure_reason: "failureReason" OMIT_ZERO | NO_NULL,
+    failed_change: "failedChange" OMIT_ZERO | NO_NULL,
+});
 
-impl MarshalerTo for ApplyWorkspaceEditResult {
-    // PORT: Go marshals ApplyWorkspaceEditResult with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "applied", &self.applied)?;
-        marshal_opt_field(enc, &mut first, "failureReason", &self.failure_reason)?;
-        marshal_opt_field(enc, &mut first, "failedChange", &self.failed_change)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ApplyWorkspaceEditResult {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        !self.applied && self.failure_reason.is_none() && self.failed_change.is_none()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct WorkDoneProgressBegin {
     pub kind: StringLiteralBegin,
 
@@ -4153,73 +1609,15 @@ pub struct WorkDoneProgressBegin {
     pub percentage: Option<u32>,
 }
 
-impl UnmarshalerFrom for WorkDoneProgressBegin {
-    // Go: (s *WorkDoneProgressBegin) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"title\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"cancellable\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"message\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"percentage\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            1 => json_unmarshal_decode(dec, &mut self.title),
-            2 => json_unmarshal_decode(dec, &mut self.cancellable),
-            3 => json_unmarshal_decode(dec, &mut self.message),
-            _ => json_unmarshal_decode(dec, &mut self.percentage),
-        })
-    }
-}
+json_type!(WorkDoneProgressBegin: Message {
+    kind: "kind" REQUIRED,
+    title: "title" REQUIRED,
+    cancellable: "cancellable" OMIT_ZERO | NO_NULL,
+    message: "message" OMIT_ZERO | NO_NULL,
+    percentage: "percentage" OMIT_ZERO | NO_NULL,
+});
 
-impl MarshalerTo for WorkDoneProgressBegin {
-    // PORT: Go marshals WorkDoneProgressBegin with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_field(enc, &mut first, "title", &self.title)?;
-        marshal_opt_field(enc, &mut first, "cancellable", &self.cancellable)?;
-        marshal_opt_field(enc, &mut first, "message", &self.message)?;
-        marshal_opt_field(enc, &mut first, "percentage", &self.percentage)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkDoneProgressBegin {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero()
-            && self.title.is_empty()
-            && self.cancellable.is_none()
-            && self.message.is_none()
-            && self.percentage.is_none()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct WorkDoneProgressReport {
     pub kind: StringLiteralReport,
 
@@ -4245,65 +1643,14 @@ pub struct WorkDoneProgressReport {
     pub percentage: Option<u32>,
 }
 
-impl UnmarshalerFrom for WorkDoneProgressReport {
-    // Go: (s *WorkDoneProgressReport) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"cancellable\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"message\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"percentage\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            1 => json_unmarshal_decode(dec, &mut self.cancellable),
-            2 => json_unmarshal_decode(dec, &mut self.message),
-            _ => json_unmarshal_decode(dec, &mut self.percentage),
-        })
-    }
-}
+json_type!(WorkDoneProgressReport: Message {
+    kind: "kind" REQUIRED,
+    cancellable: "cancellable" OMIT_ZERO | NO_NULL,
+    message: "message" OMIT_ZERO | NO_NULL,
+    percentage: "percentage" OMIT_ZERO | NO_NULL,
+});
 
-impl MarshalerTo for WorkDoneProgressReport {
-    // PORT: Go marshals WorkDoneProgressReport with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "cancellable", &self.cancellable)?;
-        marshal_opt_field(enc, &mut first, "message", &self.message)?;
-        marshal_opt_field(enc, &mut first, "percentage", &self.percentage)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkDoneProgressReport {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero()
-            && self.cancellable.is_none()
-            && self.message.is_none()
-            && self.percentage.is_none()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct WorkDoneProgressEnd {
     pub kind: StringLiteralEnd,
 
@@ -4312,171 +1659,43 @@ pub struct WorkDoneProgressEnd {
     pub message: Option<String>,
 }
 
-impl UnmarshalerFrom for WorkDoneProgressEnd {
-    // Go: (s *WorkDoneProgressEnd) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"message\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            _ => json_unmarshal_decode(dec, &mut self.message),
-        })
-    }
-}
+json_type!(WorkDoneProgressEnd: Message {
+    kind: "kind" REQUIRED,
+    message: "message" OMIT_ZERO | NO_NULL,
+});
 
-impl MarshalerTo for WorkDoneProgressEnd {
-    // PORT: Go marshals WorkDoneProgressEnd with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "message", &self.message)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkDoneProgressEnd {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero() && self.message.is_none()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct SetTraceParams {
     pub value: TraceValue,
 }
 
-impl UnmarshalerFrom for SetTraceParams {
-    // Go: (s *SetTraceParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"value\"",
-            required: true,
-            reject_null: false,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.value),
-        })
-    }
-}
+json_type!(SetTraceParams: Message {
+    value: "value" REQUIRED,
+});
 
-impl MarshalerTo for SetTraceParams {
-    // PORT: Go marshals SetTraceParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "value", &self.value)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SetTraceParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.value.is_zero()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct LogTraceParams {
     pub message: String,
 
     pub verbose: Option<String>,
 }
 
-impl UnmarshalerFrom for LogTraceParams {
-    // Go: (s *LogTraceParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"message\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"verbose\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.message),
-            _ => json_unmarshal_decode(dec, &mut self.verbose),
-        })
-    }
-}
+json_type!(LogTraceParams: Message {
+    message: "message" REQUIRED,
+    verbose: "verbose" OMIT_ZERO | NO_NULL,
+});
 
-impl MarshalerTo for LogTraceParams {
-    // PORT: Go marshals LogTraceParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "message", &self.message)?;
-        marshal_opt_field(enc, &mut first, "verbose", &self.verbose)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for LogTraceParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.message.is_empty() && self.verbose.is_none()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct CancelParams {
     // The request id to cancel.
     pub id: IntegerOrString,
 }
 
-impl UnmarshalerFrom for CancelParams {
-    // Go: (s *CancelParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"id\"",
-            required: true,
-            reject_null: false,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.id),
-        })
-    }
-}
+json_type!(CancelParams: Message {
+    id: "id" REQUIRED,
+});
 
-impl MarshalerTo for CancelParams {
-    // PORT: Go marshals CancelParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CancelParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.id.is_zero()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProgressParams {
     // The progress token provided by the client or server.
     pub token: IntegerOrString,
@@ -4485,50 +1704,14 @@ pub struct ProgressParams {
     pub value: WorkDoneProgressBeginOrReportOrEnd,
 }
 
-impl UnmarshalerFrom for ProgressParams {
-    // Go: (s *ProgressParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"token\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"value\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.token),
-            _ => json_unmarshal_decode(dec, &mut self.value),
-        })
-    }
-}
-
-impl MarshalerTo for ProgressParams {
-    // PORT: Go marshals ProgressParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "token", &self.token)?;
-        marshal_field(enc, &mut first, "value", &self.value)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ProgressParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.token.is_zero() && self.value.is_zero()
-    }
-}
+json_type!(ProgressParams: Message {
+    token: "token" REQUIRED,
+    value: "value" REQUIRED,
+});
 
 // A parameter literal used in requests to pass a text document and a position inside that
 // document.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextDocumentPositionParams {
     // The text document.
     pub text_document: TextDocumentIdentifier,
@@ -4551,132 +1734,35 @@ impl HasTextDocumentPosition for TextDocumentPositionParams {
     }
 }
 
-impl UnmarshalerFrom for TextDocumentPositionParams {
-    // Go: (s *TextDocumentPositionParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"position\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            _ => json_unmarshal_decode(dec, &mut self.position),
-        })
-    }
-}
+json_type!(TextDocumentPositionParams: Message {
+    text_document: "textDocument" REQUIRED,
+    position: "position" REQUIRED,
+});
 
-impl MarshalerTo for TextDocumentPositionParams {
-    // PORT: Go marshals TextDocumentPositionParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "position", &self.position)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for TextDocumentPositionParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero() && self.position.is_zero()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct WorkDoneProgressParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
 }
 
-impl UnmarshalerFrom for WorkDoneProgressParams {
-    // Go: (s *WorkDoneProgressParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneToken\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_token),
-        })
-    }
-}
+json_type!(WorkDoneProgressParams: Message {
+    work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+});
 
-impl MarshalerTo for WorkDoneProgressParams {
-    // PORT: Go marshals WorkDoneProgressParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "workDoneToken", &self.work_done_token)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkDoneProgressParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_token.is_none()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct PartialResultParams {
     // An optional token that a server can use to report partial results (e.g. streaming) to
     // the client.
     pub partial_result_token: Option<IntegerOrString>,
 }
 
-impl UnmarshalerFrom for PartialResultParams {
-    // Go: (s *PartialResultParams) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"partialResultToken\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.partial_result_token),
-        })
-    }
-}
-
-impl MarshalerTo for PartialResultParams {
-    // PORT: Go marshals PartialResultParams with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "partialResultToken",
-            &self.partial_result_token,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for PartialResultParams {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.partial_result_token.is_none()
-    }
-}
+json_type!(PartialResultParams: Message {
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
+});
 
 // Represents the connection of two locations. Provides additional metadata over normal locations,
 // including an origin range.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct LocationLink {
     // Span of the origin of this link.
     //
@@ -4707,73 +1793,12 @@ impl HasLocation for LocationLink {
     }
 }
 
-impl UnmarshalerFrom for LocationLink {
-    // Go: (s *LocationLink) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"originSelectionRange\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"targetUri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"targetRange\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"targetSelectionRange\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.origin_selection_range),
-            1 => json_unmarshal_decode(dec, &mut self.target_uri),
-            2 => json_unmarshal_decode(dec, &mut self.target_range),
-            _ => json_unmarshal_decode(dec, &mut self.target_selection_range),
-        })
-    }
-}
-
-impl MarshalerTo for LocationLink {
-    // PORT: Go marshals LocationLink with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "originSelectionRange",
-            &self.origin_selection_range,
-        )?;
-        marshal_field(enc, &mut first, "targetUri", &self.target_uri)?;
-        marshal_field(enc, &mut first, "targetRange", &self.target_range)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "targetSelectionRange",
-            &self.target_selection_range,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for LocationLink {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.origin_selection_range.is_none()
-            && self.target_uri.0.is_empty()
-            && self.target_range.is_zero()
-            && self.target_selection_range.is_zero()
-    }
-}
+json_type!(LocationLink: Message {
+    origin_selection_range: "originSelectionRange" OMIT_ZERO | NO_NULL,
+    target_uri: "targetUri" REQUIRED,
+    target_range: "targetRange" REQUIRED,
+    target_selection_range: "targetSelectionRange" REQUIRED,
+});
 
 // A range in a text document expressed as (zero-based) start and end positions.
 //
@@ -4795,46 +1820,10 @@ pub struct Range {
     pub end: Position,
 }
 
-impl UnmarshalerFrom for Range {
-    // Go: (s *Range) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"start\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"end\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.start),
-            _ => json_unmarshal_decode(dec, &mut self.end),
-        })
-    }
-}
-
-impl MarshalerTo for Range {
-    // PORT: Go marshals Range with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "start", &self.start)?;
-        marshal_field(enc, &mut first, "end", &self.end)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for Range {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.start.is_zero() && self.end.is_zero()
-    }
-}
+json_type!(copy Range: Message {
+    start: "start" REQUIRED,
+    end: "end" REQUIRED,
+});
 
 impl Range {
     // Go: (s *Range) Compare
@@ -4852,128 +1841,34 @@ pub struct ImplementationOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for ImplementationOptions {
-    // Go: (s *ImplementationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for ImplementationOptions {
-    // PORT: Go marshals ImplementationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ImplementationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy ImplementationOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Static registration options to be returned in the initialize
 // request.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct StaticRegistrationOptions {
     // The id used to register the request. The id can be used to deregister
     // the request again. See also Registration#id.
     pub id: Option<String>,
 }
 
-impl UnmarshalerFrom for StaticRegistrationOptions {
-    // Go: (s *StaticRegistrationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"id\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.id),
-        })
-    }
-}
-
-impl MarshalerTo for StaticRegistrationOptions {
-    // PORT: Go marshals StaticRegistrationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "id", &self.id)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for StaticRegistrationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.id.is_none()
-    }
-}
+json_type!(StaticRegistrationOptions: Message {
+    id: "id" OMIT_ZERO | NO_NULL,
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TypeDefinitionOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for TypeDefinitionOptions {
-    // Go: (s *TypeDefinitionOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for TypeDefinitionOptions {
-    // PORT: Go marshals TypeDefinitionOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for TypeDefinitionOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy TypeDefinitionOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // The workspace folder change event.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct WorkspaceFoldersChangeEvent {
     // The array of added workspace folders
     pub added: Vec<Option<WorkspaceFolder>>,
@@ -4982,48 +1877,12 @@ pub struct WorkspaceFoldersChangeEvent {
     pub removed: Vec<Option<WorkspaceFolder>>,
 }
 
-impl UnmarshalerFrom for WorkspaceFoldersChangeEvent {
-    // Go: (s *WorkspaceFoldersChangeEvent) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"added\"",
-                required: true,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"removed\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.added),
-            _ => json_unmarshal_decode(dec, &mut self.removed),
-        })
-    }
-}
+json_type!(WorkspaceFoldersChangeEvent: Message {
+    added: "added" REQUIRED | NO_NULL,
+    removed: "removed" REQUIRED | NO_NULL,
+});
 
-impl MarshalerTo for WorkspaceFoldersChangeEvent {
-    // PORT: Go marshals WorkspaceFoldersChangeEvent with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "added", &self.added)?;
-        marshal_field(enc, &mut first, "removed", &self.removed)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for WorkspaceFoldersChangeEvent {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct ConfigurationItem {
     // The scope to get the configuration section for.
     pub scope_uri: Option<URI>,
@@ -5032,85 +1891,21 @@ pub struct ConfigurationItem {
     pub section: Option<String>,
 }
 
-impl UnmarshalerFrom for ConfigurationItem {
-    // Go: (s *ConfigurationItem) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"scopeUri\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"section\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.scope_uri),
-            _ => json_unmarshal_decode(dec, &mut self.section),
-        })
-    }
-}
-
-impl MarshalerTo for ConfigurationItem {
-    // PORT: Go marshals ConfigurationItem with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "scopeUri", &self.scope_uri)?;
-        marshal_opt_field(enc, &mut first, "section", &self.section)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ConfigurationItem {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.scope_uri.is_none() && self.section.is_none()
-    }
-}
+json_type!(ConfigurationItem: Message {
+    scope_uri: "scopeUri" OMIT_ZERO | NO_NULL,
+    section: "section" OMIT_ZERO | NO_NULL,
+});
 
 // A literal to identify a text document in the client.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextDocumentIdentifier {
     // The text document's uri.
     pub uri: DocumentUri,
 }
 
-impl UnmarshalerFrom for TextDocumentIdentifier {
-    // Go: (s *TextDocumentIdentifier) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"uri\"",
-            required: true,
-            reject_null: false,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.uri),
-        })
-    }
-}
-
-impl MarshalerTo for TextDocumentIdentifier {
-    // PORT: Go marshals TextDocumentIdentifier with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "uri", &self.uri)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for TextDocumentIdentifier {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.uri.0.is_empty()
-    }
-}
+json_type!(TextDocumentIdentifier: Message {
+    uri: "uri" REQUIRED,
+});
 
 // Represents a color in RGBA space.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -5128,189 +1923,39 @@ pub struct Color {
     pub alpha: f64,
 }
 
-impl UnmarshalerFrom for Color {
-    // Go: (s *Color) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"red\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"green\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"blue\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"alpha\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.red),
-            1 => json_unmarshal_decode(dec, &mut self.green),
-            2 => json_unmarshal_decode(dec, &mut self.blue),
-            _ => json_unmarshal_decode(dec, &mut self.alpha),
-        })
-    }
-}
-
-impl MarshalerTo for Color {
-    // PORT: Go marshals Color with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "red", &self.red)?;
-        marshal_field(enc, &mut first, "green", &self.green)?;
-        marshal_field(enc, &mut first, "blue", &self.blue)?;
-        marshal_field(enc, &mut first, "alpha", &self.alpha)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for Color {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.red.to_bits() == 0
-            && self.green.to_bits() == 0
-            && self.blue.to_bits() == 0
-            && self.alpha.to_bits() == 0
-    }
-}
+json_type!(copy Color: Message {
+    red: "red" REQUIRED,
+    green: "green" REQUIRED,
+    blue: "blue" REQUIRED,
+    alpha: "alpha" REQUIRED,
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DocumentColorOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for DocumentColorOptions {
-    // Go: (s *DocumentColorOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentColorOptions {
-    // PORT: Go marshals DocumentColorOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentColorOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy DocumentColorOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FoldingRangeOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for FoldingRangeOptions {
-    // Go: (s *FoldingRangeOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for FoldingRangeOptions {
-    // PORT: Go marshals FoldingRangeOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for FoldingRangeOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy FoldingRangeOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DeclarationOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for DeclarationOptions {
-    // Go: (s *DeclarationOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for DeclarationOptions {
-    // PORT: Go marshals DeclarationOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DeclarationOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy DeclarationOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Position in a text document expressed as zero-based line and character
 // offset. Prior to 3.17 the offsets were always based on a UTF-16 string
@@ -5351,46 +1996,10 @@ pub struct Position {
     pub character: u32,
 }
 
-impl UnmarshalerFrom for Position {
-    // Go: (s *Position) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"line\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"character\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.line),
-            _ => json_unmarshal_decode(dec, &mut self.character),
-        })
-    }
-}
-
-impl MarshalerTo for Position {
-    // PORT: Go marshals Position with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "line", &self.line)?;
-        marshal_field(enc, &mut first, "character", &self.character)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for Position {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.line == 0 && self.character == 0
-    }
-}
+json_type!(copy Position: Message {
+    line: "line" REQUIRED,
+    character: "character" REQUIRED,
+});
 
 impl Position {
     // Go: (s *Position) Compare
@@ -5408,42 +2017,9 @@ pub struct SelectionRangeOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for SelectionRangeOptions {
-    // Go: (s *SelectionRangeOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for SelectionRangeOptions {
-    // PORT: Go marshals SelectionRangeOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SelectionRangeOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy SelectionRangeOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Call hierarchy options used during static registration.
 //
@@ -5453,45 +2029,12 @@ pub struct CallHierarchyOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for CallHierarchyOptions {
-    // Go: (s *CallHierarchyOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for CallHierarchyOptions {
-    // PORT: Go marshals CallHierarchyOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CallHierarchyOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy CallHierarchyOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Since: 3.16.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct SemanticTokensOptions {
     pub work_done_progress: Option<bool>,
 
@@ -5506,71 +2049,15 @@ pub struct SemanticTokensOptions {
     pub full: Option<BooleanOrSemanticTokensFullDelta>,
 }
 
-impl UnmarshalerFrom for SemanticTokensOptions {
-    // Go: (s *SemanticTokensOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"legend\"",
-                required: true,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"range\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"full\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            1 => json_unmarshal_decode(dec, &mut self.legend),
-            2 => json_unmarshal_decode(dec, &mut self.range),
-            _ => json_unmarshal_decode(dec, &mut self.full),
-        })
-    }
-}
-
-impl MarshalerTo for SemanticTokensOptions {
-    // PORT: Go marshals SemanticTokensOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_field(enc, &mut first, "legend", &self.legend)?;
-        marshal_opt_field(enc, &mut first, "range", &self.range)?;
-        marshal_opt_field(enc, &mut first, "full", &self.full)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SemanticTokensOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-            && self.legend.is_none()
-            && self.range.is_none()
-            && self.full.is_none()
-    }
-}
+json_type!(SemanticTokensOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    legend: "legend" REQUIRED | NO_NULL,
+    range: "range" OMIT_ZERO | NO_NULL,
+    full: "full" OMIT_ZERO | NO_NULL,
+});
 
 // Since: 3.16.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct SemanticTokensEdit {
     // The start offset of the edit.
     pub start: u32,
@@ -5582,142 +2069,39 @@ pub struct SemanticTokensEdit {
     pub data: Option<Vec<u32>>,
 }
 
-impl UnmarshalerFrom for SemanticTokensEdit {
-    // Go: (s *SemanticTokensEdit) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"start\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"deleteCount\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"data\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.start),
-            1 => json_unmarshal_decode(dec, &mut self.delete_count),
-            _ => json_unmarshal_decode(dec, &mut self.data),
-        })
-    }
-}
-
-impl MarshalerTo for SemanticTokensEdit {
-    // PORT: Go marshals SemanticTokensEdit with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "start", &self.start)?;
-        marshal_field(enc, &mut first, "deleteCount", &self.delete_count)?;
-        marshal_opt_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for SemanticTokensEdit {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.start == 0 && self.delete_count == 0 && self.data.is_none()
-    }
-}
+json_type!(SemanticTokensEdit: Message {
+    start: "start" REQUIRED,
+    delete_count: "deleteCount" REQUIRED,
+    data: "data" OMIT_ZERO | NO_NULL,
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LinkedEditingRangeOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for LinkedEditingRangeOptions {
-    // Go: (s *LinkedEditingRangeOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for LinkedEditingRangeOptions {
-    // PORT: Go marshals LinkedEditingRangeOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for LinkedEditingRangeOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy LinkedEditingRangeOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Represents information on a file/folder create.
 //
 // Since: 3.16.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct FileCreate {
     // A URI for the location of the file/folder being created.
     pub uri: DocumentUri,
 }
 
-impl UnmarshalerFrom for FileCreate {
-    // Go: (s *FileCreate) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"uri\"",
-            required: true,
-            reject_null: false,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.uri),
-        })
-    }
-}
-
-impl MarshalerTo for FileCreate {
-    // PORT: Go marshals FileCreate with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "uri", &self.uri)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for FileCreate {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.uri.0.is_empty()
-    }
-}
+json_type!(FileCreate: Message {
+    uri: "uri" REQUIRED,
+});
 
 // Describes textual changes on a text document. A TextDocumentEdit describes all changes
 // on a document version Si and after they are applied move the document to version Si+1.
 // So the creator of a TextDocumentEdit doesn't need to sort the array of edits or do any
 // kind of ordering. However the edits must be non overlapping.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextDocumentEdit {
     // The text document to change.
     pub text_document: OptionalVersionedTextDocumentIdentifier,
@@ -5732,49 +2116,13 @@ pub struct TextDocumentEdit {
     pub edits: Vec<TextEditOrAnnotatedTextEditOrSnippetTextEdit>,
 }
 
-impl UnmarshalerFrom for TextDocumentEdit {
-    // Go: (s *TextDocumentEdit) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"textDocument\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"edits\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.text_document),
-            _ => json_unmarshal_decode(dec, &mut self.edits),
-        })
-    }
-}
-
-impl MarshalerTo for TextDocumentEdit {
-    // PORT: Go marshals TextDocumentEdit with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "textDocument", &self.text_document)?;
-        marshal_field(enc, &mut first, "edits", &self.edits)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for TextDocumentEdit {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.text_document.is_zero() && self.edits.is_empty()
-    }
-}
+json_type!(TextDocumentEdit: Message {
+    text_document: "textDocument" REQUIRED,
+    edits: "edits" REQUIRED | NO_NULL,
+});
 
 // Create file operation.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct CreateFile {
     // A create
     pub kind: StringLiteralCreate,
@@ -5791,66 +2139,15 @@ pub struct CreateFile {
     pub options: Option<CreateFileOptions>,
 }
 
-impl UnmarshalerFrom for CreateFile {
-    // Go: (s *CreateFile) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"annotationId\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"uri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"options\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            1 => json_unmarshal_decode(dec, &mut self.annotation_id),
-            2 => json_unmarshal_decode(dec, &mut self.uri),
-            _ => json_unmarshal_decode(dec, &mut self.options),
-        })
-    }
-}
-
-impl MarshalerTo for CreateFile {
-    // PORT: Go marshals CreateFile with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "annotationId", &self.annotation_id)?;
-        marshal_field(enc, &mut first, "uri", &self.uri)?;
-        marshal_opt_field(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for CreateFile {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero()
-            && self.annotation_id.is_none()
-            && self.uri.0.is_empty()
-            && self.options.is_none()
-    }
-}
+json_type!(CreateFile: Message {
+    kind: "kind" REQUIRED,
+    annotation_id: "annotationId" OMIT_ZERO | NO_NULL,
+    uri: "uri" REQUIRED,
+    options: "options" OMIT_ZERO | NO_NULL,
+});
 
 // Rename file operation
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct RenameFile {
     // A rename
     pub kind: StringLiteralRename,
@@ -5870,74 +2167,16 @@ pub struct RenameFile {
     pub options: Option<RenameFileOptions>,
 }
 
-impl UnmarshalerFrom for RenameFile {
-    // Go: (s *RenameFile) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"annotationId\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"oldUri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"newUri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"options\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            1 => json_unmarshal_decode(dec, &mut self.annotation_id),
-            2 => json_unmarshal_decode(dec, &mut self.old_uri),
-            3 => json_unmarshal_decode(dec, &mut self.new_uri),
-            _ => json_unmarshal_decode(dec, &mut self.options),
-        })
-    }
-}
-
-impl MarshalerTo for RenameFile {
-    // PORT: Go marshals RenameFile with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "annotationId", &self.annotation_id)?;
-        marshal_field(enc, &mut first, "oldUri", &self.old_uri)?;
-        marshal_field(enc, &mut first, "newUri", &self.new_uri)?;
-        marshal_opt_field(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for RenameFile {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero()
-            && self.annotation_id.is_none()
-            && self.old_uri.0.is_empty()
-            && self.new_uri.0.is_empty()
-            && self.options.is_none()
-    }
-}
+json_type!(RenameFile: Message {
+    kind: "kind" REQUIRED,
+    annotation_id: "annotationId" OMIT_ZERO | NO_NULL,
+    old_uri: "oldUri" REQUIRED,
+    new_uri: "newUri" REQUIRED,
+    options: "options" OMIT_ZERO | NO_NULL,
+});
 
 // Delete file operation
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DeleteFile {
     // A delete
     pub kind: StringLiteralDelete,
@@ -5954,68 +2193,17 @@ pub struct DeleteFile {
     pub options: Option<DeleteFileOptions>,
 }
 
-impl UnmarshalerFrom for DeleteFile {
-    // Go: (s *DeleteFile) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"annotationId\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"uri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"options\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            1 => json_unmarshal_decode(dec, &mut self.annotation_id),
-            2 => json_unmarshal_decode(dec, &mut self.uri),
-            _ => json_unmarshal_decode(dec, &mut self.options),
-        })
-    }
-}
-
-impl MarshalerTo for DeleteFile {
-    // PORT: Go marshals DeleteFile with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "annotationId", &self.annotation_id)?;
-        marshal_field(enc, &mut first, "uri", &self.uri)?;
-        marshal_opt_field(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DeleteFile {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero()
-            && self.annotation_id.is_none()
-            && self.uri.0.is_empty()
-            && self.options.is_none()
-    }
-}
+json_type!(DeleteFile: Message {
+    kind: "kind" REQUIRED,
+    annotation_id: "annotationId" OMIT_ZERO | NO_NULL,
+    uri: "uri" REQUIRED,
+    options: "options" OMIT_ZERO | NO_NULL,
+});
 
 // Additional information that describes document changes.
 //
 // Since: 3.16.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct ChangeAnnotation {
     // A human-readable string describing the actual change. The string
     // is rendered prominent in the user interface.
@@ -6030,64 +2218,17 @@ pub struct ChangeAnnotation {
     pub description: Option<String>,
 }
 
-impl UnmarshalerFrom for ChangeAnnotation {
-    // Go: (s *ChangeAnnotation) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"label\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"needsConfirmation\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"description\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.label),
-            1 => json_unmarshal_decode(dec, &mut self.needs_confirmation),
-            _ => json_unmarshal_decode(dec, &mut self.description),
-        })
-    }
-}
-
-impl MarshalerTo for ChangeAnnotation {
-    // PORT: Go marshals ChangeAnnotation with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "label", &self.label)?;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "needsConfirmation",
-            &self.needs_confirmation,
-        )?;
-        marshal_opt_field(enc, &mut first, "description", &self.description)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for ChangeAnnotation {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.label.is_empty() && self.needs_confirmation.is_none() && self.description.is_none()
-    }
-}
+json_type!(ChangeAnnotation: Message {
+    label: "label" REQUIRED,
+    needs_confirmation: "needsConfirmation" OMIT_ZERO | NO_NULL,
+    description: "description" OMIT_ZERO | NO_NULL,
+});
 
 // A filter to describe in which file operation requests or notifications
 // the server is interested in receiving.
 //
 // Since: 3.16.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct FileOperationFilter {
     // A Uri scheme like `file` or `untitled`.
     pub scheme: Option<String>,
@@ -6096,51 +2237,15 @@ pub struct FileOperationFilter {
     pub pattern: Option<FileOperationPattern>,
 }
 
-impl UnmarshalerFrom for FileOperationFilter {
-    // Go: (s *FileOperationFilter) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"scheme\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"pattern\"",
-                required: true,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.scheme),
-            _ => json_unmarshal_decode(dec, &mut self.pattern),
-        })
-    }
-}
-
-impl MarshalerTo for FileOperationFilter {
-    // PORT: Go marshals FileOperationFilter with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "scheme", &self.scheme)?;
-        marshal_field(enc, &mut first, "pattern", &self.pattern)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for FileOperationFilter {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.scheme.is_none() && self.pattern.is_none()
-    }
-}
+json_type!(FileOperationFilter: Message {
+    scheme: "scheme" OMIT_ZERO | NO_NULL,
+    pattern: "pattern" REQUIRED | NO_NULL,
+});
 
 // Represents information on a file/folder rename.
 //
 // Since: 3.16.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct FileRename {
     // A URI for the original location of the file/folder being renamed.
     pub old_uri: DocumentUri,
@@ -6149,129 +2254,32 @@ pub struct FileRename {
     pub new_uri: DocumentUri,
 }
 
-impl UnmarshalerFrom for FileRename {
-    // Go: (s *FileRename) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"oldUri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"newUri\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.old_uri),
-            _ => json_unmarshal_decode(dec, &mut self.new_uri),
-        })
-    }
-}
-
-impl MarshalerTo for FileRename {
-    // PORT: Go marshals FileRename with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "oldUri", &self.old_uri)?;
-        marshal_field(enc, &mut first, "newUri", &self.new_uri)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for FileRename {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.old_uri.0.is_empty() && self.new_uri.0.is_empty()
-    }
-}
+json_type!(FileRename: Message {
+    old_uri: "oldUri" REQUIRED,
+    new_uri: "newUri" REQUIRED,
+});
 
 // Represents information on a file/folder delete.
 //
 // Since: 3.16.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct FileDelete {
     // A URI for the location of the file/folder being deleted.
     pub uri: DocumentUri,
 }
 
-impl UnmarshalerFrom for FileDelete {
-    // Go: (s *FileDelete) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"uri\"",
-            required: true,
-            reject_null: false,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.uri),
-        })
-    }
-}
-
-impl MarshalerTo for FileDelete {
-    // PORT: Go marshals FileDelete with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "uri", &self.uri)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for FileDelete {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.uri.0.is_empty()
-    }
-}
+json_type!(FileDelete: Message {
+    uri: "uri" REQUIRED,
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MonikerOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for MonikerOptions {
-    // Go: (s *MonikerOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for MonikerOptions {
-    // PORT: Go marshals MonikerOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for MonikerOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy MonikerOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Type hierarchy options used during static registration.
 //
@@ -6281,42 +2289,9 @@ pub struct TypeHierarchyOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for TypeHierarchyOptions {
-    // Go: (s *TypeHierarchyOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for TypeHierarchyOptions {
-    // PORT: Go marshals TypeHierarchyOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for TypeHierarchyOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy TypeHierarchyOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // Since: 3.17.0
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -6329,51 +2304,15 @@ pub struct InlineValueContext {
     pub stopped_location: Range,
 }
 
-impl UnmarshalerFrom for InlineValueContext {
-    // Go: (s *InlineValueContext) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"frameId\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"stoppedLocation\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.frame_id),
-            _ => json_unmarshal_decode(dec, &mut self.stopped_location),
-        })
-    }
-}
-
-impl MarshalerTo for InlineValueContext {
-    // PORT: Go marshals InlineValueContext with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "frameId", &self.frame_id)?;
-        marshal_field(enc, &mut first, "stoppedLocation", &self.stopped_location)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for InlineValueContext {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.frame_id == 0 && self.stopped_location.is_zero()
-    }
-}
+json_type!(copy InlineValueContext: Message {
+    frame_id: "frameId" REQUIRED,
+    stopped_location: "stoppedLocation" REQUIRED,
+});
 
 // Returns inline value information as the complete text to be shown.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct InlineValueText {
     // The document range for which the inline value applies.
     pub range: Range,
@@ -6382,46 +2321,10 @@ pub struct InlineValueText {
     pub text: String,
 }
 
-impl UnmarshalerFrom for InlineValueText {
-    // Go: (s *InlineValueText) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"text\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.range),
-            _ => json_unmarshal_decode(dec, &mut self.text),
-        })
-    }
-}
-
-impl MarshalerTo for InlineValueText {
-    // PORT: Go marshals InlineValueText with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_field(enc, &mut first, "text", &self.text)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for InlineValueText {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.range.is_zero() && self.text.is_empty()
-    }
-}
+json_type!(InlineValueText: Message {
+    range: "range" REQUIRED,
+    text: "text" REQUIRED,
+});
 
 // To compute inline value through a variable lookup.
 //
@@ -6432,7 +2335,7 @@ impl IsZero for InlineValueText {
 // of the extracted name.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct InlineValueVariableLookup {
     // The document range for which the inline value applies.
     //
@@ -6447,58 +2350,11 @@ pub struct InlineValueVariableLookup {
     pub case_sensitive_lookup: bool,
 }
 
-impl UnmarshalerFrom for InlineValueVariableLookup {
-    // Go: (s *InlineValueVariableLookup) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"variableName\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"caseSensitiveLookup\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.range),
-            1 => json_unmarshal_decode(dec, &mut self.variable_name),
-            _ => json_unmarshal_decode(dec, &mut self.case_sensitive_lookup),
-        })
-    }
-}
-
-impl MarshalerTo for InlineValueVariableLookup {
-    // PORT: Go marshals InlineValueVariableLookup with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_opt_field(enc, &mut first, "variableName", &self.variable_name)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "caseSensitiveLookup",
-            &self.case_sensitive_lookup,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for InlineValueVariableLookup {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.range.is_zero() && self.variable_name.is_none() && !self.case_sensitive_lookup
-    }
-}
+json_type!(InlineValueVariableLookup: Message {
+    range: "range" REQUIRED,
+    variable_name: "variableName" OMIT_ZERO | NO_NULL,
+    case_sensitive_lookup: "caseSensitiveLookup" REQUIRED,
+});
 
 // To compute an inline value through an expression evaluation.
 //
@@ -6509,7 +2365,7 @@ impl IsZero for InlineValueVariableLookup {
 // the extracted expression.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct InlineValueEvaluatableExpression {
     // The document range for which the inline value applies.
     //
@@ -6521,46 +2377,10 @@ pub struct InlineValueEvaluatableExpression {
     pub expression: Option<String>,
 }
 
-impl UnmarshalerFrom for InlineValueEvaluatableExpression {
-    // Go: (s *InlineValueEvaluatableExpression) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"range\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"expression\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.range),
-            _ => json_unmarshal_decode(dec, &mut self.expression),
-        })
-    }
-}
-
-impl MarshalerTo for InlineValueEvaluatableExpression {
-    // PORT: Go marshals InlineValueEvaluatableExpression with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "range", &self.range)?;
-        marshal_opt_field(enc, &mut first, "expression", &self.expression)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for InlineValueEvaluatableExpression {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.range.is_zero() && self.expression.is_none()
-    }
-}
+json_type!(InlineValueEvaluatableExpression: Message {
+    range: "range" REQUIRED,
+    expression: "expression" OMIT_ZERO | NO_NULL,
+});
 
 // Inline value options used during static registration.
 //
@@ -6570,48 +2390,15 @@ pub struct InlineValueOptions {
     pub work_done_progress: Option<bool>,
 }
 
-impl UnmarshalerFrom for InlineValueOptions {
-    // Go: (s *InlineValueOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"workDoneProgress\"",
-            required: false,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.work_done_progress),
-        })
-    }
-}
-
-impl MarshalerTo for InlineValueOptions {
-    // PORT: Go marshals InlineValueOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for InlineValueOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-    }
-}
+json_type!(copy InlineValueOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+});
 
 // An inlay hint label part allows for interactive and composite labels
 // of inlay hints.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct InlayHintLabelPart {
     // The value of this label part.
     pub value: String,
@@ -6641,63 +2428,12 @@ pub struct InlayHintLabelPart {
     pub command: Option<Command>,
 }
 
-impl UnmarshalerFrom for InlayHintLabelPart {
-    // Go: (s *InlayHintLabelPart) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"value\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"tooltip\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"location\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"command\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.value),
-            1 => json_unmarshal_decode(dec, &mut self.tooltip),
-            2 => json_unmarshal_decode(dec, &mut self.location),
-            _ => json_unmarshal_decode(dec, &mut self.command),
-        })
-    }
-}
-
-impl MarshalerTo for InlayHintLabelPart {
-    // PORT: Go marshals InlayHintLabelPart with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "value", &self.value)?;
-        marshal_opt_field(enc, &mut first, "tooltip", &self.tooltip)?;
-        marshal_opt_field(enc, &mut first, "location", &self.location)?;
-        marshal_opt_field(enc, &mut first, "command", &self.command)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for InlayHintLabelPart {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.value.is_empty()
-            && self.tooltip.is_none()
-            && self.location.is_none()
-            && self.command.is_none()
-    }
-}
+json_type!(InlayHintLabelPart: Message {
+    value: "value" REQUIRED,
+    tooltip: "tooltip" OMIT_ZERO | NO_NULL,
+    location: "location" OMIT_ZERO | NO_NULL,
+    command: "command" OMIT_ZERO | NO_NULL,
+});
 
 // A `MarkupContent` literal represents a string value which content is interpreted base on its
 // kind flag. Currently the protocol supports `plaintext` and `markdown` as markup kinds.
@@ -6721,7 +2457,7 @@ impl IsZero for InlayHintLabelPart {
 //
 // *Please Note* that clients might sanitize the return markdown. A client could decide to
 // remove HTML from the markdown to avoid script execution.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct MarkupContent {
     // The type of the Markup
     pub kind: MarkupKind,
@@ -6730,46 +2466,10 @@ pub struct MarkupContent {
     pub value: String,
 }
 
-impl UnmarshalerFrom for MarkupContent {
-    // Go: (s *MarkupContent) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"value\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            _ => json_unmarshal_decode(dec, &mut self.value),
-        })
-    }
-}
-
-impl MarshalerTo for MarkupContent {
-    // PORT: Go marshals MarkupContent with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_field(enc, &mut first, "value", &self.value)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for MarkupContent {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero() && self.value.is_empty()
-    }
-}
+json_type!(MarkupContent: Message {
+    kind: "kind" REQUIRED,
+    value: "value" REQUIRED,
+});
 
 // Inlay hint options used during static registration.
 //
@@ -6783,56 +2483,15 @@ pub struct InlayHintOptions {
     pub resolve_provider: Option<bool>,
 }
 
-impl UnmarshalerFrom for InlayHintOptions {
-    // Go: (s *InlayHintOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"resolveProvider\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            _ => json_unmarshal_decode(dec, &mut self.resolve_provider),
-        })
-    }
-}
-
-impl MarshalerTo for InlayHintOptions {
-    // PORT: Go marshals InlayHintOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "resolveProvider", &self.resolve_provider)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for InlayHintOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none() && self.resolve_provider.is_none()
-    }
-}
+json_type!(copy InlayHintOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    resolve_provider: "resolveProvider" OMIT_ZERO | NO_NULL,
+});
 
 // A full diagnostic report with a set of related documents.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct RelatedFullDocumentDiagnosticReport {
     // A full document diagnostic report.
     pub kind: StringLiteralFull,
@@ -6857,68 +2516,17 @@ pub struct RelatedFullDocumentDiagnosticReport {
     >,
 }
 
-impl UnmarshalerFrom for RelatedFullDocumentDiagnosticReport {
-    // Go: (s *RelatedFullDocumentDiagnosticReport) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"resultId\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"items\"",
-                required: true,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"relatedDocuments\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            1 => json_unmarshal_decode(dec, &mut self.result_id),
-            2 => json_unmarshal_decode(dec, &mut self.items),
-            _ => json_unmarshal_decode(dec, &mut self.related_documents),
-        })
-    }
-}
-
-impl MarshalerTo for RelatedFullDocumentDiagnosticReport {
-    // PORT: Go marshals RelatedFullDocumentDiagnosticReport with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_opt_field(enc, &mut first, "resultId", &self.result_id)?;
-        marshal_field(enc, &mut first, "items", &self.items)?;
-        marshal_opt_field(enc, &mut first, "relatedDocuments", &self.related_documents)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for RelatedFullDocumentDiagnosticReport {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero()
-            && self.result_id.is_none()
-            && self.items.is_empty()
-            && self.related_documents.is_none()
-    }
-}
+json_type!(RelatedFullDocumentDiagnosticReport: Message {
+    kind: "kind" REQUIRED,
+    result_id: "resultId" OMIT_ZERO | NO_NULL,
+    items: "items" REQUIRED | NO_NULL,
+    related_documents: "relatedDocuments" OMIT_ZERO | NO_NULL,
+});
 
 // An unchanged diagnostic report with a set of related documents.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct RelatedUnchangedDocumentDiagnosticReport {
     // A document diagnostic report indicating
     // no changes to the last result. A server can
@@ -6942,99 +2550,29 @@ pub struct RelatedUnchangedDocumentDiagnosticReport {
     >,
 }
 
-impl UnmarshalerFrom for RelatedUnchangedDocumentDiagnosticReport {
-    // Go: (s *RelatedUnchangedDocumentDiagnosticReport) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"kind\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"resultId\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"relatedDocuments\"",
-                required: false,
-                reject_null: true,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.kind),
-            1 => json_unmarshal_decode(dec, &mut self.result_id),
-            _ => json_unmarshal_decode(dec, &mut self.related_documents),
-        })
-    }
-}
-
-impl MarshalerTo for RelatedUnchangedDocumentDiagnosticReport {
-    // PORT: Go marshals RelatedUnchangedDocumentDiagnosticReport with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_field(enc, &mut first, "resultId", &self.result_id)?;
-        marshal_opt_field(enc, &mut first, "relatedDocuments", &self.related_documents)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for RelatedUnchangedDocumentDiagnosticReport {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.kind.is_zero() && self.result_id.is_empty() && self.related_documents.is_none()
-    }
-}
+json_type!(RelatedUnchangedDocumentDiagnosticReport: Message {
+    kind: "kind" REQUIRED,
+    result_id: "resultId" REQUIRED,
+    related_documents: "relatedDocuments" OMIT_ZERO | NO_NULL,
+});
 
 // A partial result for a document diagnostic report.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct DocumentDiagnosticReportPartialResult {
     pub related_documents:
         IndexMap<DocumentUri, FullDocumentDiagnosticReportOrUnchangedDocumentDiagnosticReport>,
 }
 
-impl UnmarshalerFrom for DocumentDiagnosticReportPartialResult {
-    // Go: (s *DocumentDiagnosticReportPartialResult) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[StructureMember {
-            quoted: "\"relatedDocuments\"",
-            required: true,
-            reject_null: true,
-        }];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            _ => json_unmarshal_decode(dec, &mut self.related_documents),
-        })
-    }
-}
-
-impl MarshalerTo for DocumentDiagnosticReportPartialResult {
-    // PORT: Go marshals DocumentDiagnosticReportPartialResult with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "relatedDocuments", &self.related_documents)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DocumentDiagnosticReportPartialResult {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.related_documents.is_empty()
-    }
-}
+json_type!(DocumentDiagnosticReportPartialResult: Message {
+    related_documents: "relatedDocuments" REQUIRED | NO_NULL,
+});
 
 // Diagnostic options.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct DiagnosticOptions {
     pub work_done_progress: Option<bool>,
 
@@ -7052,83 +2590,17 @@ pub struct DiagnosticOptions {
     pub workspace_diagnostics: bool,
 }
 
-impl UnmarshalerFrom for DiagnosticOptions {
-    // Go: (s *DiagnosticOptions) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"workDoneProgress\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"identifier\"",
-                required: false,
-                reject_null: true,
-            },
-            StructureMember {
-                quoted: "\"interFileDependencies\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"workspaceDiagnostics\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.work_done_progress),
-            1 => json_unmarshal_decode(dec, &mut self.identifier),
-            2 => json_unmarshal_decode(dec, &mut self.inter_file_dependencies),
-            _ => json_unmarshal_decode(dec, &mut self.workspace_diagnostics),
-        })
-    }
-}
-
-impl MarshalerTo for DiagnosticOptions {
-    // PORT: Go marshals DiagnosticOptions with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(
-            enc,
-            &mut first,
-            "workDoneProgress",
-            &self.work_done_progress,
-        )?;
-        marshal_opt_field(enc, &mut first, "identifier", &self.identifier)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "interFileDependencies",
-            &self.inter_file_dependencies,
-        )?;
-        marshal_field(
-            enc,
-            &mut first,
-            "workspaceDiagnostics",
-            &self.workspace_diagnostics,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for DiagnosticOptions {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.work_done_progress.is_none()
-            && self.identifier.is_none()
-            && !self.inter_file_dependencies
-            && !self.workspace_diagnostics
-    }
-}
+json_type!(DiagnosticOptions: Message {
+    work_done_progress: "workDoneProgress" OMIT_ZERO | NO_NULL,
+    identifier: "identifier" OMIT_ZERO | NO_NULL,
+    inter_file_dependencies: "interFileDependencies" REQUIRED,
+    workspace_diagnostics: "workspaceDiagnostics" REQUIRED,
+});
 
 // A previous result id in a workspace pull request.
 //
 // Since: 3.17.0
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct PreviousResultId {
     // The URI for which the client knowns a
     // result id.
@@ -7138,50 +2610,14 @@ pub struct PreviousResultId {
     pub value: String,
 }
 
-impl UnmarshalerFrom for PreviousResultId {
-    // Go: (s *PreviousResultId) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"uri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"value\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.uri),
-            _ => json_unmarshal_decode(dec, &mut self.value),
-        })
-    }
-}
-
-impl MarshalerTo for PreviousResultId {
-    // PORT: Go marshals PreviousResultId with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "uri", &self.uri)?;
-        marshal_field(enc, &mut first, "value", &self.value)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for PreviousResultId {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.uri.0.is_empty() && self.value.is_empty()
-    }
-}
+json_type!(PreviousResultId: Message {
+    uri: "uri" REQUIRED,
+    value: "value" REQUIRED,
+});
 
 // An item to transfer a text document from the client to the
 // server.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextDocumentItem {
     // The text document's uri.
     pub uri: DocumentUri,
@@ -7197,60 +2633,9 @@ pub struct TextDocumentItem {
     pub text: String,
 }
 
-impl UnmarshalerFrom for TextDocumentItem {
-    // Go: (s *TextDocumentItem) UnmarshalJSONFrom
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        const MEMBERS: &[StructureMember] = &[
-            StructureMember {
-                quoted: "\"uri\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"languageId\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"version\"",
-                required: true,
-                reject_null: false,
-            },
-            StructureMember {
-                quoted: "\"text\"",
-                required: true,
-                reject_null: false,
-            },
-        ];
-        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {
-            0 => json_unmarshal_decode(dec, &mut self.uri),
-            1 => json_unmarshal_decode(dec, &mut self.language_id),
-            2 => json_unmarshal_decode(dec, &mut self.version),
-            _ => json_unmarshal_decode(dec, &mut self.text),
-        })
-    }
-}
-
-impl MarshalerTo for TextDocumentItem {
-    // PORT: Go marshals TextDocumentItem with the JSON v2 default struct arshaler.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "uri", &self.uri)?;
-        marshal_field(enc, &mut first, "languageId", &self.language_id)?;
-        marshal_field(enc, &mut first, "version", &self.version)?;
-        marshal_field(enc, &mut first, "text", &self.text)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl IsZero for TextDocumentItem {
-    // PORT: Go reflect.Value.IsZero (omitzero).
-    fn is_zero(&self) -> bool {
-        self.uri.0.is_empty()
-            && self.language_id.is_zero()
-            && self.version == 0
-            && self.text.is_empty()
-    }
-}
+json_type!(TextDocumentItem: Message {
+    uri: "uri" REQUIRED,
+    language_id: "languageId" REQUIRED,
+    version: "version" REQUIRED,
+    text: "text" REQUIRED,
+});

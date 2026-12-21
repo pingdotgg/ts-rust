@@ -1,8 +1,5 @@
 //! Go `cmd/tsc/isprocessalive_other.go` (`//go:build !unix && !windows`;
-//! the module is declared under `#[cfg(not(unix))]`).
-//!
-//! PORT: Go `isprocessalive_windows.go` is not ported (plan: deferred), so
-//! Windows uses this file too.
+//! the module is declared under the same condition).
 
 use crate::cmd::tsgo::prelude::*;
 

@@ -2,13 +2,14 @@
 
 use crate::prelude::*;
 
-use crate::frontend::json::{JsonDecoder, JsonError, JsonToken, UnmarshalerFrom, json_unmarshal};
+use crate::frontend::json::json_unmarshal;
 use crate::frontend::scanner::scanner_p1::utf8_decode_rune_in_string;
 use crate::frontend::tspath;
 use crate::gostd;
 use crate::sourcemap::decoder::{MISSING_SOURCE, decode_mappings};
 use crate::sourcemap::generator::{NameIndex, RawSourceMap, SourceIndex};
 use crate::sourcemap::lineinfo::ECMALineInfo;
+use goport_util::json_struct;
 
 // Go: sourcemap/source_mapper.go:17 Host
 // PORT: Go `*ECMALineInfo` results are `Option<Rc<ECMALineInfo>>` (nil is
@@ -20,7 +21,7 @@ pub trait Host {
     fn read_file(&self, file_name: &str) -> (String, bool);
 }
 
-// Go: sourcemap/source_mapper.go:23 MappedPosition
+// Go: sourcemap/source_mapper.go:24 MappedPosition
 // Similar to `Mapping`, but position-based.
 // PORT: Go `int` positions are `i32`. Go keeps `[]*MappedPosition`; the
 // values are never shared after they are made, so they are stored by value.
@@ -32,11 +33,11 @@ pub struct MappedPosition {
     name_index: NameIndex,
 }
 
-// Go: sourcemap/source_mapper.go:30 missingPosition
+// Go: sourcemap/source_mapper.go:32 missingPosition
 const MISSING_POSITION: i32 = -1;
 
 impl MappedPosition {
-    // Go: sourcemap/source_mapper.go:34 isSourceMappedPosition
+    // Go: sourcemap/source_mapper.go:35 isSourceMappedPosition
     fn is_source_mapped_position(&self) -> bool {
         self.source_index != MISSING_SOURCE && self.source_position != MISSING_POSITION
     }
@@ -64,7 +65,6 @@ pub struct DocumentPositionMapper {
     generated_absolute_file_path: String,
 
     generated_mappings: Vec<MappedPosition>,
-    source_mappings: FxHashMap<SourceIndex, Vec<SourceMappedPosition>>,
 }
 
 // Go: sourcemap/source_mapper.go:56 createDocumentPositionMapper
@@ -248,7 +248,6 @@ fn create_document_position_mapper(
         source_mappings_by_path,
         generated_absolute_file_path,
         generated_mappings,
-        source_mappings,
     }))
 }
 
@@ -260,38 +259,9 @@ fn try_resolve_source_map_path(path: &str, directory: &str) -> Option<String> {
         return None;
     }
     if tspath::path_is_absolute(path) {
-        return try_rooted_path_from_absolute(path);
+        return tspath::try_rooted_path_from_absolute(path);
     }
-    try_rooted_path_from_absolute(&tspath::combine_paths(directory, &[path]))
-}
-
-// Go: tspath/rooted_path.go:58 TryRootedPathFromAbsolute (ts#64159)
-// PORT: Go TryRootedFilePathFromAbsolute (:134) only gives the result file
-// intent, so it is this function. The tspath owner can move it to tspath.
-fn try_rooted_path_from_absolute(path: &str) -> Option<String> {
-    if has_rooted_url_suffix(path) || !tspath::path_is_absolute(path) {
-        return None;
-    }
-    // Go: tspath/rooted_path.go:65 ensureRootedPathRootSeparator
-    let mut normalized = tspath::get_normalized_absolute_path(path, "");
-    if tspath::get_root_length(&normalized) == normalized.len()
-        && !tspath::has_trailing_directory_separator(&normalized)
-    {
-        normalized.push('/');
-    }
-    Some(normalized)
-}
-
-// Go: tspath/rooted_path.go:106 hasRootedURLSuffix (ts#64159)
-// A URL root with a query or a fragment after its scheme.
-fn has_rooted_url_suffix(path: &str) -> bool {
-    // Go: tspath/rooted_path.go:114 hasURLRoot
-    let has_url_root = tspath::get_encoded_root_length(path) < 0 && path.contains("://");
-    if !has_url_root {
-        return false;
-    }
-    let after_scheme = path.split_once("://").map_or("", |(_, rest)| rest);
-    after_scheme.contains(['?', '#'])
+    tspath::try_rooted_path_from_absolute(&tspath::combine_paths(directory, &[path]))
 }
 
 // Go: tspath/pathkey.go:43 CaseSensitivity.PathKey (ts#64159)
@@ -490,52 +460,15 @@ struct RawSourceMapJson {
     sources_content: Option<Vec<Option<String>>>,
 }
 
-impl UnmarshalerFrom for RawSourceMapJson {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let tok = dec.read_token()?;
-        match tok {
-            JsonToken::Null => {
-                *self = RawSourceMapJson::default();
-                Ok(())
-            }
-            JsonToken::BeginObject => {
-                while dec.peek_kind() != b'}' {
-                    let JsonToken::String(name) = dec.read_token()? else {
-                        return Err(JsonError {
-                            message: "object member name must be a string".to_string(),
-                        });
-                    };
-                    match name.as_str() {
-                        "version" => self.version.unmarshal_json_from(dec)?,
-                        "file" => self.file.unmarshal_json_from(dec)?,
-                        "sourceRoot" => self.source_root.unmarshal_json_from(dec)?,
-                        "sources" => self.sources.unmarshal_json_from(dec)?,
-                        "names" => self.names.unmarshal_json_from(dec)?,
-                        "mappings" => self.mappings.unmarshal_json_from(dec)?,
-                        "sourcesContent" => self.sources_content.unmarshal_json_from(dec)?,
-                        // Skip unknown value since we have no place to store it.
-                        _ => dec.skip_value()?,
-                    }
-                }
-                dec.read_token()?;
-                Ok(())
-            }
-            _ => {
-                // Go `newUnmarshalErrorAfterWithSkipping`.
-                if tok == JsonToken::BeginArray {
-                    while dec.peek_kind() != b']' {
-                        dec.skip_value()?;
-                    }
-                    dec.read_token()?;
-                }
-                Err(JsonError {
-                    message: "cannot unmarshal JSON value into Go sourcemap.rawSourceMapJSON"
-                        .to_string(),
-                })
-            }
-        }
-    }
-}
+json_struct!("sourcemap" "rawSourceMapJSON" RawSourceMapJson {
+    version: "version" plain,
+    file: "file" plain,
+    source_root: "sourceRoot" plain,
+    sources: "sources" plain,
+    names: "names" plain,
+    mappings: "mappings" plain,
+    sources_content: "sourcesContent" plain,
+});
 
 // Go: sourcemap/source_mapper.go:331 tryParseRawSourceMap
 fn try_parse_raw_source_map(contents: &str) -> Option<ParsedRawSourceMap> {
@@ -578,7 +511,7 @@ fn try_get_source_mapping_url(host: &dyn Host, file_name: &str) -> String {
     crate::sourcemap::util::try_get_source_mapping_url(line_info.as_deref())
 }
 
-// Go: sourcemap/source_mapper.go:290 tryParseBase64Url
+// Go: sourcemap/source_mapper.go:379 tryParseBase64Url
 // Equivalent to /^data:(?:application\/json;(?:charset=[uU][tT][fF]-8;)?base64,([A-Za-z0-9+/=]+)$)?/
 fn try_parse_base64_url(url: &str) -> (&str, bool) {
     let Some(mut url) = url.strip_prefix("data:") else {
@@ -589,15 +522,15 @@ fn try_parse_base64_url(url: &str) -> (&str, bool) {
     };
     url = rest;
     if let Some(rest) = url.strip_prefix("charset=") {
-        url = rest;
-        // PORT: Go slices `url[:len("utf-8;")]` by byte (it panics on a shorter
-        // url, as this does) and compares with `strings.EqualFold`. No
-        // non-ASCII rune folds to these ASCII bytes, so an ASCII
-        // case-insensitive byte compare gives the same result.
-        if !url.as_bytes()[.."utf-8;".len()].eq_ignore_ascii_case(b"utf-8;") {
+        const UTF8_CHARSET: &str = "utf-8;";
+        // PORT: Go compares with `strings.EqualFold`. No non-ASCII rune folds
+        // to these ASCII bytes, so an ASCII case-insensitive compare gives the
+        // same result. `get` is None for a shorter url.
+        let charset = rest.get(..UTF8_CHARSET.len());
+        if !charset.is_some_and(|charset| charset.eq_ignore_ascii_case(UTF8_CHARSET)) {
             return ("", true);
         }
-        url = &url["utf-8;".len()..];
+        url = &rest[UTF8_CHARSET.len()..];
     }
     let Some(rest) = url.strip_prefix("base64,") else {
         return ("", true);
@@ -611,7 +544,7 @@ fn try_parse_base64_url(url: &str) -> (&str, bool) {
     (url, true)
 }
 
-// Go: scanner/scanner.go:2741 ComputePositionOfLineAndUTF16Character
+// Go: scanner/scanner.go:2821 ComputePositionOfLineAndUTF16Character
 // ComputePositionOfLineAndUTF16Character converts a line and UTF-16 character offset
 // back to a byte position. The character parameter is measured in UTF-16 code units.
 // It scans from the line start to correctly handle multi-byte characters.
@@ -701,7 +634,7 @@ fn utf16_rune_len(r: i32) -> i32 {
     }
 }
 
-// Go: core/core.go:847 DeduplicateSorted
+// Go: core/core.go:861 DeduplicateSorted
 // PORT: Go package `core`; not ported elsewhere in the crate.
 fn deduplicate_sorted<T: Copy>(slice: Vec<T>, is_equal: impl Fn(&T, &T) -> bool) -> Vec<T> {
     if slice.is_empty() {
@@ -1116,6 +1049,63 @@ mod tests {
             "declare const value: number;\n//# sourceMappingURL=https://example.com/out.d.ts.map?version=1",
         )]);
         assert!(get_document_position_mapper(&host, GENERATED_FILE).is_none());
+    }
+
+    // Go: sourcemap/source_mapper_test.go:290 TestTryParseBase64Url
+    #[test]
+    fn test_try_parse_base64_url() {
+        for (url, payload, matched) in [
+            ("out.d.ts.map", "", false),
+            ("data:", "", true),
+            ("data:text/plain;base64,e30=", "", true),
+            ("data:application/json;charset=", "", true),
+            ("data:application/json;charset=x", "", true),
+            ("data:application/json;charset=ut", "", true),
+            ("data:application/json;charset=utf", "", true),
+            ("data:application/json;charset=utf-", "", true),
+            ("data:application/json;charset=utf-8", "", true),
+            ("data:application/json;charset=utf-8;", "", true),
+            ("data:application/json;charset=ascii;base64,e30=", "", true),
+            ("data:application/json;charset=utf-8;base64,e30=!", "", true),
+            ("data:application/json;base64,e30=", "e30=", true),
+            (
+                "data:application/json;charset=utf-8;base64,e30=",
+                "e30=",
+                true,
+            ),
+            (
+                "data:application/json;charset=UtF-8;base64,e30=",
+                "e30=",
+                true,
+            ),
+        ] {
+            assert_eq!(try_parse_base64_url(url), (payload, matched), "{url}");
+        }
+    }
+
+    // Go: sourcemap/source_mapper_test.go:323 TestSourceMapperSkipsMalformedDataURL
+    #[test]
+    fn test_source_mapper_skips_malformed_data_url() {
+        const GENERATED_FILE: &str = "/project/out/out.d.ts";
+        let mut host = SourceMapperTestHost::new(&[
+            (
+                GENERATED_FILE,
+                "declare const value: number;\n//# sourceMappingURL=data:application/json;charset=x",
+            ),
+            ("/project/out/src.ts", "export const value = 0;"),
+        ]);
+        assert!(get_document_position_mapper(&host, GENERATED_FILE).is_none());
+
+        host.files.insert(
+            format!("{GENERATED_FILE}.map"),
+            r#"{"version":3,"file":"out.d.ts","sources":["src.ts"],"names":[],"mappings":"AAAA"}"#
+                .to_string(),
+        );
+        let mapper = get_document_position_mapper(&host, GENERATED_FILE).expect("mapper");
+        assert_eq!(
+            source_position(&mapper, pos(GENERATED_FILE, 0)),
+            Some(pos("/project/out/src.ts", 0))
+        );
     }
 
     // No Go test: ts#64159 tryResolveSourceMapPath (source_mapper.go:209). A

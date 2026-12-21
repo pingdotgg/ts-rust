@@ -8,44 +8,27 @@
 //! The server uses the OS file system, so this is a plain `#[test]`, not a
 //! `child_test!`.
 
-use ts_goport::frontend::json::{
-    JsonDecoder, JsonError, UnmarshalerFrom, append_json_quote, json_unmarshal,
-    json_unmarshal_decode,
-};
-use ts_goport::frontend::json_ext::{JsonValue, unmarshal_struct_fields};
+use ts_goport::frontend::json::{append_json_quote, json_unmarshal};
+use ts_goport::frontend::json_ext::JsonValue;
 use ts_goport::jsonrpc;
 use ts_goport::ls::lsconv;
 use ts_goport::lsp::lsproto;
 
 use super::lsptestutil;
 
-// Go: replay_test.go:28 initialArguments
+// Go: replay_test.go:31 initialArguments
 #[derive(Default)]
 struct InitialArguments {
     root_dir_uri_placeholder: String,
     root_dir_placeholder: String,
 }
 
-impl UnmarshalerFrom for InitialArguments {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "initialArguments", |name, dec| {
-            match name {
-                "rootDirUriPlaceholder" => {
-                    json_unmarshal_decode(dec, &mut self.root_dir_uri_placeholder)?
-                }
-                "rootDirPlaceholder" => json_unmarshal_decode(dec, &mut self.root_dir_placeholder)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = InitialArguments::default();
-        }
-        Ok(())
-    }
-}
+goport_util::json_struct!(struct "initialArguments" InitialArguments {
+    root_dir_uri_placeholder: "rootDirUriPlaceholder" plain,
+    root_dir_placeholder: "rootDirPlaceholder" plain,
+});
 
-// Go: replay_test.go:33 rawMessage
+// Go: replay_test.go:36 rawMessage
 #[derive(Clone, Default)]
 struct RawMessage {
     kind: String,
@@ -53,23 +36,9 @@ struct RawMessage {
     params: JsonValue,
 }
 
-impl UnmarshalerFrom for RawMessage {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "rawMessage", |name, dec| {
-            match name {
-                "kind" => json_unmarshal_decode(dec, &mut self.kind)?,
-                "method" => json_unmarshal_decode(dec, &mut self.method)?,
-                "params" => json_unmarshal_decode(dec, &mut self.params)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = RawMessage::default();
-        }
-        Ok(())
-    }
-}
+goport_util::json_struct!(struct "rawMessage" RawMessage {
+    kind: "kind" plain, method: "method" plain, params: "params" plain,
+});
 
 fn flag(name: &str) -> String {
     std::env::var(name).unwrap_or_default()
@@ -79,12 +48,12 @@ fn bool_flag(name: &str) -> bool {
     matches!(flag(name).as_str(), "1" | "true")
 }
 
-// Go: replay_test.go:220 isInitializationMessage
+// Go: replay_test.go:223 isInitializationMessage
 fn is_initialization_message(msg: &RawMessage) -> bool {
     msg.method == "initialize" || msg.method == "initialized"
 }
 
-// Go: replay_test.go:224 isExitMessage
+// Go: replay_test.go:227 isExitMessage
 fn is_exit_message(msg: &RawMessage) -> bool {
     msg.method == "exit" || msg.method == "shutdown"
 }
@@ -140,7 +109,7 @@ fn super_simple_messages(messages: &[RawMessage]) -> Vec<RawMessage> {
     new_messages
 }
 
-// Go: replay_test.go:40 TestReplay
+// Go: replay_test.go:42 TestReplay
 #[test]
 fn test_replay() {
     let replay = flag("TS_GOPORT_REPLAY");
@@ -169,7 +138,7 @@ fn test_replay() {
 
     let mut init_obj = InitialArguments::default();
     json_unmarshal(first_line.as_bytes(), &mut init_obj, &[])
-        .unwrap_or_else(|err| panic!("failed to parse initial arguments: {}", err.message));
+        .unwrap_or_else(|err| panic!("failed to parse initial arguments: {err}"));
     let mut root_dir_placeholder = "@PROJECT_ROOT@".to_string();
     let mut root_dir_uri_placeholder = "@PROJECT_ROOT_URI@".to_string();
     if !init_obj.root_dir_placeholder.is_empty() {
@@ -187,7 +156,7 @@ fn test_replay() {
             .replace(&root_dir_uri_placeholder, &test_dir_uri.0);
         let mut raw_msg = RawMessage::default();
         json_unmarshal(line.as_bytes(), &mut raw_msg, &[])
-            .unwrap_or_else(|err| panic!("failed to parse message: {}", err.message));
+            .unwrap_or_else(|err| panic!("failed to parse message: {err}"));
         messages.push(raw_msg);
     }
 

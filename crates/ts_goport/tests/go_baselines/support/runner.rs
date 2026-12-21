@@ -134,6 +134,7 @@ fn exit_status_text(status: ExitStatus) -> &'static str {
             "ExitStatus:: ProjectReferenceCycle_OutputsSkipped"
         }
         ExitStatus::NotImplemented => "ExitStatus:: NotImplemented",
+        ExitStatus::Cancelled => "ExitStatus:: Cancelled",
     }
 }
 
@@ -158,7 +159,7 @@ impl TscInput {
         command_line_args: &[String],
         notes: &mut RunNotes,
     ) -> Result<ChildRun, String> {
-        baseline_builder.push_str("tsgo ");
+        baseline_builder.push_str("tsc ");
         baseline_builder.push_str(&command_line_args.join(" "));
         baseline_builder.push('\n');
         let result = run_command_in_child(sys, command_line_args)?;
@@ -176,7 +177,7 @@ impl TscInput {
         format!("{}.js", self.sub_scenario.replace(' ', "-"))
     }
 
-    // Go: runner.go:67 run
+    // Go: runner.go:69 run
     // PORT: returns the failures in place of `t.Errorf`. A child without a
     // result stops the input; the baseline so far is still written when
     // local baselines are on, to show where it stopped.
@@ -334,7 +335,7 @@ impl TscInput {
         Ok(())
     }
 
-    // Go: runner.go:184 getBaselineSubFolder
+    // Go: runner.go:186 getBaselineSubFolder
     pub fn get_baseline_sub_folder(&self) -> String {
         let command_name = if self
             .command_line_args
@@ -363,7 +364,7 @@ impl TscInput {
     }
 }
 
-// Go: runner.go:149 getDiffForIncremental
+// Go: runner.go:151 getDiffForIncremental
 fn get_diff_for_incremental(incremental_sys: &TestSys, non_incremental_sys: &TestSys) -> String {
     let mut diff_builder = String::new();
 

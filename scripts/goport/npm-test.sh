@@ -5,26 +5,26 @@
 # usage: npm-test.sh [--name <tsc-rs|@tsc-rs/typescript>] <pkg-dir> <work-dir>
 #   --name      the package set of npm-pack.sh --name (default typescript). tsc-rs: the main package
 #               tsc-rs, bin tsc-rs, platform package @tsc-rs/linux-x64. @tsc-rs/typescript: bin tsc,
-#               the platform package @tsc-rs/linux-x64 installed under Go's name
-#               @typescript/typescript-linux-x64, as the main package's alias installs it.
+#               the platform package @tsc-rs/linux-x64 installed under the name
+#               @tsc-rs/typescript-linux-x64, as the main package's alias installs it.
 #   <pkg-dir>   npm-pack.sh output (the main and the linux-x64 .tgz files)
 #   <work-dir>  made fresh: <work-dir>/proj (the npm project) and <work-dir>/out (tsc output)
 # NPM_TEST_INPUTS=<dir> names the project inputs (default <repo>/target/project-inputs).
 # The install from a registry, under the name typescript, is scripts/goport/npm-alias-test.sh.
 # Checks:
-#   - bin/tsc: the sh and JS polyglot of npm/install.js when the package has the postinstall
-#     (Rust), else Go's JS launcher. bin/tsc and node_modules/.bin/tsc run the platform tsc without
+#   - bin/tsc.js: the sh and JS polyglot of npm/install.js when the package has the postinstall
+#     (Rust), else Go's JS launcher. bin/tsc.js and node_modules/.bin/tsc run the platform tsc without
 #     Node (NODE_OPTIONS that make Node fail to start do not stop them).
 #   - --version, and --listFilesOnly lists the lib files of the platform package's lib dir.
 #   - --locale de gives German messages: the platform package's lib/loc holds the catalogs.
 #   - @tsc-rs/typescript: require("@tsc-rs/typescript").version is the version the tsc reports.
 #   - query and hono, tsc -p <cfg> --outDir <out>: stdout, exit code and the emitted files are the
-#     same for the direct run (platform lib/tsc), node_modules/.bin/tsc, node bin/tsc (a tool that
+#     same for the direct run (platform lib/tsc), node_modules/.bin/tsc, node bin/tsc.js (a tool that
 #     starts the bin with Node) and the JS launcher (node node_modules/typescript/lib/tsc.js, the
 #     fallback when the postinstall did not run).
-#   - the postinstall with a failing chmod leaves no temp file and does not change bin/tsc.
-#   - a bin/tsc whose native tsc path names no file runs Go's launcher with Node.
-#   - the project moved to another dir: .bin/tsc and node bin/tsc still run, with its lib files.
+#   - the postinstall with a failing chmod leaves no temp file and does not change bin/tsc.js.
+#   - a bin/tsc.js whose native tsc path names no file runs Go's launcher with Node.
+#   - the project moved to another dir: .bin/tsc and node bin/tsc.js still run, with its lib files.
 #   - pnpm (when on PATH), with the build approved: the same bin checks in a pnpm project.
 # Prints one line per check and ends with "npm-test: PASS" or "npm-test: FAIL (<n>)".
 set -uo pipefail
@@ -36,7 +36,7 @@ if [[ ${1:-} == --name ]]; then [[ $# -ge 2 ]] || usage; name=$2; shift 2; fi
 case $name in
   typescript) plat=@typescript/typescript-linux-x64 plat_tgz=typescript-typescript-linux-x64 bin=tsc ;;
   tsc-rs) plat=@tsc-rs/linux-x64 plat_tgz=tsc-rs-linux-x64 bin=tsc-rs ;;
-  @tsc-rs/typescript) plat=@typescript/typescript-linux-x64 plat_tgz=tsc-rs-linux-x64 bin=tsc ;;
+  @tsc-rs/typescript) plat=@tsc-rs/typescript-linux-x64 plat_tgz=tsc-rs-linux-x64 bin=tsc ;;
   *) usage ;;
 esac
 [[ $# == 2 ]] || usage
@@ -58,7 +58,7 @@ check() { # check <name> <ok 0|1> [detail]
 }
 nm="$proj/node_modules"
 direct="$nm/$plat/lib/tsc"
-declare -A ways=([direct]="$direct" [npm]="$nm/.bin/$bin" [node]="node $nm/$name/bin/$bin"
+declare -A ways=([direct]="$direct" [npm]="$nm/.bin/$bin" [node]="node $nm/$name/bin/$bin.js"
   [js]="node $nm/$name/lib/tsc.js")
 want=$("$direct" --version)
 native=0
@@ -68,15 +68,15 @@ echo > "$out/a.ts"
 # bins <tag> <node_modules>: the bin checks, for npm-test's npm project and the pnpm project.
 bins() {
   local tag=$1 nm=$2 main lib_dir listed v env=() how=""
-  local b=$nm/$name/bin/$bin
+  local b=$nm/$name/bin/$bin.js
   if ((native)); then
     [[ -f $b && ! -L $b && -x $b && $(sed -n '1p;3p' "$b") == $'#!/bin/sh\nimport "../lib/tsc.js";' ]]
-    check "$tag bin/$bin is the sh and JS polyglot" $? "$(ls -l "$b")"
+    check "$tag bin/$bin.js is the sh and JS polyglot" $? "$(ls -l "$b")"
     # Node fails to start with this NODE_OPTIONS; the native tsc ignores it.
     env=(NODE_OPTIONS=--require=/npm-test/no-node) how=" without Node"
   else
     [[ ! -L $b ]] && head -1 "$b" | grep -q node
-    check "$tag bin/$bin is Go's JS launcher" $?
+    check "$tag bin/$bin.js is Go's JS launcher" $?
   fi
   for x in "$b" "$nm/.bin/$bin"; do
     [[ $(env "${env[@]}" "$x" --version 2>&1) == "$want" ]]
@@ -84,7 +84,7 @@ bins() {
   done
   v=$(node "$b" --version 2>&1)
   [[ $v == "$want" ]]
-  check "$tag node $name/bin/$bin --version: $want" $? "$(grep -m1 Error <<< "$v" || head -1 <<< "$v")"
+  check "$tag node $name/bin/$bin.js --version: $want" $? "$(grep -m1 Error <<< "$v" || head -1 <<< "$v")"
   # The platform package is in the node_modules dir of the main package (npm hoists both; pnpm
   # links both into the main package's .pnpm/<pkg>/node_modules). $name can be scoped.
   main=$(realpath "$nm/$name")
@@ -97,16 +97,16 @@ bins() {
 }
 
 bins npm "$nm"
-# A failed chmod in the postinstall leaves no bin/<bin>.<pid>.tmp and does not change the bin.
+# A failed chmod in the postinstall leaves no bin/<bin>.js.<pid>.tmp and does not change the bin.
 if ((native)); then
-  b=$nm/$name/bin/$bin before=$(sha256sum < "$nm/$name/bin/$bin")
+  b=$nm/$name/bin/$bin.js before=$(sha256sum < "$nm/$name/bin/$bin.js")
   printf '%s\n' 'const fs = require("node:fs");' \
     'fs.chmodSync = () => { throw Object.assign(new Error("EPERM: chmod"), { code: "EPERM" }); };' \
     > "$work/chmod-fails.cjs"
   warn=$(node --require "$work/chmod-fails.cjs" "$nm/$name/lib/install.js" 2>&1)
-  tmps=$(find "$nm/$name/bin" -name "$bin.*.tmp")
+  tmps=$(find "$nm/$name/bin" -name "$bin.js.*.tmp")
   [[ -z $tmps && $(sha256sum < "$b") == "$before" && $warn == *EPERM* ]]
-  check "a failed chmod in the postinstall leaves no temp file and keeps bin/$bin" $? "${tmps:-$warn}"
+  check "a failed chmod in the postinstall leaves no temp file and keeps bin/$bin.js" $? "${tmps:-$warn}"
   # A native path that names no file (pnpm's side-effects cache in another layout): the bin runs
   # Go's launcher with Node.
   cp -p "$b" "$work/bin.keep"

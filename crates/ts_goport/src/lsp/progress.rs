@@ -8,8 +8,8 @@
 use crate::lsp::prelude::*;
 
 use crate::gostd::context::Done;
+use goport_cell::channel::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 // Go: lsp/progress.go:13 progressEvent
@@ -256,7 +256,7 @@ impl ProjectLoadingProgress {
                         loading.insert(text.clone(), count + 1);
                         if token.is_empty() {
                             token_id += 1;
-                            token = format!("tsgo-loading-{token_id}");
+                            token = format!("typescript-loading-{token_id}");
                             begun = false;
                             if self.delay.is_zero() {
                                 delay_fired = true;

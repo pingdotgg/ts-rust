@@ -1,0 +1,335 @@
+Changes to the standard library of Rust 1.100.1 for the wasm module. scripts/wasm/build.sh applies
+them to a copy of its source. Each change has a `ts-rust` comment. They only make the module
+smaller. The memory of a value goes back when the value drops, as without them.
+
+The drop of a list gives only its pointer to the allocator, also when the list is empty. So the
+global allocator must be `Alloc` (goport_cell/src/alloc.rs).
+
+One loop fills a list from an iterator. std has a copy of a faster loop for each iterator that
+knows its length.
+
+Smaller changes: the drop of an `Rc` or an `Arc`, `Vec::new` and the end of a `Ref` are calls, the
+end of a `RefMut` is one store (so there is no `RefMut::map_split`), a plain search for a text in a
+text, no texts for the errors of the system, and thread locals without a destructor.
+
+--- a/alloc/src/raw_vec/mod.rs
++++ b/alloc/src/raw_vec/mod.rs
+@@ -440,6 +440,11 @@
+     /// Frees the memory owned by the `RawVec` *without* trying to drop its contents.
+     fn drop(&mut self) {
+-        // SAFETY: We are in a Drop impl, self.inner will not be used again.
+-        unsafe { self.inner.deallocate(T::LAYOUT) }
++        // ts-rust: only the pointer. The allocator of the module needs no layout, and it does
++        // nothing for the pointer of an empty list (goport_cell/src/alloc.rs). So a list that a
++        // function makes and drops can be in registers.
++        if !T::IS_ZST {
++            // SAFETY: We are in a Drop impl, self.inner will not be used again.
++            unsafe { self.inner.alloc.deallocate(self.inner.non_null(), Layout::new::<u8>()) }
++        }
+     }
+ }
+--- a/alloc/src/rc.rs
++++ b/alloc/src/rc.rs
+@@ -2595,9 +2595,18 @@
+     #[inline]
+     fn drop(&mut self) {
++        // ts-rust: a call is smaller. It gets the pointer, not the address of the pointer, so an
++        // `Rc` that a function makes and drops can be in a register.
++        unsafe { Self::drop_owner(mem::ManuallyDrop::new(ptr::read(self))) }
++    }
++}
++
++impl<T: ?Sized, A: Allocator> Rc<T, A> {
++    #[inline(never)]
++    unsafe fn drop_owner(mut this: mem::ManuallyDrop<Self>) {
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            self.inner().dec_strong();
+-            if self.inner().strong() == 0 {
+-                self.drop_slow();
++            this.inner().dec_strong();
++            if this.inner().strong() == 0 {
++                this.drop_slow();
+             }
+         }
+--- a/alloc/src/string.rs
++++ b/alloc/src/string.rs
+@@ -2780,5 +2780,6 @@
+     #[inline]
+     fn default() -> String {
+-        String::new()
++        // ts-rust: inline, because `mem::take` of a text is hot.
++        String { vec: Vec::default() }
+     }
+ }
+--- a/alloc/src/sync.rs
++++ b/alloc/src/sync.rs
+@@ -2981,8 +2981,16 @@
+     #[inline]
+     fn drop(&mut self) {
++        // ts-rust: see `Rc`.
++        unsafe { Self::drop_owner(mem::ManuallyDrop::new(ptr::read(self))) }
++    }
++}
++
++impl<T: ?Sized, A: Allocator> Arc<T, A> {
++    #[inline(never)]
++    unsafe fn drop_owner(mut this: mem::ManuallyDrop<Self>) {
+         // Because `fetch_sub` is already atomic, we do not need to synchronize
+         // with other threads unless we are going to delete the object. This
+         // same logic applies to the below `fetch_sub` to the `weak` count.
+-        if self.inner().strong.fetch_sub(1, Release) != 1 {
++        if this.inner().strong.fetch_sub(1, Release) != 1 {
+             return;
+         }
+@@ -3016,10 +3024,10 @@
+         // [1]: (www.boost.org/doc/libs/1_55_0/doc/html/atomic/usage_examples.html)
+         // [2]: (https://github.com/rust-lang/rust/pull/41714)
+-        acquire!(self.inner().strong);
++        acquire!(this.inner().strong);
+ 
+         // Make sure we aren't trying to "drop" the shared static for empty slices
+         // used by Default::default.
+         debug_assert!(
+-            !ptr::addr_eq(self.ptr.as_ptr(), &STATIC_INNER_SLICE.inner),
++            !ptr::addr_eq(this.ptr.as_ptr(), &STATIC_INNER_SLICE.inner),
+             "Arcs backed by a static should never reach a strong count of 0. \
+             Likely decrement_strong_count or from_raw were called too many times.",
+@@ -3028,5 +3036,5 @@
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            self.drop_slow();
++            this.drop_slow();
+         }
+     }
+--- a/alloc/src/vec/mod.rs
++++ b/alloc/src/vec/mod.rs
+@@ -463,5 +463,6 @@
+     /// let mut vec: Vec<i32> = Vec::new();
+     /// ```
+-    #[inline]
++    // ts-rust: a call is smaller than the three stores.
++    #[inline(never)]
+     #[rustc_const_stable(feature = "const_vec_new", since = "1.39.0")]
+     #[rustc_diagnostic_item = "vec_new"]
+@@ -4053,26 +4054,9 @@
+     // they have no further optimizations to apply
+     #[cfg(not(no_global_oom_handling))]
+-    fn extend_desugared<I: Iterator<Item = T>>(&mut self, mut iterator: I) {
+-        // This is the case for a general iterator.
+-        //
+-        // This function should be the moral equivalent of:
+-        //
+-        //      for item in iterator {
+-        //          self.push(item);
+-        //      }
+-        while let Some(element) = iterator.next() {
+-            let len = self.len();
+-            if len == self.capacity() {
+-                let (lower, _) = iterator.size_hint();
+-                self.reserve(lower.saturating_add(1));
+-            }
+-            // ignore-tidy-undocumented-unsafe
+-            unsafe {
+-                ptr::write(self.as_mut_ptr().add(len), element);
+-                // Since next() executes user code which can panic we have to bump the length
+-                // after each step.
+-                // NB can't overflow since we would have had to alloc the address space
+-                self.set_len(len + 1);
+-            }
++    fn extend_desugared<I: Iterator<Item = T>>(&mut self, iterator: I) {
++        // ts-rust: `push` is one function for each type of element, and the
++        // loop is small. Every way to fill a list from an iterator ends here.
++        for element in iterator {
++            self.push(element);
+         }
+     }
+@@ -4336,6 +4320,8 @@
+     ///
+     /// The vector will not allocate until elements are pushed onto it.
++    // ts-rust: inline, because `mem::take` of a list is hot.
++    #[inline]
+     fn default() -> Vec<T> {
+-        Vec::new()
++        Vec { buf: RawVec::new(), len: 0 }
+     }
+ }
+--- a/alloc/src/vec/spec_extend.rs
++++ b/alloc/src/vec/spec_extend.rs
+@@ -20,4 +20,5 @@
+ }
+ 
++#[cfg(false)] // ts-rust: see `extend_desugared`.
+ impl<T, I, A: Allocator> SpecExtend<T, I> for Vec<T, A>
+ where
+--- a/alloc/src/vec/spec_from_iter.rs
++++ b/alloc/src/vec/spec_from_iter.rs
+@@ -31,5 +31,8 @@
+ {
+     default fn from_iter(iterator: I) -> Self {
+-        SpecFromIterNested::from_iter(iterator)
++        // ts-rust: see `extend_desugared`.
++        let mut vec = Vec::new();
++        vec.spec_extend(iterator);
++        vec
+     }
+ }
+--- a/core/src/cell.rs
++++ b/core/src/cell.rs
+@@ -1584,5 +1584,6 @@
+ #[rustc_const_unstable(feature = "const_ref_cell", issue = "137844")]
+ const impl Drop for BorrowRef<'_> {
+-    #[inline]
++    // ts-rust: a call is smaller than a load, a subtraction and a store.
++    #[inline(never)]
+     fn drop(&mut self) {
+         let borrow = self.borrow.get();
+@@ -2002,4 +2003,5 @@
+         F: FnOnce(&mut T) -> (&mut U, &mut V),
+     {
++        const { panic!("ts-rust: the end of one half would end the borrow of the other half") }
+         let borrow = orig.borrow.clone();
+         let (a, b) = f(&mut *orig);
+@@ -2054,7 +2056,6 @@
+     #[inline]
+     fn drop(&mut self) {
+-        let borrow = self.borrow.get();
+-        debug_assert!(is_writing(borrow));
+-        self.borrow.replace(borrow + 1);
++        // ts-rust: a `RefMut` is the only one (`map_split`), so its end needs no count.
++        self.borrow.replace(UNUSED);
+     }
+ }
+--- a/core/src/str/pattern.rs
++++ b/core/src/str/pattern.rs
+@@ -1454,4 +1454,63 @@
+ 
+ */
++// ts-rust: a search for the first byte and then a compare, in place of the
++// two-way search. It is less code, and the needles of the compiler are short.
++impl TwoWaySearcher {
++    fn new(_: &[u8], end: usize) -> TwoWaySearcher {
++        TwoWaySearcher {
++            crit_pos: 0,
++            crit_pos_back: 0,
++            period: 0,
++            byteset: 0,
++            position: 0,
++            end,
++            memory: 0,
++            memory_back: 0,
++        }
++    }
++
++    fn next<S: TwoWayStrategy>(&mut self, haystack: &[u8], needle: &[u8], _: bool) -> S::Output {
++        let start = self.position;
++        while let Some(i) = haystack.get(self.position..).and_then(|h| memchr::memchr(needle[0], h))
++        {
++            self.position += i;
++            let found = self.position;
++            if S::use_early_reject() && found != start {
++                return S::rejecting(start, found);
++            }
++            if haystack[found..].starts_with(needle) {
++                self.position += needle.len();
++                return S::matching(found, self.position);
++            }
++            self.position += 1;
++        }
++        self.position = haystack.len();
++        S::rejecting(start, self.position)
++    }
++
++    fn next_back<S: TwoWayStrategy>(
++        &mut self,
++        haystack: &[u8],
++        needle: &[u8],
++        _: bool,
++    ) -> S::Output {
++        let end = self.end;
++        while self.end >= needle.len() {
++            if S::use_early_reject() && self.end != end {
++                return S::rejecting(self.end, end);
++            }
++            if haystack[..self.end].ends_with(needle) {
++                let found = self.end;
++                self.end -= needle.len();
++                return S::matching(self.end, found);
++            }
++            self.end -= 1;
++        }
++        self.end = 0;
++        S::rejecting(0, end)
++    }
++}
++
++#[cfg(false)]
+ impl TwoWaySearcher {
+     fn new(needle: &[u8], end: usize) -> TwoWaySearcher {
+--- a/std/src/sys/io/error/unix.rs
++++ b/std/src/sys/io/error/unix.rs
+@@ -197,36 +197,6 @@
+ #[cfg(any(target_family = "unix", target_os = "wasi"))]
+ pub fn format_error(errno: i32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-    const TMPBUF_SZ: usize = if cfg!(target_os = "wasi") { 1024 } else { 128 };
+-
+-    unsafe extern "C" {
+-        #[cfg_attr(
+-            all(
+-                any(
+-                    target_os = "linux",
+-                    target_os = "hurd",
+-                    target_env = "newlib",
+-                    target_os = "cygwin",
+-                    target_env = "uclibc",
+-                ),
+-                not(target_env = "ohos")
+-            ),
+-            link_name = "__xpg_strerror_r"
+-        )]
+-        fn strerror_r(errnum: c_int, buf: *mut c_char, buflen: libc::size_t) -> c_int;
+-    }
+-
+-    let mut buf = [0 as c_char; TMPBUF_SZ];
+-
+-    let p = buf.as_mut_ptr();
+-    unsafe {
+-        if strerror_r(errno as c_int, p, buf.len()) < 0 {
+-            panic!("strerror_r failure");
+-        }
+-
+-        let p = p as *const _;
+-        // We can't always expect a UTF-8 environment. When we don't get that luxury,
+-        // it's better to give a low-quality error message than none at all.
+-        write!(f, "{}", CStr::from_ptr(p).display())
+-    }
++    // ts-rust: only the number. The host of the module makes the error texts.
++    fmt::Display::fmt(&errno, f)
+ }
+ 
+--- a/std/src/sys/thread_local/mod.rs
++++ b/std/src/sys/thread_local/mod.rs
+@@ -36,5 +36,6 @@
+ cfg_select! {
+     any(
+-        all(target_family = "wasm", not(target_feature = "atomics"), not(target_os = "wasi")),
++        // ts-rust: also on WASI. A thread local is then a plain static.
++        all(target_family = "wasm", not(target_feature = "atomics")),
+         target_os = "uefi",
+         target_os = "zkvm",
+@@ -67,5 +68,6 @@
+ #[cfg(all(
+     target_thread_local,
+-    not(all(target_family = "wasm", not(target_feature = "atomics"), not(target_os = "wasi")))
++    // ts-rust: as above.
++    not(all(target_family = "wasm", not(target_feature = "atomics")))
+ ))]
+ pub(crate) mod destructors {
+@@ -107,5 +109,6 @@
+         }
+         any(
+-            all(target_family = "wasm", not(target_os = "wasi")),
++            // ts-rust: also WASI. The end of the only thread is the end of the module.
++            target_family = "wasm",
+             target_os = "uefi",
+             target_os = "zkvm",

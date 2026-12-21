@@ -10,13 +10,18 @@
 //! maximum when it starts. The reservation is only address space, but an
 //! address space or data limit (`ulimit -v`, `ulimit -d`) counts all of it:
 //! ten 1 GiB stacks need 10 GiB, where Go checks Query core in less than
-//! 2 GiB. Under such a limit, a stack gets 1/64 of the limit. A deep input
-//! can then overflow the stack sooner than in Go, and the port stops with
-//! the Rust stack overflow message.
+//! 2 GiB. Under such a limit, a stack gets 1/64 of the limit. The rules of
+//! Linux for a machine with little memory are limits too (`commit_limit`,
+//! `mapping_limit`). A deep input can then overflow the stack sooner than in
+//! Go, and the port stops with the Rust stack overflow message.
 
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
+use std::cell::Cell;
 
 /// The stack size with no limit: the Go maximum (1e9 bytes), rounded up.
+/// A Go stack doubles, so its largest one is 512 MiB, but some of our frames are
+/// larger than those of Go. With 512 MiB, this type overflowed the stack where Go
+/// gives TS2589: `declare const v: { [K in "b" as any extends string ? typeof v : "a"]: 1 }`.
 const MAX_STACK_SIZE: usize = 1 << 30;
 
 /// The smallest stack under a limit: the Linux default for a main thread.
@@ -38,6 +43,34 @@ pub fn max_stack_size() -> usize {
     *SIZE.get_or_init(|| stack_size_for(address_space_limit()))
 }
 
+/// How much of the stack a job of the shared store can use (`begin_depth`). No
+/// real program comes near this. A circle that has no end comes here in some
+/// tenths of a second, and to half of the stack in a minute.
+pub const DEPTH_OF_JOB: usize = 32 << 20;
+
+thread_local! {
+    /// The place in the stack of this thread where `is_deep` begins. Zero before
+    /// `begin_depth`.
+    static DEEP: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A place in the frame of the caller.
+#[inline(always)]
+fn here() -> usize {
+    let local = 0u8;
+    std::ptr::from_ref(std::hint::black_box(&local)).addr()
+}
+
+/// `is_deep` counts from here. `most` is at most half of the stack.
+pub fn begin_depth(most: usize) {
+    DEEP.set(here().saturating_sub(most.min(max_stack_size() / 2)));
+}
+
+/// Do the calls since `begin_depth` use more of the stack than its `most`?
+pub fn is_deep() -> bool {
+    here() < DEEP.get()
+}
+
 /// The stack size under the address space limit `limit` (`None`: no limit).
 fn stack_size_for(limit: Option<u64>) -> usize {
     limit.map_or(MAX_STACK_SIZE, |limit| {
@@ -47,27 +80,72 @@ fn stack_size_for(limit: Option<u64>) -> usize {
     })
 }
 
-/// The smallest of `memory_limit` and the address space of a 32-bit
-/// pointer. `None` when there is no limit.
+/// The smallest of `memory_limit`, `mapping_limit` and the address space of a
+/// 32-bit pointer. `None` when there is no limit.
 fn address_space_limit() -> Option<u64> {
     // `None` on a 64-bit system.
     let pointer = 1u64.checked_shl(usize::BITS);
-    memory_limit().into_iter().chain(pointer).min()
+    let limits = [memory_limit(), mapping_limit(), pointer];
+    limits.into_iter().flatten().min()
 }
 
-/// The smaller of the soft address space limit (RLIMIT_AS) and the soft
-/// data limit (RLIMIT_DATA, which counts thread stacks too). `None` when
-/// neither is set, and off Unix.
+/// The smallest of the soft address space limit (RLIMIT_AS), the soft data
+/// limit (RLIMIT_DATA, which counts thread stacks too) and `commit_limit`.
+/// `None` when there is none, and off Unix.
 pub fn memory_limit() -> Option<u64> {
     #[cfg(unix)]
     {
         use rustix::process::{Resource, getrlimit};
-        [Resource::As, Resource::Data]
-            .into_iter()
-            .filter_map(|resource| getrlimit(resource).current)
-            .min()
+        static LIMIT: OnceLock<Option<u64>> = OnceLock::new();
+        *LIMIT.get_or_init(|| {
+            let limits = [Resource::As, Resource::Data];
+            let limits = limits.map(|resource| getrlimit(resource).current);
+            limits.into_iter().flatten().chain(commit_limit()).min()
+        })
     }
     #[cfg(not(unix))]
+    None
+}
+
+/// With `vm.overcommit_memory=2`, Linux counts a whole thread stack when the
+/// thread starts, and all processes together get no more than the commit
+/// limit. A few stacks of 1 GiB reach it, and then no thread can start.
+#[cfg(unix)]
+fn commit_limit() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let mode = std::fs::read("/proc/sys/vm/overcommit_memory").ok()?;
+    if !mode.starts_with(b"2") {
+        return None;
+    }
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib = info.lines().find_map(|line| {
+        let value = line.strip_prefix("CommitLimit:")?.strip_suffix("kB")?;
+        value.trim().parse::<u64>().ok()
+    })?;
+    Some(kib << 10)
+}
+
+/// Linux refuses one mapping that is larger than all memory of the machine
+/// (before 5.2: than the memory that is free now). So with 1 GB of memory, no
+/// thread with a stack of 1 GiB starts. When the system does not give 2 GiB,
+/// a stack gets 1/8 of what it gives, at least 8 MiB. 64 MiB is enough for
+/// 15,000 calls in each other.
+fn mapping_limit() -> Option<u64> {
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    {
+        use goport_cell::alloc::can_map;
+        let mut size = 2 << 30;
+        if can_map(size) {
+            return None;
+        }
+        while size > 64 << 20 && !can_map(size) {
+            size /= 2;
+        }
+        Some(size as u64 / 8 * LIMIT_SHARE)
+    }
+    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
     None
 }
 

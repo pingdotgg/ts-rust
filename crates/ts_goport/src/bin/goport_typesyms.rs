@@ -33,11 +33,8 @@ use ts_goport::scanner_util::go_string_bytes;
 
 const UNPORTED_PREFIX: &str = "unported Go code";
 
-/// The opt-in `jemalloc` feature makes jemalloc the global allocator
-/// (see `goport.rs` `set_malloc_tunables`).
-#[cfg(all(feature = "jemalloc", not(windows)))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 fn main() {
     let args: Vec<String> = ts_goport::frontend::vfs::os_args();
@@ -147,7 +144,7 @@ fn collect_all_diagnostics() -> Vec<Diagnostic> {
     get_diagnostics_of_any_program(
         None, // #4699: Go nil files
         false,
-        &mut |file| guard(|| get_bind_diagnostics(file)),
+        &mut || guard(bind_all),
         &mut |file| collect_checker_diagnostics_with(file, check_file_guarded),
         &mut || guard(get_global_diagnostics),
         &mut |file| guard(|| get_declaration_diagnostics(file)),
@@ -248,7 +245,7 @@ fn run(project: &str, out_dir: &str) -> i32 {
     let dir = project_dir(project);
     let units: Vec<Unit> = source_files()
         .into_iter()
-        .filter(|&f| !is_source_file_default_library(&source_file_info(f).path))
+        .filter(|&f| !is_source_file_default_library(source_file_info(f).path()))
         .map(|f| {
             let file_name = source_file_file_name(f);
             let header = relative_path(&dir, file_name);

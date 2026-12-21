@@ -1,7 +1,7 @@
 //! Port of Go `internal/project/ata/installnpmpackages_test.go` (`TestInstallNpmPackages`).
 //!
 //! PORT: Go `sema := make(chan struct{}, 5)` is a bounded channel pair
-//! (`std::sync::mpsc::sync_channel(5)`), the Rust form of the semaphore.
+//! (`goport_cell::channel::sync_channel(5)`), the Rust form of the semaphore.
 
 use std::cell::Cell;
 
@@ -501,11 +501,11 @@ fn package_names() -> Vec<String> {
     PACKAGE_NAMES.iter().map(|s| s.to_string()).collect()
 }
 
-// Go: installnpmpackages_test.go:500 TestInstallNpmPackages/works when the command is too long to install all packages at once
+// Go: installnpmpackages_test.go:11 TestInstallNpmPackages/works when the command is too long to install all packages at once
 #[test]
 fn works_when_the_command_is_too_long_to_install_all_packages_at_once() {
     let called_count = Cell::new(0);
-    let sema = std::sync::mpsc::sync_channel(5);
+    let sema = goport_cell::channel::sync_channel(5);
     let result = install_npm_packages(
         &context::background(),
         &package_names(),
@@ -519,11 +519,11 @@ fn works_when_the_command_is_too_long_to_install_all_packages_at_once() {
     assert_eq!(called_count.get(), 2);
 }
 
-// Go: installnpmpackages_test.go:512 TestInstallNpmPackages/installs remaining packages when one of the partial command fails
+// Go: installnpmpackages_test.go:11 TestInstallNpmPackages/installs remaining packages when one of the partial command fails
 #[test]
 fn installs_remaining_packages_when_one_of_the_partial_command_fails() {
     let called_count = Cell::new(0);
-    let sema = std::sync::mpsc::sync_channel(5);
+    let sema = goport_cell::channel::sync_channel(5);
     let result = install_npm_packages(
         &context::background(),
         &package_names(),

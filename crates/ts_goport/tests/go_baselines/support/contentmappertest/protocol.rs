@@ -3,7 +3,7 @@
 use super::prelude::*;
 
 /// Go `(any, error)` of `ipc.Handler.HandleRequest`.
-pub type HandlerResult = Result<Option<Box<dyn AnyValue>>, GoError>;
+pub type HandlerResult = Result<Option<AnyValue>, GoError>;
 
 /// A test mapper: the Go `ipc.Handler` values of this package.
 ///
@@ -44,8 +44,8 @@ impl ipc::Handler for ServerHandler {
 }
 
 /// Go `return result, nil`.
-pub fn reply(result: impl AnyValue) -> HandlerResult {
-    Ok(Some(Box::new(result)))
+pub fn reply(result: impl Shaped<Json> + Send + 'static) -> HandlerResult {
+    Ok(Some(AnyValue::new(result)))
 }
 
 /// Go `var p T; json.Unmarshal(params, &p)`.
@@ -83,28 +83,28 @@ pub fn identity_mapped_output(content: &str) -> Result<MappedOutput, GoError> {
         features: Feature::ALL,
         ..Segment::default()
     }])
-    .marshal()?;
+    .tuples();
     Ok(MappedOutput {
         text: content.to_string(),
         extension: ".ts".to_string(),
-        mappings: JsonValue(mappings),
+        mappings,
         ..MappedOutput::default()
     })
 }
 
-// Go: protocol.go:40 staticProjectHandler
+// Go: protocol.go:37 staticProjectHandler
 pub(super) struct StaticProjectHandler {
     pub handler: Box<dyn MapperHandler>,
 }
 
-// Go: protocol.go:42 projectLifecycleHandler
+// Go: protocol.go:39 projectLifecycleHandler
 pub trait ProjectLifecycleHandler {
     fn open_project(&self, params: &OpenProjectParams) -> Result<(), GoError>;
     fn close_project(&self, params: &CloseProjectParams);
 }
 
 impl MapperHandler for StaticProjectHandler {
-    // Go: protocol.go:47 staticProjectHandler.HandleRequest
+    // Go: protocol.go:44 staticProjectHandler.HandleRequest
     fn handle_request(&self, ctx: &Context, method: &str, params: JsonValue) -> HandlerResult {
         match method {
             contentmapper::METHOD_OPEN_PROJECT => {

@@ -1,9 +1,11 @@
 [workspace]
+exclude = ["crates/vendor"]
 members = [
     "crates/ts_goport",
     "crates/ts_goport/parts/goport_cell",
     "crates/ts_goport/parts/goport_core",
     "crates/ts_goport/parts/goport_lsproto",
+    "crates/ts_goport/parts/goport_packed",
     "crates/ts_goport/parts/goport_util",
     "crates/ts_wasm",
     "tools/ts_ast_codegen",
@@ -34,12 +36,21 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 
+# These two crates have the one copy of the code of all maps, and a check runs
+# it all the time. So they keep opt-level 3 in a build for size
+# (CARGO_PROFILE_GOPORT_OPT_LEVEL=z): 25 KB more, and about 1% fewer
+# instructions. The normal build has this level for all crates.
+[profile.goport.package.goport_cell]
+opt-level = 3
+[profile.goport.package.hashbrown]
+opt-level = 3
+
 # Size profile for the wasm build (crates/ts_wasm, scripts/wasm/build.sh):
-# `cargo build --profile wasm --target wasm32-wasip1`. wasm cannot unwind,
-# so panics abort. Panic messages stay.
-# opt-level "z" is the smallest: 4.2 MB, where "s" with a lower inline
-# limit is 5.2 MB and checks 13 to 18% faster (scripts/wasm/build.sh tells how
-# to build that one).
+# the script adds the size settings that a profile cannot hold (its panics
+# are `immediate-abort`). wasm cannot unwind, so panics abort.
+# opt-level "z" is the smallest: 2.2 MB. With "s"
+# (CARGO_PROFILE_WASM_OPT_LEVEL=s) it is 2.5 MB, and a run takes about 10%
+# fewer instructions.
 [profile.wasm]
 inherits = "release"
 opt-level = "z"
@@ -47,3 +58,14 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Almost each run unpacks the libs, so their decoder has another level: 2 KB
+# more, and the libs of the default target take 1 ms less.
+[profile.wasm.package.goport_packed]
+opt-level = 2
+
+# One copy of the hash table code for all key and value types: see
+# crates/vendor/README.md.
+[patch.crates-io]
+hashbrown = { path = "crates/vendor/hashbrown" }
+rustc-hash = { path = "crates/vendor/rustc-hash" }

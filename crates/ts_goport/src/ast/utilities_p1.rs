@@ -1,1223 +1,223 @@
 //! Port of typescript-go `internal/ast/utilities.go` lines 1-905.
 
 use crate::prelude::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 // Atomic ids
 
-// PORT: Go keeps `nextNodeId`/`nextSymbolId`/`nextSymbolBlockId` as
-// process-wide atomics and stores the lazily assigned id on the node or
-// symbol. Our AST and symbol arena entries have no id slot, so the lazily
-// assigned ids live in thread-local maps keyed by handle. Ids are still
-// assigned on first request in request order, like Go. Go's
-// `nextNodeBlockId` has no port: node link stores give no node ids (their
-// ids reach no output).
-thread_local! {
-    static NEXT_NODE_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static NEXT_SYMBOL_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    // Go `nextSymbolBlockId`: the start of the next block of symbol ids
-    // that a link store takes (`SymbolIdGenerator`).
-    static NEXT_SYMBOL_BLOCK_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    // Forgets the ids of dead file versions (`PerFileMap`, lsshells M3a).
-    // Their nodes are not read again, and an id is never given twice: a
-    // node of a dead version that has no id here panics (`get_node_id`).
-    static NODE_IDS: RefCell<PerFileMap<u64>> = const { RefCell::new(PerFileMap::new()) };
-    // By the lineage index of a binder symbol (`LineageIds`). Binder symbols
-    // only: every arena gives an index the same binder symbol
-    // (`SymbolArena::id_slot`, key 0).
-    static SYMBOL_IDS: RefCell<LineageIds> = const { RefCell::new(LineageIds::new()) };
-    // The ids of the symbols that checker arenas add, by arena.
-    static OWN_SYMBOL_IDS: RefCell<OwnSymbolIds> = const { RefCell::new(OwnSymbolIds::new()) };
-    // On a checker worker that counts them (`record_symbol_ids`): the block
-    // ids that it gave (`SymbolIdGenerator::at_last`). A carry reads it from
-    // the log (`IdLog`). None on other threads, which pay nothing per block
-    // id.
-    static BLOCK_IDS_GIVEN: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
-    // On a checker worker whose ids go back to the loading thread: the
-    // global ids that it gave and the blocks that it took
-    // (`record_symbol_ids`).
-    static ID_LOG: RefCell<Option<IdLog>> = const { RefCell::new(None) };
+// PORT: `Node::id` gives the node ids of Go `GetNodeId` (`get_node_id`). All
+// callers use the id as a key; no id is printed. The one Go id that is in a
+// symbol name comes from `give_node_ids`.
+/// The last id of `give_node_ids`.
+static LAST_NODE_ID: AtomicU32 = AtomicU32::new(0);
+
+/// Counts `count` first calls of Go `GetNodeId` in a bind, and returns the
+/// last id. The name of the symbol of an ambient module with a pattern and
+/// import attributes has the id of the attributes (binder.go:314), and a
+/// trace shows that name. The only other ids of a bind are those of the
+/// statements of the modules (`SearchedBlocks::count_node_ids`).
+pub fn give_node_ids(count: u32) -> u32 {
+    LAST_NODE_ID.fetch_add(count, Ordering::Relaxed) + count
 }
 
-/// A symbol id as an id table keeps it: 0 for no id yet (Go ids start at
-/// 1), `BIG_ID` for an id that has no cell (in the table's `big` map),
-/// `BLOCK_CELL | n` for the block id `BLOCK_ID_OFFSET + n`, else the id.
-// PERF: 4 bytes per symbol. Each checker gives an id to most symbols that it
-// reads, up to 2 million of its own on zod. Most are block ids (Go
-// `symbolLinkStore` reads), the rest global ids (Go `GetSymbolId`). Both
-// count per thread from 0, so a CLI run stays far below `BIG_ID`.
-type IdCell = u32;
-const BIG_ID: IdCell = IdCell::MAX;
-const BLOCK_CELL: IdCell = 1 << 31;
+// PORT: a Go symbol has one 64-bit id. Go uses it as a key, and it shows the
+// order and the text of a few ids. Here these are two things:
+// - the key is the place of the symbol in memory (`get_symbol_id`);
+// - the number that Go shows is `SymbolId::go_id`, with 32 bits. Its ranges
+//   are below, in the order of Go's ids. A language server gives 559,616 for
+//   one edit of a large file, so it leaves the numbers of Go after 950 edits.
+//   Two symbols can have the same number then. So `symbol_number` only decides
+//   an order, and a name or a client gets `symbol_handle_number`.
+
+/// From 1: the symbols that get an id from `get_symbol_id`.
+static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(1);
+/// All those that come after the end of this range.
+const LAST_SYMBOL_ID: u32 = OF_CHECKERS - 1;
+/// The ids from checkers. Each checker takes blocks from one counter.
+const OF_CHECKERS: u32 = 1 << 29;
+static NEXT_BLOCK: AtomicU32 = AtomicU32::new(OF_CHECKERS);
+/// From here on that counter is only for the symbols of files (5,637 for one
+/// edit), as all checkers see them.
+const OF_FILES: u32 = 1 << 30;
+/// The symbols that a checker makes after that. No other checker sees them, so
+/// each checker counts from here.
+const OWN: u32 = 1 << 31;
 
 // Go: ast/utilities.go:49 BlockIdOffset
-/// The first block id. A block id is always 15 digits long, and the text
-/// of a late-bound name holds it (`__@k@<id>`): the node builder counts its
-/// length, and `compare_symbols` compares names as text before ids.
+/// The first id of a checker in Go. Such an id is always 15 digits long, and
+/// the text of a late-bound name holds it (`__@k@<id>`): the node builder
+/// counts its length, and `compare_symbols` compares names as text before ids.
 pub const BLOCK_ID_OFFSET: u64 = 0x1_0000_0000_0000;
 // Go: ast/utilities.go:50 BlockIdSize (core.LinkPageSize)
-const BLOCK_ID_SIZE: u64 = 256;
-
-/// The cell of `id` (not 0): `BIG_ID` when it has none.
-#[inline]
-fn id_cell(id: u64) -> IdCell {
-    if id < u64::from(BLOCK_CELL) {
-        return id as IdCell;
-    }
-    match id.checked_sub(BLOCK_ID_OFFSET) {
-        Some(n) if n < u64::from(BIG_ID - BLOCK_CELL) => BLOCK_CELL | n as IdCell,
-        _ => BIG_ID,
-    }
-}
-
-/// The id in `cell`, or None for an empty cell (`cell_id`).
-#[inline(always)]
-fn known_cell_id<K: Eq + std::hash::Hash>(
-    cell: IdCell,
-    big: &FxHashMap<K, u64>,
-    place: K,
-) -> Option<u64> {
-    match cell {
-        0 => None,
-        BIG_ID => Some(big[&place]),
-        // A block cell is `BLOCK_CELL | n`: no branch.
-        id => Some(u64::from(id & !BLOCK_CELL) + (u64::from(id >> 31) * BLOCK_ID_OFFSET)),
-    }
-}
-
-/// The id in `cell`, assigned now by `give` when it has none. `big` keeps
-/// the ids that have no cell, by `place`.
-#[inline(always)]
-fn cell_id<K: Eq + std::hash::Hash>(
-    cell: &mut IdCell,
-    big: &mut FxHashMap<K, u64>,
-    place: K,
-    give: impl FnOnce() -> u64,
-) -> u64 {
-    match *cell {
-        0 => {
-            let id = give();
-            *cell = id_cell(id);
-            if *cell == BIG_ID {
-                big.insert(place, id);
-            }
-            id
-        }
-        BIG_ID => big[&place],
-        // A block cell is `BLOCK_CELL | n`: no branch.
-        id => u64::from(id & !BLOCK_CELL) + (u64::from(id >> 31) * BLOCK_ID_OFFSET),
-    }
-}
-
-/// The ids of the binder lineage symbols on one thread, by lineage index, in
-/// chunks of the symbol chunk size of `SymbolArena` (`LINEAGE_ID_CHUNK`),
-/// as `IdCell`s. A chunk is made at the first id in it.
-///
-/// lsshells M3d: when `program::Lineage` frees the chunks of a dead file
-/// version (`free_lineage_symbol_ids`), each thread frees its id chunks of
-/// that range the next time it makes a chunk. Only a new chunk grows the
-/// table, so the table does not grow with edits. A later id read of a freed
-/// chunk panics, as a read of the symbol in the lineage does.
-#[derive(Clone, Debug, Default)]
-struct LineageIds {
-    /// None: no id in this chunk yet, or a freed chunk (`freed`).
-    chunks: Vec<Option<Box<[IdCell; LINEAGE_ID_CHUNK]>>>,
-    /// The ids that have no cell (`BIG_ID`), by lineage index.
-    big: FxHashMap<usize, u64>,
-    /// The freed chunks, one bit each.
-    freed: Vec<u64>,
-    /// The entries of `FREED_LINEAGE` that this table has freed.
-    seen: usize,
-}
-
-/// The symbols of one `SymbolArena` chunk (core.rs `COW_CHUNK_LEN`), so a
-/// freed lineage range frees whole id chunks. A test checks that the two
-/// agree (`lineage_id_chunks_are_symbol_chunks`).
-// PORT: not shared with core.rs, which is a lib blob key.
-const LINEAGE_ID_SHIFT: usize = 8;
-const LINEAGE_ID_CHUNK: usize = 1 << LINEAGE_ID_SHIFT;
-
-/// A lineage range that `program::Lineage` freed: the symbol chunks from
-/// `first` to `end` of file version `file`.
-#[derive(Clone, Copy, Debug)]
-struct FreedLineage {
-    file: usize,
-    first: u32,
-    end: u32,
-}
-
-/// The lineage ranges freed so far, in order. Each `LineageIds` frees the
-/// entries after its `seen` count.
-// PERF: one entry per dead file version, so it grows by 16 bytes per edit.
-static FREED_LINEAGE: Mutex<Vec<FreedLineage>> = Mutex::new(Vec::new());
-
-/// The length of `FREED_LINEAGE`, so a table with nothing to free does not
-/// lock it.
-static FREED_LINEAGE_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-/// Notes that `program::Lineage` freed the symbols of file version `file`
-/// at lineage indexes `symbols`, whose ends are chunk starts
-/// (`SymbolArena::free_range`). Each thread frees its ids of those symbols
-/// when it next makes an id chunk (`LineageIds`).
-pub(crate) fn free_lineage_symbol_ids(file: usize, symbols: std::ops::Range<usize>) {
-    let chunk = |chunk: usize| u32::try_from(chunk).expect("symbol overflow");
-    // Only whole chunks, which the range is (`SymbolArena::end_chunk`).
-    let first = chunk(symbols.start.div_ceil(LINEAGE_ID_CHUNK));
-    let end = chunk(symbols.end >> LINEAGE_ID_SHIFT);
-    if first >= end {
-        return;
-    }
-    let mut freed = FREED_LINEAGE.lock().unwrap_or_else(PoisonError::into_inner);
-    freed.push(FreedLineage { file, first, end });
-    FREED_LINEAGE_COUNT.store(freed.len(), Ordering::Release);
-}
-
-impl LineageIds {
-    const fn new() -> Self {
-        Self {
-            chunks: Vec::new(),
-            big: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
-            freed: Vec::new(),
-            seen: 0,
-        }
-    }
-
-    /// The id of lineage index `index`, assigned now when it has none.
-    // PERF: the hot path of `get_symbol_id` is one more load and test than
-    // a dense `Vec`; a new chunk and the frees are out of line.
-    #[inline(always)]
-    fn id(&mut self, index: usize, give: impl FnOnce() -> u64) -> u64 {
-        if let Some(Some(chunk)) = self.chunks.get_mut(index >> LINEAGE_ID_SHIFT) {
-            return cell_id(
-                &mut chunk[index & (LINEAGE_ID_CHUNK - 1)],
-                &mut self.big,
-                index,
-                give,
-            );
-        }
-        self.id_in_new_chunk(index, give)
-    }
-
-    /// The id of lineage index `index` when it has one.
-    #[inline(always)]
-    fn known(&self, index: usize) -> Option<u64> {
-        let Some(Some(chunk)) = self.chunks.get(index >> LINEAGE_ID_SHIFT) else {
-            return None;
-        };
-        known_cell_id(chunk[index & (LINEAGE_ID_CHUNK - 1)], &self.big, index)
-    }
-
-    /// `id` when the chunk of `index` has no ids: frees the chunks of the
-    /// lineage ranges freed since the last call, then makes the chunk.
-    /// Panics when the chunk is freed.
-    #[cold]
-    #[inline(never)]
-    fn id_in_new_chunk(&mut self, index: usize, give: impl FnOnce() -> u64) -> u64 {
-        self.free_dead();
-        let chunk = index >> LINEAGE_ID_SHIFT;
-        if self
-            .freed
-            .get(chunk / 64)
-            .is_some_and(|bits| bits & (1 << (chunk % 64)) != 0)
-        {
-            freed_lineage_read(chunk);
-        }
-        if chunk >= self.chunks.len() {
-            self.chunks.resize_with(chunk + 1, || None);
-        }
-        let ids = self.chunks[chunk].insert(Box::new([0; LINEAGE_ID_CHUNK]));
-        cell_id(
-            &mut ids[index & (LINEAGE_ID_CHUNK - 1)],
-            &mut self.big,
-            index,
-            give,
-        )
-    }
-
-    /// Frees the chunks of the lineage ranges freed since the last call.
-    fn free_dead(&mut self) {
-        if self.seen == FREED_LINEAGE_COUNT.load(Ordering::Acquire) {
-            return;
-        }
-        let freed = FREED_LINEAGE.lock().unwrap_or_else(PoisonError::into_inner);
-        for range in &freed[self.seen..] {
-            for chunk in range.first as usize..range.end as usize {
-                if chunk / 64 >= self.freed.len() {
-                    self.freed.resize(chunk / 64 + 1, 0);
-                }
-                self.freed[chunk / 64] |= 1 << (chunk % 64);
-                if let Some(ids) = self.chunks.get_mut(chunk) {
-                    *ids = None;
-                }
-            }
-        }
-        self.seen = freed.len();
-    }
-
-    /// True when `free_dead` freed id chunk `chunk`.
-    fn is_freed(&self, chunk: usize) -> bool {
-        self.freed
-            .get(chunk / 64)
-            .is_some_and(|bits| bits & (1 << (chunk % 64)) != 0)
-    }
-}
-
-/// Panics for an id read of freed lineage chunk `chunk`, with the file
-/// version whose symbols it held.
-#[cold]
-#[inline(never)]
-fn freed_lineage_read(chunk: usize) -> ! {
-    let file = FREED_LINEAGE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .find(|range| (range.first as usize..range.end as usize).contains(&chunk))
-        .map(|range| range.file);
-    match file {
-        Some(file) => crate::ast::file_version::released(file),
-        None => unreachable!("lineage id chunk {chunk} is not freed"),
-    }
-}
-
-/// The ids of the symbols that checker arenas add on one thread, by arena
-/// key. Such a symbol has an index that other checkers and later binds use
-/// for other symbols, so its id cannot live in `SYMBOL_IDS`. A checker
-/// worker has one arena; a thread that runs checkers of several programs
-/// (the language server's) switches between them.
-struct OwnSymbolIds {
-    /// The arena whose ids are in `ids`, or 0.
-    key: u32,
-    /// By place among the arena's own symbols (`SymbolIds::own_place`), as
-    /// `IdCell`s. The places are dense until a catch-up of the arena passes
-    /// its own tail. After that, each odd chunk that the lineage passed is a
-    /// gap of 256 places (1 KiB) here.
-    ids: Vec<IdCell>,
-    /// The ids of the other arenas.
-    others: FxHashMap<u32, Vec<IdCell>>,
-    /// The ids that have no cell (`BIG_ID`), by arena and place.
-    big: FxHashMap<(u32, usize), u64>,
-    /// The arenas whose ids stay after the arena drops
-    /// (`keep_own_symbol_ids`).
-    kept: Vec<u32>,
-}
-
-impl OwnSymbolIds {
-    const fn new() -> Self {
-        Self {
-            key: 0,
-            ids: Vec::new(),
-            others: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
-            big: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
-            kept: Vec::new(),
-        }
-    }
-
-    /// The id of the own symbol at `place` of arena `key`, assigned now when
-    /// it has none.
-    #[inline(always)]
-    fn id(&mut self, key: u32, place: usize, give: impl FnOnce() -> u64) -> u64 {
-        if self.key != key {
-            self.switch_to(key);
-        }
-        match self.ids.get_mut(place) {
-            Some(cell) => cell_id(cell, &mut self.big, (key, place), give),
-            None => self.id_past_end(key, place, give),
-        }
-    }
-
-    /// The id of the own symbol at `place` of arena `key` when it has one.
-    /// None also when `key` is not the arena in `ids` (`id` switches).
-    #[inline(always)]
-    fn known(&self, key: u32, place: usize) -> Option<u64> {
-        if self.key != key {
-            return None;
-        }
-        known_cell_id(*self.ids.get(place)?, &self.big, (key, place))
-    }
-
-    /// `id` for a place past the end of `ids`: grows it to twice its length
-    /// or more (zero cells have no id), so a run of new symbols grows it
-    /// rarely.
-    #[cold]
-    #[inline(never)]
-    fn id_past_end(&mut self, key: u32, place: usize, give: impl FnOnce() -> u64) -> u64 {
-        let len = (place + 1).max(self.ids.len() * 2).max(LINEAGE_ID_CHUNK);
-        self.ids.resize(len, 0);
-        cell_id(&mut self.ids[place], &mut self.big, (key, place), give)
-    }
-
-    /// Makes arena `key` the one in `ids`.
-    #[cold]
-    #[inline(never)]
-    fn switch_to(&mut self, key: u32) {
-        let ids = self.others.remove(&key).unwrap_or_default();
-        let previous = std::mem::replace(&mut self.ids, ids);
-        if self.key != 0 {
-            self.others.insert(self.key, previous);
-        }
-        self.key = key;
-    }
-}
-
-/// Frees this thread's ids of the own symbols of arena `key`. A checker
-/// arena calls it when it drops. The ids of a kept arena stay.
-pub(crate) fn forget_own_symbol_ids(key: u32) {
-    // The thread may be ending, after its thread-locals.
-    let _ = OWN_SYMBOL_IDS.try_with(|own| {
-        let mut own = own.borrow_mut();
-        if own.kept.contains(&key) {
-            return;
-        }
-        if own.key == key {
-            own.key = 0;
-            own.ids = Vec::new();
-        } else {
-            own.others.remove(&key);
-        }
-        if !own.big.is_empty() {
-            own.big.retain(|&(arena, _), _| arena != key);
-        }
-    });
-}
-
-/// Keeps this thread's ids of the own symbols of arena `key` after the
-/// arena drops. A shadow of one of those symbols in another arena
-/// (`SymbolArena::push_shadow`) keeps its id there, as Go keeps the id on
-/// the symbol for as long as any checker holds it.
-pub(crate) fn keep_own_symbol_ids(key: u32) {
-    OWN_SYMBOL_IDS.with(|own| {
-        let mut own = own.borrow_mut();
-        if !own.kept.contains(&key) {
-            own.kept.push(key);
-        }
-    });
-}
-
-/// The node and symbol ids of one thread (see `id_seed`).
-#[derive(Clone, Debug, Default)]
-pub struct IdSeed {
-    next_node_id: u64,
-    next_symbol_id: u64,
-    next_symbol_block_id: u64,
-    node_ids: PerFileMap<u64>,
-    symbol_ids: LineageIds,
-}
-
-/// The ids assigned on this thread so far. A checker worker starts from
-/// the ids of the loading thread (`install_id_seed`), so a node or symbol
-/// that got an id before the checkers started keeps it on every thread.
-/// The ids of checker symbols stay: a new thread has none of those checkers.
-// PORT: Go shares its atomic counters between checker goroutines, so ids
-// that checkers assign race. Here each checker thread counts on its own
-// from the same start, which keeps its ids deterministic. The block
-// counter comes too: a lineage cell can hold a block id, so a thread that
-// counted blocks from 0 again would give that id to a second symbol.
-#[must_use]
-pub fn id_seed() -> IdSeed {
-    IdSeed {
-        next_node_id: NEXT_NODE_ID.with(std::cell::Cell::get),
-        next_symbol_id: NEXT_SYMBOL_ID.with(std::cell::Cell::get),
-        next_symbol_block_id: NEXT_SYMBOL_BLOCK_ID.with(std::cell::Cell::get),
-        node_ids: NODE_IDS.with(|ids| {
-            let mut ids = ids.borrow_mut();
-            // The copy has no ids of dead file versions.
-            ids.write();
-            ids.clone()
-        }),
-        symbol_ids: SYMBOL_IDS.with(|ids| {
-            let mut ids = ids.borrow_mut();
-            // The copy has no ids of freed lineage chunks.
-            ids.free_dead();
-            ids.clone()
-        }),
-    }
-}
-
-/// The next node and symbol ids of this thread.
-#[must_use]
-pub fn next_ids() -> (u64, u64) {
-    (
-        NEXT_NODE_ID.with(std::cell::Cell::get),
-        NEXT_SYMBOL_ID.with(std::cell::Cell::get),
-    )
-}
-
-/// The start of the next block of symbol ids of this thread (Go
-/// `nextSymbolBlockId`, `SymbolIdGenerator`).
-#[must_use]
-pub fn next_symbol_block_id() -> u64 {
-    NEXT_SYMBOL_BLOCK_ID.with(std::cell::Cell::get)
-}
-
-/// Skips `count` symbol ids on this thread: the next id is `count` higher.
-/// A checker worker skips the ids that the other checkers of its pool gave
-/// as they were made (`program::new_pool_checker`).
-pub fn skip_symbol_ids(count: u64) {
-    NEXT_SYMBOL_ID.with(|next| next.set(next.get() + count));
-}
-
-/// The number of global ids (Go `GetSymbolId`, not block ids) that this
-/// thread gave to symbols that checker arenas made (not binder symbols), in
-/// every arena. A checker worker counts the global ids that its
-/// `NewChecker` gave to its own symbols with it
-/// (`program::new_pool_checker`).
-#[must_use]
-pub fn own_symbol_id_count() -> u64 {
-    OWN_SYMBOL_IDS.with(|own| {
-        let own = own.borrow();
-        let given =
-            |ids: &[IdCell]| ids.iter().filter(|&&id| id != 0 && id < BLOCK_CELL).count() as u64;
-        let big = own.big.values().filter(|&&id| id < BLOCK_ID_OFFSET).count() as u64;
-        given(&own.ids) + own.others.values().map(|ids| given(ids)).sum::<u64>() + big
-    })
-}
-
-/// The global ids that a checker worker gave and the blocks that it took,
-/// in order, since `record_symbol_ids`. A carry orders them in time by
-/// their clock: the ids that the worker gave before them, of both kinds
-/// (`IdLog::clock`).
-#[derive(Debug, Default)]
-struct IdLog {
-    globals: Vec<GlobalIdGiven>,
-    /// Each block: its start and the block ids that the worker gave before
-    /// it. `worker_symbol_ids` fills it from `first_block` and the block
-    /// counter: a worker has one link store (its checker's), so it gives
-    /// the ids of a block one after the other, and takes the next block
-    /// after the last of them; only the worker moves its block counter, so
-    /// its blocks follow each other. On a worker that counts its block ids,
-    /// block k has `k * BLOCK_ID_SIZE` block ids before it; else 0, as no
-    /// clock is read (`record_symbol_ids`).
-    blocks: Vec<(u64, u64)>,
-    /// The block counter of the worker at `record_symbol_ids`.
-    first_block: u64,
-}
-
-/// A global id (Go `GetSymbolId`) of an `IdLog`.
-#[derive(Clone, Copy, Debug)]
-struct GlobalIdGiven {
-    id: u64,
-    /// The block ids that the worker gave before it.
-    blocks_before: u64,
-    /// The lineage index of a binder symbol; None for a checker symbol.
-    /// `worker_symbol_ids` finds it: the worker's global ids come after
-    /// the ids of its seed, so a lineage cell with one is that symbol.
-    lineage: Option<usize>,
-}
-
-impl IdLog {
-    /// The global ids given before the block id that came after `blocks`
-    /// block ids.
-    fn globals_before(&self, blocks: u64) -> u64 {
-        self.globals
-            .partition_point(|global| global.blocks_before <= blocks) as u64
-    }
-
-    /// The index of the logged block of block id `BLOCK_ID_OFFSET + n`.
-    fn block_of(&self, n: u64) -> Option<usize> {
-        let in_block = |block: usize| {
-            self.blocks
-                .get(block)
-                .is_some_and(|&(start, _)| (start..start + BLOCK_ID_SIZE).contains(&n))
-        };
-        let first = self.blocks.first()?.0;
-        let block = (n.checked_sub(first)? / BLOCK_ID_SIZE) as usize;
-        if in_block(block) {
-            return Some(block);
-        }
-        let block = self
-            .blocks
-            .partition_point(|&(start, _)| start <= n)
-            .checked_sub(1)?;
-        in_block(block).then_some(block)
-    }
-
-    /// The index of the logged global id `id`.
-    fn global_of(&self, id: u64) -> Option<usize> {
-        self.globals
-            .binary_search_by_key(&id, |global| global.id)
-            .ok()
-    }
-
-    /// The clock of `id`, which this worker gave: the ids that it gave
-    /// before it. None for an id that it did not give.
-    fn clock(&self, id: u64) -> Option<u64> {
-        if let Some(n) = id.checked_sub(BLOCK_ID_OFFSET) {
-            let (start, before) = self.blocks[self.block_of(n)?];
-            let blocks = before + (n - start);
-            return Some(blocks + self.globals_before(blocks));
-        }
-        let index = self.global_of(id)?;
-        Some(index as u64 + self.globals[index].blocks_before)
-    }
-}
-
-/// Starts the `IdLog` of this thread: a checker worker of a pool whose ids
-/// go back to the loading thread (`program::CheckerPool::carry_symbol_ids`).
-/// With `count_block_ids` (a pool of more than one worker), it also counts
-/// the block ids that it gives, for the clock (`IdLog::clock`).
-// PERF: only a merge of two workers or more reads the clock. With one
-// worker the log order is the clock order, so its log keeps 0 for the block
-// ids before, and its block ids cost nothing more
-// (`SymbolIdGenerator::at_last`).
-pub fn record_symbol_ids(count_block_ids: bool) {
-    BLOCK_IDS_GIVEN.with(|given| given.set(count_block_ids.then_some(0)));
-    let first_block = NEXT_SYMBOL_BLOCK_ID.with(std::cell::Cell::get);
-    ID_LOG.with(|log| {
-        *log.borrow_mut() = Some(IdLog {
-            first_block,
-            ..IdLog::default()
-        });
-    });
-}
-
-/// The block ids that this thread gave since `record_symbol_ids`: 0 when it
-/// does not count them.
-fn block_ids_given() -> u64 {
-    BLOCK_IDS_GIVEN.with(std::cell::Cell::get).unwrap_or(0)
-}
-
-/// The lineage ids of the loading thread while the workers of a pool read
-/// them (`carry_symbol_ids`).
-#[derive(Clone)]
-pub struct SymbolIdBase(std::sync::Arc<LineageIds>);
-
-/// The symbol ids that one checker worker gave (`worker_symbol_ids`): the
-/// id chunks of its lineage ids that the loading thread has none for, and
-/// its log.
-pub struct WorkerSymbolIds {
-    /// By chunk, in chunk order. A cell that the loading thread has an id
-    /// for is 0.
-    chunks: Vec<(usize, Box<[IdCell; LINEAGE_ID_CHUNK]>)>,
-    /// The ids of the `BIG_ID` cells of `chunks`, by lineage index.
-    big: FxHashMap<usize, u64>,
-    log: IdLog,
-    /// A worker that kept no log (`record_symbol_ids`): its next symbol id
-    /// and block. It is the only worker of its pool, and the loading thread
-    /// gave no id since its seed (`program::IdCarry::only_from`), so its
-    /// ids keep their numbers and its counters become the loading
-    /// thread's, as in the copy of the carry before (R228).
-    unlogged: Option<(u64, u64)>,
-}
-
-impl WorkerSymbolIds {
-    /// The id in cell `cell` (not 0) of lineage index `index`.
-    fn id(&self, index: usize, cell: IdCell) -> u64 {
-        match cell {
-            BIG_ID => self.big[&index],
-            cell => u64::from(cell & !BLOCK_CELL) + (u64::from(cell >> 31) * BLOCK_ID_OFFSET),
-        }
-    }
-
-    /// The cell of lineage index `index` in `chunks`: 0 when it has none.
-    fn cell(&self, index: usize) -> IdCell {
-        let chunk = index >> LINEAGE_ID_SHIFT;
-        self.chunks
-            .binary_search_by_key(&chunk, |&(chunk, _)| chunk)
-            .map_or(0, |at| self.chunks[at].1[index & (LINEAGE_ID_CHUNK - 1)])
-    }
-}
-
-/// On a checker worker: the lineage ids of this thread that `base` has
-/// none for, and the log (`record_symbol_ids`), which ends here.
-#[must_use]
-pub fn worker_symbol_ids(base: &SymbolIdBase) -> WorkerSymbolIds {
-    let base = &*base.0;
-    let counted = BLOCK_IDS_GIVEN.with(|given| given.replace(None));
-    let next_block = NEXT_SYMBOL_BLOCK_ID.with(std::cell::Cell::get);
-    let log = ID_LOG.with(|log| log.borrow_mut().take());
-    let unlogged = log
-        .is_none()
-        .then(|| (NEXT_SYMBOL_ID.with(std::cell::Cell::get), next_block));
-    let mut log = log.unwrap_or_default();
-    if unlogged.is_none() {
-        log.blocks = (log.first_block..next_block)
-            .step_by(BLOCK_ID_SIZE as usize)
-            .zip((0..).map(|block: u64| counted.map_or(0, |_| block * BLOCK_ID_SIZE)))
-            .collect();
-        // Each block but the last is used up.
-        debug_assert!(counted.is_none_or(|count| {
-            let blocks = log.blocks.len() as u64;
-            count <= blocks * BLOCK_ID_SIZE && count + BLOCK_ID_SIZE > blocks * BLOCK_ID_SIZE
-        }));
-    }
-    // The worker's global ids come after the ids of its seed.
-    let first_global = log.globals.first().map_or(u64::MAX, |global| global.id);
-    let (chunks, big) = SYMBOL_IDS.with(|ids| {
-        let mut ids = ids.borrow_mut();
-        ids.free_dead();
-        let mut chunks = Vec::new();
-        let mut big = FxHashMap::default();
-        for (chunk, cells) in ids.chunks.iter().enumerate() {
-            let Some(cells) = cells else {
-                continue;
-            };
-            if base.is_freed(chunk) {
-                continue;
-            }
-            let base_cells = base.chunks.get(chunk).and_then(Option::as_deref);
-            if base_cells == Some(&**cells) {
-                continue;
-            }
-            let start = chunk << LINEAGE_ID_SHIFT;
-            for (place, &cell) in cells.iter().enumerate() {
-                let id = match cell {
-                    0 => continue,
-                    BIG_ID => {
-                        let id = ids.big[&(start | place)];
-                        if base_cells.is_none_or(|base_cells| base_cells[place] == 0) {
-                            big.insert(start | place, id);
-                        }
-                        id
-                    }
-                    cell if cell < BLOCK_CELL => u64::from(cell),
-                    _ => continue,
-                };
-                if id >= first_global
-                    && id < BLOCK_ID_OFFSET
-                    && let Some(global) = log.global_of(id)
-                {
-                    log.globals[global].lineage = Some(start | place);
-                }
-            }
-            let mut new = cells.clone();
-            if let Some(base_cells) = base_cells {
-                for (cell, &base_cell) in new.iter_mut().zip(base_cells) {
-                    if base_cell != 0 {
-                        *cell = 0;
-                    }
-                }
-            }
-            chunks.push((chunk, new));
-        }
-        (chunks, big)
-    });
-    WorkerSymbolIds {
-        chunks,
-        big,
-        log,
-        unlogged,
-    }
-}
-
-/// Merges the symbol ids of the workers of a pool into this thread (the
-/// loading thread). `collect` gets this thread's lineage ids and returns
-/// `worker_symbol_ids` of each worker, in pool order.
-// PORT: Go's two symbol id counters (global and block) are per process, and
-// a symbol keeps its id in every checker and later program. Here each
-// checker worker counts from the ids of the loading thread (`id_seed`), so
-// two workers give the same numbers to different symbols. The merge gives
-// Go's counts and keeps each id unique:
-// - A lineage symbol that this thread has an id for keeps it. Else the
-//   worker that gave it an id first wins, by clock (`IdLog::clock`), then
-//   by pool order. The clock models Go's time: the first id wins there.
-// - The global counter counts on by the winning global ids and every
-//   global id of the workers' own symbols (which die with their checkers),
-//   in clock order. The block counter counts on by every block of every
-//   worker, by whole block in clock order of the takes; a block id keeps
-//   its place in its block.
-// With one worker and no id on this thread since the pool was made, the
-// merge keeps every id: it makes the worker's ids this thread's. A worker
-// with no log (`WorkerSymbolIds::unlogged`) is only merged so.
-// PERF: by id chunk. A chunk that one worker has keeps its cells when the
-// worker's ids keep their numbers (a one-checker pool), as in the copy of
-// the carry before (R228).
-pub fn carry_symbol_ids(collect: impl FnOnce(&SymbolIdBase) -> Vec<WorkerSymbolIds>) {
-    let base = SYMBOL_IDS.with(|ids| {
-        let mut ids = ids.borrow_mut();
-        ids.free_dead();
-        SymbolIdBase(std::sync::Arc::new(std::mem::take(&mut *ids)))
-    });
-    let mut workers = collect(&base);
-    // Each worker dropped its copy of `base` before it sent its ids.
-    let mut ids = std::sync::Arc::try_unwrap(base.0).unwrap_or_else(|ids| (*ids).clone());
-    merge_symbol_ids(&mut ids, &mut workers);
-    SYMBOL_IDS.with(|cell| *cell.borrow_mut() = ids);
-}
-
-/// `carry_symbol_ids` after the collect: merges `workers` into `ids` and
-/// the counters of this thread.
-fn merge_symbol_ids(ids: &mut LineageIds, workers: &mut [WorkerSymbolIds]) {
-    // A cell that more workers have keeps the id with the lowest clock, then
-    // of the first worker; the others drop it.
-    let mut shared: Vec<(usize, usize, usize)> = Vec::new();
-    for (worker, given) in workers.iter().enumerate() {
-        shared.extend(
-            given
-                .chunks
-                .iter()
-                .enumerate()
-                .map(|(at, &(chunk, _))| (chunk, worker, at)),
-        );
-    }
-    shared.sort_unstable();
-    for group in shared
-        .chunk_by(|a, b| a.0 == b.0)
-        .filter(|group| group.len() > 1)
-    {
-        // PERF: the workers that have an id in each cell, counted chunk by
-        // chunk; only a cell that two have needs clocks.
-        let mut given = [0u16; LINEAGE_ID_CHUNK];
-        for &(_, worker, at) in group {
-            for (given, &cell) in given.iter_mut().zip(workers[worker].chunks[at].1.iter()) {
-                *given += u16::from(cell != 0);
-            }
-        }
-        for place in (0..LINEAGE_ID_CHUNK).filter(|&place| given[place] > 1) {
-            let index = (group[0].0 << LINEAGE_ID_SHIFT) | place;
-            let mut first: Option<(u64, usize, usize)> = None;
-            for &(_, worker, at) in group {
-                let cell = workers[worker].chunks[at].1[place];
-                if cell == 0 {
-                    continue;
-                }
-                let given = &workers[worker];
-                let clock = given.log.clock(given.id(index, cell)).unwrap_or(u64::MAX);
-                let lost = match first {
-                    Some((first_clock, ..)) if first_clock <= clock => (worker, at),
-                    _ => {
-                        let lost = first.map(|(_, worker, at)| (worker, at));
-                        first = Some((clock, worker, at));
-                        match lost {
-                            Some(lost) => lost,
-                            None => continue,
-                        }
-                    }
-                };
-                workers[lost.0].chunks[lost.1].1[place] = 0;
-            }
-        }
-    }
-    // Global ids in clock order: each winning cell, and every id of a
-    // checker symbol. A freed symbol still counts.
-    let mut globals: Vec<(u64, usize, usize)> = Vec::new();
-    for (worker, given) in workers.iter().enumerate() {
-        for (place, global) in given.log.globals.iter().enumerate() {
-            let counts = global.lineage.is_none_or(|index| {
-                let cell = given.cell(index);
-                (cell != 0 && given.id(index, cell) == global.id)
-                    || ids.is_freed(index >> LINEAGE_ID_SHIFT)
-            });
-            if counts {
-                globals.push((place as u64 + global.blocks_before, worker, place));
-            }
-        }
-    }
-    globals.sort_unstable();
-    let mut new_globals: Vec<Vec<u64>> = workers
-        .iter()
-        .map(|given| vec![0; given.log.globals.len()])
-        .collect();
-    for &(_, worker, place) in &globals {
-        new_globals[worker][place] = next_global_id();
-    }
-    // Blocks in clock order of their takes.
-    let mut blocks: Vec<(u64, usize, usize)> = Vec::new();
-    for (worker, given) in workers.iter().enumerate() {
-        for (block, &(_, before)) in given.log.blocks.iter().enumerate() {
-            blocks.push((before + given.log.globals_before(before), worker, block));
-        }
-    }
-    blocks.sort_unstable();
-    let mut new_starts: Vec<Vec<u64>> = workers
-        .iter()
-        .map(|given| vec![0; given.log.blocks.len()])
-        .collect();
-    NEXT_SYMBOL_BLOCK_ID.with(|next| {
-        for &(_, worker, block) in &blocks {
-            new_starts[worker][block] = next.replace(next.get() + BLOCK_ID_SIZE);
-        }
-    });
-    for (worker, given) in workers.iter_mut().enumerate() {
-        if let Some((next_symbol_id, next_symbol_block_id)) = given.unlogged {
-            debug_assert!(given.log.globals.is_empty() && given.log.blocks.is_empty());
-            NEXT_SYMBOL_ID.with(|next| next.set(next.get().max(next_symbol_id)));
-            NEXT_SYMBOL_BLOCK_ID.with(|next| next.set(next.get().max(next_symbol_block_id)));
-        }
-        let log = &given.log;
-        let keeps = given.unlogged.is_some()
-            || log
-                .globals
-                .iter()
-                .zip(&new_globals[worker])
-                .all(|(global, &new)| new == 0 || new == global.id)
-                && log
-                    .blocks
-                    .iter()
-                    .zip(&new_starts[worker])
-                    .all(|(&(start, _), &new)| new == start);
-        // PERF: when the worker's blocks follow each other (they do) and
-        // every new block id has a cell, a block cell moves by its block's
-        // move, in cell form.
-        let moves_from = log.blocks.first().map_or(0, |&(start, _)| start);
-        let block_moves: Option<Vec<IdCell>> = log
-            .blocks
-            .iter()
-            .zip(&new_starts[worker])
-            .enumerate()
-            .all(|(block, (&(start, _), &new))| {
-                start == moves_from + block as u64 * BLOCK_ID_SIZE
-                    && new + BLOCK_ID_SIZE <= u64::from(BIG_ID - BLOCK_CELL)
-            })
-            .then(|| {
-                log.blocks
-                    .iter()
-                    .zip(&new_starts[worker])
-                    .map(|(&(start, _), &new)| (new as IdCell).wrapping_sub(start as IdCell))
-                    .collect()
-            });
-        let moves_from = moves_from as IdCell;
-        for (chunk, mut cells) in std::mem::take(&mut given.chunks) {
-            if ids.is_freed(chunk) {
-                continue;
-            }
-            let first = chunk << LINEAGE_ID_SHIFT;
-            if !keeps || !given.big.is_empty() {
-                for (place, cell) in cells.iter_mut().enumerate() {
-                    if *cell == 0 {
-                        continue;
-                    }
-                    if !keeps
-                        && let Some(moves) = &block_moves
-                        && *cell != BIG_ID
-                        && *cell & BLOCK_CELL != 0
-                        && let Some(&by) = moves.get(
-                            ((*cell & !BLOCK_CELL).wrapping_sub(moves_from)
-                                / BLOCK_ID_SIZE as IdCell) as usize,
-                        )
-                    {
-                        *cell = cell.wrapping_add(by);
-                        continue;
-                    }
-                    let index = first | place;
-                    let id = given.id(index, *cell);
-                    let new = if keeps {
-                        Some(id)
-                    } else {
-                        match id.checked_sub(BLOCK_ID_OFFSET) {
-                            Some(n) => log.block_of(n).map(|block| {
-                                BLOCK_ID_OFFSET
-                                    + new_starts[worker][block]
-                                    + (n - log.blocks[block].0)
-                            }),
-                            None => log
-                                .global_of(id)
-                                .map(|global| new_globals[worker][global])
-                                .filter(|&new| new != 0),
-                        }
-                    };
-                    let Some(new) = new else {
-                        debug_assert!(false, "worker {worker} did not log id {id}");
-                        *cell = 0;
-                        continue;
-                    };
-                    *cell = id_cell(new);
-                    if *cell == BIG_ID {
-                        ids.big.insert(index, new);
-                    }
-                }
-            }
-            if chunk >= ids.chunks.len() {
-                ids.chunks.resize_with(chunk + 1, || None);
-            }
-            match &mut ids.chunks[chunk] {
-                // A cell of `cells` is 0 where `old` has an id: the worker
-                // dropped this thread's ids, and no two workers keep a cell.
-                Some(old) => {
-                    for (old, cell) in old.iter_mut().zip(cells.iter()) {
-                        *old |= cell;
-                    }
-                }
-                slot => *slot = Some(cells),
-            }
-        }
-    }
-}
-
-/// Makes `seed` the id state of this thread.
-pub fn install_id_seed(seed: IdSeed) {
-    NEXT_NODE_ID.with(|next| next.set(seed.next_node_id));
-    NEXT_SYMBOL_ID.with(|next| next.set(seed.next_symbol_id));
-    NEXT_SYMBOL_BLOCK_ID.with(|next| next.set(seed.next_symbol_block_id));
-    NODE_IDS.with(|ids| *ids.borrow_mut() = seed.node_ids);
-    SYMBOL_IDS.with(|ids| *ids.borrow_mut() = seed.symbol_ids);
-    OWN_SYMBOL_IDS.with(|own| *own.borrow_mut() = OwnSymbolIds::new());
-    BLOCK_IDS_GIVEN.with(|given| given.set(None));
-    ID_LOG.with(|log| *log.borrow_mut() = None);
-}
-
-/// wasm: the ids of one checker of the inline checker pool
-/// (`program::WorkerState`), which a native checker worker keeps in its
-/// own thread. A job swaps them in (`swap_id_state`).
-// PORT: not in Go.
-#[cfg(target_family = "wasm")]
-pub struct IdState {
-    next_node_id: u64,
-    next_symbol_id: u64,
-    next_symbol_block_id: u64,
-    node_ids: PerFileMap<u64>,
-    symbol_ids: LineageIds,
-    own_symbol_ids: OwnSymbolIds,
-    block_ids_given: Option<u64>,
-    id_log: Option<IdLog>,
-}
-
-#[cfg(target_family = "wasm")]
-impl From<IdSeed> for IdState {
-    /// The ids of a new worker, as `install_id_seed` sets them.
-    fn from(seed: IdSeed) -> Self {
-        IdState {
-            next_node_id: seed.next_node_id,
-            next_symbol_id: seed.next_symbol_id,
-            next_symbol_block_id: seed.next_symbol_block_id,
-            node_ids: seed.node_ids,
-            symbol_ids: seed.symbol_ids,
-            own_symbol_ids: OwnSymbolIds::new(),
-            block_ids_given: None,
-            id_log: None,
-        }
-    }
-}
-
-/// wasm: swaps the ids of this thread with `state`.
-// PORT: not in Go.
-#[cfg(target_family = "wasm")]
-pub fn swap_id_state(state: &mut IdState) {
-    NEXT_NODE_ID.with(|next| state.next_node_id = next.replace(state.next_node_id));
-    NEXT_SYMBOL_ID.with(|next| state.next_symbol_id = next.replace(state.next_symbol_id));
-    NEXT_SYMBOL_BLOCK_ID.with(|next| {
-        state.next_symbol_block_id = next.replace(state.next_symbol_block_id);
-    });
-    NODE_IDS.with(|ids| std::mem::swap(&mut *ids.borrow_mut(), &mut state.node_ids));
-    SYMBOL_IDS.with(|ids| std::mem::swap(&mut *ids.borrow_mut(), &mut state.symbol_ids));
-    OWN_SYMBOL_IDS.with(|own| std::mem::swap(&mut *own.borrow_mut(), &mut state.own_symbol_ids));
-    BLOCK_IDS_GIVEN.with(|given| state.block_ids_given = given.replace(state.block_ids_given));
-    ID_LOG.with(|log| std::mem::swap(&mut *log.borrow_mut(), &mut state.id_log));
-}
-
-/// The next symbol id of this thread (Go `nextSymbolId.Add(1)`).
-fn next_global_id() -> u64 {
-    NEXT_SYMBOL_ID.with(|next| {
-        let id = next.get() + 1;
-        next.set(id);
-        id
-    })
-}
-
-/// Logs global id `id`, which this thread just gave, when it has a log
-/// (`record_symbol_ids`).
-fn log_global_id(id: u64) {
-    ID_LOG.with(|log| {
-        if let Some(log) = log.borrow_mut().as_mut() {
-            log.globals.push(GlobalIdGiven {
-                id,
-                blocks_before: block_ids_given(),
-                lineage: None,
-            });
-        }
-    });
-}
-
-// Go: ast/utilities.go:24 GetNodeId
-// PORT: Go `ast.NodeId` is a `uint64`; returned here as `u64`.
-pub fn get_node_id(node: Node) -> u64 {
-    NODE_IDS.with(|ids| {
-        let mut ids = ids.borrow_mut();
-        if let Some(id) = ids.get(&node) {
-            return *id;
-        }
-        ids.write();
-        if ids.is_dead(node) {
-            crate::ast::file_version::released(node.file_index());
-        }
-        let id = NEXT_NODE_ID.with(|next| {
-            let id = next.get() + 1;
-            next.set(id);
-            id
-        });
-        ids.write().insert(node, id);
-        id
-    })
-}
+const BLOCK_ID_SIZE: u32 = 256;
 
 // Go: ast/utilities.go:36 GetSymbolId
-// PORT: Go `ast.SymbolId` is a `uint64`; returned here as `u64`. A symbol
-// handle is an index into `symbols`, which gives the slot where the id is
-// kept (see `SymbolArena::id_slot`).
-// PERF: an id that this thread has is read with no call and no test more
-// than R229's; a new id is given out of line (`give_symbol_id`), so its
-// log call holds no register of this path (a log call between the read and
-// the store of the id cell cost hono 0.007% instructions, a flag 0.004%).
-pub fn get_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> u64 {
-    match known_symbol_id(symbols, symbol) {
-        Some(id) => id,
-        None => give_symbol_id(symbols, symbol),
-    }
-}
-
-/// The id of `symbol` when this thread has one.
-// PERF: `borrow_mut`, as the give path: a shared `borrow` takes 3 more
-// instructions.
-#[inline(always)]
-fn known_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> Option<u64> {
-    let slot = symbols.id_slot(symbol);
-    let place = slot.place as usize;
-    if slot.key == 0 {
-        SYMBOL_IDS.with(|ids| ids.borrow_mut().known(place))
-    } else {
-        OWN_SYMBOL_IDS.with(|own| own.borrow_mut().known(slot.key, place))
-    }
-}
-
-/// `get_symbol_id` of a symbol that `known_symbol_id` has no id for: gives
-/// it one (Go `nextSymbolId.Add(1)`) unless it has one after all, and logs
-/// a new one (`log_global_id`).
-#[cold]
-#[inline(never)]
-fn give_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> u64 {
-    let mut given = false;
-    let id = symbol_id_or(symbols, symbol, || {
-        given = true;
-        next_global_id()
+/// The key of `symbol`. As in Go, a symbol without an id gets one here.
+// PORT: Go `ast.SymbolId` is a `uint64`; returned here as `u64`.
+#[inline]
+pub fn get_symbol_id(symbol: SymbolId) -> u64 {
+    give_symbol_id(symbol, || {
+        let id = NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed);
+        if id >= LAST_SYMBOL_ID {
+            NEXT_SYMBOL_ID.store(LAST_SYMBOL_ID, Ordering::Relaxed);
+        }
+        id.min(LAST_SYMBOL_ID)
     });
-    if given {
-        log_global_id(id);
-    }
-    id
+    u64::from(symbol.bits())
 }
 
-/// The id of `symbol`, assigned now by `give` when it has none.
+/// The value of Go `GetSymbolId`, for the order of symbols. It gives an id as
+/// `get_symbol_id` does.
 #[inline(always)]
-fn symbol_id_or(symbols: &SymbolArena, symbol: SymbolId, give: impl FnOnce() -> u64) -> u64 {
-    let slot = symbols.id_slot(symbol);
-    let place = slot.place as usize;
-    if slot.key == 0 {
-        SYMBOL_IDS.with(|ids| ids.borrow_mut().id(place, give))
-    } else {
-        OWN_SYMBOL_IDS.with(|own| own.borrow_mut().id(slot.key, place, give))
+pub fn symbol_number(symbol: SymbolId) -> u64 {
+    get_symbol_id(symbol);
+    let id = u64::from(symbol.go_id());
+    match id.checked_sub(u64::from(OF_CHECKERS)) {
+        Some(n) => BLOCK_ID_OFFSET + n,
+        None => id,
+    }
+}
+
+/// A number that no other symbol has, for the name of a late-bound member and
+/// for a client of the API, which can find its handle in that name. It is
+/// `symbol_number` for the ids of Go.
+pub fn symbol_handle_number(symbol: SymbolId) -> u64 {
+    let number = symbol_number(symbol);
+    match symbol.go_id() {
+        LAST_SYMBOL_ID | OF_FILES.. => 1 << 32 | get_symbol_id(symbol),
+        _ => number,
+    }
+}
+
+/// `symbol` gets the id of `next` when it has none.
+#[inline(always)]
+fn give_symbol_id(symbol: SymbolId, next: impl FnOnce() -> u32) {
+    if symbol.go_id() == 0 {
+        if symbol.is_nil() {
+            // Go loads `symbol.id`.
+            crate::core::go_nil_dereference_at(0x8);
+        }
+        symbol.publish_go_id(next());
     }
 }
 
 // Go: ast/utilities.go:74 SymbolIdGenerator
-/// The block ids of one link store (`checker::ValueSymbolLinkStore`). It
-/// takes a block of `BLOCK_ID_SIZE` ids from this thread's block counter
-/// when it has given the last one, and gives them in order. The rest of a
-/// block is lost with the store, as in Go.
+/// The ids that one checker gives (`Checker::value_symbol_links`). It takes a
+/// block of `BLOCK_ID_SIZE` ids when it has given the last one, and gives them
+/// in order. The rest of a block is lost with the store, as in Go.
 // PORT: `Cell`s, as the store's `TryGet` reads take `&self`.
 #[derive(Debug, Default)]
 pub struct SymbolIdGenerator {
-    next: std::cell::Cell<u64>,
-    /// `next_id` takes its other path at this id (`at_last`): the end of
-    /// the block, or on a thread that counts its block ids
-    /// (`record_symbol_ids`) the next id, so each one is counted.
-    last: std::cell::Cell<u64>,
+    next: std::cell::Cell<u32>,
     /// The end of the block of `next`.
-    end: std::cell::Cell<u64>,
+    end: std::cell::Cell<u32>,
+    /// The number of ids that it gave from `OWN`.
+    own: std::cell::Cell<u32>,
+    /// The next id of the block from `OF_FILES`, or a multiple of
+    /// `BLOCK_ID_SIZE` at its end.
+    of_file: std::cell::Cell<u32>,
+    /// Other checkers see the symbols that this one makes (a store).
+    is_shared: bool,
 }
 
 impl SymbolIdGenerator {
-    // Go: ast/utilities.go:79 (*SymbolIdGenerator).GetSymbolId
-    /// The id of `symbol`: a block id of this generator when it has no id.
-    /// A symbol with an id (global or block) keeps it, and takes nothing.
-    // PERF: one call with the id path inlined, as `get_symbol_id`. Inlined
-    // into `ValueSymbolLinkStore::insert_new_by_id`, the path was split into
-    // 3 calls (hono +0.6% instructions).
-    #[inline(never)]
-    pub fn get_symbol_id(&self, symbols: &SymbolArena, symbol: SymbolId) -> u64 {
-        symbol_id_or(symbols, symbol, || self.next_id())
+    #[must_use]
+    pub fn new(is_shared: bool) -> Self {
+        Self {
+            is_shared,
+            ..Self::default()
+        }
     }
 
-    /// The next block id, from a new block when the last one is used up.
-    fn next_id(&self) -> u64 {
-        let mut next = self.next.get();
-        if next == self.last.get() {
-            next = self.at_last(next);
+    // Go: ast/utilities.go:79 (*SymbolIdGenerator).GetSymbolId
+    /// Gives `symbol` the next id of this checker when it has no id.
+    pub fn give_id(&self, symbol: SymbolId) {
+        give_symbol_id(symbol, || {
+            let own = symbol.flags().intersects(SymbolFlags::TRANSIENT);
+            self.next(&NEXT_BLOCK, own)
+        });
+    }
+
+    /// The next id for a symbol that this checker makes, as `SymbolId::go_id`
+    /// holds it.
+    #[inline]
+    pub(crate) fn next_id(&self) -> u32 {
+        self.next(&NEXT_BLOCK, true)
+    }
+
+    /// The next id. `own`: it is for a symbol that this checker makes.
+    #[inline]
+    fn next(&self, blocks: &AtomicU32, own: bool) -> u32 {
+        let next = self.next.get();
+        if next == self.end.get() {
+            return self.next_of_block(blocks, own);
         }
         self.next.set(next + 1);
-        BLOCK_ID_OFFSET + next
+        next
     }
 
-    /// `next_id` at `last`: takes a new block when `next` is at its end
-    /// (Go `nextSymbolBlockId.Add(BlockIdSize) - BlockIdSize`), and counts
-    /// the id on a thread that counts its block ids (`BLOCK_IDS_GIVEN`).
-    /// Returns the id to give.
-    // PERF: no call, so no value of `get_symbol_id` lives across one (a call
-    // here cost hono 0.018% instructions). A counting thread comes here for
-    // each id.
-    #[inline(always)]
-    fn at_last(&self, next: u64) -> u64 {
-        let next = if next == self.end.get() {
-            let start =
-                NEXT_SYMBOL_BLOCK_ID.with(|block| block.replace(block.get() + BLOCK_ID_SIZE));
-            self.end.set(start + BLOCK_ID_SIZE);
-            start
-        } else {
-            next
-        };
-        let last = BLOCK_IDS_GIVEN.with(|given| match given.get() {
-            Some(count) => {
-                given.set(Some(count + 1));
-                next + 1
-            }
-            None => self.end.get(),
-        });
-        self.last.set(last);
+    #[cold]
+    #[inline(never)]
+    fn next_of_block(&self, blocks: &AtomicU32, own: bool) -> u32 {
+        if blocks.load(Ordering::Relaxed) < OF_FILES {
+            let next = take_block(blocks);
+            self.next.set(next + 1);
+            self.end.set(next + BLOCK_ID_SIZE);
+            return next;
+        }
+        if own && !self.is_shared {
+            return OWN + self.own.replace(self.own.get() + 1);
+        }
+        let mut next = self.of_file.get();
+        if next.is_multiple_of(BLOCK_ID_SIZE) {
+            next = take_block(blocks);
+        }
+        self.of_file.set(next + 1);
         next
     }
 }
 
+/// The first id of a new block. After the last one before `OWN` comes
+/// `OF_FILES` again.
+fn take_block(blocks: &AtomicU32) -> u32 {
+    blocks.update(Ordering::Relaxed, Ordering::Relaxed, |block| {
+        match block + BLOCK_ID_SIZE {
+            OWN => OF_FILES,
+            next => next,
+        }
+    })
+}
+
 // Go: ast/utilities.go:95 GetSymbolTable
-// PORT: Go takes `*SymbolTable` and allocates the map in place. The arena
-// must be mutable to allocate a table.
-pub fn get_symbol_table(symbols: &mut SymbolArena, data: &mut SymbolTable) -> SymbolTable {
+pub fn get_symbol_table(heap: &Bump, data: &mut SymbolTable) -> SymbolTable {
     if data.is_nil() {
-        *data = symbols.new_table();
+        *data = SymbolTable::new(heap);
     }
     *data
 }
 
 // Go: ast/utilities.go:102 GetMembers
-pub fn get_members(symbols: &mut SymbolArena, symbol: SymbolId) -> SymbolTable {
-    let mut members = symbols.sym(symbol).members;
-    let table = get_symbol_table(symbols, &mut members);
-    symbols.sym_mut(symbol).members = members;
+pub fn get_members(heap: &Bump, symbol: SymbolId) -> SymbolTable {
+    let mut members = symbol.members();
+    let table = get_symbol_table(heap, &mut members);
+    symbol.set_members(heap, members);
     table
 }
 
 // Go: ast/utilities.go:106 GetExports
-pub fn get_exports(symbols: &mut SymbolArena, symbol: SymbolId) -> SymbolTable {
-    let mut exports = symbols.sym(symbol).exports;
-    let table = get_symbol_table(symbols, &mut exports);
-    symbols.sym_mut(symbol).exports = exports;
-    table
-}
-
-// Go: ast/utilities.go:110 GetLocals
-// PORT: Go writes `container.LocalsContainerData().Locals`. Installed binder
-// data (`Node::locals`) is not written again, so the binder passes the
-// mutable per-node bind data of the file it is binding, indexed by
-// `NodeId::index()`.
-pub fn get_locals(
-    symbols: &mut SymbolArena,
-    node_bind: &mut [NodeBindData],
-    container: Node,
-) -> SymbolTable {
-    let index = container.node_id().index();
-    let mut locals = node_bind[index].locals;
-    let table = get_symbol_table(symbols, &mut locals);
-    node_bind[index].locals = locals;
+pub fn get_exports(heap: &Bump, symbol: SymbolId) -> SymbolTable {
+    let mut exports = symbol.exports();
+    let table = get_symbol_table(heap, &mut exports);
+    symbol.set_exports(heap, exports);
     table
 }
 
 // Determines if a node is missing (either `nil` or empty)
 // Go: ast/utilities.go:115 NodeIsMissing
-// PERF: noderef1 G1. The loc and the kind are read through one view
-// (`NodeRef`).
 pub fn node_is_missing(node: Node) -> bool {
     if node.is_nil() {
         return true;
     }
-    let node = NodeRef::new(node);
     let loc = node.loc();
     loc.pos() == loc.end() && loc.pos() >= 0 && node.kind() != SyntaxKind::EndOfFile
 }
@@ -1245,22 +245,6 @@ pub fn position_is_synthesized(pos: i32) -> bool {
     pos < 0
 }
 
-// Go: ast/utilities.go:138 FindLastVisibleNode
-pub fn find_last_visible_node(nodes: &[Node]) -> Node {
-    let mut from_end = 1usize;
-    while from_end <= nodes.len()
-        && nodes[nodes.len() - from_end]
-            .flags()
-            .intersects(NodeFlags::REPARSED)
-    {
-        from_end += 1;
-    }
-    if from_end <= nodes.len() {
-        return nodes[nodes.len() - from_end];
-    }
-    Node::NIL
-}
-
 // Go: ast/utilities.go:149 NodeKindIs
 pub fn node_kind_is(node: Node, kinds: &[SyntaxKind]) -> bool {
     kinds.contains(&node.kind())
@@ -1278,87 +262,7 @@ pub fn is_modifier_like(node: Node) -> bool {
 
 // Go: ast/utilities.go:161 IsCompoundAssignment
 pub fn is_compound_assignment(token: SyntaxKind) -> bool {
-    (token as u16) >= (SyntaxKind::FIRST_COMPOUND_ASSIGNMENT as u16)
-        && (token as u16) <= (SyntaxKind::LAST_COMPOUND_ASSIGNMENT as u16)
-}
-
-/// The fields of a BinaryExpression, read once: Go `node.AsBinaryExpression()`
-/// and its fields, plus `OperatorToken.Kind`. The binder reads them through
-/// this view (`Binder::binary_view`) in `bind` and passes it on.
-// PERF: binderview1 (cliperf1 rank 4a). Each accessor read (`left`,
-// `operator_token`, `right`, `type_`) looks the node up again: about 45
-// instructions and 2 file block lookups, and the binder made about 7
-// `operator_token` reads per BinaryExpression. A view loads the node data
-// once and resolves the child ids with no lookup (`FrozenIds`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BinaryView {
-    pub left: Node,
-    pub operator_token: Node,
-    /// Go `OperatorToken.Kind`.
-    pub operator: SyntaxKind,
-    pub right: Node,
-    pub type_: Node,
-}
-
-impl BinaryView {
-    /// The view of BinaryExpression `node`. `ids` is `frozen_store_ids` of
-    /// the file of `node` (a caller that reads many nodes of one file reads
-    /// it once). A node with no published data (synthetic, unpublished or
-    /// of a freeable file version), or no `ids`, reads each field with its
-    /// accessor. Panics as the accessors do when `node` is no
-    /// BinaryExpression.
-    #[inline]
-    #[must_use]
-    pub fn with_ids(node: Node, ids: Option<FrozenIds>) -> Self {
-        let view = match (frozen_store_ast_node(node), ids) {
-            (Some(crate::astdata::NodeData::BinaryExpression(d)), Some(ids)) => {
-                let operator_token = ids.node(d.operator_token);
-                BinaryView {
-                    left: ids.node(d.left),
-                    operator_token,
-                    operator: operator_token.kind(),
-                    right: ids.node(d.right),
-                    type_: d.type_.map_or(Node::NIL, |id| ids.node(id)),
-                }
-            }
-            _ => Self::read(node),
-        };
-        debug_assert_eq!(view, Self::read(node), "binary view of {node:?}");
-        view
-    }
-
-    /// `with_ids` with the ids of the file of `node`.
-    #[inline]
-    #[must_use]
-    pub fn new(node: Node) -> Self {
-        Self::with_ids(node, frozen_store_ids(node.file_index()))
-    }
-
-    /// The view from the field accessors.
-    #[cold]
-    #[inline(never)]
-    fn read(node: Node) -> Self {
-        let operator_token = node.operator_token();
-        BinaryView {
-            left: node.left(),
-            operator_token,
-            operator: operator_token.kind(),
-            right: node.right(),
-            type_: node.type_(),
-        }
-    }
-
-    /// `is_destructuring_assignment` of the node of this view. An object or
-    /// array literal is a left-hand side expression kind, so the kind test
-    /// of `left` also gives Go `IsLeftHandSideExpression(Left)`.
-    #[must_use]
-    pub fn is_destructuring_assignment(&self) -> bool {
-        self.operator == SyntaxKind::EqualsToken
-            && matches!(
-                self.left.kind(),
-                SyntaxKind::ObjectLiteralExpression | SyntaxKind::ArrayLiteralExpression
-            )
-    }
+    token >= SyntaxKind::FIRST_COMPOUND_ASSIGNMENT && token <= SyntaxKind::LAST_COMPOUND_ASSIGNMENT
 }
 
 // Go: ast/utilities.go:165 IsAssignmentExpression
@@ -1373,8 +277,7 @@ pub fn is_assignment_expression(node: Node, exclude_compound_assignment: bool) -
 }
 
 // Go: ast/utilities.go:174 GetRightMostAssignedExpression
-pub fn get_right_most_assigned_expression(node: Node) -> Node {
-    let mut node = node;
+pub fn get_right_most_assigned_expression(mut node: Node) -> Node {
     while is_assignment_expression(node, false /*excludeCompoundAssignment*/) {
         node = node.right();
     }
@@ -1389,17 +292,6 @@ pub fn is_destructuring_assignment(node: Node) -> bool {
             || kind == SyntaxKind::ArrayLiteralExpression;
     }
     false
-}
-
-// Go: ast/utilities.go:189 IsObjectBindingOrAssignmentElement
-pub fn is_object_binding_or_assignment_element(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::BindingElement
-            | SyntaxKind::PropertyAssignment
-            | SyntaxKind::ShorthandPropertyAssignment
-            | SyntaxKind::SpreadAssignment
-    )
 }
 
 // Go: ast/utilities.go:200 IsArrayBindingOrAssignmentElement
@@ -1419,7 +311,6 @@ pub fn is_array_binding_or_assignment_element(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:215 IsBindingPattern
-// PERF: noderef1 G3. One kind read, inline.
 #[inline]
 pub fn is_binding_pattern(node: Node) -> bool {
     matches!(
@@ -1446,14 +337,10 @@ pub fn is_assignment_target(node: Node) -> bool {
 // Returns the BinaryExpression, PrefixUnaryExpression, PostfixUnaryExpression, or ForInOrOfStatement that references
 // the given node as an assignment target
 // Go: ast/utilities.go:233 GetAssignmentTarget
-// PERF: U4 (CH7). A step inside a published store reads the parent and its
-// kind with one store lookup (`frozen_store_parent_kind`).
-// PERF: deferbody1. Most calls end at the first step, at a parent kind that
-// the walk does not handle (a call, a property access, a statement). That
-// step is inline at the caller; the walk is out of line.
 #[inline(always)]
 pub fn get_assignment_target(node: Node) -> Node {
-    let (parent, parent_kind) = assignment_target_parent(node);
+    let parent = node.parent();
+    let parent_kind = parent.kind();
     match parent_kind {
         SyntaxKind::BinaryExpression
         | SyntaxKind::PrefixUnaryExpression
@@ -1471,31 +358,10 @@ pub fn get_assignment_target(node: Node) -> Node {
     }
 }
 
-/// Go `node.Parent` and `node.Parent.Kind`: one store lookup for a parent in
-/// the same published store (`frozen_store_parent_kind`).
-#[inline(always)]
-fn assignment_target_parent(node: Node) -> (Node, SyntaxKind) {
-    match frozen_store_parent_kind(node) {
-        Some(parent_and_kind) => parent_and_kind,
-        None => node_parent_and_kind_slow(node),
-    }
-}
-
-/// `node.Parent` and its kind, read one by one: a parent in another store,
-/// a nil parent (its kind read panics, as Go does) or a node that is not in
-/// a published store.
-#[cold]
-#[inline(never)]
-fn node_parent_and_kind_slow(node: Node) -> (Node, SyntaxKind) {
-    let parent = node.parent();
-    (parent, parent.kind())
-}
-
 /// The walk of `get_assignment_target` from `node`, whose parent `parent`
 /// of kind `parent_kind` the caller has read.
 #[inline(never)]
-fn get_assignment_target_from(node: Node, parent: Node, parent_kind: SyntaxKind) -> Node {
-    let mut node = node;
+fn get_assignment_target_from(mut node: Node, parent: Node, parent_kind: SyntaxKind) -> Node {
     let (mut parent, mut parent_kind) = (parent, parent_kind);
     loop {
         match parent_kind {
@@ -1550,7 +416,8 @@ fn get_assignment_target_from(node: Node, parent: Node, parent_kind: SyntaxKind)
             }
             _ => return Node::NIL,
         }
-        (parent, parent_kind) = assignment_target_parent(node);
+        parent = node.parent();
+        parent_kind = parent.kind();
     }
 }
 
@@ -1577,8 +444,7 @@ pub fn is_logical_or_coalescing_assignment_expression(expr: Node) -> bool {
 }
 
 // Go: ast/utilities.go:293 IsLogicalExpression
-pub fn is_logical_expression(node: Node) -> bool {
-    let mut node = node;
+pub fn is_logical_expression(mut node: Node) -> bool {
     loop {
         if node.kind() == SyntaxKind::ParenthesizedExpression {
             node = node.expression();
@@ -1614,7 +480,6 @@ pub fn is_member_name(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:324 IsEntityName
-// PERF: noderef1 G3. One kind read, inline.
 #[inline]
 pub fn is_entity_name(node: Node) -> bool {
     matches!(
@@ -1639,6 +504,10 @@ pub fn is_property_name(node: Node) -> bool {
 // Go: ast/utilities.go:341 IsIdentifierName
 pub fn is_identifier_name(node: Node) -> bool {
     let parent = node.parent();
+    if parent.is_nil() {
+        // Go stops: a node that a transformer made has no parent.
+        crate::core::go_nil_dereference_at(0x0);
+    }
     match parent.kind() {
         SyntaxKind::PropertyDeclaration
         | SyntaxKind::PropertySignature
@@ -1686,7 +555,6 @@ pub fn is_string_literal_like(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:380 IsStringOrNumericLiteralLike
-// PERF: binderview1. The kind is read once (see `is_access_expression`).
 pub fn is_string_or_numeric_literal_like(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -1708,20 +576,14 @@ pub fn is_signed_numeric_literal(node: Node) -> bool {
 
 // Determines if a node is part of an OptionalChain
 // Go: ast/utilities.go:393 IsOptionalChain
-// PERF: U4 (CH7). The kind test comes first (both tests are pure, so the
-// result is the same) and `OPTIONAL_CHAIN` is a parser bit
-// (`Node::parser_flags`), so most nodes load neither their flags nor their
-// binder data.
-// PERF: noderef1 G2. The kind and the flags through one view (`NodeRef`).
 pub fn is_optional_chain(node: Node) -> bool {
-    let node = NodeRef::new(node);
     matches!(
         node.kind(),
         SyntaxKind::PropertyAccessExpression
             | SyntaxKind::ElementAccessExpression
             | SyntaxKind::CallExpression
             | SyntaxKind::NonNullExpression
-    ) && !node.parser_flags(NodeFlags::OPTIONAL_CHAIN).is_empty()
+    ) && node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
 }
 
 // Go: ast/utilities.go:406 getQuestionDotToken
@@ -1806,15 +668,11 @@ fn is_left_hand_side_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::ExpressionWithTypeArguments
             | SyntaxKind::MetaProperty
             | SyntaxKind::ImportKeyword
-            | SyntaxKind::MissingDeclaration
     )
 }
 
 // Determines whether a node is a LeftHandSideExpression based only on its kind.
 // Go: ast/utilities.go:460 IsLeftHandSideExpression
-// PERF: binderview1. The kind is read once. Only a PartiallyEmittedExpression
-// is an outer expression of `OEK_PARTIALLY_EMITTED_EXPRESSIONS`, so any other
-// node is its own `SkipPartiallyEmittedExpressions`.
 pub fn is_left_hand_side_expression(node: Node) -> bool {
     let kind = node.kind();
     if kind != SyntaxKind::PartiallyEmittedExpression {
@@ -1835,12 +693,6 @@ fn is_unary_expression_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::TypeAssertionExpression => true,
         _ => is_left_hand_side_expression_kind(kind),
     }
-}
-
-// Determines whether a node is a UnaryExpression based only on its kind.
-// Go: ast/utilities.go:479 IsUnaryExpression
-pub fn is_unary_expression(node: Node) -> bool {
-    is_unary_expression_kind(skip_partially_emitted_expressions(node).kind())
 }
 
 // Go: ast/utilities.go:483 isExpressionKind
@@ -1894,8 +746,6 @@ pub fn is_iteration_statement(node: Node, look_in_labeled_statements: bool) -> b
 
 // Determines if a node is a property or element access expression
 // Go: ast/utilities.go:528 IsAccessExpression
-// PERF: binderview1. The kind is read once: a kind read is a store lookup
-// that the compiler does not merge with a second one.
 pub fn is_access_expression(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -1903,73 +753,19 @@ pub fn is_access_expression(node: Node) -> bool {
     )
 }
 
-/// A fixed set of `SyntaxKind`s, one bit per kind, built at compile time.
-// PERF: the hot kind tests below (`is_statement`, `is_function_like`,
-// `is_private_identifier_class_element_declaration`) are one table load and
-// one bit test, not a chain of compares. The answers are the same as the Go
-// `switch` statements, whose kind lists are kept here in Go order.
-#[derive(Clone, Copy)]
-struct KindSet([u64; 8]);
-
-// `KindSet::contains` masks the word index with `& 7`, so 8 words (512 bits)
-// must cover every kind. The mask removes the bounds check.
-const _: () = assert!(SyntaxKind::COUNT <= 512);
-
-impl KindSet {
-    const fn of(kinds: &[SyntaxKind]) -> Self {
-        Self::EMPTY.with(kinds)
-    }
-
-    const EMPTY: Self = Self([0; 8]);
-
-    /// This set plus `kinds`.
-    const fn with(mut self, kinds: &[SyntaxKind]) -> Self {
-        let mut i = 0;
-        while i < kinds.len() {
-            let k = kinds[i] as usize;
-            self.0[k >> 6] |= 1 << (k & 63);
-            i += 1;
-        }
-        self
-    }
-
-    #[inline]
-    const fn contains(&self, kind: SyntaxKind) -> bool {
-        let k = kind as usize;
-        self.0[(k >> 6) & 7] & (1 << (k & 63)) != 0
-    }
-}
-
-// The kinds of Go `isFunctionLikeDeclarationKind` (ast/utilities.go:483).
-const FUNCTION_LIKE_DECLARATION_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::FunctionDeclaration,
-    SyntaxKind::MethodDeclaration,
-    SyntaxKind::Constructor,
-    SyntaxKind::GetAccessor,
-    SyntaxKind::SetAccessor,
-    SyntaxKind::FunctionExpression,
-    SyntaxKind::ArrowFunction,
-];
-
-static FUNCTION_LIKE_DECLARATION_KINDS: KindSet = KindSet::of(FUNCTION_LIKE_DECLARATION_KIND_LIST);
-
-// The kinds of Go `IsFunctionLikeKind` (ast/utilities.go:503): these kinds,
-// then the function-like declaration kinds.
-static FUNCTION_LIKE_KINDS: KindSet = KindSet::of(&[
-    SyntaxKind::MethodSignature,
-    SyntaxKind::CallSignature,
-    SyntaxKind::JsDocSignature,
-    SyntaxKind::ConstructSignature,
-    SyntaxKind::IndexSignature,
-    SyntaxKind::FunctionType,
-    SyntaxKind::ConstructorType,
-])
-.with(FUNCTION_LIKE_DECLARATION_KIND_LIST);
-
 // Go: ast/utilities.go:532 isFunctionLikeDeclarationKind
 #[inline]
 pub fn is_function_like_declaration_kind(kind: SyntaxKind) -> bool {
-    FUNCTION_LIKE_DECLARATION_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::Constructor
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::ArrowFunction
+    )
 }
 
 // Determines if a node is function-like (but is not a signature declaration)
@@ -1982,40 +778,48 @@ pub fn is_function_like_declaration(node: Node) -> bool {
 // Go: ast/utilities.go:552 IsFunctionLikeKind
 #[inline]
 pub fn is_function_like_kind(kind: SyntaxKind) -> bool {
-    FUNCTION_LIKE_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::MethodSignature
+            | SyntaxKind::CallSignature
+            | SyntaxKind::ConstructSignature
+            | SyntaxKind::IndexSignature
+            | SyntaxKind::FunctionType
+            | SyntaxKind::ConstructorType
+    ) || is_function_like_declaration_kind(kind)
 }
 
 // Determines if a node is function- or signature-like.
-// Go: ast/utilities.go:567 IsFunctionLike
+// Go: ast/utilities.go:566 IsFunctionLike
 #[inline]
 pub fn is_function_like(node: Node) -> bool {
     // TODO(rbuckton): Move `node != nil` test to call sites
     node.is_some() && is_function_like_kind(node.kind())
 }
 
-// Go: ast/utilities.go:572 IsFunctionLikeOrClassStaticBlockDeclaration
+// Go: ast/utilities.go:571 IsFunctionLikeOrClassStaticBlockDeclaration
 pub fn is_function_like_or_class_static_block_declaration(node: Node) -> bool {
     node.is_some() && (is_function_like(node) || is_class_static_block_declaration(node))
 }
 
-// Go: ast/utilities.go:576 IsFunctionOrSourceFile
+// Go: ast/utilities.go:575 IsFunctionOrSourceFile
 pub fn is_function_or_source_file(node: Node) -> bool {
     is_function_like(node) || is_source_file(node)
 }
 
-// Go: ast/utilities.go:580 IsClassLike
+// Go: ast/utilities.go:579 IsClassLike
 pub fn is_class_like(node: Node) -> bool {
     node.kind() == SyntaxKind::ClassDeclaration || node.kind() == SyntaxKind::ClassExpression
 }
 
-// Go: ast/utilities.go:584 IsClassOrInterfaceLike
+// Go: ast/utilities.go:583 IsClassOrInterfaceLike
 pub fn is_class_or_interface_like(node: Node) -> bool {
     node.kind() == SyntaxKind::ClassDeclaration
         || node.kind() == SyntaxKind::ClassExpression
         || node.kind() == SyntaxKind::InterfaceDeclaration
 }
 
-// Go: ast/utilities.go:588 IsClassElement
+// Go: ast/utilities.go:587 IsClassElement
 pub fn is_class_element(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -2030,7 +834,7 @@ pub fn is_class_element(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:603 IsMethodOrAccessor
+// Go: ast/utilities.go:602 IsMethodOrAccessor
 pub fn is_method_or_accessor(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -2038,24 +842,14 @@ pub fn is_method_or_accessor(node: Node) -> bool {
     )
 }
 
-// The kinds of `IsPropertyDeclaration || IsMethodOrAccessor` in Go
-// `IsPrivateIdentifierClassElementDeclaration` (ast/utilities.go:562).
-static PRIVATE_IDENTIFIER_CLASS_ELEMENT_KINDS: KindSet = KindSet::of(&[
-    SyntaxKind::PropertyDeclaration,
-    SyntaxKind::MethodDeclaration,
-    SyntaxKind::GetAccessor,
-    SyntaxKind::SetAccessor,
-]);
-
-// Go: ast/utilities.go:611 IsPrivateIdentifierClassElementDeclaration
+// Go: ast/utilities.go:610 IsPrivateIdentifierClassElementDeclaration
 #[inline]
 pub fn is_private_identifier_class_element_declaration(node: Node) -> bool {
-    // PERF: one kind lookup for `IsPropertyDeclaration || IsMethodOrAccessor`.
-    PRIVATE_IDENTIFIER_CLASS_ELEMENT_KINDS.contains(node.kind())
+    (is_property_declaration(node) || is_method_or_accessor(node))
         && is_private_identifier(node.name())
 }
 
-// Go: ast/utilities.go:615 IsObjectLiteralOrClassExpressionMethodOrAccessor
+// Go: ast/utilities.go:614 IsObjectLiteralOrClassExpressionMethodOrAccessor
 pub fn is_object_literal_or_class_expression_method_or_accessor(node: Node) -> bool {
     let kind = node.kind();
     (kind == SyntaxKind::MethodDeclaration
@@ -2065,7 +859,7 @@ pub fn is_object_literal_or_class_expression_method_or_accessor(node: Node) -> b
             || node.parent().kind() == SyntaxKind::ClassExpression)
 }
 
-// Go: ast/utilities.go:621 IsTypeElement
+// Go: ast/utilities.go:620 IsTypeElement
 pub fn is_type_element(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -2080,7 +874,7 @@ pub fn is_type_element(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:636 IsObjectLiteralElement
+// Go: ast/utilities.go:635 IsObjectLiteralElement
 pub fn is_object_literal_element(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -2093,26 +887,26 @@ pub fn is_object_literal_element(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:649 IsObjectLiteralMethod
+// Go: ast/utilities.go:648 IsObjectLiteralMethod
 pub fn is_object_literal_method(node: Node) -> bool {
     node.is_some()
         && node.kind() == SyntaxKind::MethodDeclaration
         && node.parent().kind() == SyntaxKind::ObjectLiteralExpression
 }
 
-// Go: ast/utilities.go:653 IsAutoAccessorPropertyDeclaration
+// Go: ast/utilities.go:652 IsAutoAccessorPropertyDeclaration
 pub fn is_auto_accessor_property_declaration(node: Node) -> bool {
     is_property_declaration(node) && has_accessor_modifier(node)
 }
 
-// Go: ast/utilities.go:657 IsParameterPropertyDeclaration
+// Go: ast/utilities.go:656 IsParameterPropertyDeclaration
 pub fn is_parameter_property_declaration(node: Node, parent: Node) -> bool {
     is_parameter_declaration(node)
         && has_syntactic_modifier(node, ModifierFlags::PARAMETER_PROPERTY_MODIFIER)
         && parent.kind() == SyntaxKind::Constructor
 }
 
-// Go: ast/utilities.go:661 IsJsxChild
+// Go: ast/utilities.go:660 IsJsxChild
 pub fn is_jsx_child(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -2124,87 +918,74 @@ pub fn is_jsx_child(node: Node) -> bool {
     )
 }
 
-// Go: ast/utilities.go:673 IsJsxAttributeLike
+// Go: ast/utilities.go:672 IsJsxAttributeLike
 pub fn is_jsx_attribute_like(node: Node) -> bool {
     is_jsx_attribute(node) || is_jsx_spread_attribute(node)
 }
 
-// The kinds of Go `isDeclarationStatementKind` (ast/utilities.go:628).
-const DECLARATION_STATEMENT_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::FunctionDeclaration,
-    SyntaxKind::MissingDeclaration,
-    SyntaxKind::ClassDeclaration,
-    SyntaxKind::InterfaceDeclaration,
-    SyntaxKind::TypeAliasDeclaration,
-    SyntaxKind::JsTypeAliasDeclaration,
-    SyntaxKind::EnumDeclaration,
-    SyntaxKind::ModuleDeclaration,
-    SyntaxKind::ImportDeclaration,
-    SyntaxKind::JsImportDeclaration,
-    SyntaxKind::ImportEqualsDeclaration,
-    SyntaxKind::ExportDeclaration,
-    SyntaxKind::ExportAssignment,
-    SyntaxKind::NamespaceExportDeclaration,
-];
-
-static DECLARATION_STATEMENT_KINDS: KindSet = KindSet::of(DECLARATION_STATEMENT_KIND_LIST);
-
-// Go: ast/utilities.go:677 isDeclarationStatementKind
+// Go: ast/utilities.go:676 isDeclarationStatementKind
 #[inline]
 fn is_declaration_statement_kind(kind: SyntaxKind) -> bool {
-    DECLARATION_STATEMENT_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MissingDeclaration
+            | SyntaxKind::ClassDeclaration
+            | SyntaxKind::InterfaceDeclaration
+            | SyntaxKind::TypeAliasDeclaration
+            | SyntaxKind::JsTypeAliasDeclaration
+            | SyntaxKind::EnumDeclaration
+            | SyntaxKind::ModuleDeclaration
+            | SyntaxKind::ImportDeclaration
+            | SyntaxKind::JsImportDeclaration
+            | SyntaxKind::ImportEqualsDeclaration
+            | SyntaxKind::ExportDeclaration
+            | SyntaxKind::ExportAssignment
+            | SyntaxKind::NamespaceExportDeclaration
+    )
 }
 
 // Determines whether a node is a DeclarationStatement. Ideally this does not use Parent pointers, but it may use them
 // to rule out a Block node that is part of `try` or `catch` or is the Block-like body of a function.
 //
 // NOTE: ECMA262 would just call this a Declaration
-// Go: ast/utilities.go:702 IsDeclarationStatement
+// Go: ast/utilities.go:701 IsDeclarationStatement
 pub fn is_declaration_statement(node: Node) -> bool {
     is_declaration_statement_kind(node.kind())
 }
 
-// The kinds of Go `isStatementKindButNotDeclarationKind` (ast/utilities.go:657).
-const STATEMENT_BUT_NOT_DECLARATION_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::BreakStatement,
-    SyntaxKind::ContinueStatement,
-    SyntaxKind::DebuggerStatement,
-    SyntaxKind::DoStatement,
-    SyntaxKind::ExpressionStatement,
-    SyntaxKind::EmptyStatement,
-    SyntaxKind::ForInStatement,
-    SyntaxKind::ForOfStatement,
-    SyntaxKind::ForStatement,
-    SyntaxKind::IfStatement,
-    SyntaxKind::LabeledStatement,
-    SyntaxKind::ReturnStatement,
-    SyntaxKind::SwitchStatement,
-    SyntaxKind::ThrowStatement,
-    SyntaxKind::TryStatement,
-    SyntaxKind::VariableStatement,
-    SyntaxKind::WhileStatement,
-    SyntaxKind::WithStatement,
-    SyntaxKind::NotEmittedStatement,
-];
-
-static STATEMENT_BUT_NOT_DECLARATION_KINDS: KindSet =
-    KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST);
-
-// The two statement kind lists together, for `is_statement`.
-static STATEMENT_KINDS: KindSet =
-    KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST).with(DECLARATION_STATEMENT_KIND_LIST);
-
-// Go: ast/utilities.go:706 isStatementKindButNotDeclarationKind
+// Go: ast/utilities.go:705 isStatementKindButNotDeclarationKind
 #[inline]
 fn is_statement_kind_but_not_declaration_kind(kind: SyntaxKind) -> bool {
-    STATEMENT_BUT_NOT_DECLARATION_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::BreakStatement
+            | SyntaxKind::ContinueStatement
+            | SyntaxKind::DebuggerStatement
+            | SyntaxKind::DoStatement
+            | SyntaxKind::ExpressionStatement
+            | SyntaxKind::EmptyStatement
+            | SyntaxKind::ForInStatement
+            | SyntaxKind::ForOfStatement
+            | SyntaxKind::ForStatement
+            | SyntaxKind::IfStatement
+            | SyntaxKind::LabeledStatement
+            | SyntaxKind::ReturnStatement
+            | SyntaxKind::SwitchStatement
+            | SyntaxKind::ThrowStatement
+            | SyntaxKind::TryStatement
+            | SyntaxKind::VariableStatement
+            | SyntaxKind::WhileStatement
+            | SyntaxKind::WithStatement
+            | SyntaxKind::NotEmittedStatement
+    )
 }
 
 // Determines whether a node is a Statement that is not also a Declaration. Ideally this does not use Parent pointers,
 // but it may use them to rule out a Block node that is part of `try` or `catch` or is the Block-like body of a function.
 //
 // NOTE: ECMA262 would just call this a Statement
-// Go: ast/utilities.go:736 IsStatementButNotDeclaration
+// Go: ast/utilities.go:735 IsStatementButNotDeclaration
 pub fn is_statement_but_not_declaration(node: Node) -> bool {
     is_statement_kind_but_not_declaration_kind(node.kind())
 }
@@ -2213,28 +994,19 @@ pub fn is_statement_but_not_declaration(node: Node) -> bool {
 // them to rule out a Block node that is part of `try` or `catch` or is the Block-like body of a function.
 //
 // NOTE: ECMA262 would call this either a StatementListItem or ModuleListItem
-// Go: ast/utilities.go:744 IsStatement
+// Go: ast/utilities.go:743 IsStatement
 #[inline]
 pub fn is_statement(node: Node) -> bool {
-    is_statement_ref(NodeRef::new(node))
-}
-
-/// `is_statement` on the view of the node.
-// PERF: one lookup for `isStatementKindButNotDeclarationKind(kind) ||
-// isDeclarationStatementKind(kind)`. Neither list holds `Block`. noderef1
-// G2: the Block test reads the parent through the view (`NodeRef`).
-#[inline]
-pub fn is_statement_ref(node: NodeRef) -> bool {
     let kind = node.kind();
-    STATEMENT_KINDS.contains(kind) || kind == SyntaxKind::Block && is_block_statement_ref(node)
+    is_statement_kind_but_not_declaration_kind(kind)
+        || is_declaration_statement_kind(kind)
+        || is_block_statement(node)
 }
 
 // Determines whether a node is a BlockStatement. If parents are available, this ensures the Block is
 // not part of a `try` statement, `catch` clause, or the Block-like body of a function
-// Go: ast/utilities.go:751 isBlockStatement
-// PERF: noderef1 G2. The node and its parent are read through one view
-// (`NodeRef`): one registry lookup, where the Go reads made eight.
-fn is_block_statement_ref(node: NodeRef) -> bool {
+// Go: ast/utilities.go:750 isBlockStatement
+fn is_block_statement(node: Node) -> bool {
     if node.kind() != SyntaxKind::Block {
         return false;
     }
@@ -2252,35 +1024,31 @@ fn is_block_statement_ref(node: NodeRef) -> bool {
 }
 
 // Determines whether a node is the Block-like body of a function by walking the parent of the node
-// Go: ast/utilities.go:762 IsFunctionBlock
-// PERF: noderef1 G2. One view (`NodeRef`) for the node and its parent.
+// Go: ast/utilities.go:761 IsFunctionBlock
 pub fn is_function_block(node: Node) -> bool {
     if node.is_nil() {
         return false;
     }
-    let node = NodeRef::new(node);
     node.kind() == SyntaxKind::Block && {
         let parent = node.parent();
         parent.is_some() && is_function_like_kind(parent.kind())
     }
 }
 
-// Go: ast/utilities.go:766 IsBlockOrCatchScoped
-// PERF: lsshells M3 repair. `BLOCK_SCOPED` has no binder bit, so the walk
-// reads no binder data (`get_combined_parser_flags`).
+// Go: ast/utilities.go:765 IsBlockOrCatchScoped
 pub fn is_block_or_catch_scoped(declaration: Node) -> bool {
-    !get_combined_parser_flags(declaration, NodeFlags::BLOCK_SCOPED).is_empty()
+    get_combined_node_flags(declaration).intersects(NodeFlags::BLOCK_SCOPED)
         || is_catch_clause_variable_declaration_or_binding_element(declaration)
 }
 
-// Go: ast/utilities.go:770 IsCatchClauseVariableDeclarationOrBindingElement
+// Go: ast/utilities.go:769 IsCatchClauseVariableDeclarationOrBindingElement
 pub fn is_catch_clause_variable_declaration_or_binding_element(declaration: Node) -> bool {
     let node = get_root_declaration(declaration);
     node.kind() == SyntaxKind::VariableDeclaration
         && node.parent().kind() == SyntaxKind::CatchClause
 }
 
-// Go: ast/utilities.go:775 IsTypeNodeKind
+// Go: ast/utilities.go:774 IsTypeNodeKind
 pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
     match kind {
         SyntaxKind::AnyKeyword
@@ -2295,7 +1063,6 @@ pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::UndefinedKeyword
         | SyntaxKind::NeverKeyword
         | SyntaxKind::IntrinsicKeyword
-        | SyntaxKind::ExpressionWithTypeArguments
         | SyntaxKind::JsDocAllType
         | SyntaxKind::JsDocNullableType
         | SyntaxKind::JsDocNonNullableType
@@ -2303,22 +1070,20 @@ pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::JsDocVariadicType => return true,
         _ => {}
     }
-    (kind as u16) >= (SyntaxKind::FIRST_TYPE_NODE as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_TYPE_NODE as u16)
+    kind >= SyntaxKind::FIRST_TYPE_NODE && kind <= SyntaxKind::LAST_TYPE_NODE
 }
 
-// Go: ast/utilities.go:800 IsTypeNode
+// Go: ast/utilities.go:798 IsTypeNode
 pub fn is_type_node(node: Node) -> bool {
     is_type_node_kind(node.kind())
 }
 
-// Go: ast/utilities.go:804 IsJSDocKind
+// Go: ast/utilities.go:802 IsJSDocKind
 pub fn is_js_doc_kind(kind: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_JS_DOC_NODE as u16) <= (kind as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_JS_DOC_NODE as u16)
+    SyntaxKind::FIRST_JS_DOC_NODE <= kind && kind <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
-// Go: ast/utilities.go:808 IsJSDocTypeAssertion
+// Go: ast/utilities.go:806 IsJSDocTypeAssertion
 pub fn is_js_doc_type_assertion(node: Node) -> bool {
     if node.is_nil() || !is_parenthesized_expression(node) || !is_in_js_file(node) {
         return false;
@@ -2329,7 +1094,7 @@ pub fn is_js_doc_type_assertion(node: Node) -> bool {
         && expr.type_().flags().intersects(NodeFlags::REPARSED)
 }
 
-// Go: ast/utilities.go:816 IsPrologueDirective
+// Go: ast/utilities.go:814 IsPrologueDirective
 pub fn is_prologue_directive(node: Node) -> bool {
     node.kind() == SyntaxKind::ExpressionStatement
         && node.expression().kind() == SyntaxKind::StringLiteral
@@ -2354,7 +1119,7 @@ impl OuterExpressionKinds {
 }
 
 // Determines whether node is an "outer expression" of the provided kinds
-// Go: ast/utilities.go:840 IsOuterExpression
+// Go: ast/utilities.go:838 IsOuterExpression
 pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
     match node.kind() {
         SyntaxKind::ParenthesizedExpression => {
@@ -2380,9 +1145,6 @@ pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
         SyntaxKind::PartiallyEmittedExpression => {
             return kinds.intersects(OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS);
         }
-        // PERF: binderview1. With neither the assignment nor the comma bit in
-        // `kinds` the answer is false for every operator, so the operator
-        // token is not read (`skip_partially_emitted_expressions`).
         SyntaxKind::BinaryExpression
             if kinds.intersects(
                 OuterExpressionKinds::OEK_ASSIGNMENTS | OuterExpressionKinds::OEK_COMMA,
@@ -2404,9 +1166,8 @@ pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
 }
 
 // Descends into an expression, skipping past "outer expressions" of the provided kinds
-// Go: ast/utilities.go:866 SkipOuterExpressions
-pub fn skip_outer_expressions(node: Node, kinds: OuterExpressionKinds) -> Node {
-    let mut node = node;
+// Go: ast/utilities.go:864 SkipOuterExpressions
+pub fn skip_outer_expressions(mut node: Node, kinds: OuterExpressionKinds) -> Node {
     while is_outer_expression(node, kinds) {
         if is_binary_expression(node) {
             node = node.right();
@@ -2418,21 +1179,20 @@ pub fn skip_outer_expressions(node: Node, kinds: OuterExpressionKinds) -> Node {
 }
 
 // Skips past the parentheses of an expression
-// Go: ast/utilities.go:878 SkipParentheses
+// Go: ast/utilities.go:876 SkipParentheses
 pub fn skip_parentheses(node: Node) -> Node {
     skip_outer_expressions(node, OuterExpressionKinds::OEK_PARENTHESES)
 }
 
-// Go: ast/utilities.go:882 SkipTypeParentheses
-pub fn skip_type_parentheses(node: Node) -> Node {
-    let mut node = node;
+// Go: ast/utilities.go:880 SkipTypeParentheses
+pub fn skip_type_parentheses(mut node: Node) -> Node {
     while is_parenthesized_type_node(node) {
         node = node.type_();
     }
     node
 }
 
-// Go: ast/utilities.go:889 SkipPartiallyEmittedExpressions
+// Go: ast/utilities.go:887 SkipPartiallyEmittedExpressions
 pub fn skip_partially_emitted_expressions(node: Node) -> Node {
     skip_outer_expressions(
         node,
@@ -2441,9 +1201,8 @@ pub fn skip_partially_emitted_expressions(node: Node) -> Node {
 }
 
 // Walks up the parents of a parenthesized expression to find the containing node
-// Go: ast/utilities.go:894 WalkUpParenthesizedExpressions
-pub fn walk_up_parenthesized_expressions(node: Node) -> Node {
-    let mut node = node;
+// Go: ast/utilities.go:892 WalkUpParenthesizedExpressions
+pub fn walk_up_parenthesized_expressions(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedExpression {
         node = node.parent();
     }
@@ -2451,9 +1210,8 @@ pub fn walk_up_parenthesized_expressions(node: Node) -> Node {
 }
 
 // Walks up the parents of a parenthesized type to find the containing node
-// Go: ast/utilities.go:902 WalkUpParenthesizedTypes
-pub fn walk_up_parenthesized_types(node: Node) -> Node {
-    let mut node = node;
+// Go: ast/utilities.go:900 WalkUpParenthesizedTypes
+pub fn walk_up_parenthesized_types(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedType {
         node = node.parent();
     }
@@ -2461,469 +1219,163 @@ pub fn walk_up_parenthesized_types(node: Node) -> Node {
 }
 
 // Walks up the parents of a node to find the containing SourceFile
-// Go: ast/utilities.go:910 GetSourceFileOfNode
-// PORT: a frozen store node whose parent walk ends at its store root gets
-// that root in O(1) (`ast::store::frozen_source_file_of_node`). Other nodes
-// (synthetic nodes, nodes before the freeze) walk the parents like Go.
+// Go: ast/utilities.go:908 GetSourceFileOfNode
+// PERF: no walk for a node of a static file: it is in the memory of the file.
 pub fn get_source_file_of_node(node: Node) -> Node {
-    if let Some(root) = frozen_source_file_of_node(node) {
-        debug_assert_eq!(root, walk_to_source_file(node));
-        return root;
+    if let Some(file) = static_go_file(node.file_index()) {
+        debug_assert_eq!(walk_to_source_file(node), file.root);
+        return file.root;
     }
     walk_to_source_file(node)
 }
 
 /// The Go `GetSourceFileOfNode` parent walk.
-// PERF: noderef1 G2. Through views (`NodeRef`): no registry lookup for a
-// parent in the same store.
-fn walk_to_source_file(node: Node) -> Node {
-    let mut node = NodeRef::new(node);
+fn walk_to_source_file(mut node: Node) -> Node {
     while node.is_some() {
         if node.kind() == SyntaxKind::SourceFile {
-            return node.node();
+            return node;
         }
         node = node.parent();
     }
     Node::NIL
 }
 
-// Go: ast/utilities.go:926 newParentInChildrenSetter
-// PORT: Go keeps `parent` in a closure state and recurses through
-// `node.ForEachChild(state.visit)`. Rust carries the same state in a
-// struct. Go pools the closure with `sync.Pool`; that is only an
-// allocation cache, so it is not ported.
-struct ParentInChildrenSetter {
-    parent: Node,
-}
-
-impl ParentInChildrenSetter {
-    fn visit(&mut self, node: Node) -> bool {
-        if self.parent.is_some() {
-            crate::ast::synthetic::set_node_parent(node, self.parent);
-        }
-        let save_parent = self.parent;
-        self.parent = node;
-        node.for_each_child(|child| self.visit(child));
-        self.parent = save_parent;
-        false
-    }
-}
-
-fn new_parent_in_children_setter() -> ParentInChildrenSetter {
-    ParentInChildrenSetter { parent: Node::NIL }
-}
-
-// Go: ast/utilities.go:948 SetParentInChildren
+// Go: ast/utilities.go:946 SetParentInChildren
 pub fn set_parent_in_children(node: Node) {
-    let mut f = new_parent_in_children_setter();
-    f.visit(node);
+    node.each_child(|child| {
+        child.set_parent(node);
+        set_parent_in_children(child);
+    });
 }
 
 #[cfg(test)]
 mod symbol_id_tests {
     use super::*;
 
-    /// Two checker arenas made from one binder arena share the ids of the
-    /// binder symbols. Their own symbols (`is_own_index`) get ids of their
-    /// own, also at one index in both arenas, and no later bind uses their
-    /// index, so a checker that catches up reads the later binder symbol
-    /// with its shared id.
+    /// `symbol_number`, from `ids` when the symbol has no id.
+    fn number_from(ids: &SymbolIdGenerator, symbol: SymbolId) -> u64 {
+        ids.give_id(symbol);
+        symbol_number(symbol)
+    }
+
+    /// A block id is 15 digits long, and a symbol keeps the id that it got
+    /// first, from a link store or from `get_symbol_id`.
+    #[test]
+    fn a_symbol_keeps_its_first_id() {
+        let heap = Bump::new();
+        let symbol = || SymbolId::new(&heap, SymbolFlags::NONE, "x");
+        let (read, named) = (symbol(), symbol());
+        let ids = SymbolIdGenerator::default();
+        let block = number_from(&ids, read);
+        assert_eq!(block.to_string().len(), 15);
+        assert_eq!(symbol_number(read), block);
+        let id = symbol_number(named);
+        assert!(id < u64::from(OF_CHECKERS));
+        assert_eq!(number_from(&ids, named), id);
+        assert_eq!(number_from(&ids, symbol()), block + 1);
+    }
+
+    /// The symbols that checkers make have ids of their own. A binder symbol
+    /// has one id in all checkers.
     #[test]
     fn checker_symbols_have_ids_of_their_own() {
-        let mut binder = SymbolArena::new();
-        let shared = binder.new_symbol(SymbolFlags::NONE, "shared");
-        let mut first = binder.for_checker();
-        // A later program binds more files into the same binder arena.
-        let later = binder.new_symbol(SymbolFlags::NONE, "later");
-        let mut second = binder.for_checker();
-        let own_first = first.new_symbol(SymbolFlags::NONE, "own");
-        let own_second = second.new_symbol(SymbolFlags::NONE, "own");
-        assert_eq!(
-            own_first, own_second,
-            "the test needs one index for two symbols"
-        );
-        assert!(is_own_index(own_first.0) && !is_own_index(later.0));
-
-        let id_later = get_symbol_id(&second, later);
-        let id_own_first = get_symbol_id(&first, own_first);
-        let id_own_second = get_symbol_id(&second, own_second);
-        assert_ne!(id_own_first, id_later);
-        assert_ne!(id_own_first, id_own_second);
-        assert_ne!(id_own_second, id_later);
-        assert_eq!(get_symbol_id(&binder, later), id_later);
-        assert_eq!(
-            get_symbol_id(&first, shared),
-            get_symbol_id(&second, shared)
-        );
-        // An id stays when the thread switches between arenas.
-        assert_eq!(get_symbol_id(&first, own_first), id_own_first);
-        assert_eq!(get_symbol_id(&second, own_second), id_own_second);
-        // `first` catches up to the later bind.
-        assert_eq!(first.symbol_at_slot(second.id_slot(later)), None);
-        first.catch_up(&binder, &[]);
-        assert_eq!(first.symbol_at_slot(second.id_slot(later)), Some(later));
-        assert_eq!(first.sym(later).name.as_str(), "later");
-        assert_eq!(get_symbol_id(&first, later), id_later);
-        assert_eq!(get_symbol_id(&first, own_first), id_own_first);
-
-        // A dropped checker arena frees its ids on this thread.
-        let key = first.id_slot(own_first).key;
-        assert_ne!(key, 0, "a checker symbol has an id of its own");
-        drop(first);
-        OWN_SYMBOL_IDS.with(|own| {
-            let own = own.borrow();
-            assert!(own.key != key && !own.others.contains_key(&key));
+        let binder = Bump::new();
+        let shared = SymbolId::new(&binder, SymbolFlags::NONE, "shared");
+        let checker = || {
+            let heap = Bump::new();
+            let own = SymbolId::new(&heap, SymbolFlags::NONE, "own");
+            (symbol_number(own), symbol_number(shared))
+        };
+        let [(first, id), (second, same_id)] = std::thread::scope(|s| {
+            [s.spawn(checker), s.spawn(checker)].map(|t| t.join().expect("a checker"))
         });
+        assert!(first != second && first != id && second != id && id == same_id);
     }
 
-    /// A shadow (`SymbolArena::push_shadow`) is the same Go symbol as its
-    /// origin: one id, given on first use through either, and kept after
-    /// the arena of the origin drops.
-    #[test]
-    fn shadows_have_the_id_of_their_origin() {
-        let mut binder = SymbolArena::new();
-        let mut first = binder.for_checker();
-        // A later program binds a symbol that `first` does not have.
-        let later = binder.new_symbol(SymbolFlags::NONE, "later");
-        let mut second = binder.for_checker();
-        let own = first.new_symbol(SymbolFlags::TRANSIENT, "own");
-
-        let origin = first.id_slot(own);
-        let shadow = second.push_shadow(first.sym(own).clone(), origin);
-        assert_eq!(second.symbol_at_slot(origin), Some(shadow));
-        assert_eq!(first.symbol_at_slot(second.id_slot(shadow)), Some(own));
-        let id = get_symbol_id(&second, shadow);
-        assert_eq!(get_symbol_id(&first, own), id);
-
-        let lineage = second.id_slot(later);
-        assert_eq!(lineage.key, 0, "a binder symbol has the shared slot");
-        assert_eq!(first.symbol_at_slot(lineage), None);
-        let shadow_later = first.push_shadow(second.sym(later).clone(), lineage);
-        assert_eq!(
-            get_symbol_id(&first, shadow_later),
-            get_symbol_id(&binder, later)
-        );
-
-        drop(first);
-        assert_eq!(get_symbol_id(&second, shadow), id);
-    }
-
-    /// linkids1: a block id lives in the 4-byte cell of a binder symbol
-    /// and of a checker symbol. The block counter comes with the ids to a
-    /// new thread (`id_seed`) and back to the loading thread
-    /// (`carry_symbol_ids`), so a generator there takes the next block, not
-    /// the block of an id that a cell already holds. A thread with ids from
-    /// 0 and no counter would give `BLOCK_ID_OFFSET` to a second symbol.
+    /// Each generator starts a block of its own, also on another thread, and
+    /// a thread reads the ids that another one gave.
     #[test]
     fn block_ids_come_with_the_block_counter() {
-        let mut binder = SymbolArena::new();
-        let [a, b] = ["a", "b"].map(|name| binder.new_symbol(SymbolFlags::NONE, name));
-        let mut checker = binder.for_checker();
-        let own = checker.new_symbol(SymbolFlags::NONE, "own");
-        let ids = SymbolIdGenerator::default();
-        assert_eq!(ids.get_symbol_id(&checker, a), BLOCK_ID_OFFSET);
-        assert_eq!(ids.get_symbol_id(&checker, own), BLOCK_ID_OFFSET + 1);
-        assert_eq!(get_symbol_id(&checker, own), BLOCK_ID_OFFSET + 1);
-        assert_eq!(own_symbol_id_count(), 0, "a block id is not a global id");
-        let binder = std::sync::Arc::new(binder);
-        let seed = id_seed();
-        let worker = std::sync::Arc::clone(&binder);
-        std::thread::spawn(move || {
-            install_id_seed(seed);
-            assert_eq!(get_symbol_id(&worker, a), BLOCK_ID_OFFSET);
-            let ids = SymbolIdGenerator::default();
-            assert_eq!(ids.get_symbol_id(&worker, b), BLOCK_ID_OFFSET + 256);
-        })
-        .join()
-        .unwrap();
-        // The carry of an empty worker moves nothing, with a log or without.
-        for log in [Some(true), Some(false), None] {
-            let seed = id_seed();
-            carry_symbol_ids(|base| {
-                let base = base.clone();
-                vec![
-                    std::thread::spawn(move || {
-                        install_id_seed(seed);
-                        if let Some(count_block_ids) = log {
-                            record_symbol_ids(count_block_ids);
-                        }
-                        worker_symbol_ids(&base)
-                    })
-                    .join()
-                    .unwrap(),
-                ]
-            });
-            assert_eq!(get_symbol_id(&binder, a), BLOCK_ID_OFFSET);
-            assert_eq!(next_symbol_block_id(), 256);
+        let heap = Bump::new();
+        let [a, b] = ["a", "b"].map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
+        let id = number_from(&SymbolIdGenerator::default(), a);
+        let worker = || {
+            assert_eq!(symbol_number(a), id);
+            number_from(&SymbolIdGenerator::default(), b)
+        };
+        let other = std::thread::scope(|s| s.spawn(worker).join().expect("a worker"));
+        assert_eq!(symbol_number(b), other);
+        assert_ne!(id, other);
+        for id in [id, other] {
+            assert_eq!((id - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
         }
-        let ids = SymbolIdGenerator::default();
-        assert_eq!(ids.get_symbol_id(&binder, b), BLOCK_ID_OFFSET + 256);
-        // A global id and a block id past the cell range go to `big`.
-        let mut big = FxHashMap::default();
-        for id in [1, (1 << 31) - 1, 1 << 31, BLOCK_ID_OFFSET + (1 << 31)] {
-            let mut cell = 0;
-            assert_eq!(cell_id(&mut cell, &mut big, id, || id), id);
-            assert_eq!(cell_id(&mut cell, &mut big, id, || 0), id);
-        }
-        assert_eq!(big.len(), 2);
     }
 
-    /// idcarry1: the carry of two workers into the loading thread
-    /// (`carry_symbol_ids`). A symbol that both workers gave an id keeps the
-    /// one with the lower clock, a block id or a global id. A symbol that
-    /// the loading thread gave an id after the seed keeps it. The global
-    /// counter counts the winning global ids and the ids of checker
-    /// symbols, and the blocks of the two workers get blocks of their own.
-    /// With one worker every id stays.
+    /// Threads that give the same symbols an id at the same time read the
+    /// same ids, and each id has one symbol.
     #[test]
     fn carried_ids_take_the_first_id_and_stay_unique() {
-        const O: u64 = BLOCK_ID_OFFSET;
-        let mut binder = SymbolArena::new();
-        let names = [
-            "pre", "p", "q", "r", "s", "t", "u", "v", "w", "x", "late", "y", "z", "y2", "z2",
-        ];
-        let [pre, p, q, r, s, t, u, v, w, x, late, y, z, y2, z2] =
-            names.map(|name| binder.new_symbol(SymbolFlags::NONE, name));
-        let binder = std::sync::Arc::new(binder);
-        assert_eq!(get_symbol_id(&binder, pre), 1);
-        // Runs `f` on a worker that starts from `seed` and records with
-        // `log` (`record_symbol_ids`; None: no log).
-        let worker = |seed: IdSeed,
-                      base: &SymbolIdBase,
-                      log: Option<bool>,
-                      f: Box<dyn FnOnce(&SymbolArena) + Send>| {
-            let (binder, base) = (std::sync::Arc::clone(&binder), base.clone());
-            std::thread::spawn(move || {
-                install_id_seed(seed);
-                if let Some(count_block_ids) = log {
-                    record_symbol_ids(count_block_ids);
-                }
-                f(&binder);
-                worker_symbol_ids(&base)
-            })
-            .join()
-            .unwrap()
+        let heap = Bump::new();
+        let symbols: Vec<_> = (0..2000)
+            .map(|_| SymbolId::new(&heap, SymbolFlags::NONE, "x"))
+            .collect();
+        let global = || symbols.iter().map(|&s| symbol_number(s)).collect();
+        let block = || {
+            let ids = SymbolIdGenerator::default();
+            symbols.iter().map(|&s| number_from(&ids, s)).collect()
         };
-        let seed = id_seed();
-        // The loading thread gives `late` an id after the seed.
-        assert_eq!(get_symbol_id(&binder, late), 2);
-        carry_symbol_ids(|base| {
-            let a = worker(
-                seed.clone(),
-                base,
-                Some(true),
-                Box::new(move |binder| {
-                    let ids = SymbolIdGenerator::default();
-                    assert_eq!(ids.get_symbol_id(binder, p), O); // clock 0
-                    assert_eq!(ids.get_symbol_id(binder, q), O + 1); // clock 1
-                    let mut checker = binder.for_checker();
-                    let own = checker.new_symbol(SymbolFlags::NONE, "own");
-                    assert_eq!(get_symbol_id(&checker, own), 2); // clock 2
-                    assert_eq!(get_symbol_id(binder, r), 3); // clock 3: wins
-                    assert_eq!(ids.get_symbol_id(binder, s), O + 2); // clock 4: wins
-                }),
-            );
-            let b = worker(
-                seed,
-                base,
-                Some(true),
-                Box::new(move |binder| {
-                    let ids = SymbolIdGenerator::default();
-                    for (n, symbol) in [t, u, v, w, x].into_iter().enumerate() {
-                        assert_eq!(ids.get_symbol_id(binder, symbol), O + n as u64);
-                    }
-                    assert_eq!(ids.get_symbol_id(binder, r), O + 5); // clock 5
-                    assert_eq!(get_symbol_id(binder, s), 2); // clock 6
-                    assert_eq!(get_symbol_id(binder, late), 3);
-                }),
-            );
-            vec![a, b]
+        let threads: [Vec<u64>; 4] = std::thread::scope(|s| {
+            [
+                s.spawn(global),
+                s.spawn(block),
+                s.spawn(global),
+                s.spawn(block),
+            ]
+            .map(|t| t.join().expect("a worker"))
         });
-        assert_eq!(get_symbol_id(&binder, pre), 1);
-        assert_eq!(get_symbol_id(&binder, late), 2);
-        // The checker symbol of worker a took 3.
-        assert_eq!(get_symbol_id(&binder, r), 4);
-        for (symbol, id) in [(p, O), (q, O + 1), (s, O + 2)] {
-            assert_eq!(get_symbol_id(&binder, symbol), id);
-        }
-        for (n, symbol) in [t, u, v, w, x].into_iter().enumerate() {
-            assert_eq!(get_symbol_id(&binder, symbol), O + 256 + n as u64);
-        }
-        assert_eq!(next_ids().1, 4);
-        assert_eq!(next_symbol_block_id(), 512);
-
-        // One worker, and no id on this thread since the seed: every id
-        // stays, with a log that does not count block ids (a one-checker
-        // pool of `tsc -b`) or with no log (`program::IdCarry::only_from`).
-        for (log, [y, z], next) in [(Some(false), [y, z], 5), (None, [y2, z2], 7)] {
-            let seed = id_seed();
-            let block = next_symbol_block_id();
-            carry_symbol_ids(|base| {
-                vec![worker(
-                    seed,
-                    base,
-                    log,
-                    Box::new(move |binder| {
-                        let ids = SymbolIdGenerator::default();
-                        assert_eq!(ids.get_symbol_id(binder, y), O + block);
-                        assert_eq!(get_symbol_id(binder, z), next);
-                        let mut checker = binder.for_checker();
-                        let own = checker.new_symbol(SymbolFlags::NONE, "own");
-                        assert_eq!(get_symbol_id(&checker, own), next + 1);
-                    }),
-                )]
-            });
-            assert_eq!(get_symbol_id(&binder, y), O + block);
-            assert_eq!(get_symbol_id(&binder, z), next);
-            assert_eq!(next_ids().1, next + 1);
-            assert_eq!(next_symbol_block_id(), block + 256);
-        }
+        assert!(threads.iter().all(|ids| *ids == threads[0]));
+        let unique: FxHashSet<u64> = threads[0].iter().copied().collect();
+        assert_eq!(unique.len(), symbols.len());
     }
 
-    /// A worker that counts its block ids (`record_symbol_ids(true)`) takes
-    /// the other path for each one (`SymbolIdGenerator::at_last`), and
-    /// gives the same ids as one that does not: whole blocks, in order. Its
-    /// log has the block ids before each block and global id. When the log
-    /// ends (`worker_symbol_ids`) the generator goes on in its block.
+    /// A generator gives the ids of its block in order, then those of a new
+    /// block. A symbol that has an id takes none.
     #[test]
     fn counted_block_ids_are_the_same_ids() {
-        const O: u64 = BLOCK_ID_OFFSET;
-        let mut binder = SymbolArena::new();
-        let symbols: Vec<_> = (0..300)
-            .map(|n| binder.new_symbol(SymbolFlags::NONE, &format!("s{n}")))
+        let heap = Bump::new();
+        let symbol = || SymbolId::new(&heap, SymbolFlags::NONE, "x");
+        let ids = SymbolIdGenerator::default();
+        let given: Vec<u64> = (0..300)
+            .map(|_| {
+                let global = symbol();
+                assert_eq!(symbol_number(global), number_from(&ids, global));
+                number_from(&ids, symbol())
+            })
             .collect();
-        let global = binder.new_symbol(SymbolFlags::NONE, "global");
-        let binder = std::sync::Arc::new(binder);
-        let mut given = Vec::new();
-        for count_block_ids in [false, true] {
-            let seed = id_seed();
-            let binder = std::sync::Arc::clone(&binder);
-            let symbols = symbols.clone();
-            let base = SymbolIdBase(std::sync::Arc::new(LineageIds::new()));
-            given.push(
-                std::thread::spawn(move || {
-                    install_id_seed(seed);
-                    record_symbol_ids(count_block_ids);
-                    let ids = SymbolIdGenerator::default();
-                    let mut given = Vec::new();
-                    for (n, &symbol) in symbols[..299].iter().enumerate() {
-                        if n == 260 {
-                            assert_eq!(get_symbol_id(&binder, global), 1);
-                        }
-                        given.push(ids.get_symbol_id(&binder, symbol));
-                    }
-                    let carried = worker_symbol_ids(&base);
-                    assert!(carried.unlogged.is_none());
-                    let log = (carried.log.blocks, carried.log.globals[0].blocks_before);
-                    given.push(ids.get_symbol_id(&binder, symbols[299]));
-                    assert_eq!(ids.last.get(), ids.end.get());
-                    (given, log)
-                })
-                .join()
-                .unwrap(),
-            );
+        for block in given.chunks(BLOCK_ID_SIZE as usize) {
+            assert_eq!((block[0] - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
+            assert!(block.windows(2).all(|pair| pair[1] == pair[0] + 1));
         }
-        let ids: Vec<u64> = (0..300).map(|n| O + n).collect();
-        assert_eq!(given[0].0, ids);
-        assert_eq!(given[1].0, ids);
-        assert_eq!(given[0].1, (vec![(0, 0), (256, 0)], 0));
-        assert_eq!(given[1].1, (vec![(0, 0), (256, 256)], 260));
     }
 
-    /// An id chunk of `LineageIds` holds the symbols of one `SymbolArena`
-    /// chunk, so a freed lineage range frees whole id chunks.
+    /// After `OF_FILES` the symbols that a checker makes take no more blocks.
+    /// The symbols of files take the last one, and then the first again.
     #[test]
-    fn lineage_id_chunks_are_symbol_chunks() {
-        let mut arena = SymbolArena::new_file();
-        arena.new_symbol(SymbolFlags::NONE, "a");
-        arena.end_chunk();
-        assert_eq!(arena.symbol_count(), LINEAGE_ID_CHUNK);
-    }
-
-    /// When the lineage frees the symbols of a dead file version, a thread
-    /// frees its id chunks of them when it next makes a chunk. The other
-    /// ids stay, and an id read of a freed symbol panics.
-    #[test]
-    #[should_panic(expected = "file version 4194297 is released")]
-    fn freed_lineage_symbols_free_their_ids() {
-        const FILE: usize = (1 << 22) - 7;
-        // Far above the indexes that other tests bind: every thread of the
-        // process frees this range.
-        const START: usize = 1 << 26;
-        let mut ids = LineageIds::new();
-        let kept = ids.id(START - 1, next_global_id);
-        let dying = ids.id(START + 5, next_global_id);
-        assert_eq!(ids.id(START + 5, next_global_id), dying);
-
-        free_lineage_symbol_ids(FILE, START..START + 2 * LINEAGE_ID_CHUNK);
-        // Until the next new chunk the id stays.
-        assert_eq!(ids.id(START + 5, next_global_id), dying);
-        let later = ids.id(START + 2 * LINEAGE_ID_CHUNK, next_global_id);
-        assert!(later > dying);
-        assert!(ids.chunks[START >> LINEAGE_ID_SHIFT].is_none());
-        assert_eq!(ids.id(START - 1, next_global_id), kept);
-        ids.id(START + LINEAGE_ID_CHUNK + 1, next_global_id);
-    }
-}
-
-#[cfg(test)]
-mod binary_view_tests {
-    use super::*;
-
-    /// binderview1: a `BinaryView` holds what the field accessors read:
-    /// before the publish (the accessor path), after it in an alias-free
-    /// store (`FrozenIds::Direct`) and in a store with an alias slot (a
-    /// synthetic right operand, `FrozenIds::Records`), and with no ids. Its
-    /// build takes the store build lock (`crate::test_lock`).
-    #[test]
-    fn binary_view_reads_what_the_accessors_read() {
-        let plain = new_file_store("/binaryview/a.ts", "x = y;");
-        let aliased = new_file_store("/binaryview/b.ts", "x + s;");
-        let make = |file: usize, operator: SyntaxKind, right: Node| {
-            let f = NodeFactory::for_file(file);
-            let left = f.new_identifier("x");
-            let operator_token = f.new_token(operator);
-            f.new_binary_expression(ModifierList::NIL, left, Node::NIL, operator_token, right)
-        };
-        let a = make(
-            plain,
-            SyntaxKind::EqualsToken,
-            NodeFactory::for_file(plain).new_identifier("y"),
-        );
-        let b = make(
-            aliased,
-            SyntaxKind::PlusToken,
-            NodeFactory::new().new_identifier("s"),
-        );
-        let check = |when: &str| {
-            for n in [a, b] {
-                let operator_token = n.operator_token();
-                let read = BinaryView {
-                    left: n.left(),
-                    operator_token,
-                    operator: operator_token.kind(),
-                    right: n.right(),
-                    type_: n.type_(),
-                };
-                assert_eq!(BinaryView::new(n), read, "{when}");
-                assert_eq!(BinaryView::with_ids(n, None), read, "{when}");
-            }
-        };
-        check("built");
-        freeze_file_store(plain);
-        freeze_file_store(aliased);
-        crate::program::publish_parsed_files("/");
-        assert!(frozen_store_ast_node(a).is_some(), "a is published");
-        assert!(matches!(
-            frozen_store_ids(plain),
-            Some(FrozenIds::Direct { .. })
-        ));
-        assert!(matches!(
-            frozen_store_ids(aliased),
-            Some(FrozenIds::Records { .. })
-        ));
-        check("published");
-        assert_eq!(BinaryView::new(a).operator, SyntaxKind::EqualsToken);
-        assert_eq!(BinaryView::new(b).operator, SyntaxKind::PlusToken);
+    fn own_symbols_take_no_block_after_the_common_ones() {
+        let blocks = AtomicU32::new(OF_FILES - BLOCK_ID_SIZE);
+        let [a, b] = [(); 2].map(|()| SymbolIdGenerator::default());
+        for i in 0..BLOCK_ID_SIZE {
+            assert_eq!(a.next(&blocks, i % 2 == 0), OF_FILES - BLOCK_ID_SIZE + i);
+        }
+        for ids in [&a, &b] {
+            assert_eq!([(); 2].map(|()| ids.next(&blocks, true)), [OWN, OWN + 1]);
+        }
+        assert_eq!(a.next(&blocks, false), OF_FILES);
+        assert_eq!(a.next(&blocks, true), OWN + 2);
+        assert_eq!(a.next(&blocks, false), OF_FILES + 1);
+        blocks.store(OWN - BLOCK_ID_SIZE, Ordering::Relaxed);
+        assert_eq!(b.next(&blocks, false), OWN - BLOCK_ID_SIZE);
+        let c = SymbolIdGenerator::default();
+        assert_eq!(c.next(&blocks, false), OF_FILES);
     }
 }

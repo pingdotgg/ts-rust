@@ -251,34 +251,8 @@ impl Resolver for StaticResolver {
 
     // Go: module/staticresolver.go:140 GetPackageScopeForPath (at 673a5f17d713; removed by ts#64519)
     // PORT: kept with `Resolver::get_package_scope_for_path`.
-    fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         self.fallback.get_package_scope_for_path(directory)
-    }
-
-    // Go: module/staticresolver.go:144 PackageJsonCacheEntries (at 673a5f17d713; removed by ts#64519)
-    // PORT: kept with the `Resolver` method.
-    fn package_json_cache_entries(
-        &self,
-        f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
-    ) {
-        self.fallback.package_json_cache_entries(f);
-    }
-
-    // Go: module/staticresolver.go:148 ResolvePackageDirectory (at 673a5f17d713; removed by ts#64519)
-    // PORT: kept with the `Resolver` method.
-    fn resolve_package_directory(
-        &self,
-        module_name: &str,
-        containing_file: &str,
-        resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-    ) -> Option<ResolvedModule> {
-        self.fallback.resolve_package_directory(
-            module_name,
-            containing_file,
-            resolution_mode,
-            redirected_reference,
-        )
     }
 
     // PORT: not in Go (see `Resolver::release_caches`).

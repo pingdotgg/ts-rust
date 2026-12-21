@@ -1,9 +1,7 @@
 //! Port of tsoptions/showconfig.go (`tsc --showConfig`).
 
 use crate::frontend::prelude::*;
-
-use crate::execute::incremental::build_info::marshal_any;
-use crate::execute::incremental::snapshot_to_build_info::is_zero_compiler_option_value;
+use goport_util::json_struct;
 
 // Go: tsoptions/showconfig.go:11 computeFn
 // computeFn wraps a typed getter method so it can be stored in an
@@ -116,7 +114,7 @@ static IMPLIED_OPTIONS: [ImpliedOption; 14] = [
 // `Files` and `Include` only when they are non-empty, and `Exclude` is
 // `configFileSpecs.validatedExcludeSpecs`, which `validateSpecs`
 // (tsconfigparsing.go:1512) builds by `append` from a nil slice and
-// `getSubstitutedStringArrayWithConfigDirTemplate` (tsconfigparsing.go:1774)
+// `getSubstitutedStringArrayWithConfigDirTemplate` (tsconfigparsing.go:1902)
 // replaces only with a non-nil copy of a non-empty list. So a `Vec` is
 // empty exactly when the Go slice is nil. `CompileOnSave *bool` is
 // `Option<bool>`.
@@ -130,58 +128,15 @@ pub struct TsConfig {
     pub compile_on_save: Option<bool>,
 }
 
-// Go: tsoptions/showconfig.go:49 TSConfig (JSON v2 struct marshaler)
-// PORT: Go marshals the struct by reflection in field order with the tags
-// `json:"compilerOptions"`, `json:"references,omitzero"`,
-// `json:"files,omitzero"`, `json:"include,omitzero"`,
-// `json:"exclude,omitzero"` and `json:"compileOnSave,omitzero"`. The
-// `any` values use the v2 marshaler for their dynamic type (`marshal_any`),
-// and the options map uses `collections.OrderedMap.MarshalJSONTo` (members
-// in insertion order).
-impl MarshalerTo for TsConfig {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push('{');
-        enc.push_str("\"compilerOptions\":");
-        enc.push('{');
-        for (i, (k, v)) in self.compiler_options.iter().enumerate() {
-            if i > 0 {
-                enc.push(',');
-            }
-            k.marshal_json_to(enc)?;
-            enc.push(':');
-            marshal_any(enc, v)?;
-        }
-        enc.push('}');
-        if !self.references.is_empty() {
-            enc.push_str(",\"references\":[");
-            for (i, r) in self.references.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
-                }
-                marshal_any(enc, r)?;
-            }
-            enc.push(']');
-        }
-        if !self.files.is_empty() {
-            enc.push_str(",\"files\":");
-            self.files.marshal_json_to(enc)?;
-        }
-        if !self.include.is_empty() {
-            enc.push_str(",\"include\":");
-            self.include.marshal_json_to(enc)?;
-        }
-        if !self.exclude.is_empty() {
-            enc.push_str(",\"exclude\":");
-            self.exclude.marshal_json_to(enc)?;
-        }
-        if let Some(compile_on_save) = self.compile_on_save {
-            enc.push_str(",\"compileOnSave\":");
-            compile_on_save.marshal_json_to(enc)?;
-        }
-        enc.push('}');
-        Ok(())
-    }
-}
+// Go: tsoptions/showconfig.go:49 TSConfig
+json_struct!("tsoptions" "TSConfig" TsConfig {
+    compiler_options: "compilerOptions" plain,
+    references: "references" omitzero,
+    files: "files" omitzero,
+    include: "include" omitzero,
+    exclude: "exclude" omitzero,
+    compile_on_save: "compileOnSave" omitzero,
+});
 
 // Go: tsoptions/showconfig.go:60 ConvertToTSConfig
 // ConvertToTSConfig generates a complete tsconfig representation for --showConfig output,
@@ -210,12 +165,11 @@ pub fn convert_to_ts_config(
     for f in config_parse_result.file_names() {
         let normalized_file_path =
             get_normalized_absolute_path(f, config_parse_result.get_current_directory());
-        let relative_path = get_relative_path_from_file(
-            &normalized_config_path,
+        files.push(serialize_compiler_option_path(
             &normalized_file_path,
+            &normalized_config_path,
             &compare_paths_options,
-        );
-        files.push(relative_path);
+        ));
     }
 
     // Serialize compiler options
@@ -305,39 +259,16 @@ fn filter_same_as_default_include(specs: &[String]) -> Vec<String> {
 // nothing matches.
 fn get_name_of_compiler_option_value(
     value: &CompilerOptionsValue,
-    enum_map: &CommandLineOptionEnumMap,
+    enum_map: CommandLineOptionEnumMap,
 ) -> String {
-    for (k, v) in enum_map {
-        if v == value {
-            return k.clone();
-        }
-    }
-    String::new()
+    enum_map
+        .names_of(value)
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
-/// Go `reflect.Value.IsZero` on one `core.CompilerOptions` field.
-// PORT: all six Go `[]string` fields and the Go `[]PluginImport` field
-// (ts#64397) are `Option<Vec<_>>` in Rust, and
-// `compiler_options_field_values` lists `None` as an empty list. The shared
-// helper reads `Lib` and `TypeRoots` from the struct; the other five are
-// read here, so a Go non-nil empty slice (for example `"types": []` or
-// `"plugins": []`) is not zero and is shown, as in Go.
-fn is_zero_show_config_field(
-    field_name: &str,
-    value: &CompilerOptionsValue,
-    options: &CompilerOptions,
-) -> bool {
-    match field_name {
-        "CustomConditions" => options.custom_conditions.is_none(),
-        "ModuleSuffixes" => options.module_suffixes.is_none(),
-        "RootDirs" => options.root_dirs.is_none(),
-        "Types" => options.types.is_none(),
-        "Plugins" => options.plugins.is_none(),
-        _ => is_zero_compiler_option_value(field_name, value, options),
-    }
-}
-
-// Go: tsoptions/options_generated.go:1362 serializeCompilerOptions
+// Go: tsoptions/options_generated.go:1717 serializeCompilerOptions
 // serializeCompilerOptions converts CompilerOptions to an ordered map with
 // string names as keys and serialized values (enums as strings, paths as
 // relative paths, etc.) matching the output of tsc --showConfig.
@@ -355,23 +286,16 @@ fn serialize_compiler_options(
     let mut result: IndexMap<String, CompilerOptionsValue> = IndexMap::with_capacity(32);
     let config_dir = get_directory_path(config_file_path);
 
-    // PORT: Go reflects over the exported `core.CompilerOptions` fields in
-    // declaration order. `compiler_options_field_values` lists them in the
-    // same order as (Go field name, value). The Go `field.IsExported()` check
-    // has no counterpart: the list holds only exported fields.
-    for (field_name, value) in compiler_options_field_values(options) {
-        // PORT: `CommandLineOptionNameMap.get` falls back to the lowercase
-        // name, like Go `NameMap.Get`.
-        let Some(option_decl) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(field_name) else {
+    for field in option_fields(options) {
+        let Some(option_decl) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(field.name()) else {
             continue;
         };
 
         // Skip command-line-only and output formatting options
         // PORT: Go compares the `*diagnostics.Message` pointers.
-        if option_decl.category.is_some_and(|category| {
-            std::ptr::eq(category, diag::Command_line_Options)
-                || std::ptr::eq(category, diag::Output_Formatting)
-        }) {
+        if option_decl.has_category(diag::Command_line_Options)
+            || option_decl.has_category(diag::Output_Formatting)
+        {
             continue;
         }
 
@@ -381,11 +305,12 @@ fn serialize_compiler_options(
         }
 
         // Skip zero values (unset options)
-        if is_zero_show_config_field(field_name, &value, options) {
+        if field.is_zero() {
             continue;
         }
 
         let name = option_decl.name;
+        let value = field.value();
 
         if let Some(enum_map) = option_decl.enum_map() {
             // Enum option - convert numeric value to string name
@@ -408,9 +333,9 @@ fn serialize_compiler_options(
                         let mut rel_paths: Vec<String> = Vec::with_capacity(strs.len());
                         for s in strs {
                             let abs_path = get_normalized_absolute_path(s, &config_dir);
-                            rel_paths.push(get_relative_path_from_file(
-                                config_file_path,
+                            rel_paths.push(serialize_compiler_option_path(
                                 &abs_path,
+                                config_file_path,
                                 compare_paths_options,
                             ));
                         }
@@ -455,9 +380,9 @@ fn serialize_compiler_options(
                             let abs_path = get_normalized_absolute_path(s, &config_dir);
                             result.insert(
                                 name.to_string(),
-                                CompilerOptionsValue::String(get_relative_path_from_file(
-                                    config_file_path,
+                                CompilerOptionsValue::String(serialize_compiler_option_path(
                                     &abs_path,
+                                    config_file_path,
                                     compare_paths_options,
                                 )),
                             );
@@ -512,24 +437,44 @@ fn show_config_value_as_int(value: &CompilerOptionsValue) -> Option<i64> {
 }
 
 // Go: tsoptions/showconfig.go:280 serializeEnumValue (at 673a5f17d713; removed by ts#64457; Go N' uses
-// tsoptions/options_generated.go:1704 serializeCompilerOptionEnum)
+// tsoptions/options_generated.go:2062 serializeCompilerOptionEnum)
 // serializeEnumValue converts an enum field value to its corresponding string key
 // using the option's enum map. It handles int32-based enum types.
 fn serialize_enum_value(
     value: &CompilerOptionsValue,
-    enum_map: &CommandLineOptionEnumMap,
+    enum_map: CommandLineOptionEnumMap,
 ) -> String {
     // The enum maps store values as core.ModuleKind, core.ScriptTarget, etc.
     // But those are all int32 underneath. We need to compare by the underlying int32 value.
     if let Some(int_val) = show_config_value_as_int(value) {
-        for (k, v) in enum_map {
-            if show_config_value_as_int(v) == Some(int_val) {
-                return k.clone();
+        for (k, v) in enum_map.0 {
+            if show_config_value_as_int(&v.value()) == Some(int_val) {
+                return k.to_string();
             }
         }
     }
     // Fallback: direct comparison
     get_name_of_compiler_option_value(value, enum_map)
+}
+
+// Go: tsoptions/showconfig.go:154 serializeCompilerOptionPath
+/// `value` relative to the config file, or `value` when the relative path
+/// looks rooted: another volume, or a file of the directory "^" ("^/a.ts").
+// PORT: also for the root files (showconfig.go:69), which Go does in place.
+fn serialize_compiler_option_path(
+    value: &str,
+    config_file_path: &str,
+    compare_paths_options: &ComparePathsOptions,
+) -> String {
+    relative_path_from_directory(
+        &get_directory_path(config_file_path),
+        value,
+        compare_paths_options.use_case_sensitive_file_names,
+    )
+    .map_or_else(
+        || value.to_string(),
+        |path| ensure_path_is_non_module_name(&path),
+    )
 }
 
 // Go: tsoptions/showconfig.go:176 addImpliedOptions

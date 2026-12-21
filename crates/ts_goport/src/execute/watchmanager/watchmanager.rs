@@ -17,6 +17,7 @@ use crate::execute::watchmanager::prelude::*;
 
 use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use crate::execute::tsc::{Writer, write_str};
 use crate::frontend::core_ls_ext;
@@ -56,7 +57,7 @@ struct DirWatchUpdate {
 
 /// Go `CaseSensitivity.PathKey` of a rooted, normalized directory.
 fn path_key(dir: &str, use_case_sensitive_file_names: bool) -> String {
-    tspath::to_path(dir, "", use_case_sensitive_file_names).0
+    tspath::to_path(dir, "", use_case_sensitive_file_names).into_string()
 }
 
 // Go: watchmanager.go:35 WatchManager
@@ -172,6 +173,10 @@ enum DoCycleCase {
     Done,
 }
 
+/// `recv` gives the free memory back after this time without a change. The
+/// next cycle needs some of it again: about 1% more time.
+const TRIM_DELAY: Duration = Duration::from_secs(5);
+
 impl DoCycleCh {
     /// Go `select { case ch <- struct{}{}: default: }`. False when the
     /// value does not fit.
@@ -193,15 +198,21 @@ impl DoCycleCh {
     /// `RunLoop`, where `wake` is the `ctx.Done()` case: waits until a case
     /// is ready. True when the select takes a value. When both cases are
     /// ready, it picks one at random, as Go does (`go_select_picks_first`).
-    /// A wait ends with the case that came first.
+    /// A wait ends with the case that came first. A long wait gives the free
+    /// memory back to the system, as Go's runtime does in the background.
     pub fn recv(&self) -> bool {
         let mut state = self.state.lock().unwrap();
         if !state.buffered && !state.woken {
             state.waiting = true;
-            state = self
-                .cond
-                .wait_while(state, |state| state.handed.is_none())
-                .unwrap();
+            let waits = |state: &mut DoCycleState| state.handed.is_none();
+            let wait = self.cond.wait_timeout_while(state, TRIM_DELAY, waits);
+            state = wait.unwrap().0;
+            if waits(&mut state) {
+                drop(state);
+                crate::alloc::trim(&|| false);
+                state = self.state.lock().unwrap();
+                state = self.cond.wait_while(state, waits).unwrap();
+            }
         }
         if let Some(case) = state.handed.take() {
             return case == DoCycleCase::Value;
@@ -806,7 +817,7 @@ fn write_stdout(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
+    use goport_cell::channel as mpsc;
     use std::time::{Duration, Instant};
 
     /// The longest wait for a step that ends at once when it works. A lost

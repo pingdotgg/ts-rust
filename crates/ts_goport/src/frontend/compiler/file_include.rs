@@ -14,22 +14,10 @@ pub(crate) fn relative_file_name_from_directory(
     file_name: &str,
     program: &NewProgram,
 ) -> String {
-    let directory_root = &directory[..get_root_length(directory)];
-    let file_root = &file_name[..get_root_length(file_name)];
-    if directory_root.is_empty()
-        || !directory_root
-            .trim_end_matches('/')
-            .eq_ignore_ascii_case(file_root.trim_end_matches('/'))
-    {
-        return file_name.to_string();
-    }
-    get_relative_path_from_directory(
+    relative_name_from_directory(
         directory,
         file_name,
-        &ComparePathsOptions {
-            use_case_sensitive_file_names: program.use_case_sensitive_file_names(),
-            current_directory: directory.to_string(),
-        },
+        program.use_case_sensitive_file_names(),
     )
 }
 
@@ -58,13 +46,13 @@ impl FileIncludeKind {
 // `*automaticTypeDirectiveFileData`, a `tspath.Path` (the canonical file of
 // a content mapper supplemental file, tsgo#4712) or nil in an `any` field.
 // `None` is the Go nil (a default lib file reason has no index).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum FileIncludeData {
     #[default]
     None,
     Index(i32),
     ReferencedFile(ReferencedFileData),
-    AutomaticTypeDirectiveFile(AutomaticTypeDirectiveFileData),
+    AutomaticTypeDirectiveFile(Box<AutomaticTypeDirectiveFileData>),
     Path(Path),
 }
 
@@ -74,7 +62,7 @@ pub enum FileIncludeData {
 // `data any` with the typed fields `index`, `isDefaultLib`, `referencedFile`,
 // `automaticTypeDirective` and `canonicalSourceFile`; the port keeps one
 // typed enum (`FileIncludeData`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileIncludeReason {
     pub kind: FileIncludeKind,
     pub data: FileIncludeData,
@@ -83,27 +71,34 @@ pub struct FileIncludeReason {
 // PORT: Go builds reasons with `&FileIncludeReason{kind: .., data: ..}`.
 // This is that struct literal; the reason is shared by pointer in Go.
 #[must_use]
-pub fn new_file_include_reason(
-    kind: FileIncludeKind,
-    data: FileIncludeData,
-) -> Rc<FileIncludeReason> {
-    Rc::new(FileIncludeReason { kind, data })
+pub fn new_file_include_reason(kind: FileIncludeKind, data: FileIncludeData) -> FileIncludeReason {
+    FileIncludeReason { kind, data }
 }
 
 // Go: fileInclude.go:38 referencedFileData
-// PORT: `synthetic` is `Node::NIL` for the Go nil.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReferencedFileData {
     pub file: Path,
     pub index: i32,
-    pub synthetic: Node,
+    pub synthetic: SyntheticImportKind,
 }
 
-// Go: fileInclude.go:44 referenceFileLocation
+/// SyntheticImportKind identifies a synthetic import by kind rather than by node, so that include
+/// reasons stay valid in programs that reuse them with a replaced file.
+// Go: fileInclude.go:46 syntheticImportKind (ts#65104)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SyntheticImportKind {
+    #[default]
+    None,
+    Helpers,
+    JsxRuntime,
+}
+
+// Go: fileInclude.go:66 referenceFileLocation
 // PORT: `node` is `Node::NIL` for the Go nil. `ref_` is `None` for the Go nil.
 #[derive(Clone)]
 pub struct ReferenceFileLocation {
-    pub file: Rc<ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub node: Node,
     pub ref_: Option<FileReference>,
     pub package_id: PackageId,
@@ -111,7 +106,7 @@ pub struct ReferenceFileLocation {
 }
 
 impl ReferenceFileLocation {
-    // Go: fileInclude.go:52 (*referenceFileLocation).text
+    // Go: fileInclude.go:74 (*referenceFileLocation).text
     #[must_use]
     pub fn text(&self) -> String {
         if !self.node.is_nil() {
@@ -132,7 +127,7 @@ impl ReferenceFileLocation {
         }
     }
 
-    // Go: fileInclude.go:64 (*referenceFileLocation).diagnosticAt
+    // Go: fileInclude.go:86 (*referenceFileLocation).diagnosticAt
     #[must_use]
     pub fn diagnostic_at(&self, message: &'static Message, args: Vec<String>) -> Diagnostic {
         if !self.node.is_nil() {
@@ -148,15 +143,15 @@ impl ReferenceFileLocation {
     }
 }
 
-// Go: fileInclude.go:72 automaticTypeDirectiveFileData
-#[derive(Clone, Debug, Default)]
+// Go: fileInclude.go:94 automaticTypeDirectiveFileData
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AutomaticTypeDirectiveFileData {
     pub type_reference: String,
     pub package_id: PackageId,
 }
 
 impl FileIncludeReason {
-    // Go: fileInclude.go:77 (*FileIncludeReason).asIndex
+    // Go: fileInclude.go:99 (*FileIncludeReason).asIndex
     // PORT: a Go failed type assertion panics.
     #[must_use]
     pub fn as_index(&self) -> i32 {
@@ -166,7 +161,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:81 (*FileIncludeReason).asLibFileIndex
+    // Go: fileInclude.go:103 (*FileIncludeReason).asLibFileIndex
     #[must_use]
     pub fn as_lib_file_index(&self) -> (i32, bool) {
         match &self.data {
@@ -175,14 +170,14 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:85 (*FileIncludeReason).isReferencedFile
+    // Go: fileInclude.go:107 (*FileIncludeReason).isReferencedFile
     // PORT: the Go nil receiver check is on the caller (`Option`).
     #[must_use]
     pub fn is_referenced_file(&self) -> bool {
         self.kind <= FileIncludeKind::LIB_REFERENCE_DIRECTIVE
     }
 
-    // Go: fileInclude.go:89 (*FileIncludeReason).asReferencedFileData
+    // Go: fileInclude.go:111 (*FileIncludeReason).asReferencedFileData
     #[must_use]
     pub fn as_referenced_file_data(&self) -> &ReferencedFileData {
         match &self.data {
@@ -191,7 +186,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:93 (*FileIncludeReason).asAutomaticTypeDirectiveFileData
+    // Go: fileInclude.go:115 (*FileIncludeReason).asAutomaticTypeDirectiveFileData
     #[must_use]
     pub fn as_automatic_type_directive_file_data(&self) -> &AutomaticTypeDirectiveFileData {
         match &self.data {
@@ -202,7 +197,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:97 (*FileIncludeReason).getReferencedLocation
+    // Go: fileInclude.go:119 (*FileIncludeReason).getReferencedLocation (ts#65104)
     // PORT: Go dereferences a nil file or resolution and panics; `expect`
     // does the same.
     #[must_use]
@@ -214,21 +209,26 @@ impl FileIncludeReason {
         match self.kind {
             FileIncludeKind::IMPORT => {
                 let mut specifier = Node::NIL;
-                let mut is_synthetic = false;
-                if !ref_.synthetic.is_nil() {
-                    specifier = ref_.synthetic;
-                    is_synthetic = true;
-                } else if (ref_.index as usize) < file.imports.len() {
-                    specifier = file.imports[ref_.index as usize];
-                } else {
-                    let mut aug_index = file.imports.len() as i32;
-                    for imp in &file.module_augmentations {
-                        if imp.kind() == SyntaxKind::StringLiteral {
-                            if aug_index == ref_.index {
-                                specifier = *imp;
-                                break;
+                match ref_.synthetic {
+                    SyntheticImportKind::Helpers => {
+                        specifier = program.get_import_helpers_import_specifier(&ref_.file);
+                    }
+                    SyntheticImportKind::JsxRuntime => {
+                        (_, specifier) = program.get_jsx_runtime_import_specifier(&ref_.file);
+                    }
+                    SyntheticImportKind::None if (ref_.index as usize) < file.imports.len() => {
+                        specifier = file.imports[ref_.index as usize];
+                    }
+                    SyntheticImportKind::None => {
+                        let mut aug_index = file.imports.len() as i32;
+                        for imp in file.module_augmentations {
+                            if imp.kind() == SyntaxKind::StringLiteral {
+                                if aug_index == ref_.index {
+                                    specifier = imp;
+                                    break;
+                                }
+                                aug_index += 1;
                             }
-                            aug_index += 1;
                         }
                     }
                 }
@@ -240,7 +240,7 @@ impl FileIncludeReason {
                     node: specifier,
                     ref_: None,
                     package_id: resolution.package_id.clone(),
-                    is_synthetic,
+                    is_synthetic: ref_.synthetic != SyntheticImportKind::None,
                 }
             }
             FileIncludeKind::REFERENCE_FILE => {
@@ -277,7 +277,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:148 (*FileIncludeReason).toDiagnostic
+    // Go: fileInclude.go:172 (*FileIncludeReason).toDiagnostic
     // ts#64519: the diagnostic is cached by the program, not by the reason,
     // so a program that shares the reasons (`ReuseProgram`) computes its
     // own. PORT: Go returns the cached pointer; this returns a copy.
@@ -315,7 +315,7 @@ impl FileIncludeReason {
             .clone()
     }
 
-    // Go: fileInclude.go:165 (*FileIncludeReason).computeDiagnostic
+    // Go: fileInclude.go:189 (*FileIncludeReason).computeDiagnostic
     #[must_use]
     pub fn compute_diagnostic(
         &self,
@@ -366,23 +366,23 @@ impl FileIncludeReason {
                     if !data.package_id.name.is_empty() {
                         new_compiler_diagnostic(
                             diag::Entry_point_of_type_library_0_specified_in_compilerOptions_with_packageId_1,
-                            args![data.type_reference, data.package_id.string()],
+                            args![&data.type_reference, data.package_id.string()],
                         )
                     } else {
                         new_compiler_diagnostic(
                             diag::Entry_point_of_type_library_0_specified_in_compilerOptions,
-                            args![data.type_reference],
+                            args![&data.type_reference],
                         )
                     }
                 } else if !data.package_id.name.is_empty() {
                     new_compiler_diagnostic(
                         diag::Entry_point_for_implicit_type_library_0_with_packageId_1,
-                        args![data.type_reference, data.package_id.string()],
+                        args![&data.type_reference, data.package_id.string()],
                     )
                 } else {
                     new_compiler_diagnostic(
                         diag::Entry_point_for_implicit_type_library_0,
-                        args![data.type_reference],
+                        args![&data.type_reference],
                     )
                 }
             }
@@ -392,7 +392,7 @@ impl FileIncludeReason {
                     return new_compiler_diagnostic(
                         diag::Library_0_specified_in_compilerOptions,
                         args![
-                            program
+                            &program
                                 .options()
                                 .lib
                                 .as_ref()
@@ -425,7 +425,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:219 (*FileIncludeReason).computeReferenceFileDiagnostic
+    // Go: fileInclude.go:243 (*FileIncludeReason).computeReferenceFileDiagnostic
     #[must_use]
     pub fn compute_reference_file_diagnostic(
         &self,
@@ -457,13 +457,7 @@ impl FileIncludeReason {
                             args![reference_text, file_name],
                         )
                     }
-                } else if program
-                    .processed_files
-                    .import_helpers_import_specifiers
-                    .as_ref()
-                    .and_then(|m| m.get(reference_location.file.path()))
-                    .is_some_and(|specifier| *specifier == reference_location.node)
-                {
+                } else if self.as_referenced_file_data().synthetic == SyntheticImportKind::Helpers {
                     if has_package_id {
                         new_compiler_diagnostic(
                             diag::Imported_via_0_from_file_1_with_packageId_2_to_import_importHelpers_as_specified_in_compilerOptions,
@@ -516,7 +510,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:258 (*FileIncludeReason).toRelatedInfo
+    // Go: fileInclude.go:282 (*FileIncludeReason).toRelatedInfo
     // PORT: Go nil is `None`. The tsoptions syntax helpers return
     // `Node::NIL` for the Go nil.
     #[must_use]
@@ -614,16 +608,15 @@ impl FileIncludeReason {
                 } else {
                     let target = program.options().get_emit_script_target().string();
                     if !target.is_empty() {
-                        let target_value_syntax = for_each_property_assignment(
+                        let target_value_syntax = get_options_syntax_by_array_element_value(
                             program
                                 .processed_files
                                 .include_processor
                                 .get_compiler_options_object_literal_syntax(program),
                             "target",
-                            get_callback_for_finding_property_assignment_by_value(&target),
-                            &[],
+                            &target,
                         );
-                        if let Some(target_value_syntax) = target_value_syntax {
+                        if target_value_syntax.is_some() {
                             return Some(create_diagnostic_for_node_in_source_file(
                                 config_source_file,
                                 target_value_syntax,
@@ -641,7 +634,7 @@ impl FileIncludeReason {
         None
     }
 
-    // Go: fileInclude.go:303 (*FileIncludeReason).computeReferenceFileRelatedInfo
+    // Go: fileInclude.go:327 (*FileIncludeReason).computeReferenceFileRelatedInfo
     #[must_use]
     pub fn compute_reference_file_related_info(&self, program: &NewProgram) -> Option<Diagnostic> {
         let reference_location = program

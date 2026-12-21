@@ -19,31 +19,27 @@
     non_snake_case
 )]
 
-// jemalloc does not build for wasm (see Cargo.toml).
-#[cfg(all(feature = "jemalloc", target_family = "wasm"))]
-compile_error!("build ts_goport for wasm with --no-default-features, as crates/ts_wasm does");
+#[macro_use(panic)]
+extern crate goport_util;
 
 // The port below the language service (crate split step 2): each module keeps its path.
 pub use goport_core::{
-    ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations, diag,
-    diagnostics, diagnostics_loc, emitter, evaluator, execute, fast_mode, flags, frontend, fswatch,
-    gostd, ipc, jsnum, jsonrpc, leak_arena, locale, modulespecifiers, options, options_json, pprof,
-    prelude, printer, program, pseudochecker, scanner_util, sourcemap, spanmap, thp_guard, tracing,
+    alloc, ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations,
+    diag, diagnostics, diagnostics_loc, emitter, evaluator, execute, fast_mode, flags, frontend,
+    fswatch, gostd, ipc, jsnum, jsonrpc, locale, modulespecifiers, options, options_json, pprof,
+    prelude, printer, program, pseudochecker, scanner_util, sourcemap, spanmap, tracing,
     transformers, transpile,
 };
-// The jemalloc arena layout at start: Linux only (THP).
-#[cfg(all(feature = "jemalloc", target_os = "linux"))]
-pub use goport_core::jemalloc_layout;
 /// `go_enum!` and `go_flags!` (`#[macro_export]` in goport_util).
 mod flags_macros {
     pub(crate) use goport_util::{go_enum, go_flags};
 }
-// Macros that goport_util exports. `crate::go_assert` and `crate::unported`
+// Macros that goport_util exports. `crate::go_assert` and the others
 // keep working.
 pub use goport_util::{go_assert, unported};
 // Macros that goport_core exports (`#[macro_export]`), at their
 // `ts_goport::` paths from before crate split step 2.
-pub use goport_core::{args, effect_cached, effect_export_member};
+pub use goport_core::{args, effect_export_member};
 
 // Language-service port (Go `internal/{ls,lsp,project,format,api}`) and the command line.
 pub mod api;

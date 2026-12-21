@@ -23,7 +23,7 @@ struct DocCommentTemplate {
 // Go: ls/jsdoc_snippet.go:23 commentOwnerInfo
 struct CommentOwnerInfo {
     comment_owner: Node,
-    parameters: Vec<Node>,
+    parameters: NodeSlice,
     has_return: bool,
 }
 
@@ -52,7 +52,6 @@ impl LanguageService {
                 .generate_return_in_doc_template
                 .is_true(),
             &new_line,
-            &self.get_program().get_current_directory(),
         )?;
 
         let mut insert_text = template.new_text;
@@ -155,20 +154,11 @@ pub fn is_potentially_valid_js_doc_snippet_completion_position(file: Node, posit
 }
 
 // Go: ls/jsdoc_snippet.go:124 getDocCommentTemplateAtPosition
-// PORT: Go reads the reparse like any parsed file, with lazy JSDoc. Here a
-// lazy JSDoc read of a published file asks the current program for the
-// parser input, and the language service program has none for a file that
-// is in no program ("not a Go frontend program file"). So the reparse is
-// read before it is published: its node and JSDoc reads use its store (as
-// for a parse cache file or in the astnav tests). It is published after the
-// reads, so no unpublished store stays on this thread. `cwd` is the current
-// directory of the language service program, which the publish needs.
 fn get_doc_comment_template_at_position(
     source_file: Node,
     position: i32,
     generate_return_in_doc_template: bool,
     new_line: &str,
-    cwd: &str,
 ) -> Option<DocCommentTemplate> {
     let mut token_at_pos = astnav::get_token_at_position(source_file, position);
     if token_at_pos.is_nil() {
@@ -183,42 +173,26 @@ fn get_doc_comment_template_at_position(
         && has_doc_comment_at_position
         && !has_closing_doc_comment_at_position
     {
-        let text = source_file_text(source_file);
+        let file = source_file_info(source_file);
         // A doc comment at the position means that the line text before
         // `position` ends with "/**" and single-line white space, so
         // `position` does not cut a char and these slices are Go's.
-        // The reparse is published for good (and its lazy JSDoc is cached
-        // before that), so its nodes belong to the thread.
-        let _base = crate::ast::enter_base_synthetic_owner();
-        // PORT: the reparse is published static (never freed), so its text is
-        // leaked with its store.
-        let reparse_text: &'static str = Box::leak(
-            format!(
-                "{} */{}",
-                &text[..position as usize],
-                &text[position as usize..]
-            )
-            .into_boxed_str(),
-        );
-        // PORT: a port-only lookup (Go reads the file itself), so a miss is
-        // a port panic, not a Go nil read.
-        let parsed = ls_program::parsed_source_file(source_file)
-            .expect("invalid memory address or nil pointer dereference");
-        let reparse = Rc::new(crate::frontend::parser::parse_source_file(
-            parsed.parse_options(),
+        let (before, after) = file.text().split_at(position as usize);
+        let reparse_text = FileText::new(format!("{before} */{after}"), true);
+        // Not in Go: the reparse is freed after this function.
+        let freeable = crate::ast::enter_freeable_parse();
+        let reparse = crate::frontend::parser::parse_source_file(
+            file.parse_options(),
             reparse_text,
-            parsed.script_kind,
-        ));
-        crate::program::note_parsed_source_file(&reparse);
-        let template = get_doc_comment_template_at_position(
+            file.script_kind,
+        );
+        drop(freeable);
+        return get_doc_comment_template_at_position(
             reparse.root,
             position,
             generate_return_in_doc_template,
             new_line,
-            cwd,
         );
-        crate::program::publish_parsed_files(cwd);
-        return template;
     }
     if is_non_empty_js_doc(existing_doc_comment) {
         return None;
@@ -258,7 +232,7 @@ fn get_doc_comment_template_at_position(
     let indentation = &*get_indentation_string_at_position(source_file, position);
     let mut tags = parameter_doc_comments(
         &comment_owner_info.parameters,
-        is_template_source_file_js(source_file),
+        is_source_file_js(source_file),
         indentation,
         new_line,
     );
@@ -279,22 +253,6 @@ fn get_doc_comment_template_at_position(
     Some(DocCommentTemplate {
         new_text: "/** */".to_string(),
     })
-}
-
-// Go: ast.IsSourceFileJS(sourceFile) in getDocCommentTemplateAtPosition
-// PORT: the reparse is read before it is published (see
-// `get_doc_comment_template_at_position`), and a file that is not published
-// has no `SourceFileInfo`. Its recorded parse has the script kind.
-fn is_template_source_file_js(source_file: Node) -> bool {
-    if !is_file_store_before_program(source_file.file_index()) {
-        return is_source_file_js(source_file);
-    }
-    // PORT: a port-only lookup (Go reads `sourceFile.ScriptKind`), so a miss
-    // is a port panic, not a Go nil read.
-    let script_kind = ls_program::parsed_source_file(source_file)
-        .expect("invalid memory address or nil pointer dereference")
-        .script_kind;
-    script_kind == ScriptKind::JS || script_kind == ScriptKind::JSX
 }
 
 // Go: ls/jsdoc_snippet.go:181 getDocCommentEndAtPosition
@@ -362,12 +320,12 @@ fn get_comment_owner_info_worker(
     }
     let owner_only = || CommentOwnerInfo {
         comment_owner,
-        parameters: Vec::new(),
+        parameters: NodeSlice::NIL,
         has_return: false,
     };
     let with_signature = |host: Node| CommentOwnerInfo {
         comment_owner,
-        parameters: host.parameters().to_vec(),
+        parameters: host.parameters(),
         has_return: has_return(host, generate_return_in_doc_template),
     };
     match comment_owner.kind() {
@@ -785,11 +743,6 @@ fn skip_single_line_whitespace(text: &str, mut pos: usize) -> usize {
     pos
 }
 
-// Go: ls/jsdoc_snippet.go:578 isOnlySingleLineWhitespace
-fn is_only_single_line_whitespace(text: &str) -> bool {
-    skip_single_line_whitespace(text, 0) == text.len()
-}
-
 // Go: ls/jsdoc_snippet.go:582 startsWithSingleLineWhitespace
 fn starts_with_single_line_whitespace(text: &str) -> bool {
     if text.is_empty() {
@@ -853,16 +806,15 @@ J2 7 true 2 - 7,true,false 7\n\
         let opt = |n: Option<usize>| n.map_or("-".to_string(), |n| n.to_string());
         let mut port = String::new();
         for (i, line) in lines.iter().enumerate() {
-            let file = Rc::new(parser::parse_source_file(
+            let file = parser::parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/a.ts".to_string(),
-                    path: tspath::Path("/a.ts".to_string()),
+                    path: tspath::Path::from("/a.ts"),
                     ..Default::default()
                 },
                 *line,
                 ScriptKind::TS,
-            ));
-            crate::program::note_parsed_source_file(&file);
+            );
             let len = line.len() as i32;
             for p in 0..=len {
                 let valid = is_potentially_valid_js_doc_snippet_completion_position(file.root, p);

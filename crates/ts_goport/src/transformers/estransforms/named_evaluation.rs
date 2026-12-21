@@ -1,6 +1,7 @@
 //! Port of Go `transformers/estransforms/namedevaluation.go`.
 
 use super::class_this::is_class_this_assignment_block;
+use crate::core::go_panic;
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
@@ -161,6 +162,10 @@ pub(crate) fn get_assigned_name_of_property_name(
         return (assigned_name, name);
     }
 
+    // The name of `{ 1n: class {} }` has no expression. Go's accessor stops.
+    if name.kind() == SyntaxKind::BigIntLiteral {
+        go_panic("Unhandled case in Node.Expression: KindBigIntLiteral".to_string());
+    }
     let expression = name.expression();
     if is_property_name_literal(expression) && !is_identifier(expression) {
         let assigned_name = factory.new_string_literal_from_node(expression);
@@ -254,41 +259,29 @@ pub(crate) fn inject_class_named_evaluation_helper_block_if_missing(
         );
     }
 
-    let node_members = node.members().to_vec();
+    let node_members = node.members();
     // PORT: Go `slices.IndexFunc(...) + 1`; -1 + 1 is 0.
     let insertion_index = node_members
         .iter()
-        .position(|&n| is_class_this_assignment_block(emit_context, n))
+        .position(|n| is_class_this_assignment_block(emit_context, n))
         .map_or(0, |i| i + 1);
     let leading = &node_members[..insertion_index];
     let trailing = &node_members[insertion_index..];
 
-    let mut members: Vec<Node> = Vec::with_capacity(node_members.len() + 1);
-    members.extend_from_slice(leading);
-    members.push(named_evaluation_block);
-    members.extend_from_slice(trailing);
+    let mut members = Nodes::of(factory, leading);
+    members.push(factory, named_evaluation_block);
+    members.extend(factory, trailing);
     let members_list = factory.new_node_list_with_loc(&members, node.member_list().loc());
 
     let old_node = node;
-    if is_class_declaration(node) {
-        node = factory.update_class_declaration(
-            node,
-            node.modifiers(),
-            node.name(),
-            node.type_parameter_list(),
-            node.heritage_clauses(),
-            members_list,
-        );
-    } else {
-        node = factory.update_class_expression(
-            node,
-            node.modifiers(),
-            node.name(),
-            node.type_parameter_list(),
-            node.heritage_clauses(),
-            members_list,
-        );
-    }
+    node = factory.update_class_like(
+        node,
+        node.modifiers(),
+        node.name(),
+        node.type_parameter_list(),
+        node.heritage_clauses(),
+        members_list,
+    );
 
     emit_context.set_assigned_name(node, assigned_name);
 

@@ -41,7 +41,7 @@ fn opts(max_checkers: i32, idle_secs: u64) -> CheckerPoolOptions {
     }
 }
 
-// Go: checkerpool_test.go:20 setupCheckerPoolSession
+// Go: checkerpool_test.go:21 setupCheckerPoolSession
 fn setup_checker_pool_session(opts: CheckerPoolOptions) -> (Rc<Session>, Rc<CheckerPool>) {
     let (_, fs) = projecttestutil::wrapped_map_fs(
         files(&[
@@ -91,7 +91,7 @@ fn setup_checker_pool_session(opts: CheckerPoolOptions) -> (Rc<Session>, Rc<Chec
     (session, pool)
 }
 
-// Go: checkerpool_test.go:55 newTestCheckerPool
+// Go: checkerpool_test.go:56 newTestCheckerPool
 fn new_test_checker_pool(
     program: &Rc<ts_goport::frontend::compiler::NewProgram>,
     opts: CheckerPoolOptions,
@@ -134,7 +134,7 @@ fn query_index(pool: &CheckerPool, c: &CheckerRc) -> usize {
 const NIL: ts_goport::core::Node = ts_goport::core::Node::NIL;
 
 child_test! {
-    // Go: checkerpool_test.go:59 TestCheckerPoolDiagnosticsRouting
+    // Go: checkerpool_test.go:60 TestCheckerPoolDiagnosticsRouting
     fn diagnostics_routing() {
         let (_session, pool) = setup_checker_pool_session(opts(4, 10));
 
@@ -147,7 +147,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:72 TestCheckerPoolQueryRouting
+    // Go: checkerpool_test.go:73 TestCheckerPoolQueryRouting
     fn query_routing() {
         let (_session, pool) = setup_checker_pool_session(opts(4, 10));
 
@@ -243,7 +243,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:204 TestCheckerPoolMinCheckers
+    // Go: checkerpool_test.go:255 TestCheckerPoolMinCheckers
     fn min_checkers() {
         // Requesting maxCheckers=1 should be clamped to 2.
         let (_session, pool) = setup_checker_pool_session(opts(1, 10));
@@ -253,7 +253,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:212 TestCheckerPoolDefaultIdleTimeout
+    // Go: checkerpool_test.go:263 TestCheckerPoolDefaultIdleTimeout
     fn default_idle_timeout() {
         // Zero idle timeout should default to 30s.
         let (_session, pool) = setup_checker_pool_session(opts(4, 0));
@@ -262,7 +262,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:303 TestCheckerPoolCanceledCheckerDisposal
+    // Go: checkerpool_test.go:354 TestCheckerPoolCanceledCheckerDisposal
     fn canceled_checker_disposal() {
         let (_session, pool) = test_pool(opts(2, 10), opts(4, 30));
         let source_file = pool.program.get_source_file("/src/index.ts").expect("source file").root;
@@ -289,7 +289,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:339 TestCheckerPoolRequestAssociationCleanupOnDisposal
+    // Go: checkerpool_test.go:390 TestCheckerPoolRequestAssociationCleanupOnDisposal
     fn request_association_cleanup_on_disposal() {
         let (_session, pool) = test_pool(opts(2, 10), opts(4, 5));
         let _guard = ts_goport::program::ls_program::enter(&pool.program);
@@ -319,7 +319,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:375 TestCheckerPoolRequestAssociationCleanupOnContextDone
+    // Go: checkerpool_test.go:426 TestCheckerPoolRequestAssociationCleanupOnContextDone
     // PORT: Go waits for the AfterFunc goroutine with `synctest.Wait()`. The
     // port runs the delete at the next `mu_lock` and starts no thread. The
     // live second request is port-only.
@@ -370,7 +370,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:502 TestCheckerPoolLifetimeMismatchIgnoresAssociation
+    // Go: checkerpool_test.go:552 TestCheckerPoolLifetimeMismatchIgnoresAssociation
     fn lifetime_mismatch_ignores_association() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -400,7 +400,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:543 TestCheckerPoolNoRequestID
+    // Go: checkerpool_test.go:593 TestCheckerPoolNoRequestID
     fn no_request_id() {
         let (_session, pool) = setup_checker_pool_session(opts(4, 10));
 
@@ -418,7 +418,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:561 TestCheckerPoolDiagnosticsCrossReleaseAffinity
+    // Go: checkerpool_test.go:611 TestCheckerPoolDiagnosticsCrossReleaseAffinity
     fn diagnostics_cross_release_affinity() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -438,7 +438,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:589 TestCheckerPoolDiscardKeepsIdleCheckers
+    // Go: checkerpool_test.go:639 TestCheckerPoolDiscardKeepsIdleCheckers
     // PORT: the Go 60 s fake sleep at the end is left out (see the module comment).
     fn discard_keeps_idle_checkers() {
         let (_session, pool) = test_pool(opts(2, 10), opts(4, 30));
@@ -466,7 +466,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:646 TestCheckerPoolDiscardHeldCheckerSurvivesRelease
+    // Go: checkerpool_test.go:695 TestCheckerPoolDiscardHeldCheckerSurvivesRelease
     // PORT: the Go 60 s fake sleep at the end is left out.
     fn discard_held_checker_survives_release() {
         let (_session, pool) = test_pool(opts(2, 10), opts(4, 30));
@@ -497,7 +497,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:699 TestCheckerPoolDiscardStillFunctional
+    // Go: checkerpool_test.go:747 TestCheckerPoolDiscardStillFunctional
     fn discard_still_functional() {
         let (_session, pool) = test_pool(opts(2, 10), opts(4, 30));
         pool.discard();
@@ -525,7 +525,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:745 TestCheckerPoolDiagnosticsCheckerStableIdentity
+    // Go: checkerpool_test.go:793 TestCheckerPoolDiagnosticsCheckerStableIdentity
     fn diagnostics_checker_stable_identity() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -541,7 +541,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:772 TestCheckerPoolDiagnosticsCheckerSurvivesDiscard
+    // Go: checkerpool_test.go:820 TestCheckerPoolDiagnosticsCheckerSurvivesDiscard
     fn diagnostics_checker_survives_discard() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -565,7 +565,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:806 TestCheckerPoolDiagnosticsCheckerIndependentFromQuery
+    // Go: checkerpool_test.go:854 TestCheckerPoolDiagnosticsCheckerIndependentFromQuery
     fn diagnostics_checker_independent_from_query() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -582,7 +582,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:833 TestCheckerPoolAPICheckerStableIdentity
+    // Go: checkerpool_test.go:881 TestCheckerPoolAPICheckerStableIdentity
     // PORT: the Go 60 s fake sleep (and the third acquire after it) is left out.
     fn api_checker_stable_identity() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
@@ -598,7 +598,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:862 TestCheckerPoolAPICheckerSurvivesDiscard
+    // Go: checkerpool_test.go:909 TestCheckerPoolAPICheckerSurvivesDiscard
     fn api_checker_survives_discard() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -620,7 +620,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:889 TestCheckerPoolAllThreeIndependent
+    // Go: checkerpool_test.go:936 TestCheckerPoolAllThreeIndependent
     fn all_three_independent() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -643,7 +643,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:919 TestCheckerPoolFileAffinity
+    // Go: checkerpool_test.go:966 TestCheckerPoolFileAffinity
     fn file_affinity() {
         let (session, pool) = test_pool(opts(4, 10), opts(4, 30));
         let source_file = program(&session, "file:///src/index.ts")
@@ -663,7 +663,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:949 TestCheckerPoolMultipleConcurrentQueryCheckers
+    // Go: checkerpool_test.go:996 TestCheckerPoolMultipleConcurrentQueryCheckers
     // PORT: the blocked 4th request is left out (see the module comment).
     fn multiple_concurrent_query_checkers() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
@@ -692,7 +692,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1032 TestCheckerPoolDefaultMaxCheckers
+    // Go: checkerpool_test.go:1079 TestCheckerPoolDefaultMaxCheckers
     // PORT: Go also checks `cap(pool.querySem) == 3`; the Rust semaphore is
     // private.
     fn default_max_checkers() {
@@ -704,7 +704,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1106 TestCheckerPoolDiscardIdempotent
+    // Go: checkerpool_test.go:1152 TestCheckerPoolDiscardIdempotent
     fn discard_idempotent() {
         let (_session, pool) = test_pool(opts(2, 10), opts(4, 30));
 
@@ -727,7 +727,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1149 TestCheckerPoolGetGlobalDiagnosticsEmpty
+    // Go: checkerpool_test.go:1195 TestCheckerPoolGetGlobalDiagnosticsEmpty
     fn get_global_diagnostics_empty() {
         let (_session, pool) = setup_checker_pool_session(opts(4, 10));
         // Before any checker is used, global diagnostics should be empty.
@@ -736,7 +736,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1151 TestCheckerPoolTakeNewGlobalDiagnostics (ts#64452: the diagnostics checker)
+    // Go: checkerpool_test.go:1204 TestCheckerPoolTakeNewGlobalDiagnostics (ts#64452: the diagnostics checker)
     fn take_new_global_diagnostics() {
         let (_session, pool) = setup_checker_pool_session(opts(4, 10));
 
@@ -781,7 +781,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1195 TestCheckerPoolAPICheckerDisposedOnCancel
+    // Go: checkerpool_test.go:1236 TestCheckerPoolAPICheckerDisposedOnCancel
     fn api_checker_disposed_on_cancel() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
         let source_file = pool.program.get_source_file("/src/index.ts").expect("source file").root;
@@ -811,7 +811,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1232 TestCheckerPoolNonCancelableContextNoAffinity
+    // Go: checkerpool_test.go:1273 TestCheckerPoolNonCancelableContextNoAffinity
     fn non_cancelable_context_no_affinity() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -832,7 +832,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1260 TestCheckerPoolCleanupAfterDiscardIsNoop
+    // Go: checkerpool_test.go:1301 TestCheckerPoolCleanupAfterDiscardIsNoop
     fn cleanup_after_discard_is_noop() {
         let (_session, pool) = test_pool(opts(4, 10), opts(4, 30));
 
@@ -888,7 +888,7 @@ fn sleep_then_run(d: Duration) {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:113 TestCheckerPoolIdleCleanup
+    // Go: checkerpool_test.go:166 TestCheckerPoolIdleCleanup
     // PORT: real time (see above); Go IdleTimeout 5s is `IDLE`.
     fn idle_cleanup() {
         let (_session, pool) = test_pool(opts(2, 10), idle_opts(4, IDLE));
@@ -923,7 +923,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:166 TestCheckerPoolFileAssociationCleanup
+    // Go: checkerpool_test.go:218 TestCheckerPoolFileAssociationCleanup
     // PORT: real time (see above); Go IdleTimeout 5s is `IDLE`.
     fn file_association_cleanup() {
         let (session, pool) = test_pool(opts(2, 10), idle_opts(4, IDLE));
@@ -954,7 +954,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:219 TestCheckerPoolQueryContention
+    // Go: checkerpool_test.go:270 TestCheckerPoolQueryContention
     // PORT: on the dispatch thread a request can not wait for a slot that
     // another request holds (see the module comment), so the blocked
     // goroutine has no port. The test checks what the Go wait depends on:
@@ -986,7 +986,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:258 TestCheckerPoolDiagnosticsContention
+    // Go: checkerpool_test.go:309 TestCheckerPoolDiagnosticsContention
     // PORT: the blocked second diagnostics request has no port (see
     // TestCheckerPoolQueryContention above); the concurrent query request
     // and the acquire after release are checked.
@@ -1018,7 +1018,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:412 TestCheckerPoolDiagnosticsRecreatedAfterIdleDisposal
+    // Go: checkerpool_test.go:463 TestCheckerPoolDiagnosticsRecreatedAfterIdleDisposal
     // PORT: real time (see above); Go IdleTimeout 5s is `IDLE`.
     fn diagnostics_recreated_after_idle_disposal() {
         let (_session, pool) = test_pool(opts(2, 10), idle_opts(4, IDLE));
@@ -1044,7 +1044,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:448 TestCheckerPoolCrossReleaseAffinityWithContention
+    // Go: checkerpool_test.go:498 TestCheckerPoolCrossReleaseAffinityWithContention
     // PORT: request A's blocked reacquire has no port (see
     // TestCheckerPoolQueryContention above). A reacquires after B releases,
     // and must get its own checker back.
@@ -1080,7 +1080,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1010 TestCheckerPoolDoubleReleaseSafe
+    // Go: checkerpool_test.go:1057 TestCheckerPoolDoubleReleaseSafe
     // PORT: Go `release` is `sync.OnceFunc`. `Release::call` takes `self`,
     // so a second call does not compile and the drop after the call does
     // nothing. The test checks that the pool works after the release.
@@ -1101,7 +1101,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: checkerpool_test.go:1041 TestCheckerPoolStaggeredIdleCleanup
+    // Go: checkerpool_test.go:1088 TestCheckerPoolStaggeredIdleCleanup
     // PORT: real time (see above). Go times scale by `IDLE` / 10 s: A is
     // released at 0, B at 0.6 * IDLE, the check is before A's deadline, and
     // the last check is at 1.7 * IDLE, after both deadlines.

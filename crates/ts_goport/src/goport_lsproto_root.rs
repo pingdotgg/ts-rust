@@ -14,6 +14,8 @@
     non_snake_case
 )]
 
+#[macro_use(panic)]
+extern crate goport_util;
 pub use goport_util::{core, frontend, gostd, jsonrpc, scanner_util, unported};
 
 /// The lsproto part of `crate::lsp`.

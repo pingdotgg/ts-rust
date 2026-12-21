@@ -1,10 +1,11 @@
-//! Ports of internal/ast/deepclone_test.go, diagnostic_test.go and
-//! positionmap_test.go.
+//! Ports of internal/ast/deepclone_test.go, diagnostic_test.go,
+//! positionmap_test.go and nodeaccessors_test.go. The first two tests of the
+//! last one compare each accessor and factory function with the schema: here
+//! the test `layouts_follow_go` of tools/ts_ast_codegen does that.
 
 use super::Subtests;
-use super::childprog::in_child;
-use super::parsetestutil::parse_type_script_published;
-use ts_goport::ast::{NodeVisitor, NodeVisitorHooks, compute_position_map, new_node_visitor};
+use super::parsetestutil::{VisitWith, parse_type_script};
+use ts_goport::ast::compute_position_map;
 use ts_goport::diagnostics::Message;
 use ts_goport::frontend::core_ext::get_script_kind_from_file_name;
 use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
@@ -14,19 +15,215 @@ use ts_goport::prelude::*;
 /// Go `NodeComparisonWorkItem`: (original, copy).
 type NodeComparisonWorkItem = (Node, Node);
 
-// Go: ast/deepclone_test.go:16 getChildren
+// Go: ast/deepclone_test.go:18 getChildren
 fn get_children(node: Node) -> Vec<Node> {
-    let mut v = new_node_visitor(
-        |node: Node, v: &mut NodeVisitor<'_, Vec<Node>>| {
-            v.ctx.push(node);
+    let children = RefCell::new(Vec::new());
+    VisitWith {
+        factory: &NodeFactory::new(),
+        visit: &|node| {
+            children.borrow_mut().push(node);
             node
         },
-        None,
-        NodeVisitorHooks::default(),
-        Vec::new(),
+    }
+    .visit_each_child(node);
+    children.into_inner()
+}
+
+/// A visitor that removes the nodes of one kind. The flags are the hooks of
+/// Go `ast.NodeVisitorHooks` that return nil.
+struct Remove<'a> {
+    factory: &'a NodeFactory,
+    kind: SyntaxKind,
+    node_hook: bool,
+    nodes_hook: bool,
+}
+
+impl<'a> NodeVisitor<'a> for Remove<'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        if node.kind() == self.kind {
+            Node::NIL
+        } else {
+            node
+        }
+    }
+
+    fn factory(&self) -> &'a NodeFactory {
+        self.factory
+    }
+
+    fn hook_node(&mut self, _node: Node) -> Option<Node> {
+        self.node_hook.then_some(Node::NIL)
+    }
+
+    fn hook_nodes(&mut self, _nodes: NodeList) -> Option<NodeList> {
+        self.nodes_hook.then_some(NodeList::NIL)
+    }
+}
+
+// Go: ast/deepclone_test.go:27 TestVisitEachChildRequiredChild
+#[test]
+fn test_visit_each_child_required_child() {
+    let factory = &NodeFactory::new();
+    let x = || factory.new_identifier("x");
+    let statement = factory.new_expression_statement(x());
+    let empty = factory.new_empty_statement();
+    let mut t = Subtests::new("TestVisitEachChildRequiredChild");
+    for (name, node, kind) in [
+        ("node", statement, SyntaxKind::Identifier),
+        (
+            "embedded statement",
+            factory.new_if_statement(x(), empty, Node::NIL),
+            SyntaxKind::EmptyStatement,
+        ),
+        (
+            "raw list",
+            factory.new_syntax_list(&[x()]),
+            SyntaxKind::Identifier,
+        ),
+        ("hook", statement, SyntaxKind::Unknown),
+        (
+            "list hook",
+            factory.new_block(factory.new_node_list(&[]), false),
+            SyntaxKind::Unknown,
+        ),
+    ] {
+        t.run(name, || {
+            let visit = || {
+                Remove {
+                    factory,
+                    kind,
+                    node_hook: name == "hook",
+                    nodes_hook: name == "list hook",
+                }
+                .visit_each_child(node);
+            };
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(visit)) {
+                Err(error)
+                    if error
+                        .downcast_ref::<ts_goport::core::GoPanic>()
+                        .is_some_and(|panic| {
+                            panic.message == "Visitor returned nil for a required child"
+                        }) =>
+                {
+                    Ok(())
+                }
+                _ => Err("no panic, or another one".to_owned()),
+            }
+        });
+    }
+    t.finish();
+}
+
+// Go: ast/deepclone_test.go:69 TestVisitEachChildElision
+#[test]
+fn test_visit_each_child_elision() {
+    let factory = &NodeFactory::new();
+    let node = factory.new_return_statement(factory.new_identifier("x"));
+    let mut visitor = VisitWith {
+        factory,
+        visit: &|_| Node::NIL,
+    };
+    assert!(visitor.visit_each_child(node).expression().is_nil());
+    let block = factory.new_block(factory.new_node_list(&[node]), false);
+    assert!(visitor.visit_each_child(block).statements().is_empty());
+}
+
+// Go: ast/deepclone_test.go:79 TestVisitEachChildJSDocParameterTagOrder
+#[test]
+fn test_visit_each_child_js_doc_parameter_tag_order() {
+    let factory = &NodeFactory::new();
+    for is_name_first in [false, true] {
+        let tag_name = factory.new_identifier("param");
+        let name = factory.new_identifier("x");
+        let type_expression = factory
+            .new_js_doc_type_expression(factory.new_keyword_type_node(SyntaxKind::StringKeyword));
+        let tag = factory.new_js_doc_parameter_or_property_tag(
+            SyntaxKind::JsDocParameterTag,
+            tag_name,
+            name,
+            false,
+            type_expression,
+            is_name_first,
+            NodeList::NIL,
+        );
+        let mut for_each_child_order = Vec::new();
+        tag.for_each_child(|child| {
+            for_each_child_order.push(child);
+            false
+        });
+        let expected = if is_name_first {
+            [tag_name, name, type_expression]
+        } else {
+            [tag_name, type_expression, name]
+        };
+        assert_eq!(for_each_child_order, expected);
+        assert_eq!(get_children(tag), expected);
+    }
+}
+
+// Go: ast/nodeaccessors_test.go:78 TestArrowFunctionToken
+#[test]
+fn test_arrow_function_token() {
+    let factory = &NodeFactory::new();
+    let parameters = factory.new_node_list(&[]);
+    let body = factory.new_block(factory.new_node_list(&[]), false);
+    let nil = Node::NIL;
+    let new = |token| {
+        factory.new_arrow_function(
+            ModifierList::NIL,
+            NodeList::NIL,
+            parameters,
+            nil,
+            nil,
+            token,
+            body,
+        )
+    };
+    let arrow = new(nil);
+    let token = arrow.equals_greater_than_token();
+    assert_eq!(token.kind(), SyntaxKind::EqualsGreaterThanToken);
+    assert_eq!(factory.clone_node(arrow).equals_greater_than_token(), token);
+
+    let explicit_token = factory.new_token(SyntaxKind::EqualsGreaterThanToken);
+    let explicit = new(explicit_token);
+    assert_eq!(explicit.equals_greater_than_token(), explicit_token);
+    let updated = factory.update_arrow_function(
+        explicit,
+        ModifierList::NIL,
+        NodeList::NIL,
+        parameters,
+        nil,
+        nil,
+        nil,
+        body,
     );
-    node.visit_each_child(&mut v);
-    v.ctx
+    assert_eq!(
+        updated.equals_greater_than_token().kind(),
+        SyntaxKind::EqualsGreaterThanToken
+    );
+}
+
+// Go: ast/nodeaccessors_test.go:97 TestClauseNodeAccessors
+#[test]
+fn test_clause_node_accessors() {
+    let factory = &NodeFactory::new();
+    let expression = factory.new_identifier("value");
+    let statement = factory.new_break_statement(Node::NIL);
+    let statements = factory.new_node_list(&[statement]);
+    let case_clause = factory.new_case_clause(expression, statements);
+    let default_clause = factory.new_default_clause(statements);
+    for (clause, expression, children) in [
+        (case_clause, expression, vec![expression, statement]),
+        (default_clause, Node::NIL, vec![statement]),
+    ] {
+        let clone = factory.clone_node(clause);
+        for clause in [clause, clone] {
+            assert_eq!(clause.expression(), expression);
+            assert_eq!(clause.statement_list(), statements);
+            assert_eq!(get_children(clause), children);
+        }
+        assert_eq!(clone.kind(), clause.kind());
+    }
 }
 
 /// Go TestDeepCloneNodeSanityCheck rows: (title, input, jsx).
@@ -575,25 +772,15 @@ const DEEP_CLONE: &[(&str, &str, bool)] = &[
     ("JsxSpreadAttribute", "<a {...b}/>", false),
 ];
 
-// Go: ast/deepclone_test.go:25 TestDeepCloneNodeSanityCheck
-// PORT: runs in a child process, because the clone needs the parsed file
-// published (see `parse_type_script_published`).
+// Go: ast/deepclone_test.go:101 TestDeepCloneNodeSanityCheck
 #[test]
 fn test_deep_clone_node_sanity_check() {
-    in_child(
-        module_path!(),
-        "test_deep_clone_node_sanity_check",
-        deep_clone_node_sanity_check,
-    );
-}
-
-fn deep_clone_node_sanity_check() {
     let mut t = Subtests::new("TestDeepCloneNodeSanityCheck");
     for &(title, input, _jsx) in DEEP_CLONE {
         t.run(&format!("Clone {title}"), || {
             let factory = NodeFactory::new();
             // PORT: Go parses with `jsx` false for every row, as here.
-            let file = parse_type_script_published(input, false);
+            let file = parse_type_script(input, false);
             let clone = factory.deep_clone_node(file);
 
             let mut work: Vec<NodeComparisonWorkItem> = vec![(file, clone)];
@@ -729,15 +916,15 @@ fn test_diagnostics_collection_preserves_distinct_ad_hoc_messages() {
 
 // Go: ast/diagnostic_test.go:59 TestDiagnosticsCollectionGetsDiagnosticsForEquivalentSourceFile
 // PORT: Go makes two bare SourceFile values with the same path. Here each
-// file is an empty parse with that name, in its own store. Go compares the
-// returned pointer; here the stored diagnostic must keep its own file.
+// file is an empty parse with that name. Go compares the returned pointer;
+// here the stored diagnostic must keep its own file.
 #[test]
 fn test_diagnostics_collection_gets_diagnostics_for_equivalent_source_file() {
     let parse = |file_name: &str| {
         parse_source_file(
             &SourceFileParseOptions {
                 file_name: file_name.to_string(),
-                path: Path(file_name.to_string()),
+                path: Path::from(file_name.to_string()),
                 ..Default::default()
             },
             "",
@@ -767,7 +954,7 @@ fn test_diagnostics_collection_gets_diagnostics_for_equivalent_source_file() {
     );
 }
 
-// Go: ast/diagnostic_test.go:80 TestExternalDiagnosticIdentity (tsgo#4712)
+// Go: ast/diagnostic_test.go:81 TestExternalDiagnosticIdentity (tsgo#4712)
 // PORT: Go makes a bare SourceFile with this name and path. Here the file is
 // an empty parse with that name. Go compares each diagnostic with the
 // pointer `first`; here `first` is the entry at index 0.
@@ -777,7 +964,7 @@ fn test_external_diagnostic_identity() {
     let file = parse_source_file(
         &SourceFileParseOptions {
             file_name: file_name.to_string(),
-            path: Path(file_name.to_string()),
+            path: Path::from(file_name.to_string()),
             ..Default::default()
         },
         "",
@@ -810,7 +997,7 @@ fn test_external_diagnostic_identity() {
     assert_eq!(collection.get_diagnostics().len(), diagnostics.len());
 }
 
-// Go: ast/positionmap_test.go:11 TestPositionMapASCII
+// Go: ast/positionmap_test.go:12 TestPositionMapASCII
 #[test]
 fn test_position_map_ascii() {
     let text = "const x = 1;";
@@ -830,7 +1017,7 @@ fn test_position_map_ascii() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:28 TestPositionMapTwoByte
+// Go: ast/positionmap_test.go:29 TestPositionMapTwoByte
 #[test]
 fn test_position_map_two_byte() {
     // "café" — é (U+00E9) is 2 bytes UTF-8, 1 code unit UTF-16
@@ -881,7 +1068,7 @@ fn test_position_map_two_byte() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:68 TestPositionMapFourByte
+// Go: ast/positionmap_test.go:69 TestPositionMapFourByte
 #[test]
 fn test_position_map_four_byte() {
     // 🎉 (U+1F389) is 4 bytes UTF-8, 2 code units UTF-16
@@ -912,7 +1099,7 @@ fn test_position_map_four_byte() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:92 TestPositionMapMultipleNonASCII
+// Go: ast/positionmap_test.go:93 TestPositionMapMultipleNonASCII
 #[test]
 fn test_position_map_multiple_non_ascii() {
     // Mix of 2-byte and 4-byte characters
@@ -967,7 +1154,7 @@ fn test_position_map_lone_surrogate_sentinel() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-// Go: ast/positionmap_test.go:122 TestPositionMapRoundtrip
+// Go: ast/positionmap_test.go:139 TestPositionMapRoundtrip
 #[test]
 fn test_position_map_roundtrip() {
     let text = "let café = \"🎉\"; // naïve";

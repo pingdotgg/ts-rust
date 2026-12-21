@@ -1,0 +1,254 @@
+{
+  "query": {
+    "repo": "https://github.com/TanStack/query",
+    "commit": "6a85e7fcc91f1502a9180b47033bab60c2cc4559",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "$TSC -b packages/*/tsconfig.json || true",
+    "configs": {
+      "core": "packages/query-core/tsconfig.json",
+      "core.prod": "packages/query-core/tsconfig.prod.json",
+      "core.legacy": "packages/query-core/tsconfig.legacy.json",
+      "react": "packages/react-query/tsconfig.json",
+      "react.prod": "packages/react-query/tsconfig.prod.json",
+      "react.legacy": "packages/react-query/tsconfig.legacy.json",
+      "vue": "packages/vue-query/tsconfig.json",
+      "solid": "packages/solid-query/tsconfig.json",
+      "svelte": "packages/svelte-query/tsconfig.json",
+      "angular": "packages/angular-query/tsconfig.json",
+      "angular.spec": "packages/angular-query/tsconfig.spec.json",
+      "preact": "packages/preact-query/tsconfig.json",
+      "lit": "packages/lit-query/tsconfig.json",
+      "persist-core": "packages/query-persist-client-core/tsconfig.json",
+      "persist-async.prod": "packages/query-async-storage-persister/tsconfig.prod.json",
+      "persist-sync": "packages/query-sync-storage-persister/tsconfig.json",
+      "broadcast": "packages/query-broadcast-client-experimental/tsconfig.json",
+      "devtools": "packages/query-devtools/tsconfig.json",
+      "react-devtools": "packages/react-query-devtools/tsconfig.json",
+      "react-persist": "packages/react-query-persist-client/tsconfig.json",
+      "react-next": "packages/react-query-next-experimental/tsconfig.json",
+      "angular-persist": "packages/angular-query-persist-client/tsconfig.json",
+      "vue-devtools": "packages/vue-query-devtools/tsconfig.json",
+      "eslint": "packages/eslint-plugin-query/tsconfig.json",
+      "codemods": "packages/query-codemods/tsconfig.json",
+      "types-angular-22": "integrations/angular/types-22/tsconfig.json",
+      "react-vite": "integrations/react/vite/tsconfig.json",
+      "root": "tsconfig.json"
+    }
+  },
+  "hono": {
+    "repo": "https://github.com/honojs/hono",
+    "commit": "aa9467bcdbb4fc82e2b94c12d6d7cf2692c432d6",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "$TSC -b tsconfig.build.json || true",
+    "configs": {
+      "build": "tsconfig.build.json",
+      "spec": "tsconfig.spec.json",
+      "root": {"config": "tsconfig.json", "edit": "src/types.ts", "time": false},
+      "base": "tsconfig.base.json",
+      "rt-bun": "runtime-tests/bun/tsconfig.json",
+      "rt-fastly": "runtime-tests/fastly/tsconfig.json",
+      "rt-node": "runtime-tests/node/tsconfig.json",
+      "rt-workerd": "runtime-tests/workerd/tsconfig.json",
+      "perf-scripts": "perf-measures/type-check/scripts/tsconfig.json",
+      "perf-build": "perf-measures/type-check/tsconfig.build.json",
+      "ad-lambda": "adapters/aws-lambda/tsconfig.json",
+      "ad-workers": "adapters/cloudflare-workers/tsconfig.json",
+      "bench-jsx": "benchmarks/jsx/tsconfig.json",
+      "bench-routers": "benchmarks/routers/tsconfig.json",
+      "fix-decl": "build/fixtures/declaration-emit/tsconfig.json"
+    }
+  },
+  "zod": {
+    "repo": "https://github.com/colinhacks/zod",
+    "commit": "7a00236683c79000dbab0d92f6faf0b7fba39f59",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "configs": {
+      "root": "tsconfig.json",
+      "zod": "packages/zod/tsconfig.json",
+      "zod.build": "packages/zod/tsconfig.build.json",
+      "zod.test": "packages/zod/tsconfig.test.json",
+      "mini": "packages/mini/tsconfig.json",
+      "bench": {"config": "packages/bench/tsconfig.json", "known": {"dts": ["counts: Symbols go 227446 ours 227447", "one symbol more than most runs of Go in an emit with threads (only the count in the statistics). Go gives this count too, in few runs"], "incemit": ["counts: Symbols go 227490 ours 227491", "one symbol more than most runs of Go in an emit with threads (only the count in the statistics). Go gives this count too, in few runs"]}},
+      "bench.bench": {"config": "packages/bench/tsconfig.bench.json", "known": {"dts": ["counts: Symbols go 198071 ours 198072", "one symbol more than most runs of Go in an emit with threads (only the count in the statistics). Go gives this count too, in few runs"], "incemit": ["counts: Symbols go 198153 ours 198154", "one symbol more than most runs of Go in an emit with threads (only the count in the statistics). Go gives this count too, in few runs"]}},
+      "typia-case": "packages/bench/typia-case/tsconfig.json",
+      "docs": {"config": "packages/docs/tsconfig.json", "known": {"trace": ["text: line 49323, lines -0 +2", "main too: a lookup of '@/.source' in a folder that does not exist prints 2 more lines (try_adding_extensions in resolver_p2.rs)"], "inc": ["first .real/info.json: line 1, lines -1 +1", "main too: no d.ts signature after an edit (the known case in real.py), so 1 of 1,089 missing package.json files is not in the build info: only the d.ts emit looks for it"]}},
+      "docs.test": "packages/docs/tsconfig.test.json",
+      "integration": "packages/integration/tsconfig.json",
+      "int-ai-sdk": "packages/integration/fixtures/ai-sdk/tsconfig.json",
+      "int-drizzle": "packages/integration/fixtures/drizzle-zod/tsconfig.json",
+      "resolution": "packages/resolution/tsconfig.json",
+      "tsc": "packages/tsc/tsconfig.json"
+    }
+  },
+  "ts-pattern": {
+    "repo": "https://github.com/gvergnaud/ts-pattern",
+    "commit": "05e20b6698228090ed3d86039db75a81eca2a673",
+    "install": "npm ci --ignore-scripts --no-audit --no-fund",
+    "configs": {
+      "root": "tsconfig.json",
+      "tests": "tests/tsconfig.json",
+      "compile-time": "benchmarks/compile-time/tsconfig.json",
+      "gif-fetcher": "examples/gif-fetcher/tsconfig.json",
+      "one-file-demo": "examples/one-file-demo/tsconfig.json"
+    }
+  },
+  "react-hook-form": {
+    "repo": "https://github.com/react-hook-form/react-hook-form",
+    "commit": "8453687009a0d1032dc3792caabb86c4f63edd99",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "files": {"app/tsconfig.ts7.json": {"extends": "./tsconfig.json", "compilerOptions": {"target": "es2020", "module": "esnext", "moduleResolution": "bundler", "esModuleInterop": true, "types": []}}},
+    "configs": {
+      "root": "tsconfig.json",
+      "typetest": "src/__typetest__/tsconfig.json",
+      "e2e": "e2e/tsconfig.json",
+      "app": "app/tsconfig.json",
+      "app.ts7": "app/tsconfig.ts7.json"
+    }
+  },
+  "svelte": {
+    "repo": "https://github.com/sveltejs/svelte",
+    "commit": "6c46e73b103b9c225e11aeec7491dbe479c479f0",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "configs": {
+      "svelte": "packages/svelte/tsconfig.json",
+      "runtime": "packages/svelte/tsconfig.runtime.json",
+      "generated": "packages/svelte/tsconfig.generated.json",
+      "types": "packages/svelte/tests/types/tsconfig.json",
+      "types.loose": "packages/svelte/tests/types/tsconfig.non-strict.json",
+      "benchmarking": "benchmarking/tsconfig.json",
+      "sandbox": "playgrounds/sandbox/tsconfig.json"
+    }
+  },
+  "effect": {
+    "repo": "https://github.com/Effect-TS/effect",
+    "commit": "6a4c7095b8fa6e34465b08fabd220cdad589c3c2",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "git grep -l '@effect/language-service' -- '*tsconfig*.json' | xargs sed -i 's#\"@effect/language-service\"#\"no-plugin\"#'; $TSC -b tsconfig.packages.json || true",
+    "configs": {
+      "effect": "packages/effect/tsconfig.json",
+      "platform-node": "packages/platform/node/tsconfig.json",
+      "platform-node-shared": "packages/platform/node-shared/tsconfig.json",
+      "platform-bun": "packages/platform/bun/tsconfig.json",
+      "platform-browser": "packages/platform/browser/tsconfig.json",
+      "platform-cloudflare": "packages/platform/cloudflare/tsconfig.json",
+      "platform-deno": "packages/platform/deno/tsconfig.json",
+      "sql-pg": "packages/sql/pg/tsconfig.json",
+      "sql-sqlite-node": "packages/sql/sqlite-node/tsconfig.json",
+      "sql-mysql2": "packages/sql/mysql2/tsconfig.json",
+      "ai-openai": "packages/ai/openai/tsconfig.json",
+      "ai-anthropic": "packages/ai/anthropic/tsconfig.json",
+      "ai-openrouter": "packages/ai/openrouter/tsconfig.json",
+      "opentelemetry": "packages/opentelemetry/tsconfig.json",
+      "atom-react": "packages/atom/react/tsconfig.json",
+      "atom-vue": "packages/atom/vue/tsconfig.json",
+      "vitest": "packages/vitest/tsconfig.json",
+      "openapi-generator": "packages/tools/openapi-generator/tsconfig.json",
+      "docgen": "packages/tools/docgen/tsconfig.json",
+      "jsdocs": "packages/tools/jsdocs/tsconfig.json",
+      "ui-native": "packages/ui/native/tsconfig.json",
+      "ui-devtools": "packages/ui/devtools/tsconfig.json",
+      "ui-opentui": "packages/ui/opentui/tsconfig.json",
+      "ai-docs": "ai-docs/tsconfig.json",
+      "tests": "tsconfig.tests.json",
+      "tests-ui": "tsconfig.tests-ui.json",
+      "example-launch": "examples/ui/launch/tsconfig.json",
+      "example-domains": "examples/ui/domains/tsconfig.json",
+      "packages": {"config": "tsconfig.packages.json", "edit": "packages/effect/src/Option.ts", "time": false}
+    }
+  },
+  "pathe": {
+    "repo": "https://github.com/unjs/pathe",
+    "commit": "bc7477a01f0bd60ada017add8142c9f9d69ccdc5",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "configs": {
+      "root": "tsconfig.json"
+    }
+  },
+  "ufo": {
+    "repo": "https://github.com/unjs/ufo",
+    "commit": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "configs": {
+      "root": "tsconfig.json"
+    }
+  },
+  "tiny-invariant": {
+    "repo": "https://github.com/alexreardon/tiny-invariant",
+    "commit": "b5587cf4ba45e257bce49053c3345b6614324252",
+    "install": "npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts",
+    "files": {"tsconfig.ts7.json": {"extends": "./tsconfig.json", "compilerOptions": {"target": "es2015", "moduleResolution": "bundler", "module": "esnext", "types": ["node", "jest"]}}},
+    "configs": {
+      "root": "tsconfig.json",
+      "ts7": "tsconfig.ts7.json"
+    }
+  },
+  "tanstack-table": {
+    "repo": "https://github.com/TanStack/table",
+    "commit": "9fd5282b5d7d62401a7b60bcef21e7d0675f49c8",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "pnpm -r --filter './packages/*' --workspace-concurrency=1 exec sh -c 'echo \"{ \\\"extends\\\": \\\"./tsconfig.json\\\", \\\"include\\\": [\\\"src\\\"], \\\"exclude\\\": [] }\" > tsconfig.types.json; $TSC -p tsconfig.types.json --noEmit false --noEmitOnError false --declaration --emitDeclarationOnly --rootDir src --outDir dist || true'",
+    "configs": {
+      "core": "packages/table-core/tsconfig.json",
+      "core.decl": "packages/table-core/tests/tsconfig.declaration-emit.json",
+      "react": "packages/react-table/tsconfig.json",
+      "vue": "packages/vue-table/tsconfig.json",
+      "solid": "packages/solid-table/tsconfig.json",
+      "lit": "packages/lit-table/tsconfig.json",
+      "svelte": "packages/svelte-table/tsconfig.json",
+      "angular": "packages/angular-table/tsconfig.json",
+      "preact": "packages/preact-table/tsconfig.json",
+      "octane": "packages/octane-table/tsconfig.json",
+      "ember": "packages/ember-table/tsconfig.json",
+      "table-devtools": "packages/table-devtools/tsconfig.json",
+      "match-sorter-utils": "packages/match-sorter-utils/tsconfig.json",
+      "root": "tsconfig.json",
+      "ex-material-table": "examples/react/material-react-table/tsconfig.json",
+      "ex-mantine-table": "examples/react/mantine-react-table/tsconfig.json",
+      "ex-kitchen-sink": "examples/react/kitchen-sink/tsconfig.json",
+      "ex-chakra": "examples/react/kitchen-sink-chakra-ui/tsconfig.json",
+      "ex-mui": "examples/react/kitchen-sink-material-ui/tsconfig.json",
+      "ex-shadcn": "examples/react/kitchen-sink-shadcn-base/tsconfig.json",
+      "ex-hero": "examples/react/kitchen-sink-hero-ui/tsconfig.json",
+      "ex-vue-shadcn": "examples/vue/kitchen-sink-shadcn/tsconfig.json",
+      "ex-solid-sheet": "examples/solid/spreadsheet/tsconfig.json",
+      "ex-form": "examples/react/with-tanstack-form/tsconfig.json"
+    }
+  },
+  "tanstack-router": {
+    "repo": "https://github.com/TanStack/router",
+    "commit": "55735fceb7932fb8c5687ac109e701ec965d8630",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "pnpm -r --filter './packages/*' --workspace-concurrency=1 exec sh -c 'test ! -f tsconfig.build.json || $TSC -p tsconfig.build.json --noEmit false --noEmitOnError false --declaration --emitDeclarationOnly --outDir dist/esm || true'",
+    "configs": {
+      "history": "packages/history/tsconfig.json",
+      "core": "packages/router-core/tsconfig.json",
+      "core.build": "packages/router-core/tsconfig.build.json",
+      "react": "packages/react-router/tsconfig.json",
+      "react.build": "packages/react-router/tsconfig.build.json",
+      "solid": "packages/solid-router/tsconfig.json",
+      "vue": "packages/vue-router/tsconfig.json",
+      "generator": "packages/router-generator/tsconfig.json",
+      "plugin": "packages/router-plugin/tsconfig.json",
+      "start-client-core": "packages/start-client-core/tsconfig.json",
+      "start-server-core": "packages/start-server-core/tsconfig.json",
+      "start-plugin-core": "packages/start-plugin-core/tsconfig.json",
+      "react-start": "packages/react-start/tsconfig.json",
+      "react-start-rsc": "packages/react-start-rsc/tsconfig.json",
+      "devtools-core": "packages/router-devtools-core/tsconfig.json",
+      "eslint-plugin": "packages/eslint-plugin-router/tsconfig.json",
+      "root": "tsconfig.json",
+      "e2e-file-based": "e2e/react-router/basic-file-based/tsconfig.json",
+      "e2e-start": "e2e/react-start/basic/tsconfig.json",
+      "e2e-rsc": "e2e/react-start/rsc/tsconfig.json",
+      "e2e-solid": "e2e/solid-router/basic-file-based/tsconfig.json",
+      "e2e-vue-start": "e2e/vue-start/server-functions/tsconfig.json",
+      "ex-trellaux": "examples/react/start-trellaux/tsconfig.json",
+      "ex-large": "examples/react/start-large/tsconfig.json",
+      "ex-mui": "examples/react/start-material-ui/tsconfig.json",
+      "ex-convex": "examples/solid/start-convex-better-auth/tsconfig.json",
+      "ex-kitchen-sink": "examples/react/kitchen-sink-file-based/tsconfig.json",
+      "ex-vue": "examples/vue/basic/tsconfig.json",
+      "ex-trpc": "examples/react/with-trpc-react-query/tsconfig.json"
+    }
+  }
+}

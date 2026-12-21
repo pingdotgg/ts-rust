@@ -40,7 +40,7 @@ fn dump(out: &mut String, file: Node, n: Node, depth: usize, marker: &str) {
         n.kind(),
         n.pos(),
         n.end(),
-        n.flags().0
+        n.flags().without(NodeFlags::NOT_IN_GO).0
     );
     if !lists.is_empty() {
         let _ = write!(out, " [{}]", lists.join(" "));
@@ -58,7 +58,7 @@ fn dump(out: &mut String, file: Node, n: Node, depth: usize, marker: &str) {
 /// `lib!<basename>` like the Go tool.
 fn out_name(file: Node) -> String {
     let name = source_file_file_name(file);
-    if is_source_file_default_library(&source_file_info(file).path) {
+    if is_source_file_default_library(source_file_info(file).path()) {
         return format!("lib!{}", name.rsplit('/').next().unwrap_or(name));
     }
     name.replace('/', "!")

@@ -1,10 +1,12 @@
 //! Port of Go `internal/project/snapshot_test.go` (`TestSnapshot`; the
 //! benchmark is not ported).
 
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use rustc_hash::FxHashSet;
+use ts_goport::core::{Diagnostic, live_bytes};
 use ts_goport::frontend::compiler::{self, NewProgram};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
@@ -14,13 +16,14 @@ use ts_goport::program::ls_program;
 use ts_goport::project::{
     APICreateProgramRequest, APISnapshotRequest, CompilerHost, ConfiguredProjectID, FileChange,
     FileChangeKind, FileChangeSummary, FileSource, ID, INFERRED_PROJECT_NAME, ProgramUpdateKind,
-    Session, inferred_project_id, new_synthetic_project_id, parse_configured_project_id,
+    Project, Session, SnapshotChange, UpdateReason, inferred_project_id, new_synthetic_project_id,
+    parse_cache_key_for_file, parse_configured_project_id,
 };
 
 use super::projecttestutil::{FileMap, files, with_request_id};
 use super::util::*;
 
-// Go: snapshot_test.go:21 setup
+// Go: snapshot_test.go:23 setup
 fn setup(files: FileMap) -> Rc<Session> {
     bare_session(files)
 }
@@ -29,7 +32,7 @@ fn setup(files: FileMap) -> Rc<Session> {
 // the synthetic program tests that replace it are ported in their ts#64319 form.
 
 child_test! {
-    // Go: snapshot_test.go:40 TestSnapshot/creates and removes synthetic programs (ts#64204, ts#64319, ts#64391)
+    // Go: snapshot_test.go:17 TestSnapshot/creates and removes synthetic programs (ts#64204, ts#64319, ts#64391)
     fn creates_and_removes_synthetic_programs() {
         let session = setup(files(&[
             ("/a.ts", "export const a = 1;"),
@@ -37,7 +40,7 @@ child_test! {
         ]));
 
         let ctx = bg();
-        let options = Rc::new(CompilerOptions {
+        let options = std::sync::Arc::new(CompilerOptions {
             no_lib: Tristate::True,
             ..Default::default()
         });
@@ -170,7 +173,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:123 TestSnapshot/failed API update is not adopted (ts#64204, ts#64319)
+    // Go: snapshot_test.go:17 TestSnapshot/failed API update is not adopted (ts#64204, ts#64319)
     fn failed_api_update_is_not_adopted() {
         let session = setup(files(&[("/a.ts", "export const a = 1;")]));
 
@@ -206,7 +209,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:152 TestSnapshot/failed API update preserves flushed host changes (ts#64204, ts#64319)
+    // Go: snapshot_test.go:17 TestSnapshot/failed API update preserves flushed host changes (ts#64204, ts#64319)
     fn failed_api_update_preserves_flushed_host_changes() {
         let session = setup(files(&[("/a.ts", "export const a = 1;")]));
 
@@ -235,7 +238,7 @@ child_test! {
     }
 }
 
-// Go: snapshot_test.go:429 TestProjectIDNarrowing (ts#64319)
+// Go: snapshot_test.go:578 TestProjectIDNarrowing (ts#64319)
 #[test]
 fn test_project_id_narrowing() {
     let configured = ID("/project/tsconfig.json".to_string());
@@ -243,7 +246,7 @@ fn test_project_id_narrowing() {
     assert!(ok);
     assert_eq!(
         configured_id,
-        ConfiguredProjectID(Path("/project/tsconfig.json".to_string()))
+        ConfiguredProjectID(Path::from("/project/tsconfig.json"))
     );
     let (_, ok) = configured.inferred();
     assert!(!ok);
@@ -271,14 +274,14 @@ fn test_project_id_narrowing() {
     let (_, ok) = ID("/dev/null/synthetic/invalid".to_string()).configured();
     assert!(ok);
 
-    let (_, ok) = parse_configured_project_id(&Path(INFERRED_PROJECT_NAME.to_string()));
+    let (_, ok) = parse_configured_project_id(&Path::from(INFERRED_PROJECT_NAME.to_string()));
     assert!(!ok);
-    let (_, ok) = parse_configured_project_id(&Path(new_synthetic_project_id(1).0));
+    let (_, ok) = parse_configured_project_id(&Path::from(new_synthetic_project_id(1).0));
     assert!(!ok);
 }
 
 child_test! {
-    // Go: snapshot_test.go:52 TestSnapshot/compilerHost gets frozen with snapshot's FS only once
+    // Go: snapshot_test.go:17 TestSnapshot/compilerHost gets frozen with snapshot's FS only once
     fn compiler_host_gets_frozen_with_snapshots_fs_only_once() {
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", "{}"),
@@ -314,7 +317,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:73 TestSnapshot/cached disk files are cleaned up
+    // Go: snapshot_test.go:17 TestSnapshot/cached disk files are cleaned up
     fn cached_disk_files_are_cleaned_up() {
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", "{}"),
@@ -344,8 +347,206 @@ child_test! {
     }
 }
 
+/// Go `session.UpdateSnapshot(ctx, session.Snapshot().overlays(), SnapshotChange{reason:
+/// UpdateReasonIdleCleanDiskCache, cleanFileCache: true})`.
+fn clean_idle_without_changes(session: &Rc<Session>) {
+    session.update_snapshot_exported(
+        &bg(),
+        (*session.snapshot().overlays()).clone(),
+        SnapshotChange {
+            reason: UpdateReason::IDLE_CLEAN_DISK_CACHE,
+            clean_file_cache: true,
+            ..Default::default()
+        },
+    );
+}
+
+// Go: snapshot_test.go:286 cleanIdle
+fn clean_idle(session: &Rc<Session>) {
+    session.cancel_scheduled_snapshot_update();
+    let (file_changes, overlays, ata_changes, new_config) = session.flush_changes(&bg());
+    session.update_snapshot_exported(
+        &bg(),
+        overlays,
+        SnapshotChange {
+            reason: UpdateReason::IDLE_CLEAN_DISK_CACHE,
+            file_changes,
+            ata_changes,
+            new_config,
+            clean_file_cache: true,
+            ..Default::default()
+        },
+    );
+}
+
+fn configured(session: &Rc<Session>, p: &str) -> Option<Rc<RefCell<Project>>> {
+    session
+        .snapshot()
+        .project_collection
+        .configured_project(&path(p))
+}
+
+fn program_of(project: &Rc<RefCell<Project>>) -> Rc<NewProgram> {
+    project.borrow().program.clone().expect("program")
+}
+
 child_test! {
-    // Go: snapshot_test.go:103 TestSnapshot/GetFile returns nil for non-existent files
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup releases unused configured projects
+    fn idle_cleanup_releases_unused_configured_projects() {
+        const URI1: &str = "file:///p1/index.ts";
+        const URI2: &str = "file:///p2/index.ts";
+        const TEXT1: &str = "export const a = 1;";
+        const TEXT2: &str = "export const b = 2;";
+        const CONFIG1: &str = "/p1/tsconfig.json";
+        const CONFIG2: &str = "/p2/tsconfig.json";
+        let session = setup(files(&[
+            (CONFIG1, r#"{"extends":"./base.json","files":["index.ts"]}"#),
+            ("/p1/base.json", r#"{"compilerOptions":{"noLib":true}}"#),
+            ("/p1/index.ts", TEXT1),
+            (CONFIG2, r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#),
+            ("/p2/index.ts", TEXT2),
+        ]));
+        open(&session, URI1, TEXT1);
+        open(&session, URI2, TEXT2);
+        session.wait_for_background_tasks();
+        let project1 = configured(&session, CONFIG1).expect("project 1");
+        let project2 = configured(&session, CONFIG2).expect("project 2");
+        let program1 = program_of(&project1);
+        let program2 = program_of(&project2);
+        let key1 = parse_cache_key_for_file(&program1.get_source_file("/p1/index.ts").expect("index.ts"));
+        assert!(session.parse_cache.has(&key1));
+
+        close(&session, URI1);
+        session.wait_for_background_tasks();
+        let closed_project1 = configured(&session, CONFIG1).expect("project 1 after the close");
+        assert!(same_program(&program_of(&closed_project1), &program1));
+
+        // Reopening during the grace period should reuse the program.
+        open(&session, URI1, TEXT1);
+        let reopened_project1 = configured(&session, CONFIG1).expect("project 1 opened again");
+        assert!(same_program(&program_of(&reopened_project1), &program1));
+        close(&session, URI1);
+        session.wait_for_background_tasks();
+
+        let retained_snapshot = session.snapshot();
+        session.retain_snapshot(&retained_snapshot);
+        clean_idle(&session);
+        session.wait_for_background_tasks();
+        let snapshot = session.snapshot();
+        assert!(!has_configured_project(&session, CONFIG1));
+        assert!(!has_config(&session, CONFIG1));
+        assert!(!snapshot.fs.cache_files.contains_key(&path("/p1/index.ts")));
+        let retained_project2 = configured(&session, CONFIG2).expect("project 2 after the cleanup");
+        assert!(same_program(&program_of(&retained_project2), &program2));
+        assert!(
+            session.parse_cache.has(&key1),
+            "an in-flight snapshot must keep its source files alive"
+        );
+        retained_snapshot.deref();
+        assert!(!session.parse_cache.has(&key1));
+        assert!(!session.extended_config_cache.entries.borrow().contains_key(&path("/p1/base.json")));
+        assert_eq!(session.program_counter.len(), 1);
+
+        close(&session, URI2);
+        clean_idle(&session);
+        session.wait_for_background_tasks();
+        assert_eq!(projects_len(&session), 0);
+        assert!(!has_config(&session, CONFIG2));
+        assert_eq!(session.snapshot().fs.cache_files.len(), 0);
+        assert_eq!(session.program_counter.len(), 0);
+
+        session.did_open_file(&bg(), &uri(URI1), 2, TEXT1, &lsproto::LanguageKind::TYPE_SCRIPT);
+        assert!(has_configured_project(&session, CONFIG1));
+        // Go: t.Cleanup(session.Close)
+        session.close();
+    }
+}
+
+/// Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains API projects and files (the body of the loop)
+fn idle_cleanup_retains_api_project(open_project: bool) {
+    const CONFIG: &str = "/p1/tsconfig.json";
+    let session = setup(files(&[
+        (
+            CONFIG,
+            r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#,
+        ),
+        ("/p1/index.ts", "export const a = 1;"),
+    ]));
+    let request = if open_project {
+        APISnapshotRequest {
+            open_projects: Some(FxHashSet::from_iter([CONFIG.to_string()])),
+            ..Default::default()
+        }
+    } else {
+        APISnapshotRequest {
+            open_files: Some(IndexMap::from_iter([(
+                path("/p1/index.ts"),
+                "/p1/index.ts".to_string(),
+            )])),
+            ..Default::default()
+        }
+    };
+    let snapshot = session
+        .api_update(&bg(), FileChangeSummary::default(), Some(&request))
+        .unwrap_or_else(|err| panic!("APIUpdate: {}", err.error()));
+    snapshot.deref();
+    session.wait_for_background_tasks();
+    let project = configured(&session, CONFIG).expect("project");
+    clean_idle_without_changes(&session);
+    assert!(configured(&session, CONFIG).is_some_and(|after| Rc::ptr_eq(&after, &project)));
+    session.close();
+}
+
+child_test! {
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains API projects and files/openProject=false
+    fn idle_cleanup_retains_api_files() {
+        idle_cleanup_retains_api_project(false);
+    }
+}
+
+child_test! {
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains API projects and files/openProject=true
+    fn idle_cleanup_retains_api_projects() {
+        idle_cleanup_retains_api_project(true);
+    }
+}
+
+child_test! {
+    // Go: snapshot_test.go:17 TestSnapshot/idle cleanup retains referenced projects
+    fn idle_cleanup_retains_referenced_projects() {
+        const APP_CONFIG: &str = "/app/tsconfig.json";
+        const LIB_CONFIG: &str = "/lib/tsconfig.json";
+        const APP_TEXT: &str = r#"import { value } from "../lib"; export { value };"#;
+        const LIB_TEXT: &str = "export const value = 1;";
+        let session = setup(files(&[
+            (
+                APP_CONFIG,
+                r#"{"compilerOptions":{"noLib":true},"files":["index.ts"],"references":[{"path":"../lib"}]}"#,
+            ),
+            ("/app/index.ts", APP_TEXT),
+            (
+                LIB_CONFIG,
+                r#"{"compilerOptions":{"noLib":true,"composite":true},"files":["index.ts"]}"#,
+            ),
+            ("/lib/index.ts", LIB_TEXT),
+        ]));
+        open(&session, "file:///lib/index.ts", LIB_TEXT);
+        open(&session, "file:///app/index.ts", APP_TEXT);
+        session.wait_for_background_tasks();
+        let app_project = configured(&session, APP_CONFIG).expect("app project");
+        let lib_project = configured(&session, LIB_CONFIG).expect("lib project");
+        close(&session, "file:///lib/index.ts");
+        session.wait_for_background_tasks();
+        clean_idle_without_changes(&session);
+        assert!(configured(&session, APP_CONFIG).is_some_and(|after| Rc::ptr_eq(&after, &app_project)));
+        assert!(configured(&session, LIB_CONFIG).is_some_and(|after| Rc::ptr_eq(&after, &lib_project)));
+        assert!(has_config(&session, LIB_CONFIG));
+        session.close();
+    }
+}
+
+child_test! {
+    // Go: snapshot_test.go:17 TestSnapshot/GetFile returns nil for non-existent files
     fn get_file_returns_nil_for_non_existent_files() {
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", "{}"),
@@ -364,7 +565,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:121 TestSnapshot/program change loads node_modules dependency and auto-imports includes it
+    // Go: snapshot_test.go:17 TestSnapshot/program change loads node_modules dependency and auto-imports includes it
     fn program_change_loads_node_modules_dependency_and_auto_imports_includes_it() {
         let session = setup(files(&[
             (
@@ -432,7 +633,7 @@ fn whole(text: &str) -> lsproto::TextDocumentContentChangePartialOrWholeDocument
 }
 
 child_test! {
-    // Go: snapshot_test.go:175 TestSnapshot/fallback rebuild with recomputed parse options is safe for later clone
+    // Go: snapshot_test.go:17 TestSnapshot/fallback rebuild with recomputed parse options is safe for later clone
     fn fallback_rebuild_with_recomputed_parse_options_is_safe_for_later_clone() {
         let session = setup(files(&[
             ("/project/node_modules/pkg/index.ts", "export const pkg = 0;"),
@@ -466,7 +667,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:214 TestSnapshot/auto-import snapshot is adopted when session snapshot is unchanged
+    // Go: snapshot_test.go:17 TestSnapshot/auto-import snapshot is adopted when session snapshot is unchanged
     fn auto_import_snapshot_is_adopted_when_session_snapshot_is_unchanged() {
         let index_text = "const value = foo;";
         let session = setup(files(&[
@@ -500,7 +701,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: snapshot_test.go:238 TestSnapshot/no-op watch change does not rebuild program
+    // Go: snapshot_test.go:17 TestSnapshot/no-op watch change does not rebuild program
     fn no_op_watch_change_does_not_rebuild_program() {
         let index_text = "import { a } from './a'; console.log(a);";
         let session = setup(files(&[
@@ -563,13 +764,14 @@ child_test! {
 
 // The memory tests below: one configured project. A body edit of index.ts
 // clones the program; an edit that adds an import loads it again.
+const P1_INDEX_FILE: &str = "/home/projects/TS/p1/index.ts";
 const P1_INDEX_URI: &str = "file:///home/projects/TS/p1/index.ts";
 const P1_INDEX_TEXT: &str = "import { a } from './a';\nexport const x = a + 1;";
 
 fn p1_files() -> FileMap {
     files(&[
         ("/home/projects/TS/p1/tsconfig.json", "{}"),
-        ("/home/projects/TS/p1/index.ts", P1_INDEX_TEXT),
+        (P1_INDEX_FILE, P1_INDEX_TEXT),
         ("/home/projects/TS/p1/a.ts", "export const a = 1;"),
         ("/home/projects/TS/p1/b.ts", "export const b = 1;"),
     ])
@@ -635,8 +837,7 @@ child_test! {
     // program load of a project lets parse workers parse ahead
     // (`compiler::CompilerHost::prefetch_parses`). A later load gets its
     // files from the parse cache, which uses a worker parse only on a miss,
-    // so the workers parsed the whole program again for nothing, and those
-    // parses stayed in the workers' AST arenas.
+    // so the workers would parse the whole program again for nothing.
     fn only_first_program_load_of_project_prefetches_parses() {
         let session = setup(p1_files());
         open(&session, P1_INDEX_URI, P1_INDEX_TEXT);
@@ -650,6 +851,25 @@ child_test! {
         assert!(!Rc::ptr_eq(&first, &second));
         assert_ne!(kind, ProgramUpdateKind::CLONED);
         assert!(!compiler::CompilerHost::prefetch_parses(&*second));
+    }
+}
+
+child_test! {
+    // PORT: no Go counterpart. Only the bind of a file tells that it is a
+    // CommonJS module. Go's parse cache binds each file, the port does not
+    // (`compiler::CompilerHost::binds_files`). Without a bind of the new
+    // version, each edit of such a file loaded the whole program again.
+    fn edit_of_common_js_file_clones_the_program() {
+        let uri = "file:///home/projects/TS/p1/index.js";
+        let session = setup(files(&[
+            ("/home/projects/TS/p1/tsconfig.json", r#"{"compilerOptions": {"allowJs": true}}"#),
+            ("/home/projects/TS/p1/index.js", "exports.x = 1;"),
+        ]));
+        open_kind(&session, uri, "exports.x = 1;", lsproto::LanguageKind::JAVA_SCRIPT);
+        let _ = language_service(&session, uri);
+        edit(&session, uri, 2, (0, 12), (0, 13), "2");
+        let _ = language_service(&session, uri);
+        assert_eq!(p1_host(&session).1, ProgramUpdateKind::CLONED);
     }
 }
 
@@ -722,14 +942,39 @@ child_test! {
     }
 }
 
+/// Adds an empty line after the last line of the file `uri` nine times, and
+/// runs `read` on each new program. Only the first edits may add memory: the
+/// memory of two dead versions waits.
+fn check_edits_add_no_memory(
+    session: &Rc<Session>,
+    uri: &str,
+    text: &str,
+    read: impl Fn(&NewProgram),
+) {
+    let end = (text.lines().count() as u32, 0);
+    let live: Vec<usize> = (2..=10)
+        .map(|version| {
+            edit(session, uri, version, end, end, "\n");
+            // They hold the old snapshot until they run.
+            session.wait_for_background_tasks();
+            read(&program(session, uri));
+            live_bytes()
+        })
+        .collect();
+    assert!(live[3..].iter().all(|&bytes| bytes == live[3]), "{live:?}");
+}
+
+/// The declaration diagnostics of `P1_INDEX_FILE`.
+fn declaration_diagnostics(p: &NewProgram) -> Vec<Diagnostic> {
+    let file = p.get_source_file(P1_INDEX_FILE).expect("a program file");
+    ls_program::get_declaration_diagnostics(p, &with_request_id(&bg()), file.root)
+}
+
 child_test! {
     // PORT: no Go counterpart (the GC frees the nodes). A released program
     // version frees the synthetic nodes that the dispatch thread made for
-    // it. Declaration diagnostics make node builder nodes for each version,
-    // and the live synthetic slots stay flat across edits.
+    // it. Declaration diagnostics make node builder nodes for each version.
     fn released_program_frees_its_synthetic_nodes() {
-        let file = "/home/projects/TS/p1/index.ts";
-        let file_uri = "file:///home/projects/TS/p1/index.ts";
         let props: String = (0..80).map(|i| format!("p{i}: {i}, ")).collect();
         let text = format!(
             "function make() {{ return {{ {props}}}; }}\n\
@@ -738,113 +983,55 @@ child_test! {
         );
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", r#"{ "compilerOptions": { "declaration": true } }"#),
-            (file, text.as_str()),
+            (P1_INDEX_FILE, text.as_str()),
         ]));
-        open(&session, file_uri, &text);
-        // Code, start and end of the declaration diagnostics of the file.
-        let declaration_diagnostics = |p: &NewProgram| -> Vec<(i32, i32, i32)> {
-            let root = p.get_source_file(file).expect("index.ts is in the program").root;
-            ls_program::get_declaration_diagnostics(p, &with_request_id(&bg()), root)
-                .iter()
-                .map(|d| (d.code, d.pos, d.end))
-                .collect()
+        open(&session, P1_INDEX_URI, &text);
+        // An edit after the last line keeps the positions.
+        let diagnostics = |p: &NewProgram| {
+            let all = declaration_diagnostics(p).into_iter();
+            all.map(|d| (d.code, d.pos, d.end)).collect::<Vec<_>>()
         };
-        let live = ts_goport::ast::synthetic_live_slot_count;
-
-        let p1 = program(&session, file_uri);
-        let before = live();
-        let first = declaration_diagnostics(&p1);
-        let made = live() - before;
+        let first = diagnostics(&program(&session, P1_INDEX_URI));
         // TS4094: the private member of the exported class expression.
         assert!(first.iter().any(|&(code, _, _)| code == 4094), "{first:?}");
-
-        // Each edit makes a new program version, and the snapshot update
-        // releases the one before. An edit after the last line keeps the
-        // diagnostic positions.
-        let end_line = text.lines().count() as u32;
-        let mut live_after_release = Vec::new();
-        for version in 2..=5 {
-            edit(&session, file_uri, version, (end_line, 0), (end_line, 0), "\n");
-            let p = program(&session, file_uri);
-            live_after_release.push(live());
-            assert_eq!(declaration_diagnostics(&p), first);
-        }
-        let growth = live_after_release[3].saturating_sub(live_after_release[0]);
-        assert!(
-            growth < made / 2,
-            "live synthetic slots grew by {growth} over 3 released versions, one version made {made}: {live_after_release:?}"
-        );
+        check_edits_add_no_memory(&session, P1_INDEX_URI, &text, |p| {
+            assert_eq!(diagnostics(p), first);
+        });
     }
 }
 
 child_test! {
     // PORT: no Go counterpart (the GC frees the nodes). The declaration
-    // transform gives the parsed nodes that it keeps alias slots, and those
-    // go with their file version. So over many edits of one file the live
-    // synthetic slots stop growing once the first versions die.
+    // transform makes new nodes around the parsed nodes that it keeps, and
+    // those go with their program version.
     fn dead_file_versions_free_their_alias_slots() {
-        let file = "/home/projects/TS/p1/index.ts";
-        let file_uri = "file:///home/projects/TS/p1/index.ts";
         let members: String = (0..80).map(|i| format!("  m{i}(a: string, b: number): void;\n")).collect();
         let text = format!("export interface I {{\n{members}}}\n");
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", r#"{ "compilerOptions": { "declaration": true } }"#),
-            (file, text.as_str()),
+            (P1_INDEX_FILE, text.as_str()),
         ]));
-        open(&session, file_uri, &text);
-        let declaration_diagnostics = |p: &NewProgram| {
-            let root = p.get_source_file(file).expect("index.ts is in the program").root;
-            ls_program::get_declaration_diagnostics(p, &with_request_id(&bg()), root)
-        };
-        let live = ts_goport::ast::synthetic_live_slot_count;
-
-        let end_line = text.lines().count() as u32;
-        let mut live_after = Vec::new();
-        for version in 2..=10 {
-            edit(&session, file_uri, version, (end_line, 0), (end_line, 0), "\n");
-            session.wait_for_background_tasks();
-            let p = program(&session, file_uri);
-            assert!(declaration_diagnostics(&p).is_empty());
-            live_after.push(live());
-        }
-        // Each version makes about 320 alias slots, and they go when it dies.
-        assert!(
-            live_after[8] <= live_after[2],
-            "live synthetic slots grew after the first versions died: {live_after:?}"
-        );
+        open(&session, P1_INDEX_URI, &text);
+        check_edits_add_no_memory(&session, P1_INDEX_URI, &text, |p| {
+            assert!(declaration_diagnostics(p).is_empty());
+        });
     }
 }
 
 child_test! {
-    // PORT: no Go counterpart (the GC frees the nodes). A lazy JSDoc parse
-    // gives its nodes to the file version of the node it parses for, so
-    // over many edits of one file the live synthetic slots stop growing
-    // once the first versions die.
+    // PORT: no Go counterpart (the GC frees the nodes). The nodes of a lazy
+    // JSDoc parse are in the memory of their file version.
     fn dead_file_versions_free_their_lazy_jsdoc() {
-        let file = "/home/projects/TS/p1/index.ts";
-        let file_uri = "file:///home/projects/TS/p1/index.ts";
         let text: String = (0..40)
             .map(|i| format!("/**\n * Doc {i}.\n * @param a The a.\n */\nexport function f{i}(a: string) {{}}\n"))
             .collect();
-        let session = setup(files(&[("/home/projects/TS/p1/tsconfig.json", "{}"), (file, text.as_str())]));
-        open(&session, file_uri, &text);
-        let live = ts_goport::ast::synthetic_live_slot_count;
-
-        let end_line = text.lines().count() as u32;
-        let mut live_after = Vec::new();
-        for version in 2..=10 {
-            edit(&session, file_uri, version, (end_line, 0), (end_line, 0), "\n");
-            session.wait_for_background_tasks();
-            let p = program(&session, file_uri);
-            let root = p.get_source_file(file).expect("index.ts is in the program").root;
-            let _program = ls_program::enter(&p);
+        let session = setup(files(&[("/home/projects/TS/p1/tsconfig.json", "{}"), (P1_INDEX_FILE, text.as_str())]));
+        open(&session, P1_INDEX_URI, &text);
+        check_edits_add_no_memory(&session, P1_INDEX_URI, &text, |p| {
+            let root = p.get_source_file(P1_INDEX_FILE).expect("a program file").root;
+            let _program = ls_program::enter(p);
             let docs: usize = root.statements().iter().map(|s| s.js_doc(root).len()).sum();
             assert_eq!(docs, 40, "each function has one JSDoc comment");
-            live_after.push(live());
-        }
-        assert!(
-            live_after[8] <= live_after[2],
-            "live synthetic slots grew after the first versions died: {live_after:?}"
-        );
+        });
     }
 }

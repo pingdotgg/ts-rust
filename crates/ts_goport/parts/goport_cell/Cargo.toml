@@ -1,6 +1,5 @@
-# ZeroOnceLock: std's OnceLock with an empty state of all zero bytes, for the
-# AST registry entry arrays (ast/store.rs FILE_BLOCKS, HIGH_BLOCKS), so they
-# are .bss and not 4.4 MB of .data in the binaries (bssblocks1).
+# The kernel of the compiler (src/lib.rs): the object heap, the allocator and
+# the shared containers.
 [package]
 name = "goport_cell"
 version.workspace = true
@@ -8,10 +7,22 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[dependencies]
+[features]
+# Random pauses where threads can meet (src/stress.rs). For tests.
+stress = []
 
-# Not the workspace lints: the cell needs `unsafe` (an UnsafeCell of a
-# MaybeUninit value, published by an atomic state). Each unsafe block has
+[dependencies]
+hashbrown = { version = "=0.17.1", default-features = false }
+rustc-hash = "=2.1.2"
+
+# src/small.rs has a smaller form for wasm.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+smallvec = "=1.15.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.186"
+
+# Not the workspace lints: only this crate has `unsafe`. Each unsafe block has
 # `#[allow(unsafe_code)]` and a SAFETY comment. The other goport crates keep
 # `unsafe_code = "forbid"`.
 [lints.rust]

@@ -78,7 +78,7 @@ fn eval_node<T: ts_goport::frontend::json::UnmarshalerFrom + Default>(
     jstest::eval_node_script::<T>(script, Path::new(tmpdir.path()), &[input_arg]).unwrap()
 }
 
-// Go: jsnum_test.go:97 evalBinaryOp
+// Go: jsnum_test.go:98 evalBinaryOp
 // PORT: the Node script returns only the result bits; Go also echoes x and y.
 fn eval_binary_op(op: &str, xs: &[f64], ys: &[f64]) -> Vec<f64> {
     let input: Vec<String> = xs
@@ -109,7 +109,7 @@ fn eval_binary_op(op: &str, xs: &[f64], ys: &[f64]) -> Vec<f64> {
     results.into_iter().map(uint32s_to_num).collect()
 }
 
-// Go: jsnum_test.go:150 evalUnaryOp
+// Go: jsnum_test.go:154 evalUnaryOp
 fn eval_unary_op(op: &str, xs: &[f64]) -> Vec<f64> {
     let input: Vec<String> = xs
         .iter()
@@ -131,7 +131,7 @@ fn eval_unary_op(op: &str, xs: &[f64]) -> Vec<f64> {
     results.into_iter().map(uint32s_to_num).collect()
 }
 
-// Go: jsnum_test.go:203 toInt32Tests
+// Go: jsnum_test.go:207 toInt32Tests
 fn to_int32_tests() -> Vec<(&'static str, f64, i32)> {
     let max_safe = MAX_SAFE_INTEGER.0;
     let min_safe = MIN_SAFE_INTEGER.0;
@@ -193,7 +193,7 @@ fn to_int32_tests() -> Vec<(&'static str, f64, i32)> {
     ]
 }
 
-// Go: jsnum_test.go:252 TestToInt32
+// Go: jsnum_test.go:261 TestToInt32
 #[test]
 fn test_to_int32() {
     let tests = to_int32_tests();
@@ -253,7 +253,7 @@ fn check_binary(
     failures.finish();
 }
 
-// Go: jsnum_test.go:291 TestBitwiseNOT
+// Go: jsnum_test.go:302 TestBitwiseNOT
 #[test]
 fn test_bitwise_not() {
     let tests: &[(f64, f64)] = &[
@@ -285,7 +285,7 @@ fn test_bitwise_not() {
     failures.finish();
 }
 
-// Go: jsnum_test.go:333 TestBitwiseAND
+// Go: jsnum_test.go:344 TestBitwiseAND
 #[test]
 fn test_bitwise_and() {
     let tests = &[
@@ -303,7 +303,7 @@ fn test_bitwise_and() {
     );
 }
 
-// Go: jsnum_test.go:374 TestBitwiseOR
+// Go: jsnum_test.go:381 TestBitwiseOR
 #[test]
 fn test_bitwise_or() {
     let tests = &[
@@ -321,7 +321,7 @@ fn test_bitwise_or() {
     );
 }
 
-// Go: jsnum_test.go:415 TestBitwiseXOR
+// Go: jsnum_test.go:418 TestBitwiseXOR
 #[test]
 fn test_bitwise_xor() {
     let tests = &[
@@ -339,7 +339,7 @@ fn test_bitwise_xor() {
     );
 }
 
-// Go: jsnum_test.go:456 TestSignedRightShift
+// Go: jsnum_test.go:455 TestSignedRightShift
 #[test]
 fn test_signed_right_shift() {
     let tests = &[
@@ -366,7 +366,7 @@ fn test_signed_right_shift() {
     );
 }
 
-// Go: jsnum_test.go:500 TestUnsignedRightShift
+// Go: jsnum_test.go:501 TestUnsignedRightShift
 #[test]
 fn test_unsigned_right_shift() {
     let tests = &[
@@ -393,7 +393,7 @@ fn test_unsigned_right_shift() {
     );
 }
 
-// Go: jsnum_test.go:544 TestLeftShift
+// Go: jsnum_test.go:547 TestLeftShift
 #[test]
 fn test_left_shift() {
     let tests = &[
@@ -418,7 +418,7 @@ fn test_left_shift() {
     );
 }
 
-// Go: jsnum_test.go:586 TestRemainder
+// Go: jsnum_test.go:591 TestRemainder
 // PORT: Go `math.Mod` and Rust `%` on f64 are both the exact IEEE fmod.
 #[test]
 fn test_remainder() {
@@ -453,9 +453,10 @@ fn test_remainder() {
     check_binary("TestRemainder", "%", tests, Number::remainder, equal_number);
 }
 
-// Go: jsnum_test.go:640 TestExponentiate
+// Go: jsnum_test.go:652 TestExponentiate
 #[test]
 fn test_exponentiate() {
+    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
     let nan = f64::NAN;
     let inf = f64::INFINITY;
     let tests = &[
@@ -482,6 +483,14 @@ fn test_exponentiate() {
         (-1.0, inf, nan),
         (-1.0, -inf, nan),
         (1.0, nan, nan),
+        // 0x1p63, 0x1p126, 0x1p189 and 0x1.fffffffffffffp62
+        (TWO_63, 1.0, TWO_63),
+        (TWO_63, 2.0, f64::from_bits(0x47d0000000000000)),
+        (TWO_63, 3.0, f64::from_bits(0x4bc0000000000000)),
+        (-TWO_63, 1.0, -TWO_63),
+        (-TWO_63, 2.0, f64::from_bits(0x47d0000000000000)),
+        (-TWO_63, 3.0, f64::from_bits(0xcbc0000000000000)),
+        (TWO_63.next_down(), 1.0, TWO_63.next_down()),
         (10.0, 308.0, f64::from_bits(0x7fe1ccf385ebc8a0)),
         (5.0, 210.0, f64::from_bits(0x5e68557f31326bbb)),
         (10.0, 200.0, f64::from_bits(0x6974e718d7d7625a)),
@@ -563,7 +572,7 @@ fn test_parse_pseudo_big_int() {
     let _ = PseudoBigInt::parse_valid("1n");
 }
 
-// Go: ryu_test.go:22 ieeeParts2Double
+// Go: ryu_test.go:23 ieeeParts2Double
 fn ieee_parts2double(sign: bool, ieee_exponent: u32, ieee_mantissa: u64) -> f64 {
     assert!(ieee_exponent <= 2047, "ieeeExponent > 2047");
     assert!(ieee_mantissa <= MAX_MANTISSA, "ieeeMantissa > maxMantissa");
@@ -762,7 +771,7 @@ fn ryu_tests() -> Vec<(f64, &'static str)> {
     ]
 }
 
-// Go: string_test.go:66 fromStringTests
+// Go: string_test.go:67 fromStringTests
 fn from_string_tests() -> Vec<(f64, &'static str)> {
     vec![
         (f64::NAN, "    NaN"),
@@ -883,7 +892,7 @@ fn test_string() {
     failures.finish();
 }
 
-// Go: string_test.go:189 TestFromString
+// Go: string_test.go:165 TestFromString
 #[test]
 fn test_from_string() {
     let mut failures = Failures::new("TestFromString");
@@ -920,7 +929,7 @@ fn test_from_string() {
     failures.finish();
 }
 
-// Go: string_test.go:214 TestStringRoundtrip
+// Go: string_test.go:191 TestStringRoundtrip
 #[test]
 fn test_string_roundtrip() {
     let mut failures = Failures::new("TestStringRoundtrip");
@@ -934,7 +943,7 @@ fn test_string_roundtrip() {
     failures.finish();
 }
 
-// Go: string_test.go:302 getStringResultsFromJS
+// Go: string_test.go:291 getStringResultsFromJS
 // PORT: the Node script returns `[str, lo, hi]` string triples.
 fn get_string_results_from_js(tests: &[(f64, &str)]) -> Vec<(f64, String)> {
     let input: Vec<String> = tests
@@ -985,7 +994,7 @@ fn json_string(s: &str) -> String {
     out
 }
 
-// Go: string_test.go:225 TestStringJS
+// Go: string_test.go:202 TestStringJS
 #[test]
 fn test_string_js() {
     if jstest::skip_if_no_node_js("TestStringJS") {

@@ -50,7 +50,7 @@ fn proxy_for(e: &Entry) -> Option<Entry> {
     e.proxy_for.borrow().clone()
 }
 
-// Go: syncmap_test.go:22 TestSyncMapProxyFor/proxy for race condition
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/proxy for race condition
 #[test]
 fn proxy_for_race_condition() {
     // Create a sync map with a base value
@@ -126,7 +126,7 @@ fn proxy_pair(
     }
 }
 
-// Go: syncmap_test.go:105 TestSyncMapProxyFor/proxy operations delegation
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/proxy operations delegation
 #[test]
 fn proxy_operations_delegation() {
     let sync_map = new_sync_map(base("key1", "original"));
@@ -160,7 +160,7 @@ fn proxy_operations_delegation() {
     assert_eq!("locked_change", value_data(&proxy));
 }
 
-// Go: syncmap_test.go:167 TestSyncMapProxyFor/proxy delete operations
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/proxy delete operations
 #[test]
 fn proxy_delete_operations() {
     let sync_map = new_sync_map(base("key1", "original"));
@@ -189,7 +189,7 @@ fn proxy_delete_operations() {
     assert!(!exists2, "key2 should be deleted conditionally");
 }
 
-// Go: syncmap_test.go:224 TestSyncMapProxyFor/no proxy when no race
+// Go: syncmap_test.go:19 TestSyncMapProxyFor/no proxy when no race
 #[test]
 fn no_proxy_when_no_race() {
     let sync_map = new_sync_map(base("key1", "original"));
@@ -208,4 +208,49 @@ fn no_proxy_when_no_race() {
     );
     assert!(entry.dirty());
     assert_eq!("changed", value_data(&entry));
+}
+
+// Go: syncmap_test.go:247 TestSyncMapLoadClean
+#[test]
+fn load_clean() {
+    let mut values = base("a", "a");
+    values.extend(base("b", "b"));
+    values.extend(base("c", "c"));
+    let base = values.clone();
+    let m = new_sync_map(values);
+    let key = |k: &str| k.to_string();
+    let same = |value: Option<&TestValue>, k: &str| {
+        value.is_some_and(|value| Rc::ptr_eq(&value.0, &base[k].0))
+    };
+
+    assert!(same(m.load_clean(&key("a")), "a"));
+    assert!(m.load_clean(&key("missing")).is_none());
+
+    let (entry, _) = m.load(&key("a"));
+    entry
+        .expect("entry a")
+        .change(&mut |v: &TestValue| v.set("changed"));
+    assert!(
+        m.load_clean(&key("a")).is_none(),
+        "changed keys must fall back to Load"
+    );
+    let (entry, _) = m.load(&key("a"));
+    assert_eq!(value_data(&entry.expect("entry a")), "changed");
+    assert_eq!(base["a"].data(), "a");
+
+    m.delete(&key("b"));
+    assert!(
+        m.load_clean(&key("b")).is_none(),
+        "deleted keys must fall back to Load"
+    );
+    let (_, ok) = m.load(&key("b"));
+    assert!(!ok);
+
+    m.load_or_store(key("d"), TestValue::new("d"));
+    assert!(
+        m.load_clean(&key("d")).is_none(),
+        "stored keys must fall back to Load"
+    );
+
+    assert!(same(m.load_clean(&key("c")), "c"));
 }

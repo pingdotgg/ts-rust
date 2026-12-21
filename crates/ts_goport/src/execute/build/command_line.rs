@@ -24,7 +24,7 @@ pub struct BuildOptions {
     pub clean: Tristate,
 }
 
-// Go: tsoptions/parsinghelpers.go:322 buildOptionsParser
+// Go: tsoptions/parsinghelpers.go:333 buildOptionsParser
 // PORT: the embedded Go `*core.BuildOptions` is a mutable borrow, as in
 // `CompilerOptionsParser`.
 pub struct BuildOptionsParser<'a> {
@@ -32,17 +32,17 @@ pub struct BuildOptionsParser<'a> {
 }
 
 impl OptionParser for BuildOptionsParser<'_> {
-    // Go: tsoptions/parsinghelpers.go:326 (*buildOptionsParser).ParseOption
+    // Go: tsoptions/parsinghelpers.go:337 (*buildOptionsParser).ParseOption
     fn parse_option(&mut self, key: &str, value: CompilerOptionsValue) -> Vec<Diagnostic> {
         parse_build_options(key, value, self.build_options)
     }
 
-    // Go: tsoptions/parsinghelpers.go:330 (*buildOptionsParser).UnknownOptionDiagnostic
+    // Go: tsoptions/parsinghelpers.go:341 (*buildOptionsParser).UnknownOptionDiagnostic
     fn unknown_option_diagnostic(&self) -> &'static Message {
         extra_key_diagnostics("buildOptions").expect("known key")
     }
 
-    // Go: tsoptions/parsinghelpers.go:334 (*buildOptionsParser).UnknownDidYouMeanDiagnostic
+    // Go: tsoptions/parsinghelpers.go:345 (*buildOptionsParser).UnknownDidYouMeanDiagnostic
     fn unknown_did_you_mean_diagnostic(&self) -> &'static Message {
         extra_key_did_you_mean_diagnostics("buildOptions").expect("known key")
     }
@@ -78,14 +78,14 @@ pub fn parse_build_options(
 }
 
 // Go: tsoptions/parsedbuildcommandline.go:12 ParsedBuildCommandLine
-// PORT: Go `*core.CompilerOptions` is `Rc<CompilerOptions>`, as in
+// PORT: Go `*core.CompilerOptions` is `Arc<CompilerOptions>`, as in
 // `ParsedCommandLine`. Go `Raw any` holds the parser's
 // `*collections.OrderedMap`, which is `CompilerOptionsValue::Map`.
 // `sync.Once` plus the cached field is a `OnceCell` (for both
 // `resolvedProjectPaths` and `locale`).
 pub struct ParsedBuildCommandLine {
     pub build_options: BuildOptions,
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub projects: Vec<String>,
     pub errors: Vec<Diagnostic>,
     pub raw: CompilerOptionsValue,
@@ -143,7 +143,7 @@ pub fn parse_build_command_line(
     for (key, value) in &parser.options {
         let build_option = BUILD_NAME_MAP.get(key);
         // PORT: Go compares option pointers; two nil pointers are equal.
-        if same_option(build_option, Some(&*TSC_BUILD_OPTION))
+        if same_option(build_option, Some(&TSC_BUILD_OPTION))
             || same_option(build_option, COMPILER_NAME_MAP.get(key))
         {
             parse_compiler_options(key, value.clone(), &mut compiler_options);
@@ -158,7 +158,7 @@ pub fn parse_build_command_line(
     );
     let mut result = ParsedBuildCommandLine {
         build_options,
-        compiler_options: Rc::new(compiler_options),
+        compiler_options: Arc::new(compiler_options),
         projects: parser.file_names,
         errors: parser.errors,
         raw: CompilerOptionsValue::Map(parser.options),

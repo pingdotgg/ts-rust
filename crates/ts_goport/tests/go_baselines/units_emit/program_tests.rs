@@ -1,6 +1,11 @@
 //! Ports of internal/compiler/program_test.go (TestProgram,
-//! TestIncludeProcessorDiagnosticsWithMissingFileCasing),
+//! TestProgramLoadingStopsOnCancellation,
+//! TestIncludeProcessorDiagnosticsWithMissingFileCasing,
+//! TestUpdateProgramCommonJSFile),
 //! internal/compiler/contentmapper_test.go (tsgo#4712),
+//! internal/compiler/checkerpool_test.go
+//! (TestSemanticDiagnosticsWithCancelledContext),
+//! internal/compiler/emit_test.go (TestEmitStopsWritingOnCancellation),
 //! internal/checker/checker_test.go (TestGetSymbolAtLocation) and
 //! internal/checker/tracer_test.go (TestTracerPushPreservesEndArgMutations).
 //! The Go benchmarks are not ported.
@@ -15,13 +20,15 @@ use super::childprog::{
 use crate::support::vfstest::{MapFile, MapFs};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use ts_goport::ast::{MappedDiagnosticDirective, MappedDiagnosticDirectivePolicy, TextRange};
 use ts_goport::contentmapper;
 use ts_goport::diagnostics_loc;
+use ts_goport::emitter::program_emit::EmitOptions;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::compiler::{
     CompilerHost, NewProgram, ProgramOptions, content_mapper_project_error_diagnostic,
-    new_compiler_host,
+    new_compiler_host, new_program_with_context,
 };
 use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::json_ext::LspAny;
@@ -36,7 +43,143 @@ use ts_goport::program::ls_program;
 use ts_goport::spanmap;
 use ts_goport::tracing::{Arg, Phase, new_tracer, start_tracing};
 
-// Go: compiler/program_test.go:247 esnextLibs
+fn two_files(a: &str, b: &str) -> MapFs {
+    let files = [("/src/a.ts", a), ("/src/b.ts", b)];
+    let files = files.map(|(name, text)| (name.to_string(), MapFile::from(text)));
+    MapFs::from_map(files, true)
+}
+
+/// The options of a program with the files of `two_files`.
+fn two_file_program(
+    fs: Rc<dyn Fs>,
+    options: CompilerOptions,
+    single_threaded: Tristate,
+) -> ProgramOptions {
+    let config = ParsedCommandLine {
+        parsed_config: ParsedOptions {
+            compiler_options: Arc::new(options),
+            file_names: vec!["/src/a.ts".to_string(), "/src/b.ts".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    ProgramOptions {
+        host: new_compiler_host("/", fs, "/", None, None, None),
+        config: Rc::new(config),
+        use_source_of_project_reference: false,
+        single_threaded,
+        typings_location: String::new(),
+        project_name: String::new(),
+        create_module_resolver: None,
+        skip_module_resolution: false,
+    }
+}
+
+fn no_lib() -> CompilerOptions {
+    CompilerOptions {
+        no_lib: Tristate::True,
+        ..Default::default()
+    }
+}
+
+// Go: compiler/program_test.go:43 TestProgramLoadingStopsOnCancellation
+// PORT: the Go host cancels in `GetSourceFile`. Here its file system does,
+// after the read of the text.
+#[test]
+fn test_program_loading_stops_on_cancellation() {
+    in_child(
+        module_path!(),
+        "test_program_loading_stops_on_cancellation",
+        || {
+            let map_fs = two_files("export const a = 1;", "export const b = 2;");
+            let (ctx, cancel) = context::with_cancel(&context::background());
+            let reads = Rc::new(Cell::new(0));
+            let fs = {
+                let (inner, reads) = (map_fs.fs(), Rc::clone(&reads));
+                wrapvfs_wrap(
+                    map_fs.fs(),
+                    Replacements {
+                        read_file: Some(Box::new(move |path: &str| {
+                            reads.set(reads.get() + 1);
+                            let file = inner.read_file(path);
+                            cancel();
+                            file
+                        })),
+                        ..Default::default()
+                    },
+                )
+            };
+            for single_threaded in [Tristate::True, Tristate::Unknown] {
+                let options = two_file_program(Rc::clone(&fs), no_lib(), single_threaded);
+                let program = new_program_with_context(&ctx, options);
+                let error = program.err().expect("the load is cancelled");
+                assert!(errors::is(&error, &context::CANCELED));
+                assert_eq!(reads.get(), 1);
+            }
+        },
+    );
+}
+
+// Go: compiler/checkerpool_test.go:42 TestSemanticDiagnosticsWithCancelledContext
+#[test]
+fn test_semantic_diagnostics_with_cancelled_context() {
+    in_child(
+        module_path!(),
+        "test_semantic_diagnostics_with_cancelled_context",
+        || {
+            let map_fs = two_files("export const a: string = 1;", "export const b: string = 2;");
+            install_map_fs(&map_fs, "/");
+            for single_threaded in [Tristate::True, Tristate::False] {
+                let options = two_file_program(map_fs.fs(), no_lib(), single_threaded);
+                let program = ls_program::new_program(options, None);
+                let (ctx, cancel) = context::with_cancel(&context::background());
+                cancel();
+                let errors =
+                    |ctx| ls_program::get_semantic_diagnostics(&program, ctx, Node::NIL).len();
+                assert_eq!(errors(&ctx), 0);
+                assert_eq!(errors(&context::background()), 2);
+            }
+        },
+    );
+}
+
+// Go: compiler/emit_test.go:17 TestEmitStopsWritingOnCancellation
+#[test]
+fn test_emit_stops_writing_on_cancellation() {
+    in_child(
+        module_path!(),
+        "test_emit_stops_writing_on_cancellation",
+        || {
+            let map_fs = two_files("export const a = 1;", "export const b = 2;");
+            let options = CompilerOptions {
+                declaration: Tristate::True,
+                source_map: Tristate::True,
+                ..no_lib()
+            };
+            let options = two_file_program(map_fs.fs(), options, Tristate::True);
+            let program = ls_program::new_program(options, None);
+            let (ctx, cancel) = context::with_cancel(&context::background());
+            let writes = Arc::new(AtomicUsize::new(0));
+            let options = EmitOptions {
+                write_file: Some({
+                    let writes = Arc::clone(&writes);
+                    Arc::new(move |_, _, _| {
+                        writes.fetch_add(1, Ordering::Relaxed);
+                        cancel();
+                        Ok(())
+                    })
+                }),
+                ..Default::default()
+            };
+            let result = ls_program::emit(&program, &ctx, options);
+            assert_eq!(writes.load(Ordering::Relaxed), 1);
+            // Go gives nil.
+            assert!(result.emitted_files.is_empty() && result.diagnostics.is_empty());
+        },
+    );
+}
+
+// Go: compiler/program_test.go:300 esnextLibs
 #[rustfmt::skip]
 const ESNEXT_LIBS: &[&str] = &[
     "lib.es5.d.ts",
@@ -165,7 +308,7 @@ type ProgramTest = (
     ScriptTarget,
 );
 
-// Go: compiler/program_test.go:350 programTestCases
+// Go: compiler/program_test.go:403 programTestCases
 #[rustfmt::skip]
 const PROGRAM_TEST_CASES: &[ProgramTest] = &[
     (
@@ -221,7 +364,7 @@ const PROGRAM_TEST_CASES: &[ProgramTest] = &[
     ),
 ];
 
-// Go: compiler/program_test.go:446 TestProgram
+// Go: compiler/program_test.go:499 TestProgram
 // PORT: the Go subtests run on one map file system each. Here they run in
 // one child process with one map file system (the OS override is set once
 // per process); each subtest writes its files over the previous ones, and
@@ -279,7 +422,7 @@ fn test_program() {
     });
 }
 
-// Go: compiler/checkerpool_test.go:12 TestGetSourceFileForResolvedModuleUsesResolvedPath
+// Go: compiler/checkerpool_test.go:66 TestGetSourceFileForResolvedModuleUsesResolvedPath
 // (ts#64159). PORT: Go makes a `Program` with only `filesByPath`; the port
 // loads a program of the file, so the test runs in a child process.
 #[test]
@@ -307,7 +450,7 @@ fn test_get_source_file_for_resolved_module_uses_resolved_path() {
             );
             let resolved = ts_goport::program::ResolvedModule {
                 resolved_file_name: "/different.ts".to_string(),
-                resolved_path: ts_goport::frontend::tspath::Path("/resolved.ts".to_string()),
+                resolved_path: ts_goport::frontend::tspath::Path::from("/resolved.ts"),
                 ..Default::default()
             };
             let got = program.get_source_file_for_resolved_module(&resolved);
@@ -361,7 +504,7 @@ fn test_get_source_file_for_resolved_module_empty_path_misses() {
     );
 }
 
-// Go: compiler/program_test.go:540 TestIncludeProcessorDiagnosticsWithMissingFileCasing
+// Go: compiler/program_test.go:598 TestIncludeProcessorDiagnosticsWithMissingFileCasing
 #[test]
 fn test_include_processor_diagnostics_with_missing_file_casing() {
     in_child(
@@ -491,7 +634,7 @@ fn test_collect_package_names_looks_up_the_scope_of_the_file_directory() {
     );
 }
 
-// Go: checker/checker_test.go:22 TestGetSymbolAtLocation
+// Go: checker/checker_test.go:23 TestGetSymbolAtLocation
 #[test]
 fn test_get_symbol_at_location() {
     in_child(module_path!(), "test_get_symbol_at_location", || {
@@ -557,12 +700,12 @@ foo.bar;";
     });
 }
 
-// PORT: no Go counterpart (followups11 item 1). Go `EagerJSDoc` (ast.go:1506)
+// PORT: no Go counterpart (followups11 item 1). Go `EagerJSDoc` (ast.go:1515)
 // reads the file's JSDoc cache, which also holds the comments that a lazy
-// parse (`resolveJSDoc`, ast.go:2672) added. The parser defers a TS comment
+// parse (`resolveJSDoc`, ast.go:2681) added. The parser defers a TS comment
 // whose `{@link}` its prefilter misses (`{@link<form feed>Foo}`). The call
 // `f()` before `f` reads that comment lazily (the `@deprecated` check), so
-// `checkSourceElementWorker` (checker.go:2321) sees the link and marks `Foo`
+// `checkSourceElementWorker` (checker.go:2335) sees the link and marks `Foo`
 // used. Go N reports nothing; before 6472f970b the port reported TS6133
 // "'Foo' is declared but its value is never read".
 #[test]
@@ -610,13 +753,82 @@ fn test_lazy_js_doc_link_marks_its_target_used() {
     );
 }
 
-// PORT: no Go test (followups22, R169 reviewer on basetype1). The test
-// above runs in a multi-program process (the test harness registers its
-// programs as versions), where a list of more than 3 base types is an owned
-// list that `SharedList::detach` does not read in place. This one installs
-// its program as `tsc` does (`program::load`, one program in the process),
-// so such a list is in the checker arena, and the `has_base_type` walk reads
-// it in place. The answers must be Go `hasBaseType`'s (checker.go:19987).
+// Go: testdata/tests/cases/compiler/sharedInterfaceBaseTypes.ts of ts#64737,
+// which is later than the pin. Both interfaces of a level extend the level
+// before it, so 2^40 paths go from `I40` to `I0`: without the visited set of
+// `has_base_type` this never ends. Delete the test when the pin has the case.
+#[test]
+fn test_shared_interface_base_types() {
+    in_child(module_path!(), "test_shared_interface_base_types", || {
+        let mut source = String::from("interface I0 { i0: string }\ninterface J0 { j0: string }\n");
+        for n in 1..=40 {
+            let p = n - 1;
+            source += &format!(
+                "interface A{n} extends I{p} {{ a{n}: string }}
+interface B{n} extends I{p} {{ b{n}: string }}
+interface I{n} extends A{n}, B{n} {{}}
+interface C{n} extends J{p} {{ c{n}: string }}
+interface D{n} extends J{p} {{ d{n}: string }}
+interface J{n} extends Both{n} {{}}
+type Both{n} = C{n} & D{n};\n"
+            );
+        }
+        source += "declare const viaInterfaces: I40;
+viaInterfaces.i0;
+declare const viaIntersections: J40;
+viaIntersections.j0;
+interface Leaf { leaf: string }
+interface Left extends Leaf {}
+interface Right extends Leaf {}
+interface Shared extends Left, Right {}
+interface Cycle1 extends Shared, Cycle2 {}
+interface Cycle2 extends Left, Cycle1 {}
+interface Self extends Shared, Self {}
+interface DefaultBase<T = DefaultDerived> extends Shared { next?: T }
+interface DefaultDerived extends DefaultBase {}\n";
+        let config = r#"{"compilerOptions":{"strict":true,"noEmit":true},"files":["a.ts"]}"#;
+        let map_fs = MapFs::from_map(
+            [("/a.ts", source.as_str()), ("/tsconfig.json", config)],
+            false, /*useCaseSensitiveFileNames*/
+        );
+        install_map_fs(&map_fs, "/");
+        let fs = bundled::wrap_fs(map_fs.fs());
+        let host = new_compiler_host("/", fs, &bundled::lib_path(), None, None, None);
+        let (parsed, errors) = get_parsed_command_line_of_config_file(
+            "/tsconfig.json",
+            Some(&CompilerOptions::default()),
+            None,
+            &HostAsParseConfigHost(host),
+            None,
+        );
+        assert_eq!(errors.len(), 0, "Expected no errors in parsed command line");
+        let p = new_program_with_config(map_fs.fs(), "/", Rc::new(parsed.expect("parsed config")));
+        let _current = ls_program::enter(&p);
+        let file = source_file(&p, "/a.ts").root;
+        let diagnostics = ls_program::get_semantic_diagnostics(&p, &context::background(), file);
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .map(|d| (d.code(), &source[d.pos() as usize..d.end() as usize]))
+            .collect();
+        assert_eq!(errors, [(2310, "Cycle1"), (2310, "Cycle2"), (2310, "Self")]);
+    });
+}
+
+/// The base types of the class, interface or tuple `t`, or `None` before Go
+/// `getBaseTypes` ran for it.
+fn resolved_base_types(t: TypeId) -> Option<Vec<TypeId>> {
+    let has_base_types = ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE;
+    t.object_flags()
+        .intersects(has_base_types)
+        .then(|| t.as_interface_type().resolved_base_types().published())
+        .filter(|types| types.is_some())
+        .map(|types| types.to_vec())
+}
+
+// PORT: no Go test (followups22, R169 reviewer on basetype1). As
+// `test_has_base_type_reads_resolved_base_types_in_place`, but this one
+// installs its program as `tsc` does (`program::load`, one program in the
+// process). The answers must be Go `hasBaseType`'s (checker.go:20258).
 #[test]
 fn test_has_base_type_reads_arena_base_types_in_place() {
     in_child(
@@ -651,19 +863,13 @@ fn test_has_base_type_reads_arena_base_types_in_place() {
                 // Resolve the base types first, so each step of the walk
                 // reads them in place.
                 for t in [a, i, b, cc, j, k, l] {
-                    c.get_base_types_shared(t);
+                    c.get_base_types(t);
                 }
                 for (t, bases) in [(k, vec![a, b, cc, i]), (l, vec![k, a, b, cc])] {
-                    let mut buf = Default::default();
-                    let list = c.ty(t).resolved_base_types().expect("resolved");
-                    assert_eq!(
-                        list.detach(&mut buf),
-                        Some(&bases[..]),
-                        "base types of {t:?} in the checker arena"
-                    );
+                    assert_eq!(resolved_base_types(t), Some(bases), "base types of {t:?}");
                 }
-                // L -> K -> I and L -> K -> C -> B -> A, through two arena
-                // lists. J is no base of either.
+                // L -> K -> I and L -> K -> C -> B -> A. J is no base of
+                // either.
                 assert!(c.has_base_type(l, i));
                 assert!(c.has_base_type(l, a));
                 assert!(c.has_base_type(l, k));
@@ -677,12 +883,9 @@ fn test_has_base_type_reads_arena_base_types_in_place() {
 }
 
 // PORT: no Go test (basetype1). `has_base_type` (Go `hasBaseType`,
-// checker.go:19987) reads resolved base types in place with
-// `Type::resolved_base_types` and calls `get_base_types_shared` (Go
-// `getBaseTypes`, checker.go:19603) only for a type whose base types are
-// not resolved yet. The in-place read must be `None` before resolution, so
-// the walk still runs `getBaseTypes` and its side effects in Go's order,
-// and must equal `get_base_types_shared` after it.
+// checker.go:19987) must run Go `getBaseTypes` (checker.go:19901) for each
+// type that it visits, with its side effects in Go's order, and no other
+// type gets its base types resolved.
 #[test]
 fn test_has_base_type_reads_resolved_base_types_in_place() {
     in_child(
@@ -736,56 +939,51 @@ fn test_has_base_type_reads_resolved_base_types_in_place() {
                     .name();
                 let t_symbol = c.get_symbol_at_location_exported(t_name);
                 let t_type = c.get_type_of_symbol(t_symbol);
-                let tuple = c.ty(t_type).target();
-                let resolved =
-                    |c: &Checker, t: TypeId| c.ty(t).resolved_base_types().map(|l| l.to_vec());
+                let tuple = t_type.target();
                 for t in [a, i, b, j, cc, g, h, k, tuple] {
                     assert_eq!(
-                        resolved(c, t),
+                        resolved_base_types(t),
                         None,
                         "base types of {t:?} resolved too early"
                     );
                 }
-                // A type that is not a class, interface or tuple: no
-                // in-place read, and `getBaseTypes` gives nil.
-                assert_eq!(resolved(c, c.string_type), None);
-                assert!(c.get_base_types_shared(c.string_type).is_empty());
+                // A type that is not a class, interface or tuple:
+                // `getBaseTypes` gives nil.
+                assert!(c.get_base_types(c.string_type).is_empty());
 
                 // C -> B -> A. The walk resolves C's base types; the
                 // circularity check in Go `resolveBaseTypesOfClass`
                 // (`hasBaseType(B, C)`, checker.go:19696) resolves B's and A's,
                 // so the walk then reads B's in place.
                 assert!(c.has_base_type(cc, a));
-                assert_eq!(resolved(c, cc), Some(vec![b]));
-                assert_eq!(resolved(c, b), Some(vec![a]));
+                assert_eq!(resolved_base_types(cc), Some(vec![b]));
+                assert_eq!(resolved_base_types(b), Some(vec![a]));
                 assert!(!c.has_base_type(a, cc));
-                assert_eq!(resolved(c, a), Some(Vec::new()));
+                assert_eq!(resolved_base_types(a), Some(Vec::new()));
                 // The second walk takes the in-place read for C and B.
                 assert!(!c.has_base_type(cc, i));
-                assert_eq!(resolved(c, i), None);
+                assert_eq!(resolved_base_types(i), None);
                 assert!(c.has_base_type(j, i));
-                assert_eq!(resolved(c, j), Some(vec![b, i]));
+                assert_eq!(resolved_base_types(j), Some(vec![b, i]));
                 // H's base is the reference G<string>; its target is G.
                 assert!(c.has_base_type(h, g));
                 assert!(!c.has_base_type(g, h));
-                let h_bases = resolved(c, h).expect("base types of H");
+                let h_bases = resolved_base_types(h).expect("base types of H");
                 assert_eq!(h_bases.len(), 1);
                 assert_ne!(h_bases[0], g);
                 assert_eq!(c.get_target_type(h_bases[0]), g);
                 assert!(c.has_base_type(t_type, c.global_array_type));
                 // More base types than an inline list holds.
                 assert!(c.has_base_type(k, i));
-                assert_eq!(resolved(c, k), Some(vec![a, b, cc, i]));
+                assert_eq!(resolved_base_types(k), Some(vec![a, b, cc, i]));
 
                 for t in [a, b, j, cc, g, h, k, tuple] {
-                    let shared = c.get_base_types_shared(t).to_vec();
-                    assert_eq!(resolved(c, t), Some(shared.clone()), "base types of {t:?}");
-                    let mut buf = Default::default();
-                    let list = c.ty(t).resolved_base_types().expect("resolved");
-                    // `None` only for an owned list (a multi-program process).
-                    if let Some(items) = list.detach(&mut buf) {
-                        assert_eq!(items, &shared[..], "detached base types of {t:?}");
-                    }
+                    let base_types = c.get_base_types(t).to_vec();
+                    assert_eq!(
+                        resolved_base_types(t),
+                        Some(base_types),
+                        "base types of {t:?}"
+                    );
                 }
             }
             done.call();
@@ -896,22 +1094,78 @@ fn test_tracer_push_preserves_end_arg_mutations() {
     );
 }
 
+// Go: compiler/program_test.go:689 TestUpdateProgramCommonJSFile (ts#65104)
+// PORT: Go makes a new map file system for each version of the file; here the
+// one map file system gets the new text.
+#[test]
+fn test_update_program_common_js_file() {
+    let name = "test_update_program_common_js_file";
+    in_child(module_path!(), name, || {
+        let map_fs = MapFs::from_map(
+            [
+                (
+                    "/src/tsconfig.json",
+                    r#"{"compilerOptions":{"allowJs":true,"noLib":true},"files":["index.js"]}"#,
+                ),
+                ("/src/index.js", "exports.a = 1;"),
+            ],
+            true, /*useCaseSensitiveFileNames*/
+        );
+        install_map_fs(&map_fs, "/");
+        let new_host = || new_compiler_host("/", map_fs.fs(), "/", None, None, None);
+        let (config, diagnostics) = get_parsed_command_line_of_config_file(
+            "/src/tsconfig.json",
+            None,
+            None,
+            &HostAsParseConfigHost(new_host()),
+            None,
+        );
+        assert_eq!(diagnostics.len(), 0);
+        let config = Rc::new(config.expect("a parsed config"));
+        let mut program = new_program_with_config(map_fs.fs(), "/", config);
+        ls_program::bind_source_files(&program);
+
+        let mut update = |content: &str| {
+            map_fs.fs().write_file("/src/index.js", content).unwrap();
+            let path = source_file(&program, "/src/index.js").path().clone();
+            let (updated, _, reused) =
+                ls_program::update_program(&program, &path, new_host(), None, None);
+            program = updated;
+            ls_program::bind_source_files(&program);
+            reused
+        };
+        let reused = update("exports.a = 2;");
+        assert!(reused, "editing a CommonJS file should reuse the program");
+        let reused = update("var a = 2;");
+        assert!(
+            !reused,
+            "a CommonJS file becoming a script should not reuse the program"
+        );
+        let reused = update("exports.a = 2;");
+        assert!(
+            !reused,
+            "a script becoming a CommonJS file should not reuse the program"
+        );
+    });
+}
+
 // ---------------------------------------------------------------------------
 // compiler/contentmapper_test.go (tsgo#4712)
 // ---------------------------------------------------------------------------
 
-type FakeTransform = Rc<dyn Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError>>;
+pub(super) type FakeTransform =
+    Rc<dyn Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError>>;
 
 /// Go `func(fileName string, content string) (contentmapper.Result, error)`.
-fn fake_transform(
+pub(super) fn fake_transform(
     transform: impl Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError> + 'static,
 ) -> FakeTransform {
     Rc::new(transform)
 }
 
-// Go: compiler/contentmapper_test.go:23 fakeContentMapperHost
-struct FakeContentMapperHost {
-    transform: FakeTransform,
+// Go: compiler/contentmapper_test.go:25 fakeContentMapperHost
+pub(super) struct FakeContentMapperHost {
+    pub(super) transform: FakeTransform,
 }
 
 impl contentmapper::Project for FakeContentMapperHost {
@@ -945,7 +1199,7 @@ impl contentmapper::Project for FakeContentMapperHost {
     }
 }
 
-// Go: compiler/contentmapper_test.go:40 newContentMapperProgram
+// Go: compiler/contentmapper_test.go:42 newContentMapperProgram
 fn new_content_mapper_program(
     transform: FakeTransform,
     files: &[(&str, &str)],
@@ -964,17 +1218,28 @@ fn new_content_mapper_program(
     )
 }
 
-// Go: compiler/contentmapper_test.go:48 newContentMapperProgramWithOptions
+// Go: compiler/contentmapper_test.go:50 newContentMapperProgramWithOptions
+pub(super) fn new_content_mapper_program_with_options(
+    transform: FakeTransform,
+    files: &[(&str, &str)],
+    root_files: &[&str],
+    options: CompilerOptions,
+) -> Rc<NewProgram> {
+    new_content_mapper_program_with_output_extensions(transform, files, root_files, options, &[])
+}
+
+// Go: compiler/contentmapper_test.go:55 newContentMapperProgramWithOutputExtensions (ts#65432)
 // PORT: Go writes the files into an empty case-insensitive map file system;
 // `MapFs::from_map` makes the same files and parent directories. The first
 // map file system of the test process is also its OS file system (see
 // `childprog`); a process installs one override only. The load is single
 // threaded, so it reads the files through the host, not the OS file system.
-fn new_content_mapper_program_with_options(
+pub(super) fn new_content_mapper_program_with_output_extensions(
     transform: FakeTransform,
     files: &[(&str, &str)],
     root_files: &[&str],
     options: CompilerOptions,
+    output_extensions: &[(&str, &str)],
 ) -> Rc<NewProgram> {
     let map_fs = MapFs::from_map(
         files
@@ -990,11 +1255,17 @@ fn new_content_mapper_program_with_options(
     let config = ParsedCommandLine {
         parsed_config: ParsedOptions {
             file_names: root_files.iter().map(|name| (*name).to_string()).collect(),
-            compiler_options: Rc::new(options),
+            compiler_options: Arc::new(options),
             content_mappers: vec![Rc::new(contentmapper::Mapper {
                 definition: contentmapper::Definition {
                     package: "vue".to_string(),
                     extensions: vec![".vue".to_string()],
+                    output_extensions: Some(
+                        output_extensions
+                            .iter()
+                            .map(|(from, to)| ((*from).to_string(), (*to).to_string()))
+                            .collect(),
+                    ),
                     ..Default::default()
                 },
                 manifest: contentmapper::Manifest {
@@ -1026,7 +1297,7 @@ fn new_content_mapper_program_with_options(
 }
 
 /// A transform result with `text`, `virtual_extension` and `mappings`.
-fn transform_result(
+pub(super) fn transform_result(
     text: &str,
     virtual_extension: &str,
     mappings: Arc<spanmap::SpanMap>,
@@ -1039,14 +1310,14 @@ fn transform_result(
     }
 }
 
-// Go: compiler/contentmapper_test.go:69 TestContentMapperVirtualExtensionSetsImpliedNodeFormat
+// Go: compiler/contentmapper_test.go:549 TestContentMapperVirtualExtensionSetsImpliedNodeFormat (ts#65432)
 #[test]
 fn test_content_mapper_virtual_extension_sets_implied_node_format() {
     in_child(
         module_path!(),
         "test_content_mapper_virtual_extension_sets_implied_node_format",
         || {
-            let program = new_content_mapper_program_with_options(
+            let program = new_content_mapper_program_with_output_extensions(
                 fake_transform(|_file_name, _content| {
                     Ok(transform_result(
                         "export {};",
@@ -1062,6 +1333,7 @@ fn test_content_mapper_virtual_extension_sets_implied_node_format() {
                     module_resolution: ModuleResolutionKind::NODE_NEXT,
                     ..Default::default()
                 },
+                &[(".vue", ".mjs")],
             );
 
             let file = source_file(&program, "/src/Component.vue");
@@ -1075,7 +1347,7 @@ fn test_content_mapper_virtual_extension_sets_implied_node_format() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:90 TestContentMapperDirectivesPreserveIncrementalGlobals
+// Go: compiler/contentmapper_test.go:848 TestContentMapperDirectivesPreserveIncrementalGlobals
 #[test]
 fn test_content_mapper_directives_preserve_incremental_globals() {
     in_child(
@@ -1160,7 +1432,7 @@ fn test_content_mapper_directives_preserve_incremental_globals() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:149 TestCompositeProjectContentMapperSupplementalRoots
+// Go: compiler/contentmapper_test.go:907 TestCompositeProjectContentMapperSupplementalRoots
 #[test]
 fn test_composite_project_content_mapper_supplemental_roots() {
     in_child(
@@ -1234,7 +1506,7 @@ fn test_composite_project_content_mapper_supplemental_roots() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:212 collectContentMapperDiagnostics
+// Go: compiler/contentmapper_test.go:970 collectContentMapperDiagnostics
 fn collect_content_mapper_diagnostics(program: &NewProgram) -> Vec<Diagnostic> {
     let ctx = context::background();
     let mut diagnostics = ls_program::get_syntactic_diagnostics(program, &ctx, Node::NIL);
@@ -1247,7 +1519,7 @@ fn collect_content_mapper_diagnostics(program: &NewProgram) -> Vec<Diagnostic> {
     diagnostics
 }
 
-// Go: compiler/contentmapper_test.go:221 TestContentMapperInvalidMappings
+// Go: compiler/contentmapper_test.go:979 TestContentMapperInvalidMappings
 #[test]
 fn test_content_mapper_invalid_mappings() {
     in_child(
@@ -1297,7 +1569,7 @@ fn test_content_mapper_invalid_mappings() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:247 TestContentMapperSourceFileState
+// Go: compiler/contentmapper_test.go:1005 TestContentMapperSourceFileState
 #[test]
 fn test_content_mapper_source_file_state() {
     in_child(
@@ -1377,7 +1649,7 @@ fn test_content_mapper_source_file_state() {
     );
 }
 
-// Go: compiler/contentmapper_test.go:298 TestContentMapperProjectErrorDiagnostics
+// Go: compiler/contentmapper_test.go:1056 TestContentMapperProjectErrorDiagnostics
 #[test]
 fn test_content_mapper_project_error_diagnostics() {
     let tests = [

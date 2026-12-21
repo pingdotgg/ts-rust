@@ -1,6 +1,6 @@
 use crate::ls::autoimport::prelude::*;
 
-use crate::gostd::unicode;
+use crate::gostd::{strings, unicode};
 
 // Port of Go `ls/autoimport/index.go`.
 //
@@ -98,7 +98,7 @@ impl<T: Named + Clone> Index<T> {
             return self.entries.clone();
         }
 
-        let prefix = strings_to_lower(prefix);
+        let prefix = strings::to_lower(prefix);
         let (first_rune, _) = decode_rune_in_string(&prefix, 0);
         if first_rune == char::REPLACEMENT_CHARACTER {
             return Vec::new();
@@ -220,8 +220,8 @@ impl<T: Named + Clone> Index<T> {
 // Go: ls/autoimport/index.go:97 containsCharsInOrder
 // containsCharsInOrder checks if str contains all characters from pattern in order (case-insensitive).
 pub fn contains_chars_in_order(str: &str, pattern: &str) -> bool {
-    let str = strings_to_lower(str);
-    let pattern = strings_to_lower(pattern);
+    let str = strings::to_lower(str);
+    let pattern = strings::to_lower(pattern);
 
     let mut pattern_idx: usize = 0;
     // PORT: Go `range str` reads runes; `go_runes` reads the port form units.
@@ -255,13 +255,4 @@ fn decode_rune_in_string(s: &str, pos: usize) -> (char, usize) {
             (char::REPLACEMENT_CHARACTER, size)
         }
     }
-}
-
-/// Go `strings.ToLower`: `unicode.ToLower` on each rune.
-// PORT: not `str::to_lowercase`, which maps a final sigma to U+03C2 and
-// U+0130 to two runes. Go maps each rune on its own. Go `strings.ToLower`
-// of a non-ASCII string is `strings.Map(unicode.ToLower, s)`, which writes
-// U+FFFD for each invalid byte; `go_map_runes` does that on the port form.
-fn strings_to_lower(s: &str) -> String {
-    go_map_runes(s, unicode::to_lower)
 }

@@ -23,6 +23,7 @@ use ts_goport::contentmapper;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::json::UnmarshalerFrom;
 use ts_goport::frontend::json_ext::AnyValue;
+use ts_goport::frontend::json_shape::{Json, Shaped};
 use ts_goport::gostd::{Context, GoError, context, errors};
 use ts_goport::jsonrpc::{self, ID, MessageKind, ResponseError};
 use ts_goport::lsp::{self, lsproto};
@@ -49,11 +50,10 @@ impl lsp::Reader for LspReader {
 /// The message after a trip through its JSON form, as the Go byte pipes
 /// give it (see the module comment).
 fn json_round_trip(msg: &lsproto::Message) -> lsproto::Message {
-    let data = msg
-        .marshal_json()
-        .unwrap_or_else(|err| panic!("failed to encode message as JSON: {}", err.error()));
+    let data = ts_goport::frontend::json::json_marshal(msg, &[])
+        .unwrap_or_else(|err| panic!("failed to encode message as JSON: {err}"));
     let mut copy = lsproto::Message::default();
-    copy.unmarshal_json(&data)
+    copy.unmarshal_json(data.as_bytes())
         .unwrap_or_else(|err| panic!("failed to decode message JSON: {}", err.error()));
     copy
 }
@@ -73,12 +73,12 @@ impl lsp::Writer for LspWriter {
     }
 }
 
-// Go: lspclient.go:60 ServerRequestHandler
+// Go: lspclient.go:50 ServerRequestHandler
 // ServerRequestHandler handles server-initiated requests and returns the response to send back.
 pub type ServerRequestHandler =
     Arc<dyn Fn(&lsproto::RequestMessage) -> Option<lsproto::ResponseMessage> + Send + Sync>;
 
-// Go: lspclient.go:63 ServerNotificationHandler
+// Go: lspclient.go:53 ServerNotificationHandler
 // ServerNotificationHandler handles server-initiated notifications (e.g., $/progress).
 pub type ServerNotificationHandler = Arc<dyn Fn(&lsproto::RequestMessage) + Send + Sync>;
 
@@ -97,9 +97,11 @@ pub struct ServerSetup {
     /// gives the server `contentmappertest.NewSpawner().Spawn`.
     /// PORT: a spawner is `Rc`, so the server thread makes it.
     pub spawner: Option<fn() -> Rc<dyn contentmapper::Spawner>>,
+    /// Go `ServerOptions.RunExternalCode` (ts#65849).
+    pub run_external_code: bool,
 }
 
-// Go: lspclient.go:66 LSPClient
+// Go: lspclient.go:56 LSPClient
 // LSPClient provides infrastructure for communicating with an LSP server in tests.
 pub struct LspClient {
     input_writer: SyncSender<Option<lsproto::Message>>,
@@ -119,6 +121,7 @@ pub fn server_setup(cwd: &str, files: FileMap) -> ServerSetup {
         files: Some(map),
         default_library_path: bundled::lib_path(),
         spawner: None,
+        run_external_code: false,
     }
 }
 
@@ -132,10 +135,11 @@ pub fn os_server_setup(cwd: &str) -> ServerSetup {
         files: None,
         default_library_path: bundled::lib_path(),
         spawner: None,
+        run_external_code: false,
     }
 }
 
-// Go: lspclient.go:86 NewLSPClient
+// Go: lspclient.go:91 NewLSPClient
 // NewLSPClient creates an LSPClient wrapping the given server and pipes.
 // PORT: Go returns the close function; here it is `LspClient::close` (also
 // run on drop). The notification handler is given here (Go sets the
@@ -178,6 +182,7 @@ pub fn new_lsp_client(
                 spawn: setup.spawner.map(spawn_fn),
                 progress_delay: Duration::ZERO,
                 set_parent_process_id: None,
+                run_external_code: setup.run_external_code,
             });
             let result = server.run(&server_ctx);
             // Go: defer outputWriter.Close()
@@ -225,7 +230,7 @@ fn spawn_fn(new_spawner: fn() -> Rc<dyn contentmapper::Spawner>) -> Rc<contentma
     )
 }
 
-// Go: lspclient.go:137 MessageRouter
+// Go: lspclient.go:141 MessageRouter
 // MessageRouter runs in a goroutine and routes incoming messages from the server.
 fn message_router(
     ctx: &Context,
@@ -257,7 +262,7 @@ fn message_router(
     }
 }
 
-// Go: lspclient.go:180 handleResponse
+// Go: lspclient.go:184 handleResponse
 // handleResponse routes a response message to the waiting request goroutine.
 fn handle_response(pending: &Pending, resp: lsproto::ResponseMessage) {
     let Some(id) = resp.id.clone() else {
@@ -272,7 +277,7 @@ fn handle_response(pending: &Pending, resp: lsproto::ResponseMessage) {
     }
 }
 
-// Go: lspclient.go:203 handleServerRequest
+// Go: lspclient.go:207 handleServerRequest
 // handleServerRequest handles requests initiated by the server (e.g., workspace/configuration).
 fn handle_server_request(
     input_writer: &SyncSender<Option<lsproto::Message>>,
@@ -302,7 +307,7 @@ fn handle_server_request(
 }
 
 impl LspClient {
-    // Go: lspclient.go:127 NextID
+    // Go: lspclient.go:131 NextID
     // NextID returns the next request ID.
     pub fn next_id(&self) -> i32 {
         let id = self.id.get();
@@ -310,7 +315,7 @@ impl LspClient {
         id
     }
 
-    // Go: lspclient.go:238 WriteMsg
+    // Go: lspclient.go:242 WriteMsg
     // WriteMsg sends a message to the server.
     pub fn write_msg(&self, msg: lsproto::Message) {
         self.input_writer
@@ -318,23 +323,29 @@ impl LspClient {
             .unwrap_or_else(|err| panic!("failed to write message: {err}"));
     }
 
-    // Go: lspclient.go:246 SendRequest
+    // Go: lspclient.go:250 SendRequest
     // SendRequest sends a typed request and waits for the response.
     // PORT: returns the response message and the typed result (`None` for
     // Go's `ok == false`).
-    pub fn send_request<P: AnyValue, R: UnmarshalerFrom + Default + 'static>(
+    pub fn send_request<
+        P: Shaped<Json> + Send + 'static,
+        R: UnmarshalerFrom + Default + 'static,
+    >(
         &self,
-        info: &lsproto::RequestInfo<P, R>,
+        info: &'static lsproto::RequestInfo<P, R>,
         params: P,
     ) -> (lsproto::ResponseMessage, Option<R>) {
         self.send_request_async(info, params)()
     }
 
-    // Go: lspclient.go:260 SendRequestAsync
+    // Go: lspclient.go:265 SendRequestAsync
     // SendRequestAsync sends a typed request and returns a waiter for its response.
-    pub fn send_request_async<P: AnyValue, R: UnmarshalerFrom + Default + 'static>(
+    pub fn send_request_async<
+        P: Shaped<Json> + Send + 'static,
+        R: UnmarshalerFrom + Default + 'static,
+    >(
         &self,
-        info: &lsproto::RequestInfo<P, R>,
+        info: &'static lsproto::RequestInfo<P, R>,
         params: P,
     ) -> impl FnOnce() -> (lsproto::ResponseMessage, Option<R>) + use<P, R> {
         let id = self.next_id();
@@ -348,7 +359,6 @@ impl LspClient {
             .insert(req_id, tx);
         self.write_msg(req.message());
 
-        let info = info.clone();
         move || {
             let mut resp = rx
                 .recv_timeout(Duration::from_mins(2))
@@ -394,9 +404,13 @@ impl LspClient {
         rx
     }
 
-    // Go: lspclient.go:312 SendNotification
+    // Go: lspclient.go:317 SendNotification
     // SendNotification sends a typed notification.
-    pub fn send_notification<P: AnyValue>(&self, info: &lsproto::NotificationInfo<P>, params: P) {
+    pub fn send_notification<P: Shaped<Json> + Send + 'static>(
+        &self,
+        info: &lsproto::NotificationInfo<P>,
+        params: P,
+    ) {
         let notification = info.new_notification_message(params);
         self.write_msg(notification.message());
     }
@@ -457,12 +471,12 @@ impl Drop for LspClient {
 /// Go `&lsproto.ResponseMessage{ID: req.ID, JSONRPC: req.JSONRPC, Result: result}`.
 pub fn result_response(
     req: &lsproto::RequestMessage,
-    result: Box<dyn AnyValue>,
+    result: impl Shaped<Json> + Send + 'static,
 ) -> lsproto::ResponseMessage {
     lsproto::ResponseMessage {
         id: req.id.clone(),
         jsonrpc: req.jsonrpc,
-        result: Some(result),
+        result: Some(AnyValue::new(result)),
         error: None,
     }
 }

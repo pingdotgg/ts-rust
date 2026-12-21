@@ -1,41 +1,17 @@
 //! Go: `internal/packagejson/{expected,exportsorimports,jsonvalue,packagejson}_test.go`.
 //!
 //! PORT: Go unmarshals into local structs by reflection. Here each local
-//! struct implements `UnmarshalerFrom` with `decode_struct`, the JSON v2
-//! struct rules the tests need (names match exactly, unknown members are
-//! skipped). Go `OrderedMap.GetOrZero` is `get(..).cloned().unwrap_or_default()`.
+//! struct has a `json_struct!` table (names match exactly, unknown members
+//! are skipped). Go `OrderedMap.GetOrZero` is `get(..).cloned().unwrap_or_default()`.
+
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
-use ts_goport::frontend::json::{
-    JsonDecoder, JsonError, JsonToken, UnmarshalerFrom, json_unmarshal, json_unmarshal_decode,
-};
+use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::packagejson::{
-    self, ContentMapperFields, Expected, ExportsOrImports, JSONValue, JSONValueType, JsonAny,
+    self, ContentMapperFields, Expected, ExportsOrImports, InfoCache, InfoCacheEntry, JSONValue,
+    JSONValueType, JsonAny,
 };
-
-/// Decodes one JSON object; `field` decodes the member `name` and returns
-/// `None` for a member the struct does not have.
-fn decode_struct(
-    dec: &mut JsonDecoder<'_>,
-    mut field: impl FnMut(&str, &mut JsonDecoder<'_>) -> Option<Result<(), JsonError>>,
-) -> Result<(), JsonError> {
-    match dec.read_token()? {
-        JsonToken::BeginObject => {}
-        JsonToken::Null => return Ok(()),
-        other => panic!("expected an object, got {other:?}"),
-    }
-    while dec.peek_kind() != b'}' {
-        let JsonToken::String(name) = dec.read_token()? else {
-            unreachable!("object member names are strings")
-        };
-        match field(&name, dec) {
-            Some(result) => result?,
-            None => dec.skip_value()?,
-        }
-    }
-    dec.read_token()?;
-    Ok(())
-}
 
 // Go: expected_test.go:14 packageJson
 // PORT: Go `Expected[any]` for "exports" is `Expected<String>`: the Rust
@@ -49,17 +25,9 @@ struct ExpectedPackageJson {
     main: Expected<String>,
 }
 
-impl UnmarshalerFrom for ExpectedPackageJson {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        decode_struct(dec, |name, dec| match name {
-            "name" => Some(json_unmarshal_decode(dec, &mut self.name)),
-            "version" => Some(json_unmarshal_decode(dec, &mut self.version)),
-            "exports" => Some(json_unmarshal_decode(dec, &mut self.exports)),
-            "main" => Some(json_unmarshal_decode(dec, &mut self.main)),
-            _ => None,
-        })
-    }
-}
+goport_util::json_struct!(struct ExpectedPackageJson {
+    name: "name" plain, version: "version" plain, exports: "exports" plain, main: "main" plain,
+});
 
 // Go: expected_test.go:11 TestExpected
 #[test]
@@ -93,17 +61,14 @@ struct Exports {
     exports: ExportsOrImports,
 }
 
-impl UnmarshalerFrom for Exports {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        decode_struct(dec, |name, dec| match name {
-            "imports" => Some(json_unmarshal_decode(dec, &mut self.imports)),
-            "exports" => Some(json_unmarshal_decode(dec, &mut self.exports)),
-            _ => None,
-        })
-    }
-}
+goport_util::json_struct!(struct Exports {
+    imports: "imports" plain, exports: "exports" plain,
+});
 
-fn get_or_zero<V: Clone + Default>(map: &indexmap::IndexMap<String, V>, key: &str) -> V {
+fn get_or_zero<V: Clone + Default>(
+    map: &goport_cell::index_map::IndexMap<String, V>,
+    key: &str,
+) -> V {
     map.get(key).cloned().unwrap_or_default()
 }
 
@@ -169,25 +134,110 @@ struct JsonValuePackageJson {
     not_present: JSONValue,
 }
 
-impl UnmarshalerFrom for JsonValuePackageJson {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        decode_struct(dec, |name, dec| match name {
-            "private" => Some(json_unmarshal_decode(dec, &mut self.private)),
-            "false" => Some(json_unmarshal_decode(dec, &mut self.false_)),
-            "name" => Some(json_unmarshal_decode(dec, &mut self.name)),
-            "version" => Some(json_unmarshal_decode(dec, &mut self.version)),
-            "exports" => Some(json_unmarshal_decode(dec, &mut self.exports)),
-            "imports" => Some(json_unmarshal_decode(dec, &mut self.imports)),
-            "notPresent" => Some(json_unmarshal_decode(dec, &mut self.not_present)),
-            _ => None,
-        })
-    }
-}
+goport_util::json_struct!(struct JsonValuePackageJson {
+    private: "private" plain, false_: "false" plain, name: "name" plain, version: "version" plain,
+    exports: "exports" plain, imports: "imports" plain, not_present: "notPresent" plain,
+});
 
 fn value_str(v: &JSONValue) -> Option<&str> {
     match &v.value {
         JsonAny::String(s) => Some(s),
         _ => None,
+    }
+}
+
+// Go: jsonvalue_test.go:20 TestJSONValueIsFalsy (ts#65474)
+#[test]
+fn test_json_value_is_falsy() {
+    for (text, falsy) in [
+        ("0", true),
+        ("-0", true),
+        ("0.0", true),
+        ("1", false),
+        ("-0.5", false),
+        ("null", true),
+        ("false", true),
+        (r#""""#, true),
+        (r#""0""#, false),
+        ("[]", false),
+        ("{}", false),
+    ] {
+        let mut value = JSONValue::default();
+        json_unmarshal(text.as_bytes(), &mut value, &[]).expect("unmarshal");
+        assert_eq!(value.is_falsy(), falsy, "{text}");
+    }
+}
+
+/// Go `infoCacheKeys`, sorted by name: if each entry has a package.json.
+fn info_cache_entries(cache: &InfoCache) -> Vec<(String, bool)> {
+    let mut entries = Vec::new();
+    cache.range(|_, entry| {
+        entries.push((entry.package_directory.clone(), entry.exists()));
+        true
+    });
+    entries.sort();
+    entries
+}
+
+/// Go `newInfoCacheEntry` and `cache.Set`: the entry that the cache has then.
+fn set_info_cache_entry(cache: &InfoCache, name: &str, exists: bool) -> Arc<InfoCacheEntry> {
+    let entry = InfoCacheEntry {
+        package_directory: name.to_string(),
+        directory_exists: exists,
+        contents: exists.then(Arc::default),
+    };
+    cache.set(&format!("{name}/package.json"), Arc::new(entry))
+}
+
+// Go: cache_test.go:35 TestInfoCacheCloneIsolation, :65 TestInfoCacheFirstWriterWins,
+// :79 TestInfoCacheRangeStopsEarly (ts#64877)
+// TestInfoCacheConcurrentUse is not here: this cache has one thread. The
+// threads of a load share a `SharedInfoCache`.
+#[test]
+fn test_info_cache_clones() {
+    let entries = |names: &[(&str, bool)]| -> Vec<(String, bool)> {
+        names
+            .iter()
+            .map(|(name, exists)| ((*name).to_string(), *exists))
+            .collect()
+    };
+    let first = packagejson::new_info_cache("/", true);
+    set_info_cache_entry(&first, "/a", true);
+    set_info_cache_entry(&first, "/missing", false);
+    let second = first.clone();
+    set_info_cache_entry(&second, "/b", true);
+    let third = second.clone();
+    set_info_cache_entry(&first, "/c", true);
+
+    let with_b = entries(&[("/a", true), ("/b", true), ("/missing", false)]);
+    assert_eq!(
+        info_cache_entries(&first),
+        entries(&[("/a", true), ("/c", true), ("/missing", false)])
+    );
+    assert_eq!(info_cache_entries(&second), with_b);
+    assert_eq!(info_cache_entries(&third), with_b);
+    assert!(second.get("/c/package.json").is_none());
+    assert!(first.get("/b/package.json").is_none());
+    assert!(
+        !third
+            .get("/missing/package.json")
+            .expect("an entry")
+            .exists()
+    );
+
+    // The first entry stays, in the cache and in its clone.
+    for cache in [&first, &first.clone()] {
+        assert!(set_info_cache_entry(cache, "/a", false).exists());
+        assert!(cache.get("/a/package.json").expect("an entry").exists());
+    }
+
+    for stop_after in 1..=3 {
+        let mut visited = 0;
+        third.range(|_, _| {
+            visited += 1;
+            visited < stop_after
+        });
+        assert_eq!(visited, stop_after);
     }
 }
 

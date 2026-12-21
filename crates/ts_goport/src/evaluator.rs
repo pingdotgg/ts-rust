@@ -35,37 +35,15 @@ pub fn new_result(
     }
 }
 
-// PORT: Go `Evaluator func(expr, location) Result` is a stored closure. The
-// only Go caller (the checker) passes `c.evaluateEntity`, so the closure gets
-// the checker as its first argument. Call it as
-// `let ev = self.evaluate.clone(); ev(self, expr, location)`.
-// Go: evaluator/evaluator.go:22 Evaluator
-pub type Evaluator = Rc<dyn Fn(&mut Checker, Node, Node) -> EvaluatorResult>;
+/// Go `func(expr, location) Result`, for the names in an expression.
+pub(crate) type EvaluateEntity<'a> = &'a dyn Fn(&mut Checker, Node, Node) -> EvaluatorResult;
 
-// Go: evaluator/evaluator.go:24 NewEvaluator
-pub fn new_evaluator(
-    evaluate_entity: Evaluator,
-    outer_expressions_to_skip: OuterExpressionKinds,
-) -> Evaluator {
-    // PORT: Go builds a self-referencing closure. Here the recursion goes
-    // through `evaluate_expression`, which receives the same captured state.
-    Rc::new(move |checker: &mut Checker, expr: Node, location: Node| {
-        evaluate_expression(
-            checker,
-            &evaluate_entity,
-            outer_expressions_to_skip,
-            expr,
-            location,
-        )
-    })
-}
-
-// PORT: body of the Go `evaluate` closure created in NewEvaluator.
+// PORT: Go `NewEvaluator(evaluateEntity, outerExpressionsToSkip)` makes this
+// function. All callers skip only parentheses.
 // Go: evaluator/evaluator.go:26 NewEvaluator.evaluate
-fn evaluate_expression(
+pub(crate) fn evaluate_expression(
     checker: &mut Checker,
-    evaluate_entity: &Evaluator,
-    outer_expressions_to_skip: OuterExpressionKinds,
+    evaluate_entity: EvaluateEntity,
     expr: Node,
     location: Node,
 ) -> EvaluatorResult {
@@ -84,16 +62,10 @@ fn evaluate_expression(
     // evaluation (but not esbuild's), and the isolatedModules errors we give depend on
     // our evaluation results, so we're currently being conservative so as to issue errors
     // on code that might break Babel.
-    let expr = skip_outer_expressions(
-        expr,
-        outer_expressions_to_skip | OuterExpressionKinds::OEK_PARENTHESES,
-    );
-    let mut evaluate = |checker: &mut Checker, e: Node, l: Node| {
-        evaluate_expression(checker, evaluate_entity, outer_expressions_to_skip, e, l)
-    };
+    let expr = skip_outer_expressions(expr, OuterExpressionKinds::OEK_PARENTHESES);
     match expr.kind() {
         SyntaxKind::PrefixUnaryExpression => {
-            let result = evaluate(checker, expr.operand(), location);
+            let result = evaluate_expression(checker, evaluate_entity, expr.operand(), location);
             resolved_other_files = result.resolved_other_files;
             has_external_references = result.has_external_references;
             if let Some(LiteralValue::Number(value)) = result.value {
@@ -127,8 +99,8 @@ fn evaluate_expression(
             }
         }
         SyntaxKind::BinaryExpression => {
-            let left = evaluate(checker, expr.left(), location);
-            let right = evaluate(checker, expr.right(), location);
+            let left = evaluate_expression(checker, evaluate_entity, expr.left(), location);
+            let right = evaluate_expression(checker, evaluate_entity, expr.right(), location);
             let operator = expr.operator_token().kind();
             is_syntactically_string = (left.is_syntactically_string
                 || right.is_syntactically_string)
@@ -173,11 +145,11 @@ fn evaluate_expression(
                 }
             }
             let (mut left_str, left_is_str) = match &left.value {
-                Some(LiteralValue::String(s)) => (s.clone(), true),
+                Some(LiteralValue::String(s)) => (s.to_string(), true),
                 _ => (String::new(), false),
             };
             let (mut right_str, right_is_str) = match &right.value {
-                Some(LiteralValue::String(s)) => (s.clone(), true),
+                Some(LiteralValue::String(s)) => (s.to_string(), true),
                 _ => (String::new(), false),
             };
             if (left_is_str || left_is_num)
@@ -194,7 +166,9 @@ fn evaluate_expression(
                 // form of the joined Go string (see
                 // `scanner_util::GO_STRING_MARKER`).
                 return new_result(
-                    Some(LiteralValue::String(go_value_owned(left_str + &right_str))),
+                    Some(LiteralValue::String(
+                        go_value_owned(left_str + &right_str).into(),
+                    )),
                     is_syntactically_string,
                     resolved_other_files,
                     has_external_references,
@@ -203,14 +177,14 @@ fn evaluate_expression(
         }
         SyntaxKind::StringLiteral | SyntaxKind::NoSubstitutionTemplateLiteral => {
             return new_result(
-                Some(LiteralValue::String(expr.text().to_string())),
+                Some(LiteralValue::String(expr.text().into())),
                 true, /*isSyntacticallyString*/
                 false,
                 false,
             );
         }
         SyntaxKind::TemplateExpression => {
-            return evaluate_template_expression(checker, expr, location, &mut evaluate);
+            return evaluate_template_expression(checker, evaluate_entity, expr, location);
         }
         SyntaxKind::NumericLiteral => {
             return new_result(
@@ -221,11 +195,11 @@ fn evaluate_expression(
             );
         }
         SyntaxKind::Identifier => {
-            return (evaluate_entity.as_ref())(checker, expr, location);
+            return evaluate_entity(checker, expr, location);
         }
         SyntaxKind::ElementAccessExpression | SyntaxKind::PropertyAccessExpression => {
             if is_entity_name_expression(expr.expression()) {
-                return (evaluate_entity.as_ref())(checker, expr, location);
+                return evaluate_entity(checker, expr, location);
             }
         }
         _ => {}
@@ -241,16 +215,17 @@ fn evaluate_expression(
 // Go: evaluator/evaluator.go:124 evaluateTemplateExpression
 fn evaluate_template_expression(
     checker: &mut Checker,
+    evaluate_entity: EvaluateEntity,
     expr: Node,
     location: Node,
-    evaluate: &mut dyn FnMut(&mut Checker, Node, Node) -> EvaluatorResult,
 ) -> EvaluatorResult {
     let mut sb = String::new();
     sb.push_str(expr.head().text());
     let mut resolved_other_files = false;
     let mut has_external_references = false;
     for span in expr.template_spans().nodes().iter() {
-        let span_result = evaluate(checker, span.expression(), location);
+        let span_result =
+            evaluate_expression(checker, evaluate_entity, span.expression(), location);
         let Some(value) = &span_result.value else {
             return new_result(None, true, /*isSyntacticallyString*/ false, false);
         };
@@ -261,7 +236,7 @@ fn evaluate_template_expression(
     }
     // PORT: see the `+` case in `evaluate`.
     new_result(
-        Some(LiteralValue::String(go_value_owned(sb))),
+        Some(LiteralValue::String(go_value_owned(sb).into())),
         true,
         resolved_other_files,
         has_external_references,
@@ -273,7 +248,7 @@ fn evaluate_template_expression(
 // Go: evaluator/evaluator.go:142 AnyToString
 pub fn any_to_string(v: &LiteralValue) -> String {
     match v {
-        LiteralValue::String(v) => v.clone(),
+        LiteralValue::String(v) => v.to_string(),
         LiteralValue::Number(v) => v.to_string(),
         LiteralValue::Bool(v) => if *v { "true" } else { "false" }.to_string(),
         LiteralValue::PseudoBigInt(v) => v.to_string(),

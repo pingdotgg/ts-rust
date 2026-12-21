@@ -51,7 +51,7 @@ pub struct FileChange {
 
 // Go: project/filechange.go:39 FileChangeSummary
 // PORT: an empty `DocumentUri` is Go's "" (no file). Go `Clone`
-// (filechange.go:58, ts#64204) copies the four sets; the derived `Clone`
+// (filechange.go:61, ts#64204) copies the five sets; the derived `Clone`
 // does the same.
 #[derive(Clone, Debug, Default)]
 pub struct FileChangeSummary {
@@ -66,6 +66,9 @@ pub struct FileChangeSummary {
     // Only set when file watching is enabled
     pub deleted: FxHashSet<lsproto::DocumentUri>,
 
+    // DiskChanged records disk changes, including those hidden by overlays, for consumers that read directly from disk.
+    pub disk_changed: FxHashSet<lsproto::DocumentUri>,
+
     // IncludesWatchChangeOutsideNodeModules is true if the summary includes a create, change, or delete watch
     // event of a file outside a node_modules directory.
     pub includes_watch_change_outside_node_modules: bool,
@@ -74,7 +77,7 @@ pub struct FileChangeSummary {
 }
 
 impl FileChangeSummary {
-    // Go: project/filechange.go:66 FileChangeSummary.IsEmpty
+    // Go: project/filechange.go:70 FileChangeSummary.IsEmpty
     pub fn is_empty(&self) -> bool {
         !self.invalidate_all
             && self.opened.0.is_empty()
@@ -83,23 +86,24 @@ impl FileChangeSummary {
             && self.changed.is_empty()
             && self.created.is_empty()
             && self.deleted.is_empty()
+            && self.disk_changed.is_empty()
     }
 
-    // Go: project/filechange.go:70 FileChangeSummary.HasExcessiveWatchEvents
+    // Go: project/filechange.go:74 FileChangeSummary.HasExcessiveWatchEvents
     pub fn has_excessive_watch_events(&self) -> bool {
         self.invalidate_all
             || (self.created.len() + self.deleted.len() + self.changed.len()) as i32
                 > EXCESSIVE_CHANGE_THRESHOLD
     }
 
-    // Go: project/filechange.go:74 FileChangeSummary.HasExcessiveNonCreateWatchEvents
+    // Go: project/filechange.go:78 FileChangeSummary.HasExcessiveNonCreateWatchEvents
     pub fn has_excessive_non_create_watch_events(&self) -> bool {
         self.invalidate_all
             || (self.deleted.len() + self.changed.len()) as i32 > EXCESSIVE_CHANGE_THRESHOLD
     }
 }
 
-// Go: project/filechange.go:79 mergeFileChangeSummary
+// Go: project/filechange.go:83 mergeFileChangeSummary
 // mergeFileChangeSummary merges src into dst, combining their change sets.
 // PORT: Go passes `src` by value; here by reference.
 pub fn merge_file_change_summary(dst: &mut FileChangeSummary, src: &FileChangeSummary) {
@@ -117,6 +121,9 @@ pub fn merge_file_change_summary(dst: &mut FileChangeSummary, src: &FileChangeSu
     }
     for uri in &src.deleted {
         dst.deleted.insert(uri.clone());
+    }
+    for uri in &src.disk_changed {
+        dst.disk_changed.insert(uri.clone());
     }
     if src.includes_watch_change_outside_node_modules {
         dst.includes_watch_change_outside_node_modules = true;

@@ -30,9 +30,11 @@
 //! - `notify` watches only paths that exist, and it reports no stream create
 //!   or start failure. A watch root that is gone when the stream set is made
 //!   again is left out, so its watch gets no events until it is made again
-//!   (Go keeps the path in the stream). A stream that fails to start leaves
-//!   its watches silent, with no error, and the fallback to streams of
-//!   `FSEVENTS_PATHS_PER_STREAM` paths does not run in practice.
+//!   (Go keeps the path in the stream). Known fault: when another watch starts
+//!   or ends just after a root is deleted, the old streams can stop before they
+//!   tell it, and the watch of the root gets no delete event. A stream that
+//!   fails to start leaves its watches silent, with no error, and the fallback
+//!   to streams of `FSEVENTS_PATHS_PER_STREAM` paths does not run in practice.
 //! - `notify` aborts the process on an event path that is not UTF-8. APFS and
 //!   HFS+ reject such names.
 //! - The old streams stop on a thread of their own: `notify` waits for an
@@ -44,13 +46,15 @@
 //!   `DirWatch::physical_dir` is the root with its symlinks resolved, so the
 //!   routing below matches Go's.
 //! - The paths compare as bytes, as on Linux: the port has no CoreFoundation
-//!   case folding (see PORTING.md, "Not ported").
+//!   case folding (see PORTING.md, "Not ported"). Known fault: a watch root
+//!   that the caller spells in another case than the disk gets no events.
 
 use crate::fswatch::prelude::*;
 
+use goport_cell::once::LazyLock;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 use notify::event::{Flag, ModifyKind};
 use notify::{EventKind, FsEventWatcher, RecursiveMode, Watcher as _};
@@ -232,7 +236,7 @@ fn start_stream(
     watches: &[FseventsWatchSnapshot],
 ) -> Result<Arc<FseventsStream>, GoError> {
     let routes = watches.to_vec();
-    let (touched_tx, touched_rx) = std::sync::mpsc::channel::<Arc<DirWatch>>();
+    let (touched_tx, touched_rx) = goport_cell::channel::channel::<Arc<DirWatch>>();
     let handler = move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
             for w in fs_events_callback(&routes, &event) {
@@ -276,7 +280,7 @@ fn start_stream(
     }))
 }
 
-// Go: fsevents_darwin.go:383 stopFSEventsStreams
+// Go: fsevents_darwin.go:387 stopFSEventsStreams
 /// PORT: Go's atomic swap makes a second stop a no-op; `take` does that. The
 /// streams stop on a thread of their own (see the file comment).
 fn stop_fs_events_streams(streams: Vec<Arc<FseventsStream>>) {
@@ -290,7 +294,7 @@ fn stop_fs_events_streams(streams: Vec<Arc<FseventsStream>>) {
 }
 
 impl FsEventsBackend {
-    // Go: fsevents_darwin.go:408 fsEventsBackend.subscribeMany
+    // Go: fsevents_darwin.go:412 fsEventsBackend.subscribeMany
     fn subscribe_watches(&self, watches_to_add: &[Arc<DirWatch>]) -> Result<(), GoError> {
         if watches_to_add.is_empty() {
             return Ok(());
@@ -360,17 +364,17 @@ impl WatcherImpl for FsEventsBackend {
         Ok(())
     }
 
-    // Go: fsevents_darwin.go:404 fsEventsBackend.subscribe
+    // Go: fsevents_darwin.go:408 fsEventsBackend.subscribe
     fn subscribe(&self, w: &Arc<DirWatch>) -> Result<(), GoError> {
         self.subscribe_watches(std::slice::from_ref(w))
     }
 
-    // Go: fsevents_darwin.go:408 fsEventsBackend.subscribeMany
+    // Go: fsevents_darwin.go:412 fsEventsBackend.subscribeMany
     fn subscribe_many(&self, watches: &[Arc<DirWatch>]) -> Option<Result<(), GoError>> {
         Some(self.subscribe_watches(watches))
     }
 
-    // Go: fsevents_darwin.go:450 fsEventsBackend.closeWatch
+    // Go: fsevents_darwin.go:454 fsEventsBackend.closeWatch
     fn close_watch(&self, w: &Arc<DirWatch>) -> Result<(), GoError> {
         let state = w.state.lock().unwrap().take();
         let Some(state) = state.and_then(|s| s.downcast::<Arc<FseventsState>>().ok()) else {
@@ -402,7 +406,7 @@ enum Change {
     Updated,
 }
 
-// Go: fsevents_darwin.go:482 fsEventsCallback
+// Go: fsevents_darwin.go:486 fsEventsCallback
 /// Routes one `notify` event to the watches of its stream.
 ///
 /// PORT: called on the stream's run loop thread with one flag of one
@@ -507,7 +511,7 @@ pub fn fs_events_callback(
     touched
 }
 
-// Go: fsevents_darwin.go:626 fseventsDisplayPath
+// Go: fsevents_darwin.go:633 fseventsDisplayPath
 /// `raw_path` under the watch's physical root (or its logical root), as a
 /// path under the logical root `w.dir`.
 pub fn fs_events_display_path(w: &DirWatch, raw_path: &str) -> Option<String> {
@@ -538,7 +542,7 @@ pub fn fs_events_display_path(w: &DirWatch, raw_path: &str) -> Option<String> {
     None
 }
 
-// Go: fsevents_darwin.go:643 fseventsOverflowMatches
+// Go: fsevents_darwin.go:650 fseventsOverflowMatches
 /// True when the overflow at `raw_path` is in the watched tree or above it.
 pub fn fs_events_overflow_matches(w: &DirWatch, raw_path: &str) -> bool {
     let mut raw = ComparisonPath {

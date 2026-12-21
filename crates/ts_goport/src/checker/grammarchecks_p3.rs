@@ -1,7 +1,7 @@
 use crate::prelude::*;
 
 impl Checker {
-    // Go: checker/grammarchecks.go:1841 checkGrammarConstructorTypeParameters
+    // Go: checker/grammarchecks.go:1846 checkGrammarConstructorTypeParameters
     pub fn check_grammar_constructor_type_parameters(&mut self, node: Node) -> bool {
         // PORT: Go reads the `TypeParameters` *NodeList field; the Node method
         // `TypeParameterList()` returns that same list.
@@ -28,7 +28,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1856 checkGrammarConstructorTypeAnnotation
+    // Go: checker/grammarchecks.go:1861 checkGrammarConstructorTypeAnnotation
     pub fn check_grammar_constructor_type_annotation(&mut self, node: Node) -> bool {
         let t = node.type_();
         if t.is_some() {
@@ -41,7 +41,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1864 checkGrammarProperty
+    // Go: checker/grammarchecks.go:1869 checkGrammarProperty
     pub fn check_grammar_property(
         &mut self,
         node: Node, /*Union[PropertyDeclaration, PropertySignature]*/
@@ -88,7 +88,7 @@ impl Checker {
             }
             if !is_property_signature_declaration(node) {
                 // Interfaces cannot contain property declarations
-                panic!("Unexpected node kind {:?}", node.kind());
+                panic!("Unexpected node kind \"Kind{:?}\"", node.kind());
             }
             let initializer = node.initializer();
             if initializer.is_some() {
@@ -107,7 +107,7 @@ impl Checker {
             }
             if !is_property_signature_declaration(node) {
                 // Type literals cannot contain property declarations
-                panic!("Unexpected node kind {:?}", node.kind());
+                panic!("Unexpected node kind \"Kind{:?}\"", node.kind());
             }
             let initializer = node.initializer();
             if initializer.is_some() {
@@ -155,7 +155,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1925 checkAmbientInitializer
+    // Go: checker/grammarchecks.go:1930 checkAmbientInitializer
     pub fn check_ambient_initializer(&mut self, node: Node) -> bool {
         let initializer: Node;
         let type_node: Node;
@@ -172,7 +172,7 @@ impl Checker {
                 initializer = node.initializer();
                 type_node = node.type_();
             }
-            _ => panic!("Unexpected node kind {:?}", node.kind()),
+            _ => panic!("Unexpected node kind \"Kind{:?}\"", node.kind()),
         }
 
         if initializer.is_some() {
@@ -205,7 +205,7 @@ impl Checker {
     }
 }
 
-// Go: checker/grammarchecks.go:1960 isInitializerStringOrNumberLiteralExpression
+// Go: checker/grammarchecks.go:1965 isInitializerStringOrNumberLiteralExpression
 pub fn is_initializer_string_or_number_literal_expression(expr: Node) -> bool {
     is_string_or_numeric_literal_like(expr)
         || expr.kind() == SyntaxKind::PrefixUnaryExpression
@@ -213,7 +213,7 @@ pub fn is_initializer_string_or_number_literal_expression(expr: Node) -> bool {
             && expr.operand().kind() == SyntaxKind::NumericLiteral
 }
 
-// Go: checker/grammarchecks.go:1965 isInitializerBigIntLiteralExpression
+// Go: checker/grammarchecks.go:1970 isInitializerBigIntLiteralExpression
 pub fn is_initializer_big_int_literal_expression(expr: Node) -> bool {
     if expr.kind() == SyntaxKind::BigIntLiteral {
         return true;
@@ -228,11 +228,11 @@ pub fn is_initializer_big_int_literal_expression(expr: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/grammarchecks.go:1978 isInitializerSimpleLiteralEnumReference
+    // Go: checker/grammarchecks.go:1983 isInitializerSimpleLiteralEnumReference
     pub fn is_initializer_simple_literal_enum_reference(&mut self, expr: Node) -> bool {
         if is_property_access_expression(expr) {
             let t = self.check_expression_cached(expr);
-            return self.ty(t).flags.intersects(TypeFlags::ENUM_LIKE);
+            return t.flags().intersects(TypeFlags::ENUM_LIKE);
         }
 
         if is_element_access_expression(expr) {
@@ -240,14 +240,14 @@ impl Checker {
                 && is_entity_name_expression(expr.expression())
                 && {
                     let t = self.check_expression_cached(expr);
-                    self.ty(t).flags.intersects(TypeFlags::ENUM_LIKE)
+                    t.flags().intersects(TypeFlags::ENUM_LIKE)
                 };
         }
 
         false
     }
 
-    // Go: checker/grammarchecks.go:1994 checkGrammarTopLevelElementForRequiredDeclareModifier
+    // Go: checker/grammarchecks.go:1999 checkGrammarTopLevelElementForRequiredDeclareModifier
     pub fn check_grammar_top_level_element_for_required_declare_modifier(
         &mut self,
         node: Node,
@@ -288,7 +288,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/grammarchecks.go:2014 checkGrammarTopLevelElementsForRequiredDeclareModifier
+    // Go: checker/grammarchecks.go:2019 checkGrammarTopLevelElementsForRequiredDeclareModifier
     pub fn check_grammar_top_level_elements_for_required_declare_modifier(
         &mut self,
         file: Node,
@@ -303,30 +303,24 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2025 checkGrammarSourceFile
+    // Go: checker/grammarchecks.go:2030 checkGrammarSourceFile
     pub fn check_grammar_source_file(&mut self, node: Node) -> bool {
         node.flags().intersects(NodeFlags::AMBIENT)
             && self.check_grammar_top_level_elements_for_required_declare_modifier(node)
     }
 
-    // Go: checker/grammarchecks.go:2029 checkGrammarStatementInAmbientContext
+    // Go: checker/grammarchecks.go:2034 checkGrammarStatementInAmbientContext
     pub fn check_grammar_statement_in_ambient_context(&mut self, node: Node) -> bool {
         if node.flags().intersects(NodeFlags::AMBIENT) {
             // Find containing block which is either Block, ModuleBlock, SourceFile
-            let has_reported = self
-                .node_links
-                .get(node)
-                .has_reported_statement_in_ambient_context;
-            if !has_reported && (is_function_like(node.parent()) || is_accessor(node.parent())) {
-                let reported = self.grammar_error_on_first_token(
+            if (is_function_like(node.parent()) || is_accessor(node.parent()))
+                && self.first_check(Once::AmbientStatement, node)
+            {
+                return self.grammar_error_on_first_token(
                     node,
                     diag::An_implementation_cannot_be_declared_in_ambient_contexts,
                     args![],
                 );
-                self.node_links
-                    .get(node)
-                    .has_reported_statement_in_ambient_context = reported;
-                return reported;
             }
 
             // We are either parented by another statement, or some sort of block.
@@ -340,20 +334,15 @@ impl Checker {
                 || parent.kind() == SyntaxKind::SourceFile
             {
                 // Check if the containing block ever report this error
-                if !self
-                    .node_links
-                    .get(parent)
-                    .has_reported_statement_in_ambient_context
-                {
-                    let reported = self.grammar_error_on_first_token(
+                // PORT: Go keeps only a report that was made. The file has
+                // parse errors when none is made, so the next one is not
+                // made either.
+                if self.first_check(Once::AmbientStatement, parent) {
+                    return self.grammar_error_on_first_token(
                         node,
                         diag::Statements_are_not_allowed_in_ambient_contexts,
                         args![],
                     );
-                    self.node_links
-                        .get(parent)
-                        .has_reported_statement_in_ambient_context = reported;
-                    return reported;
                 }
             } else {
                 // We must be parented by a statement.  If so, there's no need
@@ -364,8 +353,14 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2059 checkGrammarNumericLiteral
-    pub fn check_grammar_numeric_literal(&mut self, node: Node) {
+    // Go: checker/grammarchecks.go:2064 checkGrammarNumericLiteral
+    /// True when it reports an error.
+    pub fn check_grammar_numeric_literal(&mut self, node: Node) -> bool {
+        // PERF: a value of at most 15 digits is below 2 ** 53, with a fraction or not.
+        let text = node.text();
+        if text.len() <= 15 && text.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return false;
+        }
         let node_text = get_text_of_node(node);
 
         // Realism (size) checking
@@ -377,7 +372,7 @@ impl Checker {
         // Scientific notation (e.g. 2e54 and 1e00000000010) can't be converted to bigint
         // Fractional numbers (e.g. 9000000000000000.001) are inherently imprecise anyway
         if is_fractional || is_scientific {
-            return;
+            return false;
         }
 
         // Here `node` is guaranteed to be a numeric literal representing an integer.
@@ -387,7 +382,7 @@ impl Checker {
         //    thus the result of the predicate won't be affected.
         let value = crate::jsnum::from_string(&node.text());
         if value <= crate::jsnum::MAX_SAFE_INTEGER {
-            return;
+            return false;
         }
 
         self.add_error_or_suggestion(
@@ -398,9 +393,10 @@ impl Checker {
                 args![],
             ),
         );
+        true
     }
 
-    // Go: checker/grammarchecks.go:2087 checkGrammarBigIntLiteral
+    // Go: checker/grammarchecks.go:2092 checkGrammarBigIntLiteral
     pub fn check_grammar_big_int_literal(&mut self, node: Node) -> bool {
         let literal_type = is_literal_type_node(node.parent())
             || is_prefix_unary_expression(node.parent())
@@ -422,7 +418,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2100 checkGrammarImportClause
+    // Go: checker/grammarchecks.go:2105 checkGrammarImportClause
     pub fn check_grammar_import_clause(&mut self, node: Node) -> bool {
         match node.phase_modifier() {
             SyntaxKind::TypeKeyword => {
@@ -467,7 +463,7 @@ impl Checker {
                     );
                 }
                 // ts#63915, Go N' grammarchecks.go:2119
-                if module_kind_supports_deferred_imports(self.module_kind) {
+                if self.module_kind.supports_deferred_imports() {
                     return false;
                 }
                 return self.grammar_error_on_node(
@@ -492,7 +488,7 @@ impl Checker {
                         args![],
                     );
                 }
-                if module_kind_supports_source_phase_imports(self.module_kind) {
+                if self.module_kind.supports_source_phase_imports() {
                     let module_specifier = get_module_specifier_from_node(node.parent());
                     if self.get_emit_syntax_for_module_specifier_expression(module_specifier)
                         == ModuleKind::COMMON_JS
@@ -516,7 +512,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2155 checkGrammarTypeOnlyNamedImportsOrExports
+    // Go: checker/grammarchecks.go:2160 checkGrammarTypeOnlyNamedImportsOrExports
     pub fn check_grammar_type_only_named_imports_or_exports(
         &mut self,
         named_bindings: Node,
@@ -541,7 +537,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:2176 checkGrammarImportCallExpression
+    // Go: checker/grammarchecks.go:2181 checkGrammarImportCallExpression
     pub fn check_grammar_import_call_expression(&mut self, node: Node) -> bool {
         if self.compiler_options.verbatim_module_syntax == Tristate::True
             && self.module_kind == ModuleKind::COMMON_JS
@@ -555,7 +551,7 @@ impl Checker {
 
         // ts#63915, Go N' grammarchecks.go:2181
         if is_import_source_meta_property(node.expression()) {
-            if !module_kind_supports_source_phase_imports(self.module_kind) {
+            if !self.module_kind.supports_source_phase_imports() {
                 return self.grammar_error_on_node(
                     node,
                     diag::Source_phase_imports_are_only_supported_when_the_module_option_is_set_to_esnext_nodenext_or_preserve,
@@ -563,7 +559,7 @@ impl Checker {
                 );
             }
         } else if is_import_defer_meta_property(node.expression()) {
-            if !module_kind_supports_deferred_imports(self.module_kind) {
+            if !self.module_kind.supports_deferred_imports() {
                 return self.grammar_error_on_node(
                     node,
                     diag::Deferred_imports_are_only_supported_when_the_module_flag_is_set_to_esnext_or_preserve,
@@ -642,20 +638,4 @@ impl Checker {
         }
         false
     }
-}
-
-// Go: core/compileroptions.go:217 ModuleKind.SupportsDeferredImports (ts#63915)
-// PORT: Go's method is in `core`; the port of `core/compileroptions.go`
-// (`src/options.rs`) belongs to the program lane. This local copy is used
-// until that lane adds the method.
-fn module_kind_supports_deferred_imports(module_kind: ModuleKind) -> bool {
-    module_kind == ModuleKind::ES_NEXT || module_kind == ModuleKind::PRESERVE
-}
-
-// Go: core/compileroptions.go:221 ModuleKind.SupportsSourcePhaseImports (ts#63915)
-// PORT: see `module_kind_supports_deferred_imports`.
-fn module_kind_supports_source_phase_imports(module_kind: ModuleKind) -> bool {
-    module_kind == ModuleKind::ES_NEXT
-        || module_kind == ModuleKind::NODE_NEXT
-        || module_kind == ModuleKind::PRESERVE
 }

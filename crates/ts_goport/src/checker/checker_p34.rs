@@ -1,9 +1,13 @@
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 use crate::diagnostics::Message;
 
 /// The flags of the arms of Go `getTypeFactsWorker` up to its intersection
 /// arm. A type takes that arm when these flags give `INTERSECTION`.
+pub(crate) const BIND: Known = Known::new("bind");
+pub(crate) const THEN: Known = Known::new("then");
+
 const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::STRING_MAPPING)
     .union(TypeFlags::STRING_LITERAL)
@@ -26,53 +30,179 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::INTERSECTION);
 
 impl Checker {
-    // Go: checker/checker.go:31499 instantiateInstantiableTypes
+    // Go: checker/checker.go:31982 instantiateInstantiableTypes
     pub fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::INSTANTIABLE) {
             return self.instantiate_type(t, mapper);
         }
-        if flags.intersects(TypeFlags::UNION) {
-            let mapped =
-                self.map_constituents(t, &mut |c, u| c.instantiate_instantiable_types(u, mapper));
-            return self.get_union_type_ex(&mapped, UnionReduction::NONE, None, TypeId::NIL);
-        }
-        if flags.intersects(TypeFlags::INTERSECTION) {
-            let mapped =
-                self.map_constituents(t, &mut |c, u| c.instantiate_instantiable_types(u, mapper));
+        if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            let mapped: Vec<TypeId> = t
+                .types()
+                .into_iter()
+                .map(|t| self.instantiate_instantiable_types(t, mapper))
+                .collect();
+            if flags.intersects(TypeFlags::UNION) {
+                return self.get_union_type_ex(
+                    &mapped,
+                    UnionReduction::NONE,
+                    TypeAliasId::NIL,
+                    TypeId::NIL,
+                );
+            }
             return self.get_intersection_type(&mapped);
         }
         t
     }
 
-    // Go: checker/checker.go:31516 pushCachedContextualType
+    // Go: checker/checker.go:31999 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
+        let (effects, changes) = (self.effects(), lazy::changes());
         let t = self.get_contextual_type(node, ContextFlags::NONE);
         self.push_contextual_type(node, t, true /*isCache*/);
+        let is_settled = self.effects() == effects;
+        let info = self.contextual_infos.last_mut().unwrap();
+        (info.is_settled, info.changes) = (is_settled, changes);
     }
 
-    // Go: checker/checker.go:31520 pushContextualType
+    // Go: checker/checker.go:32003 pushContextualType
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
-        self.contextual_infos
-            .push(ContextualInfo { node, t, is_cache });
+        self.contextual_infos.push(ContextualInfo {
+            time: self.now(),
+            low: self.low_for_cache(),
+            node,
+            t,
+            is_cache,
+            ..Default::default()
+        });
+        self.popped_contextual_info = ContextualInfo::default();
     }
 
-    // Go: checker/checker.go:31524 popContextualType
+    // Go: checker/checker.go:32007 popContextualType
     pub fn pop_contextual_type(&mut self) {
-        self.contextual_infos.pop();
+        let info = self.contextual_infos.pop().unwrap_or_default();
+        self.popped_contextual_info = if info.is_cache {
+            info
+        } else {
+            ContextualInfo::default()
+        };
     }
 
-    // Go: checker/checker.go:31530 findContextualNode
+    /// PERF, not in Go: moves when the checker makes, instantiates or reports
+    /// something, checks an expression (this sets `instantiation_count` to
+    /// 0), starts a flow analysis, or reads a value that can still change. A
+    /// sum: during an evaluation no part gets smaller (the callbacks
+    /// are emptied only at the end of a file, and `make_lazy_member` takes back
+    /// only what it counted just before). When it is equal before and after an
+    /// evaluation, the next one gives the same answer and has no effect, if the
+    /// contextual types and the inference contexts on the stacks are the same.
+    /// So it does not have to run.
+    ///
+    /// In a store it does not move when the evaluation reads a value that is
+    /// not final (`frames`): the kept answer needs its `low`. An answer that
+    /// lives longer than the running computation needs `lasting_effects`.
+    #[inline]
+    pub(crate) fn effects(&self) -> u64 {
+        u64::from(self.type_count)
+            + u64::from(self.symbol_count)
+            + u64::from(self.signature_count)
+            + u64::from(self.total_instantiation_count)
+            + self.job.deferred_diagnostic_callbacks.len() as u64
+            + self.flow_invocation_count as u64
+            + u64::from(self.infer_memo.checked_expressions)
+            + self.lazy_touches()
+    }
+
+    /// `effects` for an answer that lives longer than the running computation.
+    #[inline]
+    pub(crate) fn lasting_effects(&self) -> u64 {
+        self.effects() + self.unfinished_reads()
+    }
+
+    /// `lazy::touches`. It is another value each time while a part of a result
+    /// can be seen (`InferMemo::open`).
+    #[inline]
+    fn lazy_touches(&self) -> u64 {
+        if self.infer_memo.partial != 0 {
+            lazy::touch();
+        }
+        lazy::touches()
+    }
+
+    /// Moves when the running computation reads a value that can still change
+    /// or reports an error. A memo that lives longer than the computation
+    /// keeps its result only when this did not move. Who knows such values:
+    /// in exact mode the counters of `goport_cell::lazy`, which see each lazy
+    /// value without a value, and in a store the frames (`unfinished_reads`).
+    #[inline]
+    pub(crate) fn touches(&self) -> u64 {
+        self.lazy_touches() + self.unfinished_reads()
+    }
+
+    /// Moves when a value that the running computation has read can be another
+    /// one now, for a result that is used again while other work runs. In exact
+    /// mode a value was replaced (`lazy::changes`). In a store only an
+    /// unfinished value can be replaced, so this moves when one is read. Only for a
+    /// result that does not outlive the computation: it says nothing about
+    /// questions (`asks.rs`).
+    #[inline]
+    pub(crate) fn changes(&self) -> u64 {
+        lazy::changes() + self.open_reads()
+    }
+
+    /// True while a member table or another result can be seen that is not the
+    /// last one.
+    pub(crate) fn shows_part(&self) -> bool {
+        self.members_in_progress != 0 || self.infer_memo.partial != 0
+    }
+
+    /// PERF, not in Go: the index of the cached entry of `node`, when the
+    /// stacks are as they were at its push: nothing is above it but the cached
+    /// entry of a child that is checked now.
+    ///
+    /// Its answers depend on its `low`.
+    pub(crate) fn cached_contextual_info(&mut self, node: Node) -> Option<usize> {
+        let infos = &mut self.contextual_infos;
+        let index = (0..infos.len())
+            .rev()
+            .take(2)
+            .take_while(|&i| infos[i].is_cache)
+            .find(|&i| infos[i].node == node)?;
+        let (info, changes) = (&mut infos[index], lazy::changes());
+        if info.changes != changes {
+            *info = ContextualInfo {
+                time: info.time,
+                low: info.low,
+                node,
+                t: info.t,
+                is_cache: true,
+                changes,
+                ..Default::default()
+            };
+        }
+        Some(index)
+    }
+
+    /// PERF, not in Go: the cached entry that was popped last, when it is of
+    /// `node` and its type would be the same again.
+    #[inline]
+    pub(crate) fn popped_contextual_info(&self, node: Node) -> Option<&ContextualInfo> {
+        let info = &self.popped_contextual_info;
+        (info.node == node && info.is_settled && info.changes == lazy::changes()).then_some(info)
+    }
+
+    // Go: checker/checker.go:32013 findContextualNode
     pub fn find_contextual_node(&self, node: Node, include_caches: bool) -> i32 {
         for (i, info) in self.contextual_infos.iter().enumerate() {
             if node == info.node && (include_caches || !info.is_cache) {
+                self.depends_on(info.time);
                 return i as i32;
             }
         }
         -1
     }
 
-    // Go: checker/checker.go:31541 isContextSensitive
+    // Go: checker/checker.go:32024 isContextSensitive
     // Returns true if the given expression contains (at any level of nesting) a function or arrow expression
     // that is subject to contextual typing.
     pub fn is_context_sensitive(&mut self, node: Node) -> bool {
@@ -142,14 +272,14 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:31575 isContextSensitiveFunctionLikeDeclaration
+    // Go: checker/checker.go:32058 isContextSensitiveFunctionLikeDeclaration
     pub fn is_context_sensitive_function_like_declaration(&mut self, node: Node) -> bool {
         has_context_sensitive_parameters(node)
             || self.has_context_sensitive_return_expression(node)
             || self.has_context_sensitive_yield_expression(node)
     }
 
-    // Go: checker/checker.go:31579 hasContextSensitiveReturnExpression
+    // Go: checker/checker.go:32062 hasContextSensitiveReturnExpression
     pub fn has_context_sensitive_return_expression(&mut self, node: Node) -> bool {
         if !node.type_parameters().is_empty() || node.type_().is_some() {
             // PORT: Go `node.TypeParameters() != nil`; NodeSlice is empty when nil.
@@ -167,7 +297,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:31595 hasContextSensitiveYieldExpression
+    // Go: checker/checker.go:32078 hasContextSensitiveYieldExpression
     pub fn has_context_sensitive_yield_expression(&mut self, node: Node) -> bool {
         get_function_flags(node).intersects(FunctionFlags::GENERATOR)
             && node.body().is_some()
@@ -176,55 +306,66 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:31599 pushInferenceContext
+    // Go: checker/checker.go:32082 pushInferenceContext
     pub fn push_inference_context(&mut self, node: Node, context: InferenceContextId) {
-        self.inference_context_infos
-            .push(InferenceContextInfo { node, context });
+        self.inference_context_infos.push(InferenceContextInfo {
+            time: self.now(),
+            node,
+            context,
+        });
     }
 
-    // Go: checker/checker.go:31603 popInferenceContext
+    // Go: checker/checker.go:32086 popInferenceContext
     pub fn pop_inference_context(&mut self) {
         self.inference_context_infos.pop();
     }
 
-    // Go: checker/checker.go:31609 getInferenceContext
+    // Go: checker/checker.go:32092 getInferenceContext
     pub fn get_inference_context(&self, node: Node) -> InferenceContextId {
         // Go: `slices.Backward` (ts#63902).
         for v in self.inference_context_infos.iter().rev() {
             if is_node_descendant_of(node, v.node) {
+                self.depends_on(v.time);
+                debug_assert!(
+                    v.context.is_nil() || !self.is_closed(v.context),
+                    "only the running computation changes a context"
+                );
                 return v.context;
             }
         }
         InferenceContextId::NIL
     }
 
-    // Go: checker/checker.go:31618 getTypeFacts
+    // Go: checker/checker.go:32101 getTypeFacts
     pub fn get_type_facts(&mut self, t: TypeId, mask: TypeFacts) -> TypeFacts {
         self.get_type_facts_worker(t, mask) & mask
     }
 
-    // Go: checker/checker.go:31622 hasTypeFacts
+    // Go: checker/checker.go:32105 hasTypeFacts
     pub fn has_type_facts(&mut self, t: TypeId, mask: TypeFacts) -> bool {
         self.get_type_facts(t, mask).0 != 0
     }
 
-    // Go: checker/checker.go:31626 getTypeFactsWorker
-    // PERF: unionfn1. Go's switch is split in two, in Go's order. The arms
+    // Go: checker/checker.go:32109 getTypeFactsWorker
+    // PERF: Go's switch is split in two, in Go's order. The arms
     // that read only the type (flags, literal values, the false types, an
     // object whose facts the caller does not need) are
     // `type_facts_of_flags`, which inlines into the constituent loops, so
     // most constituents need no call. The other arms (an object whose facts
     // the caller needs, a union, an intersection) are `type_facts_slow`.
-    pub fn get_type_facts_worker(&mut self, t: TypeId, caller_only_needs: TypeFacts) -> TypeFacts {
-        let mut t = t;
-        let mut flags = self.ty(t).flags;
+    pub fn get_type_facts_worker(
+        &mut self,
+        mut t: TypeId,
+        caller_only_needs: TypeFacts,
+    ) -> TypeFacts {
+        let mut flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION | TypeFlags::INSTANTIABLE) {
             t = self.get_base_constraint_of_type(t);
             if t.is_nil() {
                 t = self.unknown_type;
             }
-            flags = self.ty(t).flags;
-            // PERF: chkfacts1. An intersection (the base constraint of a
+            flags = t.flags();
+            // PERF: An intersection (the base constraint of a
             // plain intersection is the intersection itself) goes to its arm
             // at once when it has none of the flags of an earlier arm.
             if flags & INTERSECTION_ARM == TypeFlags::INTERSECTION {
@@ -273,8 +414,10 @@ impl Checker {
                 TypeFacts::STRING_FACTS
             }
         } else if flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL) {
+            // Without a name, the text is empty or a long one.
             let is_empty = flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty();
+                && t.literal_name().plain().is_empty()
+                && self.get_string_literal_value(t).is_empty();
             match (strict, is_empty) {
                 (true, true) => TypeFacts::EMPTY_STRING_STRICT_FACTS,
                 (true, false) => TypeFacts::NON_EMPTY_STRING_STRICT_FACTS,
@@ -376,16 +519,16 @@ impl Checker {
     ) -> TypeFacts {
         let strict = self.strict_null_checks;
         if flags.intersects(TypeFlags::OBJECT) {
-            let object_flags = self.ty(t).object_flags;
-            // PERF: chkfacts1. Go `isEmptyObjectType` of an object that is
+            let object_flags = t.object_flags();
+            // PERF: Go `isEmptyObjectType` of an object that is
             // not a mapped type is its members and `isEmptyResolvedType`
             // (`isGenericMappedType` is false), without the two calls.
             if object_flags.intersects(ObjectFlags::ANONYMOUS)
                 && if object_flags.intersects(ObjectFlags::MAPPED) {
                     self.is_empty_object_type(t)
                 } else {
-                    self.resolve_structured_type_members(t);
-                    self.is_empty_resolved_type(t)
+                    let resolved = self.resolve_structured_type_members(t);
+                    self.is_empty_resolved_type(t, resolved)
                 }
             {
                 if strict {
@@ -403,62 +546,30 @@ impl Checker {
             return TypeFacts::OBJECT_FACTS;
         }
         if flags.intersects(TypeFlags::UNION) {
-            // The list never changes after the type is made. PERF:
-            // chkfacts1. The loop reads it in place (`detach`), not through
-            // a handle copied on the stack.
-            let mut buf: SharedListBuf<TypeId> = Default::default();
-            let list = &self.ty(t).as_union_or_intersection_type().types;
-            let Some(types) = list.detach(&mut buf) else {
-                let types = list.clone();
-                return self.union_type_facts(&types, caller_only_needs);
-            };
-            return self.union_type_facts(types, caller_only_needs);
+            let mut facts = TypeFacts::NONE;
+            for m in t.types() {
+                facts |= self.constituent_type_facts(m, m.flags(), caller_only_needs);
+            }
+            return facts;
         }
         self.get_intersection_type_facts(t, caller_only_needs)
     }
 
-    /// The union arm of Go `getTypeFactsWorker` over the constituents
-    /// `types`.
-    #[inline(always)]
-    fn union_type_facts(&mut self, types: &[TypeId], caller_only_needs: TypeFacts) -> TypeFacts {
-        let mut facts = TypeFacts::NONE;
-        for &m in types {
-            let member_flags = self.ty(m).flags;
-            facts |= self.constituent_type_facts(m, member_flags, caller_only_needs);
-        }
-        facts
-    }
-
-    // Go: checker/checker.go:31762 getIntersectionTypeFacts
-    // PERF: chkfacts1. Go walks the list twice: `maybeTypeOfKind(t,
+    // Go: checker/checker.go:32245 getIntersectionTypeFacts
+    // PERF: Go walks the list twice: `maybeTypeOfKind(t,
     // Primitive)`, then `getTypeFactsWorker` of each member. Here the first
     // walk does the kind test and also takes the facts of each member that
     // `type_facts_of_flags` gives: they read only the member and have no
     // effects. A second walk, only when a member needs more (a constraint, an
     // object whose facts the caller needs, a union), takes those members in
     // Go's order, so their effects come in Go's order. `|` and `&` give the
-    // same facts in any order. The list is read in place (`detach`).
+    // same facts in any order.
     pub fn get_intersection_type_facts(
         &mut self,
         t: TypeId,
         caller_only_needs: TypeFacts,
     ) -> TypeFacts {
-        let mut buf: SharedListBuf<TypeId> = Default::default();
-        let list = &self.ty(t).as_union_or_intersection_type().types;
-        let Some(types) = list.detach(&mut buf) else {
-            let types = list.clone();
-            return self.intersection_type_facts(&types, caller_only_needs);
-        };
-        self.intersection_type_facts(types, caller_only_needs)
-    }
-
-    /// `get_intersection_type_facts` over the constituents `types`.
-    #[inline(always)]
-    fn intersection_type_facts(
-        &mut self,
-        types: &[TypeId],
-        caller_only_needs: TypeFacts,
-    ) -> TypeFacts {
+        let types = t.types();
         // When an intersection contains a primitive type we ignore object type constituents as they are
         // presumably type tags. For example, in string & { __kind__: "name" } we ignore the object type.
         let mut ignore_objects = false;
@@ -471,8 +582,8 @@ impl Checker {
         let mut ored_object_facts = TypeFacts::NONE;
         let mut anded_object_facts = TypeFacts::ALL;
         let mut second_walk = false;
-        for &m in types {
-            let member_flags = self.ty(m).flags;
+        for m in types {
+            let member_flags = m.flags();
             // Go `maybeTypeOfKind` of a member, as `maybe_type_of_kind`
             // tests it.
             if member_flags.intersects(TypeFlags::PRIMITIVE)
@@ -502,8 +613,8 @@ impl Checker {
             anded_facts &= anded_object_facts;
         }
         if second_walk {
-            for &m in types {
-                let member_flags = self.ty(m).flags;
+            for m in types {
+                let member_flags = m.flags();
                 if ignore_objects && member_flags.intersects(TypeFlags::OBJECT) {
                     continue;
                 }
@@ -526,79 +637,39 @@ impl Checker {
         (ored_facts & TypeFacts::OR_FACTS_MASK) | (anded_facts & TypeFacts::AND_FACTS_MASK)
     }
 
-    // Go: checker/checker.go:31780 isZeroBigInt
+    // Go: checker/checker.go:32263 isZeroBigInt
     pub fn is_zero_big_int(&self, t: TypeId) -> bool {
         // PORT: Go compares with `jsnum.PseudoBigInt{}` (the zero value).
         let v = self.get_big_int_literal_value(t);
         !v.negative && v.base10_value.is_empty()
     }
 
-    // Go: checker/checker.go:31784 isFunctionObjectType
+    // Go: checker/checker.go:32267 isFunctionObjectType
     pub fn is_function_object_type(&mut self, t: TypeId) -> bool {
-        if self
-            .ty(t)
-            .object_flags
-            .intersects(ObjectFlags::EVOLVING_ARRAY)
-        {
+        if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return false;
         }
-        // PERF: a resolved type reads its members below; the rest is out of
-        // line (with the switch on, the Go body of #64475).
-        if !self
-            .ty(t)
-            .object_flags
-            .intersects(ObjectFlags::MEMBERS_RESOLVED)
-        {
-            return self.is_function_object_type_of_unresolved(t);
-        }
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a type whose members are not resolved.
-    #[inline(never)]
-    fn is_function_object_type_of_unresolved(&mut self, t: TypeId) -> bool {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_function_object_type_lazy as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
-        }
-        self.resolve_structured_type_members(t);
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a resolved type.
-    #[inline]
-    fn is_function_object_type_of_resolved(&mut self, t: TypeId) -> bool {
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
-        let resolved = self.ty(t).as_structured_type();
-        let has_signatures = !resolved.signatures().is_empty();
-        let members = resolved.members;
-        if has_signatures {
-            return true;
-        }
-        let global_function_type = self.global_function_type;
-        // PERF: unionfn1. Looked up by its interned name: no text hash or
-        // text compare per call.
-        static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
-        self.symbols.get_name(members, &BIND).is_some()
-            && self.is_type_subtype_of(t, global_function_type)
+        let resolved = self.resolve_structured_type_members(t);
+        !resolved.signatures().is_empty()
+            || self.get_member(resolved, BIND).is_some()
+                && self.is_type_subtype_of(t, self.global_function_type.go_read(0x0))
     }
 
-    // Go: checker/checker.go:31794 getTypeWithFacts
+    // Go: checker/checker.go:32277 getTypeWithFacts
     pub fn get_type_with_facts(&mut self, t: TypeId, include: TypeFacts) -> TypeId {
         self.filter_type(t, &mut |c: &mut Checker, t: TypeId| {
             c.has_type_facts(t, include)
         })
     }
 
-    // Go: checker/checker.go:31803 getAdjustedTypeWithFacts
+    // Go: checker/checker.go:32286 getAdjustedTypeWithFacts
     // This function is similar to getTypeWithFacts, except that in strictNullChecks mode it replaces type
     // unknown with the union {} | null | undefined (and reduces that accordingly), and it intersects remaining
     // instantiable types with {}, {} | null, or {} | undefined in order to remove null and/or undefined.
     pub fn get_adjusted_type_with_facts(&mut self, t: TypeId, facts: TypeFacts) -> TypeId {
-        let source = if self.strict_null_checks && self.ty(t).flags.intersects(TypeFlags::UNKNOWN) {
+        let source = if self.strict_null_checks && t.flags().intersects(TypeFlags::UNKNOWN) {
             self.unknown_union_type
         } else {
             t
@@ -636,7 +707,7 @@ impl Checker {
         reduced
     }
 
-    // Go: checker/checker.go:31823 removeNullableByIntersection
+    // Go: checker/checker.go:32306 removeNullableByIntersection
     pub fn remove_nullable_by_intersection(
         &mut self,
         t: TypeId,
@@ -674,7 +745,7 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:31845 recombineUnknownType
+    // Go: checker/checker.go:32328 recombineUnknownType
     pub fn recombine_unknown_type(&self, t: TypeId) -> TypeId {
         if t == self.unknown_union_type {
             return self.unknown_type;
@@ -682,18 +753,17 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:31852 getGlobalNonNullableTypeInstantiation
+    // Go: checker/checker.go:32335 getGlobalNonNullableTypeInstantiation
     pub fn get_global_non_nullable_type_instantiation(&mut self, t: TypeId) -> TypeId {
-        let resolver = self.get_global_non_nullable_type_alias_or_nil.clone();
-        let alias = resolver(self);
+        let alias = self.get_global_non_nullable_type_alias_or_nil();
         if alias.is_some() {
-            return self.get_type_alias_instantiation(alias, &[t], None);
+            return self.get_type_alias_instantiation(alias, &[t], TypeAliasId::NIL);
         }
         let empty_object_type = self.empty_object_type;
         self.get_intersection_type(&[t, empty_object_type])
     }
 
-    // Go: checker/checker.go:31860 convertAutoToAny
+    // Go: checker/checker.go:32343 convertAutoToAny
     pub fn convert_auto_to_any(&self, t: TypeId) -> TypeId {
         if t == self.auto_type {
             return self.any_type;
@@ -703,7 +773,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:31876 checkAwaitedType
+    // Go: checker/checker.go:32359 checkAwaitedType
     // Gets the "awaited type" of a type.
     // @param type The type to await.
     // @param withAlias When `true`, wraps the "awaited type" in `Awaited<T>` if needed.
@@ -728,7 +798,7 @@ impl Checker {
         self.error_type
     }
 
-    // Go: checker/checker.go:31897 getAwaitedType
+    // Go: checker/checker.go:32380 getAwaitedType
     // Gets the "awaited type" of a type.
     //
     // The "awaited type" of an expression is its "promised type" if the expression is a
@@ -741,7 +811,7 @@ impl Checker {
         self.get_awaited_type_ex(t, Node::NIL, None, Vec::new())
     }
 
-    // Go: checker/checker.go:31901 getAwaitedTypeEx
+    // Go: checker/checker.go:32384 getAwaitedTypeEx
     pub fn get_awaited_type_ex(
         &mut self,
         t: TypeId,
@@ -757,13 +827,13 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:31910 getAwaitedTypeNoAlias
+    // Go: checker/checker.go:32393 getAwaitedTypeNoAlias
     // Gets the "awaited type" of a type without introducing an `Awaited<T>` wrapper.
     pub fn get_awaited_type_no_alias(&mut self, t: TypeId) -> TypeId {
         self.get_awaited_type_no_alias_ex(t, Node::NIL, None, Vec::new())
     }
 
-    // Go: checker/checker.go:31914 getAwaitedTypeNoAliasEx
+    // Go: checker/checker.go:32397 getAwaitedTypeNoAliasEx
     pub fn get_awaited_type_no_alias_ex(
         &mut self,
         t: TypeId,
@@ -779,18 +849,45 @@ impl Checker {
             return t;
         }
         // If we've already cached an awaited type, return a possible `Awaited<T>` for it.
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::AWAITED_TYPE,
             type_id: t,
-        };
-        if let Some(&awaited_type) = self.cached_types.get(&key) {
-            if awaited_type.is_some() {
-                return awaited_type;
-            }
+        });
+        let mut awaited_type = self.get(slot);
+        if awaited_type.is_nil() {
+            let frame = self.begin_fact(slot);
+            awaited_type =
+                self.compute_awaited_type_no_alias(t, error_node, diagnostic_message, args);
+            awaited_type = self.finish(frame, slot, awaited_type);
         }
+        awaited_type
+    }
+
+    /// A nil result is an error, but only when the caller gives a node. So it is
+    /// never final, and each file asks for itself. A union around it hides it:
+    /// the awaited type of `T | Bad` is `T`, and who finds that one in its slot
+    /// reports nothing. So there the first place that asks decides.
+    fn has_no_awaited_type(&mut self) {
+        let mut around = self.awaited_type_stack.iter();
+        if around.any(|t| t.flags().intersects(TypeFlags::UNION)) {
+            self.first_decides();
+        } else {
+            self.never_final();
+        }
+    }
+
+    /// The part of Go `getAwaitedTypeNoAliasEx` after the cache.
+    fn compute_awaited_type_no_alias(
+        &mut self,
+        t: TypeId,
+        error_node: Node,
+        diagnostic_message: Option<&'static Message>,
+        args: Vec<String>,
+    ) -> TypeId {
         // For a union, get a union of the awaited types of each constituent.
-        if self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if t.flags().intersects(TypeFlags::UNION) {
             if self.awaited_type_stack.contains(&t) {
+                self.has_no_awaited_type();
                 if error_node.is_some() {
                     self.error(
                         error_node,
@@ -805,12 +902,10 @@ impl Checker {
                 c.get_awaited_type_no_alias_ex(t, error_node, diagnostic_message, args.clone())
             });
             self.awaited_type_stack.pop();
-            self.cached_types.insert(key, mapped);
             return mapped;
         }
         // If `type` is generic and should be wrapped in `Awaited<T>`, return it.
         if self.is_awaited_type_needed(t) {
-            self.cached_types.insert(key, t);
             return t;
         }
         let mut this_type_for_error = TypeId::NIL;
@@ -821,6 +916,7 @@ impl Checker {
         );
         if promised_type.is_some() {
             if t == promised_type || self.awaited_type_stack.contains(&promised_type) {
+                self.has_no_awaited_type();
                 // Verify that we don't have a bad actor in the form of a promise whose
                 // promised type is the same as the promise type, or a mutually recursive
                 // promise. If so, we return undefined as we cannot guess the shape. If this
@@ -873,10 +969,6 @@ impl Checker {
                 args,
             );
             self.awaited_type_stack.pop();
-            if awaited_type.is_nil() {
-                return TypeId::NIL;
-            }
-            self.cached_types.insert(key, awaited_type);
             return awaited_type;
         }
         // The type was not a promise, so it could not be unwrapped any further.
@@ -895,6 +987,7 @@ impl Checker {
         // function, they would need to wrap it in some other value. If they want it to
         // be treated as a promise, they can cast to <any>.
         if self.is_thenable_type(t) {
+            self.has_no_awaited_type();
             if error_node.is_some() {
                 let mut diagnostic: Option<Diagnostic> = None;
                 if this_type_for_error.is_some() {
@@ -906,36 +999,33 @@ impl Checker {
                         args![type_string, this_string],
                     ));
                 }
-                // PORT: Go passes a possibly nil message; callers that pass an error node always pass one.
+                // `yield*` of an array of thenables in an async generator has no
+                // message (`get_async_from_sync_iteration_types`). Go ends there.
                 let message =
-                    diagnostic_message.expect("diagnostic message required with error node");
+                    diagnostic_message.unwrap_or_else(|| crate::core::go_nil_dereference_at(0x0));
                 self.add_diagnostic(new_diagnostic_chain_for_node(
                     diagnostic, error_node, message, args,
                 ));
             }
             return TypeId::NIL;
         }
-        self.cached_types.insert(key, t);
         t
     }
 
-    // Go: checker/checker.go:32028 isAwaitedTypeInstantiation
+    // Go: checker/checker.go:32511 isAwaitedTypeInstantiation
     pub fn is_awaited_type_instantiation(&mut self, t: TypeId) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::CONDITIONAL) {
-            let resolver = self.get_global_awaited_symbol_or_nil.clone();
-            let awaited_symbol = resolver(self);
-            if awaited_symbol.is_nil() {
-                return false;
-            }
-            return match &self.ty(t).alias {
-                Some(alias) => alias.symbol == awaited_symbol && alias.type_arguments.len() == 1,
-                None => false,
-            };
+        if t.flags().intersects(TypeFlags::CONDITIONAL) {
+            let awaited_symbol = self.get_global_awaited_symbol_or_nil();
+            let alias = t.alias();
+            return awaited_symbol.is_some()
+                && alias.is_some()
+                && alias.symbol() == awaited_symbol
+                && alias.type_arguments().len() == 1;
         }
         false
     }
 
-    // Go: checker/checker.go:32036 isAwaitedTypeNeeded
+    // Go: checker/checker.go:32519 isAwaitedTypeNeeded
     pub fn is_awaited_type_needed(&mut self, t: TypeId) -> bool {
         // If this is already an `Awaited<T>`, we shouldn't wrap it. This helps to avoid `Awaited<Awaited<T>>` in higher-order.
         if self.is_type_any(t) || self.is_awaited_type_instantiation(t) {
@@ -947,9 +1037,8 @@ impl Checker {
             // We only need `Awaited<T>` if `T` is a type variable that has no base constraint, or the base constraint of `T` is `any`, `unknown`, `{}`, `object`,
             // or is promise-like.
             if base_constraint.is_some() {
-                return self
-                    .ty(base_constraint)
-                    .flags
+                return base_constraint
+                    .flags()
                     .intersects(TypeFlags::ANY_OR_UNKNOWN)
                     || self.is_empty_object_type(base_constraint)
                     || self.some_type(base_constraint, &mut |c: &mut Checker, t: TypeId| {
@@ -961,7 +1050,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:32054 createAwaitedTypeIfNeeded
+    // Go: checker/checker.go:32537 createAwaitedTypeIfNeeded
     pub fn create_awaited_type_if_needed(&mut self, t: TypeId) -> TypeId {
         // We wrap type `T` in `Awaited<T>` based on the following conditions:
         // - `T` is not already an `Awaited<U>`, and
@@ -979,46 +1068,44 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:32071 tryCreateAwaitedType
+    // Go: checker/checker.go:32554 tryCreateAwaitedType
     pub fn try_create_awaited_type(&mut self, t: TypeId) -> TypeId {
         // Nothing to do if `Awaited<T>` doesn't exist
-        let resolver = self.get_global_awaited_symbol.clone();
-        let awaited_symbol = resolver(self);
+        let awaited_symbol = self.get_global_awaited_symbol();
         if awaited_symbol.is_some() {
             // Unwrap unions that may contain `Awaited<T>`, otherwise its possible to manufacture an `Awaited<Awaited<T> | U>` where
             // an `Awaited<T | U>` would suffice.
             let unwrapped = self.unwrap_awaited_type(t);
-            return self.get_type_alias_instantiation(awaited_symbol, &[unwrapped], None);
+            return self.get_type_alias_instantiation(
+                awaited_symbol,
+                &[unwrapped],
+                TypeAliasId::NIL,
+            );
         }
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:32083 unwrapAwaitedType
+    // Go: checker/checker.go:32566 unwrapAwaitedType
     // For a generic `Awaited<T>`, gets `T`.
     pub fn unwrap_awaited_type(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if t.flags().intersects(TypeFlags::UNION) {
             return self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                 c.unwrap_awaited_type(t)
             });
         } else if self.is_awaited_type_instantiation(t) {
-            return self
-                .ty(t)
-                .alias
-                .as_ref()
-                .expect("awaited alias")
-                .type_arguments[0];
+            return t.alias().type_arguments()[0];
         }
         t
     }
 
-    // Go: checker/checker.go:32093 isThenableType
+    // Go: checker/checker.go:32576 isThenableType
     pub fn is_thenable_type(&mut self, t: TypeId) -> bool {
         let constraint = self.get_base_constraint_or_type(t);
         if self.all_types_assignable_to_kind(constraint, TypeFlags::PRIMITIVE | TypeFlags::NEVER) {
             // primitive types cannot be considered "thenable" since they are not objects.
             return false;
         }
-        let then_function = self.get_type_of_property_of_type(t, "then");
+        let then_function = self.get_type_of_property_of_type(t, THEN);
         if then_function.is_nil() {
             return false;
         }
@@ -1028,12 +1115,12 @@ impl Checker {
             != 0
     }
 
-    // Go: checker/checker.go:32102 getAwaitedTypeOfPromise
+    // Go: checker/checker.go:32585 getAwaitedTypeOfPromise
     pub fn get_awaited_type_of_promise(&mut self, t: TypeId) -> TypeId {
         self.get_awaited_type_of_promise_ex(t, Node::NIL, None, Vec::new())
     }
 
-    // Go: checker/checker.go:32106 getAwaitedTypeOfPromiseEx
+    // Go: checker/checker.go:32589 getAwaitedTypeOfPromiseEx
     pub fn get_awaited_type_of_promise_ex(
         &mut self,
         t: TypeId,
@@ -1048,13 +1135,13 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:32115 isSomeSymbolAssigned
+    // Go: checker/checker.go:32598 isSomeSymbolAssigned
     // Check if a parameter or catch variable (or their bindings elements) is assigned anywhere
     pub fn is_some_symbol_assigned(&mut self, root_declaration: Node) -> bool {
         self.is_some_symbol_assigned_worker(root_declaration.name())
     }
 
-    // Go: checker/checker.go:32119 isSomeSymbolAssignedWorker
+    // Go: checker/checker.go:32602 isSomeSymbolAssignedWorker
     pub fn is_some_symbol_assigned_worker(&mut self, node: Node) -> bool {
         if node.kind() == SyntaxKind::Identifier {
             let symbol = self.get_symbol_of_declaration(node.parent());
@@ -1065,28 +1152,15 @@ impl Checker {
             .any(|e| e.name().is_some() && self.is_some_symbol_assigned_worker(e.name()))
     }
 
-    // Go: checker/checker.go:32128 getTargetType
-    // PORT: Go has both a package func `getTargetType` (checker.go:20002, ported in
-    // checker_p22 as `Checker::get_target_type`) and this method with identical logic.
-    // Both would be `get_target_type` on `Checker`, so this one gets a `_method` suffix.
-    // Callers of either Go form can use `get_target_type`.
-    pub fn get_target_type_method(&self, t: TypeId) -> TypeId {
-        if self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
-            return self.ty(t).as_type_reference().object.target;
-        }
-        t
-    }
-
-    // Go: checker/checker.go:32135 getNarrowableTypeForReference
+    // Go: checker/checker.go:32618 getNarrowableTypeForReference
     pub fn get_narrowable_type_for_reference(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         reference: Node,
         check_mode: CheckMode,
     ) -> TypeId {
-        let mut t = t;
         if self.is_no_infer_type(t) {
-            t = self.ty(t).as_substitution_type().base_type;
+            t = t.as_substitution_type().base_type();
         }
         // When the type of a reference is or contains an instantiable type with a union type constraint, and
         // when the reference is in a constraint position (where it is known we'll obtain the apparent type) or
@@ -1109,7 +1183,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:32153 isConstraintPosition
+    // Go: checker/checker.go:32636 isConstraintPosition
     pub fn is_constraint_position(&mut self, t: TypeId, node: Node) -> bool {
         let parent = node.parent();
         // In an element access obj[x], we consider obj to be in a constraint position, except when obj is of
@@ -1132,35 +1206,39 @@ impl Checker {
             })
     }
 
-    // Go: checker/checker.go:32163 isGenericTypeWithUnionConstraint
+    // Go: checker/checker.go:32646 isGenericTypeWithUnionConstraint
     pub fn is_generic_type_with_union_constraint(&mut self, t: TypeId) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            return (0..self.ty(t).types().len())
-                .any(|i| self.is_generic_type_with_union_constraint(self.type_at(t, i)));
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            return t
+                .types()
+                .into_iter()
+                .any(|t| self.is_generic_type_with_union_constraint(t));
         }
-        if !self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+        if !t.flags().intersects(TypeFlags::INSTANTIABLE) {
             return false;
         }
         let constraint = self.get_base_constraint_or_type(t);
-        self.ty(constraint)
-            .flags
+        constraint
+            .flags()
             .intersects(TypeFlags::NULLABLE | TypeFlags::UNION)
     }
 
-    // Go: checker/checker.go:32170 isGenericTypeWithoutNullableConstraint
+    // Go: checker/checker.go:32653 isGenericTypeWithoutNullableConstraint
     pub fn is_generic_type_without_nullable_constraint(&mut self, t: TypeId) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            return (0..self.ty(t).types().len())
-                .any(|i| self.is_generic_type_without_nullable_constraint(self.type_at(t, i)));
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            return t
+                .types()
+                .into_iter()
+                .any(|t| self.is_generic_type_without_nullable_constraint(t));
         }
-        if !self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+        if !t.flags().intersects(TypeFlags::INSTANTIABLE) {
             return false;
         }
         let constraint = self.get_base_constraint_or_type(t);
         !self.maybe_type_of_kind(constraint, TypeFlags::NULLABLE)
     }
 
-    // Go: checker/checker.go:32177 hasContextualTypeWithNoGenericTypes
+    // Go: checker/checker.go:32660 hasContextualTypeWithNoGenericTypes
     pub fn has_contextual_type_with_no_generic_types(
         &mut self,
         node: Node,
@@ -1190,14 +1268,14 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:32192 getNonUndefinedType
+    // Go: checker/checker.go:32675 getNonUndefinedType
     pub fn get_non_undefined_type(&mut self, t: TypeId) -> TypeId {
         let mut type_or_constraint = t;
         if self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
             c.is_generic_type_with_undefined_constraint(t)
         }) {
             type_or_constraint = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
-                if c.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+                if t.flags().intersects(TypeFlags::INSTANTIABLE) {
                     return c.get_base_constraint_or_type(t);
                 }
                 t
@@ -1206,9 +1284,9 @@ impl Checker {
         self.get_type_with_facts(type_or_constraint, TypeFacts::NE_UNDEFINED)
     }
 
-    // Go: checker/checker.go:32205 isGenericTypeWithUndefinedConstraint
+    // Go: checker/checker.go:32688 isGenericTypeWithUndefinedConstraint
     pub fn is_generic_type_with_undefined_constraint(&mut self, t: TypeId) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+        if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             let constraint = self.get_base_constraint_of_type(t);
             if constraint.is_some() {
                 return self.maybe_type_of_kind(constraint, TypeFlags::UNDEFINED);
@@ -1217,29 +1295,25 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:32215 getActualTypeVariable
+    // Go: checker/checker.go:32698 getActualTypeVariable
     pub fn get_actual_type_variable(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::SUBSTITUTION) {
-            let base_type = self.ty(t).as_substitution_type().base_type;
-            return self.get_actual_type_variable(base_type);
+            return self.get_actual_type_variable(t.as_substitution_type().base_type());
         }
         if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let t_object_type = self.ty(t).as_indexed_access_type().object_type;
-            let t_index_type = self.ty(t).as_indexed_access_type().index_type;
+            let t_object_type = t.object_type();
+            let t_index_type = t.index_type();
             let object_type = self.get_actual_type_variable(t_object_type);
             let index_type = self.get_actual_type_variable(t_index_type);
             if object_type != t_object_type || index_type != t_index_type {
-                // constvar1: this call can read lazy state that
-                // `ConstTypeVariableMemo` does not guard.
-                self.const_type_variable_memo.mark += 1;
                 return self.get_indexed_access_type(object_type, index_type);
             }
         }
         self.get_non_distributed_type_parameter(t)
     }
 
-    // Go: checker/checker.go:32229 GetSymbolAtLocation
+    // Go: checker/checker.go:32712 GetSymbolAtLocation
     pub fn get_symbol_at_location_exported(&mut self, node: Node) -> SymbolId {
         // !!!
         // const node = getParseTreeNode(nodeIn);
@@ -1248,60 +1322,57 @@ impl Checker {
         self.get_symbol_at_location(get_reparsed_node_for_node(node), true /*ignoreErrors*/)
     }
 
-    // Go: checker/checker.go:32242 getSymbolAtLocation
+    // Go: checker/checker.go:32725 getSymbolAtLocation
     // Returns the symbol associated with a given AST node. Do *not* use this function in the checker itself! It should
     // be used only by the language service and external tools. The semantics of the function are deliberately "fuzzy"
     // and aim to just return *some* symbol for the node. To obtain the symbol associated with a node for type checking
     // purposes, use appropriate function for the context, e.g. `getResolvedSymbol` for an expression identifier,
     // `getSymbolOfDeclaration` for a declaration, etc.
-    // PERF: noderef1 G1. `node_ref`, `parent_ref` and `grand_parent_ref` are
-    // views (`NodeRef`): the kind, parent and flags reads of this function
-    // and its predicates do one registry lookup for the node, none for a
-    // parent in its store.
-    // PERF: effinline1. Never inline: in the int98 PGO builds, PGO put a copy
+    // PERF: Never inline: in the int98 PGO builds, PGO put a copy
     // of this body (about 17 KB hot) into the Effect rule
     // `run_stability_api_usage`, and effect with the plugin ran +0.85% more
     // cycles at flat instructions. Every checker caller calls it out of line.
     #[inline(never)]
     pub fn get_symbol_at_location(&mut self, node: Node, ignore_errors: bool) -> SymbolId {
-        let node_ref = NodeRef::new(node);
-        let kind = node_ref.kind();
+        let kind = node.kind();
         if kind == SyntaxKind::SourceFile {
             if is_external_or_common_js_module(node) {
                 return self.get_merged_symbol(node.symbol());
             }
             return SymbolId::NIL;
         }
-        let parent_ref = node_ref.parent();
-        let grand_parent_ref = parent_ref.parent();
-        let parent = parent_ref.node();
-        let grand_parent = grand_parent_ref.node();
+        let parent = node.parent();
+        // A `@template` parameter of a `@callback` has no parent, also in Go.
+        if parent.is_nil() {
+            go_nil_dereference();
+        }
+        let grand_parent = parent.parent();
 
-        if node_ref.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
+        if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return SymbolId::NIL;
         }
 
-        if is_declaration_name_or_import_property_name_ref(node_ref) {
+        if is_declaration_name_or_import_property_name(node) {
             // This is a declaration, call getSymbolOfNode
             let parent_symbol = self.get_symbol_of_declaration(parent);
             if matches!(
-                parent_ref.kind(),
+                parent.kind(),
                 SyntaxKind::ImportSpecifier | SyntaxKind::ExportSpecifier
             ) && parent.property_name() == node
             {
                 return self.get_immediate_aliased_symbol(parent_symbol);
             }
             return parent_symbol;
-        } else if is_literal_computed_property_declaration_name_ref(node_ref) {
+        } else if is_literal_computed_property_declaration_name(node) {
             return self.get_symbol_of_declaration(grand_parent);
         }
 
         if kind == SyntaxKind::Identifier {
-            if is_in_right_side_of_import_or_export_assignment_ref(node_ref) {
+            if is_in_right_side_of_import_or_export_assignment(node) {
                 return self.get_symbol_of_name_or_property_access_expression(node);
-            } else if parent_ref.kind() == SyntaxKind::BindingElement
-                && grand_parent_ref.kind() == SyntaxKind::ObjectBindingPattern
+            } else if parent.kind() == SyntaxKind::BindingElement
+                && grand_parent.kind() == SyntaxKind::ObjectBindingPattern
                 && node == parent.property_name()
             {
                 let type_of_pattern = self.get_type_of_node(grand_parent);
@@ -1309,12 +1380,12 @@ impl Checker {
                 if property_declaration.is_some() {
                     return property_declaration;
                 }
-            } else if parent_ref.kind() == SyntaxKind::MetaProperty && parent_ref.name() == node {
+            } else if parent.kind() == SyntaxKind::MetaProperty && parent.name() == node {
                 let keyword_token = parent.keyword_token();
                 if keyword_token == SyntaxKind::NewKeyword && node.text() == "target" {
                     // `target` in `new.target`
                     let t = self.check_new_target_meta_property(parent);
-                    return self.ty(t).symbol;
+                    return t.symbol();
                 }
                 // The `meta` in `import.meta` could be given `getTypeOfNode(parent).symbol` (the `ImportMeta` interface symbol), but
                 // we have a fake expression type made for other reasons already, whose transient `meta`
@@ -1322,14 +1393,12 @@ impl Checker {
                 // (See #44364 and #45031 for relevant implementation PRs)
                 if keyword_token == SyntaxKind::ImportKeyword && node.text() == "meta" {
                     let t = self.get_global_import_meta_expression_type();
-                    let members = self.ty(t).as_object_type().structured.members;
-                    return self.symbols.get(members, "meta");
+                    let resolved = self.resolve_structured_type_members(t);
+                    return self.get_member(resolved, "meta");
                 }
                 // no other meta properties are valid syntax, thus no others should have symbols
                 return SymbolId::NIL;
-            } else if parent_ref.kind() == SyntaxKind::JsDocParameterTag
-                && parent_ref.name() == node
-            {
+            } else if parent.kind() == SyntaxKind::JsDocParameterTag && parent.name() == node {
                 let fn_ = get_node_at_position(get_source_file_of_node(node), node.pos(), false);
                 if fn_.is_some() && is_function_like(fn_) {
                     for param in fn_.parameters() {
@@ -1366,30 +1435,27 @@ impl Checker {
                     );
                     if is_function_like(container) {
                         let sig = self.get_signature_from_declaration(container);
-                        let this_parameter = self.sig(sig).this_parameter;
+                        let this_parameter = sig.this_parameter();
                         if this_parameter.is_some() {
                             return this_parameter;
                         }
                     }
                     if is_in_expression_context(node) {
                         let t = self.check_expression(node);
-                        return self.ty(t).symbol;
+                        return t.symbol();
                     }
                 }
                 let t = self.get_type_from_this_type_node(node);
-                self.ty(t).symbol
+                t.symbol()
             }
             SyntaxKind::SuperKeyword => {
                 let t = self.check_expression(node);
-                self.ty(t).symbol
+                t.symbol()
             }
             SyntaxKind::ConstructorKeyword => {
                 // constructor keyword for an overload, should take us to the definition if it exist
-                let constructor_declaration = parent;
-                if constructor_declaration.is_some()
-                    && constructor_declaration.kind() == SyntaxKind::Constructor
-                {
-                    return constructor_declaration.parent().symbol();
+                if parent.is_some() && parent.kind() == SyntaxKind::Constructor {
+                    return parent.parent().symbol();
                 }
                 SymbolId::NIL
             }
@@ -1475,7 +1541,7 @@ impl Checker {
                 }
                 if is_meta_property(parent) {
                     let t = self.check_meta_property_keyword(parent);
-                    return self.ty(t).symbol;
+                    return t.symbol();
                 }
                 SymbolId::NIL
             }
@@ -1485,17 +1551,17 @@ impl Checker {
                     let has_instance_method_type =
                         self.get_symbol_has_instance_method_of_object_type(t);
                     if has_instance_method_type.is_some()
-                        && self.ty(has_instance_method_type).symbol.is_some()
+                        && has_instance_method_type.symbol().is_some()
                     {
-                        return self.ty(has_instance_method_type).symbol;
+                        return has_instance_method_type.symbol();
                     }
-                    return self.ty(t).symbol;
+                    return t.symbol();
                 }
                 SymbolId::NIL
             }
             SyntaxKind::MetaProperty => {
                 let t = self.check_expression(node);
-                self.ty(t).symbol
+                t.symbol()
             }
             SyntaxKind::JsxNamespacedName => {
                 // PORT: Go `fallthrough` into default, which returns nil.
@@ -1557,7 +1623,7 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
@@ -1574,37 +1640,31 @@ mod tests {
     }
 
     /// Go `getStringLiteralType` (checker.go:25839) keys its map on the
-    /// value. The port keys `string_literal_types` on the value's FxHash and
-    /// compares each type's value in the bucket (`checker_p28.rs`
-    /// `get_string_literal_type_cow`, tmpl1). The test puts the type of "b"
-    /// in the buckets of "a" and "c", as a hash collision would: "a" still
-    /// gives its own type, and "c" makes a new type once.
+    /// value. Here the key is the name (`goport_cell::atom`), and the table
+    /// of the names finds a text by its hash. Two texts with one hash have
+    /// types of their own. A long text has one type for its node and for its
+    /// name.
     #[test]
     fn string_literal_types_compare_values_in_a_hash_bucket() {
-        use std::hash::BuildHasher;
-        let aliases = [r#""a""#, r#""b""#];
-        let got = with_alias_types("strlit_bucket", &aliases, true, |checker, types| {
-            let (a, b) = (types[0], types[1]);
-            assert_eq!(checker.get_string_literal_type("a"), a);
-            assert_eq!(checker.get_string_literal_type("b"), b);
-            for value in ["a", "c"] {
-                let hash = rustc_hash::FxBuildHasher.hash_one(value);
-                checker
-                    .string_literal_types
-                    .entry(hash)
-                    .or_default()
-                    .insert(0, b);
-            }
-            let c = checker.get_string_literal_type("c");
-            (
-                checker.get_string_literal_type("a") == a,
-                c != b && c != a,
-                checker.get_string_literal_value_ref(c) == "c",
-                checker.get_string_literal_type("c") == c,
-                checker.get_string_literal_type("b") == b,
-            )
+        let mut texts = FxHashMap::default();
+        let (a, b) = (0..)
+            .find_map(|i| {
+                let text = format!("text {i}");
+                let hash = goport_cell::atom::hash_text(text.as_bytes());
+                Some((texts.insert(hash, text.clone())?, text))
+            })
+            .expect("two texts with one hash");
+        let texts = [a, b, "x".repeat(2000)];
+        let aliases = texts.each_ref().map(|text| format!("\"{text}\""));
+        let aliases = aliases.each_ref().map(String::as_str);
+        let got = with_alias_types("strlit_bucket", &aliases, true, move |checker, types| {
+            let values = types
+                .iter()
+                .map(|&t| checker.get_string_literal_value(t).to_string());
+            assert_eq!(values.collect::<Vec<_>>(), texts);
+            texts.map(|text| checker.get_string_literal_type(text.as_str())) == *types
         });
-        assert_eq!(got, (true, true, true, true, true));
+        assert!(got);
     }
 
     /// Go `maybeTypeOfKind` recurses into a union or intersection

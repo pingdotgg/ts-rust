@@ -1,12 +1,14 @@
 //! Port of Go `internal/outputpaths` (outputpaths.go, commonsourcedirectory.go).
 
+use crate::contentmapper::filter_extension_rewrites;
 use crate::frontend::prelude::*;
 
-// Go: outputpaths/outputpaths.go:9 OutputPathsHost
+// Go: outputpaths/outputpaths.go:10 OutputPathsHost
 pub trait OutputPathsHost {
     fn common_source_directory(&self) -> String;
-    /// #4712: the file extensions of the configured content mappers.
-    fn content_mapper_extensions(&self) -> Vec<String>;
+    /// #4712, ts#65047: the extension of the content mapper that takes the
+    /// file, or "".
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     /// ts#64581: the output extension rewrites of the configured content
     /// mappers (Go `ContentMapperExtensionRewrites`).
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite>;
@@ -14,7 +16,7 @@ pub trait OutputPathsHost {
     fn use_case_sensitive_file_names(&self) -> bool;
 }
 
-// Go: outputpaths/outputpaths.go:16 OutputPaths
+// Go: outputpaths/outputpaths.go:17 OutputPaths
 #[derive(Clone, Debug, Default)]
 pub struct OutputPaths {
     js_file_path: String,
@@ -25,27 +27,27 @@ pub struct OutputPaths {
 }
 
 impl OutputPaths {
-    // Go: outputpaths/outputpaths.go:25 (*OutputPaths).DeclarationFilePath
+    // Go: outputpaths/outputpaths.go:26 (*OutputPaths).DeclarationFilePath
     pub fn declaration_file_path(&self) -> &str {
         &self.declaration_file_path
     }
 
-    // Go: outputpaths/outputpaths.go:30 (*OutputPaths).JsFilePath
+    // Go: outputpaths/outputpaths.go:31 (*OutputPaths).JsFilePath
     pub fn js_file_path(&self) -> &str {
         &self.js_file_path
     }
 
-    // Go: outputpaths/outputpaths.go:34 (*OutputPaths).SourceMapFilePath
+    // Go: outputpaths/outputpaths.go:35 (*OutputPaths).SourceMapFilePath
     pub fn source_map_file_path(&self) -> &str {
         &self.source_map_file_path
     }
 
-    // Go: outputpaths/outputpaths.go:38 (*OutputPaths).DeclarationMapPath
+    // Go: outputpaths/outputpaths.go:39 (*OutputPaths).DeclarationMapPath
     pub fn declaration_map_path(&self) -> &str {
         &self.declaration_map_path
     }
 
-    // Go: outputpaths/outputpaths.go:42 (*OutputPaths).ExternalOutputFilePath (ts#64581)
+    // Go: outputpaths/outputpaths.go:43 (*OutputPaths).ExternalOutputFilePath (ts#64581)
     /// The runtime output of a content-mapped file whose extension a mapper
     /// rewrites. The mapper writes it, not the compiler.
     pub fn external_output_file_path(&self) -> &str {
@@ -65,7 +67,7 @@ impl crate::declarations::OutputPaths for OutputPaths {
     }
 }
 
-// Go: outputpaths/outputpaths.go:46 ForceEmitPaths
+// Go: outputpaths/outputpaths.go:47 ForceEmitPaths
 /// Output paths to compute even when the options turn that output off (#4699).
 /// The API emit and the builder signature emit set them.
 #[derive(Clone, Copy, Debug, Default)]
@@ -75,9 +77,9 @@ pub struct ForceEmitPaths {
     pub declaration_map: bool,
 }
 
-// Go: outputpaths/outputpaths.go:52 GetOutputPathsFor (ts#64581)
+// Go: outputpaths/outputpaths.go:53 GetOutputPathsFor (ts#64581)
 pub fn get_output_paths_for(
-    source_file: &ParsedSourceFile,
+    source_file: &SourceFile,
     options: &CompilerOptions,
     host: &dyn OutputPathsHost,
     force: ForceEmitPaths,
@@ -93,7 +95,7 @@ pub fn get_output_paths_for(
 }
 
 /// Go `GetOutputPathsFor` with the three source file fields it reads.
-/// Checker threads have no `ParsedSourceFile`, only the file name, the
+/// Checker threads have no `SourceFile`, only the file name, the
 /// script kind and the content mapper (Go `sourceFile.ContentMapper()`,
 /// "" when no content mapper made the file).
 pub fn get_output_paths_for_file(
@@ -149,23 +151,23 @@ pub fn get_output_paths_for_file(
     paths
 }
 
-// Go: outputpaths/outputpaths.go:78 ForEachEmittedFile (ts#64581)
+// Go: outputpaths/outputpaths.go:79 ForEachEmittedFile (ts#64581)
 /// Runs `action` on the output paths of each file of `source_files`, then on
 /// the external output path of each file of `external_output_source_files`
 /// that `source_files` does not have. Stops when `action` returns true.
-// PORT: Go keys `seen` by the `*ast.SourceFile` pointer: `Rc::as_ptr`.
+// PORT: Go keys `seen` by the `*ast.SourceFile` pointer: the SourceFile node.
 pub fn for_each_emitted_file(
     host: &dyn OutputPathsHost,
     options: &CompilerOptions,
-    mut action: impl FnMut(&OutputPaths, Option<&Rc<ParsedSourceFile>>) -> bool,
-    source_files: &[Rc<ParsedSourceFile>],
-    external_output_source_files: &[Rc<ParsedSourceFile>],
+    mut action: impl FnMut(&OutputPaths, Option<&Arc<SourceFile>>) -> bool,
+    source_files: &[Arc<SourceFile>],
+    external_output_source_files: &[Arc<SourceFile>],
     force_dts_emit: bool,
 ) -> bool {
-    let mut seen: FxHashSet<*const ParsedSourceFile> =
+    let mut seen: FxHashSet<Node> =
         FxHashSet::with_capacity_and_hasher(source_files.len(), Default::default());
     for source_file in source_files {
-        seen.insert(Rc::as_ptr(source_file));
+        seen.insert(source_file.root);
         // #4699: Go `ForceEmitPaths{Dts: forceDtsEmit}`.
         if action(
             &get_output_paths_for(
@@ -183,7 +185,7 @@ pub fn for_each_emitted_file(
         }
     }
     for source_file in external_output_source_files {
-        if seen.contains(&Rc::as_ptr(source_file)) {
+        if seen.contains(&source_file.root) {
             continue;
         }
         let paths = OutputPaths {
@@ -201,7 +203,7 @@ pub fn for_each_emitted_file(
     false
 }
 
-// Go: outputpaths/outputpaths.go:105 GetOutputJSFileName
+// Go: outputpaths/outputpaths.go:106 GetOutputJSFileName
 pub fn get_output_js_file_name(
     input_file_name: &str,
     options: &CompilerOptions,
@@ -228,17 +230,14 @@ pub fn get_output_js_file_name(
     String::new()
 }
 
-// Go: outputpaths/outputpaths.go:118 isContentMappedFileName (#4712)
+// Go: outputpaths/outputpaths.go:119 isContentMappedFileName (#4712)
 fn is_content_mapped_file_name(file_name: &str, host: &dyn OutputPathsHost) -> bool {
-    !get_longest_extension_from_path(
-        file_name,
-        &host.content_mapper_extensions(),
-        !host.use_case_sensitive_file_names(),
-    )
-    .is_empty()
+    !host
+        .content_mapper_extension_for_file_name(file_name)
+        .is_empty()
 }
 
-// Go: outputpaths/outputpaths.go:122 GetOutputJSFileNameWorker
+// Go: outputpaths/outputpaths.go:123 GetOutputJSFileNameWorker
 pub fn get_output_js_file_name_worker(
     input_file_name: &str,
     options: &CompilerOptions,
@@ -250,7 +249,7 @@ pub fn get_output_js_file_name_worker(
     )
 }
 
-// Go: outputpaths/outputpaths.go:127 GetOutputDeclarationFileNameWorker
+// Go: outputpaths/outputpaths.go:128 GetOutputDeclarationFileNameWorker
 pub fn get_output_declaration_file_name_worker(
     input_file_name: &str,
     options: &CompilerOptions,
@@ -260,14 +259,14 @@ pub fn get_output_declaration_file_name_worker(
     if dir.is_empty() {
         dir = options.out_dir.as_str();
     }
-    // #4712: Go `ChangeToDeclarationExtension`, not `ChangeExtension`.
-    change_to_declaration_extension(
+    change_to_declaration_extension_for_source(
         &get_output_path_without_changing_extension(input_file_name, dir, host),
+        input_file_name,
         host,
     )
 }
 
-// Go: outputpaths/outputpaths.go:136 GetExternalOutputFileName (ts#64581)
+// Go: outputpaths/outputpaths.go:137 GetExternalOutputFileName (ts#64581)
 /// The output path of a content-mapped file with its rewritten extension, or
 /// "" when no mapper rewrites its extension.
 pub fn get_external_output_file_name(
@@ -275,17 +274,16 @@ pub fn get_external_output_file_name(
     options: &CompilerOptions,
     host: &dyn OutputPathsHost,
 ) -> String {
+    let extension = host.content_mapper_extension_for_file_name(input_file_name);
+    if extension.is_empty() {
+        return String::new();
+    }
     let output_path =
         get_output_path_without_changing_extension(input_file_name, &options.out_dir, host);
-    rewrite_file_extension(
-        &output_path,
-        &host.content_mapper_extension_rewrites(),
-        host.use_case_sensitive_file_names(),
-    )
-    .unwrap_or_default()
+    rewrite_content_mapper_extension(&output_path, &extension, host).unwrap_or_default()
 }
 
-// Go: outputpaths/outputpaths.go:145 GetOutputExtension
+// Go: outputpaths/outputpaths.go:150 GetOutputExtension
 pub fn get_output_extension(file_name: &str, jsx: JsxEmit) -> &'static str {
     if file_extension_is(file_name, EXTENSION_JSON) {
         EXTENSION_JSON
@@ -303,7 +301,7 @@ pub fn get_output_extension(file_name: &str, jsx: JsxEmit) -> &'static str {
 }
 
 // Go: outputpaths/outputpaths.go:131 GetDeclarationEmitOutputFilePath (at 673a5f17d713;
-// ts#64159 renames it getDeclarationEmitOutputFilePathForFileName, outputpaths/outputpaths.go:164)
+// ts#64159 renames it getDeclarationEmitOutputFilePathForFileName, outputpaths/outputpaths.go:169)
 pub fn get_declaration_emit_output_file_path(
     file: &str,
     options: &CompilerOptions,
@@ -328,31 +326,48 @@ pub fn get_declaration_emit_output_file_path(
     } else {
         file.to_string()
     };
-    // #4712
-    change_to_declaration_extension(&path, host)
+    change_to_declaration_extension_for_source(&path, file, host)
 }
 
-// Go: outputpaths/outputpaths.go:186 ChangeToDeclarationExtension (#4712, ts#64581)
-/// A path whose extension a content mapper rewrites gets the declaration
-/// extension of its new extension. Another content mapper extension `.ext`
-/// becomes `.d.ext.ts`. Other paths get their declaration extension (Go
-/// `GetDeclarationEmitExtensionForPath`).
+// Go: outputpaths/outputpaths.go:192 ChangeToDeclarationExtension (#4712, ts#64581)
 pub fn change_to_declaration_extension(path: &str, host: &dyn OutputPathsHost) -> String {
-    if let Some(rewritten) = rewrite_file_extension(
-        path,
-        &host.content_mapper_extension_rewrites(),
-        host.use_case_sensitive_file_names(),
-    ) {
+    change_to_declaration_extension_for_source(path, path, host)
+}
+
+// Go: outputpaths/outputpaths.go:196 rewriteContentMapperExtension (ts#65047)
+fn rewrite_content_mapper_extension(
+    path: &str,
+    extension: &str,
+    host: &dyn OutputPathsHost,
+) -> Option<String> {
+    let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
+    let rewrites = host.content_mapper_extension_rewrites();
+    let rewrites = filter_extension_rewrites(&rewrites, extension, use_case_sensitive_file_names);
+    rewrite_file_extension(path, rewrites, use_case_sensitive_file_names)
+}
+
+// Go: outputpaths/outputpaths.go:201 changeToDeclarationExtensionForSource (ts#65047)
+/// `path`, the output path of `source` with its old extension, with the
+/// declaration extension. The extension of a content mapper that rewrites it
+/// becomes the declaration extension of its new extension. Another content
+/// mapper extension `.ext` becomes `.d.ext.ts`. Other paths get their
+/// declaration extension (Go `GetDeclarationEmitExtensionForPath`).
+fn change_to_declaration_extension_for_source(
+    path: &str,
+    source: &str,
+    host: &dyn OutputPathsHost,
+) -> String {
+    let extension = host.content_mapper_extension_for_file_name(source);
+    if extension.is_empty() {
+        return change_to_declaration_extension_unexported(path);
+    }
+    if let Some(rewritten) = rewrite_content_mapper_extension(path, &extension, host) {
         return change_to_declaration_extension_unexported(&rewritten);
     }
-    let extension = get_longest_extension_from_path(path, &host.content_mapper_extensions(), false);
-    if !extension.is_empty() {
-        return format!("{}.d{}.ts", remove_extension(path, &extension), extension);
-    }
-    change_to_declaration_extension_unexported(path)
+    replace_file_extension(path, &extension, &format!(".d{extension}.ts"))
 }
 
-// Go: outputpaths/outputpaths.go:196 changeToDeclarationExtension (ts#64581)
+// Go: outputpaths/outputpaths.go:212 changeToDeclarationExtension (ts#64581)
 // PORT: Go's private `changeToDeclarationExtension` has the snake name of
 // the exported one, so it gets the `_unexported` suffix.
 fn change_to_declaration_extension_unexported(path: &str) -> String {
@@ -371,7 +386,7 @@ fn change_to_declaration_extension_unexported(path: &str) -> String {
 }
 
 // Go: outputpaths/outputpaths.go:161 GetSourceFilePathInNewDir (at 673a5f17d713;
-// ts#64159 renames it GetSourceFileNameInNewDir, outputpaths/outputpaths.go:221)
+// ts#64159 renames it GetSourceFileNameInNewDir, outputpaths/outputpaths.go:237)
 // tsgo#4900: the same as the worker.
 pub fn get_source_file_path_in_new_dir(
     file_name: &str,
@@ -390,30 +405,27 @@ pub fn get_source_file_path_in_new_dir(
 }
 
 // Go: outputpaths/outputpaths.go:165 getOutputPathWithoutChangingExtension (at 673a5f17d713;
-// ts#64159 renames it getOutputFileNameWithoutChangingExtension, outputpaths/outputpaths.go:206)
+// ts#64159 renames it getOutputFileNameWithoutChangingExtension, outputpaths/outputpaths.go:222)
 fn get_output_path_without_changing_extension(
     input_file_name: &str,
     output_directory: &str,
     host: &dyn OutputPathsHost,
 ) -> String {
     if !output_directory.is_empty() {
-        return resolve_path(
-            output_directory,
-            &[&get_relative_path_from_directory(
-                &host.common_source_directory(),
-                input_file_name,
-                &ComparePathsOptions {
-                    use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
-                    current_directory: host.get_current_directory(),
-                },
-            )],
+        let relative_path = relative_path_from_directory(
+            &host.common_source_directory(),
+            input_file_name,
+            host.use_case_sensitive_file_names(),
         );
+        if let Some(relative_path) = relative_path {
+            return resolve_relative_file(output_directory, &relative_path);
+        }
     }
     input_file_name.to_string()
 }
 
 // Go: outputpaths/outputpaths.go:175 GetSourceFilePathInNewDirWorker (at 673a5f17d713;
-// ts#64159 merges it into GetSourceFileNameInNewDir, outputpaths/outputpaths.go:221)
+// ts#64159 merges it into GetSourceFileNameInNewDir, outputpaths/outputpaths.go:237)
 // tsgo#4900: `TrimFilePathPrefix` (in `relative_path_within_directory`) cuts
 // the common source directory by runes, not by its byte length.
 pub fn get_source_file_path_in_new_dir_worker(
@@ -437,13 +449,13 @@ pub fn get_source_file_path_in_new_dir_worker(
         &source_file_path,
         use_case_sensitive_file_names,
     ) {
-        Some(relative) => combine_paths(new_dir_path, &[&relative]),
+        Some(relative) => resolve_relative_file(new_dir_path, &relative),
         None => source_file_path,
     }
 }
 
 // Go: outputpaths/outputpaths.go:183 getOwnEmitOutputFilePath (at 673a5f17d713;
-// ts#64159 renames it getOwnEmitOutputFilePathForFileName, outputpaths/outputpaths.go:231)
+// ts#64159 renames it getOwnEmitOutputFilePathForFileName, outputpaths/outputpaths.go:247)
 fn get_own_emit_output_file_path(
     file_name: &str,
     options: &CompilerOptions,
@@ -466,7 +478,7 @@ fn get_own_emit_output_file_path(
     emit_output_file_path_without_extension + extension
 }
 
-// Go: outputpaths/outputpaths.go:246 GetSourceMapFilePath
+// Go: outputpaths/outputpaths.go:262 GetSourceMapFilePath
 pub fn get_source_map_file_path(js_file_path: &str, options: &CompilerOptions) -> String {
     if options.source_map.is_true() && !options.inline_source_map.is_true() {
         return format!("{js_file_path}.map");
@@ -474,7 +486,7 @@ pub fn get_source_map_file_path(js_file_path: &str, options: &CompilerOptions) -
     String::new()
 }
 
-// Go: outputpaths/outputpaths.go:253 GetBuildInfoFileName
+// Go: outputpaths/outputpaths.go:269 GetBuildInfoFileName
 // ts#64159: the output name comes from the config file name, and the
 // extension goes last, so an empty or dot stem ("c:/src/p/.json") keeps its
 // directory. A config file on another root than rootDir keeps its own name
@@ -497,8 +509,7 @@ pub fn get_build_info_file_name(options: &CompilerOptions, opts: &ComparePathsOp
                 config_file_name,
                 opts.use_case_sensitive_file_names,
             ) {
-                // Go: options.OutDir.ResolveRelativeFile(relativePath)
-                Some(relative_path) => resolve_path(&options.out_dir, &[&relative_path]),
+                Some(relative_path) => resolve_relative_file(&options.out_dir, &relative_path),
                 None => config_file_name.to_string(),
             }
         } else {
@@ -573,15 +584,11 @@ pub fn get_computed_common_source_directory(
     current_directory: &str,
     use_case_sensitive_file_names: bool,
 ) -> String {
-    let mut common_source_directory = compute_common_source_directory_of_filenames(
+    compute_common_source_directory_of_filenames(
         emitted_files,
         current_directory,
         use_case_sensitive_file_names,
-    );
-    if !common_source_directory.is_empty() {
-        common_source_directory = ensure_trailing_directory_separator(&common_source_directory);
-    }
-    common_source_directory
+    )
 }
 
 // Go: outputpaths/commonsourcedirectory.go:20 GetCommonSourceDirectory

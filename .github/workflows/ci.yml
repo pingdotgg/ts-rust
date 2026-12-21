@@ -54,9 +54,9 @@ jobs:
       - name: Generated AST files match the codegen
         run: |
           cargo run --locked --quiet -p ts_ast_codegen -- check crates/ts_goport/src/astdata/syntax_kind.rs
-          cargo run --locked --quiet -p ts_ast_codegen -- check-ast crates/ts_goport/src/astdata/ast_generated.rs
+          cargo run --locked --quiet -p ts_ast_codegen -- check-ast crates/ts_goport/src/ast/ast_generated.rs
       # The packages of the revision quality step (candidate.sh): 0 warnings.
-      - run: cargo clippy --locked -p ts_goport -p goport_core -p goport_util -p goport_lsproto --all-targets -- -D warnings
+      - run: cargo clippy --locked -p ts_goport -p goport_core -p goport_util -p goport_lsproto -p goport_packed -p goport_cell --all-targets -- -D warnings
 
   test:
     name: test (${{ matrix.runner }})
@@ -87,16 +87,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # main's Go pin is the saved state's batch.upstreamPin.to. UPSTREAM.json "current" can be an older
-      # pin until the default pin switch (AGENTS.md, "Pin").
+      # The Go version that this tree follows: `target` of UPSTREAM.json.
       - name: Resolve the Go pin
         id: pin
         run: |
-          key=$(jq -r '.batch.upstreamPin.to // empty' docs/typechecker-state/current.json)
           # Windows has python, not python3.
           py=python3
           [[ $RUNNER_OS != Windows ]] || py=python
-          "$py" scripts/upstream/pin.py show ${key:+"$key"} > "$RUNNER_TEMP/pin.json"
+          "$py" scripts/upstream/pin.py show target > "$RUNNER_TEMP/pin.json"
           jq -r '"repo=\(.repo)", "commit=\(.commit)", "subdir=\(.subdir // "")"' "$RUNNER_TEMP/pin.json" >> "$GITHUB_OUTPUT"
       - name: Check out the pinned Go source
         uses: actions/checkout@v5
@@ -125,6 +123,18 @@ jobs:
           curl -sSfL "$url" | tar xz -C go-pin/node_modules/typescript --strip-components=1
           jq -r .version go-pin/node_modules/typescript/package.json
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      # In the shipped tsc a panic that leaves a drop ends the process (crates/ts_goport/scripts/build-release.sh). One runner
+      # builds the tests in that way, so that a test finds such a panic. The std needs the flag too.
+      - name: End at a panic that leaves a drop
+        if: matrix.runner == 'blacksmith-16vcpu-ubuntu-2404'
+        run: |
+          rustup component add rust-src
+          {
+            echo "RUSTC_BOOTSTRAP=1"
+            echo "CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu"
+            echo "CARGO_UNSTABLE_BUILD_STD=std,panic_unwind,test"
+            echo "RUSTFLAGS=$RUSTFLAGS -Zpanic-in-drop=abort"
+          } >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -163,11 +173,14 @@ jobs:
         env:
           SUBDIR: ${{ steps.pin.outputs.subdir }}
         run: |
-          (cd "go-pin${SUBDIR:+/$SUBDIR}" && GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/go/tsc.exe" ./cmd/tsc)
+          # The version of the npm package, as ours has it: Go's build sets it with this flag too.
+          npm=$(jq -r .npm "$RUNNER_TEMP/pin.json" | tr -d '\r')
+          (cd "go-pin${SUBDIR:+/$SUBDIR}" && export GOWORK=off CGO_ENABLED=0 &&
+            go build -trimpath -ldflags "-X $(go list ./internal/core).version=$npm" -o "$RUNNER_TEMP/go/tsc.exe" ./cmd/tsc)
           cargo build --release --locked -p ts_goport --bin tsgo
           scripts/goport/win-go-compare.sh target/release/tsgo.exe "$RUNNER_TEMP/go/tsc.exe" "$RUNNER_TEMP/win-go"
-      # Intel Macs: the release ships an x86_64-apple-darwin tsc (release.yml builds it on an Intel
-      # runner). A cross check of the tsc here finds compile errors in its cfg paths on each PR.
+      # Intel Macs: the release ships an x86_64-apple-darwin tsc (release.yml builds it on an arm64
+      # Mac). A cross check of the tsc here finds compile errors in its cfg paths on each PR.
       - name: Check x86_64-apple-darwin
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
@@ -202,6 +215,12 @@ jobs:
       - name: Package tests
         working-directory: npm/wasm
         run: npm test
+      # The same with the settings that ship: the size profile, its own toolchain and wasm-opt.
+      - name: Build the module that ships
+        run: scripts/wasm/build.sh
+      - name: Package tests of the module that ships
+        working-directory: npm/wasm
+        run: npm test
       # The wasm-only Rust tests, in Node: release_checker in crates/ts_wasm, and the WASI case
       # probe of goport_util's osvfs.rs (#89). The probe keeps its first answer, so its second test
       # runs alone (--ignored).
@@ -213,13 +232,12 @@ jobs:
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: node ${{ github.workspace }}/scripts/wasm/test-runner.mjs
       # clippy for wasm32, where the wasm-gated code lives (the lint job builds the host target only):
-      # ts_wasm with its wasm-only tests and allocator, and the crates that it builds, without their
-      # default features, as ts_wasm builds them. ts_goport's tests/ are native only (they run tsgo),
-      # so ts_goport takes its lib, bins and examples, then its unit tests (--profile test). The
+      # ts_wasm with its wasm-only tests and allocator, and the crates that it builds. ts_goport's
+      # tests/ are native only (they run tsgo), so ts_goport takes its lib, bins and examples, then its unit tests (--profile test). The
       # goport crates allow clippy::all and pedantic at their roots, so for them this step checks
       # rustc warnings and the workspace lints; full clippy applies to ts_wasm.
       - name: clippy wasm32
         run: |
-          cargo clippy --locked --target wasm32-wasip1 --no-default-features -p ts_wasm -p goport_core -p goport_util -p goport_lsproto --all-targets -- -D warnings
-          cargo clippy --locked --target wasm32-wasip1 --no-default-features -p ts_goport --lib --bins --examples -- -D warnings
-          cargo clippy --locked --target wasm32-wasip1 --no-default-features -p ts_goport --lib --profile test -- -D warnings
+          cargo clippy --locked --target wasm32-wasip1 -p ts_wasm -p goport_core -p goport_util -p goport_lsproto -p goport_packed --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-wasip1 -p ts_goport --lib --bins --examples -- -D warnings
+          cargo clippy --locked --target wasm32-wasip1 -p ts_goport --lib --profile test -- -D warnings

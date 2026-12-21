@@ -1,6 +1,6 @@
 {
     "name": "ts-rust-wasm",
-    "version": "7.0.0-dev",
+    "version": "7.2.0-dev",
     "description": "The ts-rust TypeScript compiler and type checker (a Rust port of typescript-go) as WebAssembly",
     "license": "MIT AND Apache-2.0",
     "repository": {
@@ -26,6 +26,7 @@
         "tsc-wasm": "./bin/tsc-wasm.js"
     },
     "files": [
+        "NOTICE.txt",
         "bin/tsc-wasm.js",
         "browser.js",
         "core.d.ts",

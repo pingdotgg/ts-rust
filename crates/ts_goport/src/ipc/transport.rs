@@ -11,9 +11,10 @@
 use crate::ipc::prelude::*;
 
 use crate::gostd::{GoError, errors};
+use goport_cell::once::LazyLock;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// Go `io.ReadWriteCloser` for an API connection.
 pub trait ReadWriteCloser: Send + Sync {
@@ -92,6 +93,10 @@ pub struct PipeTransport {
     listener: Box<dyn NetListener>,
     // ts#64818
     cleanup: Option<PipeCleanup>,
+    /// PORT: not in Go. A second `close` waits for the first one, so the
+    /// directory of the socket is gone when the API server ends at a signal
+    /// (`api/server.rs` `close_at_end`).
+    closing: Mutex<()>,
 }
 
 // Go: ipc/transport.go:26 NewPipeTransport (ts#64818)
@@ -100,14 +105,22 @@ pub struct PipeTransport {
 // On Windows, path is the named pipe path.
 pub fn new_pipe_transport(path: &str) -> Result<PipeTransport, GoError> {
     let (listener, cleanup) = new_pipe_listener(path)?;
-    Ok(PipeTransport { listener, cleanup })
+    Ok(PipeTransport {
+        listener,
+        cleanup,
+        closing: Mutex::new(()),
+    })
 }
 
 // Go: ipc/transport.go:38 NewPrivatePipeTransport (ts#64818)
 // NewPrivatePipeTransport creates a transport at a private, generated path.
 pub fn new_private_pipe_transport(name: &str) -> Result<PipeTransport, GoError> {
     let (listener, cleanup) = new_private_pipe_listener(name)?;
-    Ok(PipeTransport { listener, cleanup })
+    Ok(PipeTransport {
+        listener,
+        cleanup,
+        closing: Mutex::new(()),
+    })
 }
 
 // PORT: the Go methods are also inherent methods, so callers need not
@@ -124,6 +137,7 @@ impl PipeTransport {
     // The cleanup runs only on the first close: a later close fails with
     // `net.ErrClosed` and leaves what another transport made at the path.
     pub fn close(&self) -> Result<(), GoError> {
+        let _closing = lock(&self.closing);
         let close_err = self.listener.close().err();
         let Some(cleanup) = &self.cleanup else {
             return close_err.map_or(Ok(()), Err);
@@ -626,7 +640,7 @@ mod tests {
     // descriptor closes when the read ends (the writer then gets EPIPE).
     #[test]
     fn stdio_close_does_not_wait_for_a_read() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         use std::time::Duration;
 
         // A child that another test spawns would keep the read end open.

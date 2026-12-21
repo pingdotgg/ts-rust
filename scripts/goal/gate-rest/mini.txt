@@ -1,0 +1,132 @@
+A small repo for the stage build: six projects with the parts of TypeScript that the real repos do not use together.
+run.py writes the files below (`-- path --` starts a file; {BOM} and {CR} stand for these characters).
+-- package.json --
+{ "name": "mini", "private": true, "type": "module" }
+-- tsconfig.json --
+{
+  "files": [],
+  "references": [{ "path": "./core" }, { "path": "./util" }, { "path": "./app" }, { "path": "./globals" }, { "path": "./tests" }]
+}
+-- tsconfig.base.json --
+{
+  "compilerOptions": {
+    // a comment
+    "composite": true, "strict": true, "target": "es2022", "module": "nodenext", "declarationMap": true, "sourceMap": true,
+    "outDir": "${configDir}/out", "rootDir": "${configDir}/src", "lib": ["es2022"], "types": [], "resolveJsonModule": true,
+    "rewriteRelativeImportExtensions": true
+  },
+}
+-- core/package.json --
+{ "name": "@mini/core", "type": "module", "exports": { ".": { "types": "./out/index.d.ts", "default": "./out/index.js" }, "./*": "./out/*.js" } }
+-- core/tsconfig.json --
+{ "extends": "../tsconfig.base.json", "include": ["src", "src/data.json"] }
+-- core/src/index.ts --
+import data from "./data.json" with { type: "json" }
+import type { Shape } from "./shapes.ts"
+export * from "./shapes.ts"
+export { default as old } from "./old.cts"
+export { modern } from "./modern.mts"
+export enum Color { Red = 1, Green = Red << 2, Blue = "blue" }
+export const enum Size { Small = 1, Large = Small * 10 }
+export const unit: unique symbol = Symbol("unit")
+export type Name<T extends string> = `on${Capitalize<T>}`
+/** Kept in the declaration file. */
+export function parse(text: string): number
+export function parse(text: string, base: number): bigint
+export function parse(text: string, base = 10) { return base === 10 ? data.count : BigInt(text) }
+export const pick = (n: number) => n > 2 ? "big" as const : n > 1 ? { kind: "one" as const, n } : n === 0 ? undefined : [n, "x"] as const
+export abstract class Store<T extends object, K extends keyof T = keyof T> {
+  #items = new Map<K, T[K]>()
+  protected constructor(private readonly name: string, public tag?: Shape) {}
+  get(key: K) { return this.#items.get(key) }
+  set size(value: number) { void value }
+  get size(): number { return this.#items.size + this.name.length }
+  abstract load(): Promise<T>
+  static make = <U extends object>(value: U): Store<U> => new (class extends Store<U> { load() { return Promise.resolve(value) } })("made")
+}
+export namespace Store { export interface Options { deep: { list: readonly string[] } } }
+export default Store
+-- core/src/shapes.ts --
+export interface Circle { kind: "circle"; radius: number }
+export interface Square { kind: "square"; side: number; extra?: Record<string, Circle | undefined> }
+export type Shape = Circle | Square
+export type Partly<T> = { readonly [K in keyof T as K extends "kind" ? never : K]?: T[K] }
+export const area = (s: Shape) => s.kind === "circle" ? s.radius ** 2 * Math.PI : s.side ** 2
+export const keys = <T extends object>(value: T) => Object.keys(value) as (keyof T & string)[]
+export function isCircle(s: Shape): s is Circle { return s.kind === "circle" }
+-- core/src/data.json --
+{ "count": 3, "names": ["a", "b"], "deep": { "on": true, "none": null } }
+-- core/src/modern.mts --
+export const modern = async function* (n: number) { for (let i = 0; i < n; i++) yield { i, half: i / 2 } }
+-- core/src/old.cts --
+import shapes = require("./shapes.ts")
+const old = { area: shapes.area, when: new Date(0) }
+export = old
+-- util/tsconfig.json --
+{ "extends": "../tsconfig.base.json", "compilerOptions": { "allowJs": true, "checkJs": true }, "include": ["src"], "references": [{ "path": "../core" }] }
+-- util/src/format.js --
+import { area, Color } from "../../core/src/index.js"
+/** @typedef {{ label: string, color?: Color }} Options */
+/**
+ * @template {string} T
+ * @param {T} text
+ * @param {Options} [options]
+ */
+export function format(text, options = { label: "none" }) { return /** @type {const} */ ({ text, label: options.label, area: area({ kind: "circle", radius: 1 }) }) }
+export class Box { constructor() { this.value = /** @type {number | null} */ (null); this.other = 1 } }
+-- app/tsconfig.json --
+{
+  "extends": ["../tsconfig.base.json"],
+  "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "#jsx", "experimentalDecorators": true, "emitDecoratorMetadata": true, "tsBuildInfoFile": "./build.info", "noUnusedLocals": true, "allowJs": true },
+  "include": ["src/**/*"], "references": [{ "path": "../core" }, { "path": "../util" }]
+}
+-- app/package.json --
+{ "name": "app", "type": "module", "imports": { "#jsx/jsx-runtime": "./src/jsx.ts" } }
+-- app/src/jsx.ts --
+export namespace JSX { export interface Element { tag: string } export interface IntrinsicElements { row: { size?: number; children?: Element | Element[] }; cell: { text: string } } }
+export const jsx = (tag: string): JSX.Element => ({ tag })
+export const jsxs = jsx
+-- app/src/main.ts --
+import Store, { area, Color, parse, pick, Size, type Name, type Partly, type Square } from "../../core/src/index.js"
+import { format } from "../../util/src/format.js"
+import { größe } from "./größe.ts"
+import type {} from "./more.ts"
+export { view } from "./view.tsx"
+export const handlers: Record<Name<"open" | "close">, () => void> = { onOpen() {}, onClose() {} }
+export const picked = [pick(1), pick(3), parse("1"), parse("1", 2), Size.Large, Color.Red]
+export const store = Store.make({ a: 1, b: { c: "x" as "x" | "y" } })
+export const part: Partly<Square> = { side: 2 }
+export const text = format("hello", { label: String(area({ kind: "square", side: größe })), color: Color.Blue })
+export const added = (s: Square) => s.added
+-- app/src/more.ts --
+declare module "../../core/src/shapes.js" { interface Square { added?: { by: "app"; at: Date } } }
+export {}
+-- app/src/view.tsx --
+export const view = (n: number) => <row size={n}><cell text="ä" /><cell text={`${n}`} /></row>
+function log(target: object, key: string) { void target; void key }
+export class Panel { @log title: string = "x"; @log open(times: number, by?: Date): Promise<void> { void times; void by; return Promise.resolve() } }
+-- app/src/größe.ts --
+{BOM}// a file with a BOM, two kinds of line ends, and names outside of ASCII{CR}
+export const größe = 4{CR}
+export const 名前 = { "größe": größe, 値: "値" } as const
+-- globals/tsconfig.json --
+{ "compilerOptions": { "incremental": true, "outFile": null, "outDir": "out", "rootDir": ".", "strict": true, "target": "es2020", "lib": ["es2020", "dom"], "types": [], "declaration": true }, "files": ["b.ts"] }
+-- globals/a.ts --
+interface Window { gate: { on: boolean } }
+var gateGlobal = window.gate
+namespace Gate { export const a = 1 }
+-- globals/b.ts --
+/// <reference path="./a.ts" />
+namespace Gate { export const b = a + 1; export let on = gateGlobal.on }
+-- tests/tsconfig.json --
+{ "extends": "../tsconfig.base.json", "compilerOptions": { "noEmit": true, "rootDir": "..", "jsx": "preserve" }, "include": ["*.ts"], "references": [{ "path": "../app" }, { "path": "../core" }] }
+-- tests/main.ts --
+import type { Shape } from "@mini/core/shapes"
+import { picked, part, added } from "../app/src/main.js"
+import { isCircle, Store, unit } from "@mini/core"
+// @ts-expect-error: a string is no number
+export const wrong: number = String(picked.length)
+export const right = isCircle({ kind: "circle", radius: 1 }) ? part.side : added({ kind: "square", side: 1 })
+export const options: Store.Options = { deep: { list: ["a"] } }
+export const marked = { [unit]: 1 }
+export const shapes: Shape[] = [{ kind: "circle", radius: 2 }]

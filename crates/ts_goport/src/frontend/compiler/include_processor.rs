@@ -52,60 +52,74 @@ pub struct IncludeProcessor {
     /// `computed_diagnostics`. The checker threads set it
     /// (`GoSharedState::get_include_processor_diagnostics`), so it is shared.
     pub(crate) diagnostics_read: Arc<AtomicBool>,
-    /// True once the bind of this program ran (`program::bind_all`, through
-    /// `GoSharedState::mark_program_bound`). Until then the file format
-    /// lines read only the parse indicator (`redirect_and_implied_format`).
-    /// The bind runs on any thread, so it is shared. A clone (Go
-    /// `ReuseProgram`, a new program) starts with a new `false` flag.
-    pub(crate) program_bound: Arc<AtomicBool>,
     // PORT: Go nil `*ast.ObjectLiteralExpression` is `Node::NIL`.
     pub(crate) compiler_options_syntax: OnceCell<Node>,
 }
 
 /// Go `fileIncludeReasons`: the include reasons of each file, by path.
-// Go: includeprocessor.go:16 fileIncludeData: fileIncludeReasons
-// PORT: the order of an iteration of this map is not Go's. It depends on
-// the capacity and on the order of the inserts, and Go iterates a map in
-// random order. Since collect1 the capacity is Go's
-// (filesparser.go:355 getProcessedFiles: one entry per loaded file).
+// Go: includeprocessor.go:15 fileIncludeData: fileIncludeReasons
+// PORT: the order of an iteration of this map is not Go's, which is random.
 // No output depends on the order, because the program only looks reasons
 // up by path, as Go does:
-// - filesparser.go:598 addIncludeReason: the walk adds a reason;
-// - includeprocessor.go:66 addProcessingDiagnosticsForFileCasing: the
+// - filesparser.go:639 addIncludeReason: the walk adds a reason;
+// - includeprocessor.go:65 addProcessingDiagnosticsForFileCasing: the
 //   casing check;
-// - processingDiagnostic.go:102 createDiagnosticExplainingFile: the
+// - processingDiagnostic.go:70 createDiagnosticExplainingFile: the
 //   include details of a diagnostic;
-// - program.go:2167 ExplainFiles: `--explainFiles`.
+// - program.go:2404 ExplainFiles: `--explainFiles`.
 // So this type gives no iteration. Only tests take the whole map, through
 // `map_for_tests` (Go `GetIncludeReasons`, "Testing only"). The test
 // `whole_include_reasons_map_readers` fails when a new reader in `src`
 // takes it.
+// PERF: the walk only makes a list. A diagnostic or `--explainFiles` makes
+// the map.
 #[derive(Clone, Default)]
-pub struct FileIncludeReasons(FxHashMap<Path, Vec<Rc<FileIncludeReason>>>);
+pub struct FileIncludeReasons {
+    /// The path of a file and a reason, in the order of the walk.
+    list: Vec<(Path, FileIncludeReason)>,
+    by_path: OnceCell<FxHashMap<Path, Vec<Rc<FileIncludeReason>>>>,
+}
 
 impl FileIncludeReasons {
-    /// An empty map with room for `capacity` files.
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self(FxHashMap::with_capacity_and_hasher(
-            capacity,
-            Default::default(),
-        ))
+    /// No reasons, with room for `count`.
+    pub fn with_capacity(count: usize) -> Self {
+        FileIncludeReasons {
+            list: Vec::with_capacity(count),
+            by_path: OnceCell::new(),
+        }
+    }
+
+    /// Adds a reason of the file at `path`.
+    pub fn add(&mut self, path: &Path, reason: FileIncludeReason) {
+        // A casing diagnostic reads the map before the walk ends.
+        if let Some(by_path) = self.by_path.get_mut() {
+            let reasons = by_path.entry(path.clone()).or_default();
+            reasons.push(Rc::new(reason.clone()));
+        }
+        self.list.push((path.clone(), reason));
     }
 
     /// The reasons of the file at `path`.
     pub fn get(&self, path: &Path) -> Option<&Vec<Rc<FileIncludeReason>>> {
-        self.0.get(path)
-    }
-
-    /// Sets the reasons of the file at `path`.
-    pub fn insert(&mut self, path: Path, reasons: Vec<Rc<FileIncludeReason>>) {
-        self.0.insert(path, reasons);
+        self.map().get(path)
     }
 
     /// The whole map. For tests only: program code must not depend on its
     /// order (see the type).
     pub fn map_for_tests(&self) -> &FxHashMap<Path, Vec<Rc<FileIncludeReason>>> {
-        &self.0
+        self.map()
+    }
+
+    fn map(&self) -> &FxHashMap<Path, Vec<Rc<FileIncludeReason>>> {
+        self.by_path.get_or_init(|| {
+            let mut map: FxHashMap<Path, Vec<_>> = FxHashMap::default();
+            for (path, reason) in &self.list {
+                map.entry(path.clone())
+                    .or_default()
+                    .push(Rc::new(reason.clone()));
+            }
+            map
+        })
     }
 }
 
@@ -148,11 +162,9 @@ impl IncludeProcessor {
                 computed_diagnostics.add(d.to_diagnostic(p));
             }
             // PORT: Go map order is random here; the collection sorts later.
-            for resolutions in p.resolved_modules.values() {
-                for resolved_module in resolutions.values() {
-                    for diag in &resolved_module.resolution_diagnostics {
-                        computed_diagnostics.add(diag.clone());
-                    }
+            for resolved_module in p.noted_resolutions.iter() {
+                for diag in &resolved_module.resolution_diagnostics {
+                    computed_diagnostics.add(diag.clone());
                 }
             }
             for type_resolutions in p.type_resolutions_in_file.values() {
@@ -244,7 +256,7 @@ impl IncludeProcessor {
         *self.compiler_options_syntax.get_or_init(|| {
             if let Some(config_file) = &program.opts.config.config_file {
                 if let Some(compiler_options_property) =
-                    for_each_tsconfig_prop_array(config_file.source_file, "compilerOptions", Some)
+                    find_tsconfig_prop(config_file.source_file, "compilerOptions")
                     && compiler_options_property.initializer().is_some()
                     && is_object_literal_expression(compiler_options_property.initializer())
                 {
@@ -359,7 +371,7 @@ impl IncludeProcessor {
     ) -> Option<Vec<Diagnostic>> {
         // PORT: Go `file ast.HasFileName` is the redirect file or the source
         // file. Both are kept, and `file_name`/`path` read the one that is set.
-        let mut source_file: Option<Rc<ParsedSourceFile>> = None;
+        let mut source_file: Option<Arc<SourceFile>> = None;
         let redirects_file: Option<&RedirectsFile> = program
             .redirect_files_by_path
             .as_ref()
@@ -393,25 +405,13 @@ impl IncludeProcessor {
             ));
         }
 
-        // Go `ast.IsExternalOrCommonJSModule` reads the CommonJS indicator
-        // that the binder sets, so a file with only CommonJS syntax gets its
-        // line only when it is bound before this first (cached) call.
-        // PORT: Go gives a program a file that an earlier program bound only
-        // where the program binds all files before this read (plain
-        // `--watch`, `--incremental`, the LSP and the API). `tsc -b --watch`
-        // keeps a parse, with its bind, across programs
-        // (`BuildHost::watch_source_file`), where Go parses a `.ts` or `.js`
-        // file again for each program. So the bound indicator is read only
-        // after this program's bind (`program_bound`); before it, only the
-        // parse indicator, as Go reads a new, unbound file. The bind sets the
-        // indicator from the parse only, so a kept bind gives the same value
-        // as this program's bind would.
+        // Go `ast.IsExternalOrCommonJSModule`. The parser sets both
+        // indicators (ts#65073), so this can come before the bind.
         if let Some(source_file) = &source_file
             && (source_file.external_module_indicator.is_some()
-                || (self.program_bound.load(Ordering::Acquire)
-                    && super::program_new::is_external_or_common_js_module_of(source_file)))
+                || source_file.common_js_module_indicator().is_some())
         {
-            let meta_data = program.get_source_file_meta_data(&file.path());
+            let meta_data = program.get_source_file_meta_data(file.path());
             // ts#64159 (includeprocessor.go:168): the package.json name is
             // `PackageJsonDirectory.ResolveFile("package.json")`, so one in
             // the root is "/package.json" (N: "//package.json").
@@ -491,7 +491,9 @@ mod tests {
         assert_eq!(
             found,
             [
-                // Its unit test include_reason_diagnostics_are_program_local.
+                // Its unit tests include_reason_diagnostics_are_program_local
+                // and an_edit_keeps_a_program_with_synthetic_imports.
+                "frontend/compiler/file_loader.rs get_include_reasons",
                 "frontend/compiler/file_loader.rs get_include_reasons",
                 "frontend/compiler/file_loader.rs get_include_reasons",
                 // Program::get_include_reasons (Go "Testing only").

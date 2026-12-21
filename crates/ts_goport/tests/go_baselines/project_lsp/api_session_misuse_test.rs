@@ -21,20 +21,17 @@ use ts_goport::api::{
     GetTypeFromTypeNodeParams, GetTypePropertyParams, NodeHandle, ParseConfigFileParams,
     ParseJsonConfigFileContentParams, ReadConfigFileParams, SignatureToSignatureDeclarationParams,
     SnapshotID, SnapshotRequestChangesParams, SourceFileResponse, TranspileFromFileParams,
-    TypeToTypeNodeParams,
+    TranspileOptions, TranspileParams, TypeToTypeNodeParams,
 };
 use ts_goport::astdata::SyntaxKind;
-use ts_goport::flags::ScriptKind;
-use ts_goport::frontend::parser::{self, SourceFileParseOptions};
-use ts_goport::frontend::tspath::Path;
 use ts_goport::gostd::context::Context;
 use ts_goport::ls::lsutil;
 use ts_goport::lsp::lsproto;
 use ts_goport::options::Tristate;
+use ts_goport::project;
 use ts_goport::scanner_util::go_string_from_bytes;
-use ts_goport::{program, project};
 
-use super::api_util::{doc, nil_error};
+use super::api_util::{doc, nil_error, request_handle};
 use super::projecttestutil::{self, files};
 use super::requestfilesystem_test::{directories, files as request_files, listing};
 use super::util::{bg, uri};
@@ -48,7 +45,7 @@ struct Api {
     session: Rc<api::Session>,
     ctx: Context,
     snapshot: SnapshotID,
-    project: project::ID,
+    project: project::Handle,
 }
 
 impl Api {
@@ -75,7 +72,7 @@ impl Api {
             },
         ))
         .expect("a default project")
-        .id;
+        .handle;
         Self {
             project_session,
             session,
@@ -85,16 +82,24 @@ impl Api {
         }
     }
 
-    /// The handle of the SourceFile node of `file`: index 1 of its node
-    /// index table.
-    fn source_file_handle(file: &str) -> NodeHandle {
-        NodeHandle(format!("1.0.{file}"))
+    /// The request handle of the first node of `kind` in a.ts.
+    fn handle_of(&self, kind: SyntaxKind) -> NodeHandle {
+        let sd = nil_error(self.session.get_snapshot_data(self.snapshot));
+        let program = nil_error(sd.get_program(self.project));
+        let file = program.get_source_file(A_TS).expect("a.ts").root;
+        let table = api::encoder::get_node_index_table(file);
+        let node = table
+            .nodes
+            .iter()
+            .find(|node| node.is_some() && node.kind() == kind);
+        let node = node.unwrap_or_else(|| panic!("no {kind:?} in a.ts"));
+        request_handle(&api::node_handle_from(*node))
     }
 
     fn node_params(&self, location: NodeHandle) -> CheckerNodeParams {
         CheckerNodeParams {
             snapshot: self.snapshot,
-            project: self.project.clone(),
+            project: self.project,
             location,
         }
     }
@@ -144,7 +149,7 @@ impl Api {
             },
         ))
         .expect("a default project")
-        .id;
+        .handle;
         Self {
             project_session,
             session,
@@ -156,6 +161,7 @@ impl Api {
 }
 
 /// The text of the Go panic of `f`.
+#[track_caller]
 fn go_panic_text<R>(f: impl FnOnce() -> R) -> String {
     match std::panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(_) => panic!("no panic"),
@@ -181,13 +187,13 @@ fn signature_id_of_f(before: impl FnOnce(&Api)) -> String {
         &api.ctx,
         &GetSymbolAtPositionParams {
             snapshot: api.snapshot,
-            project: api.project.clone(),
+            project: api.project,
             file: doc(A_TS),
             position: A_TEXT.find("f(").expect("f") as u32,
         },
     ))
     .expect("the symbol f");
-    let declaration = f.declarations[0].clone();
+    let declaration = request_handle(&f.declarations[0]);
     let signature = nil_error(
         api.session
             .handle_get_signature_from_declaration(&api.ctx, &api.node_params(declaration)),
@@ -208,7 +214,7 @@ child_test! {
             let text = go_panic_text(|| {
                 api.session.handle_get_signature_from_declaration(
                     &api.ctx,
-                    &api.node_params(Api::source_file_handle(A_TS)),
+                    &api.node_params(api.handle_of(SyntaxKind::SourceFile)),
                 )
             });
             assert_eq!(text, NIL_DEREFERENCE);
@@ -220,8 +226,7 @@ child_test! {
 child_test! {
     // optapifuzz1 E2 (d026): from the SourceFile, Go's walk in
     // getConditionalFlowTypeOfType reads the nil parent of the SourceFile
-    // (checker.go:25493). The port's shortcut for a store with no
-    // conditional or mapped type skipped the walk and answered a type.
+    // (checker.go:25493).
     fn get_type_from_type_node_of_the_source_file() {
         let api = api_a();
         let text = go_panic_text(|| {
@@ -229,8 +234,8 @@ child_test! {
                 &api.ctx,
                 &GetTypeFromTypeNodeParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
-                    location: Api::source_file_handle(A_TS),
+                    project: api.project,
+                    location: api.handle_of(SyntaxKind::SourceFile),
                 },
             )
         });
@@ -273,7 +278,7 @@ child_test! {
             &api.ctx,
             &GetTypeAtPositionParams {
                 snapshot: api.snapshot,
-                project: api.project.clone(),
+                project: api.project,
                 file: doc(DTS),
                 position: 15,
             },
@@ -284,7 +289,7 @@ child_test! {
                 &api.ctx,
                 &TypeToTypeNodeParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
+                    project: api.project,
                     type_: t.id,
                     location: NodeHandle(String::new()),
                     flags: 0,
@@ -296,35 +301,13 @@ child_test! {
     }
 }
 
-/// The handle of the first node of `kind` in `A_TEXT`: its index in the
-/// node index table, which depends only on the tree.
-fn a_handle_of(kind: SyntaxKind) -> NodeHandle {
-    let file = Rc::new(parser::parse_source_file(
-        &SourceFileParseOptions {
-            file_name: "/index-table/a.ts".to_string(),
-            path: Path("/index-table/a.ts".to_string()),
-            ..Default::default()
-        },
-        A_TEXT,
-        ScriptKind::TS,
-    ));
-    program::note_parsed_source_file(&file);
-    let table = api::encoder::build_node_index_table(file.root);
-    let index = table
-        .nodes
-        .iter()
-        .position(|node| node.is_some() && node.kind() == kind)
-        .unwrap_or_else(|| panic!("no {kind:?} in A_TEXT"));
-    NodeHandle(format!("{index}.0.{A_TS}"))
-}
-
 impl Api {
     fn type_at(&self, position: u32) -> api::TypeID {
         nil_error(self.session.handle_get_type_at_position(
             &self.ctx,
             &GetTypeAtPositionParams {
                 snapshot: self.snapshot,
-                project: self.project.clone(),
+                project: self.project,
                 file: doc(A_TS),
                 position,
             },
@@ -338,7 +321,7 @@ impl Api {
             &self.ctx,
             &GetSymbolAtPositionParams {
                 snapshot: self.snapshot,
-                project: self.project.clone(),
+                project: self.project,
                 file: doc(A_TS),
                 position,
             },
@@ -349,10 +332,10 @@ impl Api {
 
 child_test! {
     // optapifuzz1 D: a type getter on the wrong type kind. A cast to a
-    // concrete struct (`t.data.(*ConditionalType)`, types.go:709-727) panics
-    // with Go's runtime text. A cast to an embedded struct returns nil, and
-    // the caller dereferences it (checker.go:22353 for getTypeArguments).
-    // The port panicked with its own text for both.
+    // concrete struct (`castType`, types.go:827) panics with Go's text. A
+    // cast to an embedded struct returns nil, and the caller dereferences it
+    // (checker.go:22353 for getTypeArguments). The port panicked with its own
+    // text for both.
     fn type_getters_on_the_wrong_type_kind() {
         let api = api_a();
         // The literal type `1` of `a`.
@@ -362,21 +345,18 @@ child_test! {
                 &api.ctx,
                 &GetTypePropertyParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
+                    project: api.project,
                     type_: t,
                 },
             )
         });
-        assert_eq!(
-            text,
-            "interface conversion: checker.TypeData is *checker.LiteralType, not *checker.ConditionalType"
-        );
+        assert_eq!(text, "Invalid type cast");
         let text = go_panic_text(|| {
             api.session.handle_get_type_arguments(
                 &api.ctx,
                 &CheckerTypeParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
+                    project: api.project,
                     type_: t,
                 },
             )
@@ -402,8 +382,8 @@ child_test! {
                 &api.ctx,
                 &GetContextualTypeParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
-                    location: Api::source_file_handle(A_TS),
+                    project: api.project,
+                    location: api.handle_of(SyntaxKind::SourceFile),
                 },
             )
         });
@@ -415,7 +395,7 @@ child_test! {
                 &api.ctx,
                 &CheckerSymbolParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
+                    project: api.project,
                     symbol: a.reference.clone(),
                 },
             )
@@ -427,8 +407,8 @@ child_test! {
                 &api.ctx,
                 &GetContextualTypeForArgumentParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
-                    location: a_handle_of(SyntaxKind::CallExpression),
+                    project: api.project,
+                    location: api.handle_of(SyntaxKind::CallExpression),
                     index: -1,
                 },
             )
@@ -440,7 +420,7 @@ child_test! {
                 &api.ctx,
                 &GetCompletionsAtPositionParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
+                    project: api.project,
                     file: doc(A_TS),
                     position: 1 << 31,
                     ..Default::default()
@@ -459,7 +439,7 @@ child_test! {
         let f = api.symbol_at(A_TEXT.find("f(").expect("f") as u32);
         let signature = nil_error(api.session.handle_get_signature_from_declaration(
             &api.ctx,
-            &api.node_params(f.declarations[0].clone()),
+            &api.node_params(request_handle(&f.declarations[0])),
         ))
         .expect("the signature of f");
         let text = go_panic_text(|| {
@@ -467,7 +447,7 @@ child_test! {
                 &api.ctx,
                 &SignatureToSignatureDeclarationParams {
                     snapshot: api.snapshot,
-                    project: api.project.clone(),
+                    project: api.project,
                     signature: signature.id,
                     kind: 99999,
                     location: NodeHandle(String::new()),
@@ -493,7 +473,7 @@ child_test! {
     // directory and kept the URL names.
     // api round 3: the listed child directories (requestfilesystem.go:172)
     // and the listing names (:501, :573, :579) resolve with
-    // `RootedDirectoryPath.ResolveDirectory` (rooted_path.go:784), which
+    // `RootedDirectoryPath.ResolveDirectory` (rooted_path.go:787), which
     // panics on a relative name with a query or fragment in a URL
     // directory (:791) and on a URL result with one (:803). The port
     // joined them with `combine_paths`.
@@ -512,7 +492,7 @@ child_test! {
                     &api.ctx,
                     &GetSymbolAtPositionParams {
                         snapshot: api.snapshot,
-                        project: api.project.clone(),
+                        project: api.project,
                         file,
                         position: 1,
                     },
@@ -525,7 +505,7 @@ child_test! {
                     &api.ctx,
                     &GetSourceFileParams {
                         snapshot: api.snapshot,
-                        project: api.project.clone(),
+                        project: api.project,
                         file,
                     },
                 )
@@ -730,12 +710,12 @@ child_test! {
 // it without the package.
 #[test]
 fn project_types_have_go_package_names() {
-    use ts_goport::frontend::json_ext::go_type_name;
+    use ts_goport::frontend::json_shape::{Json, Shaped, go_type};
     assert_eq!(
-        go_type_name::<project::SyntheticProjectID>(),
+        go_type(&<project::SyntheticProjectID as Shaped<Json>>::SHAPE),
         "project.SyntheticProjectID"
     );
-    assert_eq!(go_type_name::<project::ID>(), "project.ID");
+    assert_eq!(go_type(&<project::ID as Shaped<Json>>::SHAPE), "project.ID");
 }
 
 const B_TS: &str = "/home/projects/p/b.ts";
@@ -765,7 +745,7 @@ fn completions_panic_text(api: &Api, file: &str, position: u32, trigger: Option<
             &api.ctx,
             &GetCompletionsAtPositionParams {
                 snapshot: api.snapshot,
-                project: api.project.clone(),
+                project: api.project,
                 file: doc(file),
                 position,
                 trigger_character: trigger.map(str::to_string),
@@ -866,7 +846,7 @@ child_test! {
             &api.ctx,
             &GetSourceFileParams {
                 snapshot: api.snapshot,
-                project: api.project.clone(),
+                project: api.project,
                 file: doc(B_TS),
             },
         ))
@@ -899,7 +879,7 @@ child_test! {
             &api.ctx,
             &GetDiagnosticsParams {
                 snapshot: api.snapshot,
-                project: api.project.clone(),
+                project: api.project,
                 files: Some(vec![doc(B_JS)]),
             },
         ));
@@ -920,6 +900,28 @@ child_test! {
             })
             .collect();
         assert_eq!(found, [(45, 46, (1, 14), (1, 15))]);
+        api.close();
+    }
+}
+
+child_test! {
+    // PORT: no Go counterpart (the GC keeps the file of a diagnostic). A file
+    // that this process parsed before is freed with its last holder, so the
+    // output of a transpile keeps the file of its diagnostics. Without that
+    // the second call panicked.
+    fn a_second_transpile_of_a_file_reports_its_diagnostics() {
+        let api = api_a();
+        let params = TranspileParams {
+            input: "let a = ;".to_string(),
+            options: TranspileOptions {
+                report_diagnostics: true,
+                ..Default::default()
+            },
+        };
+        let first = nil_error(api.session.handle_transpile(&api.ctx, &params, false));
+        assert_eq!(first.diagnostics.len(), 1);
+        let second = nil_error(api.session.handle_transpile(&api.ctx, &params, false));
+        assert_eq!(second, first);
         api.close();
     }
 }

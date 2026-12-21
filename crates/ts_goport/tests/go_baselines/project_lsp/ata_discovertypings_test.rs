@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ts_goport::frontend::core_ext::TypeAcquisition;
 use ts_goport::frontend::semver;
@@ -29,7 +29,7 @@ fn typings_info(unresolved_imports: &[&str]) -> TypingsInfo {
             enable: Tristate::True,
             ..Default::default()
         })),
-        compiler_options: Some(Rc::new(CompilerOptions::default())),
+        compiler_options: Some(std::sync::Arc::new(CompilerOptions::default())),
         unresolved_imports: if unresolved_imports.is_empty() {
             None
         } else {
@@ -93,7 +93,7 @@ fn cache_entry(cache: &Cache, name: &str, location: &str, version: &str) {
     );
 }
 
-// Go: discovertypings_test.go:19 TestDiscoverTypings/should use mappings from safe list
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should use mappings from safe list
 #[test]
 fn should_use_mappings_from_safe_list() {
     let (cached_typing_paths, new_typing_names, files_to_watch) = discover(
@@ -116,7 +116,7 @@ fn should_use_mappings_from_safe_list() {
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:51 TestDiscoverTypings/should return node for core modules
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should return node for core modules
 #[test]
 fn should_return_node_for_core_modules() {
     let (cached_typing_paths, new_typing_names, files_to_watch) = discover(
@@ -131,7 +131,7 @@ fn should_return_node_for_core_modules() {
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:83 TestDiscoverTypings/should use cached locations
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should use cached locations
 #[test]
 fn should_use_cached_locations() {
     let cache = Cache::default();
@@ -158,7 +158,7 @@ fn should_use_cached_locations() {
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:125 TestDiscoverTypings/should gracefully handle packages that have been removed from the types-registry
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should gracefully handle packages that have been removed from the types-registry
 #[test]
 fn should_gracefully_handle_packages_that_have_been_removed_from_the_types_registry() {
     let cache = Cache::default();
@@ -180,7 +180,7 @@ fn should_gracefully_handle_packages_that_have_been_removed_from_the_types_regis
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:164 TestDiscoverTypings/should search only 2 levels deep
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should search only 2 levels deep
 #[test]
 fn should_search_only_2_levels_deep() {
     let (cached_typing_paths, new_typing_names, files_to_watch) = discover(
@@ -205,7 +205,7 @@ fn should_search_only_2_levels_deep() {
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:195 TestDiscoverTypings/should support scoped packages
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should support scoped packages
 #[test]
 fn should_support_scoped_packages() {
     let (cached_typing_paths, new_typing_names, files_to_watch) = discover(
@@ -226,7 +226,7 @@ fn should_support_scoped_packages() {
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:225 TestDiscoverTypings/should install expired typings
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should install expired typings
 #[test]
 fn should_install_expired_typings() {
     let cache = Cache::default();
@@ -260,7 +260,7 @@ fn should_install_expired_typings() {
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:272 TestDiscoverTypings/should install expired typings with prerelease version of tsserver
+// Go: discovertypings_test.go:18 TestDiscoverTypings/should install expired typings with prerelease version of tsserver
 #[test]
 fn should_install_expired_typings_with_prerelease_version_of_tsserver() {
     let cache = Cache::default();
@@ -287,7 +287,7 @@ fn should_install_expired_typings_with_prerelease_version_of_tsserver() {
     assert_eq!(files_to_watch, watch_dirs());
 }
 
-// Go: discovertypings_test.go:314 TestDiscoverTypings/prerelease typings are properly handled
+// Go: discovertypings_test.go:18 TestDiscoverTypings/prerelease typings are properly handled
 #[test]
 fn prerelease_typings_are_properly_handled() {
     let cache = Cache::default();

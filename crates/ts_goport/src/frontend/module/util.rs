@@ -1,7 +1,7 @@
 //! Port of module/util.go.
 
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: module/util.go:13 typeScriptVersion
 // PORT: Go package-level var is a `LazyLock`. It stays private, because
@@ -42,7 +42,7 @@ pub fn node_module_package_root_for_directory(resolved: &str) -> String {
 // the string is normalized first, as Go `ParseNodeModuleFromPath` did before
 // ts#64544.
 fn parse_node_module_package_root(path: &str, is_directory: bool) -> String {
-    let path = normalize_path(path);
+    let path = normalize_path_cow(path);
     let Some(idx) = path.rfind("/node_modules/") else {
         return String::new();
     };
@@ -162,13 +162,12 @@ pub fn compare_pattern_keys(a: &str, b: &str) -> i32 {
 // Returns a DiagnosticMessage if we won't include a resolved module due to its extension.
 // The DiagnosticMessage's parameters are the imported module name, and the filename it resolved to.
 // This returns a diagnostic even if the module will be an untyped module.
-// PORT: Go `*ast.SourceFile` is the loader's `ParsedSourceFile`. The only
-// caller runs during program construction, before `source_file_info` exists.
+// PORT: Go takes the `*ast.SourceFile` for its `IsDeclarationFile`.
 #[must_use]
 pub fn get_resolution_diagnostic(
     options: &CompilerOptions,
     resolved_module: &ResolvedModule,
-    file: &ParsedSourceFile,
+    is_declaration_file: bool,
 ) -> Option<&'static Message> {
     let need_jsx = || -> Option<&'static Message> {
         if options.jsx != JsxEmit::NONE {
@@ -197,7 +196,7 @@ pub fn get_resolution_diagnostic(
     };
 
     let need_allow_arbitrary_extensions = || -> Option<&'static Message> {
-        if file.is_declaration_file || options.allow_arbitrary_extensions.is_true() {
+        if is_declaration_file || options.allow_arbitrary_extensions.is_true() {
             return None;
         }
         Some(diag::Module_0_was_resolved_to_1_but_allowArbitraryExtensions_is_not_set)

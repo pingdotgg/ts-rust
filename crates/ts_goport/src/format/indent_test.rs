@@ -15,7 +15,7 @@ fn test_get_containing_list_named_imports() {
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         text,

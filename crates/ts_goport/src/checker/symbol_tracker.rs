@@ -68,8 +68,12 @@ impl SymbolTracker for SymbolTrackerImpl {
                     return true;
                 }
             }
+            if symbol.is_nil() {
+                // Go reads `symbol.flags`.
+                crate::core::go_nil_dereference_at(0x0);
+            }
             // Skip recording type parameters as they dont contribute to late painted statements
-            if !c.sym(symbol).flags.intersects(SymbolFlags::TYPE_PARAMETER) {
+            if !symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                 self.context()
                     .borrow_mut()
                     .tracked_symbols

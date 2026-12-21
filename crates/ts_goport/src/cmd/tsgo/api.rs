@@ -2,15 +2,14 @@
 
 use crate::cmd::tsgo::prelude::*;
 
-use crate::cmd::tsgo::main::{ErrorHandling, must_getwd, new_flag_set, notify_context};
+use crate::cmd::tsgo::main::{ErrorHandling, must_getwd, new_flag_set};
 use crate::contentmapper::{self, ProcessExitState};
 use crate::execute::tsc::stdio;
 use crate::frontend::bundled;
-use crate::gostd::context;
 use std::io::Write;
 use std::sync::Arc;
 
-// Go: cmd/tsc/api.go:19 apiFlags (tsgo#4712)
+// Go: cmd/tsc/api.go:17 apiFlags (tsgo#4712)
 struct ApiFlags {
     cwd: String,
     pipe_path: String,
@@ -22,7 +21,7 @@ struct ApiFlags {
     run_external_code: bool,
 }
 
-// Go: cmd/tsc/api.go:29 parseAPIFlags (tsgo#4712, ts#64818)
+// Go: cmd/tsc/api.go:27 parseAPIFlags (tsgo#4712, ts#64818)
 // PORT: Go `StringVar` and `BoolVar` write into `result` as the flags are
 // parsed. The port's flag set has only `String` and `Bool`, so the values
 // are read into the result after the parse. The flag order and texts are
@@ -89,8 +88,8 @@ impl contentmapper::Spawner for OsSystemSpawner {
     }
 }
 
-// Go: cmd/tsc/api.go:45 runAPI
-pub fn run_api(args: &[String]) -> i32 {
+// Go: cmd/tsc/api.go:43 runAPI
+pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
     let Ok(flags) = parse_api_flags(args) else {
         return 2;
     };
@@ -141,19 +140,14 @@ pub fn run_api(args: &[String]) -> i32 {
         options.pipe_path = flags.pipe_path;
     } else {
         // Go: os.Stdin and os.Stdout (see `execute::tsc::stdio`).
-        options.in_ = Some(Box::new(stdio::Stdin));
+        let done = ctx.done().expect("a context with a cancel");
+        options.in_ = Some(Box::new(stdio::CancelStdin::new(&done)));
         options.out = Some(Box::new(stdio::Stdout));
     }
 
     let mut s = crate::api::new_stdio_server(options);
 
-    // Go: ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-    let (ctx, stop) = notify_context(&context::background());
-
-    let result = s.run(&ctx);
-    // Go: defer stop()
-    stop();
-    if let Err(err) = result {
+    if let Err(err) = s.run(ctx) {
         let _ = writeln!(stdio::Stderr, "{}", err.error());
         return 1;
     }

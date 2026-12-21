@@ -30,6 +30,7 @@ pub const ENOENT: Errno = Errno(0x2);
 pub const EINTR: Errno = Errno(0x4);
 pub const EBADF: Errno = Errno(0x9);
 pub const EACCES: Errno = Errno(0xd);
+pub const EXDEV: Errno = Errno(0x12);
 pub const ENODEV: Errno = Errno(0x13);
 pub const ENOTDIR: Errno = Errno(0x14);
 pub const EINVAL: Errno = Errno(0x16);
@@ -306,7 +307,9 @@ pub fn io_error_text(err: &std::io::Error) -> String {
         .unwrap_or(&text);
     let mut chars = text.chars();
     match chars.next() {
-        Some(first) if cfg!(unix) => first.to_lowercase().chain(chars).collect(),
+        Some(first) if cfg!(unix) => std::iter::once(first.to_ascii_lowercase())
+            .chain(chars)
+            .collect(),
         _ => text.to_string(),
     }
 }

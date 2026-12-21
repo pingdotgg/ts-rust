@@ -2,443 +2,156 @@
 //! and their custom JSON (un)marshalers.
 //!
 //! PORT: Go uses JSON v2 reflection plus `MarshalJSON`/`UnmarshalJSON`
-//! methods. Here every type implements `MarshalerTo` and `UnmarshalerFrom`
-//! from `frontend/json.rs` by hand, in Go field order, so the output bytes
-//! match Go `json.Marshal`:
-//! - `omitzero` struct fields are skipped when zero. A Go `[]T` field with
-//!   `omitzero` is `Option<Vec<T>>`, because Go writes an empty non-nil
-//!   slice as `[]` and omits only a nil slice.
+//! methods. Here the reflected structs are tables (`json_struct!`) and the
+//! methods are `Custom` impls:
+//! - A Go `[]T` field with `omitzero` is `Option<Vec<T>>`, because Go writes
+//!   an empty non-nil slice as `[]` and omits only a nil slice.
 //! - Go `[]*T` elements that are JSON `null` become nil pointers in Go. The
 //!   Rust elements are values, so a `null` element is an unmarshal error
 //!   (the reader then returns no buildinfo). Go writes such an element only
 //!   in `emitDiagnosticsPerFile` (`BuildInfoDiagnosticsOfFilePtr`).
-//! - Go `int` is `i32` (PORTING.md). Integers are read like the v2 int
-//!   arshaler: digits only, no fraction or exponent.
+//! - Go `int` is `i32` (PORTING.md).
+//! - Many values have more than one JSON form. A Go `UnmarshalJSON` tries
+//!   to decode one form after the other. The forms start with different
+//!   characters, so a `read` here takes the form of the first character, and
+//!   reads the value once. It starts from the zero value of the type, as
+//!   each element of a Go slice does.
+//! - No one sees the text of an error (`parse_build_info` gives no build
+//!   info then, as Go's `ReadBuildInfo`), so there is one: `invalid`.
 
 use super::hash::*;
 use crate::contentmapper;
+use crate::frontend::json::append_json_quote;
+use crate::frontend::json_ext::{JsonValue, append_int};
+use crate::frontend::json_shape::{self, Custom, Json, OMIT_ZERO};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
+use goport_cell::shape::{Mut, Ref};
+use goport_util::json_struct;
 // `vfs::FileInfo` is also in the frontend prelude.
 use super::hash::FileInfo;
 
-// ---------------------------------------------------------------------------
-// JSON helpers (Go JSON v2 default arshalers for the kinds used here).
-// ---------------------------------------------------------------------------
-
-fn json_error(message: impl Into<String>) -> JsonError {
-    JsonError {
-        message: message.into(),
-    }
+/// The error of a value that has no valid form (see the module doc).
+#[cold]
+fn invalid() -> JsonError {
+    JsonError::new("invalid build info")
 }
 
-// Go v2 int arshaler: null gives 0, a number must be an integer in range,
-// any other kind is an error after the value is read.
-fn unmarshal_int(dec: &mut JsonDecoder<'_>) -> Result<i64, JsonError> {
-    match dec.peek_kind() {
-        b'n' => {
-            dec.read_token()?;
-            Ok(0)
-        }
-        b'0' => {
-            // PERF: the number text is borrowed (`read_token_ref`).
-            let JsonTokenRef::Number(raw) = dec.read_token_ref()? else {
-                unreachable!("peeked a number")
-            };
-            parse_go_int(raw)
-        }
-        _ => {
-            dec.skip_value()?;
-            Err(json_error("cannot unmarshal JSON value into Go int"))
-        }
-    }
-}
-
-// Go v2 `jsonwire.ParseUint` with a sign: digits only, range of int64.
-fn parse_go_int(raw: &str) -> Result<i64, JsonError> {
-    let (neg, digits) = match raw.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, raw),
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(json_error(format!(
-            "cannot unmarshal JSON number {raw} into Go int: invalid syntax"
-        )));
-    }
-    let magnitude: u64 = digits.parse().map_err(|_| {
-        json_error(format!(
-            "cannot unmarshal JSON number {raw} into Go int: value out of range"
-        ))
-    })?;
-    let max_int = 1u64 << 63;
-    if (neg && magnitude > max_int) || (!neg && magnitude > max_int - 1) {
-        return Err(json_error(format!(
-            "cannot unmarshal JSON number {raw} into Go int: value out of range"
-        )));
-    }
-    Ok(if neg {
-        (magnitude as i64).wrapping_neg()
-    } else {
-        magnitude as i64
-    })
-}
-
-fn unmarshal_i32(dec: &mut JsonDecoder<'_>) -> Result<i32, JsonError> {
-    // PORT: Go `int` is 64 bits; the Rust port uses `i32`.
-    Ok(unmarshal_int(dec)? as i32)
-}
-
-fn unmarshal_string(dec: &mut JsonDecoder<'_>) -> Result<String, JsonError> {
-    let mut s = String::new();
-    json_unmarshal_decode(dec, &mut s)?;
-    Ok(s)
-}
-
-fn unmarshal_bool(dec: &mut JsonDecoder<'_>) -> Result<bool, JsonError> {
-    let mut b = false;
-    json_unmarshal_decode(dec, &mut b)?;
-    Ok(b)
-}
-
-// Go v2 slice arshaler: null gives a nil slice (`None`), an array gives a
-// non-nil slice, any other kind is an error.
-fn unmarshal_slice<T>(
+/// Reads an array and gives its length: `read` reads each element, and gets
+/// its index.
+fn read_array(
     dec: &mut JsonDecoder<'_>,
-    mut elem: impl FnMut(&mut JsonDecoder<'_>) -> Result<T, JsonError>,
-) -> Result<Option<Vec<T>>, JsonError> {
-    match dec.peek_kind() {
-        b'n' => {
-            dec.read_token()?;
-            Ok(None)
-        }
-        b'[' => {
-            dec.read_token()?;
-            let mut out = Vec::new();
-            while dec.peek_kind() != b']' {
-                out.push(elem(dec)?);
-            }
-            dec.read_token()?;
-            Ok(Some(out))
-        }
-        _ => {
-            dec.skip_value()?;
-            Err(json_error("cannot unmarshal JSON value into Go slice"))
-        }
-    }
-}
-
-// Unmarshal one element of a Go `[]*T` slice.
-fn unmarshal_elem<T: UnmarshalerFrom + Default>(dec: &mut JsonDecoder<'_>) -> Result<T, JsonError> {
-    if dec.peek_kind() == b'n' {
-        dec.read_token()?;
-        return Err(json_error("PORT: null element for a Go pointer"));
-    }
-    let mut v = T::default();
-    json_unmarshal_decode(dec, &mut v)?;
-    Ok(v)
-}
-
-// Go v2 struct arshaler over a JSON object. `field` returns false for an
-// unknown member name, which is skipped (v2 does not reject unknown
-// members by default). Null leaves the zero value.
-fn unmarshal_object(
-    dec: &mut JsonDecoder<'_>,
-    mut field: impl FnMut(&str, &mut JsonDecoder<'_>) -> Result<bool, JsonError>,
-) -> Result<(), JsonError> {
-    match dec.peek_kind() {
-        b'n' => {
-            dec.read_token()?;
-            Ok(())
-        }
-        b'{' => {
-            dec.read_token()?;
-            while dec.peek_kind() != b'}' {
-                // PERF: the name is borrowed when it can be (`read_token_ref`).
-                let JsonTokenRef::String(name) = dec.read_token_ref()? else {
-                    return Err(json_error("invalid object member name"));
-                };
-                if !field(&name, dec)? {
-                    dec.skip_value()?;
-                }
-            }
-            dec.read_token()?;
-            Ok(())
-        }
-        _ => {
-            dec.skip_value()?;
-            Err(json_error("cannot unmarshal JSON value into Go struct"))
-        }
-    }
-}
-
-// Go `json.Unmarshal(data, &v)` for the nested calls inside the Go
-// `UnmarshalJSON` methods.
-fn unmarshal_bytes<T: UnmarshalerFrom + Default>(data: &[u8]) -> Result<T, JsonError> {
-    let mut v = T::default();
-    json_unmarshal(data, &mut v, &[])?;
-    Ok(v)
-}
-
-// Go `json.Unmarshal` into a value read by a closure.
-fn unmarshal_bytes_with<T>(
-    data: &[u8],
-    read: impl FnOnce(&mut JsonDecoder<'_>) -> Result<T, JsonError>,
-) -> Result<T, JsonError> {
-    let mut dec = JsonDecoder::new(data, JsonOptions::default());
-    let v = read(&mut dec)?;
-    dec.check_eof()?;
-    Ok(v)
-}
-
-// Go v2 `[N]int` arshaler: exactly N elements.
-fn unmarshal_int_array<const N: usize>(dec: &mut JsonDecoder<'_>) -> Result<[i32; N], JsonError> {
-    let mut out = [0i32; N];
-    match dec.peek_kind() {
-        b'n' => {
-            dec.read_token()?;
-            Ok(out)
-        }
-        b'[' => {
-            dec.read_token()?;
-            let mut i = 0;
-            while dec.peek_kind() != b']' {
-                if i >= N {
-                    return Err(json_error("too many array elements"));
-                }
-                out[i] = unmarshal_i32(dec)?;
-                i += 1;
-            }
-            dec.read_token()?;
-            if i < N {
-                return Err(json_error("too few array elements"));
-            }
-            Ok(out)
-        }
-        _ => {
-            dec.skip_value()?;
-            Err(json_error("cannot unmarshal JSON value into Go array"))
-        }
-    }
-}
-
-// Go v2 `any` arshaler: null, bool, float64, string, []any and
-// map[string]any.
-// PORT: Go `map[string]any` does not keep member order; the Rust map keeps
-// the input order.
-fn unmarshal_any(dec: &mut JsonDecoder<'_>) -> Result<CompilerOptionsValue, JsonError> {
-    match dec.peek_kind() {
-        b'n' => {
-            dec.read_token()?;
-            Ok(CompilerOptionsValue::Nil)
-        }
-        b't' | b'f' => Ok(CompilerOptionsValue::Bool(unmarshal_bool(dec)?)),
-        b'"' => Ok(CompilerOptionsValue::String(unmarshal_string(dec)?)),
-        b'0' => {
-            let mut f = 0.0f64;
-            json_unmarshal_decode(dec, &mut f)?;
-            Ok(CompilerOptionsValue::Number(f))
-        }
-        b'[' => Ok(CompilerOptionsValue::List(
-            unmarshal_slice(dec, unmarshal_any)?.unwrap_or_default(),
-        )),
-        b'{' => {
-            dec.read_token()?;
-            let mut map = IndexMap::new();
-            while dec.peek_kind() != b'}' {
-                let key = unmarshal_string(dec)?;
-                let value = unmarshal_any(dec)?;
-                map.insert(key, value);
-            }
-            dec.read_token()?;
-            Ok(CompilerOptionsValue::Map(map))
-        }
-        _ => {
-            dec.skip_value()?;
-            Err(json_error("invalid JSON value"))
-        }
-    }
-}
-
-// Go `collections.OrderedMap[string, any].UnmarshalJSONFrom`. A pointer
-// field that is JSON null stays nil.
-fn unmarshal_options(
-    dec: &mut JsonDecoder<'_>,
-) -> Result<Option<IndexMap<String, CompilerOptionsValue>>, JsonError> {
-    let token = dec.read_token()?;
-    if token.kind() == b'n' {
-        return Ok(None);
-    }
-    if token.kind() != b'{' {
-        return Err(json_error(
-            "cannot unmarshal non-object JSON value into Map",
-        ));
-    }
-    let mut map = IndexMap::new();
-    while dec.peek_kind() != b'}' {
-        let key = unmarshal_string(dec)?;
-        let value = unmarshal_any(dec)?;
-        map.insert(key, value);
+    read: &mut dyn FnMut(&mut JsonDecoder<'_>, usize) -> Result<(), JsonError>,
+) -> Result<usize, JsonError> {
+    if dec.peek_kind() != b'[' {
+        return Err(invalid());
     }
     dec.read_token()?;
-    Ok(Some(map))
-}
-
-fn marshal_int(enc: &mut String, v: i64) {
-    enc.push_str(&v.to_string());
-}
-
-// Go v2 float64 marshaler (`jsonwire.AppendFloat`): ECMA-262 number
-// formatting, except that -0 is "-0".
-fn marshal_float(enc: &mut String, v: f64) -> Result<(), JsonError> {
-    if !v.is_finite() {
-        return Err(json_error(format!("unsupported value: {v}")));
+    let mut len = 0;
+    while dec.peek_kind() != b']' {
+        read(dec, len)?;
+        len += 1;
     }
-    if v == 0.0 && v.is_sign_negative() {
-        enc.push_str("-0");
-    } else {
-        enc.push_str(&crate::jsnum::Number::from(v).to_string());
-    }
-    Ok(())
+    dec.read_token()?;
+    Ok(len)
 }
 
-// Go v2 marshaler for the `any` values stored in `BuildInfo.Options`: the
-// values read back from JSON, and the typed `core.CompilerOptions` field
-// values that `snapshotToBuildInfo` stores.
-pub fn marshal_any(enc: &mut String, v: &CompilerOptionsValue) -> Result<(), JsonError> {
-    match v {
-        CompilerOptionsValue::Nil | CompilerOptionsValue::IntPtr(None) => enc.push_str("null"),
-        CompilerOptionsValue::Bool(b) => b.marshal_json_to(enc)?,
-        CompilerOptionsValue::Int(i) | CompilerOptionsValue::IntPtr(Some(i)) => {
-            marshal_int(enc, i64::from(*i));
-        }
-        CompilerOptionsValue::Number(f) => marshal_float(enc, *f)?,
-        CompilerOptionsValue::String(s) => s.marshal_json_to(enc)?,
-        // Go v2 struct arshaler: `diagnostics.Message` has only unexported
-        // fields and no `json` tags, so marshaling it fails with
-        // `errNoExportedFields` (go-json-experiment fields.go:77).
-        // PORT: v2 also names the JSON pointer and picks "cannot" or
-        // "unable to" at random; this text has neither (see json.rs).
-        CompilerOptionsValue::Message(_) => {
-            return Err(json_error(
-                "json: cannot marshal from Go diagnostics.Message: Go struct has no exported fields",
-            ));
-        }
-        // Go: core/tristate.go:54 MarshalJSON
-        CompilerOptionsValue::Tristate(t) => {
-            enc.push_str(std::str::from_utf8(t.marshal_json()).expect("ascii"));
-        }
-        CompilerOptionsValue::ScriptTarget(k) => marshal_int(enc, i64::from(k.0)),
-        CompilerOptionsValue::ModuleKind(k) => marshal_int(enc, i64::from(k.0)),
-        CompilerOptionsValue::ModuleResolutionKind(k) => marshal_int(enc, i64::from(k.0)),
-        CompilerOptionsValue::ModuleDetectionKind(k) => marshal_int(enc, i64::from(k.0)),
-        CompilerOptionsValue::JsxEmit(k) => marshal_int(enc, i64::from(k.0)),
-        CompilerOptionsValue::NewLineKind(k) => marshal_int(enc, i64::from(k.0)),
-        CompilerOptionsValue::List(list) => {
-            enc.push('[');
-            for (i, item) in list.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
+/// Go `[2]int`, for two ids.
+fn read_pair(
+    dec: &mut JsonDecoder<'_>,
+    a: &mut BuildInfoFileId,
+    b: &mut BuildInfoFileId,
+) -> Result<(), JsonError> {
+    let len = read_array(dec, &mut |dec, i| match i {
+        0 => a.read(dec),
+        1 => b.read(dec),
+        _ => Err(invalid()),
+    })?;
+    if len == 2 { Ok(()) } else { Err(invalid()) }
+}
+
+fn write_pair(enc: &mut String, a: i32, b: i64) {
+    enc.push('[');
+    append_int(enc, i64::from(a));
+    enc.push(',');
+    append_int(enc, b);
+    enc.push(']');
+}
+
+/// The `any` values of `BuildInfo.Options`: the values read back from JSON
+/// (null, bool, float64, string, []any and map[string]any), and the typed
+/// `core.CompilerOptions` field values that `snapshotToBuildInfo` stores.
+// PORT: a Go `map[string]any` does not keep member order; the Rust map keeps
+// the input order.
+impl Custom<Json> for CompilerOptionsValue {
+    const NAME: &'static str = "interface {}";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        json_shape::write(
+            match self {
+                CompilerOptionsValue::Nil => Ref::new(&None::<bool>),
+                CompilerOptionsValue::Bool(v) => Ref::new(v),
+                CompilerOptionsValue::Int(v) => Ref::new(v),
+                CompilerOptionsValue::IntPtr(v) => Ref::new(v),
+                CompilerOptionsValue::Number(v) => Ref::new(v),
+                CompilerOptionsValue::String(v) => Ref::new(v),
+                // Go v2 struct arshaler: `diagnostics.Message` has only
+                // unexported fields and no `json` tags, so marshaling it fails
+                // with `errNoExportedFields` (go-json-experiment fields.go:77).
+                // PORT: v2 also names the JSON pointer and picks "cannot" or
+                // "unable to" at random; this text has neither (see json.rs).
+                CompilerOptionsValue::Message(_) => {
+                    return Err(JsonError::new(
+                        "json: cannot marshal from Go diagnostics.Message: Go struct has no exported fields",
+                    ));
                 }
-                marshal_any(enc, item)?;
-            }
-            enc.push(']');
-        }
-        // PORT: Go writes a `map[string]any` (`GoMap`) in map order, which is
-        // random without `Deterministic` (go1.27.1 encoding/json/v2
-        // arshal_any.go:142 marshalObjectAny); the port writes the input
-        // order.
-        CompilerOptionsValue::Map(map) | CompilerOptionsValue::GoMap(map) => {
-            enc.push('{');
-            for (i, (k, item)) in map.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
+                CompilerOptionsValue::Tristate(v) => Ref::new(v),
+                CompilerOptionsValue::ScriptTarget(v) => Ref::new(v),
+                CompilerOptionsValue::ModuleKind(v) => Ref::new(v),
+                CompilerOptionsValue::ModuleResolutionKind(v) => Ref::new(v),
+                CompilerOptionsValue::ModuleDetectionKind(v) => Ref::new(v),
+                CompilerOptionsValue::JsxEmit(v) => Ref::new(v),
+                CompilerOptionsValue::NewLineKind(v) => Ref::new(v),
+                CompilerOptionsValue::List(v) => Ref::new(v),
+                // PORT: Go writes a `map[string]any` (`GoMap`) in map order,
+                // which is random without `Deterministic` (go1.27.1
+                // encoding/json/v2 arshal_any.go:142 marshalObjectAny); the
+                // port writes the input order.
+                CompilerOptionsValue::Map(v) | CompilerOptionsValue::GoMap(v) => Ref::new(v),
+                CompilerOptionsValue::StringList(v) => Ref::new(v),
+                // Go v2 writes a nil slice as `[]`.
+                CompilerOptionsValue::NilList => Ref::new(const { &Vec::<bool>::new() }),
+                CompilerOptionsValue::Paths(v) => Ref::new(v),
+                CompilerOptionsValue::EmptyStruct => {
+                    enc.push_str("{}");
+                    return Ok(());
                 }
-                k.marshal_json_to(enc)?;
-                enc.push(':');
-                marshal_any(enc, item)?;
-            }
-            enc.push('}');
-        }
-        CompilerOptionsValue::StringList(list) => list.marshal_json_to(enc)?,
-        // Go v2 writes a nil slice as `[]`.
-        CompilerOptionsValue::NilList => enc.push_str("[]"),
-        // Go `*collections.OrderedMap[string, []string]`: nil is null, and a
-        // nil `[]string` value is `[]`.
-        CompilerOptionsValue::Paths(None) => enc.push_str("null"),
-        CompilerOptionsValue::Paths(Some(map)) => {
-            enc.push('{');
-            for (i, (k, item)) in map.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
-                }
-                k.marshal_json_to(enc)?;
-                enc.push(':');
-                item.as_deref().unwrap_or_default().marshal_json_to(enc)?;
-            }
-            enc.push('}');
-        }
-        CompilerOptionsValue::EmptyStruct => enc.push_str("{}"),
-    }
-    Ok(())
-}
-
-// Writes the members of a Go struct in field order.
-struct ObjectWriter<'a> {
-    enc: &'a mut String,
-    first: bool,
-}
-
-impl<'a> ObjectWriter<'a> {
-    fn new(enc: &'a mut String) -> ObjectWriter<'a> {
-        enc.push('{');
-        ObjectWriter { enc, first: true }
+            },
+            enc,
+        )
     }
 
-    fn name(&mut self, name: &str) -> &mut String {
-        if !self.first {
-            self.enc.push(',');
-        }
-        self.first = false;
-        self.enc.push('"');
-        self.enc.push_str(name);
-        self.enc.push_str("\":");
-        self.enc
-    }
-
-    fn bool_omitzero(&mut self, name: &str, v: bool) {
-        if v {
-            self.name(name).push_str("true");
-        }
-    }
-
-    fn int_omitzero(&mut self, name: &str, v: i64) {
-        if v != 0 {
-            marshal_int(self.name(name), v);
-        }
-    }
-
-    fn string_omitzero(&mut self, name: &str, v: &str) -> Result<(), JsonError> {
-        if !v.is_empty() {
-            v.marshal_json_to(self.name(name))?;
-        }
-        Ok(())
-    }
-
-    fn slice_omitzero<T: MarshalerTo>(
-        &mut self,
-        name: &str,
-        v: Option<&Vec<T>>,
-    ) -> Result<(), JsonError> {
-        if let Some(v) = v {
-            v.marshal_json_to(self.name(name))?;
-        }
-        Ok(())
-    }
-
-    fn end(self) {
-        self.enc.push('}');
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        *self = match dec.peek_kind() {
+            b'n' => CompilerOptionsValue::Nil,
+            b't' | b'f' => CompilerOptionsValue::Bool(false),
+            b'"' => CompilerOptionsValue::String(String::new()),
+            b'0' => CompilerOptionsValue::Number(0.0),
+            b'[' => CompilerOptionsValue::List(Vec::new()),
+            _ => CompilerOptionsValue::Map(IndexMap::new()),
+        };
+        let v = match self {
+            CompilerOptionsValue::Bool(v) => Mut::new(v),
+            CompilerOptionsValue::String(v) => Mut::new(v),
+            CompilerOptionsValue::Number(v) => Mut::new(v),
+            CompilerOptionsValue::List(v) => Mut::new(v),
+            CompilerOptionsValue::Map(v) => Mut::new(v),
+            _ => return dec.skip_value(),
+        };
+        json_shape::read(v, dec)
     }
 }
+goport_cell::shape_custom!(Json, CompilerOptionsValue);
 
 // ---------------------------------------------------------------------------
 // buildInfo.go
@@ -452,19 +165,27 @@ pub struct BuildInfoFileId(pub i32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BuildInfoFileIdListId(pub i32);
 
-impl UnmarshalerFrom for BuildInfoFileId {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_i32(dec)?;
-        Ok(())
-    }
-}
+impl Custom<Json> for BuildInfoFileId {
+    const NAME: &'static str = "incremental.BuildInfoFileId";
 
-impl MarshalerTo for BuildInfoFileId {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        marshal_int(enc, i64::from(self.0));
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        append_int(enc, i64::from(self.0));
         Ok(())
     }
+
+    // PORT: Go `int` is 64 bits; the port keeps the low 32.
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let mut id = 0i64;
+        id.unmarshal_json_from(dec)?;
+        self.0 = id as i32;
+        Ok(())
+    }
+
+    fn is_zero(&self) -> bool {
+        self.0 == 0
+    }
 }
+goport_cell::shape_custom!(Json, BuildInfoFileId);
 
 // Go: incremental/buildInfo.go:37 BuildInfoRoot
 // buildInfoRoot is
@@ -481,366 +202,178 @@ pub struct BuildInfoRoot {
     pub non_incremental: String, // Root of a non incremental program
 }
 
-impl MarshalerTo for BuildInfoRoot {
+impl Custom<Json> for BuildInfoRoot {
+    const NAME: &'static str = "incremental.BuildInfoRoot";
+
     // Go: incremental/buildInfo.go:43 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        if self.start.0 != 0 {
-            if self.end.0 != 0 {
-                vec![self.start, self.end].marshal_json_to(enc)
-            } else {
-                self.start.marshal_json_to(enc)
-            }
-        } else {
-            self.non_incremental.marshal_json_to(enc)
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        match (self.start.0, self.end.0) {
+            (0, _) => append_json_quote(enc, &self.non_incremental),
+            (start, 0) => append_int(enc, i64::from(start)),
+            (start, end) => write_pair(enc, start, i64::from(end)),
         }
+        Ok(())
     }
-}
 
-impl UnmarshalerFrom for BuildInfoRoot {
     // Go: incremental/buildInfo.go:55 UnmarshalJSON
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
-        }
-        let data = dec.read_value()?;
-        match unmarshal_bytes_with(data, unmarshal_int_array::<2>) {
-            Err(_) => match unmarshal_bytes_with(data, unmarshal_i32) {
-                Err(_) => match unmarshal_bytes::<String>(data) {
-                    Err(_) => Err(json_error(format!(
-                        "invalid BuildInfoRoot: {}",
-                        String::from_utf8_lossy(data)
-                    ))),
-                    Ok(name) => {
-                        *self = BuildInfoRoot {
-                            non_incremental: name,
-                            ..Default::default()
-                        };
-                        Ok(())
-                    }
-                },
-                Ok(start) => {
-                    *self = BuildInfoRoot {
-                        start: BuildInfoFileId(start),
-                        ..Default::default()
-                    };
-                    Ok(())
-                }
-            },
-            Ok(start_and_end) => {
-                *self = BuildInfoRoot {
-                    start: BuildInfoFileId(start_and_end[0]),
-                    end: BuildInfoFileId(start_and_end[1]),
-                    non_incremental: String::new(),
-                };
-                Ok(())
-            }
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        match dec.peek_kind() {
+            b'[' => read_pair(dec, &mut self.start, &mut self.end),
+            b'0' => self.start.read(dec),
+            b'"' => self.non_incremental.unmarshal_json_from(dec),
+            // Go keeps a nil element of the list. Here it is a root without
+            // a file.
+            b'n' => dec.skip_value(),
+            _ => Err(invalid()),
         }
     }
 }
+goport_cell::shape_custom!(Json, BuildInfoRoot);
 
-// Go: incremental/buildInfo.go:81 buildInfoFileInfoNoSignature
+// Go: incremental/buildInfo.go:98 BuildInfoFileInfo, with
+// incremental/buildInfo.go:81 buildInfoFileInfoNoSignature and
+// incremental/buildInfo.go:91 buildInfoFileInfoWithSignature
+/// The JSON of a `FileInfo`:
+/// - the signature alone, when it is the version and the other members have
+///   their usual values (Go `signature`)
+/// - an object with `"noSignature":true`, when there is no signature (Go
+///   `noSignature`)
+/// - an object (Go `fileInfo`), with the member `signature` only when it is
+///   not the version
+///
+/// PORT: Go keeps the form that it read. `None` is the form `""`: Go reads
+/// it as a `BuildInfoFileInfo` with only nil parts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BuildInfoFileInfoNoSignature {
-    pub version: String,
-    pub no_signature: bool,
-    pub affects_global_scope: bool,
-    pub implied_node_format: ResolutionMode,
-}
+pub struct BuildInfoFileInfo(Option<FileInfo>);
 
-impl MarshalerTo for BuildInfoFileInfoNoSignature {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let mut w = ObjectWriter::new(enc);
-        w.string_omitzero("version", &self.version)?;
-        w.bool_omitzero("noSignature", self.no_signature);
-        w.bool_omitzero("affectsGlobalScope", self.affects_global_scope);
-        w.int_omitzero("impliedNodeFormat", i64::from(self.implied_node_format.0));
-        w.end();
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for BuildInfoFileInfoNoSignature {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_object(dec, |name, dec| {
-            match name {
-                "version" => self.version = unmarshal_string(dec)?,
-                "noSignature" => self.no_signature = unmarshal_bool(dec)?,
-                "affectsGlobalScope" => self.affects_global_scope = unmarshal_bool(dec)?,
-                "impliedNodeFormat" => self.implied_node_format = ModuleKind(unmarshal_i32(dec)?),
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })
-    }
-}
-
-// Go: incremental/buildInfo.go:91 buildInfoFileInfoWithSignature
-//
-//	 Signature is
-//		 - undefined if FileInfo.version === FileInfo.signature
-//		 - string actual signature
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BuildInfoFileInfoWithSignature {
-    pub version: String,
-    pub signature: String,
-    pub affects_global_scope: bool,
-    pub implied_node_format: ResolutionMode,
-}
-
-impl MarshalerTo for BuildInfoFileInfoWithSignature {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let mut w = ObjectWriter::new(enc);
-        w.string_omitzero("version", &self.version)?;
-        w.string_omitzero("signature", &self.signature)?;
-        w.bool_omitzero("affectsGlobalScope", self.affects_global_scope);
-        w.int_omitzero("impliedNodeFormat", i64::from(self.implied_node_format.0));
-        w.end();
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for BuildInfoFileInfoWithSignature {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_object(dec, |name, dec| {
-            match name {
-                "version" => self.version = unmarshal_string(dec)?,
-                "signature" => self.signature = unmarshal_string(dec)?,
-                "affectsGlobalScope" => self.affects_global_scope = unmarshal_bool(dec)?,
-                "impliedNodeFormat" => self.implied_node_format = ModuleKind(unmarshal_i32(dec)?),
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })
-    }
-}
-
-/// PORT: not in Go (perf). The members of both object forms of a
-/// `BuildInfoFileInfo`, decoded in one pass. When this decode succeeds,
-/// the Go decodes of `buildInfoFileInfoNoSignature` and
-/// `buildInfoFileInfoWithSignature` succeed too: each reads a subset of
-/// these members with the same decoders and skips the rest, and the value
-/// is valid JSON with no duplicate names. So the result is the one of
-/// Go's `UnmarshalJSON` for an object.
+/// The members of the two object forms of a `BuildInfoFileInfo`. Go decodes
+/// the object once for each form, and each form skips the member that it
+/// does not know. So the value of `signature` is read only when the form has
+/// it.
 #[derive(Default)]
 struct BuildInfoFileInfoMembers {
     version: String,
-    signature: String,
-    no_signature: bool,
+    signature: JsonValue,
+    no_signature: JsonValue,
     affects_global_scope: bool,
     implied_node_format: ResolutionMode,
 }
 
-impl BuildInfoFileInfoMembers {
-    /// The `BuildInfoFileInfo` of the object `data`, or `None` when the
-    /// one-pass decode fails.
-    fn decode(data: &[u8]) -> Option<BuildInfoFileInfo> {
-        let members = unmarshal_bytes::<BuildInfoFileInfoMembers>(data).ok()?;
-        Some(if members.no_signature {
-            BuildInfoFileInfo {
-                no_signature: Some(BuildInfoFileInfoNoSignature {
-                    version: members.version,
-                    no_signature: true,
-                    affects_global_scope: members.affects_global_scope,
-                    implied_node_format: members.implied_node_format,
-                }),
-                ..Default::default()
-            }
-        } else {
-            BuildInfoFileInfo {
-                file_info: Some(BuildInfoFileInfoWithSignature {
-                    version: members.version,
-                    signature: members.signature,
-                    affects_global_scope: members.affects_global_scope,
-                    implied_node_format: members.implied_node_format,
-                }),
-                ..Default::default()
-            }
-        })
-    }
-}
-
-impl UnmarshalerFrom for BuildInfoFileInfoMembers {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_object(dec, |name, dec| {
-            match name {
-                "version" => self.version = unmarshal_string(dec)?,
-                "signature" => self.signature = unmarshal_string(dec)?,
-                "noSignature" => self.no_signature = unmarshal_bool(dec)?,
-                "affectsGlobalScope" => self.affects_global_scope = unmarshal_bool(dec)?,
-                "impliedNodeFormat" => self.implied_node_format = ModuleKind(unmarshal_i32(dec)?),
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })
-    }
-}
-
-// Go: incremental/buildInfo.go:98 BuildInfoFileInfo
-// PORT: Go unexported fields are plain `pub` fields. Go nil pointers are
-// `None`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BuildInfoFileInfo {
-    pub signature: String,
-    pub no_signature: Option<BuildInfoFileInfoNoSignature>,
-    pub file_info: Option<BuildInfoFileInfoWithSignature>,
-}
-
-// Go: incremental/buildInfo.go:104 newBuildInfoFileInfo
-#[must_use]
-pub fn new_build_info_file_info(file_info: &FileInfo) -> BuildInfoFileInfo {
-    if file_info.version == file_info.signature {
-        if !file_info.affects_global_scope
-            && file_info.implied_node_format == RESOLUTION_MODE_COMMON_JS
-        {
-            return BuildInfoFileInfo {
-                signature: file_info.signature.clone(),
-                ..Default::default()
-            };
-        }
-    } else if file_info.signature.is_empty() {
-        return BuildInfoFileInfo {
-            no_signature: Some(BuildInfoFileInfoNoSignature {
-                version: file_info.version.clone(),
-                no_signature: true,
-                affects_global_scope: file_info.affects_global_scope,
-                implied_node_format: file_info.implied_node_format,
-            }),
-            ..Default::default()
-        };
-    }
-    BuildInfoFileInfo {
-        file_info: Some(BuildInfoFileInfoWithSignature {
-            version: file_info.version.clone(),
-            signature: if file_info.signature == file_info.version {
-                String::new()
-            } else {
-                file_info.signature.clone()
-            },
-            affects_global_scope: file_info.affects_global_scope,
-            implied_node_format: file_info.implied_node_format,
-        }),
-        ..Default::default()
-    }
-}
+json_struct!("incremental" BuildInfoFileInfoMembers {
+    version: "version" omitzero,
+    signature: "signature" omitzero,
+    no_signature: "noSignature" omitzero,
+    affects_global_scope: "affectsGlobalScope" omitzero,
+    implied_node_format: "impliedNodeFormat" omitzero goint,
+});
 
 impl BuildInfoFileInfo {
+    // Go: incremental/buildInfo.go:104 newBuildInfoFileInfo
+    #[must_use]
+    pub fn new(file_info: &FileInfo) -> Self {
+        BuildInfoFileInfo(Some(file_info.clone()))
+    }
+
     // Go: incremental/buildInfo.go:125 GetFileInfo
     // PORT: the Go nil receiver check is the caller's `Option`.
     #[must_use]
-    pub fn get_file_info(&self) -> FileInfo {
-        if !self.signature.is_empty() {
-            return FileInfo {
-                version: self.signature.clone(),
-                signature: self.signature.clone(),
-                implied_node_format: RESOLUTION_MODE_COMMON_JS,
-                ..Default::default()
-            };
-        }
-        if let Some(no_signature) = &self.no_signature {
-            return FileInfo {
-                version: no_signature.version.clone(),
-                affects_global_scope: no_signature.affects_global_scope,
-                implied_node_format: no_signature.implied_node_format,
-                ..Default::default()
-            };
-        }
-        let file_info = self
-            .file_info
-            .as_ref()
-            .expect("BuildInfoFileInfo has a fileInfo");
-        FileInfo {
-            version: file_info.version.clone(),
-            signature: if file_info.signature.is_empty() {
-                file_info.version.clone()
-            } else {
-                file_info.signature.clone()
-            },
-            affects_global_scope: file_info.affects_global_scope,
-            implied_node_format: file_info.implied_node_format,
+    pub fn get_file_info(&self) -> &FileInfo {
+        match &self.0 {
+            Some(file_info) => file_info,
+            // Go loads `b.fileInfo.signature` of a nil `fileInfo`.
+            None => crate::core::go_nil_dereference_at(0x18),
         }
     }
 
     // Go: incremental/buildInfo.go:151 HasSignature
+    /// True for the form that is the signature alone.
     #[must_use]
     pub fn has_signature(&self) -> bool {
-        !self.signature.is_empty()
+        self.0.as_ref().is_some_and(|info| {
+            info.version == info.signature
+                && !info.affects_global_scope
+                && info.implied_node_format == RESOLUTION_MODE_COMMON_JS
+        })
     }
 }
 
-impl MarshalerTo for BuildInfoFileInfo {
+impl Custom<Json> for BuildInfoFileInfo {
+    const NAME: &'static str = "incremental.BuildInfoFileInfo";
+
     // Go: incremental/buildInfo.go:155 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        if !self.signature.is_empty() {
-            return self.signature.marshal_json_to(enc);
-        }
-        if let Some(no_signature) = &self.no_signature {
-            return no_signature.marshal_json_to(enc);
-        }
-        match &self.file_info {
-            Some(file_info) => file_info.marshal_json_to(enc),
-            // Go `json.Marshal` of a nil pointer.
-            None => {
-                enc.push_str("null");
-                Ok(())
-            }
-        }
-    }
-}
-
-impl UnmarshalerFrom for BuildInfoFileInfo {
-    // Go: incremental/buildInfo.go:165 UnmarshalJSON
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
-        }
-        let data = dec.read_value()?;
-        // PORT: perf. An object decodes once into the members of both
-        // forms; Go decodes it up to three times. A value that fails
-        // here takes the Go path below.
-        if data.first() == Some(&b'{')
-            && let Some(file_info) = BuildInfoFileInfoMembers::decode(data)
-        {
-            *self = file_info;
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        let Some(info) = &self.0 else {
+            enc.push_str("null");
+            return Ok(());
+        };
+        if self.has_signature() {
+            append_json_quote(enc, &info.signature);
             return Ok(());
         }
-        match unmarshal_bytes::<String>(data) {
-            Err(_) => {
-                let no_signature = unmarshal_bytes::<BuildInfoFileInfoNoSignature>(data);
-                match no_signature {
-                    Ok(no_signature) if no_signature.no_signature => {
-                        *self = BuildInfoFileInfo {
-                            no_signature: Some(no_signature),
-                            ..Default::default()
-                        };
-                        Ok(())
+        let same = String::new();
+        let signature = if info.signature == info.version {
+            &same
+        } else {
+            &info.signature
+        };
+        json_shape::write_object(
+            enc,
+            &[
+                ("version", OMIT_ZERO, Ref::new(&info.version)),
+                ("signature", OMIT_ZERO, Ref::new(signature)),
+                (
+                    "noSignature",
+                    OMIT_ZERO,
+                    Ref::new(&info.signature.is_empty()),
+                ),
+                (
+                    "affectsGlobalScope",
+                    OMIT_ZERO,
+                    Ref::new(&info.affects_global_scope),
+                ),
+                (
+                    "impliedNodeFormat",
+                    OMIT_ZERO,
+                    Ref::new(&info.implied_node_format),
+                ),
+            ],
+        )
+    }
+
+    // Go: incremental/buildInfo.go:165 UnmarshalJSON
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let mut info = FileInfo::default();
+        match dec.peek_kind() {
+            b'"' => {
+                info.version.unmarshal_json_from(dec)?;
+                if info.version.is_empty() {
+                    return Ok(());
+                }
+                info.signature.clone_from(&info.version);
+                info.implied_node_format = RESOLUTION_MODE_COMMON_JS;
+            }
+            b'{' => {
+                let mut members = BuildInfoFileInfoMembers::default();
+                members.unmarshal_json_from(dec)?;
+                info.version = members.version;
+                info.affects_global_scope = members.affects_global_scope;
+                info.implied_node_format = members.implied_node_format;
+                if members.no_signature.0 != b"true" {
+                    if !members.signature.0.is_empty() {
+                        json_unmarshal(&members.signature.0, &mut info.signature, &[])?;
                     }
-                    _ => match unmarshal_bytes::<BuildInfoFileInfoWithSignature>(data) {
-                        Err(_) => Err(json_error(format!(
-                            "invalid BuildInfoFileInfo: {}",
-                            String::from_utf8_lossy(data)
-                        ))),
-                        Ok(file_info) => {
-                            *self = BuildInfoFileInfo {
-                                file_info: Some(file_info),
-                                ..Default::default()
-                            };
-                            Ok(())
-                        }
-                    },
+                    if info.signature.is_empty() {
+                        info.signature.clone_from(&info.version);
+                    }
                 }
             }
-            Ok(v_signature) => {
-                *self = BuildInfoFileInfo {
-                    signature: v_signature,
-                    ..Default::default()
-                };
-                Ok(())
-            }
+            _ => return Err(invalid()),
         }
+        self.0 = Some(info);
+        Ok(())
     }
 }
+goport_cell::shape_custom!(Json, BuildInfoFileInfo);
 
 // Go: incremental/buildInfo.go:184 BuildInfoReferenceMapEntry
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -849,45 +382,48 @@ pub struct BuildInfoReferenceMapEntry {
     pub file_id_list_id: BuildInfoFileIdListId,
 }
 
-impl MarshalerTo for BuildInfoReferenceMapEntry {
+impl Custom<Json> for BuildInfoReferenceMapEntry {
+    const NAME: &'static str = "incremental.BuildInfoReferenceMapEntry";
+
     // Go: incremental/buildInfo.go:189 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push('[');
-        marshal_int(enc, i64::from(self.file_id.0));
-        enc.push(',');
-        marshal_int(enc, i64::from(self.file_id_list_id.0));
-        enc.push(']');
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        write_pair(enc, self.file_id.0, i64::from(self.file_id_list_id.0));
         Ok(())
     }
-}
 
-impl UnmarshalerFrom for BuildInfoReferenceMapEntry {
     // Go: incremental/buildInfo.go:193 UnmarshalJSON
     // PORT: Go reads a `*[2]int`; null leaves it nil and then panics on the
     // index. The port returns an error instead.
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
-        }
-        let data = dec.read_value()?;
-        let v = unmarshal_bytes_with(data, unmarshal_int_array::<2>)?;
-        *self = BuildInfoReferenceMapEntry {
-            file_id: BuildInfoFileId(v[0]),
-            file_id_list_id: BuildInfoFileIdListId(v[1]),
-        };
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let mut list = BuildInfoFileId::default();
+        read_pair(dec, &mut self.file_id, &mut list)?;
+        self.file_id_list_id = BuildInfoFileIdListId(list.0);
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, BuildInfoReferenceMapEntry);
 
-// Go: incremental/buildInfo.go:205 BuildInfoDiagnostic
+// Go: incremental/buildInfo.go:205 BuildInfoDiagnostic and
+// incremental/snapshot.go:133 buildInfoDiagnosticWithFileName
 // PORT: Go `diagnostics.Category` (int32) is stored as `i32`, so the zero
 // value (`CategoryWarning`) is omitted like in Go. Go `diagnostics.Key` is
 // `String`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+// PORT: the two Go structs are the same but for `file`: a build info has the
+// file id, a snapshot has the path. One struct has both, so a list goes from
+// one to the other by a change of only that field
+// (`ToBuildInfo::to_build_info_diagnostics_from_file_name_diagnostics`,
+// `ToSnapshot::to_diagnostics_or_build_info_diagnostics_with_file_name`).
+// PORT: the Go slices are `Option`s, because the build info leaves out a nil
+// slice but writes an empty one (`omitzero`). A read empty list stays empty
+// in the snapshot (`core.Map`, buildinfotosnapshot.go:85 to :87), so it is
+// written again as `[]` (snapshottobuildinfo.go:140 to :142).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfoDiagnostic {
     // BuildInfoFileId if it is for a File thats other than its stored for
     pub file: BuildInfoFileId,
+    // filename if it is for a File thats other than its stored for
+    /// The path of `file`, in a snapshot.
+    pub file_path: Path,
     pub no_file: bool,
     pub pos: i32,
     pub end: i32,
@@ -905,137 +441,90 @@ pub struct BuildInfoDiagnostic {
     pub repopulate_info: Option<BuildInfoRepopulateInfo>,
 }
 
-impl MarshalerTo for BuildInfoDiagnostic {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let mut w = ObjectWriter::new(enc);
-        w.int_omitzero("file", i64::from(self.file.0));
-        w.bool_omitzero("noFile", self.no_file);
-        w.int_omitzero("pos", i64::from(self.pos));
-        w.int_omitzero("end", i64::from(self.end));
-        w.int_omitzero("code", i64::from(self.code));
-        w.int_omitzero("category", i64::from(self.category));
-        w.string_omitzero("source", &self.source)?;
-        w.string_omitzero("messageText", &self.message_text)?;
-        w.string_omitzero("messageKey", &self.message_key)?;
-        w.slice_omitzero("messageArgs", self.message_args.as_ref())?;
-        w.slice_omitzero("messageChain", self.message_chain.as_ref())?;
-        w.slice_omitzero("relatedInformation", self.related_information.as_ref())?;
-        w.bool_omitzero("reportsUnnecessary", self.reports_unnecessary);
-        w.bool_omitzero("reportsDeprecated", self.reports_deprecated);
-        w.bool_omitzero("skippedOnNoEmit", self.skipped_on_no_emit);
-        if let Some(info) = &self.repopulate_info {
-            info.marshal_json_to(w.name("repopulateInfo"))?;
-        }
-        w.end();
-        Ok(())
-    }
-}
+json_struct!("incremental" not_null BuildInfoDiagnostic {
+    file: "file" omitzero,
+    no_file: "noFile" omitzero,
+    pos: "pos" omitzero goint,
+    end: "end" omitzero goint,
+    code: "code" omitzero goint,
+    category: "category" omitzero goint,
+    source: "source" omitzero,
+    message_text: "messageText" omitzero,
+    message_key: "messageKey" omitzero,
+    message_args: "messageArgs" omitzero,
+    message_chain: "messageChain" omitzero,
+    related_information: "relatedInformation" omitzero,
+    reports_unnecessary: "reportsUnnecessary" omitzero,
+    reports_deprecated: "reportsDeprecated" omitzero,
+    skipped_on_no_emit: "skippedOnNoEmit" omitzero,
+    repopulate_info: "repopulateInfo" omitzero,
+} skip { file_path });
 
-impl UnmarshalerFrom for BuildInfoDiagnostic {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_object(dec, |name, dec| {
-            match name {
-                "file" => self.file = BuildInfoFileId(unmarshal_i32(dec)?),
-                "noFile" => self.no_file = unmarshal_bool(dec)?,
-                "pos" => self.pos = unmarshal_i32(dec)?,
-                "end" => self.end = unmarshal_i32(dec)?,
-                "code" => self.code = unmarshal_i32(dec)?,
-                "category" => self.category = unmarshal_i32(dec)?,
-                "source" => self.source = unmarshal_string(dec)?,
-                "messageText" => self.message_text = unmarshal_string(dec)?,
-                "messageKey" => self.message_key = unmarshal_string(dec)?,
-                "messageArgs" => self.message_args = unmarshal_slice(dec, unmarshal_string)?,
-                "messageChain" => self.message_chain = unmarshal_slice(dec, unmarshal_elem)?,
-                "relatedInformation" => {
-                    self.related_information = unmarshal_slice(dec, unmarshal_elem)?;
-                }
-                "reportsUnnecessary" => self.reports_unnecessary = unmarshal_bool(dec)?,
-                "reportsDeprecated" => self.reports_deprecated = unmarshal_bool(dec)?,
-                "skippedOnNoEmit" => self.skipped_on_no_emit = unmarshal_bool(dec)?,
-                "repopulateInfo" => {
-                    self.repopulate_info = if dec.peek_kind() == b'n' {
-                        dec.read_token()?;
-                        None
-                    } else {
-                        let mut info = BuildInfoRepopulateInfo::default();
-                        json_unmarshal_decode(dec, &mut info)?;
-                        Some(info)
-                    };
-                }
-                _ => return Ok(false),
+impl BuildInfoDiagnostic {
+    /// Calls `f` with each diagnostic of `list`, then with those of its
+    /// message chain and its related information.
+    pub fn for_each_mut(list: &mut [Self], f: &mut dyn FnMut(&mut Self)) {
+        for diagnostic in list {
+            f(diagnostic);
+            for nested in [
+                &mut diagnostic.message_chain,
+                &mut diagnostic.related_information,
+            ] {
+                Self::for_each_mut(nested.as_deref_mut().unwrap_or_default(), f);
             }
-            Ok(true)
-        })
+        }
     }
 }
 
 // Go: incremental/buildInfo.go:225 BuildInfoRepopulateInfo
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BuildInfoRepopulateInfo {
-    pub kind: RepopulateDiagnosticKind,
-    pub module_reference: String,
-    pub mode: ResolutionMode,
-    pub package_name: String,
-}
+// PORT: the Go struct has the fields of `ast.RepopulateDiagnosticInfo`, so
+// that type is used here (Go `toBuildInfoRepopulateInfo` and
+// `fromBuildInfoRepopulateInfo` copy the fields).
+pub type BuildInfoRepopulateInfo = RepopulateDiagnosticInfo;
 
-impl MarshalerTo for BuildInfoRepopulateInfo {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let mut w = ObjectWriter::new(enc);
-        marshal_int(w.name("kind"), i64::from(self.kind.0));
-        w.string_omitzero("moduleReference", &self.module_reference)?;
-        w.int_omitzero("mode", i64::from(self.mode.0));
-        w.string_omitzero("packageName", &self.package_name)?;
-        w.end();
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for BuildInfoRepopulateInfo {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_object(dec, |name, dec| {
-            match name {
-                "kind" => self.kind = RepopulateDiagnosticKind(unmarshal_i32(dec)?),
-                "moduleReference" => self.module_reference = unmarshal_string(dec)?,
-                "mode" => self.mode = ModuleKind(unmarshal_i32(dec)?),
-                "packageName" => self.package_name = unmarshal_string(dec)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    RepopulateDiagnosticKind,
+    "ast.RepopulateDiagnosticKind"
+);
+json_struct!("incremental" BuildInfoRepopulateInfo {
+    kind: "kind" goint,
+    module_reference: "moduleReference" omitzero,
+    mode: "mode" omitzero goint,
+    package_name: "packageName" omitzero,
+});
 
 // Go: incremental/buildInfo.go:232 BuildInfoDiagnosticsOfFile
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfoDiagnosticsOfFile {
     pub file_id: BuildInfoFileId,
     pub diagnostics: Vec<BuildInfoDiagnostic>,
 }
 
-impl MarshalerTo for BuildInfoDiagnosticsOfFile {
+impl Custom<Json> for BuildInfoDiagnosticsOfFile {
+    const NAME: &'static str = "incremental.BuildInfoDiagnosticsOfFile";
+
     // Go: incremental/buildInfo.go:237 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         enc.push('[');
-        self.file_id.marshal_json_to(enc)?;
+        append_int(enc, i64::from(self.file_id.0));
         enc.push(',');
         self.diagnostics.marshal_json_to(enc)?;
         enc.push(']');
         Ok(())
     }
-}
 
-impl UnmarshalerFrom for BuildInfoDiagnosticsOfFile {
     // Go: incremental/buildInfo.go:244 UnmarshalJSON
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
-        }
-        let data = dec.read_value()?;
-        *self = build_info_diagnostics_of_file_from_bytes(data)?;
-        Ok(())
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let len = read_array(dec, &mut |dec, i| match i {
+            0 => self.file_id.read(dec),
+            1 => self.diagnostics.unmarshal_json_from(dec),
+            _ => Err(invalid()),
+        })?;
+        if len == 2 { Ok(()) } else { Err(invalid()) }
     }
 }
+goport_cell::shape_custom!(Json, BuildInfoDiagnosticsOfFile);
 
 /// Go `*BuildInfoDiagnosticsOfFile`, an element of
 /// `BuildInfo.EmitDiagnosticsPerFile`. `None` is Go nil.
@@ -1043,7 +532,7 @@ impl UnmarshalerFrom for BuildInfoDiagnosticsOfFile {
 // result, and that is nil for a file whose cached lists are both empty. Go
 // marshals the nil element as `null`. Field reads go through `Deref`, which
 // panics on nil like a Go nil pointer dereference.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfoDiagnosticsOfFilePtr(pub Option<BuildInfoDiagnosticsOfFile>);
 
 impl std::ops::Deref for BuildInfoDiagnosticsOfFilePtr {
@@ -1056,122 +545,49 @@ impl std::ops::Deref for BuildInfoDiagnosticsOfFilePtr {
     }
 }
 
-impl MarshalerTo for BuildInfoDiagnosticsOfFilePtr {
+impl Custom<Json> for BuildInfoDiagnosticsOfFilePtr {
+    const NAME: &'static str = "incremental.BuildInfoDiagnosticsOfFilePtr";
+
     // Go v2 pointer marshaler: nil is `null`, else the pointee's `MarshalJSON`.
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        match &self.0 {
-            Some(diagnostics) => diagnostics.marshal_json_to(enc),
-            None => {
-                enc.push_str("null");
-                Ok(())
-            }
-        }
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        self.0.marshal_json_to(enc)
     }
-}
 
-impl UnmarshalerFrom for BuildInfoDiagnosticsOfFilePtr {
-    // PORT: `unmarshal_elem` rejects a `null` element before this runs (see
-    // the module doc), so the result is never nil.
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut diagnostics = BuildInfoDiagnosticsOfFile::default();
-        diagnostics.unmarshal_json_from(dec)?;
-        self.0 = Some(diagnostics);
-        Ok(())
+    // PORT: a `null` element is an error (see the module doc), so the result
+    // is never nil.
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        self.0.insert(Default::default()).unmarshal_json_from(dec)
     }
 }
-
-// Go: incremental/buildInfo.go:244 UnmarshalJSON (body)
-fn build_info_diagnostics_of_file_from_bytes(
-    data: &[u8],
-) -> Result<BuildInfoDiagnosticsOfFile, JsonError> {
-    let file_id_and_diagnostics = unmarshal_bytes_with(data, |dec| {
-        unmarshal_slice(dec, |dec| Ok(dec.read_value()?.to_vec()))
-    })
-    .map_err(|_| {
-        json_error(format!(
-            "invalid BuildInfoDiagnosticsOfFile: {}",
-            String::from_utf8_lossy(data)
-        ))
-    })?
-    .unwrap_or_default();
-    if file_id_and_diagnostics.len() != 2 {
-        return Err(json_error(format!(
-            "invalid BuildInfoDiagnosticsOfFile: expected 2 elements, got {}",
-            file_id_and_diagnostics.len()
-        )));
-    }
-    let file_id = unmarshal_bytes::<BuildInfoFileId>(&file_id_and_diagnostics[0])
-        .map_err(|e| json_error(format!("invalid fileId in BuildInfoDiagnosticsOfFile: {e}")))?;
-    let diagnostics = unmarshal_bytes_with(&file_id_and_diagnostics[1], |dec| {
-        unmarshal_slice(dec, unmarshal_elem::<BuildInfoDiagnostic>)
-    })
-    .map_err(|e| {
-        json_error(format!(
-            "invalid diagnostics in BuildInfoDiagnosticsOfFile: {e}"
-        ))
-    })?
-    .unwrap_or_default();
-    Ok(BuildInfoDiagnosticsOfFile {
-        file_id,
-        diagnostics,
-    })
-}
+goport_cell::shape_custom!(Json, BuildInfoDiagnosticsOfFilePtr);
 
 // Go: incremental/buildInfo.go:268 BuildInfoSemanticDiagnostic
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfoSemanticDiagnostic {
     pub file_id: BuildInfoFileId, // File is not in changedSet and still doesnt have cached diagnostics
     pub diagnostics: Option<BuildInfoDiagnosticsOfFile>, // Diagnostics for file
 }
 
-impl MarshalerTo for BuildInfoSemanticDiagnostic {
+impl Custom<Json> for BuildInfoSemanticDiagnostic {
+    const NAME: &'static str = "incremental.BuildInfoSemanticDiagnostic";
+
     // Go: incremental/buildInfo.go:273 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         if self.file_id.0 != 0 {
             return self.file_id.marshal_json_to(enc);
         }
-        match &self.diagnostics {
-            Some(diagnostics) => diagnostics.marshal_json_to(enc),
-            None => {
-                enc.push_str("null");
-                Ok(())
-            }
-        }
+        self.diagnostics.marshal_json_to(enc)
     }
-}
 
-impl UnmarshalerFrom for BuildInfoSemanticDiagnostic {
     // Go: incremental/buildInfo.go:280 UnmarshalJSON
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
-        }
-        let data = dec.read_value()?;
-        match unmarshal_bytes::<BuildInfoFileId>(data) {
-            Err(_) => {
-                let Ok(diagnostics) = build_info_diagnostics_of_file_from_bytes(data) else {
-                    return Err(json_error(format!(
-                        "invalid BuildInfoSemanticDiagnostic: {}",
-                        String::from_utf8_lossy(data)
-                    )));
-                };
-                *self = BuildInfoSemanticDiagnostic {
-                    diagnostics: Some(diagnostics),
-                    ..Default::default()
-                };
-                Ok(())
-            }
-            Ok(file_id) => {
-                *self = BuildInfoSemanticDiagnostic {
-                    file_id,
-                    ..Default::default()
-                };
-                Ok(())
-            }
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        match dec.peek_kind() {
+            b'0' => self.file_id.read(dec),
+            _ => self.diagnostics.insert(Default::default()).read(dec),
         }
     }
 }
+goport_cell::shape_custom!(Json, BuildInfoSemanticDiagnostic);
 
 // Go: incremental/buildInfo.go:301 BuildInfoFilePendingEmit
 // fileId if pending emit is same as what compilerOptions suggest
@@ -1183,76 +599,41 @@ pub struct BuildInfoFilePendingEmit {
     pub emit_kind: FileEmitKind,
 }
 
-impl MarshalerTo for BuildInfoFilePendingEmit {
+impl Custom<Json> for BuildInfoFilePendingEmit {
+    const NAME: &'static str = "incremental.BuildInfoFilePendingEmit";
+
     // Go: incremental/buildInfo.go:306 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         if self.emit_kind.is_empty() {
             return self.file_id.marshal_json_to(enc);
         }
         if self.emit_kind == FileEmitKind::DTS {
-            let file_list_ids = vec![self.file_id];
-            return file_list_ids.marshal_json_to(enc);
+            return vec![self.file_id].marshal_json_to(enc);
         }
-        enc.push('[');
-        marshal_int(enc, i64::from(self.file_id.0));
-        enc.push(',');
-        marshal_int(enc, i64::from(self.emit_kind.0));
-        enc.push(']');
+        write_pair(enc, self.file_id.0, i64::from(self.emit_kind.0));
         Ok(())
     }
-}
 
-impl UnmarshalerFrom for BuildInfoFilePendingEmit {
     // Go: incremental/buildInfo.go:318 UnmarshalJSON
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        if dec.peek_kind() == b'0' {
+            return self.file_id.read(dec);
         }
-        let data = dec.read_value()?;
-        match unmarshal_bytes::<BuildInfoFileId>(data) {
-            Err(_) => {
-                let int_tuple =
-                    unmarshal_bytes_with(data, |dec| unmarshal_slice(dec, unmarshal_int));
-                let int_tuple = match int_tuple {
-                    Ok(Some(t)) if !t.is_empty() => t,
-                    _ => {
-                        return Err(json_error(format!(
-                            "invalid BuildInfoFilePendingEmit: {}",
-                            String::from_utf8_lossy(data)
-                        )));
-                    }
-                };
-                match int_tuple.len() {
-                    1 => {
-                        *self = BuildInfoFilePendingEmit {
-                            file_id: BuildInfoFileId(int_tuple[0] as i32),
-                            emit_kind: FileEmitKind::DTS,
-                        };
-                        Ok(())
-                    }
-                    2 => {
-                        *self = BuildInfoFilePendingEmit {
-                            file_id: BuildInfoFileId(int_tuple[0] as i32),
-                            emit_kind: FileEmitKind(int_tuple[1] as u32),
-                        };
-                        Ok(())
-                    }
-                    n => Err(json_error(format!(
-                        "invalid BuildInfoFilePendingEmit: expected 1 or 2 integers, got {n}"
-                    ))),
-                }
-            }
-            Ok(file_id) => {
-                *self = BuildInfoFilePendingEmit {
-                    file_id,
-                    ..Default::default()
-                };
+        self.emit_kind = FileEmitKind::DTS;
+        let len = read_array(dec, &mut |dec, i| match i {
+            0 => self.file_id.read(dec),
+            1 => {
+                let mut emit_kind = BuildInfoFileId::default();
+                emit_kind.read(dec)?;
+                self.emit_kind = FileEmitKind(emit_kind.0.cast_unsigned());
                 Ok(())
             }
-        }
+            _ => Err(invalid()),
+        })?;
+        if len == 0 { Err(invalid()) } else { Ok(()) }
     }
 }
+goport_cell::shape_custom!(Json, BuildInfoFilePendingEmit);
 
 // Go: incremental/buildInfo.go:350 BuildInfoEmitSignature
 // [fileId, signature] if different from file's signature
@@ -1274,136 +655,81 @@ impl BuildInfoEmitSignature {
 
     // Go: incremental/buildInfo.go:361 toEmitSignature
     // PORT: Go `collections.SyncMap[tspath.Path, *emitSignature]` is a plain
-    // map. Go dereferences a missing entry (nil pointer panic); so does the
-    // `expect`.
+    // map. Go loads `info.signature` of a missing entry, a nil pointer.
     #[must_use]
     pub fn to_emit_signature(
         &self,
         path: &Path,
         emit_signatures: &FxHashMap<Path, EmitSignature>,
     ) -> EmitSignature {
-        let mut signature = String::new();
-        let mut signature_with_different_options: Option<Vec<String>> = None;
-        if self.differs_only_in_dts_map {
-            let mut list = Vec::with_capacity(1);
-            let info = emit_signatures
+        let signature = if self.differs_only_in_dts_map {
+            emit_signatures
                 .get(path)
-                .expect("emit signature for differsOnlyInDtsMap");
-            list.push(info.signature.clone());
-            signature_with_different_options = Some(list);
-        } else if self.differs_in_options {
-            let mut list = Vec::with_capacity(1);
-            list.push(self.signature.clone());
-            signature_with_different_options = Some(list);
+                .unwrap_or_else(|| crate::core::go_nil_dereference_at(0x8))
+                .same_options_signature()
         } else {
-            signature = self.signature.clone();
-        }
+            &self.signature
+        };
         EmitSignature {
-            signature,
-            signature_with_different_options,
+            signature: signature.to_owned(),
+            with_different_options: self.differs_only_in_dts_map || self.differs_in_options,
         }
     }
 }
 
-impl MarshalerTo for BuildInfoEmitSignature {
+impl Custom<Json> for BuildInfoEmitSignature {
+    const NAME: &'static str = "incremental.BuildInfoEmitSignature";
+
     // Go: incremental/buildInfo.go:380 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         if self.no_emit_signature() {
             return self.file_id.marshal_json_to(enc);
         }
         enc.push('[');
-        self.file_id.marshal_json_to(enc)?;
+        append_int(enc, i64::from(self.file_id.0));
         enc.push(',');
         if self.differs_only_in_dts_map {
             enc.push_str("[]");
         } else if self.differs_in_options {
-            vec![self.signature.clone()].marshal_json_to(enc)?;
+            enc.push('[');
+            append_json_quote(enc, &self.signature);
+            enc.push(']');
         } else {
-            self.signature.marshal_json_to(enc)?;
+            append_json_quote(enc, &self.signature);
         }
         enc.push(']');
         Ok(())
     }
-}
 
-impl UnmarshalerFrom for BuildInfoEmitSignature {
     // Go: incremental/buildInfo.go:398 UnmarshalJSON
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        if dec.peek_kind() == b'0' {
+            return self.file_id.read(dec);
         }
-        let data = dec.read_value()?;
-        if let Ok(file_id) = unmarshal_bytes::<BuildInfoFileId>(data) {
-            *self = BuildInfoEmitSignature {
-                file_id,
-                ..Default::default()
-            };
-            return Ok(());
-        }
-        let Ok(file_id_and_signature) =
-            unmarshal_bytes_with(data, |dec| unmarshal_slice(dec, unmarshal_any))
-        else {
-            return Err(json_error(format!(
-                "invalid BuildInfoEmitSignature: {}",
-                String::from_utf8_lossy(data)
-            )));
-        };
-        let file_id_and_signature = file_id_and_signature.unwrap_or_default();
-        if file_id_and_signature.len() != 2 {
-            return Err(json_error(format!(
-                "invalid BuildInfoEmitSignature: expected 2 elements, got {}",
-                file_id_and_signature.len()
-            )));
-        }
-        let file_id = match &file_id_and_signature[0] {
+        let len = read_array(dec, &mut |dec, i| match (i, dec.peek_kind()) {
             // Go `BuildInfoFileId(id)` converts float64 to int by truncation.
-            CompilerOptionsValue::Number(id) => BuildInfoFileId(*id as i32),
-            other => {
-                return Err(json_error(format!(
-                    "invalid fileId in BuildInfoEmitSignature: expected float64, got {other:?}"
-                )));
+            (0, b'0') => {
+                let mut id = 0f64;
+                id.unmarshal_json_from(dec)?;
+                self.file_id = BuildInfoFileId(id as i32);
+                Ok(())
             }
-        };
-        let mut signature = String::new();
-        let mut differs_only_in_dts_map = false;
-        let mut differs_in_options = false;
-        match &file_id_and_signature[1] {
-            CompilerOptionsValue::String(signature_v) => signature = signature_v.clone(),
-            CompilerOptionsValue::List(signature_list) => match signature_list.len() {
-                0 => differs_only_in_dts_map = true,
-                1 => match &signature_list[0] {
-                    CompilerOptionsValue::String(sig) => {
-                        signature = sig.clone();
-                        differs_in_options = true;
-                    }
-                    other => {
-                        return Err(json_error(format!(
-                            "invalid signature in BuildInfoEmitSignature: expected string, got {other:?}"
-                        )));
-                    }
-                },
-                n => {
-                    return Err(json_error(format!(
-                        "invalid signature in BuildInfoEmitSignature: expected string or []string with 0 or 1 element, got {n} elements"
-                    )));
-                }
-            },
-            other => {
-                return Err(json_error(format!(
-                    "invalid signature in BuildInfoEmitSignature: expected string or []string, got {other:?}"
-                )));
+            (1, b'"') => self.signature.unmarshal_json_from(dec),
+            (1, b'[') => {
+                let len = read_array(dec, &mut |dec, i| match (i, dec.peek_kind()) {
+                    (0, b'"') => self.signature.unmarshal_json_from(dec),
+                    _ => Err(invalid()),
+                })?;
+                self.differs_only_in_dts_map = len == 0;
+                self.differs_in_options = len == 1;
+                Ok(())
             }
-        }
-        *self = BuildInfoEmitSignature {
-            file_id,
-            signature,
-            differs_only_in_dts_map,
-            differs_in_options,
-        };
-        Ok(())
+            _ => Err(invalid()),
+        })?;
+        if len == 2 { Ok(()) } else { Err(invalid()) }
     }
 }
+goport_cell::shape_custom!(Json, BuildInfoEmitSignature);
 
 // Go: incremental/buildInfo.go:452 BuildInfoResolvedRoot
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1412,39 +738,37 @@ pub struct BuildInfoResolvedRoot {
     pub root: BuildInfoFileId,
 }
 
-impl MarshalerTo for BuildInfoResolvedRoot {
-    // Go: incremental/buildInfo.go:457 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        vec![self.resolved, self.root].marshal_json_to(enc)
-    }
-}
+impl Custom<Json> for BuildInfoResolvedRoot {
+    const NAME: &'static str = "incremental.BuildInfoResolvedRoot";
 
-impl UnmarshalerFrom for BuildInfoResolvedRoot {
-    // Go: incremental/buildInfo.go:461 UnmarshalJSON
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            return Err(json_error("PORT: null element for a Go pointer"));
-        }
-        let data = dec.read_value()?;
-        let Ok(resolved_and_root) = unmarshal_bytes_with(data, unmarshal_int_array::<2>) else {
-            return Err(json_error(format!(
-                "invalid BuildInfoResolvedRoot: {}",
-                String::from_utf8_lossy(data)
-            )));
-        };
-        *self = BuildInfoResolvedRoot {
-            resolved: BuildInfoFileId(resolved_and_root[0]),
-            root: BuildInfoFileId(resolved_and_root[1]),
-        };
+    // Go: incremental/buildInfo.go:457 MarshalJSON
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        write_pair(enc, self.resolved.0, i64::from(self.root.0));
         Ok(())
     }
+
+    // Go: incremental/buildInfo.go:461 UnmarshalJSON
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        read_pair(dec, &mut self.resolved, &mut self.root)
+    }
+}
+goport_cell::shape_custom!(Json, BuildInfoResolvedRoot);
+
+/// The items of a list of the build info or the snapshot. An absent list (Go
+/// nil) has none.
+pub(super) fn items<T>(list: &Option<Vec<T>>) -> &[T] {
+    list.as_deref().unwrap_or_default()
 }
 
-// Go: incremental/buildInfo.go:473 BuildInfo
-// PORT: Go `*collections.OrderedMap[string, any]` is
+/// The member of `BuildInfo::options` that is no declared compiler option: the
+/// directory of the config that has `paths` (ts#64712).
+pub(super) const PATHS_BASE_PATH: &str = "pathsBasePath";
+
+// Go: incremental/buildInfo.go:481 BuildInfo
+// PORT: Go `*BuildInfoCompilerOptions` (ts#64712) is
 // `Option<IndexMap<String, CompilerOptionsValue>>`. Go `any` values read
-// from JSON are `Nil`, `Bool`, `Number`, `String`, `List` or `Map`.
+// from JSON are `Nil`, `Bool`, `Number`, `String`, `List` or `Map`. Go has the
+// type to keep the order of the members of `paths`, which a `Map` keeps too.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfo {
     pub version: String,
@@ -1479,115 +803,31 @@ pub struct BuildInfo {
     pub semantic_errors: bool,
 }
 
-impl MarshalerTo for BuildInfo {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let mut w = ObjectWriter::new(enc);
-        w.string_omitzero("version", &self.version)?;
-        w.bool_omitzero("errors", self.errors);
-        w.bool_omitzero("checkPending", self.check_pending);
-        w.slice_omitzero("root", self.root.as_ref())?;
-        w.slice_omitzero("packageJsons", self.package_jsons.as_ref())?;
-        w.slice_omitzero("missingPackageJsons", self.missing_package_jsons.as_ref())?;
-        w.slice_omitzero(
-            "contentMapperIdentities",
-            self.content_mapper_identities.as_ref(),
-        )?;
-        w.slice_omitzero("fileNames", self.file_names.as_ref())?;
-        w.slice_omitzero("fileInfos", self.file_infos.as_ref())?;
-        w.slice_omitzero("fileIdsList", self.file_ids_list.as_ref())?;
-        if let Some(options) = &self.options {
-            // Go: collections/ordered_map.go:217 MarshalJSONTo
-            let enc = w.name("options");
-            enc.push('{');
-            for (i, (k, v)) in options.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
-                }
-                k.marshal_json_to(enc)?;
-                enc.push(':');
-                marshal_any(enc, v)?;
-            }
-            enc.push('}');
-        }
-        if let Some(effect) = &self.effect {
-            marshal_any(w.name("effect"), effect)?;
-        }
-        w.slice_omitzero("referencedMap", self.referenced_map.as_ref())?;
-        w.slice_omitzero(
-            "semanticDiagnosticsPerFile",
-            self.semantic_diagnostics_per_file.as_ref(),
-        )?;
-        w.slice_omitzero(
-            "emitDiagnosticsPerFile",
-            self.emit_diagnostics_per_file.as_ref(),
-        )?;
-        w.slice_omitzero("changeFileSet", self.change_file_set.as_ref())?;
-        w.slice_omitzero(
-            "affectedFilesPendingEmit",
-            self.affected_files_pending_emit.as_ref(),
-        )?;
-        w.string_omitzero("latestChangedDtsFile", &self.latest_changed_dts_file)?;
-        w.slice_omitzero("emitSignatures", self.emit_signatures.as_ref())?;
-        w.slice_omitzero("resolvedRoot", self.resolved_root.as_ref())?;
-        w.bool_omitzero("semanticErrors", self.semantic_errors);
-        w.end();
-        Ok(())
-    }
-}
+json_struct!("incremental" BuildInfo {
+    version: "version" omitzero,
+    errors: "errors" omitzero,
+    check_pending: "checkPending" omitzero,
+    root: "root" omitzero,
+    package_jsons: "packageJsons" omitzero,
+    missing_package_jsons: "missingPackageJsons" omitzero,
+    content_mapper_identities: "contentMapperIdentities" omitzero,
+    file_names: "fileNames" omitzero,
+    file_infos: "fileInfos" omitzero,
+    file_ids_list: "fileIdsList" omitzero,
+    options: "options" omitzero,
+    effect: "effect" omitzero,
+    referenced_map: "referencedMap" omitzero,
+    semantic_diagnostics_per_file: "semanticDiagnosticsPerFile" omitzero,
+    emit_diagnostics_per_file: "emitDiagnosticsPerFile" omitzero,
+    change_file_set: "changeFileSet" omitzero,
+    affected_files_pending_emit: "affectedFilesPendingEmit" omitzero,
+    latest_changed_dts_file: "latestChangedDtsFile" omitzero,
+    emit_signatures: "emitSignatures" omitzero,
+    resolved_root: "resolvedRoot" omitzero,
+    semantic_errors: "semanticErrors" omitzero,
+});
 
-impl UnmarshalerFrom for BuildInfo {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_object(dec, |name, dec| {
-            match name {
-                "version" => self.version = unmarshal_string(dec)?,
-                "errors" => self.errors = unmarshal_bool(dec)?,
-                "checkPending" => self.check_pending = unmarshal_bool(dec)?,
-                "root" => self.root = unmarshal_slice(dec, unmarshal_elem)?,
-                "packageJsons" => self.package_jsons = unmarshal_slice(dec, unmarshal_string)?,
-                "missingPackageJsons" => {
-                    self.missing_package_jsons = unmarshal_slice(dec, unmarshal_string)?;
-                }
-                "contentMapperIdentities" => {
-                    self.content_mapper_identities = unmarshal_slice(dec, unmarshal_string)?;
-                }
-                "fileNames" => self.file_names = unmarshal_slice(dec, unmarshal_string)?,
-                "fileInfos" => self.file_infos = unmarshal_slice(dec, unmarshal_elem)?,
-                "fileIdsList" => {
-                    self.file_ids_list = unmarshal_slice(dec, |dec| {
-                        Ok(
-                            unmarshal_slice(dec, |dec| Ok(BuildInfoFileId(unmarshal_i32(dec)?)))?
-                                .unwrap_or_default(),
-                        )
-                    })?;
-                }
-                "options" => self.options = unmarshal_options(dec)?,
-                "effect" => self.effect = Some(unmarshal_any(dec)?),
-                "referencedMap" => self.referenced_map = unmarshal_slice(dec, unmarshal_elem)?,
-                "semanticDiagnosticsPerFile" => {
-                    self.semantic_diagnostics_per_file = unmarshal_slice(dec, unmarshal_elem)?;
-                }
-                "emitDiagnosticsPerFile" => {
-                    self.emit_diagnostics_per_file = unmarshal_slice(dec, unmarshal_elem)?;
-                }
-                "changeFileSet" => {
-                    self.change_file_set =
-                        unmarshal_slice(dec, |dec| Ok(BuildInfoFileId(unmarshal_i32(dec)?)))?;
-                }
-                "affectedFilesPendingEmit" => {
-                    self.affected_files_pending_emit = unmarshal_slice(dec, unmarshal_elem)?;
-                }
-                "latestChangedDtsFile" => self.latest_changed_dts_file = unmarshal_string(dec)?,
-                "emitSignatures" => self.emit_signatures = unmarshal_slice(dec, unmarshal_elem)?,
-                "resolvedRoot" => self.resolved_root = unmarshal_slice(dec, unmarshal_elem)?,
-                "semanticErrors" => self.semantic_errors = unmarshal_bool(dec)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })
-    }
-}
-
-// Go: incremental/buildInfo.go:508 ContentMapperIdentities (tsgo#4712)
+// Go: incremental/buildInfo.go:516 ContentMapperIdentities (tsgo#4712)
 // ContentMapperIdentities returns the project's sorted mapper transform identities. A nil project means
 // the compiler host has no configured content mappers.
 // PORT: Go nil (the slice and the project) is `None`.
@@ -1626,7 +866,7 @@ pub fn build_info_version(effect: bool) -> std::borrow::Cow<'static, str> {
 }
 
 impl BuildInfo {
-    // Go: incremental/buildInfo.go:502 IsValidVersion
+    // Go: incremental/buildInfo.go:510 IsValidVersion
     // PORT: `effect` is whether the reading program runs the Effect rules
     // (`build_info_version`). Build info with Effect options and the plain
     // version is from tsc-rs before effectfix2 (Theo PR #4), which did not
@@ -1638,7 +878,7 @@ impl BuildInfo {
         self.version == build_info_version(effect) && (effect || self.effect.is_none())
     }
 
-    // Go: incremental/buildInfo.go:517 ContentMapperIdentitiesMatch (tsgo#4712)
+    // Go: incremental/buildInfo.go:525 ContentMapperIdentitiesMatch (tsgo#4712)
     // ContentMapperIdentitiesMatch reports whether the content mapper identities recorded in this build info
     // match the given current identities (as produced by ContentMapperIdentities).
     // PORT: Go `slices.Equal` treats nil and empty alike, as `unwrap_or_default` does.
@@ -1650,7 +890,7 @@ impl BuildInfo {
             == current.unwrap_or_default()
     }
 
-    // Go: incremental/buildInfo.go:521 IsIncremental
+    // Go: incremental/buildInfo.go:529 IsIncremental
     // PORT: the Go nil receiver check is the caller's `Option`.
     #[must_use]
     pub fn is_incremental(&self) -> bool {
@@ -1659,7 +899,7 @@ impl BuildInfo {
             .is_some_and(|names| !names.is_empty())
     }
 
-    // Go: incremental/buildInfo.go:536 fileName
+    // Go: incremental/buildInfo.go:544 fileName
     // PORT: an id out of range gives "", as in Go.
     #[must_use]
     pub fn file_name(&self, file_id: BuildInfoFileId) -> &str {
@@ -1670,7 +910,7 @@ impl BuildInfo {
         &file_names[(file_id.0 - 1) as usize]
     }
 
-    // Go: incremental/buildInfo.go:543 fileInfo
+    // Go: incremental/buildInfo.go:551 fileInfo
     // PORT: an id out of range gives `None` (Go nil).
     #[must_use]
     pub fn file_info(&self, file_id: BuildInfoFileId) -> Option<&BuildInfoFileInfo> {
@@ -1681,11 +921,19 @@ impl BuildInfo {
         Some(&file_infos[(file_id.0 - 1) as usize])
     }
 
-    // Go: incremental/buildInfo.go:550 GetCompilerOptions
+    // Go: incremental/buildInfo.go:558 GetCompilerOptions (ts#64712)
     #[must_use]
     pub fn get_compiler_options(&self, build_info_directory: &str) -> CompilerOptions {
         let mut options = CompilerOptions::default();
         for (option, value) in self.options.iter().flatten() {
+            if option == PATHS_BASE_PATH {
+                let path = parse_string(value);
+                if !path.is_empty() && !build_info_directory.is_empty() {
+                    options.paths_base_path =
+                        get_normalized_absolute_path(&path, build_info_directory);
+                }
+                continue;
+            }
             if !build_info_directory.is_empty() {
                 let (result, ok) = convert_option_to_absolute_path(
                     option,
@@ -1698,7 +946,15 @@ impl BuildInfo {
                     continue;
                 }
             }
-            parse_compiler_options(option, value.clone(), &mut options);
+            // Go: tsoptions/rawcompileroptions.go:39 UnmarshalRawCompilerOptions
+            // Only the object of "paths" is an ordered map.
+            let value = match value.clone() {
+                CompilerOptionsValue::Map(map) if option != "paths" => {
+                    CompilerOptionsValue::GoMap(map)
+                }
+                value => value,
+            };
+            parse_compiler_options(option, value, &mut options);
         }
         // Effect-TS/tsgo patch 028.
         options.effect = self
@@ -1709,7 +965,7 @@ impl BuildInfo {
         options
     }
 
-    // Go: incremental/buildInfo.go:578 IsEmitPending
+    // Go: incremental/buildInfo.go:595 IsEmitPending
     #[must_use]
     pub fn is_emit_pending(
         &self,
@@ -1732,12 +988,12 @@ impl BuildInfo {
         false
     }
 
-    // Go: incremental/buildInfo.go:590 GetPackageJsons
+    // Go: incremental/buildInfo.go:607 GetPackageJsons
     pub fn get_package_jsons(&self, build_info_directory: &str) -> impl Iterator<Item = String> {
         get_normalized_paths(self.package_jsons.as_deref(), build_info_directory)
     }
 
-    // Go: incremental/buildInfo.go:594 GetMissingPackageJsons
+    // Go: incremental/buildInfo.go:611 GetMissingPackageJsons
     pub fn get_missing_package_jsons(
         &self,
         build_info_directory: &str,
@@ -1745,23 +1001,13 @@ impl BuildInfo {
         get_normalized_paths(self.missing_package_jsons.as_deref(), build_info_directory)
     }
 
-    // Go: incremental/buildInfo.go:608 GetBuildInfoRootInfoReader
+    // Go: incremental/buildInfo.go:625 GetBuildInfoRootInfoReader
     #[must_use]
     pub fn get_build_info_root_info_reader(
         &self,
         build_info_directory: &str,
         compare_path_options: &ComparePathsOptions,
     ) -> BuildInfoRootInfoReader {
-        let file_count = self.file_names.as_ref().map_or(0, Vec::len);
-        let mut resolved_root_file_infos: FxHashMap<Path, BuildInfoFileInfo> =
-            FxHashMap::with_capacity_and_hasher(file_count, Default::default());
-        // Roots of the File
-        let mut root_to_resolved: FxIndexMap<Path, Path> =
-            FxIndexMap::with_capacity_and_hasher(file_count, Default::default());
-        let mut resolved_to_root: FxHashMap<Path, Path> = FxHashMap::with_capacity_and_hasher(
-            self.resolved_root.as_ref().map_or(0, Vec::len),
-            Default::default(),
-        );
         let to_path_fn = |file_name: &str| -> Path {
             to_path(
                 file_name,
@@ -1769,69 +1015,71 @@ impl BuildInfo {
                 compare_path_options.use_case_sensitive_file_names,
             )
         };
-        // ts#64159: the reader keeps the spelling of each root
-        // (buildInfo.go:612 rootFileNames, :615 toFileName).
-        let mut root_file_names: FxHashMap<Path, String> =
-            FxHashMap::with_capacity_and_hasher(file_count, Default::default());
-        let to_file_name = |file_name: &str| -> String {
-            get_normalized_absolute_path(file_name, build_info_directory)
-        };
+        let mut reader = BuildInfoRootInfoReader::default();
+        let file_count = self.file_names.as_ref().map_or(0, Vec::len);
+        reader.resolved_root_file_infos.reserve(file_count);
+        reader.roots.reserve(file_count);
 
         // Create map from resolvedRoot to Root
+        let mut resolved_to_root: FxHashMap<Path, (Path, &str)> = FxHashMap::default();
         for resolved in self.resolved_root.iter().flatten() {
             let resolved_root = self.file_name(resolved.resolved);
             let root = self.file_name(resolved.root);
             if !resolved_root.is_empty() && !root.is_empty() {
-                let root_path = to_path_fn(root);
-                resolved_to_root.insert(to_path_fn(resolved_root), root_path.clone());
-                root_file_names.insert(root_path, to_file_name(root));
+                resolved_to_root.insert(to_path_fn(resolved_root), (to_path_fn(root), root));
             }
         }
 
-        let mut add_root = |resolved_root: &str, file_info: Option<&BuildInfoFileInfo>| {
+        let mut add_root = |resolved_root: &str, file_id: BuildInfoFileId| {
             if resolved_root.is_empty() {
                 return;
             }
             let resolved_root_path = to_path_fn(resolved_root);
-            if let Some(root_path) = resolved_to_root.get(&resolved_root_path) {
-                root_to_resolved.insert(root_path.clone(), resolved_root_path.clone());
-            } else {
-                root_to_resolved.insert(resolved_root_path.clone(), resolved_root_path.clone());
-                root_file_names.insert(resolved_root_path.clone(), to_file_name(resolved_root));
-            }
-            if let Some(file_info) = file_info {
-                resolved_root_file_infos.insert(resolved_root_path, file_info.clone());
+            let (root_path, root) = resolved_to_root
+                .get(&resolved_root_path)
+                .cloned()
+                .unwrap_or_else(|| (resolved_root_path.clone(), resolved_root));
+            reader.roots.insert(
+                root_path,
+                BuildInfoRootOfReader {
+                    // ts#64159: the reader keeps the spelling of each root
+                    // (buildInfo.go:689 rootFileNames, :632 toFileName).
+                    file_name: get_normalized_absolute_path(root, build_info_directory),
+                    resolved: resolved_root_path.clone(),
+                },
+            );
+            if self.file_info(file_id).is_some() {
+                reader
+                    .resolved_root_file_infos
+                    .insert(resolved_root_path, file_id);
             }
         };
-
         for root in self.root.iter().flatten() {
             if !root.non_incremental.is_empty() {
-                add_root(&root.non_incremental, None);
-            } else if root.end.0 == 0 {
-                add_root(self.file_name(root.start), self.file_info(root.start));
+                add_root(&root.non_incremental, BuildInfoFileId::default());
             } else {
-                for i in root.start.0..=root.end.0 {
+                let end = if root.end.0 == 0 {
+                    root.start
+                } else {
+                    root.end
+                };
+                for i in root.start.0..=end.0 {
                     let i = BuildInfoFileId(i);
-                    add_root(self.file_name(i), self.file_info(i));
+                    add_root(self.file_name(i), i);
                 }
             }
         }
-
-        BuildInfoRootInfoReader {
-            resolved_root_file_infos,
-            root_file_names,
-            root_to_resolved,
-        }
+        reader
     }
 }
 
-// Go: incremental/buildInfo.go:525 IsBuildInfoFileNameDefaultLibrary
+// Go: incremental/buildInfo.go:533 IsBuildInfoFileNameDefaultLibrary
 #[must_use]
 pub fn is_build_info_file_name_default_library(file_name: &str) -> bool {
     !path_is_relative(file_name) && !path_is_absolute(file_name)
 }
 
-// Go: incremental/buildInfo.go:529 ResolveBuildInfoFileName (ts#64159)
+// Go: incremental/buildInfo.go:537 ResolveBuildInfoFileName (ts#64159)
 // A default library name (also the empty name) resolves in the default
 // library directory, any other name against the build info directory.
 // PORT: Go `RootedDirectoryPath.ResolveFile("")` gives the directory itself;
@@ -1849,7 +1097,7 @@ pub fn resolve_build_info_file_name(
 }
 
 // Go: incremental/buildInfo.go:572 getNormalizedPaths (at 673a5f17d713; ts#64159 renames
-// it getBuildInfoFileNames, incremental/buildInfo.go:598)
+// it getBuildInfoFileNames, incremental/buildInfo.go:615)
 // PORT: both lifetimes stay separate (edition 2024 captures both) so the
 // public getters can return this opaque type.
 fn get_normalized_paths(
@@ -1862,53 +1110,71 @@ fn get_normalized_paths(
         .map(move |path| get_normalized_absolute_path(path, build_info_directory))
 }
 
-// Go: incremental/buildInfo.go:669 BuildInfoRootInfoReader
+// Go: incremental/buildInfo.go:686 BuildInfoRootInfoReader
 #[derive(Clone, Debug, Default)]
 pub struct BuildInfoRootInfoReader {
-    pub resolved_root_file_infos: FxHashMap<Path, BuildInfoFileInfo>,
-    /// ts#64159 (Go `rootFileNames`): the file name of each root path.
-    pub root_file_names: FxHashMap<Path, String>,
-    pub root_to_resolved: FxIndexMap<Path, Path>,
+    /// The id of the file info of each resolved root path.
+    resolved_root_file_infos: FxHashMap<Path, BuildInfoFileId>,
+    /// Go `rootToResolved` and `rootFileNames` (ts#64159), by root path.
+    roots: FxIndexMap<Path, BuildInfoRootOfReader>,
+}
+
+/// A root of a `BuildInfoRootInfoReader`.
+#[derive(Clone, Debug)]
+struct BuildInfoRootOfReader {
+    /// The absolute file name, as the build info spells it.
+    file_name: String,
+    resolved: Path,
 }
 
 impl BuildInfoRootInfoReader {
-    // Go: incremental/buildInfo.go:676 GetBuildInfoFileInfo
-    // PORT: Go nil info is `None`; a missing root gives `(None, "")`.
+    // Go: incremental/buildInfo.go:693 GetBuildInfoFileInfo
+    // PORT: the file info is given by its id (`BuildInfo::file_info`), 0 for
+    // Go nil. A missing root gives `(0, "")`.
     #[must_use]
-    pub fn get_build_info_file_info(
-        &self,
-        input_file_path: &Path,
-    ) -> (Option<&BuildInfoFileInfo>, Path) {
-        if let Some(info) = self.resolved_root_file_infos.get(input_file_path) {
-            return (Some(info), input_file_path.clone());
+    pub fn get_build_info_file_info(&self, input_file_path: &Path) -> (BuildInfoFileId, Path) {
+        let info_of = |path: &Path| self.resolved_root_file_infos.get(path).copied();
+        if let Some(info) = info_of(input_file_path) {
+            return (info, input_file_path.clone());
         }
-        if let Some(resolved) = self.root_to_resolved.get(input_file_path) {
-            return (
-                self.resolved_root_file_infos.get(resolved),
-                resolved.clone(),
-            );
+        match self.roots.get(input_file_path) {
+            Some(root) => (
+                info_of(&root.resolved).unwrap_or_default(),
+                root.resolved.clone(),
+            ),
+            None => Default::default(),
         }
-        (None, Path::default())
     }
 
-    // Go: incremental/buildInfo.go:686 Roots
+    // Go: incremental/buildInfo.go:703 Roots
     pub fn roots(&self) -> impl Iterator<Item = &Path> {
-        self.root_to_resolved.keys()
+        self.roots.keys()
     }
 
-    // Go: incremental/buildInfo.go:690 RootFileName (ts#64159)
+    // Go: incremental/buildInfo.go:707 HasRoot (ts#64898)
+    #[must_use]
+    pub fn has_root(&self, path: &Path) -> bool {
+        self.roots.contains_key(path)
+    }
+
+    // Go: incremental/buildInfo.go:711 RootFileName (ts#64159)
     /// The file name of the root `path`, as the build info spells it.
     #[must_use]
     pub fn root_file_name(&self, path: &Path) -> &str {
-        self.root_file_names
+        &self
+            .roots
             .get(path)
             .expect("root file name not found")
+            .file_name
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frontend::tsoptions::{
+        compiler_options_affect_emit, compiler_options_affect_semantic_diagnostics,
+    };
 
     // Every buildinfo shape in one file: the three root forms, the three
     // file info forms, options with a map and a list, nested diagnostics,
@@ -1928,12 +1194,10 @@ mod tests {
         );
         assert_eq!(root[2].non_incremental, "../x.ts");
         assert!(info.file_info(BuildInfoFileId(1)).unwrap().has_signature());
-        assert!(
-            info.file_info(BuildInfoFileId(3))
-                .unwrap()
-                .no_signature
-                .is_some()
-        );
+        let no_signature = info.file_info(BuildInfoFileId(3)).unwrap();
+        assert!(!no_signature.has_signature());
+        assert_eq!(no_signature.get_file_info().version, "v2");
+        assert_eq!(no_signature.get_file_info().signature, "");
         assert_eq!(
             info.file_info(BuildInfoFileId(4))
                 .unwrap()
@@ -1948,30 +1212,75 @@ mod tests {
         assert!(signatures[3].differs_in_options);
     }
 
-    // The one-pass object decode (`BuildInfoFileInfoMembers`) gives what Go's
-    // three decodes give, also where it fails and the Go path runs.
+    // The one-pass decode (`BuildInfoFileInfoMembers`) gives what Go's three
+    // decodes and `GetFileInfo` give, also where a decode fails.
     #[test]
     fn file_info_object_decode_matches_go_order() {
-        fn go_order(data: &[u8]) -> Option<BuildInfoFileInfo> {
-            if let Ok(signature) = unmarshal_bytes::<String>(data) {
-                return Some(BuildInfoFileInfo {
-                    signature,
-                    ..Default::default()
-                });
+        // Go: incremental/buildInfo.go:81 buildInfoFileInfoNoSignature
+        #[derive(Default)]
+        struct NoSignature {
+            version: String,
+            no_signature: bool,
+            affects_global_scope: bool,
+            implied_node_format: ResolutionMode,
+        }
+        json_struct!("incremental" NoSignature {
+            version: "version" omitzero,
+            no_signature: "noSignature" omitzero,
+            affects_global_scope: "affectsGlobalScope" omitzero,
+            implied_node_format: "impliedNodeFormat" omitzero goint,
+        });
+        // Go: incremental/buildInfo.go:91 buildInfoFileInfoWithSignature
+        #[derive(Default)]
+        struct WithSignature {
+            version: String,
+            signature: String,
+            affects_global_scope: bool,
+            implied_node_format: ResolutionMode,
+        }
+        json_struct!("incremental" WithSignature {
+            version: "version" omitzero,
+            signature: "signature" omitzero,
+            affects_global_scope: "affectsGlobalScope" omitzero,
+            implied_node_format: "impliedNodeFormat" omitzero goint,
+        });
+        fn unmarshal<T: UnmarshalerFrom + Default>(data: &str) -> Option<T> {
+            let mut v = T::default();
+            json_unmarshal(data.as_bytes(), &mut v, &[]).ok()?;
+            Some(v)
+        }
+        fn go_order(data: &str) -> Option<BuildInfoFileInfo> {
+            if let Some(signature) = unmarshal::<String>(data) {
+                return Some(BuildInfoFileInfo((!signature.is_empty()).then(|| {
+                    FileInfo {
+                        version: signature.clone(),
+                        signature,
+                        implied_node_format: RESOLUTION_MODE_COMMON_JS,
+                        ..Default::default()
+                    }
+                })));
             }
-            if let Ok(no_signature) = unmarshal_bytes::<BuildInfoFileInfoNoSignature>(data)
-                && no_signature.no_signature
+            if let Some(info) = unmarshal::<NoSignature>(data)
+                && info.no_signature
             {
-                return Some(BuildInfoFileInfo {
-                    no_signature: Some(no_signature),
-                    ..Default::default()
-                });
+                return Some(BuildInfoFileInfo(Some(FileInfo {
+                    version: info.version,
+                    signature: String::new(),
+                    affects_global_scope: info.affects_global_scope,
+                    implied_node_format: info.implied_node_format,
+                })));
             }
-            let file_info = unmarshal_bytes::<BuildInfoFileInfoWithSignature>(data).ok()?;
-            Some(BuildInfoFileInfo {
-                file_info: Some(file_info),
-                ..Default::default()
-            })
+            let info = unmarshal::<WithSignature>(data)?;
+            Some(BuildInfoFileInfo(Some(FileInfo {
+                signature: if info.signature.is_empty() {
+                    info.version.clone()
+                } else {
+                    info.signature
+                },
+                version: info.version,
+                affects_global_scope: info.affects_global_scope,
+                implied_node_format: info.implied_node_format,
+            })))
         }
         for data in [
             r#"{"version":"v","signature":"s","affectsGlobalScope":true,"impliedNodeFormat":1}"#,
@@ -1979,17 +1288,24 @@ mod tests {
             r#"{"version":"v","noSignature":false}"#,
             r#"{"version":"v","noSignature":true,"signature":"s"}"#,
             r#"{"version":"v","signature":1,"noSignature":true}"#,
+            r#"{"version":"v","signature":1}"#,
+            r#"{"version":"v","signature":null,"noSignature":null}"#,
             r#"{"version":"v","noSignature":"x","signature":"s"}"#,
             r#"{"version":null,"extra":[1,{"a":2}],"impliedNodeFormat":null}"#,
             r#"{"version":"v","version":"w"}"#,
             r#"{"version":1}"#,
             r#"{}"#,
+            "\"v\"",
+            "\"\"",
+            "1",
+            "[]",
+            "true",
         ] {
-            let mut decoded = BuildInfoFileInfo::default();
-            let got = json_unmarshal(data.as_bytes(), &mut decoded, &[])
-                .ok()
-                .map(|()| decoded);
-            assert_eq!(got, go_order(data.as_bytes()), "{data}");
+            assert_eq!(
+                unmarshal::<BuildInfoFileInfo>(data),
+                go_order(data),
+                "{data}"
+            );
         }
     }
 
@@ -2033,7 +1349,45 @@ mod tests {
         );
     }
 
-    // PORT: no Go test. incremental/buildInfo.go:529 ResolveBuildInfoFileName
+    // Go: incremental/buildinfo_path_test.go:48 TestBuildInfoCompilerOptionsJSONRoundTrip (ts#64712)
+    #[test]
+    fn test_build_info_compiler_options_json_round_trip() {
+        let input = r#"{"options":{"paths":{"second":["b","a"],"first":[]},"rootDirs":["./src","../generated"],"typeRoots":["./types"],"types":[],"customConditions":["custom"],"pathsBasePath":"../configs/first"}}"#;
+        let mut info = BuildInfo::default();
+        json_unmarshal(input.as_bytes(), &mut info, &[]).unwrap();
+        let options = info.get_compiler_options("/project/dist");
+        let paths: Vec<_> = options.paths.iter().flatten().collect();
+        let strings = |names: &[&str]| Some(names.iter().map(|name| name.to_string()).collect());
+        assert_eq!(
+            paths,
+            [
+                (&"second".to_string(), &strings(&["b", "a"])),
+                (&"first".to_string(), &strings(&[])),
+            ]
+        );
+        assert_eq!(options.types, strings(&[]));
+        assert_eq!(
+            options.root_dirs,
+            strings(&["/project/dist/src", "/project/generated"])
+        );
+        assert_eq!(options.type_roots, strings(&["/project/dist/types"]));
+        assert_eq!(options.paths_base_path, "/project/configs/first");
+        assert_eq!(info.get_compiler_options("").paths_base_path, "");
+        let data = json_marshal(&info, &[]).unwrap();
+        assert_eq!(data, input);
+        let mut restored = BuildInfo::default();
+        json_unmarshal(data.as_bytes(), &mut restored, &[]).unwrap();
+        let restored_options = restored.get_compiler_options("/project/dist");
+        assert!(options.deep_equal(&restored_options));
+        let (options, restored_options) = (Some(&options), Some(&restored_options));
+        assert!(!compiler_options_affect_emit(options, restored_options));
+        assert!(!compiler_options_affect_semantic_diagnostics(
+            options,
+            restored_options
+        ));
+    }
+
+    // PORT: no Go test. incremental/buildInfo.go:537 ResolveBuildInfoFileName
     // (ts#64159): the empty name and a default library name resolve in the
     // default library directory, and the bundled `Stat` of that directory has
     // the zero mtime (bundled/embed.go:85-89). build/buildtask.go:892
@@ -2060,8 +1414,36 @@ mod tests {
     #[test]
     fn rejects_invalid_shapes() {
         let mut info = BuildInfo::default();
+        // Go keeps a nil root (seen with typescript@7.1.0-beta).
+        assert!(json_unmarshal(br#"{"root":[null,1]}"#, &mut info, &[]).is_ok());
         assert!(json_unmarshal(br#"{"root":[[1,2,3]]}"#, &mut info, &[]).is_err());
         assert!(json_unmarshal(br#"{"root":[1.5]}"#, &mut info, &[]).is_err());
         assert!(json_unmarshal(br#"{"emitSignatures":[[1,[1]]]}"#, &mut info, &[]).is_err());
+        for list in [
+            r#""root":[true]"#,
+            r#""root":[[1]]"#,
+            r#""referencedMap":[[1,2,3]]"#,
+            r#""referencedMap":[1]"#,
+            r#""semanticDiagnosticsPerFile":[[1]]"#,
+            r#""semanticDiagnosticsPerFile":[[1,[],2]]"#,
+            r#""semanticDiagnosticsPerFile":["a"]"#,
+            r#""emitDiagnosticsPerFile":[null]"#,
+            r#""affectedFilesPendingEmit":[[]]"#,
+            r#""affectedFilesPendingEmit":[[1,2,3]]"#,
+            r#""affectedFilesPendingEmit":["1"]"#,
+            r#""emitSignatures":[[1]]"#,
+            r#""emitSignatures":[[null,"s"]]"#,
+            r#""emitSignatures":[[1,["s","t"]]]"#,
+            r#""emitSignatures":[[1,"s",2]]"#,
+            r#""emitSignatures":[[1,null]]"#,
+            r#""resolvedRoot":[[1]]"#,
+        ] {
+            let data = format!("{{{list}}}");
+            let mut info = BuildInfo::default();
+            assert!(
+                json_unmarshal(data.as_bytes(), &mut info, &[]).is_err(),
+                "{data}"
+            );
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! Port of Go `internal/ls/autoimport/aliasresolver_crash_test.go`.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use ts_goport::core::Node;
@@ -13,16 +14,15 @@ use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
 use ts_goport::gostd::context;
-use ts_goport::ls::autoimport::aliasresolver::{
-    AliasResolver, bind_alias_resolver_source_file, new_alias_resolver,
-};
+use ts_goport::ls::autoimport::aliasresolver::{AliasResolver, new_alias_resolver};
 use ts_goport::ls::autoimport::registry::{DISCARD_ON_CANCEL_KEY, ProjectID, RegistryCloneHost};
 use ts_goport::options::CompilerOptions;
+use ts_goport::program::bind_file_outside_program;
 
 use super::projecttestutil::{self, files};
 use super::util::bg;
 
-// Go: aliasresolver_crash_test.go:19 fakeCloneHost
+// Go: aliasresolver_crash_test.go:20 fakeCloneHost
 struct FakeCloneHost {
     fs: Rc<dyn Fs>,
 }
@@ -43,7 +43,7 @@ impl RegistryCloneHost for FakeCloneHost {
     fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Rc<NewProgram>> {
         None
     }
-    fn get_package_json(&self, _file_name: &str) -> Option<Rc<InfoCacheEntry>> {
+    fn get_package_json(&self, _file_name: &str) -> Option<Arc<InfoCacheEntry>> {
         None
     }
     fn get_source_file(&self, _file_name: &str, _path: &Path) -> Node {
@@ -66,26 +66,23 @@ fn alias_resolver_with_type_error() -> (Rc<AliasResolver>, Node) {
     );
     let host = Rc::new(FakeCloneHost { fs });
 
-    let source_file = Rc::new(parse_source_file(
+    let root = parse_source_file(
         &SourceFileParseOptions {
             file_name: FILE_NAME.to_string(),
-            path: Path(FILE_NAME.to_string()),
+            path: Path::from(FILE_NAME.to_string()),
             ..Default::default()
         },
         text,
         ScriptKind::TS,
-    ));
-    // PORT: a parsed file reaches a program version only after
-    // `note_parsed_source_file` (the parse cache calls it; Go needs no step).
-    ts_goport::program::note_parsed_source_file(&source_file);
-    let root = source_file.root;
-    bind_alias_resolver_source_file("/", root);
+    )
+    .root;
+    bind_file_outside_program(root);
 
     let resolution_host: Rc<dyn module::ResolutionHost> = host.clone();
     // Go: module.NewResolver(module.ResolverOptions{Host: host, CompilerOptions: core.EmptyCompilerOptions})
     let resolver = module::new_resolver(module::ResolverOptions {
         host: Some(resolution_host),
-        compiler_options: Some(Rc::new(CompilerOptions::default())),
+        compiler_options: Some(Arc::new(CompilerOptions::default())),
         ..Default::default()
     });
     let r = new_alias_resolver(
@@ -93,14 +90,14 @@ fn alias_resolver_with_type_error() -> (Rc<AliasResolver>, Node) {
         FxHashMap::default(),
         host,
         Rc::new(resolver),
-        Rc::new(|f: &str| Path(f.to_string())),
+        Rc::new(|f: &str| Path::from(f.to_string())),
         Rc::new(|_: &dyn HasFileName, _: &str| {}),
     );
     (r, root)
 }
 
 child_test! {
-    // Go: aliasresolver_crash_test.go:44 TestAliasResolverGetDiagnosticsDoesNotPanic
+    // Go: aliasresolver_crash_test.go:49 TestAliasResolverGetDiagnosticsDoesNotPanic
     // Regression test for microsoft/typescript-go#4322.
     //
     // During auto-import export extraction, the checker is built on top of an

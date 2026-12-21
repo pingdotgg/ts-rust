@@ -18,7 +18,7 @@ pub struct NoCheckerEmitResolver {
 
 /// The panic of every `NoCheckerEmitResolver` method.
 fn no_checker(method: &str) -> ! {
-    panic!("JS emit off the checker thread called EmitResolver::{method}");
+    std::panic!("JS emit off the checker thread called EmitResolver::{method}");
 }
 
 impl crate::printer::EmitResolver for NoCheckerEmitResolver {
@@ -48,14 +48,6 @@ impl crate::printer::EmitResolver for NoCheckerEmitResolver {
 
     fn get_referenced_member_value_declaration(&self, _node: Node) -> Node {
         no_checker("get_referenced_member_value_declaration")
-    }
-
-    fn symbol_value_declaration(&self, _symbol: SymbolId) -> Node {
-        no_checker("symbol_value_declaration")
-    }
-
-    fn make_symbol_table(&self, _entries: &[(&str, SymbolId)]) -> SymbolTable {
-        no_checker("make_symbol_table")
     }
 
     fn is_referenced_alias_declaration(&self, _node: Node) -> bool {

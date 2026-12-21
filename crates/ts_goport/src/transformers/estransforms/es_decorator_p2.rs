@@ -8,7 +8,6 @@ use super::es_decorator::{
     is_anonymous_class_needing_assigned_name,
 };
 use super::named_evaluation::{is_named_evaluation_and, transform_named_evaluation};
-use super::utilities::TxVisitors;
 use crate::prelude::*;
 use crate::printer::{AutoGenerateOptions, EmitFlags};
 use crate::transformers::utilities::{
@@ -16,11 +15,11 @@ use crate::transformers::utilities::{
     move_range_past_decorators, move_range_past_modifiers,
 };
 
-impl EsDecoratorTransformer {
+impl EsDecoratorTransformer<'_> {
     /// Go `isNamedEvaluationAnd(tx.EmitContext(), node, isAnonymousClassNeedingAssignedName)`.
     fn is_named_evaluation_of_anonymous_decorated_class(&self, node: Node) -> bool {
         is_named_evaluation_and(
-            &self.emit_context,
+            self.emit_context,
             node,
             Some(&mut |n: Node| is_anonymous_class_needing_assigned_name(n)),
         )
@@ -39,11 +38,11 @@ impl EsDecoratorTransformer {
         if is_super_property(node.expression()) && self.class_this.is_some() {
             let expression = self.visit_node(node.expression());
             let arguments_list = self.visit_nodes(node.argument_list());
-            let ec = self.ec();
+            let ec = self.emit_context;
             let invocation = ec.factory().new_function_call_call(
                 expression,
                 self.class_this,
-                &arguments_list.nodes().to_vec(),
+                &arguments_list.nodes(),
             );
             ec.set_original(invocation, node);
             set_node_loc(invocation, node.loc());
@@ -56,7 +55,7 @@ impl EsDecoratorTransformer {
     pub(super) fn visit_tagged_template_expression(&mut self, node: Node) -> Node {
         if is_super_property(node.tag()) && self.class_this.is_some() {
             let tag = self.visit_node(node.tag());
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let bound_tag = f.new_function_bind_call(tag, self.class_this, &[]);
             ec.set_original(bound_tag, node);
@@ -81,7 +80,7 @@ impl EsDecoratorTransformer {
             && self.class_this.is_some()
             && self.class_super.is_some()
         {
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let property_name = f.new_string_literal_from_node(node.name());
             let super_property =
@@ -97,7 +96,7 @@ impl EsDecoratorTransformer {
     pub(super) fn visit_element_access_expression(&mut self, node: Node) -> Node {
         if is_super_property(node) && self.class_this.is_some() && self.class_super.is_some() {
             let property_name = self.visit_node(node.argument_expression());
-            let ec = self.ec();
+            let ec = self.emit_context;
             let super_property =
                 ec.factory()
                     .new_reflect_get_call(self.class_super, property_name, self.class_this);
@@ -127,12 +126,12 @@ impl EsDecoratorTransformer {
     //	        i. Set _v_ to ? NamedEvaluation of |Initializer| with argument _bindingId_.
     //	  ...
     pub(super) fn visit_parameter_declaration(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut param_node = node;
         if self.is_named_evaluation_of_anonymous_decorated_class(param_node) {
             param_node = transform_named_evaluation(
-                &ec,
+                ec,
                 param_node,
                 can_ignore_empty_string_literal_in_assigned_name(param_node.initializer()),
                 "",
@@ -168,7 +167,7 @@ impl EsDecoratorTransformer {
     pub(super) fn visit_named_evaluation_site(&mut self, mut node: Node, class_expr: Node) -> Node {
         if self.is_named_evaluation_of_anonymous_decorated_class(node) {
             node = transform_named_evaluation(
-                &self.ec(),
+                self.emit_context,
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(class_expr),
                 "",
@@ -183,7 +182,7 @@ impl EsDecoratorTransformer {
         let condition = self.visit_node(node.condition());
         let incrementor = self.discarded_visitor_visit_node(node.incrementor());
         let statement = self.visit_iteration_body(node.statement());
-        self.ec().factory().update_for_statement(
+        self.emit_context.factory().update_for_statement(
             node,
             initializer,
             condition,
@@ -194,12 +193,13 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:1905 esDecoratorTransformer.visitExpressionStatement
     pub(super) fn visit_expression_statement(&mut self, node: Node) -> Node {
-        self.with_visitor(Self::discarded_value_visit, |v| v.visit_each_child(node))
+        self.with(Self::discarded_value_visit)
+            .visit_each_child(node)
     }
 
     // Go: transformers/estransforms/esdecorator.go:1909 esDecoratorTransformer.visitBinaryExpression
     pub(super) fn visit_binary_expression(&mut self, mut node: Node, discarded: bool) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         if is_destructuring_assignment(node) {
@@ -244,7 +244,7 @@ impl EsDecoratorTransformer {
 
             if self.is_named_evaluation_of_anonymous_decorated_class(node) {
                 node = transform_named_evaluation(
-                    &ec,
+                    ec,
                     node,
                     can_ignore_empty_string_literal_in_assigned_name(node.right()),
                     "",
@@ -344,7 +344,7 @@ impl EsDecoratorTransformer {
         node: Node,
         discarded: bool,
     ) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         let operator = node.operator();
@@ -400,7 +400,7 @@ impl EsDecoratorTransformer {
                     }
 
                     expression = expand_pre_or_postfix_increment_or_decrement_expression(
-                        f, &ec, node, expression, temp,
+                        f, ec, node, expression, temp,
                     );
 
                     expression = f.new_reflect_set_call(
@@ -428,7 +428,7 @@ impl EsDecoratorTransformer {
     // Go: transformers/estransforms/esdecorator.go:2099 esDecoratorTransformer.visitReferencedPropertyName
     /// Returns `(referencedName, updatedName)`.
     pub(super) fn visit_referenced_property_name(&mut self, node: Node) -> (Node, Node) {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_property_name_literal(node) || is_private_identifier(node) {
             let referenced = f.new_string_literal_from_node(node);
@@ -466,7 +466,7 @@ impl EsDecoratorTransformer {
         if !is_simple_inlineable_expression(expression) {
             expression = self.inject_pending_expressions(expression);
         }
-        self.ec()
+        self.emit_context
             .factory()
             .update_computed_property_name(node, expression)
     }
@@ -478,7 +478,7 @@ impl EsDecoratorTransformer {
         }
 
         if is_super_property(node) && self.class_this.is_some() && self.class_super.is_some() {
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let mut property_name = Node::NIL;
             if is_element_access_expression(node) {
@@ -518,7 +518,7 @@ impl EsDecoratorTransformer {
         if is_assignment_expression(node, true /*excludeCompoundAssignment*/) {
             if self.is_named_evaluation_of_anonymous_decorated_class(node) {
                 node = transform_named_evaluation(
-                    &self.ec(),
+                    self.emit_context,
                     node,
                     can_ignore_empty_string_literal_in_assigned_name(node.right()),
                     "",
@@ -526,7 +526,7 @@ impl EsDecoratorTransformer {
             }
             let assignment_target = self.visit_destructuring_assignment_target(node.left());
             let initializer = self.visit_node(node.right());
-            return self.ec().factory().update_binary_expression(
+            return self.emit_context.factory().update_binary_expression(
                 node,
                 ModifierList::NIL,
                 assignment_target,
@@ -542,7 +542,10 @@ impl EsDecoratorTransformer {
     pub(super) fn visit_assignment_rest_element(&mut self, node: Node) -> Node {
         if is_left_hand_side_expression(node.expression()) {
             let expression = self.visit_destructuring_assignment_target(node.expression());
-            return self.ec().factory().update_spread_element(node, expression);
+            return self
+                .emit_context
+                .factory()
+                .update_spread_element(node, expression);
         }
         self.visit_each_child(node)
     }
@@ -561,6 +564,7 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:2211 esDecoratorTransformer.visitAssignmentPropertyNode
     pub(super) fn visit_assignment_property_node(&mut self, node: Node) -> Node {
+        let f = self.emit_context.factory();
         // AssignmentProperty : PropertyName `:` AssignmentElement
         // AssignmentElement : DestructuringAssignmentTarget Initializer?
 
@@ -576,7 +580,7 @@ impl EsDecoratorTransformer {
         let initializer = node.initializer();
         if is_assignment_expression(initializer, true /*excludeCompoundAssignment*/) {
             let assignment_element = self.visit_assignment_element(initializer);
-            return self.ec().factory().update_property_assignment(
+            return f.update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -587,7 +591,7 @@ impl EsDecoratorTransformer {
         }
         if is_left_hand_side_expression(initializer) {
             let assignment_element = self.visit_destructuring_assignment_target(initializer);
-            return self.ec().factory().update_property_assignment(
+            return f.update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -612,7 +616,7 @@ impl EsDecoratorTransformer {
         //     ...
         if self.is_named_evaluation_of_anonymous_decorated_class(node) {
             node = transform_named_evaluation(
-                &self.ec(),
+                self.emit_context,
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(
                     node.object_assignment_initializer(),
@@ -628,7 +632,7 @@ impl EsDecoratorTransformer {
         if is_left_hand_side_expression(node.expression()) {
             let expression = self.visit_destructuring_assignment_target(node.expression());
             return self
-                .ec()
+                .emit_context
                 .factory()
                 .update_spread_assignment(node, expression);
         }
@@ -653,19 +657,19 @@ impl EsDecoratorTransformer {
     // Go: transformers/estransforms/esdecorator.go:2277 esDecoratorTransformer.visitAssignmentPattern
     pub(super) fn visit_assignment_pattern(&mut self, node: Node) -> Node {
         if is_array_literal_expression(node) {
-            let elements = self.with_visitor(Self::visit_array_assignment_element, |v| {
-                v.visit_nodes(node.element_list())
-            });
-            return self.ec().factory().update_array_literal_expression(
+            let elements = self
+                .with(Self::visit_array_assignment_element)
+                .visit_nodes(node.element_list());
+            return self.emit_context.factory().update_array_literal_expression(
                 node,
                 elements,
                 node.multi_line(),
             );
         }
-        let properties = self.with_visitor(Self::visit_object_assignment_element, |v| {
-            v.visit_nodes(node.property_list())
-        });
-        self.ec()
+        let properties = self
+            .with(Self::visit_object_assignment_element)
+            .visit_nodes(node.property_list());
+        self.emit_context
             .factory()
             .update_object_literal_expression(node, properties, node.multi_line())
     }
@@ -692,7 +696,7 @@ impl EsDecoratorTransformer {
         } else {
             self.visit_node(node.expression())
         };
-        self.ec()
+        self.emit_context
             .factory()
             .update_parenthesized_expression(node, expression)
     }
@@ -709,7 +713,7 @@ impl EsDecoratorTransformer {
         } else {
             self.visit_node(node.expression())
         };
-        self.ec()
+        self.emit_context
             .factory()
             .update_partially_emitted_expression(node, expression)
     }
@@ -725,13 +729,12 @@ impl EsDecoratorTransformer {
         if expression.is_nil() {
             return f.inline_expressions(pending);
         }
+        let mut exprs = Nodes::of(f, pending);
         if is_parenthesized_expression(expression) {
-            let mut exprs: Vec<Node> = pending.to_vec();
-            exprs.push(expression.expression());
+            exprs.push(f, expression.expression());
             return f.update_parenthesized_expression(expression, f.inline_expressions(&exprs));
         }
-        let mut exprs: Vec<Node> = pending.to_vec();
-        exprs.push(expression);
+        exprs.push(f, expression);
         f.inline_expressions(&exprs)
     }
 
@@ -740,7 +743,7 @@ impl EsDecoratorTransformer {
         let result = self.prepend_expressions(&self.pending_expressions, expression);
         go_assert!(result.is_some());
         if result != expression {
-            self.pending_expressions = Vec::new();
+            self.pending_expressions = Nodes::new();
         }
         result
     }
@@ -752,35 +755,28 @@ impl EsDecoratorTransformer {
         is_static: bool,
         expression: Node,
     ) -> Node {
+        let ci = &mut *ci.borrow_mut();
         let pending = if is_static {
-            ci.borrow().pending_static_initializers.clone()
+            &mut ci.pending_static_initializers
         } else {
-            ci.borrow().pending_instance_initializers.clone()
+            &mut ci.pending_instance_initializers
         };
-        let result = self.prepend_expressions(&pending, expression);
+        let result = self.prepend_expressions(pending, expression);
         if result != expression {
-            let mut ci = ci.borrow_mut();
-            if is_static {
-                ci.pending_static_initializers = Vec::new();
-            } else {
-                ci.pending_instance_initializers = Vec::new();
-            }
+            pending.clear();
         }
         result
     }
 
     // Go: transformers/estransforms/esdecorator.go:2374 esDecoratorTransformer.transformAllDecoratorsOfDeclaration
     /// Transforms all of the decorators for a declaration into an array of expressions.
-    pub(super) fn transform_all_decorators_of_declaration(
-        &mut self,
-        decorators: &[Node],
-    ) -> Vec<Node> {
+    pub(super) fn transform_all_decorators_of_declaration(&mut self, decorators: &[Node]) -> Nodes {
         if decorators.is_empty() {
-            return Vec::new();
+            return Nodes::new();
         }
-        let mut result: Vec<Node> = Vec::with_capacity(decorators.len());
+        let mut result = Nodes::new();
         for &d in decorators {
-            result.push(self.transform_decorator(d));
+            result.push(self.emit_context.factory(), self.transform_decorator(d));
         }
         result
     }
@@ -789,7 +785,7 @@ impl EsDecoratorTransformer {
     /// Transforms a decorator into an expression.
     pub(super) fn transform_decorator(&mut self, decorator: Node) -> Node {
         let expression = self.visit_node(decorator.expression());
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         ec.set_emit_flags(expression, EmitFlags::NO_COMMENTS);
 
@@ -810,7 +806,7 @@ impl EsDecoratorTransformer {
     // Go: transformers/estransforms/esdecorator.go:2400 esDecoratorTransformer.createCallBinding
     /// Returns `(target, thisArg)`.
     pub(super) fn create_call_binding(&self, expression: Node) -> (Node, Node) {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
         let callee = skip_outer_expressions(expression, OuterExpressionKinds::OEK_ALL);
         if is_super_property(callee) {
@@ -890,11 +886,11 @@ impl EsDecoratorTransformer {
         parameters: NodeList,
         mut body: Node,
     ) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
 
         if body.is_nil() {
-            body = f.new_block(f.new_node_list(&[]), false);
+            body = f.new_block_of(&[], false);
         }
 
         let func_expr = f.new_function_expression(
@@ -933,74 +929,40 @@ impl EsDecoratorTransformer {
     }
 
     // Go: transformers/estransforms/esdecorator.go:2507 esDecoratorTransformer.createMethodDescriptorObject
-    /// Creates a pseudo-PropertyDescriptor object used when decorating a private MethodDeclaration.
-    pub(super) fn create_method_descriptor_object(
-        &mut self,
-        member: Node,
-        modifiers: ModifierList,
-    ) -> Node {
-        let parameters = self.visit_nodes(member.parameter_list());
-        let body = self.visit_node(member.body());
-        let f = self.emit_context.factory();
-        f.new_object_literal_expression(
-            f.new_node_list(&[self.create_descriptor_method(
-                member,
-                member.name(),
-                modifiers,
-                member.asterisk_token(),
-                "value",
-                parameters,
-                body,
-            )]),
-            false,
-        )
-    }
-
     // Go: transformers/estransforms/esdecorator.go:2521 esDecoratorTransformer.createGetAccessorDescriptorObject
-    /// Creates a pseudo-PropertyDescriptor object used when decorating a private GetAccessor.
-    pub(super) fn create_get_accessor_descriptor_object(
-        &mut self,
-        member: Node,
-        modifiers: ModifierList,
-    ) -> Node {
-        let body = self.visit_node(member.body());
-        let f = self.emit_context.factory();
-        f.new_object_literal_expression(
-            f.new_node_list(&[self.create_descriptor_method(
-                member,
-                member.name(),
-                modifiers,
-                Node::NIL,
-                "get",
-                f.new_node_list(&[]),
-                body,
-            )]),
-            false,
-        )
-    }
-
     // Go: transformers/estransforms/esdecorator.go:2533 esDecoratorTransformer.createSetAccessorDescriptorObject
-    /// Creates a pseudo-PropertyDescriptor object used when decorating a private SetAccessor.
-    pub(super) fn create_set_accessor_descriptor_object(
+    /// Creates a pseudo-PropertyDescriptor object used when decorating a
+    /// private MethodDeclaration, GetAccessor or SetAccessor.
+    pub(super) fn create_descriptor_object(
         &mut self,
         member: Node,
         modifiers: ModifierList,
     ) -> Node {
-        let parameters = self.visit_nodes(member.parameter_list());
-        let body = self.visit_node(member.body());
         let f = self.emit_context.factory();
-        f.new_object_literal_expression(
-            f.new_node_list(&[self.create_descriptor_method(
-                member,
-                member.name(),
-                modifiers,
-                Node::NIL,
-                "set",
-                parameters,
-                body,
-            )]),
-            false,
-        )
+        let is_getter = is_get_accessor_declaration(member);
+        let name = if is_getter {
+            "get"
+        } else if is_set_accessor_declaration(member) {
+            "set"
+        } else {
+            "value"
+        };
+        let parameters = if is_getter {
+            f.new_node_list(&[])
+        } else {
+            self.visit_nodes(member.parameter_list())
+        };
+        let body = self.visit_node(member.body());
+        let method = self.create_descriptor_method(
+            member,
+            member.name(),
+            modifiers,
+            member.asterisk_token(),
+            name,
+            parameters,
+            body,
+        );
+        f.new_object_of(&[method], false)
     }
 
     // Go: transformers/estransforms/esdecorator.go:2547 esDecoratorTransformer.createAccessorPropertyDescriptorObject
@@ -1019,12 +981,12 @@ impl EsDecoratorTransformer {
         let backing_field_name = f.new_generated_private_name_for_node_ex(
             member.name(),
             AutoGenerateOptions {
-                suffix: "_accessor_storage".to_string(),
+                suffix: "_accessor_storage".into(),
                 ..Default::default()
             },
         );
-        f.new_object_literal_expression(
-            f.new_node_list(&[
+        f.new_object_of(
+            &[
                 self.create_descriptor_method(
                     member,
                     member.name(),
@@ -1032,15 +994,13 @@ impl EsDecoratorTransformer {
                     Node::NIL,
                     "get",
                     f.new_node_list(&[]),
-                    f.new_block(
-                        f.new_node_list(&[f.new_return_statement(
-                            f.new_property_access_expression(
-                                f.new_this_expression(),
-                                Node::NIL,
-                                backing_field_name,
-                                NodeFlags::NONE,
-                            ),
-                        )]),
+                    f.new_block_of(
+                        &[f.new_return_statement(f.new_property_access_expression(
+                            f.new_this_expression(),
+                            Node::NIL,
+                            backing_field_name,
+                            NodeFlags::NONE,
+                        ))],
                         false,
                     ),
                 ),
@@ -1050,39 +1010,29 @@ impl EsDecoratorTransformer {
                     ModifierList::NIL,
                     Node::NIL,
                     "set",
-                    f.new_node_list(&[f.new_parameter_declaration(
-                        ModifierList::NIL,
-                        Node::NIL,
-                        f.new_identifier("value"),
-                        Node::NIL,
-                        Node::NIL,
-                        Node::NIL,
-                    )]),
-                    f.new_block(
-                        f.new_node_list(&[f.new_expression_statement(
-                            f.new_assignment_expression(
-                                f.new_property_access_expression(
-                                    f.new_this_expression(),
-                                    Node::NIL,
-                                    backing_field_name,
-                                    NodeFlags::NONE,
-                                ),
-                                f.new_identifier("value"),
+                    f.new_node_list(&[f.new_plain_parameter(f.new_identifier("value"))]),
+                    f.new_block_of(
+                        &[f.new_expression_statement(f.new_assignment_expression(
+                            f.new_property_access_expression(
+                                f.new_this_expression(),
+                                Node::NIL,
+                                backing_field_name,
+                                NodeFlags::NONE,
                             ),
-                        )]),
+                            f.new_identifier("value"),
+                        ))],
                         false,
                     ),
                 ),
-            ]),
+            ],
             false,
         )
     }
 
     /// Go `tx.staticOnlyModifierVisitor.VisitModifiers(modifiers)`.
     fn static_only_modifiers(&mut self, modifiers: ModifierList) -> ModifierList {
-        self.with_visitor(Self::static_only_modifier_visit, |v| {
-            v.visit_modifiers(modifiers)
-        })
+        self.with(Self::static_only_modifier_visit)
+            .visit_modifiers(modifiers)
     }
 
     // Go: transformers/estransforms/esdecorator.go:2585 esDecoratorTransformer.createMethodDescriptorForwarder
@@ -1102,13 +1052,8 @@ impl EsDecoratorTransformer {
             f.new_node_list(&[]),
             Node::NIL, // type
             Node::NIL, // fullSignature
-            f.new_block(
-                f.new_node_list(&[f.new_return_statement(f.new_property_access_expression(
-                    descriptor_name,
-                    Node::NIL,
-                    f.new_identifier("value"),
-                    NodeFlags::NONE,
-                ))]),
+            f.new_block_of(
+                &[f.new_return_statement(f.new_property_access(descriptor_name, "value"))],
                 false,
             ),
         )
@@ -1131,17 +1076,12 @@ impl EsDecoratorTransformer {
             f.new_node_list(&[]),
             Node::NIL, // type
             Node::NIL, // fullSignature
-            f.new_block(
-                f.new_node_list(&[f.new_return_statement(f.new_function_call_call(
-                    f.new_property_access_expression(
-                        descriptor_name,
-                        Node::NIL,
-                        f.new_identifier("get"),
-                        NodeFlags::NONE,
-                    ),
+            f.new_block_of(
+                &[f.new_return_statement(f.new_function_call_call(
+                    f.new_property_access(descriptor_name, "get"),
                     f.new_this_expression(),
                     &[],
-                ))]),
+                ))],
                 false,
             ),
         )
@@ -1161,27 +1101,15 @@ impl EsDecoratorTransformer {
             static_only,
             name,
             NodeList::NIL, // typeParameters
-            f.new_node_list(&[f.new_parameter_declaration(
-                ModifierList::NIL,
-                Node::NIL,
-                f.new_identifier("value"),
-                Node::NIL,
-                Node::NIL,
-                Node::NIL,
-            )]),
+            f.new_node_list(&[f.new_plain_parameter(f.new_identifier("value"))]),
             Node::NIL, // type
             Node::NIL, // fullSignature
-            f.new_block(
-                f.new_node_list(&[f.new_return_statement(f.new_function_call_call(
-                    f.new_property_access_expression(
-                        descriptor_name,
-                        Node::NIL,
-                        f.new_identifier("set"),
-                        NodeFlags::NONE,
-                    ),
+            f.new_block_of(
+                &[f.new_return_statement(f.new_function_call_call(
+                    f.new_property_access(descriptor_name, "set"),
                     f.new_this_expression(),
                     &[f.new_identifier("value")],
-                ))]),
+                ))],
                 false,
             ),
         )
@@ -1197,27 +1125,14 @@ impl EsDecoratorTransformer {
             f.new_token(SyntaxKind::NullKeyword)
         };
 
-        let object_create = f.new_call_expression(
-            f.new_property_access_expression(
-                f.new_identifier("Object"),
-                Node::NIL,
-                f.new_identifier("create"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[super_metadata]),
-            NodeFlags::NONE,
+        let object_create = f.new_call(
+            f.new_property_access(f.new_identifier("Object"), "create"),
+            &[super_metadata],
         );
 
         let symbol_check = f.new_logical_and_expression(
             f.new_type_check(f.new_identifier("Symbol"), "function"),
-            f.new_property_access_expression(
-                f.new_identifier("Symbol"),
-                Node::NIL,
-                f.new_identifier("metadata"),
-                NodeFlags::NONE,
-            ),
+            f.new_property_access(f.new_identifier("Symbol"), "metadata"),
         );
 
         let conditional = f.new_conditional_expression(
@@ -1228,7 +1143,7 @@ impl EsDecoratorTransformer {
             f.new_void_zero_expression(),
         );
 
-        let var_decl = f.new_variable_declaration(name, Node::NIL, Node::NIL, conditional);
+        let var_decl = f.new_plain_variable(name, conditional);
         let var_decl_list =
             f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::CONST);
         f.new_variable_statement(ModifierList::NIL, var_decl_list)
@@ -1236,60 +1151,23 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:2686 esDecoratorTransformer.createSymbolMetadata
     pub(super) fn create_symbol_metadata(&self, target: Node, value: Node) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
 
         // Object.defineProperty(target, Symbol.metadata, { configurable: true, writable: true, enumerable: true, value })
-        let symbol_metadata = f.new_property_access_expression(
-            f.new_identifier("Symbol"),
-            Node::NIL,
-            f.new_identifier("metadata"),
-            NodeFlags::NONE,
-        );
+        let symbol_metadata = f.new_property_access(f.new_identifier("Symbol"), "metadata");
 
         let descriptor_props = [
-            f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("enumerable"),
-                Node::NIL,
-                Node::NIL,
-                f.new_true_expression(),
-            ),
-            f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("configurable"),
-                Node::NIL,
-                Node::NIL,
-                f.new_true_expression(),
-            ),
-            f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("writable"),
-                Node::NIL,
-                Node::NIL,
-                f.new_true_expression(),
-            ),
-            f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("value"),
-                Node::NIL,
-                Node::NIL,
-                value,
-            ),
+            f.new_named_property("enumerable", f.new_boolean_expression(true)),
+            f.new_named_property("configurable", f.new_boolean_expression(true)),
+            f.new_named_property("writable", f.new_boolean_expression(true)),
+            f.new_named_property("value", value),
         ];
-        let descriptor = f.new_object_literal_expression(f.new_node_list(&descriptor_props), false);
+        let descriptor = f.new_object_of(&descriptor_props, false);
 
-        let define_property = f.new_call_expression(
-            f.new_property_access_expression(
-                f.new_identifier("Object"),
-                Node::NIL,
-                f.new_identifier("defineProperty"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[target, symbol_metadata, descriptor]),
-            NodeFlags::NONE,
+        let define_property = f.new_call(
+            f.new_property_access(f.new_identifier("Object"), "defineProperty"),
+            &[target, symbol_metadata, descriptor],
         );
 
         let if_statement = f.new_if_statement(
@@ -1304,23 +1182,16 @@ impl EsDecoratorTransformer {
     // Go: transformers/estransforms/esdecorator.go:2712 esDecoratorTransformer.createSymbolMetadataReference
     pub(super) fn create_symbol_metadata_reference(&self, class_super: Node) -> Node {
         let f = self.emit_context.factory();
-        let symbol_metadata = f.new_property_access_expression(
-            f.new_identifier("Symbol"),
-            Node::NIL,
-            f.new_identifier("metadata"),
-            NodeFlags::NONE,
-        );
+        let symbol_metadata = f.new_property_access(f.new_identifier("Symbol"), "metadata");
         let element_access = f.new_element_access_expression(
             class_super,
             Node::NIL,
             symbol_metadata,
             NodeFlags::NONE,
         );
-        f.new_binary_expression(
-            ModifierList::NIL,
+        f.new_operation(
             element_access,
-            Node::NIL,
-            f.new_token(SyntaxKind::QuestionQuestionToken),
+            SyntaxKind::QuestionQuestionToken,
             f.new_token(SyntaxKind::NullKeyword),
         )
     }

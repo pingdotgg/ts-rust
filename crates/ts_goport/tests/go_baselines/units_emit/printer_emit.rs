@@ -2,9 +2,8 @@
 //! reparse each input.
 
 use super::Subtests;
-use super::childprog::in_child;
 use super::emittestutil::check_emit;
-use super::parsetestutil::{check_diagnostics, parse_type_script_published};
+use super::parsetestutil::{check_diagnostics, parse_type_script};
 
 /// (title, input, output, jsx) rows of Go TestEmit. Rows that Go has
 /// commented out are left out.
@@ -384,6 +383,7 @@ const DATA: &[(&str, &str, &str, bool)] = &[
     ("MappedTypeNode#6", "type T = { [a in b]?: c }", "type T = {\n    [a in b]?: c;\n};", false),
     ("MappedTypeNode#7", "type T = { [a in b]+?: c }", "type T = {\n    [a in b]+?: c;\n};", false),
     ("MappedTypeNode#8", "type T = { [a in b]-?: c }", "type T = {\n    [a in b]-?: c;\n};", false),
+    // Go: printer/printer_test.go:17 TestEmitMappedTypeWithMembers
     ("MappedTypeNode#9", "type T = { [a in b]: c; d }", "type T = {\n    [a in b]: c;\n    d;\n};", false),
     ("LiteralTypeNode#1", "type T = null", "type T = null;", false),
     ("LiteralTypeNode#2", "type T = true", "type T = true;", false),
@@ -566,19 +566,15 @@ const DATA: &[(&str, &str, &str, bool)] = &[
 ];
 
 // Go: printer/printer_test.go:15 TestEmit
-// PORT: runs in a child process, because the printer needs the parsed file
-// published (see `parse_type_script_published`).
 #[test]
 fn test_emit() {
-    in_child(module_path!(), "test_emit", || {
-        let mut t = Subtests::new("TestEmit");
-        for &(title, input, output, jsx) in DATA {
-            t.run(title, || {
-                let file = parse_type_script_published(input, jsx);
-                check_diagnostics(file)?;
-                check_emit(None, file, output)
-            });
-        }
-        t.finish();
-    });
+    let mut t = Subtests::new("TestEmit");
+    for &(title, input, output, jsx) in DATA {
+        t.run(title, || {
+            let file = parse_type_script(input, jsx);
+            check_diagnostics(file)?;
+            check_emit(None, file, output)
+        });
+    }
+    t.finish();
 }

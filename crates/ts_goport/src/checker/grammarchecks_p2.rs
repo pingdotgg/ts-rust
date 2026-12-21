@@ -1,7 +1,7 @@
 //! Port of typescript-go `internal/checker/grammarchecks.go` lines 952-1857.
 
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 use crate::diagnostics::Message;
 
@@ -10,8 +10,6 @@ use crate::diagnostics::Message;
 /// (`get_effective_property_name_key`). The first 8 names stay inline and
 /// are found by id, as Go's small map holds up to 8 keys without a table.
 /// The ninth name moves them all to the hash map.
-// PERF: parentname1. The map had `Cow<str>` keys, hashed byte by byte, and
-// a new table that grew from empty for each object literal (checkline1).
 #[derive(Default)]
 struct SeenPropertyNames {
     small: SmallVec<[(Name, DeclarationMeaning); 8]>,
@@ -48,19 +46,17 @@ impl SeenPropertyNames {
 }
 
 impl Checker {
-    // Go: checker/grammarchecks.go:935 checkGrammarInterfaceDeclaration
+    // Go: checker/grammarchecks.go:941 checkGrammarInterfaceDeclaration
     pub fn check_grammar_interface_declaration(&mut self, node: Node) -> bool {
         let heritage_clauses = node.heritage_clauses();
         if !heritage_clauses.is_nil() {
             let mut seen_extends_clause = false;
-            for heritage_clause_node in heritage_clauses.nodes().iter() {
-                let heritage_clause = heritage_clause_node;
-
+            for heritage_clause in heritage_clauses.nodes().iter() {
                 match heritage_clause.token() {
                     SyntaxKind::ExtendsKeyword => {
                         if seen_extends_clause {
                             return self.grammar_error_on_first_token(
-                                heritage_clause_node,
+                                heritage_clause,
                                 diag::X_extends_clause_already_seen,
                                 args![],
                             );
@@ -69,12 +65,12 @@ impl Checker {
                     }
                     SyntaxKind::ImplementsKeyword => {
                         return self.grammar_error_on_first_token(
-                            heritage_clause_node,
+                            heritage_clause,
                             diag::Interface_declaration_cannot_have_implements_clause,
                             args![],
                         );
                     }
-                    token => panic!("Unexpected token {:?}", token),
+                    token => panic!("Unexpected token \"Kind{:?}\"", token),
                 }
 
                 // Grammar checking heritageClause inside class declaration
@@ -85,7 +81,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:961 checkGrammarComputedPropertyName
+    // Go: checker/grammarchecks.go:967 checkGrammarComputedPropertyName
     pub fn check_grammar_computed_property_name(&mut self, node: Node) -> bool {
         // If node is not a computedPropertyName, just skip the grammar checking
         if node.kind() != SyntaxKind::ComputedPropertyName {
@@ -105,7 +101,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:974 checkGrammarForGenerator
+    // Go: checker/grammarchecks.go:980 checkGrammarForGenerator
     pub fn check_grammar_for_generator(&mut self, node: Node) -> bool {
         // PORT: Go `node.BodyData()` is non-nil exactly for the kinds that embed
         // `BodyBase` (directly or through `FunctionLikeWithBodyBase`). The body
@@ -127,7 +123,7 @@ impl Checker {
                 && node.kind() != SyntaxKind::FunctionExpression
                 && node.kind() != SyntaxKind::MethodDeclaration
             {
-                panic!("Unexpected node kind {:?}", node.kind());
+                panic!("Unexpected node kind \"Kind{:?}\"", node.kind());
             }
             if node.flags().intersects(NodeFlags::AMBIENT) {
                 return self.grammar_error_on_node(
@@ -148,7 +144,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:990 checkGrammarForInvalidQuestionMark
+    // Go: checker/grammarchecks.go:996 checkGrammarForInvalidQuestionMark
     pub fn check_grammar_for_invalid_question_mark(
         &mut self,
         postfix_token: Node,
@@ -159,7 +155,7 @@ impl Checker {
             && self.grammar_error_on_node(postfix_token, message, args![])
     }
 
-    // Go: checker/grammarchecks.go:994 checkGrammarForInvalidExclamationToken
+    // Go: checker/grammarchecks.go:1000 checkGrammarForInvalidExclamationToken
     pub fn check_grammar_for_invalid_exclamation_token(
         &mut self,
         postfix_token: Node,
@@ -170,7 +166,7 @@ impl Checker {
             && self.grammar_error_on_node(postfix_token, message, args![])
     }
 
-    // Go: checker/grammarchecks.go:998 checkGrammarObjectLiteralExpression
+    // Go: checker/grammarchecks.go:1004 checkGrammarObjectLiteralExpression
     pub fn check_grammar_object_literal_expression(
         &mut self,
         node: Node,
@@ -178,14 +174,8 @@ impl Checker {
     ) -> bool {
         let mut seen = SeenPropertyNames::default();
 
-        // PORT: Go reads `node.Properties.Nodes` with a nil check; `properties()`
-        // is empty for a nil list.
-        let properties = node.properties();
-        for prop in properties {
-            // PERF: deferbody1. Go reads `prop.Kind` as a field in each test;
-            // here it is read once.
-            let prop_kind = prop.kind();
-            if prop_kind == SyntaxKind::SpreadAssignment {
+        for prop in node.properties() {
+            if is_spread_assignment(prop) {
                 let spread_expression = prop.expression();
                 if in_destructuring {
                     // a rest property cannot be destructured any further
@@ -208,7 +198,7 @@ impl Checker {
                 self.check_grammar_computed_property_name(name);
             }
 
-            if prop_kind == SyntaxKind::ShorthandPropertyAssignment && !in_destructuring {
+            if is_shorthand_property_assignment(prop) && !in_destructuring {
                 let object_assignment_initializer = prop.object_assignment_initializer();
                 if object_assignment_initializer.is_some() {
                     // having objectAssignmentInitializer is only valid in an ObjectAssignmentPattern.
@@ -242,25 +232,13 @@ impl Checker {
             }
 
             // Modifiers are never allowed on properties except for 'async' on a method declaration
-            // PERF: deferbody1. A published store node with no modifier bits
-            // has no modifier list, so its node data is not read for the
-            // list. `check_grammar_modifiers` (grammarchecks_p1.rs) gives the
-            // reason: each of Go's parser sites makes a list with one or more
-            // nodes, and each modifier and decorator kind has a flag. The
-            // fast path relies on that in every build; the debug_assert only
-            // checks it in debug builds (as there).
-            let modifiers = if frozen_store_modifier_flags(prop) == Some(ModifierFlags::NONE) {
-                debug_assert!(prop.modifiers().is_nil(), "modifier bits without a list");
-                NodeSlice::default()
-            } else {
-                prop.modifier_nodes()
-            };
+            let modifiers = prop.modifier_nodes();
             if modifiers.len() != 0 {
                 if can_have_modifiers(prop) {
                     for m in modifiers.iter() {
                         if is_modifier(m)
                             && (m.kind() != SyntaxKind::AsyncKeyword
-                                || prop_kind != SyntaxKind::MethodDeclaration)
+                                || !is_method_declaration(prop))
                         {
                             self.grammar_error_on_node(
                                 m,
@@ -291,7 +269,7 @@ impl Checker {
             //    d.IsAccessorDescriptor(previous) is true and IsAccessorDescriptor(propId.descriptor) is true
             // and either both previous and propId.descriptor have[[Get]] fields or both previous and propId.descriptor have[[Set]] fields
             let current_kind: DeclarationMeaning;
-            match prop_kind {
+            match prop.kind() {
                 SyntaxKind::ShorthandPropertyAssignment | SyntaxKind::PropertyAssignment => {
                     // PORT: Go reads `NamedMemberBase.PostfixToken` from the concrete
                     // node; `postfix_token()` (Go `Node.PostfixToken()`) reads the same
@@ -335,7 +313,7 @@ impl Checker {
                 SyntaxKind::SetAccessor => {
                     current_kind = DeclarationMeaning::SET_ACCESSOR;
                 }
-                kind => panic!("Unexpected node kind {:?}", kind),
+                kind => panic!("Unexpected node kind \"Kind{:?}\"", kind),
             }
 
             if !in_destructuring {
@@ -389,16 +367,15 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1138 checkGrammarJsxElement
+    // Go: checker/grammarchecks.go:1143 checkGrammarJsxElement
     pub fn check_grammar_jsx_element(&mut self, node: Node) -> bool {
         self.check_grammar_jsx_name(node.tag_name());
         self.check_grammar_type_arguments(node, node.type_argument_list());
         let mut seen: FxHashSet<String> = FxHashSet::default();
-        for attr_node in node.attributes().properties().iter() {
-            if attr_node.kind() == SyntaxKind::JsxSpreadAttribute {
+        for attr in node.attributes().properties().iter() {
+            if attr.kind() == SyntaxKind::JsxSpreadAttribute {
                 continue;
             }
-            let attr = attr_node;
             let name = attr.name();
             let initializer = attr.initializer();
             let text_of_name = name.text().to_string();
@@ -425,7 +402,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1162 checkGrammarJsxName
+    // Go: checker/grammarchecks.go:1167 checkGrammarJsxName
     pub fn check_grammar_jsx_name(&mut self, node: Node) -> bool {
         if is_property_access_expression(node) && is_jsx_namespaced_name(node.expression()) {
             return self.grammar_error_on_node(
@@ -449,7 +426,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1174 checkGrammarJsxExpression
+    // Go: checker/grammarchecks.go:1179 checkGrammarJsxExpression
     pub fn check_grammar_jsx_expression(&mut self, node: Node) -> bool {
         let expression = node.expression();
         if expression.is_some() && is_comma_sequence(expression) {
@@ -463,13 +440,12 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1182 checkGrammarForInOrForOfStatement
+    // Go: checker/grammarchecks.go:1187 checkGrammarForInOrForOfStatement
     pub fn check_grammar_for_in_or_for_of_statement(
         &mut self,
         for_in_or_of_statement: Node,
     ) -> bool {
-        let as_node = for_in_or_of_statement;
-        if self.check_grammar_statement_in_ambient_context(as_node) {
+        if self.check_grammar_statement_in_ambient_context(for_in_or_of_statement) {
             return true;
         }
 
@@ -481,8 +457,8 @@ impl Checker {
                 .flags()
                 .intersects(NodeFlags::AWAIT_CONTEXT)
             {
-                let source_file = get_source_file_of_node(as_node);
-                if is_in_top_level_context(as_node) {
+                let source_file = get_source_file_of_node(for_in_or_of_statement);
+                if is_in_top_level_context(for_in_or_of_statement) {
                     if !self.has_parse_diagnostics(source_file) {
                         if !is_effective_external_module(source_file, self.compiler_options) {
                             self.add_diagnostic(create_diagnostic_for_node(
@@ -499,8 +475,9 @@ impl Checker {
                             | ModuleKind::NODE18
                             | ModuleKind::NODE20
                             | ModuleKind::NODE_NEXT => {
-                                let source_file_meta_data =
-                                    get_source_file_meta_data(&source_file_info(source_file).path);
+                                let source_file_meta_data = get_source_file_meta_data(
+                                    &source_file_info(source_file).path(),
+                                );
                                 if source_file_meta_data.implied_node_format
                                     == ModuleKind::COMMON_JS
                                 {
@@ -567,7 +544,7 @@ impl Checker {
         }
 
         let initializer = for_in_or_of_statement.initializer();
-        if is_for_of_statement(as_node)
+        if is_for_of_statement(for_in_or_of_statement)
             && !for_in_or_of_statement
                 .flags()
                 .intersects(NodeFlags::AWAIT_CONTEXT)
@@ -583,9 +560,8 @@ impl Checker {
         }
 
         if initializer.kind() == SyntaxKind::VariableDeclarationList {
-            let variable_list = initializer;
-            if !self.check_grammar_variable_declaration_list(variable_list) {
-                let declarations = variable_list.declarations().nodes();
+            if !self.check_grammar_variable_declaration_list(initializer) {
+                let declarations = initializer.declarations().nodes();
 
                 // declarations.length can be zero if there is an error in variable declaration in for-of or for-in
                 // See http://www.ecma-international.org/ecma-262/6.0/#sec-for-in-and-for-of-statements for details
@@ -645,7 +621,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1289 checkGrammarAccessor
+    // Go: checker/grammarchecks.go:1294 checkGrammarAccessor
     pub fn check_grammar_accessor(&mut self, accessor: Node) -> bool {
         let body = accessor.body();
         if !accessor.flags().intersects(NodeFlags::AMBIENT)
@@ -714,11 +690,10 @@ impl Checker {
                 );
             }
 
-            let parameter_node = get_set_accessor_value_parameter(accessor);
-            if parameter_node.is_nil() {
+            let parameter = get_set_accessor_value_parameter(accessor);
+            if parameter.is_nil() {
                 panic!("Return value does not match parameter count assertion.");
             }
-            let parameter = parameter_node;
             if parameter.dot_dot_dot_token().is_some() {
                 return self.grammar_error_on_node(
                     parameter.dot_dot_dot_token(),
@@ -745,7 +720,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1345 doesAccessorHaveCorrectParameterCount
+    // Go: checker/grammarchecks.go:1350 doesAccessorHaveCorrectParameterCount
     // Does the accessor have the right number of parameters?
     //
     //	A `get` accessor has no parameters or a single `this` parameter.
@@ -762,7 +737,7 @@ impl Checker {
                 }
     }
 
-    // Go: checker/grammarchecks.go:1351 checkGrammarTypeOperatorNode
+    // Go: checker/grammarchecks.go:1356 checkGrammarTypeOperatorNode
     pub fn check_grammar_type_operator_node(&mut self, node: Node) -> bool {
         if node.operator() == SyntaxKind::UniqueKeyword {
             let inner_type = node.type_();
@@ -776,22 +751,21 @@ impl Checker {
             let parent = walk_up_parenthesized_types(node.parent());
             match parent.kind() {
                 SyntaxKind::VariableDeclaration => {
-                    let decl = parent;
-                    if decl.name().kind() != SyntaxKind::Identifier {
+                    if parent.name().kind() != SyntaxKind::Identifier {
                         return self.grammar_error_on_node(
                             node,
                             diag::X_unique_symbol_types_may_not_be_used_on_a_variable_declaration_with_a_binding_name,
                             args![],
                         );
                     }
-                    if !is_variable_declaration_in_variable_statement(decl) {
+                    if !is_variable_declaration_in_variable_statement(parent) {
                         return self.grammar_error_on_node(
                             node,
                             diag::X_unique_symbol_types_are_only_allowed_on_variables_in_a_variable_statement,
                             args![],
                         );
                     }
-                    if !decl.parent().flags().intersects(NodeFlags::CONST) {
+                    if !parent.parent().flags().intersects(NodeFlags::CONST) {
                         return self.grammar_error_on_node(
                             parent.name(),
                             diag::A_variable_whose_type_is_a_unique_symbol_type_must_be_const,
@@ -841,7 +815,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1391 checkGrammarForInvalidDynamicName
+    // Go: checker/grammarchecks.go:1396 checkGrammarForInvalidDynamicName
     pub fn check_grammar_for_invalid_dynamic_name(
         &mut self,
         node: Node,
@@ -863,13 +837,13 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1410 isNonBindableDynamicName
+    // Go: checker/grammarchecks.go:1415 isNonBindableDynamicName
     // Indicates whether a declaration name is a dynamic name that cannot be late-bound.
     pub fn is_non_bindable_dynamic_name(&mut self, node: Node) -> bool {
         is_dynamic_name(node) && !self.is_late_bindable_name(node)
     }
 
-    // Go: checker/grammarchecks.go:1414 checkGrammarMethod
+    // Go: checker/grammarchecks.go:1419 checkGrammarMethod
     pub fn check_grammar_method(
         &mut self,
         node: Node, /*Union[MethodDeclaration, MethodSignature]*/
@@ -953,7 +927,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1462 checkGrammarBreakOrContinueStatement
+    // Go: checker/grammarchecks.go:1467 checkGrammarBreakOrContinueStatement
     pub fn check_grammar_break_or_continue_statement(&mut self, node: Node) -> bool {
         let target_label = node.label();
         let mut current = node;
@@ -1026,7 +1000,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/grammarchecks.go:1518 checkGrammarBindingElement
+    // Go: checker/grammarchecks.go:1523 checkGrammarBindingElement
     pub fn check_grammar_binding_element(&mut self, node: Node) -> bool {
         if node.dot_dot_dot_token().is_some() {
             let elements = node.parent().element_list();
@@ -1072,7 +1046,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1539 checkGrammarVariableDeclaration
+    // Go: checker/grammarchecks.go:1544 checkGrammarVariableDeclaration
     pub fn check_grammar_variable_declaration(&mut self, node: Node) -> bool {
         let node_flags = self.get_combined_node_flags_cached(node);
         let block_scope_kind = node_flags & NodeFlags::BLOCK_SCOPED;
@@ -1144,13 +1118,11 @@ impl Checker {
             return self.grammar_error_on_node(exclamation_token, message, args![]);
         }
 
-        if get_emit_module_format_of_file(get_source_file_of_node(node)) < ModuleKind::SYSTEM
-            && !node
-                .parent()
-                .parent()
-                .flags()
-                .intersects(NodeFlags::AMBIENT)
-            && has_syntactic_modifier(node.parent().parent(), ModifierFlags::EXPORT)
+        // PERF: Go reads the module format first. It is a lookup in the program.
+        let statement = node.parent().parent();
+        if !statement.flags().intersects(NodeFlags::AMBIENT)
+            && has_syntactic_modifier(statement, ModifierFlags::EXPORT)
+            && get_emit_module_format_of_file(get_source_file_of_node(node)) < ModuleKind::SYSTEM
         {
             self.check_grammar_for_es_module_marker_in_binding_name(node.name());
         }
@@ -1166,7 +1138,7 @@ impl Checker {
             && self.check_grammar_name_in_let_or_const_declarations(node.name())
     }
 
-    // Go: checker/grammarchecks.go:1596 checkGrammarForEsModuleMarkerInBindingName
+    // Go: checker/grammarchecks.go:1601 checkGrammarForEsModuleMarkerInBindingName
     pub fn check_grammar_for_es_module_marker_in_binding_name(&mut self, name: Node) -> bool {
         if is_identifier(name) {
             if name.text() == "__esModule" {
@@ -1186,7 +1158,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1611 checkGrammarNameInLetOrConstDeclarations
+    // Go: checker/grammarchecks.go:1616 checkGrammarNameInLetOrConstDeclarations
     pub fn check_grammar_name_in_let_or_const_declarations(
         &mut self,
         name: Node, /*Union[Identifier, BindingPattern]*/
@@ -1202,16 +1174,15 @@ impl Checker {
         } else {
             let elements = name.elements();
             for element in elements.iter() {
-                let binding_element = element;
-                if binding_element.name().is_some() {
-                    self.check_grammar_name_in_let_or_const_declarations(binding_element.name());
+                if element.name().is_some() {
+                    self.check_grammar_name_in_let_or_const_declarations(element.name());
                 }
             }
         }
         false
     }
 
-    // Go: checker/grammarchecks.go:1628 checkGrammarVariableDeclarationList
+    // Go: checker/grammarchecks.go:1633 checkGrammarVariableDeclarationList
     pub fn check_grammar_variable_declaration_list(&mut self, declaration_list: Node) -> bool {
         let declarations = declaration_list.declarations();
         if self.check_grammar_for_disallowed_trailing_comma(
@@ -1278,7 +1249,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1658 checkGrammarAwaitOrAwaitUsing
+    // Go: checker/grammarchecks.go:1663 checkGrammarAwaitOrAwaitUsing
     pub fn check_grammar_await_or_await_using(&mut self, node: Node) -> bool {
         // Grammar checking
         let mut has_error = false;
@@ -1320,7 +1291,7 @@ impl Checker {
                         | ModuleKind::NODE20
                         | ModuleKind::NODE_NEXT => {
                             let source_file_meta_data =
-                                get_source_file_meta_data(&source_file_info(source_file).path);
+                                get_source_file_meta_data(&source_file_info(source_file).path());
                             if source_file_meta_data.implied_node_format == ModuleKind::COMMON_JS {
                                 if !span_calculated {
                                     span = get_range_of_token_at_position(source_file, node.pos());
@@ -1406,7 +1377,7 @@ impl Checker {
         has_error
     }
 
-    // Go: checker/grammarchecks.go:1759 checkGrammarYieldExpression
+    // Go: checker/grammarchecks.go:1764 checkGrammarYieldExpression
     pub fn check_grammar_yield_expression(&mut self, node: Node) -> bool {
         let mut has_error = false;
         if !node.flags().intersects(NodeFlags::YIELD_CONTEXT) {
@@ -1428,7 +1399,7 @@ impl Checker {
         has_error
     }
 
-    // Go: checker/grammarchecks.go:1772 checkGrammarForDisallowedBlockScopedVariableStatement
+    // Go: checker/grammarchecks.go:1777 checkGrammarForDisallowedBlockScopedVariableStatement
     pub fn check_grammar_for_disallowed_block_scoped_variable_statement(
         &mut self,
         node: Node,
@@ -1459,7 +1430,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/grammarchecks.go:1796 containerAllowsBlockScopedVariable
+    // Go: checker/grammarchecks.go:1801 containerAllowsBlockScopedVariable
     pub fn container_allows_block_scoped_variable(&self, parent: Node) -> bool {
         match parent.kind() {
             SyntaxKind::IfStatement
@@ -1478,7 +1449,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/grammarchecks.go:1813 checkGrammarMetaProperty
+    // Go: checker/grammarchecks.go:1818 checkGrammarMetaProperty
     pub fn check_grammar_meta_property(&mut self, node: Node) -> bool {
         let node_name = node.name();
         let name_text = node_name.text().to_string();

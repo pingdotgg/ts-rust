@@ -9,9 +9,6 @@ use crate::ls::prelude::*;
 // - Go passes `program` where a `modulespecifiers.ModuleSpecifierGenerationHost`
 //   is needed. The host for the installed program is
 //   `modulespecifiers::ProgramHost` (installed program, plan D-LS1).
-// - Go `*ast.SourceFile` passed as an `ast.HasFileName` is
-//   `new_has_file_name(file name, path)` (Go `ast.NewHasFileName`).
-// - Go `file.Path()` is `source_file_info(file).path` (a `String`).
 // - `*checker.StringLiteralType` is `TypeId`. Go `t.AsLiteralType().Value().(string)`
 //   panics when the value is not a string; so does the Rust `let ... else`.
 // - Go `moduleCompletionNameAndKindSet.names` is a Go map, and the results are
@@ -27,6 +24,7 @@ use crate::ls::prelude::*;
 use crate::astnav;
 use crate::flags_macros::go_enum;
 use crate::frontend::scanner::get_leading_comment_ranges;
+use crate::frontend::scanner::scanner_ls::get_string_literal_source_offset;
 use crate::frontend::stringutil_ls::{COMPARISON_GREATER_THAN, COMPARISON_LESS_THAN, Comparison};
 use crate::frontend::{compiler, module, packagejson, tsoptions, tspath};
 use crate::gostd::Context;
@@ -93,7 +91,13 @@ impl LanguageService {
                 self.get_program(),
                 checker,
             );
-            return self.convert_path_completions(ctx, completion.as_ref(), file, position);
+            return self.convert_path_completions(
+                ctx,
+                completion.as_ref(),
+                Node::NIL,
+                file,
+                position,
+            );
         }
         if is_in_string(file, position, context_token) {
             if context_token.is_nil() || !is_string_literal_like(context_token) {
@@ -142,6 +146,7 @@ impl LanguageService {
             return self.convert_path_completions(
                 ctx,
                 completion.from_paths.as_ref(),
+                context_token,
                 file,
                 position,
             );
@@ -203,32 +208,48 @@ impl LanguageService {
                 items,
             });
         } else if let Some(completion) = completion.from_types {
-            let quote_char = if context_token.kind() == SyntaxKind::NoSubstitutionTemplateLiteral {
-                QuoteChar::BACKTICK
-            } else if context_token.text().starts_with('\'') {
-                QuoteChar::SINGLE_QUOTE
-            } else {
-                QuoteChar::DOUBLE_QUOTE
-            };
+            let quote_char = lsutil::quote_char_of_literal(context_token);
+            let is_jsx_attribute = is_jsx_attribute(context_token.parent());
             let mut items: Vec<CompletionItem> = completion
                 .types
                 .iter()
-                .map(|&t| {
-                    let Some(LiteralValue::String(value)) =
-                        type_checker.ty(t).as_literal_type().value()
+                .filter_map(|&t| {
+                    let Some(LiteralValue::String(value)) = t.as_literal_type().literal_value()
                     else {
                         panic!("interface conversion: interface {{}} is not string");
                     };
-                    let name = escape_string(value, quote_char);
+                    let mut name = map_lone_surrogates(&value, str::to_string);
+                    let mut insert_text = String::new();
+                    let mut filter_text = String::new();
+                    let mut replacement_span =
+                        self.get_replacement_range_for_context_token(file, context_token, position);
+                    if !is_jsx_attribute {
+                        name = lsutil::escape_string(&value, quote_char);
+                    } else if !jsx_attribute_string_can_contain(&value, quote_char.0 as u8) {
+                        // JSX attribute strings have no escape sequences, so replace the
+                        // string with an expression container holding the value.
+                        if is_unterminated_literal(context_token) {
+                            return None;
+                        }
+                        let (lsp_range, fidelity) =
+                            self.create_lsp_range_from_node(context_token, file);
+                        if !fidelity.is_exact() {
+                            return None;
+                        }
+                        replacement_span = Some(lsp_range);
+                        insert_text =
+                            jsx_expression_container_text(file, &self.user_preferences(), &value);
+                        filter_text = format!("{}{name}", quote_char.0);
+                    }
                     let lsp_item = self.create_lsp_completion_item(
                         ctx,
                         &name,
-                        "", /*insertText*/
-                        "", /*filterText*/
+                        &insert_text,
+                        &filter_text,
                         SORT_TEXT_LOCATION_PRIORITY,
                         lsutil::ScriptElementKind::STRING,
                         lsutil::ScriptElementKindModifier::NONE,
-                        self.get_replacement_range_for_context_token(file, context_token, position),
+                        replacement_span,
                         None, /*commitCharacters*/
                         None, /*labelDetails*/
                         file,
@@ -242,10 +263,10 @@ impl LanguageService {
                         None,  /*additionalTextEdits*/
                         None,  /*detail*/
                     );
-                    CompletionItem {
+                    Some(CompletionItem {
                         completion_item: lsp_item,
                         symbol: SymbolId::NIL,
-                    }
+                    })
                 })
                 .collect();
             let default_commit_characters =
@@ -267,13 +288,75 @@ impl LanguageService {
         }
         None
     }
+}
 
-    // Go: ls/string_completions.go:206 convertPathCompletions
+// Go: ls/string_completions.go:224 jsxAttributeStringCanContain
+// JSX attribute strings have no escape sequences and their character references
+// are decoded only during emit, so values containing the quote character, a
+// possible character reference, or a lone surrogate must be written as an
+// expression instead.
+pub fn jsx_attribute_string_can_contain(value: &str, quote_char: u8) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.contains(&quote_char) {
+        return false;
+    }
+    if let Some(amp) = bytes.iter().position(|&b| b == b'&')
+        && bytes[amp..].contains(&b';')
+    {
+        return false;
+    }
+    let mut i = 0;
+    while i < value.len() {
+        let (ch, size, go_size) = decode_go_js_string_rune(&value[i..]);
+        if is_surrogate(ch) || ch == char::REPLACEMENT_CHARACTER as u32 && go_size == 1 {
+            return false;
+        }
+        i += size;
+    }
+    true
+}
+
+// Go: ls/string_completions.go:241 jsxExpressionContainerText
+fn jsx_expression_container_text(
+    file: Node,
+    preferences: &lsutil::UserPreferences,
+    value: &str,
+) -> String {
+    format!(
+        "{{{}}}",
+        lsutil::quote_string(
+            value,
+            lsutil::get_quote_preference(file, preferences).quote_char()
+        )
+    )
+}
+
+// Go: ls/string_completions.go:245 jsxAttributeInitializerText
+pub fn jsx_attribute_initializer_text(
+    file: Node,
+    preferences: &lsutil::UserPreferences,
+    value: &str,
+) -> String {
+    let (mut quote_char, mut other_quote_char) = ('"', '\'');
+    if lsutil::get_quote_preference(file, preferences) == lsutil::QuotePreference::SINGLE {
+        (quote_char, other_quote_char) = (other_quote_char, quote_char);
+    }
+    for q in [quote_char, other_quote_char] {
+        if jsx_attribute_string_can_contain(value, q as u8) {
+            return format!("{q}{value}{q}");
+        }
+    }
+    jsx_expression_container_text(file, preferences, value)
+}
+
+impl LanguageService {
+    // Go: ls/string_completions.go:258 convertPathCompletions
     // PORT: Go `completion *pathCompletions`; nil is `None`.
     fn convert_path_completions(
         &self,
         ctx: &Context,
         completion: Option<&PathCompletions>,
+        context_token: Node,
         file: Node,
         position: i32,
     ) -> Option<CompletionList> {
@@ -293,10 +376,20 @@ impl LanguageService {
                 {
                     detail += &path_completion.extension;
                 }
+                let mut insert_text = String::new();
+                if context_token.is_some() {
+                    let escaped = lsutil::escape_string(
+                        &path_completion.name,
+                        lsutil::quote_char_of_literal(context_token),
+                    );
+                    if escaped != path_completion.name {
+                        insert_text = escaped;
+                    }
+                }
                 let lsp_item = self.create_lsp_completion_item(
                     ctx,
                     &path_completion.name,
-                    "", /*insertText*/
+                    &insert_text,
                     "", /*filterText*/
                     SORT_TEXT_LOCATION_PRIORITY,
                     path_completion.kind,
@@ -337,7 +430,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/string_completions.go:263 getStringLiteralCompletionEntries
+    // Go: ls/string_completions.go:323 getStringLiteralCompletionEntries
     fn get_string_literal_completion_entries(
         &self,
         _ctx: &Context,
@@ -492,7 +585,7 @@ impl LanguageService {
                 )
             }
             SyntaxKind::CaseClause => {
-                let clauses = parent.parent().clauses().nodes().to_vec();
+                let clauses = parent.parent().clauses().nodes();
                 let tracker = new_case_clause_tracker(type_checker, &clauses);
                 let contextual_types =
                     from_contextual_type(ContextFlags::IGNORE_NODE_INFERENCES, node, type_checker);
@@ -506,15 +599,10 @@ impl LanguageService {
                     .filter(|&t| {
                         // PORT: Go passes the `any` value; nil makes `hasValue`
                         // panic with this text.
-                        let value =
-                            type_checker
-                                .ty(t)
-                                .as_literal_type()
-                                .value()
-                                .unwrap_or_else(|| {
-                                    crate::core::go_panic("Unsupported type: <nil>".to_string())
-                                });
-                        !tracker.has_value(value)
+                        let value = t.as_literal_type().literal_value().unwrap_or_else(|| {
+                            crate::core::go_panic("Unsupported type: <nil>".to_string())
+                        });
+                        !tracker.has_value(&value)
                     })
                     .collect();
                 Some(StringLiteralCompletions {
@@ -527,17 +615,19 @@ impl LanguageService {
             }
             SyntaxKind::ImportSpecifier | SyntaxKind::ExportSpecifier => {
                 // Complete string aliases in `import { "|" } from` and `export { "|" } from`
-                let specifier = parent;
-                let property_name = specifier.property_name();
+                let property_name = parent.property_name();
                 if property_name.is_some() && node != property_name {
                     return None; // Don't complete in `export { "..." as "|" } from`
                 }
-                let named_imports_or_exports = specifier.parent();
+                let named_imports_or_exports = parent.parent();
                 let module_specifier =
                     if named_imports_or_exports.kind() == SyntaxKind::NamedImports {
-                        named_imports_or_exports.parent().parent()
+                        named_imports_or_exports
+                            .parent()
+                            .parent()
+                            .module_specifier()
                     } else {
-                        named_imports_or_exports.parent()
+                        named_imports_or_exports.parent().module_specifier()
                     };
                 if module_specifier.is_nil() {
                     return None;
@@ -557,8 +647,8 @@ impl LanguageService {
                 let uniques: Vec<SymbolId> = exports
                     .into_iter()
                     .filter(|&e| {
-                        let name = type_checker.sym(e).name.as_str();
-                        name != INTERNAL_SYMBOL_NAME_DEFAULT && !existing.contains(name)
+                        e.name() != INTERNAL_SYMBOL_NAME_DEFAULT
+                            && !existing.contains(e.name().as_str())
                     })
                     .collect();
                 Some(StringLiteralCompletions {
@@ -578,10 +668,9 @@ impl LanguageService {
                             symbols: properties
                                 .into_iter()
                                 .filter(|&s| {
-                                    let value_declaration = type_checker.sym(s).value_declaration;
-                                    value_declaration.is_nil()
+                                    s.value_declaration().is_nil()
                                         || !is_private_identifier_class_element_declaration(
-                                            value_declaration,
+                                            s.value_declaration(),
                                         )
                                 })
                                 .collect(),
@@ -613,7 +702,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:440 fromContextualType
+// Go: ls/string_completions.go:500 fromContextualType
 fn from_contextual_type(
     context_flags: ContextFlags,
     node: Node,
@@ -625,7 +714,7 @@ fn from_contextual_type(
     to_completions_from_types(get_string_literal_types(t, None, type_checker))
 }
 
-// Go: ls/string_completions.go:446 toCompletionsFromTypes
+// Go: ls/string_completions.go:506 toCompletionsFromTypes
 fn to_completions_from_types(types: Vec<TypeId>) -> Option<CompletionsFromTypes> {
     if types.is_empty() {
         return None;
@@ -636,7 +725,7 @@ fn to_completions_from_types(types: Vec<TypeId>) -> Option<CompletionsFromTypes>
     })
 }
 
-// Go: ls/string_completions.go:456 toStringLiteralCompletionsFromTypes
+// Go: ls/string_completions.go:516 toStringLiteralCompletionsFromTypes
 fn to_string_literal_completions_from_types(
     types: Vec<TypeId>,
 ) -> Option<StringLiteralCompletions> {
@@ -647,7 +736,7 @@ fn to_string_literal_completions_from_types(
     })
 }
 
-// Go: ls/string_completions.go:466 fromUnionableLiteralType
+// Go: ls/string_completions.go:526 fromUnionableLiteralType
 fn from_unionable_literal_type(
     grandparent: Node,
     parent: Node,
@@ -711,10 +800,7 @@ fn from_unionable_literal_type(
                         symbols: result
                             .symbols
                             .into_iter()
-                            .filter(|&s| {
-                                let name = type_checker.sym(s).name.as_str();
-                                !already_used_types.iter().any(|used| used == name)
-                            })
+                            .filter(|&s| !already_used_types.iter().any(|used| s.name() == *used))
                             .collect(),
                         has_index_signature: result.has_index_signature,
                     }),
@@ -728,11 +814,11 @@ fn from_unionable_literal_type(
                             .into_iter()
                             .filter(|&t| {
                                 let Some(LiteralValue::String(value)) =
-                                    type_checker.ty(t).as_literal_type().value()
+                                    t.as_literal_type().literal_value()
                                 else {
                                     panic!("interface conversion: interface {{}} is not string");
                                 };
-                                !already_used_types.iter().any(|used| used == value)
+                                !already_used_types.iter().any(|used| value == *used)
                             })
                             .collect(),
                         is_new_identifier: false,
@@ -757,7 +843,7 @@ fn from_unionable_literal_type(
     }
 }
 
-// Go: ls/string_completions.go:555 stringLiteralCompletionsForObjectLiteral
+// Go: ls/string_completions.go:615 stringLiteralCompletionsForObjectLiteral
 fn string_literal_completions_for_object_literal(
     type_checker: &mut Checker,
     object_literal_expression: Node,
@@ -785,7 +871,7 @@ fn string_literal_completions_for_object_literal(
     })
 }
 
-// Go: ls/string_completions.go:578 stringLiteralCompletionsFromProperties
+// Go: ls/string_completions.go:638 stringLiteralCompletionsFromProperties
 fn string_literal_completions_from_properties(
     t: TypeId,
     type_checker: &mut Checker,
@@ -794,9 +880,8 @@ fn string_literal_completions_from_properties(
         .get_apparent_properties(t)
         .into_iter()
         .filter(|&s| {
-            let value_declaration = type_checker.sym(s).value_declaration;
-            !(value_declaration.is_some()
-                && is_private_identifier_class_element_declaration(value_declaration))
+            !(s.value_declaration().is_some()
+                && is_private_identifier_class_element_declaration(s.value_declaration()))
         })
         .collect();
     CompletionsFromProperties {
@@ -806,7 +891,7 @@ fn string_literal_completions_from_properties(
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:587 getStringLiteralCompletionsFromModuleNames
+    // Go: ls/string_completions.go:647 getStringLiteralCompletionsFromModuleNames
     // PORT: Go returns `*stringLiteralCompletions`; nil is `None`.
     fn get_string_literal_completions_from_module_names(
         &self,
@@ -815,8 +900,10 @@ impl LanguageService {
         program: &compiler::NewProgram,
         checker: &mut Checker,
     ) -> Option<StringLiteralCompletions> {
-        let (replacement_span, ok) =
-            self.path_completion_replacement_span(file, module_name_fragment_range(file, node));
+        let (replacement_span, ok) = self.path_completion_replacement_span(
+            file,
+            get_directory_fragment_range_of_literal(file, node),
+        );
         if !ok {
             return None;
         }
@@ -832,30 +919,7 @@ impl LanguageService {
     }
 }
 
-/// The range of the module name `node` of `file` that the path completions
-/// replace: Go `getDirectoryFragmentRange(node.Text(), textStart)` in
-/// `getStringLiteralCompletionsFromModuleNames` (string_completions.go:593).
-// PORT: Go adds byte offsets of `node.Text()`, the literal's value, to
-// `textStart`, a byte offset of the source. The value's port form can differ
-// from the source's (an escape, a WTF-8 surrogate fused into one unit), and
-// a marker unit (see `GO_STRING_MARKER`) has more port bytes than Go bytes.
-// So the range is Go's in Go bytes, then port offsets of the source.
-fn module_name_fragment_range(file: Node, node: Node) -> Option<TextRange> {
-    let text_start = astnav::get_start_of_node(node, file, false /*includeJSDoc*/) + 1;
-    let source = source_file_text(file);
-    get_directory_fragment_range(
-        &go_string_bytes(node.text()),
-        go_byte_offset(&source, text_start),
-    )
-    .map(|range| {
-        TextRange::new(
-            port_byte_offset(&source, range.pos()),
-            port_byte_offset(&source, range.end()),
-        )
-    })
-}
-
-// Go: ls/string_completions.go:612 toPathCompletions
+// Go: ls/string_completions.go:671 toPathCompletions
 fn to_path_completions(names: Vec<ModuleCompletionNameAndKind>) -> Vec<PathCompletion> {
     names
         .into_iter()
@@ -868,7 +932,7 @@ fn to_path_completions(names: Vec<ModuleCompletionNameAndKind>) -> Vec<PathCompl
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:622 pathCompletionReplacementSpan
+    // Go: ls/string_completions.go:681 pathCompletionReplacementSpan
     // PORT: Go `textRange *core.TextRange` and the `*lsproto.Range` result;
     // nil is `None`.
     fn path_completion_replacement_span(
@@ -888,7 +952,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:633 moduletToScriptElementKind
+// Go: ls/string_completions.go:692 moduletToScriptElementKind
 fn modulet_to_script_element_kind(kind: ModuleCompletionKind) -> lsutil::ScriptElementKind {
     match kind {
         ModuleCompletionKind::DIRECTORY => return lsutil::ScriptElementKind::DIRECTORY,
@@ -901,12 +965,12 @@ fn modulet_to_script_element_kind(kind: ModuleCompletionKind) -> lsutil::ScriptE
     crate::core::go_panic(format!("Unknown moduleCompletionKind: {}", kind.0));
 }
 
-// Go: ls/string_completions.go:645 isAnyDirectorySeparator
+// Go: ls/string_completions.go:704 isAnyDirectorySeparator
 fn is_any_directory_separator(r: char) -> bool {
     r == '/' || r == '\\'
 }
 
-// Go: ls/string_completions.go:650 getDirectoryFragmentRange
+// Go: ls/string_completions.go:709 getDirectoryFragmentRange
 // Replace everything after the last directory separator that appears
 // PORT: Go works on the bytes of `text`. `text` is the Go bytes
 // (`go_string_bytes`), and `text_start` and the range are Go byte offsets.
@@ -930,8 +994,56 @@ fn get_directory_fragment_range(text: &[u8], text_start: i32) -> Option<TextRang
     ))
 }
 
+// Go: ls/string_completions.go:724 getDirectoryFragmentRangeOfLiteral
+// Like getDirectoryFragmentRange, but measures the fragment in the source text
+// of a string literal, whose escape sequences may differ in length from their values.
+// PORT: a marker unit (see `GO_STRING_MARKER`) has more port bytes than Go
+// bytes, and a value has the source's WTF-8 surrogates as one unit. So the
+// source text is read in the form of a value, and the range is Go's in Go
+// bytes, then port offsets of the source.
+fn get_directory_fragment_range_of_literal(file: Node, node: Node) -> Option<TextRange> {
+    let text_start = astnav::get_start_of_node(node, file, false /*includeJSDoc*/) + 1;
+    let mut end = node.end();
+    if !is_unterminated_literal(node) {
+        end -= 1;
+    }
+    let source = source_file_text(file);
+    let raw_text = fuse_surrogate_bytes(&source[text_start as usize..text_start.max(end) as usize]);
+    let text = node.text();
+    let go_text_start = go_byte_offset(&source, text_start);
+    let range = if raw_text == text {
+        get_directory_fragment_range(&go_string_bytes(text), go_text_start)?
+    } else {
+        let index = text
+            .bytes()
+            .rposition(|b| is_any_directory_separator(char::from(b)));
+        let mut offset = 0;
+        if let Some(index) = index {
+            offset = get_string_literal_source_offset(
+                &raw_text,
+                index as i32 + 1,
+                node.kind() == SyntaxKind::NoSubstitutionTemplateLiteral,
+            );
+            if offset == -1 {
+                return None;
+            }
+        }
+        if offset == raw_text.len() as i32 {
+            return None;
+        }
+        TextRange::new(
+            go_text_start + go_byte_offset(&raw_text, offset),
+            go_text_start + go_len(&raw_text) as i32,
+        )
+    };
+    Some(TextRange::new(
+        port_byte_offset(&source, range.pos()),
+        port_byte_offset(&source, range.end()),
+    ))
+}
+
 impl LanguageService {
-    // Go: ls/string_completions.go:663 getStringLiteralCompletionsFromModuleNamesWorker
+    // Go: ls/string_completions.go:749 getStringLiteralCompletionsFromModuleNamesWorker
     fn get_string_literal_completions_from_module_names_worker(
         &self,
         file: Node,
@@ -942,13 +1054,10 @@ impl LanguageService {
         let literal_value = tspath::normalize_slashes(node.text());
         let mut mode = RESOLUTION_MODE_NONE;
         if is_string_literal_like(node) {
-            mode = program.get_mode_for_usage_location(
-                &new_has_file_name(source_file_file_name(file), &source_file_info(file).path),
-                node,
-            );
+            mode = program.get_mode_for_usage_location(&*source_file(file), node);
         }
 
-        let script_path = tspath::Path(source_file_info(file).path.clone());
+        let script_path = source_file_info(file).path().clone();
         // ts#64159: the directory of the file name, not of the path key
         // (Go N' string_completions.go:676).
         let script_directory = tspath::get_directory_path(source_file_file_name(file));
@@ -984,7 +1093,7 @@ impl LanguageService {
         }
     }
 
-    // Go: ls/string_completions.go:707 getCompletionEntriesForNonRelativeModules
+    // Go: ls/string_completions.go:793 getCompletionEntriesForNonRelativeModules
     // Check all of the declared modules and those in node modules. Possible sources of modules:
     //
     //	Modules that are found by the type checker
@@ -1258,7 +1367,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:879 getFragmentDirectory
+// Go: ls/string_completions.go:965 getFragmentDirectory
 fn get_fragment_directory(fragment: &str) -> String {
     if !contains_slash(fragment) {
         return String::new();
@@ -1269,7 +1378,7 @@ fn get_fragment_directory(fragment: &str) -> String {
     tspath::get_directory_path(fragment)
 }
 
-// Go: ls/string_completions.go:889 getPatternFromFirstMatchingCondition
+// Go: ls/string_completions.go:975 getPatternFromFirstMatchingCondition
 fn get_pattern_from_first_matching_condition(
     target: &packagejson::ExportsOrImports,
     conditions: &[String],
@@ -1294,7 +1403,7 @@ fn get_pattern_from_first_matching_condition(
     String::new()
 }
 
-// Go: ls/string_completions.go:908 getAmbientModuleCompletions
+// Go: ls/string_completions.go:994 getAmbientModuleCompletions
 fn get_ambient_module_completions(
     fragment: &str,
     fragment_directory: &str,
@@ -1302,8 +1411,8 @@ fn get_ambient_module_completions(
 ) -> Vec<String> {
     let ambient_modules = type_checker.get_ambient_modules();
     let mut non_relative_module_names = Vec::new();
-    for sym in ambient_modules {
-        let module_name = get_ambient_module_name(&type_checker.symbols, sym);
+    for &sym in &ambient_modules {
+        let module_name = get_ambient_module_name(sym);
         // PORT: Go `strings.HasPrefix` on Go bytes (`go_has_prefix`). The
         // fragment of a closed file can end in the raw bytes of a cut char,
         // which are a prefix of the char's bytes in Go only.
@@ -1324,19 +1433,17 @@ fn get_ambient_module_completions(
     non_relative_module_names
 }
 
-// Go: ls/string_completions.go:927 getAmbientModuleName
-// PORT: reading the symbol takes the symbol arena (as for Go `ast`
-// functions that take a symbol).
-fn get_ambient_module_name(symbols: &SymbolArena, symbol: SymbolId) -> String {
-    let declaration = get_non_augmentation_declaration(symbols, symbol);
+// Go: ls/string_completions.go:1013 getAmbientModuleName
+fn get_ambient_module_name(symbol: SymbolId) -> String {
+    let declaration = get_non_augmentation_declaration(symbol);
     if declaration.is_some() && is_module_with_string_literal_name(declaration) {
         return declaration.name().text().to_string();
     }
-    strip_quotes(symbols.sym(symbol).name.as_str())
+    strip_quotes(&symbol.name())
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:935 getCompletionEntriesFromTypings
+    // Go: ls/string_completions.go:1021 getCompletionEntriesFromTypings
     fn get_completion_entries_from_typings(
         &self,
         program: &compiler::NewProgram,
@@ -1384,7 +1491,7 @@ impl LanguageService {
         );
     }
 
-    // Go: ls/string_completions.go:959 getCompletionEntriesFromTypingsDirectories
+    // Go: ls/string_completions.go:1045 getCompletionEntriesFromTypingsDirectories
     fn get_completion_entries_from_typings_directories(
         &self,
         directory: &str,
@@ -1440,7 +1547,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:1004 tryRemoveDirectoryPrefix
+// Go: ls/string_completions.go:1090 tryRemoveDirectoryPrefix
 // tsgo#4900: `TrimFilePathPrefix` cuts the prefix by runes, not by its byte
 // length.
 fn try_remove_directory_prefix(
@@ -1457,7 +1564,7 @@ fn try_remove_directory_prefix(
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:1015 enumerateNodeModulesVisibleToScript
+    // Go: ls/string_completions.go:1101 enumerateNodeModulesVisibleToScript
     fn enumerate_node_modules_visible_to_script(&self, script_path: &str) -> Vec<String> {
         let mut result = Vec::new();
         let global_cache_location = self.program.get_global_typings_cache_location();
@@ -1488,7 +1595,7 @@ impl LanguageService {
         result
     }
 
-    // Go: ls/string_completions.go:1036 getExtensionOptions
+    // Go: ls/string_completions.go:1122 getExtensionOptions
     // PORT: Go `checker *checker.Checker` can be nil: `Option<&mut Checker>`.
     fn get_extension_options(
         &self,
@@ -1496,7 +1603,7 @@ impl LanguageService {
         reference_kind: ReferenceKind,
         file: Node,
         mode: ResolutionMode,
-        checker: Option<&mut Checker>,
+        mut checker: Option<&mut Checker>,
     ) -> ExtensionOptions {
         let extensions_to_search = get_supported_extensions_for_module_resolution(
             options,
@@ -1504,11 +1611,12 @@ impl LanguageService {
                 .get_program()
                 .command_line()
                 .content_mapper_extensions(),
-            checker,
+            checker.as_deref_mut(),
         );
 
         ExtensionOptions {
             extensions_to_search,
+            ambient_extensions: get_ambient_module_extensions(checker),
             reference_kind,
             importing_source_file: file,
             ending_preference: self.user_preferences().import_module_specifier_ending,
@@ -1517,24 +1625,30 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:1054 getSupportedExtensionsForModuleResolution
-fn get_supported_extensions_for_module_resolution(
-    options: &CompilerOptions,
-    extra_extensions: &[String],
-    checker: Option<&mut Checker>,
-) -> Vec<String> {
-    /* file extensions from ambient modules declarations e.g. *.css */
+// Go: ls/string_completions.go:1140 getAmbientModuleExtensions
+/* file extensions from ambient modules declarations e.g. *.css */
+fn get_ambient_module_extensions(checker: Option<&mut Checker>) -> Vec<String> {
     let mut extensions: Vec<String> = Vec::new();
     if let Some(checker) = checker {
         let ambient_modules = checker.get_ambient_modules();
-        for module in ambient_modules {
-            let name = get_ambient_module_name(&checker.symbols, module);
+        for &module in &ambient_modules {
+            let name = get_ambient_module_name(module);
             if !name.starts_with("*.") || name.contains('/') {
                 continue;
             }
             extensions.push(name[1..].to_string());
         }
     }
+    extensions
+}
+
+// Go: ls/string_completions.go:1155 getSupportedExtensionsForModuleResolution
+fn get_supported_extensions_for_module_resolution(
+    options: &CompilerOptions,
+    extra_extensions: &[String],
+    checker: Option<&mut Checker>,
+) -> Vec<String> {
+    let mut extensions = get_ambient_module_extensions(checker);
     let supported_extensions = tsoptions::get_supported_extensions(options, extra_extensions);
     for ext in supported_extensions {
         extensions.extend(ext);
@@ -1552,21 +1666,21 @@ fn get_supported_extensions_for_module_resolution(
     extensions
 }
 
-// Go: ls/string_completions.go:1078 moduleResolutionUsesNodeModules
+// Go: ls/string_completions.go:1168 moduleResolutionUsesNodeModules
 fn module_resolution_uses_node_modules(module_resolution: ModuleResolutionKind) -> bool {
     module_resolution >= ModuleResolutionKind::NODE16
         && module_resolution <= ModuleResolutionKind::NODE_NEXT
         || module_resolution == ModuleResolutionKind::BUNDLER
 }
 
-// Go: ls/string_completions.go:1084 isPathRelativeToScript
+// Go: ls/string_completions.go:1174 isPathRelativeToScript
 // Returns true if the path is explicitly relative (i.e. relative to . or ..)
 fn is_path_relative_to_script(path: &str) -> bool {
     path.starts_with("./") || path.starts_with("../")
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:1088 getCompletionEntriesForRelativeModules
+    // Go: ls/string_completions.go:1178 getCompletionEntriesForRelativeModules
     fn get_completion_entries_for_relative_modules(
         &self,
         literal_value: &str,
@@ -1600,7 +1714,7 @@ impl LanguageService {
         }
     }
 
-    // Go: ls/string_completions.go:1118 getCompletionEntriesForDirectoryFragmentWithRootDirs
+    // Go: ls/string_completions.go:1208 getCompletionEntriesForDirectoryFragmentWithRootDirs
     // ts#64159: the root directories are the rooted option values
     // (`CompilerOptions.GetEffectiveRootDirs`, core/compileroptions.go:193),
     // not names joined to `options.Project` or the current directory.
@@ -1655,7 +1769,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:1154 getBaseDirectoriesFromRootDirs
+// Go: ls/string_completions.go:1244 getBaseDirectoriesFromRootDirs
 // getBaseDirectoriesFromRootDirs takes a script path and returns paths for all potential folders
 // that could be merged with its containing folder via the "rootDirs" compiler option.
 // ts#64159: the root directories are rooted and normalized; the script
@@ -1700,7 +1814,7 @@ fn get_base_directories_from_root_dirs(
     deduplicate_directory_names(directories)
 }
 
-// Go: ls/string_completions.go:1178 deduplicateDirectoryNames
+// Go: ls/string_completions.go:1268 deduplicateDirectoryNames
 // (ts#64159 renames deduplicateStrings, at 673a5f17d713 :1195)
 fn deduplicate_directory_names(slice: Vec<String>) -> Vec<String> {
     if slice.len() <= 1 {
@@ -1717,7 +1831,7 @@ fn deduplicate_directory_names(slice: Vec<String>) -> Vec<String> {
     result
 }
 
-// Go: ls/string_completions.go:1193 deduplicateModuleCompletions
+// Go: ls/string_completions.go:1283 deduplicateModuleCompletions
 fn deduplicate_module_completions(
     completions: Vec<ModuleCompletionNameAndKind>,
 ) -> Vec<ModuleCompletionNameAndKind> {
@@ -1746,14 +1860,14 @@ fn deduplicate_module_completions(
     result
 }
 
-// Go: ls/string_completions.go:1214 moduleCompletionKind
+// Go: ls/string_completions.go:1304 moduleCompletionKind
 go_enum!(ModuleCompletionKind, i32 {
     DIRECTORY = 0; // moduleCompletionKindDirectory
     FILE = 1; // moduleCompletionKindFile
     EXTERNAL_MODULE_NAME = 2; // moduleCompletionKindExternalModuleName
 });
 
-// Go: ls/string_completions.go:1222 moduleCompletionNameAndKind
+// Go: ls/string_completions.go:1312 moduleCompletionNameAndKind
 #[derive(Clone, Debug, Default)]
 struct ModuleCompletionNameAndKind {
     name: String,
@@ -1761,7 +1875,7 @@ struct ModuleCompletionNameAndKind {
     extension: String,
 }
 
-// Go: ls/string_completions.go:1228 moduleCompletionNameAndKindSet
+// Go: ls/string_completions.go:1318 moduleCompletionNameAndKindSet
 // PORT: Go map; `IndexMap` in insertion order (see the file header).
 #[derive(Clone, Debug, Default)]
 struct ModuleCompletionNameAndKindSet {
@@ -1769,7 +1883,7 @@ struct ModuleCompletionNameAndKindSet {
 }
 
 impl ModuleCompletionNameAndKindSet {
-    // Go: ls/string_completions.go:1232 add
+    // Go: ls/string_completions.go:1322 add
     fn add(&mut self, entry: ModuleCompletionNameAndKind) {
         let existing = self.names.get(&entry.name);
         if existing.is_none_or(|existing| existing.kind < entry.kind) {
@@ -1778,24 +1892,39 @@ impl ModuleCompletionNameAndKindSet {
     }
 }
 
-// Go: ls/string_completions.go:1239 extensionOptions
+// Go: ls/string_completions.go:1329 extensionOptions
 #[derive(Clone, Debug)]
 struct ExtensionOptions {
     extensions_to_search: Vec<String>,
+    ambient_extensions: Vec<String>,
     reference_kind: ReferenceKind,
     importing_source_file: Node,
     ending_preference: modulespecifiers::ImportModuleSpecifierEndingPreference,
     resolution_mode: ResolutionMode,
 }
 
-// Go: ls/string_completions.go:1247 referenceKind
+impl ExtensionOptions {
+    // Go: ls/string_completions.go:1338 shouldIncludeFile
+    fn should_include_file(&self, file_name: &str, program: &compiler::NewProgram) -> bool {
+        let matcher = program.command_line().content_mapper_file_matcher();
+        !matcher.is_unclaimed(file_name)
+            || !tspath::get_longest_extension_from_path(
+                file_name,
+                &self.ambient_extensions,
+                !program.use_case_sensitive_file_names(),
+            )
+            .is_empty()
+    }
+}
+
+// Go: ls/string_completions.go:1343 referenceKind
 go_enum!(ReferenceKind, i32 {
     FILE_NAME = 0; // referenceKindFileName
     MODULE_SPECIFIER = 1; // referenceKindModuleSpecifier
 });
 
 impl LanguageService {
-    // Go: ls/string_completions.go:1255 getCompletionEntriesForDirectoryFragment
+    // Go: ls/string_completions.go:1351 getCompletionEntriesForDirectoryFragment
     // Given a path ending at a directory, gets the completions for the path.
     // PORT: Go returns `result`, the pointer it was given. Callers read the set
     // they passed in, so this returns nothing.
@@ -1823,9 +1952,12 @@ impl LanguageService {
 
         fragment = tspath::ensure_trailing_directory_separator(&fragment);
 
-        // ts#64159: `scriptDirectory.ResolveDirectory(fragment)` (Go N'
-        // string_completions.go:1278): normalized, with no trailing separator.
-        let base_directory = tspath::get_normalized_absolute_path(&fragment, script_directory);
+        // ts#64159: normalized, with no trailing separator.
+        let Some(base_directory) = tspath::try_resolve_directory(script_directory, &fragment)
+        else {
+            // A URL with a query or fragment (e.g. "https://example.com/a?b/") can't name a directory.
+            return;
+        };
         if !module_specifier_is_relative {
             // Check for a version redirect.
             let package_json_directory =
@@ -1892,6 +2024,9 @@ impl LanguageService {
         );
 
         for file_path in &files {
+            if !extension_options.should_include_file(file_path, program) {
+                continue;
+            }
             if tspath::compare_paths(
                 exclude,
                 file_path,
@@ -1932,7 +2067,7 @@ impl LanguageService {
         }
     }
 
-    // Go: ls/string_completions.go:1370 addCompletionEntriesFromPaths
+    // Go: ls/string_completions.go:1473 addCompletionEntriesFromPaths
     // Returns true if `fragment` was a match for any `paths`
     // (which should indicate whether any other path completions should be offered).
     fn add_completion_entries_from_paths(
@@ -1973,7 +2108,7 @@ impl LanguageService {
         )
     }
 
-    // Go: ls/string_completions.go:1410 addCompletionEntriesFromPathsOrExportsOrImports
+    // Go: ls/string_completions.go:1513 addCompletionEntriesFromPathsOrExportsOrImports
     // Returns true if `fragment` was a match for any `paths`
     // (which should indicate whether any other path completions should be offered).
     // PORT: Go `keys iter.Seq[string]` is collected into a `Vec` by the caller;
@@ -2068,7 +2203,7 @@ impl LanguageService {
         matched_path.is_some()
     }
 
-    // Go: ls/string_completions.go:1497 getCompletionsForPathMapping
+    // Go: ls/string_completions.go:1600 getCompletionsForPathMapping
     fn get_completions_for_path_mapping(
         &self,
         path: &str,
@@ -2205,7 +2340,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:1595 getFileExtension
+// Go: ls/string_completions.go:1698 getFileExtension
 fn get_file_extension(file_name: &str) -> String {
     let mut extension = tspath::try_get_extension_from_path(file_name).to_string();
     if extension.is_empty() {
@@ -2219,7 +2354,7 @@ fn get_file_extension(file_name: &str) -> String {
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:1608 getModulesForPathsPattern
+    // Go: ls/string_completions.go:1711 getModulesForPathsPattern
     // The input fragment is relative to the path pattern's prefix:
     // e.g. if path = "bar/_*/baz", and fragment = "bar/_dir", then fragment is "dir".
     // The names are relative to the path pattern's prefix and fragment directory :
@@ -2384,6 +2519,9 @@ impl LanguageService {
 
             let mut result = Vec::new();
             for match_ in &matches {
+                if !extension_options.should_include_file(match_, program) {
+                    continue;
+                }
                 let trimmed_with_pattern = trim_prefix_and_suffix(match_, &complete_prefix);
                 if !trimmed_with_pattern.is_empty() {
                     if contains_slash(&trimmed_with_pattern) {
@@ -2469,12 +2607,12 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:1825 containsSlash
+// Go: ls/string_completions.go:1931 containsSlash
 fn contains_slash(fragment: &str) -> bool {
     fragment.contains(tspath::DIRECTORY_SEPARATOR as char)
 }
 
-// Go: ls/string_completions.go:1829 withoutStartAndEnd
+// Go: ls/string_completions.go:1935 withoutStartAndEnd
 fn without_start_and_end(s: &str, start: &str, end: &str) -> Option<String> {
     if s.starts_with(start) && s.ends_with(end) && s.len() >= start.len() + end.len() {
         return Some(s[start.len()..s.len() - end.len()].to_string());
@@ -2482,13 +2620,13 @@ fn without_start_and_end(s: &str, start: &str, end: &str) -> Option<String> {
     None
 }
 
-// Go: ls/string_completions.go:1837 removeLeadingDirectorySeparator
+// Go: ls/string_completions.go:1943 removeLeadingDirectorySeparator
 fn remove_leading_directory_separator(path: &str) -> &str {
     path.strip_prefix(tspath::DIRECTORY_SEPARATOR as char)
         .unwrap_or(path)
 }
 
-// Go: ls/string_completions.go:1841 getPossibleOriginalInputPathWithoutChangingExt
+// Go: ls/string_completions.go:1947 getPossibleOriginalInputPathWithoutChangingExt
 // ts#64159: `filePath` itself when the output directory is on another root
 // (`CaseSensitivity.RelativePathFromPath`, R4); otherwise the relative path
 // resolved against the common source directory.
@@ -2505,7 +2643,7 @@ fn get_possible_original_input_path_without_changing_ext(
             return file_path.to_string();
         };
         let common_source_directory = get_common_source_directory();
-        // Go: RootedDirectoryPath.ResolveRelativeDirectory (rooted_path.go:780)
+        // Go: RootedDirectoryPath.ResolveRelativeDirectory (rooted_path.go:783)
         if relative_path.is_empty() {
             return common_source_directory;
         }
@@ -2514,7 +2652,7 @@ fn get_possible_original_input_path_without_changing_ext(
     file_path.to_string()
 }
 
-// Go: ls/string_completions.go:1857 getFilenameWithExtensionOption
+// Go: ls/string_completions.go:1963 getFilenameWithExtensionOption
 fn get_filename_with_extension_option(
     name: &str,
     program: &compiler::NewProgram,
@@ -2612,7 +2750,7 @@ fn get_filename_with_extension_option(
     )
 }
 
-// Go: ls/string_completions.go:1913 walkUpParentheses
+// Go: ls/string_completions.go:2019 walkUpParentheses
 fn walk_up_parentheses(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::ParenthesizedType => walk_up_parenthesized_types(node),
@@ -2621,12 +2759,12 @@ fn walk_up_parentheses(node: Node) -> Node {
     }
 }
 
-// Go: ls/string_completions.go:1924 getStringLiteralTypes
+// Go: ls/string_completions.go:2030 getStringLiteralTypes
 // PORT: Go `uniques *collections.Set[string]` can be nil: `Option<&mut ..>`;
 // nil makes a fresh set as in Go.
 fn get_string_literal_types(
     t: TypeId,
-    uniques: Option<&mut FxHashSet<String>>,
+    uniques: Option<&mut FxHashSet<Name>>,
     type_checker: &mut Checker,
 ) -> Vec<TypeId> {
     if t.is_nil() {
@@ -2638,9 +2776,9 @@ fn get_string_literal_types(
         None => &mut own_uniques,
     };
     let t = skip_constraint(t, type_checker);
-    if type_checker.ty(t).is_union() {
+    if t.is_union() {
         let mut types = Vec::new();
-        for element_type in type_checker.ty(t).types().to_vec() {
+        for element_type in t.types() {
             types.extend(get_string_literal_types(
                 element_type,
                 Some(&mut *uniques),
@@ -2649,18 +2787,18 @@ fn get_string_literal_types(
         }
         return types;
     }
-    if type_checker.ty(t).is_string_literal() && !type_checker.ty(t).is_enum_literal() {
-        let Some(LiteralValue::String(value)) = type_checker.ty(t).as_literal_type().value() else {
+    if t.is_string_literal() && !t.is_enum_literal() {
+        let Some(LiteralValue::String(value)) = t.as_literal_type().literal_value() else {
             panic!("interface conversion: interface {{}} is not string");
         };
-        if uniques.insert(value.clone()) {
+        if uniques.insert(value) {
             return vec![t];
         }
     }
     Vec::new()
 }
 
-// Go: ls/string_completions.go:1945 getAlreadyUsedTypesInStringLiteralUnion
+// Go: ls/string_completions.go:2051 getAlreadyUsedTypesInStringLiteralUnion
 fn get_already_used_types_in_string_literal_union(union: Node, current: Node) -> Vec<String> {
     let types_list = union.types();
     if types_list.is_nil() {
@@ -2678,13 +2816,13 @@ fn get_already_used_types_in_string_literal_union(union: Node, current: Node) ->
     values
 }
 
-// Go: ls/string_completions.go:1960 hasIndexSignature
+// Go: ls/string_completions.go:2066 hasIndexSignature
 fn has_index_signature(t: TypeId, type_checker: &mut Checker) -> bool {
     type_checker.get_string_index_type(t).is_some()
         || type_checker.get_number_index_type(t).is_some()
 }
 
-// Go: ls/string_completions.go:1968 isRequireCallArgument
+// Go: ls/string_completions.go:2074 isRequireCallArgument
 // Matches
 //
 //	require(""
@@ -2697,7 +2835,7 @@ fn is_require_call_argument(node: Node) -> bool {
         && node.parent().expression().text() == "require"
 }
 
-// Go: ls/string_completions.go:1973 kindModifiersFromExtension
+// Go: ls/string_completions.go:2079 kindModifiersFromExtension
 fn kind_modifiers_from_extension(extension: &str) -> lsutil::ScriptElementKindModifier {
     match extension {
         tspath::EXTENSION_DTS => lsutil::ScriptElementKindModifier::DTS,
@@ -2720,7 +2858,7 @@ fn kind_modifiers_from_extension(extension: &str) -> lsutil::ScriptElementKindMo
     }
 }
 
-// Go: ls/string_completions.go:2006 getStringLiteralCompletionsFromSignature
+// Go: ls/string_completions.go:2112 getStringLiteralCompletionsFromSignature
 fn get_string_literal_completions_from_signature(
     call: Node,
     arg: Node,
@@ -2728,7 +2866,7 @@ fn get_string_literal_completions_from_signature(
     type_checker: &mut Checker,
 ) -> Option<CompletionsFromTypes> {
     let mut is_new_identifier = false;
-    let mut uniques: FxHashSet<String> = FxHashSet::default();
+    let mut uniques: FxHashSet<Name> = FxHashSet::default();
     let editing_argument;
     if is_jsx_opening_like_element(call) {
         editing_argument = find_ancestor(arg.parent(), is_jsx_attribute);
@@ -2745,8 +2883,8 @@ fn get_string_literal_completions_from_signature(
         .get_candidate_signatures_for_string_literal_completions(call, editing_argument);
     let mut types = Vec::new();
     for candidate in candidates {
-        if !type_checker.sig(candidate).has_rest_parameter()
-            && argument_info.argument_count > type_checker.sig(candidate).parameters().len() as i32
+        if !candidate.has_rest_parameter()
+            && argument_info.argument_count > candidate.parameters().len() as i32
         {
             continue;
         }
@@ -2759,7 +2897,7 @@ fn get_string_literal_completions_from_signature(
                 t = prop_type;
             }
         }
-        is_new_identifier = is_new_identifier || type_checker.ty(t).is_string();
+        is_new_identifier = is_new_identifier || t.is_string();
         types.extend(get_string_literal_types(
             t,
             Some(&mut uniques),
@@ -2776,7 +2914,7 @@ fn get_string_literal_completions_from_signature(
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:2048 getStringLiteralCompletionDetails
+    // Go: ls/string_completions.go:2154 getStringLiteralCompletionDetails
     // PORT: Go mutates `*item` and returns it; the item moves in and out.
     pub fn get_string_literal_completion_details(
         &self,
@@ -2809,7 +2947,7 @@ impl LanguageService {
         )
     }
 
-    // Go: ls/string_completions.go:2074 stringLiteralCompletionDetails
+    // Go: ls/string_completions.go:2180 stringLiteralCompletionDetails
     fn string_literal_completion_details(
         &self,
         item: lsproto::CompletionItem,
@@ -2827,7 +2965,7 @@ impl LanguageService {
             return item;
         } else if let Some(properties) = &completion.from_properties {
             for &symbol in &properties.symbols {
-                if checker.sym(symbol).name.as_str() == name {
+                if checker.go_name(symbol.name()) == name {
                     return self.create_completion_details_for_symbol(
                         item, symbol, checker, location, position, doc_format,
                     );
@@ -2835,8 +2973,7 @@ impl LanguageService {
             }
         } else if let Some(types) = &completion.from_types {
             for &t in &types.types {
-                let Some(LiteralValue::String(value)) = checker.ty(t).as_literal_type().value()
-                else {
+                let Some(LiteralValue::String(value)) = t.as_literal_type().literal_value() else {
                     panic!("interface conversion: interface {{}} is not string");
                 };
                 if value == name {
@@ -2851,7 +2988,7 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:2107 isInReferenceComment
+// Go: ls/string_completions.go:2213 isInReferenceComment
 fn is_in_reference_comment(file: Node, position: i32) -> bool {
     let comment_range = is_in_comment(
         file,
@@ -2866,12 +3003,12 @@ fn is_in_reference_comment(file: Node, position: i32) -> bool {
     has_triple_slash_prefix(comment_text)
 }
 
-// Go: ls/string_completions.go:2116 hasTripleSlashPrefix
+// Go: ls/string_completions.go:2222 hasTripleSlashPrefix
 fn has_triple_slash_prefix(comment_text: &str) -> bool {
     comment_text.starts_with("///") && comment_text[3..].trim().starts_with('<')
 }
 
-// Go: ls/string_completions.go:2136 parseTripleSlashDirectiveFragment
+// Go: ls/string_completions.go:2242 parseTripleSlashDirectiveFragment
 // Matches a triple slash reference directive with an incomplete string literal for its path.
 // Used to determine if the caret is currently within the string literal and capture the literal
 // fragment for completions.
@@ -2945,7 +3082,7 @@ fn parse_triple_slash_directive_fragment(text: &str) -> (&str, &'static str, &st
 }
 
 impl LanguageService {
-    // Go: ls/string_completions.go:2190 getTripleSlashReferenceCompletions
+    // Go: ls/string_completions.go:2296 getTripleSlashReferenceCompletions
     fn get_triple_slash_reference_completions(
         &self,
         file: Node,
@@ -3002,7 +3139,7 @@ impl LanguageService {
 
         // PORT: Go `var names` is nil unless `kind` matches; `kind` is always
         // "path" or "types" here.
-        let names: Vec<ModuleCompletionNameAndKind> = match kind {
+        let mut names: Vec<ModuleCompletionNameAndKind> = match kind {
             "path" => {
                 let extension_options = self.get_extension_options(
                     compiler_options,
@@ -3018,7 +3155,7 @@ impl LanguageService {
                     &extension_options,
                     program,
                     true, /*moduleSpecifierIsRelative*/
-                    &source_file_info(file).path,
+                    source_file_info(file).path(),
                     &mut result,
                 );
                 // PORT: Go map order is random; the oracle compares that output without order.
@@ -3045,6 +3182,9 @@ impl LanguageService {
             }
             _ => Vec::new(),
         };
+        // Triple-slash directive values cannot contain their own quote character.
+        let quote_char = prefix.as_bytes()[prefix.len() - 1];
+        names.retain(|name| !name.name.as_bytes().contains(&quote_char));
 
         Some(PathCompletions {
             entries: to_path_completions(names),
@@ -3139,16 +3279,14 @@ T2 6 false 0 \"\"  nil \n\
         assert_eq!(port, go);
     }
 
-    /// The range that module name completions replace is Go's: Go adds byte
-    /// offsets of the literal's value to the source offset of its text, so
-    /// a value whose port form differs from the source's (an escape, a WTF-8
+    /// The range that module name completions replace is Go's: Go finds the
+    /// last separator in the literal's value and maps it to the source text,
+    /// so a value whose port form differs from the source's (an escape, a WTF-8
     /// surrogate that the value fuses into one unit) or that has a marker
-    /// unit must be counted in Go bytes. The expected lines are from a Go
-    /// test at pin N with Go 1.27.1 (`followups17/tools/gomodel` in the lane
-    /// dir, an overlay test file in package `ls`) that prints
-    /// `getDirectoryFragmentRange(node.Text(), textStart)` of
-    /// `getStringLiteralCompletionsFromModuleNames` for the module specifier,
-    /// in Go bytes. It numbers these texts after its 13 texts of
+    /// unit must be counted in Go bytes. The expected lines are from an
+    /// overlay test file in Go package `ls` at pin 37bcb0e907ba that prints
+    /// `getDirectoryFragmentRangeOfLiteral(file, node)` for the module
+    /// specifier, in Go bytes. It numbers these texts after its 13 texts of
     /// `findallreferences_p1::tests::range_of_a_string_literal_counts_go_bytes`.
     #[test]
     fn module_name_fragment_range_counts_go_bytes() {
@@ -3158,18 +3296,22 @@ T2 6 false 0 \"\"  nil \n\
         let go = "\
 M13 22-23
 M14 21-25
-M15 22-23
-M16 21-25
-M17 21-25
-M18 22-26
+M15 25-26
+M16 21-28
+M17 21-28
+M18 25-32
 M19 22-26
 M20 21-23
 M21 20-22
-M22 21-23
+M22 21-25
 M23 21-22
-M24 21-26
+M24 21-34
+M25 25-26
+M26 22-23
+M27 19-21
+M28 19-23
 ";
-        let texts: [&[u8]; 12] = [
+        let texts: [&[u8]; 16] = [
             b"import a from \"./d\xed\xa0\x80/f\";\n",
             b"import b from \"./sub/a\xed\xa0\x80\";\n",
             b"import c from \"./d\\uD800/f\";\n",
@@ -3182,6 +3324,10 @@ M24 21-26
             b"import j from \"./sub/\\xFF\";\n",
             b"import k from \"./sub/\xff\n",
             b"import l from \"./sub/\\uD83D\\uDE00x\";\n",
+            b"import m from \"./\xed\xa0\x80\\x41/b\";\n",
+            b"import n from \"./a\\x2fb\";\n",
+            b"import o from \"./a/\\\n\";\n",
+            b"import p from \"./a/\\\nbc\";\n",
         ];
         let mut port = String::new();
         for (i, bytes) in texts.into_iter().enumerate() {
@@ -3189,14 +3335,14 @@ M24 21-26
             let file = parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/a.ts".to_string(),
-                    path: Path("/a.ts".to_string()),
+                    path: Path::from("/a.ts"),
                     ..Default::default()
                 },
                 crate::ast::FileText::new(text.clone(), false),
                 ScriptKind::TS,
             );
             let specifier = file.root.statements().get(0).module_specifier();
-            let range = module_name_fragment_range(file.root, specifier).map_or(
+            let range = get_directory_fragment_range_of_literal(file.root, specifier).map_or(
                 "nil".to_string(),
                 |range| {
                     format!(

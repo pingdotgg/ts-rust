@@ -3,58 +3,40 @@
 use crate::effect::typeparser::*;
 use crate::prelude::*;
 
+/// What an alias stands for, or the symbol itself. It can be an alias again: a
+/// name that a file exports two times.
+pub fn aliased_symbol(c: &mut Checker, symbol: SymbolId) -> SymbolId {
+    if symbol.flags().intersects(SymbolFlags::ALIAS) {
+        c.get_aliased_symbol(symbol)
+    } else {
+        symbol
+    }
+}
+
 impl TypeParser<'_> {
-    /// extractCovariantType gets the type argument from a covariant property.
-    /// Covariant<A> is encoded as () => A, so we get the return type.
-    pub fn extract_covariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {
-        let prop_type = self.get_type_of_property_by_name(t, prop_name);
-        if prop_type.is_nil() {
-            return TypeId::NIL;
-        }
-        let c = &mut *self.checker;
-        let signatures = c.get_signatures_of_type_exported(prop_type, SignatureKind::CALL);
-
-        if signatures.len() != 1 {
-            return TypeId::NIL;
-        }
-
-        if !c.sig(signatures[0]).type_parameters().is_empty() {
-            return TypeId::NIL;
-        }
-
-        c.get_return_type_of_signature_exported(signatures[0])
+    /// A copy of `text` in the heap of the checker, so plain data can hold it.
+    #[must_use]
+    pub fn text(&self, text: &str) -> &'static str {
+        self.checker.heap.str(text).as_str()
     }
 
-    /// extractContravariantType gets the type argument from a contravariant property.
-    /// Contravariant<A> is encoded as (_: A) => void, so we get the first parameter type.
-    pub fn extract_contravariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {
-        let prop_type = self.get_type_of_property_by_name(t, prop_name);
-        if prop_type.is_nil() {
-            return TypeId::NIL;
-        }
-        let c = &mut *self.checker;
-        let signatures = c.get_signatures_of_type_exported(prop_type, SignatureKind::CALL);
-
-        if signatures.len() != 1 {
-            return TypeId::NIL;
-        }
-
-        if !c.sig(signatures[0]).type_parameters().is_empty() {
-            return TypeId::NIL;
-        }
-
-        let params = c.sig(signatures[0]).parameters().to_vec();
-        if params.is_empty() {
-            return TypeId::NIL;
-        }
-
-        c.get_type_of_symbol_exported(params[0])
+    /// The parts in one text.
+    #[must_use]
+    pub fn concat(&self, parts: &[&str]) -> &'static str {
+        self.text(&parts.concat())
     }
 
-    /// extractInvariantType gets the type argument from an invariant property.
-    /// Invariant<A> is encoded as (_: A) => A, so we extract the return type (same as covariant).
-    pub fn extract_invariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {
-        self.extract_covariant_type(t, prop_name)
+    /// `get_text_of_node`.
+    #[must_use]
+    pub fn text_of(&self, node: Node) -> &'static str {
+        self.text(&get_text_of_node(node))
+    }
+
+    /// Go `c.TypeToString(t)`.
+    #[must_use]
+    pub fn type_text(&mut self, t: TypeId) -> &'static str {
+        let text = self.checker.type_to_string_exported(t);
+        self.text(&text)
     }
 
     /// GetTypeOfPropertyByName returns the type of a property by name.
@@ -81,11 +63,16 @@ impl TypeParser<'_> {
         self.checker.get_symbol_at_location_exported(node)
     }
 
-    pub fn resolve_aliased_symbol(&mut self, sym: SymbolId) -> SymbolId {
-        let c = &mut *self.checker;
-        let mut sym = sym;
-        while sym.is_some() && c.sym(sym).flags.intersects(SymbolFlags::ALIAS) {
-            sym = c.get_aliased_symbol(sym);
+    /// The symbol at the end of the aliases. Names that are exported two times
+    /// can be aliases in a circle, where Go does not end. The port stops after
+    /// many steps, at one of these names.
+    pub fn resolve_aliased_symbol(&mut self, mut sym: SymbolId) -> SymbolId {
+        for _ in 0..100 {
+            let target = aliased_symbol(self.checker, sym);
+            if target == sym {
+                break;
+            }
+            sym = target;
         }
         sym
     }
@@ -100,18 +87,17 @@ impl TypeParser<'_> {
         let mut sym = self.resolve_aliased_symbol(sym);
         let mut depth = 0;
         while depth < 2 && sym.is_some() {
-            let value_declaration = self.checker.sym(sym).value_declaration;
+            let value_declaration = sym.value_declaration();
             if value_declaration.is_nil()
                 || value_declaration.kind() != SyntaxKind::VariableDeclaration
             {
                 break;
             }
-            let decl = value_declaration;
-            if decl.initializer().is_nil() {
+            if value_declaration.initializer().is_nil() {
                 break;
             }
 
-            let mut next = self.get_symbol_at_location(decl.initializer());
+            let mut next = self.get_symbol_at_location(value_declaration.initializer());
             if next.is_nil() {
                 break;
             }
@@ -131,12 +117,7 @@ impl TypeParser<'_> {
     /// a global value. ReferenceSymbolAtNode follows import and const aliases, so
     /// callers do not need to constrain the source expression to property-access
     /// syntax merely to recognize the global API.
-    pub fn is_node_reference_to_global_member(
-        &mut self,
-        node: Node,
-        global_name: &str,
-        member_name: &str,
-    ) -> bool {
+    pub fn is_global_member(&mut self, node: Node, global_name: &str, member_name: &str) -> bool {
         if node.is_nil() {
             return false;
         }

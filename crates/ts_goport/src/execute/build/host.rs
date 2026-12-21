@@ -10,15 +10,19 @@
 //! PORT: Go `time.Time` is `Option<SystemTime>` (`None` = zero) and
 //! `time.Duration` is `Duration`, as in build_task.rs.
 
-use crate::contentmapper::{self, Mapper, Project, SourceFiles};
+use crate::contentmapper::{self, FileMatcher, Mapper, Project, SourceFiles};
+#[cfg(not(target_family = "wasm"))]
+use crate::execute::build::cached_fs::{BuildCachedFs, cachedvfs_from};
 use crate::execute::build::command_line::ParsedBuildCommandLine;
 use crate::execute::build::config_prefetch::PrefetchPool;
 use crate::execute::build::parse_cache::ParseCache;
 use crate::execute::incremental::incremental;
 use crate::execute::tsc::compile::System;
 use crate::frontend::prelude::*;
+#[cfg(target_family = "wasm")]
+use crate::frontend::vfs::{CachedFs as BuildCachedFs, cachedvfs_from};
 use crate::gostd::GoError;
-use std::hash::{Hash, Hasher};
+use crate::switch::{OfThreads, THREADS};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -69,22 +73,11 @@ impl TscExtendedConfigCache {
     }
 }
 
-// PORT: Go keys the source file cache by `ast.SourceFileParseOptions`, a
-// comparable struct. The Rust struct has no `Hash`, so this key hashes the
-// same fields.
-#[derive(Clone, PartialEq, Eq)]
-pub struct SourceFileCacheKey(pub SourceFileParseOptions);
-
 /// PORT: not in Go. A parse that `BuildHost::watch_source_file` keeps, and
 /// the modification time of its file at the parse.
 pub struct WatchSource {
-    file: Rc<ParsedSourceFile>,
+    file: Arc<SourceFile>,
     mod_time: Option<std::time::SystemTime>,
-    /// `reads_module_indicator_options(file)`, found at the parse: a later
-    /// node read of a freeable version pins it on this thread until the
-    /// next program release (`ast::with_file_version`), so a test of a
-    /// kept parse before a build would keep it through the build.
-    reads_options: bool,
 }
 
 /// PORT: not in Go. What the module indicator options of a parse take from
@@ -162,110 +155,6 @@ impl ModuleIndicatorInputs {
     }
 }
 
-impl Hash for SourceFileCacheKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.file_name.hash(state);
-        self.0.path.hash(state);
-        self.0.external_module_indicator_options.jsx.hash(state);
-        self.0.external_module_indicator_options.force.hash(state);
-    }
-}
-
-// Go: vfs/cachedvfs/cachedvfs.go FS, the file system of the build host
-// (`cachedvfs.From(sys.FS())`, orchestrator.go:996).
-// PORT: the same cache as `CachedFs` (always enabled: the build host
-// never disables it), but the `FileExists`, `DirectoryExists`,
-// `Realpath` and `GetAccessibleEntries` lookups live in a
-// `BuildStatCache` that the parse workers of each program load read too
-// (`CompilerHost::stat_cache`), as Go parse tasks share the host's
-// cachedvfs. This cache lasts for the whole build, and a write does not
-// update it (cachedvfs.go:145), so a later program can find a lookup here
-// that an earlier program made before the build wrote that path. It holds
-// only the lookups that Go makes: the workers' own lookups stay out of it
-// unless the loader uses them (see `BuildStatCache`).
-pub struct BuildCachedFs {
-    fs: Rc<dyn Fs>,
-    stats: Arc<BuildStatCache>,
-    stat_cache: RefCell<FxHashMap<String, Option<FileInfo>>>,
-}
-
-impl BuildCachedFs {
-    // Go: cachedvfs.go:25 From
-    fn new(fs: Rc<dyn Fs>) -> BuildCachedFs {
-        BuildCachedFs {
-            fs,
-            stats: Arc::default(),
-            stat_cache: RefCell::default(),
-        }
-    }
-
-    // Go: cachedvfs.go:41 ClearCache
-    pub fn clear_cache(&self) {
-        self.stats.clear();
-        self.stat_cache.borrow_mut().clear();
-    }
-}
-
-impl Fs for BuildCachedFs {
-    fn use_case_sensitive_file_names(&self) -> bool {
-        self.fs.use_case_sensitive_file_names()
-    }
-
-    fn file_exists(&self, path: &str) -> bool {
-        self.stats.file_exists(path, || self.fs.file_exists(path))
-    }
-
-    fn read_file(&self, path: &str) -> (String, bool) {
-        self.fs.read_file(path)
-    }
-
-    fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        self.fs.write_file(path, data)
-    }
-
-    fn append_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        self.fs.append_file(path, data)
-    }
-
-    fn remove(&self, path: &str) -> Result<(), FsError> {
-        self.fs.remove(path)
-    }
-
-    fn chtimes(
-        &self,
-        path: &str,
-        a_time: Option<SystemTime>,
-        m_time: Option<SystemTime>,
-    ) -> Result<(), FsError> {
-        self.fs.chtimes(path, a_time, m_time)
-    }
-
-    fn directory_exists(&self, path: &str) -> bool {
-        self.stats
-            .directory_exists(path, || self.fs.directory_exists(path))
-    }
-
-    fn get_accessible_entries(&self, path: &str) -> Entries {
-        self.stats
-            .entries(path, || self.fs.get_accessible_entries(path))
-    }
-
-    fn stat(&self, path: &str) -> Option<FileInfo> {
-        if let Some(ret) = self.stat_cache.borrow().get(path) {
-            return ret.clone();
-        }
-        let ret = self.fs.stat(path);
-        self.stat_cache
-            .borrow_mut()
-            .insert(path.to_string(), ret.clone());
-        ret
-    }
-
-    fn realpath(&self, path: &str) -> String {
-        self.stats.realpath(path, || self.fs.realpath(path))
-    }
-}
-
 // Go: build/host.go:18 host
 pub struct BuildHost {
     // PORT: in place of Go `orchestrator *Orchestrator` (see top).
@@ -280,11 +169,7 @@ pub struct BuildHost {
 
     // Caches that last only for build cycle and then cleared out
     pub extended_config_cache: TscExtendedConfigCache,
-    pub source_files: ParseCache<SourceFileCacheKey, Rc<ParsedSourceFile>>,
-    // PORT: not in Go. The references of each parse in `source_files`, by
-    // file name, made when a program load first needs them
-    // (`cached_source_file_refs`).
-    cached_refs: RefCell<FxHashMap<String, (std::rc::Weak<ParsedSourceFile>, Arc<FileRefs>)>>,
+    pub source_files: ParseCache<SourceFileParseOptions, Arc<SourceFile>>,
     pub config_times: RefCell<FxHashMap<Path, Duration>>,
 
     // caches that stay as long as they are needed
@@ -299,19 +184,18 @@ pub struct BuildHost {
     // cycle takes almost every file from `watch_sources`: a parse of a
     // changed file on a worker saves less than the pool costs. The workers
     // skip the parses that `watch_source_file` keeps
-    // (`cached_source_file_refs`), and a worker parse of a published path
-    // is a freeable file version (`freeable_worker_parses`).
+    // (`cached_source_files`).
     pub prefetch: std::cell::Cell<bool>,
     // PORT: not in Go (`watch_source_file`). The parses of the files in
     // `tsc -b --watch`, with the modification time of each file at its
     // parse. `None` outside watch mode. A `.d.ts` or `.json` file comes
     // through `source_files` first, which keeps the first parse of a cycle
     // for the rest of the cycle (`get_source_file`).
-    pub watch_sources: RefCell<Option<FxHashMap<SourceFileCacheKey, WatchSource>>>,
+    pub watch_sources: RefCell<Option<FxHashMap<SourceFileParseOptions, WatchSource>>>,
     // PORT: not in Go (`keep_watch_sources_for_config_change`). In a cycle
     // after a config change, the parses that `watch_sources` had before it
     // and that no build of the cycle took yet.
-    watch_sources_before_config_change: RefCell<FxHashMap<SourceFileCacheKey, WatchSource>>,
+    watch_sources_before_config_change: RefCell<FxHashMap<SourceFileParseOptions, WatchSource>>,
     // PORT: Go `*collections.SyncMap`. The task `writeFile` stores into it
     // from the checker threads.
     pub m_times: Arc<Mutex<FxHashMap<Path, Option<SystemTime>>>>,
@@ -327,7 +211,8 @@ pub struct BuildHost {
 
 /// PORT: not in Go (perf). A set of paths (`BuildHost::written`), with a
 /// check that takes no lock while the set is empty (a build that writes
-/// nothing, such as a noop build).
+/// nothing, such as a noop build). Always empty on wasm, where no thread
+/// reads a file ahead of its check, and no watch keeps a parse.
 #[derive(Default)]
 pub struct WrittenPaths {
     any: std::sync::atomic::AtomicBool,
@@ -335,16 +220,20 @@ pub struct WrittenPaths {
 }
 
 impl WrittenPaths {
-    pub fn insert(&self, path: Path) {
-        self.paths
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path);
-        self.any.store(true, std::sync::atomic::Ordering::Release);
+    /// Adds the path that `path` makes.
+    pub fn insert(&self, path: impl FnOnce() -> Path) {
+        if THREADS {
+            self.paths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(path());
+            self.any.store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     pub fn contains(&self, path: &Path) -> bool {
-        self.any.load(std::sync::atomic::Ordering::Acquire)
+        THREADS
+            && self.any.load(std::sync::atomic::Ordering::Acquire)
             && self
                 .paths
                 .lock()
@@ -353,11 +242,13 @@ impl WrittenPaths {
     }
 
     pub fn clear(&self) {
-        self.any.store(false, std::sync::atomic::Ordering::Release);
-        self.paths
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        if THREADS {
+            self.any.store(false, std::sync::atomic::Ordering::Release);
+            self.paths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
     }
 }
 
@@ -373,7 +264,7 @@ impl BuildHost {
         compare_paths_options: ComparePathsOptions,
     ) -> BuildHost {
         let base = sys.fs();
-        let cached_fs = Rc::new(BuildCachedFs::new(base.clone()));
+        let cached_fs = cachedvfs_from(base.clone());
         // PORT: Go `NewCompilerHost`. The host sees through the cache to
         // `sys.FS()`, so on the OS file system the parse workers read and
         // resolve for it (`CompilerHost::is_plain_os_fs`), as for `tsc -p`.
@@ -391,7 +282,6 @@ impl BuildHost {
             cached_fs,
             extended_config_cache: TscExtendedConfigCache::default(),
             source_files: ParseCache::default(),
-            cached_refs: RefCell::default(),
             config_times: RefCell::new(FxHashMap::default()),
             resolved_references: ParseCache::default(),
             config_prefetch: RefCell::new(None),
@@ -416,17 +306,13 @@ impl BuildHost {
     /// 2.7 times as long). A parse of the same text with the same options is
     /// the same file. But a kept parse keeps the bind of the program that
     /// bound it, where Go gives each build program a new, unbound `.ts` or
-    /// `.js` file. The file format line of the include processor reads the
-    /// bound CommonJS indicator only after this program's bind
-    /// (`IncludeProcessor::program_bound`), as Go reads its new file. The
-    /// bind sets that indicator from the parse only, so after the bind a kept
-    /// file reads what a new one would. `--diagnostics` "Symbols" still
-    /// counts the bind of kept files (in a cycle with a syntax error Go binds
-    /// nothing). A bundled lib never changes. A `.d.ts` or `.json` file
-    /// comes here through `source_files` (`get_source_file`), so in one cycle
-    /// only its first parse comes here.
-    fn watch_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
-        let key = SourceFileCacheKey(opts.clone());
+    /// `.js` file. No output before the bind reads what the bind sets (the
+    /// parser sets the CommonJS indicator, ts#65073). `--diagnostics`
+    /// "Symbols" still counts the bind of kept files (in a cycle with a syntax
+    /// error Go binds nothing). A bundled lib never changes. A `.d.ts` or
+    /// `.json` file comes here through `source_files` (`get_source_file`), so
+    /// in one cycle only its first parse comes here.
+    fn watch_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let fixed = crate::frontend::bundled::is_bundled(&opts.file_name);
         // The OS file system, not the one this cycle caches: a build of this
         // cycle can write the file after a lookup of it.
@@ -443,48 +329,42 @@ impl BuildHost {
             .watch_sources
             .borrow()
             .as_ref()
-            .and_then(|sources| sources.get(&key))
+            .and_then(|sources| sources.get(opts))
             .filter(|source| keep && source.mod_time == mod_time)
             .map(|source| source.file.clone());
         if cached.is_some() {
             return cached;
         }
-        // A kept parse from before a config change of this cycle: one with
-        // these parse options, or with other module indicator options that
-        // its parse did not read (`parse_with_options`).
+        // A kept parse from before a config change of this cycle.
         let before = self
             .take_watch_source_before_config_change(opts)
             .filter(|source| keep && source.mod_time == mod_time);
         if let Some(source) = before {
             let file = source.file.clone();
             if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
-                sources.insert(key, source);
+                sources.insert(opts.clone(), source);
             }
             return Some(file);
         }
         let file = self.host.get_source_file(opts);
-        // Each parse here can be kept and be a program file of a later
-        // build, also a `.ts` file that one program leaves out (see
-        // `note_kept_parse`, and the note in `get_source_file`).
+        // The next parse of the path is freeable, also when no program has
+        // this one (see `WatchCompilerHost::get_source_file`).
         if let Some(file) = &file {
-            crate::execute::watcher::note_kept_parse(file);
+            crate::ast::note_published_path(file.path());
         }
         if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
             match &file {
                 Some(file) if fixed || mod_time.is_some() => {
                     sources.insert(
-                        key,
+                        opts.clone(),
                         WatchSource {
                             file: file.clone(),
                             mod_time,
-                            reads_options: crate::frontend::parser::reads_module_indicator_options(
-                                file,
-                            ),
                         },
                     );
                 }
                 _ => {
-                    sources.remove(&key);
+                    sources.remove(opts);
                 }
             }
         }
@@ -497,7 +377,7 @@ impl BuildHost {
     pub fn evict_watch_sources(&self, paths: Option<&FxHashSet<Path>>) {
         if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
             match paths {
-                Some(paths) => sources.retain(|key, _| !paths.contains(&key.0.path)),
+                Some(paths) => sources.retain(|key, _| !paths.contains(&key.path)),
                 None => sources.clear(),
             }
         }
@@ -514,6 +394,9 @@ impl BuildHost {
     /// watched). In the cycle that writes a file, `source_files` keeps
     /// giving the first parse of the cycle, as Go does.
     pub fn drop_written_watch_sources(&self) {
+        if !THREADS {
+            return;
+        }
         let written = self
             .written
             .paths
@@ -523,7 +406,7 @@ impl BuildHost {
             return;
         }
         let unwritten =
-            |key: &SourceFileCacheKey, _: &mut WatchSource| !written.contains(&key.0.path);
+            |key: &SourceFileParseOptions, _: &mut WatchSource| !written.contains(&key.path);
         if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
             sources.retain(unwritten);
         }
@@ -554,9 +437,9 @@ impl BuildHost {
     /// PORT: not in Go (`watch_source_file`). Takes the kept parse from
     /// before a config change that a parse with `opts` would give: the one
     /// with `opts`, else one whose parse options differ only in module
-    /// indicator options that it did not read, as a copy with `opts`
-    /// (`parse_with_options`). The key of a kept parse holds its options, so
-    /// the other three module indicator options are looked up.
+    /// indicator options that it did not read (`is_parse_with`). The key of
+    /// a kept parse holds its options, so the other three module indicator
+    /// options are looked up.
     fn take_watch_source_before_config_change(
         &self,
         opts: &SourceFileParseOptions,
@@ -565,31 +448,18 @@ impl BuildHost {
         if before.is_empty() {
             return None;
         }
-        let mut key = SourceFileCacheKey(opts.clone());
+        let mut key = opts.clone();
         if let Some(source) = before.remove(&key) {
             return Some(source);
         }
         for (jsx, force) in [(false, false), (false, true), (true, false), (true, true)] {
-            key.0.external_module_indicator_options = ExternalModuleIndicatorOptions { jsx, force };
-            if key.0.external_module_indicator_options == opts.external_module_indicator_options {
-                continue;
+            key.external_module_indicator_options = ExternalModuleIndicatorOptions { jsx, force };
+            if before
+                .get(&key)
+                .is_some_and(|source| source.file.is_parse_with(opts))
+            {
+                return before.remove(&key);
             }
-            let Some(source) = before.get(&key) else {
-                continue;
-            };
-            // Such a parse fits only its own options (no node read here,
-            // see `WatchSource::reads_options`).
-            if source.reads_options {
-                return None;
-            }
-            let file = crate::frontend::parser::parse_with_options(&source.file, opts)?;
-            let mod_time = source.mod_time;
-            before.remove(&key);
-            return Some(WatchSource {
-                file,
-                mod_time,
-                reads_options: false,
-            });
         }
         None
     }
@@ -601,10 +471,11 @@ impl BuildHost {
     /// change gave it other `ModuleIndicatorInputs`: its config from before
     /// the change, whose files are the parses it holds, and its new inputs
     /// (`None` when its config is gone). A kept parse that read its module
-    /// indicator options (`WatchSource::reads_options`) fits only a parse
-    /// with its own options. If it is a file of such a project, it goes
-    /// unless the options of the file under the new inputs of one of these
-    /// projects are its own (`ModuleIndicatorInputs::options_of`); when
+    /// indicator options (`SourceFileInfo::reads_module_indicator_options`)
+    /// fits only a parse with its own options. If it is a file of such a
+    /// project, it goes unless the options of the file under the new inputs
+    /// of one of these projects are its own
+    /// (`ModuleIndicatorInputs::options_of`); when
     /// such a project parses the file again with other options, it would
     /// go at `end_config_change_cycle` all the same. The parses of the
     /// other projects stay: Go shares no such parse between the programs
@@ -613,41 +484,30 @@ impl BuildHost {
     /// the dropped parses stayed until `end_config_change_cycle`: on 600
     /// script files with 12 `moduleDetection` edits, `tsc -b -w` held 24%
     /// more RSS than R173, which dropped every kept parse before a config
-    /// change build. A dropped version that no other holder keeps dies
-    /// here, and its data is freed on the free thread, beside the build, as
-    /// Go's GC frees the files of the old program
-    /// (`file_version::take_data_of_dying_versions`).
+    /// change build.
     pub fn drop_kept_parses_whose_module_indicator_options_change(
         &self,
         changed: &[(Option<ModuleIndicatorInputs>, Rc<ParsedCommandLine>)],
     ) {
-        let mut versions = Vec::new();
         self.watch_sources_before_config_change
             .borrow_mut()
             .retain(|key, source| {
-                if !source.reads_options {
+                if !source.file.reads_module_indicator_options {
                     return true;
                 }
                 let mut held = false;
                 for (inputs, config) in changed {
-                    if !config.file_names_by_path().contains_key(&key.0.path) {
+                    if !config.file_names_by_path().contains_key(&key.path) {
                         continue;
                     }
-                    let options = inputs.and_then(|inputs| inputs.options_of(&key.0.file_name));
-                    if options == Some(key.0.external_module_indicator_options) {
+                    let options = inputs.and_then(|inputs| inputs.options_of(&key.file_name));
+                    if options == Some(key.external_module_indicator_options) {
                         return true;
                     }
                     held = true;
                 }
-                if held {
-                    versions.extend(source.file.version.get().cloned());
-                }
                 !held
             });
-        let data = crate::ast::file_version::take_data_of_dying_versions(versions);
-        if !data.is_empty() {
-            crate::execute::build::build_task::drop_in_background(data);
-        }
     }
 
     /// PORT: not in Go (`keep_watch_sources_for_config_change`). At the end
@@ -661,13 +521,24 @@ impl BuildHost {
             return;
         }
         if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
-            let parsed: FxHashSet<Path> = sources.keys().map(|key| key.0.path.clone()).collect();
+            let parsed: FxHashSet<Path> = sources.keys().map(|key| key.path.clone()).collect();
             sources.extend(
                 before
                     .into_iter()
-                    .filter(|(key, _)| !parsed.contains(&key.0.path)),
+                    .filter(|(key, _)| !parsed.contains(&key.path)),
             );
         }
+    }
+
+    /// PORT: not in Go. True when this host keeps a parse: of `source_files`,
+    /// or of `watch_sources`.
+    pub fn has_parses(&self) -> bool {
+        self.source_files.has_stored()
+            || self
+                .watch_sources
+                .borrow()
+                .as_ref()
+                .is_some_and(|sources| !sources.is_empty())
     }
 
     // Go: build/host.go:72, the raw command line options of
@@ -727,7 +598,7 @@ impl BuildHost {
     // Go: build/host.go:94 (*host).SetMTime
     // PORT: it also notes the file in `written`.
     pub fn set_m_time(&self, file: &str, m_time: Option<SystemTime>) -> Result<(), FsError> {
-        self.written.insert(self.to_path(file));
+        self.written.insert(|| self.to_path(file));
         CompilerHost::fs(self).chtimes(file, None, m_time)
     }
 
@@ -809,7 +680,7 @@ impl BuildHost {
         }
     }
 
-    // Go: build/host.go:87 (*host).ReadBuildInfo
+    // Go: build/host.go:83 (*host).ReadBuildInfo
     // PORT: Go reads the build info cache of the config's task
     // (`loadOrStoreBuildInfo`). Its only caller is `ReadBuildInfoProgram` in
     // `compileAndEmit`, with the config of the task that compiles, so
@@ -846,18 +717,13 @@ impl CompilerHost for BuildHost {
     }
 
     // Go: build/host.go:50 (*host).GetSourceFile
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
-        let watch = self.watch_sources.borrow().is_some();
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
+        // No watch mode on wasm.
+        let watch = !cfg!(target_family = "wasm") && self.watch_sources.borrow().is_some();
         if is_declaration_file_name(&opts.file_name)
             || file_extension_is(&opts.file_name, EXTENSION_JSON)
         {
             // Cache dts and json files as they will be reused
-            // PORT: a parse that the cache keeps can be left out of one
-            // program (a deduplicated package, or a file that only such a
-            // package imports) and be a program file of a later one. Go
-            // keeps the whole `*ast.SourceFile`. The note makes the publish
-            // of the first program give the store its complete Go file, so
-            // the later program can use it.
             // PORT: in `tsc -b --watch` the parse comes from
             // `watch_source_file`, and this cache still gives the first
             // parse of the cycle to each later program of the cycle, as Go
@@ -867,16 +733,13 @@ impl CompilerHost for BuildHost {
             // gets that parse, not the new text (bwsig1: hono
             // `runtime-tests/*` build infos after a `removeComments` edit).
             return self.source_files.load_or_store(
-                SourceFileCacheKey(opts.clone()),
-                |key| {
+                opts.clone(),
+                |opts| {
                     if watch {
-                        return self.watch_source_file(&key.0);
+                        self.watch_source_file(opts)
+                    } else {
+                        self.host.get_source_file(opts)
                     }
-                    let file = self.host.get_source_file(&key.0);
-                    if let Some(file) = &file {
-                        crate::program::note_parsed_source_file(file);
-                    }
-                    file
                 },
                 false, /* allowZero */
             );
@@ -909,29 +772,23 @@ impl CompilerHost for BuildHost {
     }
 
     // PORT: not in Go (see `CompilerHost::stat_cache`).
-    fn stat_cache(&self) -> Option<Arc<BuildStatCache>> {
+    #[cfg(not(target_family = "wasm"))]
+    fn stat_cache(&self) -> Option<OfThreads<BuildStatCache>> {
         Some(self.cached_fs.stats.clone())
     }
 
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`). The
-    // `.d.ts` and `.json` files that `get_source_file` keeps, and in
-    // `tsc -b --watch` the parses that `watch_source_file` keeps, also from
-    // before a config change. A kept parse is given only for the module
-    // indicator options that its parse read, if any
-    // (`FileRefs::of_kept_parse`; a `.d.ts` or `.json` parse reads none).
-    // The references of each parse are made once (`cached_refs`).
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
-        let mut refs = FxHashMap::default();
-        let mut memo = self.cached_refs.borrow_mut();
-        let mut add = |key: &SourceFileCacheKey, file: &Rc<ParsedSourceFile>| {
-            let (parse, file_refs) = memo
-                .entry(key.0.file_name.clone())
-                .or_insert_with(|| (Rc::downgrade(file), Arc::new(FileRefs::of_kept_parse(file))));
-            if !parse.ptr_eq(&Rc::downgrade(file)) {
-                *parse = Rc::downgrade(file);
-                *file_refs = Arc::new(FileRefs::of_kept_parse(file));
-            }
-            refs.insert(key.0.file_name.clone(), file_refs.clone());
+    // PORT: not in Go (see `CompilerHost::cached_source_files`). The
+    // `.d.ts` and `.json` files that `get_source_file` keeps (their parse
+    // reads no module indicator options), and in `tsc -b --watch` the
+    // parses that `watch_source_file` keeps, also from before a config
+    // change.
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
+        let mut files = FxHashMap::default();
+        if !THREADS {
+            return files;
+        }
+        let mut add = |key: &SourceFileParseOptions, file: &Arc<SourceFile>| {
+            files.insert(key.file_name.clone(), CachedFile::kept_parse(file));
         };
         self.source_files.for_each_stored(&mut add);
         if let Some(sources) = self.watch_sources.borrow().as_ref() {
@@ -942,12 +799,7 @@ impl CompilerHost for BuildHost {
         for (key, source) in self.watch_sources_before_config_change.borrow().iter() {
             add(key, &source.file);
         }
-        refs
-    }
-
-    // PORT: not in Go (see `CompilerHost::freeable_worker_parses`).
-    fn freeable_worker_parses(&self) -> bool {
-        self.watch_sources.borrow().is_some()
+        files
     }
 
     // Go: build/host.go:66 (*host).GetResolvedProjectReference
@@ -1004,42 +856,28 @@ impl ParseConfigHost for BuildHost {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> (Vec<String>, i32) {
         let fs = ParseConfigHost::fs(self);
-        match &*self.config_prefetch.borrow() {
-            Some(prefetch) => prefetch.get_file_names_from_config_specs(
+        match (&*self.config_prefetch.borrow(), self.stat_cache()) {
+            (Some(prefetch), Some(stats)) => prefetch.get_file_names_from_config_specs(
                 config_file_name,
                 config_file_specs,
                 base_path,
                 options,
-                extra_extensions,
+                mapper_matcher,
                 &*fs,
-                &self.cached_fs.stats,
+                &stats,
             ),
-            None => get_file_names_from_config_specs(
+            _ => get_file_names_from_config_specs(
                 config_file_specs,
                 base_path,
                 options,
                 &*fs,
-                extra_extensions,
+                mapper_matcher,
+                1,
             ),
         }
-    }
-}
-
-// Go: build/host.go:35 `_ incremental.Host = (*host)(nil)`
-impl incremental::Host for BuildHost {
-    fn fs(&self) -> Rc<dyn Fs> {
-        CompilerHost::fs(self)
-    }
-
-    fn get_m_time(&self, file_name: &str) -> Option<SystemTime> {
-        BuildHost::get_m_time(self, file_name)
-    }
-
-    fn set_m_time(&self, file_name: &str, m_time: Option<SystemTime>) -> Result<(), FsError> {
-        BuildHost::set_m_time(self, file_name, m_time)
     }
 }
 
@@ -1076,7 +914,7 @@ impl CompilerHost for BuildCompilerHost {
     }
 
     // Go: build/compilerHost.go:33 (*compilerHost).GetSourceFile
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         self.host.get_source_file(opts)
     }
 
@@ -1129,18 +967,13 @@ impl CompilerHost for BuildCompilerHost {
     }
 
     // PORT: not in Go (see `CompilerHost::stat_cache`).
-    fn stat_cache(&self) -> Option<Arc<BuildStatCache>> {
+    fn stat_cache(&self) -> Option<OfThreads<BuildStatCache>> {
         self.host.stat_cache()
     }
 
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`).
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
-        self.host.cached_source_file_refs()
-    }
-
-    // PORT: not in Go (see `CompilerHost::freeable_worker_parses`).
-    fn freeable_worker_parses(&self) -> bool {
-        self.host.freeable_worker_parses()
+    // PORT: not in Go (see `CompilerHost::cached_source_files`).
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
+        self.host.cached_source_files()
     }
 }
 
@@ -1178,7 +1011,7 @@ mod tests {
         };
         let command = Rc::new(ParsedBuildCommandLine {
             build_options: BuildOptions::default(),
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: Arc::new(CompilerOptions::default()),
             projects: Vec::new(),
             errors: Vec::new(),
             raw: CompilerOptionsValue::Nil,
@@ -1200,7 +1033,7 @@ mod tests {
         assert_eq!(text(), OLD);
         let m_time = std::fs::metadata(&dts).unwrap().modified().unwrap();
         // The task write: the path goes into `written`, then the file.
-        host.written.insert(opts.path.clone());
+        host.written.insert(|| opts.path.clone());
         std::fs::write(&dts, NEW).unwrap();
         let file = std::fs::File::options().write(true).open(&dts).unwrap();
         file.set_modified(m_time).unwrap();

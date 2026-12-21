@@ -17,11 +17,11 @@ use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::gostd::{Context, GoError, context, errors};
 use crate::ipc::{self, ERR_CONN_CLOSED, Message};
 use crate::jsonrpc;
+use goport_cell::channel::{self as chan, RecvTimeoutError, SyncSender};
 use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -110,7 +110,7 @@ impl MuxConn {
         let reader = conn.clone();
         std::thread::Builder::new()
             .name("content mapper reader".to_string())
-            .spawn(move || {
+            .spawn(crate::core::thread_main(move || {
                 // Go does not recover a panic in `Run`, so it ends the
                 // process. Here the calls end with `terminal`, and the
                 // loading thread's call panics with the payload
@@ -119,7 +119,7 @@ impl MuxConn {
                     *lock(&reader.read_panic) = Some(payload);
                     reader.close_pending_calls(None);
                 }
-            })
+            }))
             .expect("start the content mapper reader thread");
         conn
     }
@@ -147,7 +147,7 @@ impl MuxConn {
                 // panics again with it): `go_wait_group_goroutine` ends it
                 // for a Go panic, and `go_crash` for any other.
                 let conn = self.clone();
-                std::thread::spawn(move || {
+                std::thread::spawn(crate::core::thread_main(move || {
                     let handled = catch_unwind(AssertUnwindSafe(|| {
                         go_wait_group_goroutine(|| conn.handle_request(&msg))
                     }));
@@ -156,7 +156,7 @@ impl MuxConn {
                         Ok(Err(err)) => conn.record_request_error(err),
                         Err(payload) => crate::execute::tsc::go_crash(payload),
                     }
-                });
+                }));
             } else if msg.is_notification() {
                 let _ = self.handler.handle_notification(
                     &context::background(),
@@ -215,7 +215,7 @@ impl MuxConn {
         if msg.method == ipc::METHOD_GET_SERVER_TIMING {
             let _write = lock(&self.write);
             return (self.new_protocol)()
-                .write_response(id, Some(Box::new(ipc::server_timing_snapshot(None))))
+                .write_response(id, Some(AnyValue::new(ipc::server_timing_snapshot(None))))
                 .map_err(|err| wrap("ipc: failed to write server timing response", err));
         }
         if msg.method == ipc::METHOD_RESET_SERVER_TIMING {
@@ -276,9 +276,9 @@ impl MuxConn {
         })
     }
 
-    /// The payload of a panic of the read loop, once. The loading thread's
-    /// `ProcessConn::call` resumes it; a parse worker leaves the file to
-    /// the loader (`ConcurrentTransform::transform`).
+    /// The payload of a panic of the read loop, once. The loading thread
+    /// resumes it (`Connection::raise_read_panic`); a parse worker leaves the
+    /// file to the loader (`ConcurrentTransform::transform`).
     pub fn take_read_panic(&self) -> Option<Box<dyn Any + Send>> {
         lock(&self.read_panic).take()
     }
@@ -315,14 +315,14 @@ impl ipc::Conn for MuxConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         let id = jsonrpc::new_id_string(&format!(
             "api{}",
             self.seq.fetch_add(1, Ordering::Relaxed) + 1
         ));
         // Register the response channel before the request is sent.
-        let (sender, receiver) = mpsc::sync_channel(1);
+        let (sender, receiver) = chan::sync_channel(1);
         {
             let mut calls = lock(&self.calls);
             if let Some(err) = &calls.terminal {
@@ -366,7 +366,7 @@ impl ipc::Conn for MuxConn {
         &self,
         _ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         if let Some(err) = &lock(&self.calls).terminal {
             return Err(err.clone());
@@ -416,7 +416,7 @@ mod tests {
             _ctx: &Context,
             method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             Err(errors::new(format!(
                 "content mapper sent an unexpected request: {method}"
             )))
@@ -501,7 +501,7 @@ mod tests {
                 let conn = conn.clone();
                 std::thread::spawn(move || {
                     let result = conn
-                        .call(&context::background(), "echo", Some(Box::new(n)))
+                        .call(&context::background(), "echo", Some(AnyValue::new(n)))
                         .expect("the call returns");
                     assert_eq!(result.0, n.to_string().as_bytes());
                 })
@@ -574,8 +574,8 @@ mod tests {
         want: &GoError,
     ) {
         let (conn, server) = connect();
-        let (read, request_read) = mpsc::channel();
-        let (late, answer_late) = mpsc::channel::<()>();
+        let (read, request_read) = chan::channel();
+        let (late, answer_late) = chan::channel::<()>();
         let peer = std::thread::spawn(move || {
             let first = read_framed(&server);
             read.send(()).unwrap();
@@ -685,7 +685,7 @@ mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             panic!("handler panic");
         }
 
@@ -752,7 +752,7 @@ mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_request(id, method, params)
         }
@@ -760,7 +760,7 @@ mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_notification(method, params)
         }
@@ -768,7 +768,7 @@ mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_response(id, result)
         }
@@ -933,7 +933,7 @@ mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_request(id, method, params)
         }
@@ -941,7 +941,7 @@ mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_notification(method, params)
         }
@@ -949,7 +949,7 @@ mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_response(id, result)
         }
@@ -1087,7 +1087,7 @@ mod tests {
             &mut self,
             _id: Option<&jsonrpc::ID>,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1095,7 +1095,7 @@ mod tests {
         fn write_notification(
             &mut self,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1103,7 +1103,7 @@ mod tests {
         fn write_response(
             &mut self,
             _id: Option<&jsonrpc::ID>,
-            _result: Option<Box<dyn AnyValue>>,
+            _result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
