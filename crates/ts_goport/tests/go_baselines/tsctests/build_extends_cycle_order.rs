@@ -32,6 +32,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ts_goport::frontend::tspath::to_path;
+use ts_goport::frontend::vfs::osvfs_fs;
+
 /// A new empty dir under the system temp dir; removed on drop.
 struct TmpDir(PathBuf);
 
@@ -312,7 +315,14 @@ fn check_cases(mode: &str, args: &[&str]) {
         for (path, text) in &files.0 {
             dir.write(path, text);
         }
-        let expected = expected.replace("{dir}", dir.0.to_str().expect("a UTF-8 path"));
+        // The message has path keys (Go `tspath.PathKey`), in lower case on a file system that
+        // ignores the case, as on macOS.
+        let key = to_path(
+            dir.0.to_str().expect("a UTF-8 path"),
+            "",
+            osvfs_fs().use_case_sensitive_file_names(),
+        );
+        let expected = expected.replace("{dir}", &key);
         let actual = build(&dir.0, args);
         if actual != (Some(2), expected.clone()) {
             failures.push(format!(

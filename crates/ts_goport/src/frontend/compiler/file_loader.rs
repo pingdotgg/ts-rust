@@ -4557,7 +4557,9 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             std::fs::write(path, text).unwrap();
         }
         std::fs::write(dir.join("tsconfig.json"), tsconfig).unwrap();
-        let cwd = dir.to_string_lossy().replace('\\', "/");
+        // The real path, as the resolver gives it: the temp dir of macOS is behind a symlink.
+        let cwd = osvfs_fs().realpath(&dir.to_string_lossy().replace('\\', "/"));
+        let dir = std::path::PathBuf::from(&cwd);
         let sys = System {
             fs: bundled::wrap_fs(osvfs_fs()),
             current_directory: cwd.clone(),
@@ -4720,7 +4722,8 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         );
         let _scope = crate::core::enter_program(None);
         let app = format!("{cwd}/app.tsx");
-        let path = to_path(&app, &cwd, true);
+        let case_sensitive = osvfs_fs().use_case_sensitive_file_names();
+        let path = to_path(&app, &cwd, case_sensitive);
         let check = |program: &NewProgram, runtime: &str| {
             let file = program.get_source_file(&app).unwrap();
             let helpers = program.get_import_helpers_import_specifier(&path);
@@ -4733,7 +4736,8 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 assert_eq!(specifier.text(), name);
                 assert_eq!(specifier.parent().parent(), file.root);
                 let import = format!("{cwd}/node_modules/{import_file}");
-                let reasons = &program.get_include_reasons()[&to_path(&import, &cwd, true)];
+                let reasons =
+                    &program.get_include_reasons()[&to_path(&import, &cwd, case_sensitive)];
                 let location = reasons[0].get_referenced_location(program);
                 assert!(location.is_synthetic);
                 assert_eq!(location.node, specifier);
@@ -4900,7 +4904,8 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             let p = new_program(options);
             let reference = format!("{cwd}/reference/index.ts");
             assert!(p.get_source_file(&reference).is_some());
-            let index = to_path(&format!("{cwd}/src/index.ts"), &cwd, true);
+            let case_sensitive = osvfs_fs().use_case_sensitive_file_names();
+            let index = to_path(&format!("{cwd}/src/index.ts"), &cwd, case_sensitive);
             let (cloned, _, reused) = p.reuse_program(&index, ts64519_host(&cwd), None);
             assert!(reused);
             let cloned = cloned.unwrap();

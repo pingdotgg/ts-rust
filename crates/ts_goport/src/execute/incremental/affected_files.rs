@@ -890,6 +890,7 @@ mod tests {
     use crate::core::enter_program;
     use crate::execute::incremental::incremental::new_build_info_reader;
     use crate::execute::incremental::program::{new_program, read_build_info_program};
+    use crate::frontend::vfs::{Fs, osvfs_fs};
     use crate::program::{release_program, try_load_version};
 
     /// A project of a Go test: a temp dir that stands for the map file system,
@@ -900,7 +901,10 @@ mod tests {
         fn new(name: &str, files: &[(&str, &str)]) -> TestProject {
             let dir = std::env::temp_dir().join(format!("goport-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            let project = TestProject(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            // The real path, as the resolver gives it: the temp dir of macOS is behind a symlink.
+            let dir = osvfs_fs().realpath(&dir.to_string_lossy().replace('\\', "/"));
+            let project = TestProject(dir.into());
             for (name, text) in files {
                 project.write(name, text);
             }

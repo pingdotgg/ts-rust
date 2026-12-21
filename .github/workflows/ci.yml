@@ -173,7 +173,10 @@ jobs:
         env:
           SUBDIR: ${{ steps.pin.outputs.subdir }}
         run: |
-          (cd "go-pin${SUBDIR:+/$SUBDIR}" && GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/go/tsc.exe" ./cmd/tsc)
+          # The version of the npm package, as ours has it: Go's build sets it with this flag too.
+          npm=$(jq -r .npm "$RUNNER_TEMP/pin.json" | tr -d '\r')
+          (cd "go-pin${SUBDIR:+/$SUBDIR}" && export GOWORK=off CGO_ENABLED=0 &&
+            go build -trimpath -ldflags "-X $(go list ./internal/core).version=$npm" -o "$RUNNER_TEMP/go/tsc.exe" ./cmd/tsc)
           cargo build --release --locked -p ts_goport --bin tsgo
           scripts/goport/win-go-compare.sh target/release/tsgo.exe "$RUNNER_TEMP/go/tsc.exe" "$RUNNER_TEMP/win-go"
       # Intel Macs: the release ships an x86_64-apple-darwin tsc (release.yml builds it on an arm64

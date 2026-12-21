@@ -208,7 +208,10 @@ fn build_task_with_syntax_errors_finishes_when_its_emit_ends() {
 /// emit start with its program and end before the task finishes, so
 /// `EmitFilesAndReportErrors` waits for neither. Its check time must still
 /// be the time to the end of the check, as in `tsc -p` (`StartedTimes` in
-/// `build/build_task.rs`): at least a fifth of the total time. Then an
+/// `build/build_task.rs`): at least a fifth of the time that is not emit
+/// time. (The writes of 600 files take 0.1 s on Windows and 0.004 s on
+/// Linux, and the check takes 0.026 s on both. In the bug of #88 the lost
+/// check time was in no row, so the emit time does not hide it.) Then an
 /// emit-only option change makes `tsc -b` emit every file with every check
 /// cached (Go N: Check time 0.000s, Emit time 0.030s): that emit is emit
 /// time, not check time, so the check time is less than the emit time.
@@ -235,10 +238,14 @@ fn build_statistics_time_the_started_check_and_emit() {
     }
     let (status, build) = solution.build(&["--force", "--extendedDiagnostics"]);
     assert_eq!(status, Some(0), "{build}");
-    let (check, total) = (seconds(&build, "Check time"), seconds(&build, "Total time"));
+    let (check, emit, total) = (
+        seconds(&build, "Check time"),
+        seconds(&build, "Emit time"),
+        seconds(&build, "Total time"),
+    );
     assert!(
-        check > 0.0 && check * 5.0 >= total,
-        "check time {check}s, total time {total}s:\n{build}"
+        check > 0.0 && check * 5.0 >= total - emit,
+        "check time {check}s, emit time {emit}s, total time {total}s:\n{build}"
     );
 
     solution.wait_for_a_later_mtime();
