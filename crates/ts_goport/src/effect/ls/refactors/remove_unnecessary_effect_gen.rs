@@ -11,14 +11,10 @@ pub static REMOVE_UNNECESSARY_EFFECT_GEN: Refactor = Refactor {
             let Some(only) = unnecessary_effect_gen(ctx.tp, node) else {
                 continue;
             };
+            let same_value = only.gives_same_value(ctx.tp);
             ctx.action("Remove unnecessary Effect.gen", &mut |tracker| {
-                let f = tracker.node_factory();
-                let module = if only.effect_module.kind() == SyntaxKind::Identifier {
-                    f.deep_clone_node(only.effect_module)
-                } else {
-                    f.new_identifier("Effect")
-                };
-                keep_only_effect(tracker, node, &only, access(f, module, "asVoid"));
+                let as_void = tracker.effect_method(Node::NIL, "asVoid");
+                keep_only_effect(tracker, node, only.effect, same_value, as_void);
             });
             return;
         }

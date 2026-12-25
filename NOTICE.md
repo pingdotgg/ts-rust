@@ -86,7 +86,8 @@ are licensed under the [MIT License](#mit-license) or the Apache License, Versio
 Copyright (c) 2026 Effect. Licensed under the [MIT License](#mit-license).
 
 `crates/ts_goport/src/effect` and the messages in `crates/ts_goport/src/diagnostics/effect_catalog.rs`
-are a port of [Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1.
+are a port of [Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.76.2 (the quick fixes and the API
+stability rules of 0.51.1). Its test cases are in `crates/ts_goport/tests`.
 
 ## Rust standard library
 

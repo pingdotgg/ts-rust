@@ -2,6 +2,8 @@
 
 use super::prelude::*;
 use crate::effect::keybuilder;
+use crate::modulespecifiers::host::ProgramHost;
+use crate::modulespecifiers::types::ModuleSpecifierGenerationHost;
 
 /// DeterministicKeys checks the keys of services, tags and errors against the
 /// key patterns of the plugin options.
@@ -32,20 +34,42 @@ pub fn deterministic_key(
     if literal.is_nil() {
         return None;
     }
-    let package_name = tp.package_name_of(sf);
-    let directory = get_package_json_directory(sf);
-    if package_name.is_empty() || directory.is_empty() {
-        return None;
-    }
-    let expected = keybuilder::create_string(
-        source_file_file_name(sf),
-        package_name,
-        &directory,
-        &get_text_of_node(class.name()),
-        target,
-        &options.key_patterns(),
-    );
+    let name = get_text_of_node(class.name());
+    let expected = key_for(tp, options, sf, &name, target);
     (!expected.is_empty() && expected != literal.text()).then_some((literal, expected))
+}
+
+/// The key that a class of the file must have. "" when no pattern is for `target`.
+// Go: keybuilder/keybuilder.go CreateStringForSourceFile
+pub fn key_for(
+    tp: &mut TypeParser<'_>,
+    options: &ResolvedEffectPluginOptions<'_>,
+    sf: Node,
+    class: &str,
+    target: &str,
+) -> String {
+    let directory = root_directory(tp.program, sf);
+    if directory.is_empty() {
+        return String::new();
+    }
+    let (file, package) = (source_file_file_name(sf), tp.package_name_of(sf));
+    let patterns = options.key_patterns();
+    keybuilder::create_string(file, package, &directory, class, target, &patterns)
+}
+
+/// The directory that the keys of a file start from.
+// Go: keybuilder/keybuilder.go keyRootDirectory
+fn root_directory(program: &GoProgram, sf: Node) -> Arc<str> {
+    let package = get_package_json_directory(sf);
+    if !package.is_empty() {
+        return package;
+    }
+    // It does not change with a new file, as the common directory can.
+    let config = &program.options.config_file_path;
+    if config.is_empty() {
+        return ProgramHost.common_source_directory().into();
+    }
+    crate::frontend::tspath::get_directory_path(config).into()
 }
 
 /// The key of the class, and the kind of its pattern.
@@ -56,6 +80,11 @@ fn key_of_class(
 ) -> Option<(Node, &'static str)> {
     let services = [&EFFECT_SERVICE, &CONTEXT_TAG, &EFFECT_TAG, &CONTEXT_SERVICE];
     let errors = [&DATA_TAGGED_ERROR, &SCHEMA_TAGGED_ERROR];
+    let classes = [
+        &SCHEMA_TAGGED_CLASS,
+        &DATA_TAGGED_CLASS,
+        &SCHEMA_TAGGED_REQUEST,
+    ];
     for maker in services {
         if let Some(parent) = tp.class_parent(class, maker) {
             return Some((parent.key, "service"));
@@ -64,6 +93,12 @@ fn key_of_class(
     for maker in errors {
         if let Some(parent) = tp.class_parent(class, maker) {
             return Some((parent.key, "error"));
+        }
+    }
+    // The key of these is the tag, not the text that the identifier can have.
+    for maker in classes {
+        if let Some(parent) = tp.class_parent(class, maker) {
+            return Some((parent.tag, "taggedClass"));
         }
     }
     let key = extended.then(|| marked_key(tp.checker, class))?;

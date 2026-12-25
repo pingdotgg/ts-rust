@@ -23,6 +23,8 @@
 extern crate goport_util;
 
 // The port below the language service (crate split step 2): each module keeps its path.
+#[cfg(not(target_family = "wasm"))]
+pub use goport_core::lint;
 pub use goport_core::{
     alloc, ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations,
     diag, diagnostics, diagnostics_loc, emitter, evaluator, execute, fast_mode, flags, frontend,

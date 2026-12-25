@@ -20,9 +20,11 @@ pub static FLOATING_EFFECT_IN_VITEST: Rule = Rule {
     }),
 };
 
-static HOOKS: [ExportMember; 4] = [
+static HOOKS: [ExportMember; 6] = [
     ExportMember::new("afterAll"),
     ExportMember::new("afterEach"),
+    ExportMember::new("aroundAll"),
+    ExportMember::new("aroundEach"),
     ExportMember::new("beforeAll"),
     ExportMember::new("beforeEach"),
 ];
@@ -47,17 +49,29 @@ fn first_callback(tp: &mut TypeParser<'_>, callee: Node) -> Option<usize> {
     // `["skip", "effect"]` for `it.effect.skip`.
     let mut members: Vec<&str> = Vec::new();
     let mut is_of_effect = false;
-    while !tp.is_vitest_api(node, member!("it")) && !tp.is_vitest_api(node, member!("test")) {
-        if tp.is_effect_vitest_api(node, member!("it")) {
-            is_of_effect = true;
-            break;
-        }
-        if HOOKS.iter().any(|hook| tp.is_vitest_api(node, hook)) {
-            return members.is_empty().then_some(0);
+    let is_hook = |name: &str| HOOKS.iter().any(|hook| hook.name == name);
+    loop {
+        // PERF: nearly no call is one of these.
+        if tp.is_of_packages(node) {
+            if tp.is_vitest_api(node, member!("it")) || tp.is_vitest_api(node, member!("test")) {
+                break;
+            }
+            if tp.is_effect_vitest_api(node, member!("it")) {
+                is_of_effect = true;
+                break;
+            }
+            if HOOKS.iter().any(|hook| tp.is_vitest_api(node, hook)) {
+                return members.is_empty().then_some(0);
+            }
         }
         node = match node.kind() {
             SyntaxKind::PropertyAccessExpression => {
-                members.push(node.name().text());
+                let name = node.name().text();
+                // With another name the answer is no, whatever is before it.
+                if !CHANGES.contains(&name) && !is_hook(name) {
+                    return None;
+                }
+                members.push(name);
                 node.expression()
             }
             SyntaxKind::CallExpression => node.expression(),
@@ -71,7 +85,7 @@ fn first_callback(tp: &mut TypeParser<'_>, callee: Node) -> Option<usize> {
         return None;
     }
     if let [member] = *members
-        && HOOKS.iter().any(|hook| hook.name == member)
+        && is_hook(member)
     {
         return Some(0);
     }

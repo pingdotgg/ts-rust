@@ -48,8 +48,8 @@ impl TypeParser<'_> {
         self.checker.get_type_of_property_of_type_exported(t, name)
     }
 
-    /// GetSymbolAtLocation wraps checker.GetSymbolAtLocation with a meta-property
-    /// guard. Meta properties (import.meta, import.defer, new.target) never
+    /// GetSymbolAtLocation guards meta properties and delete targets.
+    /// Meta properties (import.meta, import.defer, new.target) never
     /// reference a symbol rules care about, and the checker debug-asserts (panics)
     /// when asked for `import.defer` used as an import-call callee. Always use
     /// this instead of the raw checker call.
@@ -58,6 +58,20 @@ impl TypeParser<'_> {
             return SymbolId::NIL;
         }
         if node.kind() == SyntaxKind::MetaProperty {
+            return SymbolId::NIL;
+        }
+        // Symbol lookup can cache an index symbol that makes a later delete check
+        // incorrectly require an optional property.
+        let parent = node.parent();
+        let target = if is_property_access_expression(parent) && parent.name() == node {
+            parent
+        } else {
+            node
+        };
+        if is_access_expression(target)
+            && walk_up_parenthesized_expressions(target.parent()).kind()
+                == SyntaxKind::DeleteExpression
+        {
             return SymbolId::NIL;
         }
         self.checker.get_symbol_at_location_exported(node)
@@ -97,12 +111,8 @@ impl TypeParser<'_> {
                 break;
             }
 
-            let mut next = self.get_symbol_at_location(value_declaration.initializer());
-            if next.is_nil() {
-                break;
-            }
-            next = self.resolve_aliased_symbol(next);
-            if next == sym {
+            let next = self.aliased_symbol_at(value_declaration.initializer());
+            if next.is_nil() || next == sym {
                 break;
             }
 
@@ -114,32 +124,53 @@ impl TypeParser<'_> {
     }
 
     /// IsNodeReferenceToGlobalMember reports whether node resolves to a property of
-    /// a global value. ReferenceSymbolAtNode follows import and const aliases, so
-    /// callers do not need to constrain the source expression to property-access
-    /// syntax merely to recognize the global API.
-    pub fn is_global_member(&mut self, node: Node, global_name: &str, member_name: &str) -> bool {
-        if node.is_nil() {
-            return false;
+    /// a global value. ReferenceSymbolAtNode follows import and const aliases, and a
+    /// literal element access resolves through its key, so callers do not need to
+    /// constrain the source expression to property-access syntax merely to
+    /// recognize the global API.
+    pub fn is_global_member(
+        &mut self,
+        node: Node,
+        global_name: &'static str,
+        member_name: &'static str,
+    ) -> bool {
+        let actual = self.member_at_node(node);
+        actual.is_some() && {
+            let member = self.global_member(global_name, member_name);
+            same_symbol_reference(self.checker, member, actual)
         }
-        let global =
-            self.checker
-                .resolve_name_exported(global_name, Node::NIL, SymbolFlags::VALUE, false);
-        if global.is_nil() {
-            return false;
+    }
+
+    /// The symbol that `node` refers to, for a test if that is a member of a
+    /// global. For `x["name"]` it is the one of the key.
+    pub fn member_at_node(&mut self, node: Node) -> SymbolId {
+        let mut actual = self.reference_symbol_at_node(node);
+        if actual.is_nil() && node.kind() == SyntaxKind::ElementAccessExpression {
+            let key = node.argument_expression();
+            if is_string_or_numeric_literal_like(key) {
+                actual = self.reference_symbol_at_node(key);
+            }
         }
-        let global_type = self.checker.get_type_of_symbol_at_location(global, node);
-        if global_type.is_nil() {
-            return false;
+        actual
+    }
+
+    /// The property `member` of the global value `global`, or nil.
+    // PERF: Go asks again for each node, for the type that the global has there. It
+    // is another one only at a name of the global itself, which is no member of it.
+    pub fn global_member(&mut self, global: &'static str, member: &'static str) -> SymbolId {
+        let names = [global, member];
+        let mut known = self.links().global_members.iter();
+        if let Some(&(_, symbol)) = known.find(|(other, _)| *other == names) {
+            return symbol;
         }
-        let member = self
-            .checker
-            .get_property_of_type_exported(global_type, member_name);
-        let actual = self.reference_symbol_at_node(node);
-        member.is_some()
-            && actual.is_some()
-            && self
-                .checker
-                .get_symbol_if_same_reference(member, actual)
-                .is_some()
+        let checker = &mut *self.checker;
+        let global = checker.resolve_name_exported(global, Node::NIL, SymbolFlags::VALUE, false);
+        let mut symbol = SymbolId::NIL;
+        if global.is_some() {
+            let t = checker.get_type_of_symbol_at_location(global, Node::NIL);
+            symbol = checker.get_property_of_type_exported(t, member);
+        }
+        self.links().global_members.push((names, symbol));
+        symbol
     }
 }

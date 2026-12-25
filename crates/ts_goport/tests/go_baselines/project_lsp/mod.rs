@@ -93,6 +93,7 @@ mod dirty_syncmap_test;
 mod dynamic_casing_test;
 mod effect_autoimport_style_test;
 mod effect_document_symbols_test;
+mod effect_editor_test;
 mod effect_fixables_e5c_test;
 mod effect_fixables_test;
 mod effect_layer_magic_test;

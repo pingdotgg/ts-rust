@@ -50,7 +50,10 @@ pub fn pipeable_steps(
         })?;
         let mut end = first;
         let mut nested = 0;
-        while end < steps.len() && tp.is_safely_pipeable_callee(steps[end].callee()) {
+        while end < steps.len()
+            && steps[end].kind() != TransformationKind::CallWithOptionals
+            && tp.is_safely_pipeable_callee(steps[end].callee())
+        {
             nested += i64::from(steps[end].kind() == TransformationKind::Call);
             end += 1;
         }
@@ -70,7 +73,10 @@ pub fn effect_before(flow: PipingFlow, index: usize) -> Node {
     }
     let mut node = flow.node();
     for step in flow.transformations().iter().skip(index) {
-        if step.kind() != TransformationKind::Call {
+        if !matches!(
+            step.kind(),
+            TransformationKind::Call | TransformationKind::CallWithOptionals
+        ) {
             return Node::NIL;
         }
         node = node.arguments().at(0);

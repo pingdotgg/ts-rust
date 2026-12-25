@@ -77,8 +77,8 @@ fn build(ctx: &mut ActionContext<'_, '_>, node: Node) -> bool {
     let description = "Compose layers automatically with target output services";
     ctx.action(description, &mut |tracker| {
         let f = tracker.node_factory();
-        let module = find_module_identifier(ctx.source_file, "Layer");
-        let layer = |method| access(f, f.new_identifier(&*module), method);
+        let module = find_module_reference(ctx.source_file, "Layer");
+        let layer = |method| access(f, path(f, module), method);
         let mut start = Node::NIL;
         let mut steps = Vec::new();
         for step in &magic.nodes {
@@ -159,7 +159,7 @@ fn prepare(ctx: &mut ActionContext<'_, '_>, node: Node) -> bool {
             wanted = with_comment(tracker, wanted, &format!(" {} ", kept.join(" | ")));
         }
         let f = tracker.node_factory();
-        let module = f.new_identifier(find_module_identifier(sf, "Layer"));
+        let module = type_path(f, find_module_reference(sf, "Layer"));
         let layer = f.new_qualified_name(module, f.new_identifier("Layer"));
         let layer = f.new_type_reference_node(layer, f.new_node_list(&[wanted]));
         replace_value(tracker, node, f.new_as_expression(any, layer));
@@ -173,7 +173,6 @@ fn with_comment(tracker: &mut Tracker, node: Node, text: &str) -> Node {
         .add_synthetic_trailing_comment(node, kind, text, false)
 }
 
-/// Prints the whole statement again for the value of a variable.
 fn replace_value(tracker: &mut Tracker, old: Node, new: Node) {
     set_parent_in_children(new);
     if old.parent().kind() == SyntaxKind::VariableDeclaration {

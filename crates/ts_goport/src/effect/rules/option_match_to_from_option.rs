@@ -84,7 +84,7 @@ fn match_handlers(tp: &mut TypeParser<'_>, step: Step) -> Option<OptionToEffect>
 /// `node` is `Option.isSome(option) ? Effect.succeed(option.value) :
 /// Effect.fail(x)`, or the same with `Option.isNone`.
 fn option_conditional(tp: &mut TypeParser<'_>, node: Node) -> Option<OptionToEffect> {
-    let dispatch = parse_result_dispatch(node)?;
+    let dispatch = tp.parse_result_dispatch(node)?;
     let &[branch] = &*dispatch.branches else {
         return None;
     };

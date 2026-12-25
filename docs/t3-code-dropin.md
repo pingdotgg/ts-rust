@@ -17,7 +17,8 @@ We read the files of T3 Code `main` (`a542d9c372d8`). We did not run tsc-rs with
   ones than the errors of the check of T3 Code.
 - The Effect rules of T3 Code are lint rules now (`effecttsgo/*` in `vite.config.ts`). `tsconfig.effect.json` has
   `"diagnostics": false` for the plugin. So tsc-rs reports no Effect rule there, until somebody removes this line.
-- The Effect rules of tsc-rs are the ones of 0.51.1. Version 0.76.2 has 37 more: 156, and not 119.
+- The Effect rules of tsc-rs were the ones of 0.51.1 then. Since 2026-12-25 tsc-rs has `--lint headless` and all rules that
+  T3 Code turns on ([scripts/lint](../scripts/lint/README.md)).
 
 To try tsc-rs there, add `tsc-rs` as a package of its own, and run `tsc-rs -p <config>` beside `vp check`. That changes
 no other package. It needs `tsc-rs: true` in `allowBuilds` of `pnpm-workspace.yaml`

@@ -59,17 +59,20 @@ pub fn after_check_source_file(ctx: &Context, c: &mut Checker, source_file: Node
     let Some(effect_config) = c.compiler_options.effect.clone() else {
         return;
     };
-    // In a store the values of a file can end with its job, and those of a lost
-    // statement are gone when it runs again.
+    forget_file(c);
+    let min = rulerunner::min_visible_severity(Some(&effect_config));
+    for diag in rulerunner::run(ctx, c, source_file, &effect_config, min) {
+        c.add_error(diag);
+    }
+}
+
+/// Before the rules run on a file: in a store the values of a file can end with
+/// its job, and those of a lost statement are gone when it runs again.
+fn forget_file(c: &mut Checker) {
     if c.has_frames()
         && let Some(links) = &mut c.effect_links
     {
         links.forget_file();
-    }
-    let min = rulerunner::min_visible_severity(Some(&effect_config));
-    let program = c.program;
-    for diag in rulerunner::run(ctx, program, c, source_file, &effect_config, min) {
-        c.add_error(diag);
     }
 }
 

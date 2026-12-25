@@ -1,6 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/typeparser` at `@effect/tsgo@0.51.1`
-//! (`47cb1ed7`). It recognizes Effect values, services, layers, schemas and
-//! call shapes from checker types. One file per Go file, in Go order.
+//! (`47cb1ed7`), with the changes up to 0.76.2 (`5902600c`) that the rules of T3
+//! Code need. It recognizes Effect values, services, layers, schemas and call
+//! shapes from checker types. One file per Go file, in Go order.
 //!
 //! Go `Cached(&tp.links.X, key, compute)` is `self.kept(key, compute)`.
 
@@ -25,10 +26,12 @@ mod function_node;
 mod get_type_at_location;
 mod helpers;
 mod identity_forwarder;
+mod import_style;
 mod lazy_expression;
 mod links;
 mod module_identifier;
 mod modules;
+mod native_array;
 mod node_order;
 mod object_literal;
 mod packagejson;
@@ -38,6 +41,7 @@ mod piping_flow;
 mod reconstruct;
 mod returning_dispatch;
 mod syntax;
+mod type_traits;
 mod unique_types_map;
 mod unroll_members;
 
@@ -59,6 +63,7 @@ pub use function_node::*;
 pub use get_type_at_location::*;
 pub use helpers::*;
 pub use identity_forwarder::*;
+pub use import_style::*;
 pub use lazy_expression::*;
 pub use links::*;
 pub use module_identifier::*;
@@ -72,6 +77,7 @@ pub use piping_flow::*;
 pub use reconstruct::*;
 pub use returning_dispatch::*;
 pub use syntax::*;
+pub use type_traits::*;
 pub use unroll_members::*;
 
 /// Go `TypeParser`. It borrows the checker for one rule run.
@@ -81,8 +87,12 @@ pub struct TypeParser<'c> {
     /// PORT: the node order of the file the rules run on
     /// (`TypeParser::node_order`). Not in Go.
     pub node_order: Option<Rc<NodeOrder>>,
-    /// The flow steps of that file (`TypeParser::steps`).
-    pub steps: (Node, List<Step>),
+    /// The flow steps of that file.
+    steps: StepsOfFile,
+    /// The nodes of that file that use a global (`rules::globals`).
+    pub global_uses: (Node, List<Node>),
+    /// What the types in that file have (`TypeParser::file_has`).
+    traits: (Node, TypeTraits),
 }
 
 impl<'c> TypeParser<'c> {
@@ -95,7 +105,9 @@ impl<'c> TypeParser<'c> {
             program,
             checker,
             node_order: None,
-            steps: (Node::NIL, List::NIL),
+            steps: StepsOfFile::default(),
+            global_uses: (Node::NIL, List::NIL),
+            traits: (Node::NIL, TypeTraits::NONE),
         }
     }
 }

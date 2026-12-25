@@ -2,7 +2,7 @@
 //! `result_dispatch.go`: functions that only select what they return, with
 //! `if`, `switch` or a conditional expression.
 
-use crate::effect::typeparser::unwrap_expression;
+use crate::effect::typeparser::{NodeAt, TypeParser, member, unwrap_expression};
 use crate::prelude::*;
 
 /// One result, and the condition that selects it.
@@ -12,7 +12,8 @@ pub struct DispatchBranch {
     pub subject: Node,
     /// The value of the `case`. Nil for a test.
     pub value: Node,
-    /// `x` and `"A"` when the condition is `x._tag === "A"`.
+    /// `x` and `"A"` when the condition is `x._tag === "A"` or
+    /// `Predicate.isTagged(x, "A")`.
     pub tag_subject: Node,
     pub tag_value: Node,
     pub result: Node,
@@ -37,7 +38,7 @@ pub struct ReturningDispatch {
 }
 
 impl DispatchBranch {
-    /// The text `A` when the condition is `x._tag === "A"`.
+    /// The text `A` when the condition is that `x._tag` is `"A"`.
     #[must_use]
     pub fn tag(&self) -> Option<&'static str> {
         let value = unwrap_expression(self.tag_value);
@@ -45,53 +46,103 @@ impl DispatchBranch {
     }
 }
 
-// Go: typeparser/returning_dispatch.go ParseReturningDispatch
-#[must_use]
-pub fn parse_returning_dispatch(node: Node) -> Option<ReturningDispatch> {
-    let node = unwrap_expression(node);
-    if !matches!(
-        node.kind(),
-        SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
-    ) || !node.type_parameters().is_empty()
-    {
-        return None;
+impl TypeParser<'_> {
+    /// `with_type_parameters`: also for a generic function.
+    // Go: typeparser/returning_dispatch.go ParseReturningDispatch,
+    // ParseReturningDispatchAllowingTypeParameters
+    pub fn parse_returning_dispatch(
+        &mut self,
+        node: Node,
+        with_type_parameters: bool,
+    ) -> Option<ReturningDispatch> {
+        let node = unwrap_expression(node);
+        if !matches!(
+            node.kind(),
+            SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
+        ) || !with_type_parameters && !node.type_parameters().is_empty()
+        {
+            return None;
+        }
+        Some(ReturningDispatch {
+            node,
+            params: node.parameters(),
+            body: node.body(),
+            dispatch: self.parse_result_dispatch(node.body())?,
+        })
     }
-    Some(ReturningDispatch {
-        node,
-        params: node.parameters(),
-        body: node.body(),
-        dispatch: parse_result_dispatch(node.body())?,
-    })
-}
 
-// Go: typeparser/returning_dispatch.go ParseResultDispatch
-#[must_use]
-pub fn parse_result_dispatch(node: Node) -> Option<ResultDispatch> {
-    let mut dispatch = ResultDispatch {
-        node,
-        branches: Vec::new(),
-        fallback: Node::NIL,
-    };
-    let body = unwrap_expression(node);
-    let parsed = if body.kind() == SyntaxKind::Block {
-        dispatch.add_statements(&body.statements())
-    } else {
-        dispatch.add_conditional(body)
-    };
-    (parsed && !dispatch.branches.is_empty()).then_some(dispatch)
+    // Go: typeparser/returning_dispatch.go ParseResultDispatch
+    pub fn parse_result_dispatch(&mut self, node: Node) -> Option<ResultDispatch> {
+        let mut dispatch = ResultDispatch {
+            node,
+            branches: Vec::new(),
+            fallback: Node::NIL,
+        };
+        let body = unwrap_expression(node);
+        let parsed = if body.kind() == SyntaxKind::Block {
+            dispatch.add_statements(&body.statements())
+        } else {
+            dispatch.add_conditional(body)
+        };
+        if !parsed || dispatch.branches.is_empty() {
+            return None;
+        }
+        // After the syntax, as only `Predicate.isTagged` asks the checker.
+        for branch in &mut dispatch.branches {
+            (branch.tag_subject, branch.tag_value) = if branch.value.is_nil() {
+                self.parse_tag_match(branch.subject)
+            } else {
+                match tagged(branch.subject) {
+                    Node::NIL => (Node::NIL, Node::NIL),
+                    subject => (subject, branch.value),
+                }
+            };
+        }
+        Some(dispatch)
+    }
+
+    /// `x` and `"A"` of the test `x._tag === "A"`, `Predicate.isTagged(x, "A")` or
+    /// `Predicate.isTagged("A")(x)`. Nil for another test.
+    // Go: typeparser/returning_dispatch.go ParseTagMatch
+    pub fn parse_tag_match(&mut self, node: Node) -> (Node, Node) {
+        let test = unwrap_expression(node);
+        if test.kind() == SyntaxKind::BinaryExpression {
+            return tag_equality(test);
+        }
+        let (callee, arguments) = plain_call(test);
+        if arguments.len() == 2 && self.is_predicate_api(callee, member!("isTagged")) {
+            return (
+                unwrap_expression(arguments.at(0)),
+                unwrap_expression(arguments.at(1)),
+            );
+        }
+        if arguments.len() == 1 {
+            let (function, tags) = plain_call(callee);
+            if tags.len() == 1 && self.is_predicate_api(function, member!("isTagged")) {
+                return (
+                    unwrap_expression(arguments.at(0)),
+                    unwrap_expression(tags.at(0)),
+                );
+            }
+        }
+        (Node::NIL, Node::NIL)
+    }
 }
 
 /// Each `add` function returns false for syntax that is no dispatch.
 impl ResultDispatch {
-    fn add_test(&mut self, test: Node, result: Node) {
-        let (tag_subject, tag_value) = parse_tag_match(test);
+    fn add_branch(&mut self, subject: Node, value: Node, result: Node) {
         self.branches.push(DispatchBranch {
-            subject: test,
-            value: Node::NIL,
-            tag_subject,
-            tag_value,
+            subject,
+            value,
+            tag_subject: Node::NIL,
+            tag_value: Node::NIL,
             result,
         });
+    }
+
+    fn add_test(&mut self, test: Node, result: Node) {
+        self.add_branch(test, Node::NIL, result);
     }
 
     /// `a ? x : b ? y : z`
@@ -152,42 +203,26 @@ impl ResultDispatch {
     }
 
     fn add_switch(&mut self, node: Node) -> bool {
-        let clauses = node.case_block().clauses().nodes();
-        for (i, clause) in clauses.iter().enumerate() {
+        for clause in node.case_block().clauses().nodes() {
             let result = only_return(&clause.statements());
             if result.is_nil() {
                 return false;
             }
             if clause.kind() == SyntaxKind::DefaultClause {
-                self.fallback = result;
-                if i != clauses.len() - 1 {
+                if self.fallback.is_some() {
                     return false;
                 }
+                self.fallback = result;
                 continue;
             }
-            let (subject, value) = (node.expression(), clause.expression());
-            let tag_subject = tagged(subject);
-            self.branches.push(DispatchBranch {
-                subject,
-                value,
-                tag_subject,
-                tag_value: if tag_subject.is_some() {
-                    value
-                } else {
-                    Node::NIL
-                },
-                result,
-            });
+            self.add_branch(node.expression(), clause.expression(), result);
         }
         true
     }
 }
 
-// Go: typeparser/returning_dispatch.go ParseTagMatch
-/// `x` and `"A"` of the test `x._tag === "A"`. Nil for another test.
-#[must_use]
-pub fn parse_tag_match(node: Node) -> (Node, Node) {
-    let test = unwrap_expression(node);
+// Go: typeparser/returning_dispatch.go parseTagEqualityMatch
+fn tag_equality(test: Node) -> (Node, Node) {
     if matches!(
         test.operator_token().kind(),
         SyntaxKind::EqualsEqualsToken | SyntaxKind::EqualsEqualsEqualsToken
@@ -200,6 +235,24 @@ pub fn parse_tag_match(node: Node) -> (Node, Node) {
         }
     }
     (Node::NIL, Node::NIL)
+}
+
+/// The function and the arguments of a call without `?.` and `...`. Nil for
+/// another node.
+// Go: typeparser/returning_dispatch.go resultDispatchCall
+fn plain_call(node: Node) -> (Node, NodeSlice) {
+    let callee = unwrap_expression(node.expression());
+    let arguments = node.arguments();
+    let has_spread = |argument| unwrap_expression(argument).kind() == SyntaxKind::SpreadElement;
+    if node.kind() != SyntaxKind::CallExpression
+        || is_optional_chain(node)
+        || callee.is_nil()
+        || is_optional_chain(callee)
+        || arguments.iter().any(has_spread)
+    {
+        return (Node::NIL, NodeSlice::NIL);
+    }
+    (callee, arguments)
 }
 
 /// The `x` of `x._tag`.

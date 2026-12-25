@@ -21,7 +21,7 @@ pub struct ParsedLazyExpression {
 
 // LazyExpressionFlags controls which function shapes ParseLazyExpression accepts.
 // PORT: Go assigns `1 << iota` from the second const, so the values are
-// 0, 2, 4 and 8, kept here.
+// 0, 2, 4, 8 and so on, kept here.
 // Go: typeparser/lazy_expression.go LazyExpressionFlags
 go_flags!(LazyExpressionFlags, u8 {
     NONE = 0;
@@ -31,6 +31,14 @@ go_flags!(LazyExpressionFlags, u8 {
     ALLOW_ASYNC = 1 << 2;
     /// LazyExpressionAllowGenerator additionally accepts generator functions.
     ALLOW_GENERATOR = 1 << 3;
+    /// Statements before the `return` at the end, which is the only one of the
+    /// function.
+    MULTI_STATEMENT = 1 << 4;
+    /// Generic functions too.
+    TYPE_PARAMETERS = 1 << 5;
+    /// Not more than one parameter. `this` counts.
+    AT_MOST_ONE_PARAMETER = 1 << 6;
+    AT_LEAST_ONE_PARAMETER = 1 << 7;
 });
 
 /// What the function `node` returns when its body is one expression. Nil for
@@ -41,7 +49,7 @@ pub fn lazy_expression(node: Node, flags: LazyExpressionFlags) -> Node {
 }
 
 /// ParseLazyExpression parses an arrow function or function expression, extracting its inner expression.
-/// By default, only synchronous, non-generator functions are accepted.
+/// By default, only synchronous, non-generator, non-generic functions are accepted.
 /// Returns nil if the node is not a valid lazy expression.
 // Go: typeparser/lazy_expression.go ParseLazyExpression
 pub fn parse_lazy_expression(
@@ -81,8 +89,11 @@ pub fn parse_lazy_expression(
         _ => return None,
     }
 
-    // Reject functions with type parameters
-    if !type_params.is_nil() && !type_params.nodes().is_empty() {
+    // Reject functions with type parameters unless they are allowed.
+    if !flags.intersects(LazyExpressionFlags::TYPE_PARAMETERS)
+        && !type_params.is_nil()
+        && !type_params.nodes().is_empty()
+    {
         return None;
     }
 
@@ -98,14 +109,23 @@ pub fn parse_lazy_expression(
         return None;
     }
 
+    let count = params.nodes().len();
+    if flags.intersects(LazyExpressionFlags::AT_MOST_ONE_PARAMETER) && count > 1
+        || flags.intersects(LazyExpressionFlags::AT_LEAST_ONE_PARAMETER) && count == 0
+    {
+        return None;
+    }
+
     // Extract the inner expression
     let expr: Node;
     if body.kind() == SyntaxKind::Block {
-        if body.statement_list().is_nil() || body.statements().len() != 1 {
+        let many = flags.intersects(LazyExpressionFlags::MULTI_STATEMENT);
+        let statements = body.statements();
+        let stmt = statements.last().unwrap_or_default();
+        if stmt.kind() != SyntaxKind::ReturnStatement || !many && statements.len() != 1 {
             return None;
         }
-        let stmt = body.statements().at(0);
-        if stmt.kind() != SyntaxKind::ReturnStatement {
+        if many && for_each_return_statement(body, |other| other != stmt) {
             return None;
         }
         let return_expr = stmt.expression();

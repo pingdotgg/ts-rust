@@ -1,0 +1,1 @@
+main.ts(5,3): warning TS377102: Classes extending `Schema.Opaque` must not declare instance members. effect(schemaOpaqueInstanceMember)

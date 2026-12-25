@@ -73,8 +73,8 @@ pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
             format!("Convert to Effect.fn(\"{name}\")")
         };
         ctx.action(&description, &mut |tracker| {
-            let module = generator.effect_module();
-            replace_with_effect_fn(tracker, function, module, generator.body(), &steps);
+            let effect = find_effect_module_reference(ctx.source_file);
+            replace_with_effect_fn(tracker, function, effect, generator.body(), &steps);
         });
     },
 };
@@ -82,7 +82,7 @@ pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
 fn replace_with_effect_fn(
     tracker: &mut Tracker,
     function: Node,
-    module: Node,
+    effect: &str,
     body: Node,
     steps: &[Node],
 ) {
@@ -90,9 +90,7 @@ fn replace_with_effect_fn(
         return;
     }
     let f = tracker.node_factory();
-    let body = f.deep_clone_node(body);
-    let module = f.deep_clone_node(module);
-    let value = effect_fn(f, module, function, body, steps);
+    let value = effect_fn(f, effect, function, f.deep_clone_node(body), steps);
     let new = declare(f, function, value, &[]);
     replace_function(tracker, function, new);
 }
@@ -100,7 +98,7 @@ fn replace_with_effect_fn(
 /// `Effect.fn("name")(function*(..) { .. }, steps)`
 pub fn effect_fn(
     f: &NodeFactory,
-    module: Node,
+    effect: &str,
     function: Node,
     body: Node,
     steps: &[Node],
@@ -112,7 +110,7 @@ pub fn effect_fn(
     let type_parameters = clone_list(f, function.type_parameter_list());
     let mut arguments = vec![generator(f, type_parameters, parameters, body)];
     arguments.extend(steps.iter().map(|&step| f.deep_clone_node(step)));
-    let mut callee = access(f, module, "fn");
+    let mut callee = access(f, path(f, effect), "fn");
     let name = get_function_like_name(function);
     if !name.is_empty() {
         callee = call(f, callee, &[f.new_string_literal(name, TokenFlags::NONE)]);
@@ -190,8 +188,7 @@ pub fn clone_list(f: &NodeFactory, list: NodeList) -> NodeList {
     f.new_node_list(&nodes.collect::<Vec<_>>())
 }
 
-/// Puts `new` in the place of a function. The value of a variable is replaced
-/// with its statement.
+/// Puts `new` in the place of a function.
 pub fn replace_function(tracker: &mut Tracker, function: Node, new: Node) {
     set_parent_in_children(new);
     match function.kind() {
@@ -203,21 +200,22 @@ pub fn replace_function(tracker: &mut Tracker, function: Node, new: Node) {
 }
 
 // Go: refactors/async_await_to_gen.go replaceExpressionViaStatement
-/// Replaces an expression. When it is in a variable statement, the statement is
-/// replaced, with the expression as the value of its variable.
+/// Replaces an expression. When it is the value of the only variable of a
+/// statement, the statement is printed again with it.
 pub fn replace_expression_via_statement(tracker: &mut Tracker, old: Node, new: Node) {
-    let variable = find_ancestor_kind(old.parent(), SyntaxKind::VariableDeclaration);
-    let statement = find_ancestor_kind(variable.parent(), SyntaxKind::VariableStatement);
-    if statement.is_nil() {
+    let variable = old.parent();
+    let variables = variable.parent();
+    let statement = variables.parent();
+    if variable.kind() != SyntaxKind::VariableDeclaration
+        || variable.initializer() != old
+        || variables.kind() != SyntaxKind::VariableDeclarationList
+        || variables.declarations().nodes().len() != 1
+        || statement.kind() != SyntaxKind::VariableStatement
+    {
         tracker.replace(old, new);
         return;
     }
     let f = tracker.node_factory();
-    let variables = variable.parent();
-    if variables.kind() != SyntaxKind::VariableDeclarationList {
-        // Go casts the parent.
-        go_node_as_panic(variables, "VariableDeclarationList");
-    }
     let clone = |node: Node| {
         if node.is_nil() {
             node
@@ -240,9 +238,9 @@ mod tests {
     use crate::ls::{change, lsconv, lsutil};
     use crate::lsp::lsproto;
 
-    /// The Go panic text of the effectGenToFn edit on the function around the
-    /// first `gen(` of `text`, a named import of gen.
-    fn named_gen_panic(text: &'static str) -> Option<String> {
+    /// The text of the effectGenToFn edit on the function around the first `gen(` of
+    /// `text`, a named import of gen.
+    fn named_gen_edit(text: &'static str) -> String {
         let opts = SourceFileParseOptions {
             file_name: "/gen.ts".to_string(),
             ..Default::default()
@@ -258,39 +256,37 @@ mod tests {
                 &crate::gostd::context::background(),
                 &crate::options::CompilerOptions::default(),
                 lsutil::FormatCodeSettings::default(),
-                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
+                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| {
+                    Some(lsconv::compute_lsp_line_starts(text))
+                }),
             ),
         );
-        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // typeparser EffectGenCall gives no module for a named import.
-            replace_with_effect_fn(&mut tracker, call.parent(), Node::NIL, body, &[]);
-        }))
-        .expect_err("Go panics");
-        payload
-            .downcast_ref::<crate::core::GoPanic>()
-            .map(|p| p.message.clone())
+        let effect = find_effect_module_reference(sf);
+        replace_with_effect_fn(&mut tracker, call.parent(), effect, body, &[]);
+        let mut edits = tracker
+            .get_changes()
+            .shift_remove("/gen.ts")
+            .expect("edits");
+        assert_eq!(edits.len(), 1);
+        edits.remove(0).new_text
     }
 
-    // Go builds `<nil>.fn` for a named gen import with no panic
-    // (effect_gen_to_fn.go:216). The nil dereference comes when ReplaceNode
-    // prints the new node. In a catch clause variable,
-    // replaceExpressionViaStatement panics first (async_await_to_gen.go:93),
-    // before any print.
+    // The name is from effect-tsgo 0.51.1, which had a panic in both cases. Since 0.76.2
+    // (0dfc0be1, #837) the edit asks the imports for the module, and the value of a catch
+    // variable is replaced in its place (b780f66b, #838). The texts are the ones of its Go tsc.
     #[test]
     fn named_gen_panics_where_go_panics() {
         assert_eq!(
-            named_gen_panic(
+            named_gen_edit(
                 "import { gen } from \"effect/Effect\"\nexport const program = () => gen(function*() { return 1 })\n"
-            )
-            .as_deref(),
-            Some("runtime error: invalid memory address or nil pointer dereference")
+            ),
+            "export const program = Effect.fn(\"program\")(function* () { return 1; });"
         );
         assert_eq!(
-            named_gen_panic(
+            named_gen_edit(
                 "import { gen } from \"effect/Effect\"\nexport const handler = () => {\n  try {\n    return 1\n  } catch (e = () => gen(function*() { return 1 })) {\n    return 2\n  }\n}\n"
-            )
-            .as_deref(),
-            Some("Invalid node cast to VariableDeclarationList")
+            ),
+            "Effect.fn(\"e\")(function* () { return 1; })"
         );
     }
 }

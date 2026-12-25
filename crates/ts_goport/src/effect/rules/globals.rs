@@ -1,6 +1,6 @@
 // Go: internal/rules/abort_controller_in_effect.go, crypto_random_uuid.go,
-// global_console.go, global_date.go, global_fetch.go, global_random.go,
-// global_timers.go, new_promise.go, process_env.go
+// global_console.go, global_date.go, global_fetch.go, global_json.go,
+// global_random.go, global_timers.go, new_promise.go, process_env.go
 
 use super::prelude::*;
 
@@ -74,7 +74,7 @@ pub static ABORT_CONTROLLER_IN_EFFECT: Rule = Rule {
 static RANDOM_UUID: &[Global] = &[global(
     CALL,
     ["crypto", "randomUUID"],
-    [diag::This_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomUUID, diag::This_Effect_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomUUIDInEffect],
+    [diag::This_code_uses_crypto_randomUUID_prefer_SecureRandom_from_effect_Slashcrypto_instead_effect_cryptoRandomUUID, diag::This_Effect_code_uses_crypto_randomUUID_prefer_SecureRandom_from_effect_Slashcrypto_instead_effect_cryptoRandomUUIDInEffect],
     &[],
 )];
 
@@ -146,6 +146,28 @@ pub static GLOBAL_FETCH_IN_EFFECT: Rule = rule("globalFetchInEffect", &[377063],
     report_fetch(ctx, Code::InEffect)
 });
 
+const fn json(args: &'static [&'static str]) -> Global {
+    global(CALL, ["JSON", args[0]], [diag::This_Effect_code_uses_JSON_0_which_throws_instead_of_failing_with_a_typed_error_1_effect_globalJsonInEffect; 2], args)
+}
+
+static JSON: &[Global] = &[
+    json(&["parse", JSON_ADVICE]),
+    json(&["stringify", JSON_ADVICE]),
+];
+static JSON_V3: &[Global] = &[
+    json(&["parse", JSON_ADVICE_V3]),
+    json(&["stringify", JSON_ADVICE_V3]),
+];
+
+const JSON_ADVICE: &str = "Use `Schema.fromJsonString(Schema.Unknown)` for unknown shapes, `Schema.fromJsonString(schema)` for known ones, or `Schema.toCodecJson(schema)` when working with JSON values instead of strings.";
+const JSON_ADVICE_V3: &str = "Use `Schema.parseJson(Schema.Unknown)` for unknown shapes or `Schema.parseJson(schema)` for known ones.";
+
+// PORT: no `globalJson` (377156), the rule for code outside of Effect.
+pub static GLOBAL_JSON_IN_EFFECT: Rule = rule("globalJsonInEffect", &[377157], |ctx| {
+    let is_v3 = ctx.tp.supported_effect_version() == EffectMajorVersion::V3;
+    report(ctx, if is_v3 { JSON_V3 } else { JSON }, Code::InEffect);
+});
+
 static RANDOM: &[Global] =
     &[global(CALL, ["Math", "random"], [diag::This_code_uses_Math_random_randomness_is_represented_through_the_Effect_Random_service_effect_globalRandom, diag::This_Effect_code_uses_Math_random_randomness_is_represented_through_the_Effect_Random_service_effect_globalRandomInEffect], &[])];
 
@@ -200,7 +222,7 @@ fn report(ctx: &mut RuleContext<'_, '_>, globals: &'static [Global], code: Code)
     if all.all(|(global, symbol)| global.member.is_empty() && symbol.is_nil()) {
         return;
     }
-    for node in ctx.tp.nodes_of(ctx.source_file, &[CALL, NEW]) {
+    for node in uses_of_globals(ctx.tp, ctx.source_file) {
         let kind = node.kind();
         if !globals.iter().any(|global| global.kind == kind) || !is_in(ctx.tp, node, code) {
             continue;
@@ -228,6 +250,50 @@ fn report(ctx: &mut RuleContext<'_, '_>, globals: &'static [Global], code: Code)
     }
 }
 
+/// The calls and the `new` expressions of a global that is in one of the tables.
+// PERF: nearly no call is one, and 20 rules ask for them.
+fn uses_of_globals(tp: &mut TypeParser<'_>, sf: Node) -> List<Node> {
+    if tp.global_uses.0 == sf {
+        return tp.global_uses.1;
+    }
+    let tables = [
+        ABORT_CONTROLLER,
+        RANDOM_UUID,
+        CONSOLE,
+        DATE,
+        FETCH,
+        JSON,
+        RANDOM,
+        TIMERS,
+        PROMISE,
+    ];
+    let mut symbols = Vec::new();
+    let mut members = Vec::new();
+    for global in tables.into_iter().flatten() {
+        if global.member.is_empty() {
+            symbols.push(symbol_of_global(tp, global.name));
+        } else {
+            let member = tp.global_member(global.name, global.member);
+            members.push(tp.checker.get_resolved_target(member));
+        }
+    }
+    let mut uses = Vec::new();
+    for node in tp.nodes_of(sf, &[CALL, NEW]) {
+        let name = node.expression();
+        let member = tp.member_at_node(name);
+        let member = tp.checker.get_resolved_target(member);
+        if member.is_some() && members.contains(&member) || {
+            let symbol = global_used_by(tp, name);
+            symbol.is_some() && symbols.contains(&symbol)
+        } {
+            uses.push(node);
+        }
+    }
+    let uses = List::new(&tp.checker.heap, &uses);
+    tp.global_uses = (sf, uses);
+    uses
+}
+
 /// Reports each `process.env.name` and `process.env[name]`.
 fn report_process_env(ctx: &mut RuleContext<'_, '_>, code: Code, message: &'static Message) {
     let process = symbol_of_global(ctx.tp, "process");
@@ -240,10 +306,10 @@ fn report_process_env(ctx: &mut RuleContext<'_, '_>, code: Code, message: &'stat
     ];
     for node in ctx.tp.nodes_of(ctx.source_file, kinds) {
         let env = node.expression();
-        if is_in(ctx.tp, node, code)
-            && env.kind() == SyntaxKind::PropertyAccessExpression
+        if env.kind() == SyntaxKind::PropertyAccessExpression
             && env.name().text() == "env"
             && global_used_by(ctx.tp, env.expression()) == process
+            && is_in(ctx.tp, node, code)
         {
             ctx.report_node(node, message, &[]);
         }
@@ -256,7 +322,7 @@ fn symbol_of_global(tp: &mut TypeParser<'_>, name: &str) -> SymbolId {
 }
 
 fn global_used_by(tp: &mut TypeParser<'_>, name: Node) -> SymbolId {
-    let symbol = tp.get_symbol_at_location(name);
+    let symbol = tp.aliased_symbol_at(name);
     tp.resolve_to_global_symbol(symbol)
 }
 

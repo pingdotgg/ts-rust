@@ -1,0 +1,2 @@
+main.ts(4,17): warning TS377104: Do not use `Schema.Schema.Encoded<typeof X>`. Use `typeof X.Encoded` instead. effect(preferSchemaTypeProperty)
+main.ts(5,17): warning TS377104: Do not use `Schema.Schema.Context<typeof X>`. Use `typeof X.Context` instead. effect(preferSchemaTypeProperty)

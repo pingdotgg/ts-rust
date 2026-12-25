@@ -1854,7 +1854,7 @@ impl Checker {
         target: TypeId,
     ) {
         // Effect-TS/tsgo patch 004: collect the relation error for Effect diagnostics.
-        if self.compiler_options.effect.is_some() {
+        if crate::effect::rulerunner::reads_relation_errors(self.compiler_options) {
             let error_node = r.borrow().error_node;
             if error_node.is_some() {
                 let sf = get_source_file_of_node(error_node);

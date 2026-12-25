@@ -4,6 +4,7 @@
 use crate::contentmapper::{self, Mapper, Project, SourceFiles};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
+use crate::switch::OfThreads;
 
 /// Go `compiler.CompilerHost`.
 // PORT: Go `FS()` returns the `vfs.FS` interface. This returns a shared
@@ -53,7 +54,7 @@ pub trait CompilerHost {
     /// where the parse workers can use them too (`BuildStatCache`). Only
     /// the `tsc -b` host does: its cache lasts for all programs of a build.
     // PORT: not in Go. Go parse tasks share the host's cachedvfs.
-    fn stat_cache(&self) -> Option<crate::switch::OfThreads<BuildStatCache>> {
+    fn stat_cache(&self) -> Option<OfThreads<BuildStatCache>> {
         None
     }
 
@@ -114,6 +115,13 @@ pub trait CompilerHost {
     // itself, with the same result.
     fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
         FxHashMap::default()
+    }
+
+    /// What the loads of this process share (`tsgo --lint`). The host then gives
+    /// the files of it, and `fs()` answers from it.
+    // PORT: not in Go.
+    fn shared_loads(&self) -> Option<&OfThreads<SharedLoads>> {
+        None
     }
 
     /// Drops the data that the host keeps for its programs (for example a
@@ -205,6 +213,28 @@ pub struct CompilerHostImpl {
     content_mapper_project: Option<Rc<dyn Project>>,
     /// `fs` is `bundled::is_wrapped_os_fs` (maybe behind the cache).
     plain_os_fs: bool,
+    /// See `CompilerHost::shared_loads`.
+    shared_loads: Option<OfThreads<SharedLoads>>,
+}
+
+/// A host on the plain OS file system whose loads share what `loads` has.
+// PORT: not in Go.
+pub fn new_shared_compiler_host(
+    current_directory: &str,
+    default_library_path: &str,
+    extended_config_cache: Option<Rc<dyn ExtendedConfigCache>>,
+    loads: &OfThreads<SharedLoads>,
+) -> Rc<dyn CompilerHost> {
+    Rc::new(CompilerHostImpl {
+        current_directory: current_directory.to_string(),
+        fs: loads.fs(),
+        default_library_path: default_library_path.to_string(),
+        extended_config_cache,
+        trace: Rc::new(|_msg: &'static Message, _args: Vec<String>| {}),
+        content_mapper_project: None,
+        plain_os_fs: true,
+        shared_loads: Some(loads.clone()),
+    })
 }
 
 // Go: host.go:42 NewCachedFSCompilerHost
@@ -306,6 +336,7 @@ fn new_compiler_host_with(
         trace,
         content_mapper_project,
         plain_os_fs,
+        shared_loads: None,
     })
 }
 
@@ -338,6 +369,9 @@ impl CompilerHost for CompilerHostImpl {
     // until the process ends.
     fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
+        if let Some(loads) = &self.shared_loads {
+            return loads.source_file(opts, script_kind, &*self.fs);
+        }
         let freeable = crate::ast::freeable_path(&opts.path);
         let text: FileText = if self.plain_os_fs {
             // PERF: on the plain OS file system a worker read the same
@@ -423,6 +457,10 @@ impl CompilerHost for CompilerHostImpl {
 
     fn is_plain_os_fs(&self) -> bool {
         self.plain_os_fs
+    }
+
+    fn shared_loads(&self) -> Option<&OfThreads<SharedLoads>> {
+        self.shared_loads.as_ref()
     }
 }
 

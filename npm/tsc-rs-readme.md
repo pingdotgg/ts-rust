@@ -70,21 +70,19 @@ the plugin, as with `@effect/language-service`:
 ```
 
 The rules, options and `@effect-diagnostics` comments are a port of
-[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1. The language server also has its editor
+[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.76.2. It has 156 rules, and `tsc-rs` has 143 of them:
+[the missing 13](https://github.com/pingdotgg/ts-rust/blob/main/docs/effect-diagnostics.md#missing-rules). The language server also has the editor
 features: the Effect hover (with the Layer summary), inlay hints, the auto-import style, quick fixes,
-document symbols, completions and refactors. All the editor features of 0.51.1 are ported. The lightbulb,
+document symbols, completions and refactors. The quick fixes are the ones of 0.51.1. The lightbulb,
 the quick fix menu and the editor's Refactor menu show the Effect refactors.
 
-Newer plugins have more rules: 0.76.2 has 156, and 0.51.1 has 119. `tsc-rs` does not have the newer ones yet. See
-[Effect diagnostics](https://github.com/pingdotgg/ts-rust#effect-diagnostics) in the repository.
-
-The API stability rules of 0.51.1 read the `@stability` JSDoc tags of Effect 4.
+The API stability rules read the `@stability` JSDoc tags of Effect 4.
 `unstableApiUsage` (TS377136) and `experimentalApiUsage` (TS377135) report each use of an
 `unstable` or `experimental` API, as warnings by default. `allowedUnstableApis` and
 `allowedExperimentalApis` in the plugin entry allow a module (`effect/cli`) or one export
 (`effect/cli/Command#make`). `apiStabilityLeak` (TS377137, off by default) is for library
 maintainers. So a project on `effect@4` gets TS377136 warnings for its unstable imports, as with
-effect-tsgo 0.51.1. See [the Effect diagnostics doc](https://github.com/pingdotgg/ts-rust/blob/main/docs/effect-diagnostics.md#api-stability-rules).
+effect-tsgo. See [the Effect diagnostics doc](https://github.com/pingdotgg/ts-rust/blob/main/docs/effect-diagnostics.md#api-stability-rules).
 
 ## VS Code
 

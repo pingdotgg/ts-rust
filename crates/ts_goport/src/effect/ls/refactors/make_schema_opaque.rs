@@ -37,20 +37,19 @@ fn make_opaque(ctx: &mut ActionContext<'_, '_>, description: &str, with_namespac
         let new_name = format!("{name}_");
         tracker.replace(old, tracker.node_factory().new_identifier(&*new_name));
         let f = tracker.node_factory();
-        let schema = find_module_identifier(sf, "Schema");
+        let schema = find_module_reference(sf, "Schema");
         let declare = |name: &str, module: &str, member: &str, as_interface: bool| {
             let typeof_new = f.new_type_query_node(f.new_identifier(&*new_name), NodeList::NIL);
             let arguments = f.new_node_list(&[typeof_new]);
             let export = export(f);
             let name = f.new_identifier(name);
             if !as_interface {
-                let module =
-                    f.new_qualified_name(f.new_identifier(schema), f.new_identifier(module));
+                let module = f.new_qualified_name(type_path(f, schema), f.new_identifier(module));
                 let t = f.new_qualified_name(module, f.new_identifier(member));
                 let t = f.new_type_reference_node(t, arguments);
                 return f.new_type_alias_declaration(export, name, NodeList::NIL, t);
             }
-            let parent = access(f, access(f, f.new_identifier(schema), module), member);
+            let parent = access(f, access(f, path(f, schema), module), member);
             let parent = f.new_expression_with_type_arguments(parent, arguments);
             let parents = f.new_node_list(&[parent]);
             let extends = f.new_heritage_clause(SyntaxKind::ExtendsKeyword, parents);
@@ -86,7 +85,7 @@ fn make_opaque(ctx: &mut ActionContext<'_, '_>, description: &str, with_namespac
             new.push(f.new_module_declaration(export(f), kind, name, Node::NIL, block));
         }
         let module = f.new_identifier(if with_namespace { "Schema" } else { module });
-        let t = f.new_qualified_name(f.new_identifier(schema), module);
+        let t = f.new_qualified_name(type_path(f, schema), module);
         let t = f.new_type_reference_node(t, f.new_node_list(&arguments));
         let value = f.new_identifier(&*new_name);
         let constant = f.new_variable_declaration(f.new_identifier(name), Node::NIL, t, value);

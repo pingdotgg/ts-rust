@@ -1,0 +1,1916 @@
+m a3315f {"kind":0,"message":{"id":"TS377111","description":"`AbortController` is manually constructed inside Effect code. Use `Effect.abortSignal` for Effect-managed cancellation."},"rule":"effecttsgo/abort-controller-in-effect"}
+m 4fd935 {"kind":0,"message":{"id":"TS377030","description":"This has any in the error channel which is not recommended.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m 2ae2e8 {"kind":0,"message":{"id":"TS377030","description":"This has unknown in the error channel which is not recommended.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m e3f718 {"kind":0,"message":{"id":"TS377030","description":"This has unknown in the requirements channel and unknown in the error channel which is not recommended.\nOnly service identifiers should appear in the requirements channel.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m f97498 {"kind":0,"message":{"id":"TS377116","description":"`Effect.catchIf` expresses selective recovery more directly than `Effect.catch` with a conditional `Effect.fail` passthrough."},"rule":"effecttsgo/catch-conditional-refail-to-catch-if"}
+m b39ce1 {"kind":0,"message":{"id":"TS377078","description":"This code uses `crypto.randomUUID()`, prefer `SecureRandom` from `effect/crypto` instead."},"rule":"effecttsgo/crypto-random-uuid"}
+m 6f7020 {"kind":0,"message":{"id":"TS377055","description":"This class extends the native `Error` type directly. Untagged native errors lose distinction in the Effect failure channel."},"rule":"effecttsgo/extends-native-error"}
+m 5be7dc {"kind":0,"message":{"id":"TS377120","description":"`Effect.filterOrElse` expresses this conditional validation more directly than `Effect.flatMap` with an identity `Effect.succeed` branch."},"rule":"effecttsgo/flat-map-conditional-to-filter-or-fail"}
+m e70a51 {"kind":0,"message":{"id":"TS377064","description":"This code uses `console.error`, the corresponding Effect logging API is `Effect.logError or Logger`."},"rule":"effecttsgo/global-console"}
+m 4746c7 {"kind":0,"message":{"id":"TS377064","description":"This code uses `console.log`, the corresponding Effect logging API is `Effect.log or Logger`."},"rule":"effecttsgo/global-console"}
+m eb81dc {"kind":0,"message":{"id":"TS377066","description":"This code uses `Date.now()`, time access is represented through `Clock` from Effect."},"rule":"effecttsgo/global-date"}
+m 94963f {"kind":0,"message":{"id":"TS377068","description":"This code constructs `new Date()`, date values are represented through `DateTime` from Effect."},"rule":"effecttsgo/global-date"}
+m ef1f96 {"kind":0,"message":{"id":"TS377067","description":"This Effect code uses `Date.now()`, time access in Effect code is represented through `Clock` from Effect."},"rule":"effecttsgo/global-date-in-effect"}
+m 28bc61 {"kind":0,"message":{"id":"TS377061","description":"This code uses the global `fetch` function, HTTP requests are represented through `HttpClient` from `effect/http`."},"rule":"effecttsgo/global-fetch"}
+m baf461 {"kind":0,"message":{"id":"TS377063","description":"This Effect code calls the global `fetch` function, HTTP requests in Effect code are represented through `HttpClient` from `effect/http`."},"rule":"effecttsgo/global-fetch-in-effect"}
+m 6e2940 {"kind":0,"message":{"id":"TS377157","description":"This Effect code uses `JSON.parse`, which throws instead of failing with a typed error. Use `Schema.fromJsonString(Schema.Unknown)` for unknown shapes, `Schema.fromJsonString(schema)` for known ones, or `Schema.toCodecJson(schema)` when working with JSON values instead of strings."},"rule":"effecttsgo/global-json-in-effect"}
+m 096d34 {"kind":0,"message":{"id":"TS377157","description":"This Effect code uses `JSON.stringify`, which throws instead of failing with a typed error. Use `Schema.fromJsonString(Schema.Unknown)` for unknown shapes, `Schema.fromJsonString(schema)` for known ones, or `Schema.toCodecJson(schema)` when working with JSON values instead of strings."},"rule":"effecttsgo/global-json-in-effect"}
+m bf1023 {"kind":0,"message":{"id":"TS377070","description":"This code uses `Math.random()`, randomness is represented through the Effect `Random` service."},"rule":"effecttsgo/global-random"}
+m a5d148 {"kind":0,"message":{"id":"TS377072","description":"This code uses `setInterval`, the corresponding Effect timer API is `Schedule or Effect.repeat` from Effect."},"rule":"effecttsgo/global-timers"}
+m 801015 {"kind":0,"message":{"id":"TS377072","description":"This code uses `setTimeout`, the corresponding Effect timer API is `Effect.sleep or Schedule` from Effect."},"rule":"effecttsgo/global-timers"}
+m 075b44 {"kind":0,"message":{"id":"TS377073","description":"This Effect code uses `setTimeout`, the corresponding timer API in this context is `Effect.sleep or Schedule` from Effect."},"rule":"effecttsgo/global-timers-in-effect"}
+m 69f9f2 {"kind":0,"message":{"id":"TS377035","description":"This layer provides HttpClient which is required by another layer in the same Layer.mergeAll call. Layer.mergeAll creates layers in parallel, so dependencies between layers will not be satisfied. Consider moving this layer into a Layer.provideMerge after the Layer.mergeAll."},"rule":"effecttsgo/layer-merge-all-with-dependencies"}
+m b5a76a {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `child_process` module, the corresponding Effect API is `ChildProcess` from `effect/process`."},"rule":"effecttsgo/node-builtin-import"}
+m f37f51 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `crypto` module, the corresponding Effect API is `crypto` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 59a7e8 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `fs` module, the corresponding Effect API is `FileSystem` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 5a960f {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `http` module, the corresponding Effect API is `HttpClient` from `effect/http`."},"rule":"effecttsgo/node-builtin-import"}
+m 6a0aaf {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `path` module, the corresponding Effect API is `Path` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 138ea6 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `stream` module, the corresponding Effect API is `Stream` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 06b2ba {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `timers` module, the corresponding Effect API is `Effect` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 67f0a4 {"kind":0,"message":{"id":"TS377044","description":"This Schema subclass defines its own constructor. For Schema classes, constructor overrides break decoding behavior for the class shape. Custom construction can be expressed through a static `new` method instead."},"rule":"effecttsgo/overridden-schema-constructor"}
+m 62f041 {"kind":0,"message":{"id":"TS377077","description":"This Effect code reads from `process.env`, environment configuration in Effect code is represented through `Config` from Effect."},"rule":"effecttsgo/process-env-in-effect"}
+m d9a058 {"kind":0,"message":{"id":"TS377198","description":"`Promise.all` starts every promise at once with no concurrency bound, and they keep running when the fiber is interrupted. Use `Effect.forEach` with a concurrency option instead."},"rule":"effecttsgo/promise-all-in-effect"}
+m 2a543d {"kind":0,"message":{"id":"TS377121","description":"This Effect first-completion race has exactly one sleep- or delay-based timer arm. `Effect.timeoutOrElse` expresses the timeout and fallback directly."},"rule":"effecttsgo/race-first-with-sleep-to-timeout"}
+m 85fe5f {"kind":0,"message":{"id":"TS377017","description":"This Effect.gen contains a single return statement."},"rule":"effecttsgo/unnecessary-effect-gen"}
+m a12e89 {"kind":0,"message":{"id":"TS377075","description":"This type assertion unsafely narrows the error or requirements channels."},"rule":"effecttsgo/unsafe-effect-type-assertion"}
+m 26de54 {"kind":0,"message":{"id":"noArrayDelete","description":"Using the `delete` operator with an array expression is unsafe."},"rule":"no-array-delete"}
+m 6f353d {"kind":0,"message":{"id":"forInViolation","description":"For-in loops over arrays skips holes, returns indices as strings, and may visit the prototype chain or other enumerable properties.","help":"Use a more robust iteration method such as for-of or array.forEach instead."},"rule":"no-for-in-array"}
+m 6183b3 {"kind":0,"message":{"id":"noUnnecessaryTemplateExpression","description":"Template literal expression is unnecessary and can be simplified."},"rule":"no-unnecessary-template-expression"}
+m 0909a2 {"kind":0,"message":{"id":"unsafeEnumAssertion","description":"The value asserted here does not have a shared enum type with the expected enum 'Animation', 'DayFlag', 'SelectionState', 'UI'."},"rule":"no-unsafe-enum-assignment"}
+m f88808 {"kind":0,"message":{"id":"unsafeEnumAssertion","description":"The value asserted here does not have a shared enum type with the expected enum 'NetworkStateType'."},"rule":"no-unsafe-enum-assignment"}
+m e48b36 {"kind":0,"message":{"id":"mismatchedCondition","description":"The two values in this comparison do not have a shared enum type.","help":"Compare enum values to members of the same enum, or convert both sides to the same primitive type before comparing them."},"rule":"no-unsafe-enum-comparison"}
+m 886afd {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is undefined instead."},"rule":"no-unsafe-unary-minus"}
+m 42d688 {"kind":0,"message":{"id":"uselessDefaultAssignment","description":"Default value is useless because the parameter has type `number` (not nullish). This default assignment will never be used.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+m 8b7f6c {"kind":0,"message":{"id":"uselessDefaultAssignment","description":"Default value is useless because the parameter is not nullish. This default assignment will never be used.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+.agents/skills/launch-video/scripts/stage-env.mjs
+  3998-4008 886afd
+.claude/skills/launch-video/scripts/stage-env.mjs
+  3998-4008 886afd
+apps/desktop/src/app/CodexAuthCallback.test.ts
+  179-190 5a960f
+  2640-2645 28bc61
+  2704-2709 28bc61
+  3731-3736 28bc61
+  5212-5217 28bc61
+apps/desktop/src/app/DesktopAppActivation.test.ts
+  169-187 59a7e8
+  287-298 6a0aaf
+apps/desktop/src/app/DesktopAppActivation.ts
+  237-250 f37f51
+  276-285 59a7e8
+  312-330 59a7e8
+  430-441 6a0aaf
+  479-501 06b2ba
+apps/desktop/src/app/DesktopAppActivationBroker.ts
+  1859-2112 801015
+apps/desktop/src/app/DesktopClerk.test.ts
+  189-198 59a7e8
+  226-237 5a960f
+  300-311 6a0aaf
+  22899-22904 baf461
+apps/desktop/src/app/DesktopCliCommand.test.ts
+  147-167 b5a76a
+apps/desktop/src/app/DesktopCliCommand.ts
+  127-145 59a7e8
+apps/desktop/src/app/DesktopCliShim.test.ts
+  130-150 b5a76a
+  176-185 59a7e8
+  248-259 6a0aaf
+apps/desktop/src/app/DesktopConnectionCatalogStore.ts
+  155-168 f37f51
+apps/desktop/src/app/DesktopEarlyElectronStartup.test.ts
+  144-155 6a0aaf
+apps/desktop/src/app/DesktopExitChildren.test.ts
+  124-144 b5a76a
+  170-179 59a7e8
+apps/desktop/src/app/DesktopExitChildren.ts
+  155-164 59a7e8
+apps/desktop/src/app/DesktopPreReadyFileSystem.ts
+  205-214 59a7e8
+apps/desktop/src/app/DesktopPreReadyPlatform.ts
+  244-264 b5a76a
+  290-299 59a7e8
+  327-338 6a0aaf
+apps/desktop/src/app/DesktopWaylandOutputWorker.ts
+  203-223 b5a76a
+  249-258 59a7e8
+  323-334 6a0aaf
+  2707-2748 801015
+apps/desktop/src/app/stdioErrors.ts
+  141-150 59a7e8
+apps/desktop/src/backend/DesktopBackendRecovery.test.ts
+  140-160 b5a76a
+  230-248 59a7e8
+  348-359 6a0aaf
+apps/desktop/src/backend/DesktopBackendRecovery.ts
+  136-156 b5a76a
+  186-199 f37f51
+  225-234 59a7e8
+  261-279 59a7e8
+  307-318 6a0aaf
+  401-423 06b2ba
+apps/desktop/src/backend/DesktopBackendRecoveryDirectory.ts
+  147-165 59a7e8
+  193-204 6a0aaf
+apps/desktop/src/backend/DesktopBackendRecoveryProcess.ts
+  265-285 b5a76a
+  312-330 59a7e8
+  358-369 6a0aaf
+  2686-2789 801015
+  4305-4357 801015
+apps/desktop/src/backend/DesktopHomeOwner.test.ts
+  139-159 b5a76a
+apps/desktop/src/backend/DesktopHomeOwner.ts
+  178-198 b5a76a
+apps/desktop/src/backend/LinuxProcessIdentity.ts
+  138-147 59a7e8
+apps/desktop/src/compileCache.ts
+  200-211 6a0aaf
+apps/desktop/src/electron/ElectronAudio.ts
+  1605-1688 801015
+apps/desktop/src/electron/ElectronHttpExecutor.test.ts
+  129-142 f37f51
+  211-220 59a7e8
+  326-337 6a0aaf
+  367-380 138ea6
+apps/desktop/src/electron/ElectronProtocol.test.ts
+  127-140 f37f51
+apps/desktop/src/electron/ElectronUpdater.test.ts
+  645-665 b5a76a
+apps/desktop/src/electron/ElectronUpdater.ts
+  156-176 b5a76a
+apps/desktop/src/electron/ElectronUpdaterDeb.test.ts
+  551-560 59a7e8
+apps/desktop/src/electron/ElectronWindow.ts
+  165-176 6a0aaf
+apps/desktop/src/electron/FrontendServer.ts
+  155-168 f37f51
+apps/desktop/src/electron/WindowsForegroundFocusThread.ts
+  3898-4009 801015
+apps/desktop/src/ipc/methods/copyFilePaths.test.ts
+  119-137 59a7e8
+  200-211 6a0aaf
+apps/desktop/src/ipc/methods/copyFilePaths.ts
+  128-146 59a7e8
+  174-185 6a0aaf
+apps/desktop/src/main.ts
+  690-699 59a7e8
+apps/desktop/src/permissions/MacPermissionHelper.ts
+  5277-5302 a5d148
+apps/desktop/src/permissions/MacSettingsWindow.ts
+  186-206 b5a76a
+apps/desktop/src/preview/BrowserImport/ChromiumCookies.test.ts
+  359-372 f37f51
+apps/desktop/src/preview/BrowserImport/ChromiumCookies.ts
+  172-185 f37f51
+apps/desktop/src/preview/BrowserImport/ChromiumKeys.ts
+  176-189 f37f51
+apps/desktop/src/preview/DesktopBrowserHost.ts
+  483-494 6a0aaf
+apps/desktop/src/preview/Manager.ts
+  141-159 59a7e8
+apps/desktop/src/preview/Passkeys.ts
+  4033-4084 801015
+apps/desktop/src/preview/PickPreload.ts
+  8105-8401 801015
+  17432-17471 801015
+  17924-17934 94963f
+  77620-77630 94963f
+apps/desktop/src/snapShot/ActiveWindow.ts
+  159-179 b5a76a
+apps/desktop/src/snapShot/CaptureShortcutConfig.test.ts
+  129-147 59a7e8
+  175-186 6a0aaf
+apps/desktop/src/snapShot/CaptureShortcutConfig.ts
+  122-140 59a7e8
+  166-175 59a7e8
+  203-214 6a0aaf
+  244-257 f37f51
+  293-313 b5a76a
+apps/desktop/src/snapShot/DesktopSnapShot.ts
+  25082-25361 a5d148
+  25391-25483 801015
+apps/desktop/src/snapShot/GlobalShiftShortcutProcess.ts
+  310-330 b5a76a
+  1001-1048 801015
+apps/desktop/src/snapShot/GlobalShiftShortcutWorker.ts
+  4147-4535 a5d148
+apps/desktop/src/snapShot/GnomeCaptureSetup.test.ts
+  142-160 59a7e8
+  223-234 6a0aaf
+apps/desktop/src/snapShot/GnomeCaptureSetup.ts
+  228-246 59a7e8
+  274-285 6a0aaf
+  4480-4719 801015
+apps/desktop/src/snapShot/HyprlandSnapShot.test.ts
+  141-159 59a7e8
+  222-233 6a0aaf
+apps/desktop/src/snapShot/HyprlandSnapShot.ts
+  143-163 b5a76a
+  190-208 59a7e8
+  271-282 6a0aaf
+apps/desktop/src/snapShot/KdeSnapShot.test.ts
+  149-167 59a7e8
+  230-241 6a0aaf
+apps/desktop/src/snapShot/KdeSnapShot.ts
+  137-150 f37f51
+  186-206 b5a76a
+  233-251 59a7e8
+  314-325 6a0aaf
+apps/desktop/src/snapShot/LinuxSnapShot.test.ts
+  182-200 59a7e8
+  263-274 6a0aaf
+apps/desktop/src/snapShot/LinuxSnapShot.ts
+  264-277 f37f51
+  4799-4868 801015
+  11471-11509 801015
+apps/desktop/src/snapShot/MacModifierPairShortcutProcess.ts
+  165-185 b5a76a
+apps/desktop/src/snapShot/MacSnapShot.ts
+  188-208 b5a76a
+  235-253 59a7e8
+apps/desktop/src/snapShot/NativeCaptureFeedback.test.ts
+  186-199 138ea6
+apps/desktop/src/snapShot/NativeCaptureFeedback.ts
+  256-276 b5a76a
+  1623-1659 801015
+  1708-1733 801015
+  1779-1802 801015
+apps/desktop/src/snapShot/NiriCaptureShortcut.ts
+  1705-1827 801015
+apps/desktop/src/snapShot/NiriSnapShot.test.ts
+  138-156 59a7e8
+  256-267 6a0aaf
+apps/desktop/src/snapShot/NiriSnapShot.ts
+  239-257 59a7e8
+  357-368 6a0aaf
+  4562-4635 801015
+apps/desktop/src/snapShot/PortalCaptureShortcut.ts
+  250-263 f37f51
+  6877-7013 801015
+apps/desktop/src/snapShot/RegionSnapShot.ts
+  235-255 b5a76a
+  3434-3562 801015
+apps/desktop/src/snapShot/SnapShotAccessibility.ts
+  7719-7786 801015
+apps/desktop/src/snapShot/SnapShotAccessibilityProcess.ts
+  265-285 b5a76a
+  2927-2971 801015
+  3974-4019 801015
+apps/desktop/src/snapShot/linuxCaptureSession.ts
+  137-155 59a7e8
+apps/desktop/src/snapShot/snapShot.ts
+  168-177 59a7e8
+  205-216 6a0aaf
+apps/desktop/src/telemetry/DesktopTelemetryPublisher.ts
+  14838-14854 2a543d
+apps/desktop/src/window/QuitHold.ts
+  3298-3409 801015
+  6842-6874 801015
+  7095-7267 801015
+  7185-7232 801015
+apps/desktop/src/window/WslImagePaste.ts
+  168-188 b5a76a
+apps/desktop/src/wsl/DesktopWslEnvironment.test.ts
+  694-714 b5a76a
+apps/mobile-nitro/scripts/app-icons.ts
+  529-542 f37f51
+  568-577 59a7e8
+  648-659 6a0aaf
+apps/mobile-nitro/scripts/ios-release-identity.ts
+  548-568 b5a76a
+  598-611 f37f51
+  637-646 59a7e8
+  709-720 6a0aaf
+apps/mobile-nitro/scripts/native-fingerprint.test.ts
+  200-220 b5a76a
+  246-255 59a7e8
+  318-329 6a0aaf
+apps/mobile-nitro/scripts/native-fingerprint.ts
+  450-470 b5a76a
+  500-513 f37f51
+  539-548 59a7e8
+  576-587 6a0aaf
+apps/mobile-nitro/scripts/pierre-symbols.ts
+  470-479 59a7e8
+  507-518 6a0aaf
+apps/mobile-nitro/scripts/preview-stream.ts
+  530-548 59a7e8
+  576-587 6a0aaf
+apps/mobile-nitro/scripts/provider-icons.ts
+  446-455 59a7e8
+  483-494 6a0aaf
+apps/mobile-nitro/scripts/source-control-icons.ts
+  442-451 59a7e8
+  479-490 6a0aaf
+apps/mobile-nitro/src/cloud/dpop.test.ts
+  332-345 f37f51
+apps/mobile/src/connection/network-state.test.ts
+  755-789 f88808
+  1005-1043 f88808
+  1255-1289 f88808
+apps/mobile/src/features/cloud/dpop.testing.ts
+  196-209 f37f51
+apps/mobile/src/features/threads/ThreadQueueControl.tsx
+  21741-21762 e48b36 {"labeled_ranges":[{"label":"Left operand: SwipeDirection","range":{"pos":21741,"end":21750}},{"label":"Right operand: \"right\"","range":{"pos":21755,"end":21762}}]}
+apps/mobile/src/lib/hot-swappable-atom-runtime.ts
+  1944-2073 2ae2e8
+apps/server/benchmarks/NetworkTransferMeasurement.integration.ts
+  132-143 5a960f
+apps/server/benchmarks/transferBudgetV2.integration.test.ts
+  122-133 5a960f
+apps/server/benchmarks/wireTransferBenchmark.integration.test.ts
+  132-143 5a960f
+apps/server/scripts/acp-mock-agent.test.ts
+  149-169 b5a76a
+  197-208 6a0aaf
+apps/server/scripts/acp-mock-agent.ts
+  93-102 59a7e8
+apps/server/scripts/acp-replay-agent.ts
+  93-102 59a7e8
+apps/server/scripts/dev-replay-agent.ts
+  444-457 f37f51
+  483-492 59a7e8
+  10712-10752 801015
+apps/server/scripts/dev.ts
+  195-215 b5a76a
+  241-250 59a7e8
+  313-324 6a0aaf
+  1589-1599 eb81dc
+  1794-1814 e70a51
+  2060-2178 4746c7
+  2400-2492 4746c7
+  2734-2756 801015
+apps/server/scripts/record-muse-msp-replay-fixture.ts
+  307-327 b5a76a
+  6462-6509 801015
+apps/server/scripts/speech-catalog.test.ts
+  142-151 59a7e8
+apps/server/scripts/sync-speech-catalog.ts
+  219-228 59a7e8
+  299-310 6a0aaf
+  1991-2055 4746c7
+  2161-2255 4746c7
+apps/server/scripts/update-test-shard-weights.ts
+  196-216 b5a76a
+  242-251 59a7e8
+  314-325 6a0aaf
+apps/server/scripts/verify-background-live.ts
+  351-371 b5a76a
+  401-414 f37f51
+  441-450 59a7e8
+  478-489 5a960f
+  552-563 6a0aaf
+  2381-2428 4746c7
+  2660-2723 4746c7
+  4188-4234 4746c7
+  4789-4825 4746c7
+  5583-5593 94963f
+  6199-6209 94963f
+  8536-8626 801015
+  9068-9073 28bc61
+  9917-9922 28bc61
+  10321-10326 28bc61
+  15667-15687 096d34
+  16383-16408 096d34
+  18881-18911 096d34
+  20235-20240 28bc61
+  21481-21517 4746c7
+  21844-21872 e70a51
+  22485-22533 801015
+apps/server/src/AsarSafeFileSystem.ts
+  317-326 59a7e8
+apps/server/src/assets/AttachmentUpload.ts
+  169-182 f37f51
+  209-227 59a7e8
+apps/server/src/assets/MediaFile.ts
+  197-206 59a7e8
+  233-251 59a7e8
+apps/server/src/attachmentPaths.ts
+  162-173 6a0aaf
+apps/server/src/attachmentStore.test.ts
+  168-177 59a7e8
+  240-251 6a0aaf
+apps/server/src/attachmentStore.ts
+  181-194 f37f51
+  220-229 59a7e8
+  257-268 6a0aaf
+apps/server/src/auth/ReusableDevAuth.ts
+  174-187 f37f51
+apps/server/src/auth/dpop.testkit.ts
+  142-155 f37f51
+apps/server/src/auth/serverInternalPaths.ts
+  128-146 59a7e8
+apps/server/src/auth/utils.ts
+  369-382 f37f51
+apps/server/src/bin.ts
+  128-137 59a7e8
+apps/server/src/bootstrap.test.ts
+  146-155 59a7e8
+apps/server/src/bootstrap.ts
+  176-185 59a7e8
+  304-317 138ea6
+apps/server/src/checkpointing/CheckpointStore.test.ts
+  151-162 6a0aaf
+apps/server/src/cli/app.test.ts
+  158-176 59a7e8
+  276-287 6a0aaf
+apps/server/src/cli/app.ts
+  294-312 59a7e8
+  3825-3861 801015
+  5366-5536 801015
+apps/server/src/cli/config.test.ts
+  158-178 b5a76a
+  247-256 59a7e8
+  319-330 6a0aaf
+apps/server/src/cli/connect.test.ts
+  128-139 5a960f
+apps/server/src/cli/consoleStdin.ts
+  140-149 59a7e8
+apps/server/src/cli/environment.test.ts
+  129-140 6a0aaf
+apps/server/src/cli/pair.test.ts
+  141-152 5a960f
+  178-187 59a7e8
+  250-261 6a0aaf
+apps/server/src/cli/project.test.ts
+  258-267 59a7e8
+  330-341 6a0aaf
+apps/server/src/cli/sshHelper.test.ts
+  167-178 5a960f
+apps/server/src/cli/sshHelper.ts
+  411-420 59a7e8
+  448-459 5a960f
+  3861-3871 ef1f96
+  3928-3938 ef1f96
+  4142-4166 801015
+  4718-4770 6e2940
+apps/server/src/cli/theme.test.ts
+  127-136 59a7e8
+  199-210 6a0aaf
+apps/server/src/cli/theme.ts
+  215-228 f37f51
+  254-263 59a7e8
+apps/server/src/cli/thread.test.ts
+  139-157 59a7e8
+apps/server/src/cli/triage.test.ts
+  138-158 b5a76a
+  185-203 59a7e8
+  266-277 6a0aaf
+  307-320 138ea6
+apps/server/src/cli/triage.ts
+  164-184 b5a76a
+  247-258 6a0aaf
+apps/server/src/cli/uninstall.ts
+  303-323 b5a76a
+  351-362 6a0aaf
+apps/server/src/cliCompileCache.ts
+  120-129 59a7e8
+  192-203 6a0aaf
+apps/server/src/cloud/CliTokenManager.ts
+  135-146 5a960f
+apps/server/src/cloud/CloudLink.test.ts
+  134-147 f37f51
+apps/server/src/cloud/CloudMintKeys.test.ts
+  189-202 f37f51
+apps/server/src/cloud/RelayClientLedger.test.ts
+  147-167 b5a76a
+apps/server/src/cloud/bootService.ts
+  68019-68243 096d34
+apps/server/src/cloud/pinnedRuntime.test.ts
+  143-161 59a7e8
+apps/server/src/cloud/serviceLauncherClient.test.ts
+  129-147 59a7e8
+apps/server/src/cloud/serviceProtection.test.ts
+  175-195 b5a76a
+  221-230 59a7e8
+  293-304 6a0aaf
+apps/server/src/cloud/serviceSelectionLock.ts
+  378-391 f37f51
+  417-426 59a7e8
+  489-500 6a0aaf
+  636-646 eb81dc
+  1014-1037 801015
+  1351-1361 eb81dc
+  4119-4129 eb81dc
+apps/server/src/cloud/userManagerOom.test.ts
+  167-187 b5a76a
+  213-222 59a7e8
+  285-296 6a0aaf
+apps/server/src/device/AgentDeviceTarget.test.ts
+  245-265 b5a76a
+apps/server/src/device/deviceToolMaintenance.test.ts
+  194-212 59a7e8
+  275-286 6a0aaf
+  322-342 b5a76a
+apps/server/src/device/deviceToolMaintenance.ts
+  1838-1881 096d34
+  1886-2003 096d34
+apps/server/src/device/sshDeviceScript.test.ts
+  303-323 b5a76a
+  350-368 59a7e8
+  431-442 6a0aaf
+apps/server/src/entrypoint.test.ts
+  138-158 b5a76a
+  184-193 59a7e8
+  256-267 6a0aaf
+apps/server/src/entrypoint.ts
+  173-182 59a7e8
+apps/server/src/environment/PrivateNetworkListener.test.ts
+  117-128 5a960f
+apps/server/src/environmentTheme.ts
+  183-192 59a7e8
+  220-231 6a0aaf
+apps/server/src/git/GitManager.test.ts
+  1070-1079 59a7e8
+  1107-1118 6a0aaf
+  1154-1174 b5a76a
+apps/server/src/htmlRender/HtmlRender.test.ts
+  914-925 5a960f
+apps/server/src/httpCompression.test.ts
+  177-197 b5a76a
+  223-232 59a7e8
+  260-271 5a960f
+  334-345 6a0aaf
+apps/server/src/httpResponseErrorGuard.test.ts
+  155-166 5a960f
+apps/server/src/httpResponseErrorGuard.ts
+  160-171 5a960f
+  206-219 138ea6
+apps/server/src/mcp/AcpMcpStdioBridge.test.ts
+  142-155 138ea6
+apps/server/src/mcp/AcpMcpStdioBridge.ts
+  6335-6358 096d34
+  7842-7872 096d34
+  10305-10328 096d34
+apps/server/src/mcp/McpClientOAuth.test.ts
+  166-177 5a960f
+apps/server/src/mcp/McpGateway.test.ts
+  169-180 5a960f
+apps/server/src/mcp/McpServerIcons.test.ts
+  159-170 5a960f
+apps/server/src/mcp/McpToolAccess.test.ts
+  12328-12793 e3f718
+apps/server/src/mcp/StdioCatalog.ts
+  129-142 f37f51
+apps/server/src/mcp/spawnGroup.ts
+  161-174 f37f51
+apps/server/src/mcp/threadAccess.ts
+  18284-18316 096d34
+apps/server/src/mcp/toolkits/project/handlers.test.ts
+  129-147 59a7e8
+apps/server/src/noCopyOnWrite.ts
+  226-246 b5a76a
+  273-291 59a7e8
+apps/server/src/observability/HeapSnapshot.ts
+  125-136 6a0aaf
+apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts
+  121-132 5a960f
+  160-171 6a0aaf
+apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
+  162-173 5a960f
+apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
+  189-198 59a7e8
+  226-237 6a0aaf
+  267-280 138ea6
+  111975-111996 a3315f
+  246491-246512 a3315f
+apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+  3315-3335 b5a76a
+  6521-6534 f37f51
+apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts
+  208-228 b5a76a
+  297-306 59a7e8
+  369-380 6a0aaf
+  43198-43219 a3315f
+apps/server/src/orchestration-v2/Adapters/ClaudeStdio.ts
+  131-144 f37f51
+apps/server/src/orchestration-v2/Adapters/claudePreparedCompaction.ts
+  132-145 f37f51
+apps/server/src/orchestration-v2/AttachmentClaims.test.ts
+  213-222 59a7e8
+  250-261 6a0aaf
+apps/server/src/orchestration-v2/ProviderEventIngestor.ts
+  47614-47628 5be7dc
+apps/server/src/orchestration-v2/ShellStream.ts
+  1045-1058 f37f51
+apps/server/src/orchestration-v2/ThreadMessageIntake.test.ts
+  152-161 59a7e8
+  189-200 6a0aaf
+apps/server/src/orchestration-v2/pullRequestWatch.ts
+  703-716 f37f51
+apps/server/src/orchestration-v2/threadGroups.ts
+  221-234 f37f51
+apps/server/src/orchestration-v2/threadSnapshotBody.ts
+  4085-4109 6f353d
+apps/server/src/orchestration-v2/workflowAgentTranscript.test.ts
+  155-164 59a7e8
+  192-203 6a0aaf
+apps/server/src/orchestration-v2/workflowAgentTranscript.ts
+  224-235 6a0aaf
+apps/server/src/orchestration-v2/workflowFileRead.ts
+  162-171 59a7e8
+  198-216 59a7e8
+  244-255 6a0aaf
+apps/server/src/orchestration-v2/workflowScriptQuery.test.ts
+  151-160 59a7e8
+  223-234 6a0aaf
+apps/server/src/outboundHttp.ts
+  125-138 f37f51
+  4052-4062 eb81dc
+apps/server/src/peer/PeerNameLookup.test.ts
+  114-125 5a960f
+apps/server/src/peer/PeerNameLookup.ts
+  171-191 b5a76a
+  4142-4183 801015
+apps/server/src/peer/linkedSnapshotHash.ts
+  163-176 f37f51
+apps/server/src/persistence/DatabaseMaintenance.ts
+  753-771 59a7e8
+apps/server/src/persistence/databaseMigrationHead.ts
+  139-148 59a7e8
+  176-187 6a0aaf
+apps/server/src/persistence/initializeV2Database.test.ts
+  152-161 59a7e8
+  224-235 6a0aaf
+apps/server/src/preview/DesktopBrowserChannel.ts
+  1159-1172 f37f51
+apps/server/src/preview/PreviewBrowser.ts
+  1025-1038 f37f51
+apps/server/src/preview/ServerBrowser.test.ts
+  248-266 59a7e8
+apps/server/src/preview/ServerBrowser.ts
+  2625-2638 f37f51
+  2665-2683 59a7e8
+  2711-2722 6a0aaf
+  8553-8608 801015
+  8596-8606 eb81dc
+  43908-43957 801015
+  45292-45340 801015
+  47203-47310 801015
+  52796-52806 eb81dc
+  52822-52832 eb81dc
+  54920-54930 eb81dc
+  60878-60888 94963f
+  61709-62001 801015
+  62636-62646 94963f
+  62878-62888 94963f
+  63197-63207 94963f
+  69424-69434 94963f
+  81559-81569 eb81dc
+  85064-85074 eb81dc
+  85477-85487 eb81dc
+  85877-85887 eb81dc
+  94148-94197 801015
+  105453-105463 94963f
+  107197-107259 801015
+  112569-112579 94963f
+  113436-113548 801015
+  115742-115752 eb81dc
+  115792-115802 eb81dc
+  115922-115932 eb81dc
+  116283-116293 94963f
+  116490-116500 94963f
+  116637-116647 94963f
+  118350-118360 eb81dc
+  144758-144768 eb81dc
+  145941-145951 eb81dc
+  146039-146049 eb81dc
+  146560-146570 eb81dc
+  152231-152241 eb81dc
+  154386-154735 801015
+  160755-160765 eb81dc
+apps/server/src/preview/ServerBrowserContexts.test.ts
+  8576-8599 801015
+apps/server/src/preview/ServerBrowserContexts.ts
+  305-323 59a7e8
+  429-440 6a0aaf
+  13230-13281 801015
+apps/server/src/preview/ServerBrowserPage.ts
+  1099-1112 f37f51
+  7239-7249 eb81dc
+  7368-7378 eb81dc
+  7477-7487 eb81dc
+  12502-12547 801015
+  23891-24229 801015
+  25745-25792 801015
+  29771-29781 eb81dc
+  31460-31470 eb81dc
+  34164-34174 eb81dc
+  34398-34469 801015
+  34767-34777 eb81dc
+  35843-35853 eb81dc
+  35946-35956 eb81dc
+  36769-36822 801015
+  46408-46733 801015
+  49269-49279 eb81dc
+  49342-49352 eb81dc
+  51491-51501 eb81dc
+  53179-53189 eb81dc
+  53282-53292 eb81dc
+  53849-53859 eb81dc
+  53952-53962 eb81dc
+  55693-55703 eb81dc
+  55796-55806 eb81dc
+  57053-57063 eb81dc
+  57126-57136 eb81dc
+  57379-57389 eb81dc
+  58799-58881 801015
+  59537-59967 801015
+  63446-63706 801015
+  63928-63961 801015
+apps/server/src/process/NonBlockingSpawner.ts
+  132-141 59a7e8
+  168-186 59a7e8
+apps/server/src/process/SpawnWorker.test.ts
+  203-214 6a0aaf
+  2711-2740 62f041
+  3081-3110 62f041
+apps/server/src/process/SpawnWorker.ts
+  207-227 b5a76a
+  257-270 138ea6
+apps/server/src/process/agentScope.test.ts
+  118-127 59a7e8
+  190-201 6a0aaf
+apps/server/src/process/agentScope.ts
+  124-137 f37f51
+apps/server/src/process/launchedChild.ts
+  150-170 b5a76a
+  243-256 138ea6
+apps/server/src/process/providerProcesses.test.ts
+  132-152 b5a76a
+  182-195 f37f51
+  221-230 59a7e8
+  293-304 6a0aaf
+apps/server/src/process/providerProcesses.ts
+  167-180 f37f51
+  206-215 59a7e8
+  278-289 6a0aaf
+apps/server/src/process/windowsProcessEnvironment.test.ts
+  153-173 b5a76a
+apps/server/src/process/windowsShellOpen.test.ts
+  122-131 59a7e8
+  194-205 6a0aaf
+apps/server/src/process/windowsShellOpen.ts
+  276-296 b5a76a
+  4140-4205 801015
+apps/server/src/process/windowsVerbatimSpawn.ts
+  143-163 b5a76a
+apps/server/src/processRunner.test.ts
+  157-177 b5a76a
+  203-212 59a7e8
+apps/server/src/project/AgentSessionScanner.test.ts
+  296-316 b5a76a
+  342-351 59a7e8
+apps/server/src/project/ProjectSetupScriptRunner.test.ts
+  146-166 b5a76a
+apps/server/src/project/RepositoryIdentityResolver.test.ts
+  166-175 59a7e8
+apps/server/src/provider/AcpRegistryProbe.test.ts
+  150-161 6a0aaf
+apps/server/src/provider/AntigravityInstallation.ts
+  2325-2338 f37f51
+  2365-2383 59a7e8
+apps/server/src/provider/CodexChatGptAuth.test.ts
+  416-427 5a960f
+  457-470 f37f51
+  13152-13157 baf461
+  14446-14451 baf461
+  35435-35440 baf461
+apps/server/src/provider/CodexChatGptAuth.ts
+  118-129 5a960f
+apps/server/src/provider/CodexChatGptSessionLock.test.ts
+  139-159 b5a76a
+  230-241 6a0aaf
+apps/server/src/provider/CodexChatGptSessionLock.ts
+  130-141 6a0aaf
+apps/server/src/provider/CodexInstallation.ts
+  1745-1758 f37f51
+apps/server/src/provider/CodexManagedTokenBroker.ts
+  141-159 59a7e8
+  259-270 6a0aaf
+  300-313 f37f51
+apps/server/src/provider/DocumentText.test.ts
+  142-151 59a7e8
+  179-190 6a0aaf
+apps/server/src/provider/DocumentText.ts
+  147-167 b5a76a
+apps/server/src/provider/Drivers/ClaudeExecutable.test.ts
+  159-168 59a7e8
+  196-207 6a0aaf
+apps/server/src/provider/Drivers/ClaudeExecutable.ts
+  167-176 59a7e8
+  204-215 6a0aaf
+apps/server/src/provider/Drivers/CodexHomeLayout.ts
+  182-200 59a7e8
+apps/server/src/provider/Drivers/antigravityUsageReader.ts
+  199-208 59a7e8
+  235-253 59a7e8
+apps/server/src/provider/EventNdjsonLogger.test.ts
+  149-158 59a7e8
+  221-232 6a0aaf
+apps/server/src/provider/EventNdjsonLogger.ts
+  268-281 f37f51
+  307-316 59a7e8
+  344-355 6a0aaf
+apps/server/src/provider/acp/AcpJsonRpcConnection.test.ts
+  169-180 6a0aaf
+  278-287 59a7e8
+apps/server/src/provider/acp/AntigravityChildWork.ts
+  133-142 59a7e8
+  169-187 59a7e8
+  215-226 6a0aaf
+apps/server/src/provider/acp/AntigravityEditLocation.ts
+  116-125 59a7e8
+apps/server/src/provider/acp/AntigravityProfilePaths.ts
+  126-135 59a7e8
+  162-180 59a7e8
+  208-219 6a0aaf
+apps/server/src/provider/acp/AntigravityTurnOutcome.ts
+  128-146 59a7e8
+  174-185 6a0aaf
+apps/server/src/provider/antigravityAuthSupport.ts
+  182-200 59a7e8
+apps/server/src/provider/antigravityCallback.ts
+  180-191 5a960f
+apps/server/src/provider/officeText.ts
+  114-132 59a7e8
+apps/server/src/provider/providerMaintenanceCommandCoordinator.ts
+  128-141 f37f51
+  168-186 59a7e8
+  249-260 6a0aaf
+apps/server/src/provider/userInputAttachments.test.ts
+  142-151 59a7e8
+  179-190 6a0aaf
+apps/server/src/pullRequest/PullRequestService.test.ts
+  82521-82601 85fe5f
+  85234-85314 85fe5f
+apps/server/src/rawAsset.ts
+  163-172 59a7e8
+apps/server/src/resourceTelemetry/DesktopTelemetryReceiver.test.ts
+  238-251 f37f51
+apps/server/src/resourceTelemetry/DesktopTelemetryReceiver.ts
+  176-185 59a7e8
+apps/server/src/resourceTelemetry/HostResources.ts
+  119-137 59a7e8
+apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts
+  125-138 f37f51
+apps/server/src/scheduledTasks/webhookDedupe.ts
+  142-155 f37f51
+apps/server/src/scheduledTasks/webhookRoute.test.ts
+  329-342 f37f51
+apps/server/src/scheduledTasks/webhookVerification.test.ts
+  158-171 f37f51
+apps/server/src/server.ts
+  1223-1234 5a960f
+apps/server/src/serverOwnerMachine.test.ts
+  129-138 59a7e8
+  201-212 6a0aaf
+apps/server/src/serverOwnerMachine.ts
+  151-160 59a7e8
+  188-199 6a0aaf
+apps/server/src/serverOwnership.ts
+  153-162 59a7e8
+  190-201 6a0aaf
+apps/server/src/serviceLauncher.test.ts
+  136-145 59a7e8
+  315-333 59a7e8
+apps/server/src/serviceLauncher.ts
+  411-431 b5a76a
+  461-474 f37f51
+  500-509 59a7e8
+  536-554 59a7e8
+  617-628 6a0aaf
+  36043-36067 801015
+  42154-42178 801015
+  55391-55450 801015
+  59397-59421 801015
+  65968-66002 801015
+  70509-70851 a5d148
+  78705-78818 801015
+  82249-82329 801015
+  89028-89137 a5d148
+  94062-94166 a5d148
+apps/server/src/speech/LocalSpeechSynthesis.ts
+  55523-55544 a3315f
+apps/server/src/speech/SpeechModelStore.ts
+  114-127 f37f51
+apps/server/src/speech/SpeechService.ts
+  10225-10246 a3315f
+  26877-26898 a3315f
+  34160-34181 a3315f
+apps/server/src/speech/cleanup/CleanupTagger.ts
+  114-127 f37f51
+apps/server/src/speech/cleanup/runtime.ts
+  217-235 59a7e8
+  263-274 6a0aaf
+  5627-5637 eb81dc
+  5765-5775 eb81dc
+  6560-6570 eb81dc
+  6836-6910 801015
+  8116-8126 eb81dc
+  8160-8250 801015
+  8817-8827 eb81dc
+  9366-9376 eb81dc
+  9899-9909 eb81dc
+apps/server/src/speech/http.test.ts
+  14084-14089 baf461
+  14378-14383 baf461
+  14544-14549 baf461
+  15004-15009 baf461
+apps/server/src/speech/localSynthesisWorker.ts
+  180-200 b5a76a
+apps/server/src/speech/native.ts
+  206-226 b5a76a
+  3352-3468 801015
+  9431-9556 801015
+apps/server/src/speech/synthesisAudio.ts
+  120-138 59a7e8
+  209-220 6a0aaf
+apps/server/src/startupAccess.test.ts
+  161-172 5a960f
+apps/server/src/startupAccess.ts
+  137-148 5a960f
+apps/server/src/storageCleanup.ts
+  154-172 59a7e8
+apps/server/src/terminal/Manager.ts
+  175-188 f37f51
+  367-387 b5a76a
+apps/server/src/testUtils/weightedShardSequencer.ts
+  184-195 6a0aaf
+apps/server/src/triage/triagePrompt.test.ts
+  156-165 59a7e8
+  193-204 6a0aaf
+apps/server/src/usage/UsageLimitSources.ts
+  15833-15849 2a543d
+apps/server/src/usage/UsageService.test.ts
+  237-255 59a7e8
+  318-329 6a0aaf
+apps/server/src/usage/UsageService.ts
+  150-163 f37f51
+apps/server/src/usage/usageAggregation.ts
+  1767-1788 94963f
+  23608-23658 94963f
+apps/server/src/usage/usageTranscriptReader.test.ts
+  225-238 f37f51
+  265-283 59a7e8
+  346-357 6a0aaf
+apps/server/src/usage/usageTranscriptReader.ts
+  283-296 f37f51
+  322-331 59a7e8
+  358-376 59a7e8
+  404-415 6a0aaf
+  453-475 138ea6
+apps/server/src/usage/usageTranscriptStreaming.test.ts
+  108-126 59a7e8
+  189-200 6a0aaf
+apps/server/src/vcs/GitVcsDriverCore.test.ts
+  176-196 b5a76a
+  222-231 59a7e8
+  374-385 6a0aaf
+apps/server/src/vcs/GitVcsDriverCore.ts
+  282-291 59a7e8
+apps/server/src/vcs/VcsStatusBroadcaster.ts
+  150-163 f37f51
+apps/server/src/vcs/gitIndexLock.ts
+  140-149 59a7e8
+apps/server/src/vcs/gitIndexStat.test.ts
+  145-165 b5a76a
+  195-208 f37f51
+  234-243 59a7e8
+  306-317 6a0aaf
+apps/server/src/vcs/gitIndexStat.ts
+  177-190 f37f51
+apps/server/src/vcs/removeEmptyDirectory.ts
+  111-129 59a7e8
+apps/server/src/vcs/worktreeCheckoutCache.test.ts
+  145-165 b5a76a
+  191-200 59a7e8
+  228-239 6a0aaf
+apps/server/src/vcs/worktreeCheckoutCache.ts
+  144-157 f37f51
+  184-202 59a7e8
+  11686-11697 d9a058
+  13650-13661 d9a058
+  15334-15345 d9a058
+apps/server/src/vcs/worktreeContentsWorker.ts
+  136-145 59a7e8
+  173-184 6a0aaf
+apps/server/src/watchDirectoryReplacements.ts
+  143-152 59a7e8
+  180-191 6a0aaf
+apps/server/src/workflows/WorkflowAgents.ts
+  171-184 f37f51
+apps/server/src/workflows/WorkflowRuntime.ts
+  568-577 59a7e8
+  7556-7590 801015
+apps/server/src/workspace/TaskFolders.test.ts
+  263-274 5a960f
+  405-425 b5a76a
+  547-565 59a7e8
+apps/server/src/workspace/WorkspaceEntries.ts
+  163-181 59a7e8
+  25187-25198 d9a058
+apps/server/src/workspace/WorkspaceFileSystem.ts
+  178-187 59a7e8
+  214-232 59a7e8
+apps/server/src/workspace/WorkspaceFolders.test.ts
+  119-139 b5a76a
+apps/server/src/workspace/WorkspaceSearchIndex.ts
+  126-135 59a7e8
+  162-180 59a7e8
+apps/server/src/workspace/workspaceLease.ts
+  132-150 59a7e8
+  178-189 6a0aaf
+apps/server/src/ws.test.ts
+  266-277 5a960f
+apps/server/src/ws.ts
+  4877-4890 f37f51
+apps/server/src/zipArchive.ts
+  185-198 138ea6
+apps/server/vite.config.ts
+  183-192 59a7e8
+  337-348 6a0aaf
+apps/web/scripts/verify-built-boot.ts
+  310-319 59a7e8
+  347-358 6a0aaf
+apps/web/scripts/warm-dep-cache.ts
+  287-298 6a0aaf
+apps/web/src/bundledDev.test.ts
+  132-152 b5a76a
+  179-197 59a7e8
+  260-271 6a0aaf
+apps/web/src/components/ChatMarkdown.tsx
+  40838-40924 6183b3
+apps/web/src/components/ThreadTerminalDrawer.browser.test.tsx
+  8104-8107 42d688 {"labeled_ranges":[{"label":"Default value","range":{"pos":8104,"end":8107}},{"label":"parameter type `number` is not nullish","range":{"pos":8098,"end":8101}}]}
+apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx
+  3397-3401 8b7f6c {"labeled_ranges":[{"label":"Default value","range":{"pos":3397,"end":3401}}]}
+apps/web/src/components/files/FilePreviewPanel.test.ts
+  117-126 59a7e8
+apps/web/src/components/files/diskImage.test.ts
+  178-187 59a7e8
+apps/web/src/components/ui/calendar.tsx
+  7341-7371 0909a2
+apps/web/src/desktopFrontend.test.ts
+  148-161 f37f51
+  188-206 59a7e8
+  269-280 6a0aaf
+apps/web/src/reactCompilerCoverage.test.ts
+  112-121 59a7e8
+  149-160 6a0aaf
+apps/web/src/themeCssHooks.test.ts
+  122-131 59a7e8
+  159-170 6a0aaf
+apps/web/vite/desktopFrontend.ts
+  158-171 f37f51
+  197-206 59a7e8
+  239-250 5a960f
+  313-324 6a0aaf
+evals/mcp-tool-use/compare-arms.ts
+  400-409 59a7e8
+  6035-6216 4746c7
+  6218-6302 4746c7
+  6478-6529 4746c7
+  6533-6564 4746c7
+  6566-6683 4746c7
+  6787-6830 4746c7
+  6832-6847 4746c7
+  6948-7037 4746c7
+evals/mcp-tool-use/devices.test.ts
+  141-150 59a7e8
+evals/mcp-tool-use/devices.ts
+  450-463 f37f51
+  489-498 59a7e8
+  526-537 6a0aaf
+evals/mcp-tool-use/pull-request-machine.ts
+  504-524 b5a76a
+  551-569 59a7e8
+  632-643 6a0aaf
+  2349-2458 801015
+evals/mcp-tool-use/regrade.ts
+  426-435 59a7e8
+  2235-2462 4746c7
+  2470-2537 4746c7
+  2594-2724 4746c7
+evals/mcp-tool-use/run.test.ts
+  133-142 59a7e8
+evals/mcp-tool-use/run.ts
+  344-364 b5a76a
+  394-407 f37f51
+evals/mcp-tool-use/trim-capture.ts
+  369-378 59a7e8
+evals/shared/proxy.ts
+  164-184 b5a76a
+evals/test-signal/run.ts
+  186-206 b5a76a
+  236-249 f37f51
+  275-284 59a7e8
+  347-358 6a0aaf
+evals/thread-titles/run.ts
+  136-149 f37f51
+evals/workflow-authoring/fixtures/replay-keeps-in-a-module.ts
+  456-466 ef1f96
+evals/workflow-authoring/fixtures/replay-keeps-what-it-read.ts
+  446-456 ef1f96
+evals/workflow-authoring/fixtures/replay-reads-outside-a-step.ts
+  445-455 ef1f96
+evals/workflow-authoring/fixtures/webhook-filter-and-dedupe.ts
+  440-464 6e2940
+evals/workflow-authoring/run.test.ts
+  137-148 6a0aaf
+evals/workflow-authoring/run.ts
+  165-174 59a7e8
+  202-213 6a0aaf
+infra/relay/alchemy.run.ts
+  1300-1323 69f9f2
+infra/relay/scripts/android-push-smoke.ts
+  130-148 59a7e8
+infra/relay/scripts/android-push-watch.ts
+  138-156 59a7e8
+infra/relay/src/agentActivity/ApnsClient.test.ts
+  134-147 f37f51
+infra/relay/src/agentActivity/ApnsProviderTokens.test.ts
+  134-147 f37f51
+infra/relay/src/agentActivity/FcmClient.test.ts
+  144-157 f37f51
+infra/relay/src/agentActivity/apnsJwt.ts
+  131-144 f37f51
+infra/relay/src/auth/RelayTokens.test.ts
+  134-147 f37f51
+infra/relay/src/clientConfig.test.ts
+  2017-2070 4fd935
+  2506-2559 4fd935
+  2664-2717 4fd935
+  3421-3506 4fd935
+  4338-4513 4fd935
+infra/relay/src/http/Api.ts
+  74795-74944 a12e89 {"labeled_ranges":[{"label":"The error channel is narrowed from `{ [K in keyof CatchTagCases<E, Cases>]: CatchTagCases<E, Cases>[K] extends (...args: any[]) => Effect<any, infer E, any> ? E : never; }[keyof ... | TaggedErrorTag<...>] | Exclude<...> | MappedTagError<...> | ... | ...` to `Exclude<E, { readonly _tag: keyof Cases; }> | MappedTagError<Cases>`.","range":{"pos":74833,"end":74944}},{"label":"The requirements channel is narrowed from `R | { [K in keyof CatchTagCases<E, Cases>]: CatchTagCases<E, Cases>[K] extends (...args: any[]) => Effect<any, any, infer R> ? R : never; }[keyof ... | TaggedErrorTag<...>]` to `R`.","range":{"pos":74833,"end":74944}}]}
+infra/relay/src/observability.ts
+  124-137 f37f51
+infra/relay/src/previewTunnelSweep.test.ts
+  2829-3043 4fd935
+  3104-3119 4fd935
+  4205-4419 4fd935
+  4436-4451 4fd935
+  5343-5559 4fd935
+  5589-5604 4fd935
+infra/relay/stories/LiveStage.e2e.test.ts
+  418-431 f37f51
+  19175-19198 69f9f2
+  19799-19854 2ae2e8
+infra/relay/testkit/story/Boundaries.ts
+  130-143 f37f51
+infra/relay/testkit/story/Crypto.ts
+  139-152 f37f51
+infra/task-cache/scripts/install-ci.ts
+  125-143 59a7e8
+  206-217 6a0aaf
+infra/task-cache/scripts/install.ts
+  415-428 f37f51
+  455-473 59a7e8
+  536-547 6a0aaf
+  3067-3183 4746c7
+  6463-6468 28bc61
+  6747-6757 eb81dc
+  11617-11786 4746c7
+infra/task-cache/scripts/smoke.ts
+  315-335 b5a76a
+  365-378 f37f51
+  405-423 59a7e8
+  486-497 6a0aaf
+  1959-1964 28bc61
+  2189-2194 28bc61
+  3486-3537 4746c7
+  4422-4469 4746c7
+  4842-4883 4746c7
+  5177-5251 4746c7
+  5255-5382 4746c7
+infra/task-cache/src/remoteCache.ts
+  138-147 59a7e8
+  210-221 6a0aaf
+infra/task-cache/src/runHook.test.ts
+  145-165 b5a76a
+  192-210 59a7e8
+  238-249 5a960f
+  312-323 6a0aaf
+infra/task-cache/src/runHook.ts
+  135-155 b5a76a
+infra/task-cache/src/telemetry.ts
+  352-365 f37f51
+  391-400 59a7e8
+  463-474 6a0aaf
+  8471-8481 eb81dc
+  8814-8824 eb81dc
+  9295-9305 eb81dc
+  10430-10440 eb81dc
+  12050-12055 28bc61
+  12548-12553 28bc61
+native/kde-snap-shot/src/activate.test.ts
+  137-155 59a7e8
+packages/client-runtime/benchmarks/wireEfficiency.test.ts
+  138-147 59a7e8
+  175-186 6a0aaf
+  7550-7571 4746c7
+packages/client-runtime/src/appStore.ts
+  2696-2706 eb81dc
+  2805-2810 28bc61
+  3359-3369 eb81dc
+  5278-5288 eb81dc
+  5894-5904 eb81dc
+  5935-6094 801015
+  5998-6008 eb81dc
+packages/client-runtime/src/clock.ts
+  966-1453 801015
+  1424-1434 eb81dc
+  2026-2036 eb81dc
+  2214-2224 eb81dc
+  3301-3311 94963f
+  6607-6617 eb81dc
+  6696-6777 801015
+  6918-6928 eb81dc
+  7398-7408 eb81dc
+  7729-7739 eb81dc
+  8287-8297 eb81dc
+  8431-8441 eb81dc
+packages/client-runtime/src/composerEditor/richTextDoc.ts
+  20861-20874 bf1023
+  23896-24086 801015
+packages/client-runtime/src/connection/supervisor.ts
+  70657-70673 2a543d
+packages/client-runtime/src/device/duoControl.ts
+  2991-3141 801015
+packages/client-runtime/src/device/duoViewer.ts
+  5715-6029 801015
+packages/client-runtime/src/device/modelScene.ts
+  4103-4108 28bc61
+packages/client-runtime/src/device/screenshot.ts
+  1167-1172 28bc61
+packages/client-runtime/src/device/stream.ts
+  18540-18813 801015
+  19558-19597 801015
+  24620-24715 801015
+  25371-25376 28bc61
+  26945-27165 801015
+  30610-30653 801015
+  30694-30699 28bc61
+  31350-31409 801015
+  31450-31455 28bc61
+  32786-32791 28bc61
+  35228-35539 a5d148
+  36847-36900 801015
+  38032-38037 28bc61
+  55279-55289 eb81dc
+packages/client-runtime/src/hostPressureDismissals.test.ts
+  1872-1901 94963f
+  1943-1967 94963f
+packages/client-runtime/src/hostPressureDismissals.ts
+  5178-5191 94963f
+packages/client-runtime/src/mcpApps/host.ts
+  17891-17996 801015
+packages/client-runtime/src/platform/hostYield.ts
+  578-618 075b44
+packages/client-runtime/src/preview/serverBrowserStream.ts
+  5189-5194 28bc61
+  16652-16712 801015
+packages/client-runtime/src/providerSkills.ts
+  15880-15890 eb81dc
+  17077-17087 eb81dc
+  17797-17807 eb81dc
+packages/client-runtime/src/readAloud.test.ts
+  13438-13444 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":13445,"end":13449}}]}
+packages/client-runtime/src/readAloud.ts
+  7526-7743 801015
+  9021-9303 a5d148
+packages/client-runtime/src/relativeTime.ts
+  755-765 eb81dc
+  1199-1209 eb81dc
+  3540-3550 eb81dc
+  4084-4094 eb81dc
+  4618-4628 eb81dc
+  7946-7956 eb81dc
+packages/client-runtime/src/state/customSnooze.test.ts
+  267-296 94963f
+  774-810 94963f
+  905-946 94963f
+  1369-1401 94963f
+  1582-1619 94963f
+  2033-2058 94963f
+  2177-2202 94963f
+packages/client-runtime/src/state/idleThreadPages.ts
+  3725-3735 94963f
+packages/client-runtime/src/state/pullRequests.ts
+  58365-58408 801015
+packages/client-runtime/src/state/runtime.ts
+  23064-23111 801015
+  23671-23681 eb81dc
+packages/client-runtime/src/state/steadyShells.ts
+  22362-22372 eb81dc
+  24098-24162 801015
+  27972-28020 801015
+packages/client-runtime/src/state/threadInbox.ts
+  9944-9954 eb81dc
+  10427-10991 801015
+  15148-15160 94963f
+packages/client-runtime/src/state/threadList.ts
+  17153-17163 eb81dc
+packages/client-runtime/src/state/threadListLayout.ts
+  5527-5537 94963f
+  6127-6146 94963f
+  13713-13788 94963f
+packages/client-runtime/src/state/threadOrder.ts
+  6750-6760 eb81dc
+packages/client-runtime/src/state/threadOrderHold.ts
+  3270-3280 eb81dc
+  3398-3413 94963f
+  4356-4366 eb81dc
+packages/client-runtime/src/state/threadSettled.ts
+  8794-8881 94963f
+  11924-11963 94963f
+  12088-12129 94963f
+  17702-17743 94963f
+  17866-17908 94963f
+packages/client-runtime/src/state/threadSnoozed.test.ts
+  927-977 94963f
+  10336-10370 94963f
+packages/client-runtime/src/state/threadUndo.ts
+  2412-2422 94963f
+  4226-4236 eb81dc
+  6105-6115 eb81dc
+packages/client-runtime/src/state/threadVisits.ts
+  14603-14613 eb81dc
+  14792-14816 801015
+packages/client-runtime/src/state/usage.ts
+  3911-3921 eb81dc
+  4526-4536 eb81dc
+packages/client-runtime/src/state/vcsStatusRevalidation.ts
+  2200-2319 801015
+packages/client-runtime/src/threadMessageJump.ts
+  1036-1046 eb81dc
+  1270-1280 eb81dc
+packages/client-runtime/src/voice-input/stream.ts
+  3463-3579 801015
+packages/client-runtime/src/work-log/threadFeed.ts
+  36151-36203 801015
+packages/client-runtime/src/zip/boundedZip.ts
+  4038-4264 94963f
+  11601-11611 eb81dc
+  12957-12967 eb81dc
+  13078-13310 801015
+  13155-13165 eb81dc
+packages/contracts/src/filesystem.ts
+  3188-3199 67f0a4
+packages/contracts/src/project.ts
+  14539-14550 67f0a4
+  15601-15612 67f0a4
+  16550-16561 67f0a4
+  19379-19390 67f0a4
+  22136-22147 67f0a4
+packages/provider-acp/src/server/adapter.ts
+  164-177 f37f51
+packages/provider-acp/src/server/clientPolicy.test.ts
+  446-457 6a0aaf
+packages/provider-acp/src/server/clientPolicy.ts
+  307-316 59a7e8
+  344-355 6a0aaf
+packages/provider-acp/src/server/mcpOverAcpBridge.ts
+  5348-5371 096d34
+packages/provider-acp/src/server/posixProcessTree.ts
+  124-133 59a7e8
+packages/provider-core/src/server/IdAllocator.ts
+  579-592 f37f51
+packages/provider-core/src/server/McpProviderSessions.ts
+  163-176 f37f51
+packages/provider-core/src/server/ProviderAdapter.ts
+  157-170 f37f51
+packages/provider-core/src/server/maintenanceResolver.test.ts
+  197-206 59a7e8
+  401-412 6a0aaf
+packages/provider-core/src/server/maintenanceResolver.ts
+  136-149 f37f51
+packages/provider-core/src/server/managedProvider.ts
+  30006-30022 2a543d
+packages/provider-core/src/server/pathExpansion.ts
+  150-161 6a0aaf
+packages/provider-core/src/server/processGroup.test.ts
+  145-165 b5a76a
+packages/provider-cursor/src/server/CursorAgentSdkWorker.ts
+  8024-8045 a3315f
+packages/provider-cursor/src/server/CursorSdk.test.ts
+  1571-1572 6f7020
+packages/provider-cursor/src/server/CursorSdk.ts
+  2666-2747 e70a51
+  2812-2895 e70a51
+  2953-3037 e70a51
+  3130-3151 e70a51
+packages/provider-cursor/src/server/adapter.test.ts
+  135-146 5a960f
+packages/provider-muse/src/server/sdk.test.ts
+  161-179 59a7e8
+packages/provider-muse/src/server/sdk.ts
+  416-434 59a7e8
+  7547-7676 801015
+packages/provider-opencode/src/server/OpenCodeServerLedger.test.ts
+  225-245 b5a76a
+packages/provider-opencode/src/server/adapter.test.ts
+  136-147 5a960f
+packages/provider-opencode/src/server/adapter.ts
+  57302-57323 a3315f
+  211645-211666 a3315f
+  225137-225158 a3315f
+packages/provider-opencode/src/server/driver.test.ts
+  146-155 59a7e8
+  218-229 6a0aaf
+packages/provider-opencode/src/server/usage.ts
+  168-186 59a7e8
+packages/provider-pi/src/server/mcpBridge.testkit.ts
+  149-162 f37f51
+  233-244 6a0aaf
+packages/provider-pi/src/server/mcpExtension.ts
+  368-381 f37f51
+  408-426 59a7e8
+  489-500 6a0aaf
+  10002-10007 28bc61
+  10835-10840 28bc61
+packages/provider-pi/src/server/mcpExtensionSource.test.ts
+  166-184 59a7e8
+  212-223 6a0aaf
+packages/provider-pi/src/server/mcpExtensionSource.ts
+  147-156 59a7e8
+packages/provider-testing/src/fakeCli.ts
+  143-152 59a7e8
+  180-191 6a0aaf
+packages/secret-provider-onepassword/src/server/driver.test.ts
+  740-749 59a7e8
+packages/shared/src/AgentScope.test.ts
+  161-181 b5a76a
+  207-216 59a7e8
+  279-290 6a0aaf
+packages/shared/src/codexAuthCallback.ts
+  227-238 5a960f
+  3394-3491 801015
+packages/shared/src/desktopBootstrapToken.test.ts
+  140-153 f37f51
+packages/shared/src/devHome.test.ts
+  237-246 59a7e8
+  309-320 6a0aaf
+packages/shared/src/dpop.test.ts
+  154-167 f37f51
+packages/shared/src/envTrampoline.ts
+  158-178 b5a76a
+packages/shared/src/logging.rotation.test.ts
+  145-154 59a7e8
+packages/shared/src/logging.test.ts
+  147-156 59a7e8
+  219-230 6a0aaf
+packages/shared/src/logging.ts
+  177-186 59a7e8
+  214-225 6a0aaf
+packages/shared/src/mcpResponsePayloads.ts
+  3584-3600 6e2940
+  3939-3955 6e2940
+packages/shared/src/messageTimestamp.test.ts
+  326-354 94963f
+  585-612 94963f
+  636-665 94963f
+  688-717 94963f
+  1603-1616 94963f
+  1757-1770 94963f
+  2263-2273 eb81dc
+  2891-2918 94963f
+  3096-3123 94963f
+  3180-3206 94963f
+  3328-3355 94963f
+  3579-3606 94963f
+  3658-3686 94963f
+packages/shared/src/messageTimestamp.ts
+  1200-1210 eb81dc
+  1665-1675 eb81dc
+packages/shared/src/nodeSqliteClient.ts
+  36377-36616 801015
+packages/shared/src/observability.ts
+  133-142 59a7e8
+  2737-2756 b39ce1
+packages/shared/src/openVsxThemes.ts
+  7632-7676 801015
+  8648-8653 28bc61
+  10057-10062 28bc61
+  10753-10758 28bc61
+  10824-10829 28bc61
+  26104-26109 28bc61
+  26611-26616 28bc61
+  27642-27647 28bc61
+packages/shared/src/relayClient.ts
+  154-172 59a7e8
+packages/shared/src/shell.test.ts
+  161-181 b5a76a
+  816-825 59a7e8
+  853-864 6a0aaf
+packages/shared/src/shell.ts
+  186-197 6a0aaf
+  233-253 b5a76a
+  279-288 59a7e8
+  323-336 138ea6
+  40002-40012 eb81dc
+packages/shared/src/symlink.ts
+  232-241 59a7e8
+packages/shared/src/testing/longTempDir.ts
+  129-138 59a7e8
+packages/shared/src/testing/symlinks.ts
+  142-151 59a7e8
+  214-225 6a0aaf
+packages/shared/src/usageFormat.test.ts
+  2415-2444 94963f
+  2964-3000 94963f
+packages/shared/src/usageFormat.ts
+  6528-6575 94963f
+  7348-7364 94963f
+  8852-8868 94963f
+  9732-9751 94963f
+  10340-10376 94963f
+  10802-10819 94963f
+  11428-11447 94963f
+  11469-11489 94963f
+  12359-12369 94963f
+  13089-13110 94963f
+  13134-13155 94963f
+  13664-13724 94963f
+packages/source-control-azure-devops/src/server/AzureDevOpsPullRequestCli.test.ts
+  138-147 59a7e8
+packages/source-control-azure-devops/src/server/AzureDevOpsSourceControlProvider.git.test.ts
+  142-151 59a7e8
+  214-225 6a0aaf
+packages/source-control-azure-devops/src/server/azureCliLauncher.ts
+  175-184 59a7e8
+  212-223 6a0aaf
+packages/source-control-bitbucket/src/server/BitbucketPullRequestApi.ts
+  44083-44131 096d34
+packages/source-control-forgejo/src/server/ForgejoCli.ts
+  695-706 6a0aaf
+packages/source-control-gitcafe/src/server/GitCafePullRequestProvider.ts
+  41074-41086 f97498
+  45168-45180 f97498
+packages/source-control-github/src/server/GitHubPullRequestApi.ts
+  113273-113287 5be7dc
+packages/source-control-github/src/server/GitHubRest.test.ts
+  327-338 5a960f
+  476-494 59a7e8
+  679-690 6a0aaf
+packages/source-control-gitlab/src/server/GitLabPullRequestCli.ts
+  104619-104730 096d34
+  119775-119811 096d34
+  120349-120395 096d34
+packages/source-control-gitlab/src/server/GitLabSourceControlProvider.git.test.ts
+  142-151 59a7e8
+  214-225 6a0aaf
+packages/ssh/src/launcherTestHarness.ts
+  166-175 59a7e8
+  203-214 6a0aaf
+  287-307 b5a76a
+packages/ssh/src/tunnel.test.ts
+  129-149 b5a76a
+  175-184 59a7e8
+  212-223 5a960f
+  323-334 6a0aaf
+scripts/build-desktop-artifact.test.ts
+  161-174 f37f51
+  245-256 6a0aaf
+scripts/build-desktop-artifact.ts
+  192-210 59a7e8
+  240-253 f37f51
+scripts/build-npm-launcher.test.ts
+  675-695 b5a76a
+  725-738 f37f51
+  809-820 5a960f
+scripts/check-changed.test.ts
+  167-187 b5a76a
+  213-222 59a7e8
+  285-296 6a0aaf
+scripts/check-changed.ts
+  1590-1603 f37f51
+scripts/dev-runner.test.ts
+  182-191 59a7e8
+  254-265 6a0aaf
+scripts/i18n-check.ts
+  394-414 b5a76a
+  442-453 6a0aaf
+  1114-1228 e70a51
+  1591-1676 e70a51
+  1724-1795 e70a51
+  1839-1957 e70a51
+  1998-2066 4746c7
+scripts/i18n-untranslated.ts
+  228-248 b5a76a
+  276-287 6a0aaf
+  1775-1840 4746c7
+  1969-2027 4746c7
+  2031-2113 4746c7
+scripts/install.test.ts
+  210-230 b5a76a
+  260-273 f37f51
+  300-318 59a7e8
+  346-357 5a960f
+  420-431 6a0aaf
+scripts/knip-schemas.ts
+  179-190 6a0aaf
+scripts/lib/cached-tests.test.ts
+  196-216 b5a76a
+  243-261 59a7e8
+  324-335 6a0aaf
+scripts/lib/cached-tests.ts
+  155-168 f37f51
+  194-203 59a7e8
+  231-242 6a0aaf
+scripts/lib/cli-assets.ts
+  127-136 59a7e8
+  164-175 6a0aaf
+scripts/lib/cli-test-files.ts
+  152-170 59a7e8
+  198-209 6a0aaf
+scripts/lib/compile-cache.ts
+  137-155 59a7e8
+  226-237 6a0aaf
+  1378-1388 94963f
+scripts/lib/public-config.test.ts
+  126-135 59a7e8
+  198-209 6a0aaf
+scripts/lib/public-config.ts
+  155-164 59a7e8
+  192-203 6a0aaf
+scripts/lib/server-compile-cache.test.ts
+  154-163 59a7e8
+  226-237 6a0aaf
+scripts/lib/server-compile-cache.ts
+  284-293 59a7e8
+  321-332 6a0aaf
+scripts/lib/sharded-tests.test.ts
+  173-191 59a7e8
+  254-265 6a0aaf
+scripts/lib/sharded-tests.ts
+  133-144 6a0aaf
+scripts/lib/tagged-source-version.test.ts
+  146-166 b5a76a
+  192-201 59a7e8
+  264-275 6a0aaf
+scripts/lib/tagged-source-version.ts
+  159-179 b5a76a
+scripts/lib/third-party-licenses.test.ts
+  129-147 59a7e8
+  210-221 6a0aaf
+scripts/lib/third-party-licenses.ts
+  161-179 59a7e8
+  207-218 6a0aaf
+  12552-12557 28bc61
+scripts/lint-staged.ts
+  439-459 b5a76a
+  487-498 6a0aaf
+scripts/linux-after-pack.test.ts
+  188-206 59a7e8
+  269-280 6a0aaf
+scripts/linux-after-pack.ts
+  156-174 59a7e8
+  245-256 6a0aaf
+scripts/linux-glibc.test.ts
+  185-203 59a7e8
+  266-277 6a0aaf
+scripts/linux-glibc.ts
+  161-181 b5a76a
+  208-226 59a7e8
+  254-265 6a0aaf
+  3585-3712 4746c7
+scripts/metrics/core/forge.ts
+  431-442 5a960f
+scripts/metrics/core/run.ts
+  291-302 5a960f
+scripts/metrics/mobile/cases.ts
+  3358-3436 6e2940
+scripts/metrics/mobile/mobile-metrics.ts
+  489-507 59a7e8
+  535-546 6a0aaf
+  4420-4441 6e2940
+  11282-11368 096d34
+  11344-11365 6e2940
+scripts/metrics/web/client-metrics.ts
+  415-426 5a960f
+scripts/mobile-behavior.ts
+  210-230 b5a76a
+  256-265 59a7e8
+  292-310 59a7e8
+  338-349 6a0aaf
+  4872-4882 94963f
+scripts/mobile-behavior/device.ts
+  451-471 b5a76a
+  534-545 6a0aaf
+  6020-6177 096d34
+  6283-6387 6e2940
+  6690-6735 096d34
+  7363-7388 6e2940
+  8224-8259 096d34
+scripts/mobile-behavior/environment.ts
+  337-357 b5a76a
+  383-392 59a7e8
+  457-468 6a0aaf
+scripts/mobile-behavior/fake-fx.ts
+  540-549 59a7e8
+  577-588 6a0aaf
+  1141-1164 801015
+  9427-9445 4746c7
+  9478-9541 e70a51
+scripts/mobile-behavior/pool.ts
+  263-281 59a7e8
+  344-355 6a0aaf
+  3197-3679 a5d148
+  3457-3462 28bc61
+scripts/mobile-behavior/release-bytecode.ts
+  496-507 5a960f
+  615-626 6a0aaf
+scripts/mobile-behavior/run.ts
+  347-356 59a7e8
+  384-395 6a0aaf
+  7116-7135 096d34
+scripts/mobile-behavior/session.ts
+  393-413 b5a76a
+  476-487 6a0aaf
+scripts/mobile-e2e.ts
+  210-230 b5a76a
+  256-265 59a7e8
+  292-310 59a7e8
+  373-384 6a0aaf
+  6067-6077 94963f
+scripts/mobile-e2e/device.ts
+  212-232 b5a76a
+  260-271 6a0aaf
+  1681-1704 801015
+  7882-7892 eb81dc
+  7917-7927 eb81dc
+scripts/mobile-e2e/journey.ts
+  108-119 6a0aaf
+scripts/mobile-e2e/report.ts
+  108-119 6a0aaf
+scripts/mobile-e2e/video.ts
+  134-154 b5a76a
+  181-199 59a7e8
+scripts/mobile-showcase-environment.ts
+  201-221 b5a76a
+  248-266 59a7e8
+  294-305 6a0aaf
+  2431-2444 6183b3
+  2706-2741 6183b3
+  10296-10328 94963f
+  13650-13694 94963f
+  16765-16775 eb81dc
+  16798-16808 eb81dc
+  16901-16925 801015
+  20347-20357 eb81dc
+scripts/mobile-showcase.ts
+  676-696 b5a76a
+  723-741 59a7e8
+  841-852 6a0aaf
+  17679-17712 801015
+  18319-18329 eb81dc
+  18352-18362 eb81dc
+  19042-19052 eb81dc
+  19075-19085 eb81dc
+  32793-32803 eb81dc
+  32826-32836 eb81dc
+  34695-34705 eb81dc
+  34770-34780 eb81dc
+  43758-43768 eb81dc
+  43791-43801 eb81dc
+  46015-46025 eb81dc
+  46048-46058 eb81dc
+scripts/mock-update-server.ts
+  146-157 5a960f
+scripts/release-smoke.ts
+  160-180 b5a76a
+  206-215 59a7e8
+  278-289 6a0aaf
+scripts/scenarios/acp-failed-compaction-drops-cleared-summary.e2e.ts
+  121-139 59a7e8
+  167-178 6a0aaf
+scripts/scenarios/acp-location-only-update-names-edited-file.e2e.ts
+  142-160 59a7e8
+  188-199 6a0aaf
+scripts/scenarios/acp-mode-change-keeps-literal-choice.e2e.ts
+  118-129 6a0aaf
+scripts/scenarios/acp-question-requires-enough-choices.e2e.ts
+  126-144 59a7e8
+  172-183 6a0aaf
+scripts/scenarios/acp-refresh-keeps-deleted-session-removed.e2e.ts
+  137-148 5a960f
+  176-187 6a0aaf
+scripts/scenarios/acp-refused-model-keeps-native-session.e2e.ts
+  121-139 59a7e8
+  167-178 6a0aaf
+scripts/scenarios/acp-session-list-keeps-empty-cursor.e2e.ts
+  122-133 6a0aaf
+scripts/scenarios/acp-session-list-keeps-full-pages.e2e.ts
+  122-133 6a0aaf
+scripts/scenarios/acp-session-list-keeps-pagination-token.e2e.ts
+  122-133 6a0aaf
+scripts/scenarios/acp-short-answer-stays-visible.e2e.ts
+  126-144 59a7e8
+  172-183 6a0aaf
+scripts/scenarios/acp-side-chat-switch-keeps-parent-history.e2e.ts
+  120-138 59a7e8
+  166-177 6a0aaf
+scripts/scenarios/acp-title-uses-replacement-after-clear.e2e.ts
+  121-139 59a7e8
+  167-178 6a0aaf
+scripts/scenarios/acp-titled-empty-choice-label.e2e.ts
+  123-141 59a7e8
+  169-180 6a0aaf
+scripts/scenarios/browser-dialog-keeps-whole-emoji.e2e.ts
+  138-149 5a960f
+scripts/scenarios/browser-history-keeps-visits-from-both-tabs.e2e.ts
+  155-166 5a960f
+scripts/scenarios/browser-paste-keeps-whole-flag.e2e.ts
+  232-243 5a960f
+scripts/scenarios/browser-tab-follows-page-title.e2e.ts
+  138-149 5a960f
+scripts/scenarios/chat-link-modifiers.e2e.ts
+  1382-1507 801015
+scripts/scenarios/clone-failure-after-dismissing-progress.e2e.ts
+  131-142 5a960f
+scripts/scenarios/closed-linked-thread-stays-closed-during-pairing.e2e.ts
+  1200-1205 28bc61
+scripts/scenarios/corrected-telemetry-url-can-be-tested.e2e.ts
+  128-139 5a960f
+scripts/scenarios/dismissed-machine-clone-keeps-new-dialog.e2e.ts
+  159-170 5a960f
+scripts/scenarios/dismissed-palette-clone-keeps-reopened-palette.e2e.ts
+  155-166 5a960f
+scripts/scenarios/failed-acp-import-protects-native-session.e2e.ts
+  121-132 6a0aaf
+scripts/scenarios/hermes-wrapper-keeps-background-reply.e2e.ts
+  139-157 59a7e8
+  185-196 6a0aaf
+scripts/scenarios/home-path-tool-rows-show-as-written.e2e.ts
+  121-139 59a7e8
+  167-178 6a0aaf
+scripts/scenarios/linear-settings-name-another-team.e2e.ts
+  129-140 5a960f
+scripts/scenarios/linked-thread-connects-before-fallback-timeout.e2e.ts
+  2300-2311 28bc61
+scripts/scenarios/linked-thread-retry-reads-again.e2e.ts
+  2730-3526 801015
+scripts/scenarios/live-thought-keeps-literal-double-asterisks.e2e.ts
+  126-144 59a7e8
+  172-183 6a0aaf
+scripts/scenarios/opencode-background-result-wakes-thread.e2e.ts
+  133-151 59a7e8
+  179-190 5a960f
+  260-271 6a0aaf
+scripts/scenarios/orphan-worktree-cleanup-refreshes-size.e2e.ts
+  196-209 f37f51
+  1898-2033 096d34
+scripts/scenarios/pending-read-image-shows-loading-frame.e2e.ts
+  121-139 59a7e8
+  167-178 6a0aaf
+scripts/scenarios/pi-catalog-gap-keeps-chosen-model.e2e.ts
+  129-147 59a7e8
+  175-186 6a0aaf
+scripts/scenarios/pull-request-line-link-finishes-after-reconnect.e2e.ts
+  169-182 f37f51
+scripts/scenarios/renamed-gzip-tar-keeps-archive-entries.e2e.ts
+  154-174 b5a76a
+  200-209 59a7e8
+  272-283 6a0aaf
+scripts/scenarios/server-preview-app-link-stops-loading.e2e.ts
+  138-149 5a960f
+scripts/scenarios/stopped-question-keeps-preparing-image.e2e.ts
+  119-130 6a0aaf
+scripts/scenarios/workspace-import-skips-unreadable-workspace.e2e.ts
+  135-153 59a7e8
+  181-192 6a0aaf
+scripts/setup-worktree.ts
+  136-156 b5a76a
+  182-191 59a7e8
+  219-230 6a0aaf
+scripts/sign-macos.ts
+  115-124 59a7e8
+scripts/smoke-desktop-app.ts
+  457-477 b5a76a
+  503-512 59a7e8
+  575-586 6a0aaf
+  624-646 06b2ba
+  2970-3124 801015
+  5323-5397 e70a51
+  5428-5516 4746c7
+  5538-5597 e70a51
+  5601-5662 e70a51
+  6021-6079 e70a51
+  6089-6176 e70a51
+  6224-6293 e70a51
+scripts/sync-third-party-license-notices.ts
+  119-130 6a0aaf
+scripts/test-cached.ts
+  202-215 f37f51
+  251-271 b5a76a
+  297-306 59a7e8
+  334-345 6a0aaf
+  1271-1416 4746c7
+  2949-2987 e70a51
+  3029-3135 4746c7
+  4085-4147 e70a51
+  4857-4928 4746c7

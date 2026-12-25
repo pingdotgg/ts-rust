@@ -52,6 +52,10 @@ pub mod frontend;
 // Go `internal/ipc` (tsgo#4712).
 pub mod ipc;
 pub use goport_util::jsnum;
+// The type-aware lint of Oxlint (`--lint headless`). Not in Go. The wasm module
+// has no command line for it.
+#[cfg(not(target_family = "wasm"))]
+pub mod lint;
 pub use goport_util::locale;
 pub mod modulespecifiers;
 pub mod options;

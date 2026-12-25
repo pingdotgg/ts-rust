@@ -38,7 +38,7 @@ pub static WRAP_WITH_EFFECT_GEN: Refactor = Refactor {
         };
         let sf = ctx.source_file;
         let text = get_source_text_of_node_from_source_file(sf, effect, false);
-        let module = find_effect_module_identifier(sf);
+        let module = find_effect_module_reference(sf);
         let new = format!("{module}.gen(function*() {{ return yield* {text} }})");
         ctx.action("Wrap with Effect.gen", &mut |tracker| {
             tracker.replace_range_with_text(sf, ctx.lsp_range_of(effect), &new);

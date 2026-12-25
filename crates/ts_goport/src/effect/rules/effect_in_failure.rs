@@ -9,11 +9,17 @@ pub static PROMISE_IN_EFFECT_SUCCESS: Rule = Rule {
     codes: &[377108],
     only: None,
     check: Check::Innermost {
-        skips: is_type_node,
-        ends: is_function_like,
+        wanted: TypeTraits::PROMISE_IN_SUCCESS,
+        // The class that a class extends is a value.
+        skips: |node| {
+            is_type_node(node) && !is_expression_with_type_arguments_in_class_extends_clause(node)
+        },
+        ends: |node| is_function_like(node) || is_type_node(node),
         check: |ctx, node| {
             if !is_expression(node)
+                || is_type_node(node)
                 || is_declaration_name(node)
+                || type_equivalent_node(node).is_some()
                 || !ctx.tp.node_could_be_strict_effect(node)
             {
                 return false;
@@ -44,10 +50,11 @@ pub static EFFECT_IN_FAILURE: Rule = Rule {
     codes: &[377054],
     only: None,
     check: Check::Innermost {
+        wanted: TypeTraits::EFFECT_IN_FAILURE,
         skips: |_| false,
         ends: |_| false,
         check: |ctx, node| {
-            if !ctx.tp.node_could_be_strict_effect(node) {
+            if type_equivalent_node(node).is_some() || !ctx.tp.node_could_be_strict_effect(node) {
                 return false;
             }
             let t = ctx.tp.get_type_at_location(node);
@@ -69,8 +76,7 @@ fn gives_promise(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
     let Some(effect) = tp.strict_effect_type(t) else {
         return false;
     };
-    let mut members = tp.unroll_union_members(effect.a).into_iter();
-    members.any(|member| tp.is_of_kind(member, EffectKind::Promise))
+    tp.has_promise(effect.a)
 }
 
 fn is_promise_type(tp: &mut TypeParser<'_>, annotation: Node) -> bool {

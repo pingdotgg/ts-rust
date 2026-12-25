@@ -111,8 +111,7 @@ tsconfig has the plugin, as with `@effect/language-service`:
 ```
 
 The rules, options and `@effect-diagnostics` comments are a port of
-[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1. Newer plugins have more rules (0.76.2 has 156, and 0.51.1
-has 119). tsc-rs does not have the newer ones yet. See the
+[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.76.2: 143 of its 156 rules. See the
 [page of tsc-rs](https://www.npmjs.com/package/tsc-rs#effect-diagnostics).
 
 ## Platforms

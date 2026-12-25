@@ -1,0 +1,1 @@
+main.ts(3,77): warning TS377049: This key does not match the deterministic key for this declaration. The expected key is `main/Wrong`. effect(deterministicKeys)

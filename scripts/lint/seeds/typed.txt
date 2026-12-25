@@ -1,0 +1,263 @@
+The 7 rules that are not Effect rules. Real enums are in apps/web: the other packages have erasableSyntaxOnly.
+
+//// no-array-delete bad server
+declare const list: Array<string>;
+declare const pair: [number, string?];
+declare const either: Array<string> | ReadonlyArray<number>;
+export const run = <T extends Array<string>>(generic: T, at: number) => {
+  delete list[0];
+  delete (list)[at];
+  delete ((list[at + 1]));
+  delete pair[1];
+  delete (either as Array<string> | Array<number>)[0];
+  delete generic[0];
+};
+//// no-array-delete bad shared.mjs
+const list = ["ä", "b"];
+delete list[0];
+/** @type {{ all: number[] }} */
+const box = { all: [1] };
+delete box.all[0];
+export { list, box };
+//// no-array-delete ok server
+declare const map: Record<string, string>;
+declare const mixed: Array<string> | Record<number, string>;
+declare const own: { list?: Array<string> };
+export const run = () => {
+  delete map["a"];
+  delete mixed[0];
+  delete own.list;
+};
+
+//// no-for-in-array bad server
+declare const list: ReadonlyArray<string>;
+declare const maybe: Array<string> | Record<string, string>;
+declare const bytes: Uint8Array;
+for (const at in list) console.log(at);
+for (const at in maybe) {
+  console.log(at);
+}
+for (let at in new String("text")) /* a comment */ console.log(at);
+for (const at in bytes) console.log(at);
+export const generic = <T extends Array<number>>(all: T) => {
+  for (const at in all) console.log(at);
+};
+//// no-for-in-array bad web.tsx
+export const View = (props: { readonly rows: ReadonlyArray<string> }) => {
+  const cells = [];
+  for (const at in props.rows) cells.push(<p key={at}>{at}</p>);
+  for (const at in document.querySelectorAll("a")) cells.push(at);
+  return <div>{cells}</div>;
+};
+//// no-for-in-array ok server
+declare const map: Record<string, string>;
+declare const sized: { readonly length: number; readonly a: string };
+for (const key in map) console.log(key);
+for (const key in sized) console.log(key);
+export const generic = <T extends object>(all: T) => {
+  for (const key in all) console.log(key);
+};
+
+//// no-unnecessary-template-expression bad server
+declare const text: string;
+declare const id: "a" | "b";
+export const alone = `${text}`;
+export const literal = `${id}`;
+export const inner = `a ${"b"} c ${1} d ${null} e ${undefined}`;
+export const nested = `x ${`y ${text}`} z`;
+export const spaced = `${    text    }`;
+export type Same = `${"a" | "b"}`;
+export type Inner = `prefix-${"a"}`;
+//// no-unnecessary-template-expression bad web.tsx
+export const View = <T extends string>({ name, kind }: { readonly name: string; readonly kind: T }) => (
+  <p className={`${name}`} title={`${kind}`} id={`ä ${true} ${/a\d/}`}>
+    {`${"text"}${name}`}
+  </p>
+);
+//// no-unnecessary-template-expression ok server
+declare const text: string;
+declare const count: number;
+declare const tag: (strings: TemplateStringsArray, ...values: ReadonlyArray<unknown>) => string;
+export const number = `${count}`;
+export const both = `${text}${text}`;
+export const comment = `${/* why */ text}`;
+export const tagged = tag`${text}`;
+export const parens = `x ${("a")} y`;
+export const end = `a${" "}
+b`;
+export type Key<T extends string> = `on${T}`;
+
+//// no-unsafe-enum-assignment bad web
+enum Mode {
+  Off = 0,
+  On = 1,
+}
+enum Color {
+  Red = "red",
+  Blue = "blue",
+}
+enum Level {
+  Low = 0,
+  High = 1,
+}
+interface Row {
+  mode: Mode;
+  readonly colors: ReadonlyArray<Mode>;
+}
+declare const pick: (mode: Mode, ...rest: Array<Mode>) => void;
+declare const byMode: Record<Mode, string>;
+declare let level: Level;
+export let mode: Mode = 1;
+mode = 0;
+mode++;
+mode += 1;
+mode |= 1;
+pick(1, 0, Mode.On);
+pick(...([0, Mode.On] as const));
+export const row: Row = { mode: 1, colors: [0, 1] };
+export const cast = 1 as Mode;
+export const read = byMode[1];
+export const back = (): Mode => 0;
+export const later = async (): Promise<Mode> => {
+  return 1;
+};
+export class Store {
+  mode: Mode = 0;
+  constructor(readonly start: Mode = 1) {}
+}
+export const { mode: other = 1 }: { mode?: Mode } = {};
+export const color = "red" as Color;
+export const swapped = { mode: level as unknown as Mode } satisfies { mode: Mode };
+export const list: Array<Mode> = [1 as number];
+//// no-unsafe-enum-assignment bad web.tsx
+enum Size {
+  Small = 1,
+  Large = 2,
+}
+const Box = ({ size, onPick }: { readonly size: Size; readonly onPick: (size: Size) => void }) => (
+  <button onClick={() => onPick(2)}>{size}</button>
+);
+export const View = () => <Box size={1} onPick={(size: number) => void size} />;
+export const Right = () => <Box size={Size.Large} onPick={() => {}} />;
+//// no-unsafe-enum-assignment bad shared
+declare enum Kind {
+  A = 1,
+  B = 2,
+}
+export const kind: Kind = 1;
+export const nested: ReadonlyMap<string, Kind> = new Map<string, number>([["a", 1]]) as Map<string, Kind>;
+//// no-unsafe-enum-assignment ok web
+enum Mode {
+  Off = 0,
+  On = 1,
+  Both = Off | On,
+}
+declare const mode: Mode;
+declare const pick: (mode: Mode | number) => void;
+export let kept: Mode = Mode.On;
+kept = mode === Mode.On ? Mode.Off : mode;
+kept = Mode.Off | Mode.On;
+kept = ~mode & Mode.Both;
+pick(1);
+export const plain: number = Mode.On;
+export const maybe: Mode | undefined = undefined;
+
+//// no-unsafe-enum-comparison bad web
+enum Mode {
+  Off = 0,
+  On = 1,
+}
+enum Other {
+  Off = 0,
+  On = 1,
+}
+enum Color {
+  Red = "red",
+  Blue = "blue",
+}
+declare const mode: Mode;
+declare const color: Color;
+declare const mixed: Mode | string;
+declare const number: number;
+export const all = [
+  mode === 1,
+  0 !== mode,
+  mode < number,
+  color === ("red" as string),
+  mixed == 1,
+  (mode as Mode | Other) === (number as number),
+];
+switch (mode) {
+  case 0:
+    break;
+  case Mode.On:
+    break;
+}
+export const other = (value: Other) => (value as unknown as number) >= mode;
+//// no-unsafe-enum-comparison bad web.tsx
+enum Color {
+  Red = "red",
+  Blue = "blue",
+}
+export const View = ({ color, name }: { readonly color: Color; readonly name: string }) =>
+  name === color ? <p>same</p> : <b>{String(color > name)}</b>;
+//// no-unsafe-enum-comparison ok web
+enum Mode {
+  Off = 0,
+  On = 1,
+}
+enum Color {
+  Red = "red",
+}
+declare const mode: Mode;
+declare const color: Color;
+declare const text: string;
+export const all = [mode === Mode.On, mode !== Mode.Off, Number(mode) === 1, color === Color.Red, mode + 1 > 2];
+export const wide = (value: Mode | string) => value === text;
+switch (mode) {
+  case Mode.On:
+    break;
+}
+
+//// no-unsafe-unary-minus bad server
+declare const text: string;
+declare const maybe: number | undefined;
+declare const flag: boolean;
+declare const when: Date;
+export const all = [-text, -maybe!, -(maybe as number | undefined | null)!, -flag, -when, -{}, -[1]];
+//// no-unsafe-unary-minus bad shared.mjs
+const text = "ä1";
+export const wrong = -text;
+/** @param {string | number} value */
+export const minus = (value) => -value;
+export const generic = -new Date();
+//// no-unsafe-unary-minus ok server
+declare const loose: any;
+declare const never: never;
+export const all = [-1, -1n, -loose, -Number("1"), +"1", ~"1", -(loose as 1 | 2n)];
+export const generic = <T extends number>(value: T) => -value;
+export const none = () => -never;
+
+//// no-useless-default-assignment bad server
+declare const user: { readonly name: string; readonly age?: number; readonly on: boolean };
+declare const pair: [string, number?];
+export const { name = "none", age = 1, on = true } = user;
+export const [first = "a", second = 2] = pair;
+export const load = ({ id = "x" }: { readonly id: string }, count = undefined) => [id, count];
+export const lengths = ["a"].map((text = "b", at = 0) => text.length + at);
+export function optional(value: string | undefined = undefined, { deep: { x = 1 } }: { deep: { x: number } }) {
+  return [value, x];
+}
+//// no-useless-default-assignment bad web.tsx
+const Row = ({ title = "none", open = false }: { readonly title: string; readonly open?: boolean }) => (
+  <p hidden={open}>{title}</p>
+);
+export const Rows = ({ rows }: { readonly rows: ReadonlyArray<string> }) =>
+  rows.map((row = "ä") => <Row key={row} title={row} />);
+//// no-useless-default-assignment ok server
+declare const user: { readonly name?: string; readonly nick: string | undefined; readonly loose: any };
+declare const list: Array<string>;
+export const { name = "none", nick = "none", loose = 1 } = user;
+export const [first = "a"] = list;
+export const load = (count = 1, { id = "x" }: { readonly id?: string } = {}) => [id, count];
+export const generic = <T,>({ value = null }: { readonly value: T | null | undefined }) => value;

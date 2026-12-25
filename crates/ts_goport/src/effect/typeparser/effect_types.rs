@@ -15,8 +15,11 @@ struct Marked {
     arguments: &'static [&'static str],
 }
 
+pub(super) const EFFECT_MARK: &str = "~effect/Effect";
+pub(super) const LAYER_MARK: &str = "~effect/Layer";
+
 static EFFECT: Marked = Marked {
-    property: "~effect/Effect",
+    property: EFFECT_MARK,
     old_property: "EffectTypeId",
     arguments: &["_A", "_E", "_R"],
 };
@@ -25,7 +28,7 @@ static STREAM: Marked = Marked {
     ..EFFECT
 };
 static LAYER: Marked = Marked {
-    property: "~effect/Layer",
+    property: LAYER_MARK,
     old_property: "LayerTypeId",
     arguments: &[LAYER_OUTPUT, "_E", "_RIn"],
 };
@@ -250,11 +253,11 @@ impl TypeParser<'_> {
         is_kind.then_some([t; 3])
     }
 
-    fn is_v4(&mut self) -> bool {
+    pub(super) fn is_v4(&mut self) -> bool {
         self.detect_effect_version() == EffectMajorVersion::V4
     }
 
-    fn has(&mut self, t: TypeId, property: &str) -> bool {
+    pub(super) fn has(&mut self, t: TypeId, property: &str) -> bool {
         self.checker
             .get_property_of_type_exported(t, property)
             .is_some()

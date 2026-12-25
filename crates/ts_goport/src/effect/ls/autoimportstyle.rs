@@ -18,8 +18,9 @@
 //! `None`; an unchanged fix is the same `Rc`, as Go returns the same
 //! pointer.
 
-use crate::effect::etscore::{EffectPluginOptions, Named, TopLevelNamedReexportsMode};
+use crate::effect::etscore::{EffectPluginOptions, Named, ResolvedEffectPluginOptions};
 use crate::effect::rulerunner::enabled_options;
+use crate::effect::typeparser::infer_namespace_name;
 use crate::gostd::strings;
 use crate::ls::autoimport::{Export, ExportSyntax, Fix, ModuleID};
 use crate::ls::prelude::*;
@@ -100,6 +101,7 @@ fn new_style_policy(resolved: Option<&EffectPluginOptions>) -> StylePolicy {
     let Some(resolved) = resolved else {
         return StylePolicy::default();
     };
+    let options = ResolvedEffectPluginOptions(vec![&resolved.base]);
     let lower = |package: &str| Atom::new(&strings::to_lower(package)).as_str();
     let packages = |packages: &[&str]| packages.iter().map(|package| lower(package)).collect();
     let mut aliases = Named::default();
@@ -107,10 +109,10 @@ fn new_style_policy(resolved: Option<&EffectPluginOptions>) -> StylePolicy {
         aliases.insert(lower(package), alias);
     }
     StylePolicy {
-        namespace_packages: packages(&resolved.namespace_import_packages),
+        namespace_packages: packages(options.namespace_import_packages()),
         barrel_packages: packages(&resolved.barrel_import_packages),
         aliases,
-        follow_reexports: resolved.top_level_named_reexports == TopLevelNamedReexportsMode::Follow,
+        follow_reexports: options.follows_named_reexports(),
         resolve_target: None,
     }
 }
@@ -347,44 +349,6 @@ fn effect_nested_barrel(specifier: &str) -> String {
     format!("effect/{group}")
 }
 
-// Go: internal/autoimportstyle/stylepolicy.go:291 packageNameFromSpecifier
-// packageNameFromSpecifier extracts the npm package name from a bare module specifier.
-// For scoped packages like "@scope/pkg/sub", returns "@scope/pkg".
-// For non-scoped packages like "pkg/sub", returns "pkg".
-// For relative paths, returns "".
-// PORT: as in Go, only the tests call it.
-#[cfg_attr(not(test), allow(dead_code))]
-fn package_name_from_specifier(specifier: &str) -> &str {
-    if specifier.is_empty() || specifier.starts_with('.') || specifier.starts_with('/') {
-        return "";
-    }
-    if specifier.starts_with('@') {
-        // Scoped package: @scope/name or @scope/name/sub
-        let Some(slash_idx) = specifier.find('/') else {
-            return specifier;
-        };
-        let Some(second_slash) = specifier[slash_idx + 1..].find('/') else {
-            return specifier;
-        };
-        return &specifier[..slash_idx + 1 + second_slash];
-    }
-    // Non-scoped: name or name/sub
-    match specifier.split_once('/') {
-        Some((name, _)) => name,
-        None => specifier,
-    }
-}
-
-// Go: internal/autoimportstyle/stylepolicy.go:317 inferNamespaceName
-// inferNamespaceName derives a namespace name from the last segment of a module specifier path.
-// For example, "effect/Effect" → "Effect", "effect" → "effect", "@scope/pkg/Foo" → "Foo".
-fn infer_namespace_name(module_specifier: &str) -> &str {
-    match module_specifier.rfind('/') {
-        Some(last_slash) => &module_specifier[last_slash + 1..],
-        None => module_specifier,
-    }
-}
-
 // Go: etslshooks/init.go:51 (the factory that init registers with
 // autoimport.RegisterAutoImportFixTransformer)
 /// The fix transformer of an auto-import view, or None when the program has
@@ -434,6 +398,8 @@ pub fn new_view_fix_transformer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::etscore::{OverrideOptions, TopLevelNamedReexportsMode};
+    use crate::effect::typeparser::package_name_from_specifier;
     use crate::ls::autoimport::{ExportID, ambient_module_id};
 
     // Go: shim/ls/autoimport/integration.go NewAmbientModuleID (effect-tsgo 0.51.1)
@@ -448,28 +414,26 @@ mod tests {
         namespace: &[&'static str],
         barrel: &[&'static str],
         aliases: &[(&'static str, &'static str)],
-        top_level_named_reexports: TopLevelNamedReexportsMode,
+        top_level_named_reexports: Option<TopLevelNamedReexportsMode>,
     ) -> EffectPluginOptions {
         let mut import_aliases = Named::default();
         for (package, alias) in aliases {
             import_aliases.insert(package, *alias);
         }
         EffectPluginOptions {
-            namespace_import_packages: namespace.to_vec(),
             barrel_import_packages: barrel.to_vec(),
             import_aliases,
-            top_level_named_reexports,
+            base: OverrideOptions {
+                namespace_import_packages: Some(namespace.to_vec()),
+                top_level_named_reexports,
+                ..Default::default()
+            },
             ..Default::default()
         }
     }
 
     fn namespace_policy() -> StylePolicy {
-        new_style_policy(Some(&options(
-            &["effect"],
-            &[],
-            &[],
-            TopLevelNamedReexportsMode::Unset,
-        )))
+        new_style_policy(Some(&options(&["effect"], &[], &[], None)))
     }
 
     // Go: stylepolicy_test.go:54 makeExport
@@ -525,7 +489,7 @@ mod tests {
             &["effect", "Effect"],
             &["@effect/platform"],
             &[("effect", "Fx")],
-            TopLevelNamedReexportsMode::Unset,
+            None,
         )));
         assert!(sp.namespace_packages.contains(&"effect"));
         assert!(!sp.namespace_packages.contains(&"Effect"));
@@ -587,12 +551,7 @@ mod tests {
     // Go: TestApplyNamespaceRewriteWithAlias
     #[test]
     fn apply_namespace_rewrite_with_alias() {
-        let sp = new_style_policy(Some(&options(
-            &["effect"],
-            &[],
-            &[("effect", "Fx")],
-            TopLevelNamedReexportsMode::Unset,
-        )));
+        let sp = new_style_policy(Some(&options(&["effect"], &[], &[("effect", "Fx")], None)));
         let export = make_export("effect", "effect/Effect", "");
         let result = sp
             .apply(&export, &named_fix("effect/Effect", "succeed"))
@@ -634,12 +593,7 @@ mod tests {
     // Go: TestApplyBarrelRewrite
     #[test]
     fn apply_barrel_rewrite() {
-        let sp = new_style_policy(Some(&options(
-            &[],
-            &["@effect/platform"],
-            &[],
-            TopLevelNamedReexportsMode::Unset,
-        )));
+        let sp = new_style_policy(Some(&options(&[], &["@effect/platform"], &[], None)));
         let export = make_export("@effect/platform", "@effect/platform/HttpClient", "");
         let result = sp
             .apply(
@@ -660,7 +614,7 @@ mod tests {
             &[],
             &["@effect/platform"],
             &[("@effect/platform", "Platform")],
-            TopLevelNamedReexportsMode::Unset,
+            None,
         )));
         let export = make_export("@effect/platform", "@effect/platform/HttpClient", "");
         let result = sp
@@ -688,12 +642,7 @@ mod tests {
     // Go: TestApplyBarrelRewriteWithoutUsagePositionFallsBack
     #[test]
     fn apply_barrel_rewrite_without_usage_position_falls_back() {
-        let sp = new_style_policy(Some(&options(
-            &[],
-            &["@effect/platform"],
-            &[],
-            TopLevelNamedReexportsMode::Unset,
-        )));
+        let sp = new_style_policy(Some(&options(&[], &["@effect/platform"], &[], None)));
         let export = make_export("@effect/platform", "@effect/platform/HttpClient", "");
         let mut fix = make_add_new_fix(
             lsproto::ImportKind::NAMED,
@@ -713,7 +662,7 @@ mod tests {
             &["effect"],
             &[],
             &[],
-            TopLevelNamedReexportsMode::Ignore,
+            Some(TopLevelNamedReexportsMode::Ignore),
         )));
         // Export is a reexport (target module differs from module)
         let mut export = make_export("effect", "effect", "effect/Effect");
@@ -733,7 +682,7 @@ mod tests {
             &["effect"],
             &[],
             &[],
-            TopLevelNamedReexportsMode::Follow,
+            Some(TopLevelNamedReexportsMode::Follow),
         )));
         // Export is a reexport (target module differs from module)
         let mut export = make_export("effect", "effect", "effect/Effect");
@@ -775,12 +724,7 @@ mod tests {
     // Go: TestApplyCaseInsensitiveMatching
     #[test]
     fn apply_case_insensitive_matching() {
-        let sp = new_style_policy(Some(&options(
-            &["Effect"],
-            &[],
-            &[],
-            TopLevelNamedReexportsMode::Unset,
-        )));
+        let sp = new_style_policy(Some(&options(&["Effect"], &[], &[], None)));
         // Package name is lowercase but config was uppercase
         let export = make_export("effect", "effect/Effect", "");
         let result = sp
@@ -850,7 +794,7 @@ mod tests {
     // Go: TestNewFixTransformerAppliesPolicy
     #[test]
     fn new_fix_transformer_applies_policy() {
-        let options = options(&["effect"], &[], &[], TopLevelNamedReexportsMode::Unset);
+        let options = options(&["effect"], &[], &[], None);
         let transformer = new_fix_transformer(Some(&options), None).expect("a transformer");
         let export = make_export("effect", "effect/Effect", "");
         let result = transformer.transform(&export, vec![named_fix("effect/Effect", "succeed")]);
@@ -861,7 +805,7 @@ mod tests {
     // Go: TestNewFixTransformerPrefersExistingNamespaceUse
     #[test]
     fn new_fix_transformer_prefers_existing_namespace_use() {
-        let options = options(&["effect"], &[], &[], TopLevelNamedReexportsMode::Unset);
+        let options = options(&["effect"], &[], &[], None);
         let transformer = new_fix_transformer(Some(&options), None).expect("a transformer");
         let export = make_export("effect", "effect/testing/TestClock", "");
         let use_namespace = Rc::new(Fix {

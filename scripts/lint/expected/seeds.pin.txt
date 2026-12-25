@@ -1,0 +1,53 @@
+m d99a7e {"kind":1,"message":{"id":"TS2322","description":"Type 'number' is not assignable to type 'string'."},"category":"error"}
+m 2d08e2 {"kind":1,"message":{"id":"TS2322","description":"Type 'string' is not assignable to type 'number'."},"category":"error"}
+m af44f5 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'DateConstructor'."},"category":"error"}
+m d29450 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'Effect<number, Late, never>'."},"category":"error"}
+m 087067 {"kind":1,"message":{"id":"TS2345","description":"Argument of type '<E, R>(self: Effect<string, E, R>) => Effect<number, E, R>' is not assignable to parameter of type '(_: Effect<number, never, never>) => Effect<number, never, never>'.\n  Types of parameters 'self' and '_' are incompatible.\n    Type 'Effect<number, never, never>' is not assignable to type 'Effect<string, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n      Type 'number' is not assignable to type 'string'."},"category":"error"}
+m 033e04 {"kind":1,"message":{"id":"TS2345","description":"Argument of type 'number' is not assignable to parameter of type 'string'."},"category":"error"}
+m 48707a {"kind":1,"message":{"id":"TS2345","description":"Argument of type 'string' is not assignable to parameter of type 'number'."},"category":"error"}
+m 320bcd {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<number, Closed | Late, never>' is not assignable to type 'Effect<number, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Closed | Late' is not assignable to type 'never'.\n    Type 'Closed' is not assignable to type 'never'."},"category":"error"}
+m a71ee9 {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<number, Late, never>' is not assignable to type 'Effect<string, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'number' is not assignable to type 'string'."},"category":"error"}
+m f43697 {"kind":1,"message":{"id":"TS2375","description":"Type 'Stream<number, Closed | Late, never>' is not assignable to type 'Stream<number, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Closed | Late' is not assignable to type 'never'.\n    Type 'Closed' is not assignable to type 'never'."},"category":"error"}
+m de989d {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<number, Closed | Late, never>' is not assignable to parameter of type 'Effect<number, Late, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Closed | Late' is not assignable to type 'Late' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n    Type 'Closed' is not assignable to type 'Late' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n      Types of property '_tag' are incompatible.\n        Type '\"Closed\"' is not assignable to type '\"Late\"'."},"category":"error"}
+m 1f9cf6 {"kind":1,"message":{"id":"TS2554","description":"Expected 1-2 arguments, but got 0."},"category":"error"}
+m 1d088c {"kind":1,"message":{"id":"TS2554","description":"Expected 1-2 arguments, but got 3."},"category":"error"}
+m cef5e9 {"kind":1,"message":{"id":"TS2739","description":"Type 'Effect<number, never, never>' is missing the following properties from type 'Key<never, number>': Identifier, Service, key, [ServiceTypeId]"},"category":"error"}
+m 9256aa {"kind":1,"message":{"id":"TS2769","description":"No overload matches this call.\n  The last overload gave the following error.\n    Argument of type 'number' is not assignable to parameter of type 'string'."},"category":"error"}
+m eb135b {"kind":1,"message":{"id":"TS7015","description":"Element implicitly has an 'any' type because index expression is not of type 'number'."},"category":"error"}
+m e3f718 {"kind":0,"message":{"id":"TS377030","description":"This has unknown in the requirements channel and unknown in the error channel which is not recommended.\nOnly service identifiers should appear in the requirements channel.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m eb81dc {"kind":0,"message":{"id":"TS377066","description":"This code uses `Date.now()`, time access is represented through `Clock` from Effect."},"rule":"effecttsgo/global-date"}
+m 6e2940 {"kind":0,"message":{"id":"TS377157","description":"This Effect code uses `JSON.parse`, which throws instead of failing with a typed error. Use `Schema.fromJsonString(Schema.Unknown)` for unknown shapes, `Schema.fromJsonString(schema)` for known ones, or `Schema.toCodecJson(schema)` when working with JSON values instead of strings."},"rule":"effecttsgo/global-json-in-effect"}
+m 83ec93 {"kind":0,"message":{"id":"TS377003","description":"Missing errors Closed in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m abde6b {"kind":0,"message":{"id":"TS377003","description":"Missing errors Closed | Late in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m 2efcb4 {"kind":0,"message":{"id":"TS377003","description":"Missing errors Late in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m 26de54 {"kind":0,"message":{"id":"noArrayDelete","description":"Using the `delete` operator with an array expression is unsafe."},"rule":"no-array-delete"}
+m 6183b3 {"kind":0,"message":{"id":"noUnnecessaryTemplateExpression","description":"Template literal expression is unnecessary and can be simplified."},"rule":"no-unnecessary-template-expression"}
+m f8c8eb {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is \"a\" instead."},"rule":"no-unsafe-unary-minus"}
+apps/server/src/lint-seeds/comment-type-and-finding.any1.ts
+  239-243 2efcb4
+  239-243 a71ee9
+  278-282 d29450
+  289-293 af44f5
+  294-304 eb81dc
+  320-324 2d08e2
+  336-342 6183b3
+  345-351 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":352,"end":356}}]}
+  357-360 eb135b
+  376-381 d99a7e
+  392-396 f8c8eb
+  436-449 6e2940
+  447-448 9256aa
+apps/server/src/lint-seeds/type-overload.any1.ts
+  209-210 033e04
+  223-226 48707a
+  229-233 1f9cf6
+  250-251 1d088c
+  276-312 e3f718
+  289-306 cef5e9
+  358-393 087067
+packages/client-runtime/src/lint-seeds/missing-effect-error.bad2.ts
+  387-394 83ec93
+  387-394 de989d
+  446-453 320bcd
+  446-453 abde6b
+  468-474 f43697

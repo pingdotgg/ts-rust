@@ -1,5 +1,5 @@
 //! Port of the hover hook of Effect-TS/tsgo `etslshooks/init.go`
-//! (effect-tsgo 0.51.1): `afterQuickInfo`, `formatLayerHover`,
+//! (effect-tsgo 0.76.2): `afterQuickInfo`, `formatLayerHover`,
 //! `isDeclarationName` and `formatEffectTypeParams`. Option `quickinfo`
 //! (default true).
 

@@ -1,0 +1,55 @@
+Changes of files of T3 Code whose errors show in other files. Only the last request of verify.py has them.
+
+A function gets another name: its callers in apps/web, apps/mobile and apps/mobile-nitro do not find it.
+//// edit packages/shared/src/projectMonogram.ts
+<<<<
+export function projectMonogram(projectName: string): string {
+====
+export function projectInitials(projectName: string): string {
+>>>>
+
+One more parameter: the callers in apps/server, apps/web and the mobile apps have too few arguments.
+//// edit packages/shared/src/formatBytes.ts
+<<<<
+export function formatBytes(bytes: number): string {
+====
+export function formatBytes(bytes: number, digits: number): string {
+  void digits;
+>>>>
+
+Another return type.
+//// edit packages/contracts/src/acpRegistry.ts
+<<<<
+  agentId: string | null | undefined,
+): string | null {
+====
+  agentId: string | null | undefined,
+): URL | null {
+>>>>
+
+A field of a schema gets another name.
+//// edit packages/contracts/src/browserProfile.ts
+<<<<
+  name: BrowserProfileName,
+====
+  title: BrowserProfileName,
+>>>>
+
+A method of a service can fail in a new way and needs a service: errors with long Effect types, and Effect findings with them.
+//// edit apps/server/src/process/externalLauncher.ts
+<<<<
+    readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
+====
+    readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError | "seed", Path.Path>;
+>>>>
+
+A component needs one more property.
+//// edit apps/web/src/components/ui/middle-truncate.tsx
+<<<<
+  value: string;
+  tail?: number;
+====
+  value: string;
+  seed: number;
+  tail?: number;
+>>>>
