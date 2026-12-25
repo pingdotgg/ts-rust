@@ -87,8 +87,8 @@ and "Types" sections and follow them. This file adds the Effect rules.
   const a = 1` with `export { a }`, or two names that change places in
   `export { a as b, b as a }`. Go does not end there (`ResolveAliasedSymbol`).
   The port stops after 100 steps, at one of these names.
-- `allOfMapToForEach` with `pipe(effects, Effect.all, Effect.all)`: Go panics,
-  the port does not.
+- `allOfMapToForEach` with `Effect.all` after a step that is no call, such as
+  `pipe(effects, Effect.all, Effect.all)`: Go panics, the port does not.
 - `leakingRequirements` names one service. When a requirement is `any`, Go
   names another one from run to run, because it goes over a map. The port
   names the first one.
@@ -105,6 +105,9 @@ language service (`ls/`) and the API stability rules stay at 0.51.1, and
 - A rule with `Check::NotPorted` is in `ALL` and finds nothing yet.
   `Rule::is_ported()` is false for it. A caller that gets the names of rules from
   a user must fail for such a rule.
+- An override can set `namespaceImportPackages` and `topLevelNamedReexports`, for
+  `preferNamespaceImport`. The auto imports read only the ones of the root, and
+  no rule here reads the other two options on imports.
 - `get_symbol_at_location` is nil for `x.a` in `delete x.a`, as in Go: see "TS2790
   with the stability rules".
 - `effectSucceedWithVoid` and `effectSucceedWithUndefined` have a code fix for
