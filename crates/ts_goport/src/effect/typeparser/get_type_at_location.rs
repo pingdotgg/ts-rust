@@ -77,6 +77,12 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
 
+        // The check of the file has given this expression a type.
+        let t = self.checker.checked_type(node);
+        if t.is_some() {
+            return t;
+        }
+
         // The checker treats a never-typed spread as array-like when it checks the
         // enclosing array literal or call, but checking the spread element on its
         // own reports TS2488 as a side effect.

@@ -5,11 +5,24 @@ use super::checker_p32::as_strs;
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
 
-/// What `enter_check_expression` saved for `exit_check_expression`: the
-/// trace event (it ends when this drops) and Go `saveCurrentNode`.
+/// What `enter_check_expression` saved for `exit_check_expression`: Go
+/// `saveCurrentNode`, and what else happens at the end.
 pub struct EnteredExpression {
-    _trace: crate::tracing::Pop,
+    watch: Watch,
     save_current_node: Node,
+}
+
+/// What happens at the end of the check of an expression.
+// PERF: one test at the start and one at the end, for both kinds together
+// (`Checker::watches_expressions`).
+enum Watch {
+    Nothing,
+    /// The type is kept (`Checker::keep_checked_type`).
+    Type,
+    /// The trace event ends when this drops.
+    Trace {
+        _event: crate::tracing::Pop,
+    },
 }
 
 impl Checker {
@@ -32,22 +45,31 @@ impl Checker {
     /// trace event, `currentNode`, and `instantiationCount = 0`.
     #[inline(always)]
     pub fn enter_check_expression(&mut self, node: Node) -> EnteredExpression {
-        let trace = self.tracer.map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Check,
-                "checkExpression",
-                crate::tracing::node_args(node),
-                false,
-            )
-        });
-        let trace = trace.unwrap_or_default();
+        let mut watch = Watch::Nothing;
+        if self.watches_expressions {
+            watch = self.watch_expression(node);
+        }
         let save_current_node = self.current_node;
         self.current_node = node;
         self.begin_count();
         EnteredExpression {
-            _trace: trace,
+            watch,
             save_current_node,
         }
+    }
+
+    #[inline(never)]
+    fn watch_expression(&mut self, node: Node) -> Watch {
+        let Some(tracer) = self.tracer else {
+            return Watch::Type;
+        };
+        let _event = tracer.push(
+            crate::tracing::Phase::Check,
+            "checkExpression",
+            crate::tracing::node_args(node),
+            false,
+        );
+        Watch::Trace { _event }
     }
 
     /// The end of `check_expression_ex` (Go checker.go:7763-7768) for the
@@ -70,7 +92,11 @@ impl Checker {
             self.check_const_enum_access(node, t);
         }
         self.current_node = saved.save_current_node;
-        drop(saved);
+        match saved.watch {
+            Watch::Nothing => {}
+            Watch::Type => self.keep_checked_type(node, check_mode, t),
+            trace @ Watch::Trace { .. } => drop(trace),
+        }
         t
     }
 

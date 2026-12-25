@@ -3,6 +3,7 @@
 #[cfg(debug_assertions)]
 pub mod ask;
 pub mod asks;
+mod checked_types;
 pub mod checker_p01;
 pub mod checker_p02;
 pub mod checker_p03;

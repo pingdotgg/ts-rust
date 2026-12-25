@@ -378,11 +378,15 @@ fn run_file(
         return answer;
     }
     if semantic {
+        if rules.is_some() {
+            checker.keep_types_of(file);
+        }
         answer.errors = get_semantic_diagnostics_with_checker(ctx, checker, file);
     }
     let Some(rules) = rules else {
         return answer;
     };
+    checker.stop_keeping_types();
     let before = checker.job.diagnostics.all().len();
     let has_dropped = std::mem::take(&mut checker.job.drops_errors);
     let found = RefCell::default();
@@ -394,6 +398,7 @@ fn run_file(
         all.extend(rules.typed.run(checker, file));
         found.replace(all);
     });
+    checker.forget_checked_types();
     answer.found = found.into_inner();
     if semantic {
         // A dropped error has no place, so it can be one of each file.
