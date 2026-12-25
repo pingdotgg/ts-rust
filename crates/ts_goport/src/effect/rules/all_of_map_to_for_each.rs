@@ -10,29 +10,31 @@ pub static ALL_OF_MAP_TO_FOR_EACH: Rule = Rule {
     codes: &[377113],
     only: None,
     check: Check::File(|ctx| {
-        let sf = ctx.source_file;
         let mut found = Vec::new();
-        for node in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-            if all_of_map_to_for_each(ctx.tp, node).is_some() {
-                found.push(ctx.get_error_range(node.expression()));
-            }
-        }
-        for step in ctx.tp.steps(sf) {
-            // `xs.map(f).pipe(Effect.all)`
-            if step.index() == 0
-                || !step.args().is_empty()
-                || !matches!(
+        for flow in ctx.tp.piping_flows(ctx.source_file, true) {
+            let steps = flow.transformations();
+            for step in steps {
+                // `Effect.all(xs.map(f), options)`
+                let is_call = matches!(
                     step.kind(),
-                    TransformationKind::Pipe | TransformationKind::Pipeable
-                )
-                || !ctx.tp.is_effect_api(step.callee(), member!("all"))
-            {
-                continue;
+                    TransformationKind::Call | TransformationKind::CallWithOptionals
+                );
+                if is_call && all_of_map_to_for_each(ctx.tp, step_call(step)).is_some() {
+                    found.push(ctx.get_error_range(step.callee()));
+                }
             }
-            let previous = step.flow().transformations()[step.index() as usize - 1].callee();
-            let call = previous.parent();
-            if call.expression() == previous && mapped_effects(ctx.tp, call).is_some() {
-                found.push(ctx.get_error_range(step.callee()));
+            for pair in steps.windows(2) {
+                // `xs.map(f).pipe(Effect.all)`
+                let is_piped = matches!(
+                    pair[1].kind(),
+                    TransformationKind::Pipe | TransformationKind::Pipeable
+                );
+                if is_piped
+                    && ctx.tp.step_calls(pair[1], 0, member!("all"))
+                    && mapped_effects(ctx.tp, step_call(pair[0])).is_some()
+                {
+                    found.push(ctx.get_error_range(pair[1].callee()));
+                }
             }
         }
         crate::gostd::slices::stable_sort_by(&mut found, |a, b| a.pos().cmp(&b.pos()));

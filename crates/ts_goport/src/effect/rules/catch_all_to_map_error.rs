@@ -1,6 +1,6 @@
 // Go: internal/rules/catch_all_to_map_error.go
 
-use super::catch_to_or_else_succeed::{catch_method_name, caught_with};
+use super::catch_to_or_else_succeed::{catch_name, caught_with};
 use super::prelude::*;
 
 /// CatchAllToMapError suggests using Effect.mapError instead of Effect.catch +
@@ -12,7 +12,7 @@ pub static CATCH_ALL_TO_MAP_ERROR: Rule = Rule {
     only: None,
     check: Check::Steps(|ctx, step| {
         if catch_all_to_map_error(ctx.tp, step).is_some() {
-            let name = catch_method_name(step.callee());
+            let name = catch_name(ctx.tp, step.callee());
             ctx.report_node(step.callee(), diag::Effect_mapError_expresses_the_same_error_type_transformation_more_directly_than_Effect_0_followed_by_Effect_fail_effect_catchAllToMapError, &[name]);
         }
     }),

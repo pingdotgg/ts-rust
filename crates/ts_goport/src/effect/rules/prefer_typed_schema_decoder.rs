@@ -35,32 +35,36 @@ pub fn typed_name(unknown: &str) -> String {
 pub fn typed_inputs(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, &'static str)> {
     let mut found: Vec<(Node, &'static str)> = Vec::new();
     for flow in tp.piping_flows(sf, false) {
-        let (mut input, mut input_type) = (flow.subject_node(), flow.subject_type());
         for step in flow.transformations() {
-            if let Some(&schema) = step.args().first() {
-                found.extend(typed_input(tp, step.callee(), schema, input, input_type));
+            let (callee, schema) = decoder_of(step);
+            if schema.is_some() {
+                let input = flow.transformation_input_node(step.index() as usize);
+                found.extend(typed_input(tp, callee, schema, input, step.input_type()));
             }
-            (input, input_type) = (Node::NIL, step.out_type());
         }
-    }
-    for node in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        // `decodeUnknownSync(schema)(input)`
-        let made = node.expression();
-        if made.kind() != SyntaxKind::CallExpression
-            || made.arguments().is_empty()
-            || node.arguments().is_empty()
-        {
-            continue;
-        }
-        let (schema, input) = (made.arguments().at(0), node.arguments().at(0));
-        let new = typed_input(tp, made.expression(), schema, input, TypeId::NIL);
-        found.extend(new.filter(|new| found.iter().all(|other| other.0 != new.0)));
     }
     crate::gostd::slices::stable_sort_by(&mut found, |a, b| {
         let start = |node| get_error_range_for_node(sf, node).pos();
         start(a.0).cmp(&start(b.0))
     });
     found
+}
+
+/// The function and the schema that make the decoder: a step with arguments
+/// has both, and the callee of `decodeUnknownSync(schema)(input, options)` is
+/// the call that has them. Nil for another step.
+// Go: schemaDecoderTransformation
+fn decoder_of(step: Step) -> (Node, Node) {
+    let (callee, kind) = (step.callee(), step.kind());
+    let is_with_optionals = kind == TransformationKind::CallWithOptionals;
+    if !step.args().is_empty() && !is_with_optionals {
+        return (callee, step.args().at(0));
+    }
+    let is_call = is_with_optionals || kind == TransformationKind::Call;
+    if is_call && callee.kind() == SyntaxKind::CallExpression {
+        return (callee.expression(), callee.arguments().at(0));
+    }
+    Default::default()
 }
 
 fn typed_input(
