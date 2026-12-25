@@ -10,6 +10,7 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::once::LazyLock;
 
 crate::flags_macros::go_flags!(TypeTraits, u8 {
     NONE = 0;
@@ -150,6 +151,17 @@ impl TypeParser<'_> {
         members.any(|member| self.is_of_kind(member, EffectKind::Promise))
     }
 
+    /// False when `t` is no effect of any kind. In a lint this does not look into a
+    /// type whose members nobody has asked for yet. In tsc mode the answer is always
+    /// yes.
+    pub fn can_be_effect(&mut self, sf: Node, t: TypeId) -> bool {
+        !self.checker.has_checked_types(sf)
+            || !self.is_v4()
+            || self
+                .marks_of(t, 0)
+                .intersects(Marks::EFFECT | Marks::UNSURE)
+    }
+
     /// The marks of Effect 4 that `t` can have. A union must have a mark in each
     /// part, but this says yes for one in any part.
     fn marks_of(&mut self, t: TypeId, steps: u32) -> Marks {
@@ -203,9 +215,11 @@ impl TypeParser<'_> {
                 return self.marks_of(target, steps);
             }
         }
+        static NAMES: LazyLock<[Name; 2]> =
+            LazyLock::new(|| [EFFECT_MARK, LAYER_MARK].map(Name::from));
         let mut marks = Marks::NONE;
-        for (property, mark) in [(EFFECT_MARK, Marks::EFFECT), (LAYER_MARK, Marks::LAYER)] {
-            if self.has(t, property) {
+        for (&name, mark) in NAMES.iter().zip([Marks::EFFECT, Marks::LAYER]) {
+            if self.checker.get_property_of_type(t, name).is_some() {
                 marks |= mark;
             }
         }
