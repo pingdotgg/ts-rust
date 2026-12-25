@@ -114,7 +114,9 @@ language service (`ls/`) and the API stability rules stay at 0.51.1, and
 To compare with the reference: its npm package has the Go compiler for our
 TypeScript pin (`@effect/tsgo-linux-x64`, `artifacts/typescript/<version>/tsc`).
 `scripts/effect/reference-cases.mjs --rules a,b` compares the messages of single
-rules in all cases of Effect-TS/tsgo. Our own cases are in
+rules in all cases of Effect-TS/tsgo. With `--error a,b` these rules are on in each
+case, also the ones that are off by default. `scripts/lint/effect_cases.py` does the
+same in lint form, against the tsrs that T3 Code runs. Our own cases are in
 `tests/effect_own/<suite>/<name>.ts` (`own_cases` in `tests/effect_cases.rs`
 writes the outputs with the reference), and `tests/effect_syntax.rs` asks the
 type parser directly.

@@ -9,11 +9,16 @@ pub static PROMISE_IN_EFFECT_SUCCESS: Rule = Rule {
     codes: &[377108],
     only: None,
     check: Check::Innermost {
-        skips: is_type_node,
-        ends: is_function_like,
+        // The class that a class extends is a value.
+        skips: |node| {
+            is_type_node(node) && !is_expression_with_type_arguments_in_class_extends_clause(node)
+        },
+        ends: |node| is_function_like(node) || is_type_node(node),
         check: |ctx, node| {
             if !is_expression(node)
+                || is_type_node(node)
                 || is_declaration_name(node)
+                || type_equivalent_node(node).is_some()
                 || !ctx.tp.node_could_be_strict_effect(node)
             {
                 return false;
@@ -47,7 +52,7 @@ pub static EFFECT_IN_FAILURE: Rule = Rule {
         skips: |_| false,
         ends: |_| false,
         check: |ctx, node| {
-            if !ctx.tp.node_could_be_strict_effect(node) {
+            if type_equivalent_node(node).is_some() || !ctx.tp.node_could_be_strict_effect(node) {
                 return false;
             }
             let t = ctx.tp.get_type_at_location(node);

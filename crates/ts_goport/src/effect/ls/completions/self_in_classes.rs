@@ -139,7 +139,8 @@ fn service_key(ctx: &mut CompletionContext<'_, '_>, class: &str) -> String {
     let package = ctx.tp.package_name_of(sf);
     let directory = get_package_json_directory(sf);
     let mut key = String::new();
-    if !directory.is_empty()
+    if !package.is_empty()
+        && !directory.is_empty()
         && let Some(effect) = options.effect.as_deref()
     {
         let file = source_file_file_name(sf);

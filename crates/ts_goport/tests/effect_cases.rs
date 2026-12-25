@@ -444,6 +444,66 @@ export class User extends Schema.Opaque<User, Brand>()(Schema.Struct({ name: Sch
     run_own("opaque_with_a_brand", text, "");
 }
 
+/// `deterministicKeys` with patterns for classes that have a tag. The outputs of this
+/// test and of the next one are the ones of effect-tsgo 0.76.2.
+#[test]
+fn a_tagged_class_has_a_key_pattern() {
+    let text = r#"import { Data, Schema } from "effect"
+export class A extends Schema.TaggedClass<A>("other")("B", { n: Schema.Number }) {}
+export class C extends Schema.TaggedClass<C>("other")("C", { n: Schema.Number }) {}
+export class D extends Data.TaggedClass("E")<{ readonly n: number }> {}
+export class F extends Data.TaggedError("G")<{ readonly n: number }> {}
+export class main extends Data.TaggedError("H")<{ readonly n: number }> {}
+"#;
+    let options = r#","includeSuggestionsInTsc":false,"diagnosticSeverity":{"deterministicKeys":"warning"},"keyPatterns":[{"target":"taggedClass","pattern":"identifier"},{"target":"error","pattern":"package-identifier"}]"#;
+    let text_of = |(place, key): (&str, &str)| {
+        format!(
+            "main.ts({place}): warning TS377049: This key does not match the deterministic key for this declaration. The expected key is `{key}`. effect(deterministicKeys)\n"
+        )
+    };
+    let out = [
+        ("2,55", "A"),
+        ("4,41", "D"),
+        ("5,41", "main/F"),
+        ("6,44", "main"),
+    ];
+    let out: String = out.into_iter().map(text_of).collect();
+    check(
+        "effect_v4",
+        "tagged_class_key",
+        &own_case(text, options, &out),
+    );
+}
+
+/// `floatingEffectInVitest` with the hooks of Vitest 5, and a small package `vitest`.
+#[test]
+fn a_hook_around_the_tests_does_not_run_an_effect() {
+    let text = r#"import { Effect } from "effect"
+import { aroundAll, aroundEach, beforeAll, it } from "vitest"
+aroundAll(() => Effect.void)
+aroundEach((run) => Effect.promise(run))
+aroundEach((run) => run())
+it.aroundEach((run) => Effect.promise(run))
+beforeAll(() => Effect.runPromise(Effect.void))
+"#;
+    let vitest = r#"type Hook = (f: (run: () => Promise<void>) => unknown) => void
+export declare const aroundAll: Hook, aroundEach: Hook, beforeAll: Hook
+export declare const it: { (name: string, f: () => unknown): void; readonly aroundEach: Hook }
+"#;
+    let out = ["3,17", "4,21", "6,24"].map(|place| {
+        format!(
+            "main.ts({place}): error TS377105: This Vitest callback returns an Effect that Vitest does not run. Use an Effect-aware test API or run the Effect with Effect.runPromise. effect(floatingEffectInVitest)\n"
+        )
+    });
+    let mut case = own_case(text, "", &out.concat());
+    let package = r#"{"name":"vitest","version":"5.0.2","type":"module","types":"index.d.ts"}"#;
+    for (name, text) in [("package.json", package), ("index.d.ts", vitest)] {
+        let path = format!("node_modules/vitest/{name}");
+        case.files.push((path, text.to_string()));
+    }
+    check("effect_v4", "vitest_hooks", &case);
+}
+
 /// The alias `A` resolves to itself here. effect-tsgo 0.51.1 does not end.
 #[test]
 fn a_class_that_is_exported_two_times_ends() {

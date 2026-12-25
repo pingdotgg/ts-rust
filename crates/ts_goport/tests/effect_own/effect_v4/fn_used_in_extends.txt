@@ -1,0 +1,1 @@
+main.ts(12,10): warning TS377047: This expression can be rewritten in the reusable function form `Effect.fn("type")(function*(n) { ... })`. effect(effectFnOpportunity)

@@ -6,9 +6,11 @@
 // tsconfig and flags; their `--pretty false` outputs are compared line by line.
 //
 // usage: node scripts/effect/reference-cases.mjs --ours <tsc> --ref <tsc> [--effect-repo DIR]
-//          [--versions effect-v4,effect-v3] [--filter SUBSTR] [--rules NAME,NAME] [--out DIR] [--jobs N]
+//          [--versions effect-v4,effect-v3] [--filter SUBSTR] [--rules NAME,NAME] [--error NAME,NAME] [--out DIR] [--jobs N]
 // --rules compares only the messages of these rules. Without it all messages count, and the output has one
 // line for each rule with a difference: how many messages only the reference has (missing) and only ours (extra).
+// --error gives these rules the severity error in all cases. Without it a rule that is off by default reports only in the cases
+// that turn it on.
 // The reference repo needs `pnpm install --filter ./testdata/tests/effect-v4 --filter ./testdata/tests/effect-v3`.
 // Writes <out>/summary.json and <out>/<version>/<case>.diff for each mismatch. Exit 1 on any mismatch.
 import { execFile } from "node:child_process";
@@ -27,6 +29,7 @@ const { values: args } = parseArgs({
     versions: { type: "string", default: "effect-v4,effect-v3" },
     filter: { type: "string", default: "" },
     rules: { type: "string", default: "" },
+    error: { type: "string", default: "" },
     out: { type: "string", default: "/tmp/effect-cases" },
     jobs: { type: "string", default: String(Math.max(1, os.availableParallelism() - 2)) },
     "keep-ts": { type: "boolean", default: false },
@@ -58,8 +61,18 @@ function linkPackages(srcModules, dstModules) {
   }
 }
 
+function setErrors(text) {
+  const config = JSON.parse(text);
+  const plugin = config.compilerOptions.plugins?.find((p) => p.name === "@effect/language-service");
+  if (!plugin) return text;
+  const errors = args.error.split(",").map((rule) => [rule, "error"]);
+  plugin.diagnosticSeverity = { ...plugin.diagnosticSeverity, ...Object.fromEntries(errors) };
+  return JSON.stringify(config, null, 2);
+}
+
 function prepareCase(version, file) {
   const project = referenceCase(file);
+  if (args.error) project.files.set(project.config, setErrors(project.files.get(project.config)));
   const dir = path.join(args.out, "projects", version, project.name);
   fs.rmSync(dir, { recursive: true, force: true });
   const srcDir = path.join(dir, ".src");
@@ -87,13 +100,14 @@ async function check(bin, c) {
   }
 }
 
-// One diagnostic per entry: the first line and its indented continuation lines.
+// One diagnostic per entry: its first line has the place and the code. A message can have more lines, also ones without
+// spaces at the start.
 function diagnostics(out) {
   const result = [];
   for (const line of out.split("\n")) {
     if (!line.trim()) continue;
-    if (/^\s/.test(line) && result.length) result[result.length - 1] += "\n" + line;
-    else result.push(line);
+    if (/^(\S.*\(\d+,\d+\): )?(error|warning|suggestion|message) TS-?\d+: /.test(line) || !result.length) result.push(line);
+    else result[result.length - 1] += "\n" + line;
   }
   return result;
 }
