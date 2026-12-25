@@ -11,6 +11,14 @@ export const inGen = Effect.gen(function* () {
   return `${n}${yield* make()}`;
 });
 export const layer = Layer.effectDiscard(make());
+//// any-unknown-in-error-context bad server +types
+// A circular type: after the check, `environment` is any. The rule must see the type that it had in the check.
+class Store extends Context.Service<Store, { readonly get: Effect.Effect<string> }>()("Store") {}
+declare const read: (path: string) => Effect.Effect<string>;
+export const make = Effect.gen(function* () {
+  const environment = Layer.effect(Store, make);
+  return Store.of({ get: read(environment.path) });
+});
 //// any-unknown-in-error-context ok server
 declare const typed: Effect.Effect<any, string>;
 export const mapped = typed.pipe(Effect.map((value: unknown) => String(value)));

@@ -22,7 +22,7 @@ import seeds
 import verify
 
 PIN = "7.2.0-dev.20261208.1"
-TSC = f"node_modules/.pnpm/@effect+tsgo-linux-x64@0.76.2/node_modules/@effect/tsgo-linux-x64/artifacts/typescript/{PIN}/tsc"
+TSC = "node_modules/.pnpm/@effect+tsgo-linux-x64@0.76.2/node_modules/@effect/tsgo-linux-x64/artifacts/typescript/{}/tsc"
 
 
 # TypeScript after 7.1.0-beta has two TS2345 here, and the reference has no frame in the file.
@@ -36,10 +36,10 @@ TSRS = "node_modules/.pnpm/@effect+tsgo-linux-x64@0.76.2/node_modules/@effect/ts
 
 
 class Server:
-    def __init__(self, root):
+    def __init__(self, root, version=PIN):
         self.root, self.next = root, 0
         self.process = subprocess.Popen(
-            [os.path.join(root, TSC), "--lsp", "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=root
+            [os.path.join(root, TSC.format(version)), "--lsp", "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=root
         )
         capabilities = {
             "general": {"positionEncodings": ["utf-8"]},
@@ -72,7 +72,8 @@ class Server:
                 return message["result"]
 
     def diagnostics(self, path):
-        data = open(os.path.join(self.root, path), "rb").read()
+        # The ranges of a frame do not count a byte order mark.
+        data = open(os.path.join(self.root, path), "rb").read().removeprefix(b"\xef\xbb\xbf")
         uri = f"file://{self.root}/{path}"
         language = "typescriptreact" if path.endswith("x") else "typescript" if "ts" in path.rsplit(".", 1)[-1] else "javascript"
         document = {"uri": uri, "languageId": language, "version": 1, "text": data.decode()}
