@@ -1,0 +1,6 @@
+main.ts(5,28): warning TS377144: `Effect.tap` expresses this observation more directly than `Effect.flatMap` with a manual re-yield. effect(flatMapToTap)
+main.ts(6,28): warning TS377144: `Effect.tap` expresses this observation more directly than `Effect.andThen` with a manual re-yield. effect(flatMapToTap)
+main.ts(7,28): warning TS377218: `Effect.zipWith` combines these two independent effects directly instead of `Effect.flatMap` nesting an `Effect.map` over an effect that does not use the outer result. effect(flatMapMapToZipWith)
+main.ts(8,44): warning TS377151: `Effect.flatten` expresses this unwrapping more directly than `Effect.flatMap` with an identity callback. effect(flatMapIdentityToFlatten)
+main.ts(8,80): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)
+main.ts(9,28): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)
