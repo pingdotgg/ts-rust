@@ -1,0 +1,5 @@
+main.ts(3,14): warning TS377139: Prefer `Schema.TaggedError` over `Data.TaggedError` for an explicit schema contract. effect(preferSchemaTaggedError)
+main.ts(3,57): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(5,62): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(8,21): warning TS377149: This object literal is checked as an instance of Schema class 'D' but has no class prototype. instanceof checks, methods, and Schema encoding can fail. Use 'D.make(...)' or 'new D(...)' instead. effect(schemaClassObjectLiteral)
+main.ts(9,30): warning TS377149: This object literal is checked as an instance of Schema class 'B' but has no class prototype. instanceof checks, methods, and Schema encoding can fail. Use 'B.make(...)' or 'new B(...)' instead. effect(schemaClassObjectLiteral)

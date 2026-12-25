@@ -1,0 +1,16 @@
+main.ts(4,57): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(6,48): error TS2300: Duplicate identifier 'name'.
+main.ts(6,48): error TS2687: All declarations of 'name' must have identical modifiers.
+main.ts(6,48): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(6,59): error TS2300: Duplicate identifier 'name'.
+main.ts(6,59): error TS2687: All declarations of '"name"' must have identical modifiers.
+main.ts(6,59): error TS2717: Subsequent property declarations must have the same type.  Property '"name"' must be of type '"B"', but here has type 'string | undefined'.
+main.ts(6,59): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(7,38): error TS2300: Duplicate identifier '"name"'.
+main.ts(7,38): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(7,54): error TS2300: Duplicate identifier 'name'.
+main.ts(8,56): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(9,37): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(13,62): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(14,62): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)
+main.ts(20,47): warning TS377145: The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)

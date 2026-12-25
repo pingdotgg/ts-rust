@@ -1,0 +1,2 @@
+main.ts(6,14): warning TS377024: `Effect.runSyncExit` is called inside an existing Effect context. Here, the inner Effect can be used directly. effect(runEffectInsideEffect)
+main.ts(7,16): warning TS377025: `Effect.runPromiseExit` is called inside an Effect with a separate runtime invocation. In this context, run child Effects with the surrounding runtime, which can be accessed through `Effect.runtime` and `Runtime.runPromiseExit`. effect(runEffectInsideEffect)
