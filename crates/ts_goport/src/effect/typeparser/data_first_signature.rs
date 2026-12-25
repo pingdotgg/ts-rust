@@ -37,7 +37,7 @@ impl TypeParser<'_> {
         if declaration.is_some() && symbol.is_nil() || callee_type.is_nil() {
             return None;
         }
-        // The other overloads of the function.
+        // The signatures of the function that is called.
         let mut overloads: SmallVec<[SignatureId; 4]> = SmallVec::new();
         let kind = SignatureKind::CALL;
         for overload in self.checker.get_signatures_of_type(callee_type, kind) {

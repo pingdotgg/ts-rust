@@ -15,7 +15,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{ErrorKind, Read as _};
+use std::io::Read as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -96,38 +96,44 @@ fn write(path: &Path, text: &str) {
 }
 
 /// The `node_modules` dir with the packages of `modules.gz`. The first test
-/// unpacks it.
+/// unpacks it, and so does a later one when the system took a file away.
 fn modules() -> PathBuf {
     let text = unpacked("modules");
     let hash = xxhash_rust::xxh3::xxh3_64(text.as_bytes());
     let dir = std::env::temp_dir().join(format!("goport-effect-pipings-{hash:016x}"));
-    if !dir.exists() {
-        let new = dir.with_extension(std::process::id().to_string());
-        for (_, path, content) in sections(&text) {
-            write(&new.join("node_modules").join(path), content);
+    let modules = dir.join("node_modules");
+    let lock = fs::File::create(dir.with_extension("lock")).expect("make the lock file");
+    lock.lock().expect("lock the packages");
+    let is_complete = sections(&text).all(|(_, path, content)| {
+        let file = fs::metadata(modules.join(path));
+        file.is_ok_and(|file| file.len() == content.len() as u64)
+    });
+    if !is_complete {
+        if dir.exists() {
+            fs::remove_dir_all(&dir).expect("remove the old packages");
         }
-        // Another process can have been faster.
-        if let Err(error) = fs::rename(&new, &dir) {
-            assert!(
-                matches!(
-                    error.kind(),
-                    ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists
-                ),
-                "{error}"
-            );
-            fs::remove_dir_all(&new).expect("remove the second copy");
+        for (_, path, content) in sections(&text) {
+            write(&modules.join(path), content);
         }
     }
-    fs::canonicalize(dir.join("node_modules")).expect("the unpacked packages")
+    fs::canonicalize(modules).expect("the unpacked packages")
+}
+
+fn link(modules: &Path, dir: &Path, package: &str) {
+    let link = dir.join("node_modules").join(package);
+    fs::create_dir_all(link.parent().expect("a parent dir")).expect("make a dir");
+    symlink(modules.join(package), &link).expect("link a package");
+}
+
+fn dir_of(name: &str) -> PathBuf {
+    let name = format!("goport-effect-pipings-{}-{name}", std::process::id());
+    std::env::temp_dir().join(name)
 }
 
 fn check(name: &str) {
     let text = unpacked("cases");
     let modules = modules();
-    let dir = std::env::temp_dir().join(format!(
-        "goport-effect-pipings-{}-{name}",
-        std::process::id()
-    ));
+    let dir = dir_of(name);
     let (mut files, mut config, mut expected) = (Vec::new(), "", "");
     let of_case = sections(&text)
         .skip_while(|section| section.0 != "case" || section.1 != name)
@@ -141,9 +147,7 @@ fn check(name: &str) {
             }
             "links" => {
                 for package in value.split(' ') {
-                    let link = dir.join("node_modules").join(package);
-                    fs::create_dir_all(link.parent().expect("a parent dir")).expect("make a dir");
-                    symlink(modules.join(package), &link).expect("link a package");
+                    link(&modules, &dir, package);
                 }
             }
             "config" => config = value,
@@ -259,4 +263,50 @@ Transformations ({}):
         .expect("a text");
     }
     text
+}
+
+/// `unwrap_identity_forwarder`, which has no baseline: `mapSomeToAsSome` finds a
+/// function that only gives its argument to `Option.some`, by a call or by a
+/// pipe. The tsc of Effect-TS/tsgo 0.76.2 reports the same lines.
+#[test]
+fn a_function_that_forwards_its_argument_can_use_a_pipe() {
+    let text = r#"import { Effect, Option, pipe } from "effect"
+declare const self: Effect.Effect<Effect.Effect<number>>
+declare const other: Option.Option<number>
+export const some = [
+  Effect.map(self, (x) => Option.some(x)),
+  Effect.map(self, (x) => pipe(x, Option.some)),
+  Effect.map(self, (x) => x.pipe(Option.some)),
+  self.pipe(Effect.map(Option.some)),
+]
+export const none = [
+  Effect.map(self, (x) => pipe(x, Effect.asVoid, Option.some)),
+  Effect.map(self, (x) => pipe(other, Option.some)),
+  Effect.map(self, (x) => pipe(x, Option.some<Effect.Effect<number>>)),
+]
+"#;
+    let config = r#"{"compilerOptions":{"target":"esnext","module":"nodenext","strict":true,"noEmit":true,"skipLibCheck":true,"plugins":[{"name":"@effect/language-service","includeSuggestionsInTsc":true}]},"files":["main.ts"]}"#;
+    let dir = dir_of("forwarder");
+    write(&dir.join("main.ts"), text);
+    write(&dir.join("tsconfig.json"), config);
+    for package in ["effect", "@standard-schema/spec"] {
+        link(&modules(), &dir, package);
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_tsgo"))
+        .args(["-p", ".", "--pretty", "false"])
+        .current_dir(&dir)
+        .output()
+        .expect("run tsgo");
+    let output = String::from_utf8(output.stdout).expect("a UTF-8 output");
+    let places: Vec<&str> = output
+        .lines()
+        .map(|line| line.split(": `").next().unwrap_or_default())
+        .collect();
+    let expected = ["(5,3)", "(6,3)", "(7,3)", "(8,13)"];
+    assert_eq!(
+        places,
+        expected.map(|place| format!("main.ts{place}: suggestion TS377114")),
+        "{output}"
+    );
+    fs::remove_dir_all(&dir).expect("remove the dir");
 }
