@@ -1,0 +1,1822 @@
+m e0b98b {"kind":1,"message":{"id":"TS1002","description":"Unterminated string literal."},"category":"error"}
+m 72ae79 {"kind":1,"message":{"id":"TS1005","description":"',' expected."},"category":"error"}
+m 7125df {"kind":1,"message":{"id":"TS1005","description":"'}' expected."},"category":"error"}
+m ab139f {"kind":1,"message":{"id":"TS1061","description":"Enum member must have initializer."},"category":"error"}
+m 36b092 {"kind":1,"message":{"id":"TS1064","description":"The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<number>'?"},"category":"error"}
+m 8b2e9b {"kind":1,"message":{"id":"TS1089","description":"'async' modifier cannot appear on a constructor declaration."},"category":"error"}
+m 0c2640 {"kind":1,"message":{"id":"TS1103","description":"'for await' loops are only allowed within async functions and at the top levels of modules."},"category":"error"}
+m 32268b {"kind":1,"message":{"id":"TS1109","description":"Expression expected."},"category":"error"}
+m 048749 {"kind":1,"message":{"id":"TS1115","description":"A 'continue' statement can only jump to a label of an enclosing iteration statement."},"category":"error"}
+m 4115fa {"kind":1,"message":{"id":"TS1117","description":"An object literal cannot have multiple properties with the same name."},"category":"error"}
+m d1cb26 {"kind":1,"message":{"id":"TS1134","description":"Variable declaration expected."},"category":"error"}
+m 86b9ad {"kind":1,"message":{"id":"TS1155","description":"'const' declarations must be initialized."},"category":"error"}
+m a52cdf {"kind":1,"message":{"id":"TS1160","description":"Unterminated template literal."},"category":"error"}
+m dd9c69 {"kind":1,"message":{"id":"TS1192","description":"Module '\"node_modules/.pnpm/effect@4.2.0_patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea/node_modules/effect/dist/Effect\"' has no default export."},"category":"error"}
+m 09cea7 {"kind":1,"message":{"id":"TS1205","description":"Re-exporting a type when 'isolatedModules' is enabled requires using 'export type'."},"category":"error"}
+m ee9db3 {"kind":1,"message":{"id":"TS1205","description":"Re-exporting a type when 'verbatimModuleSyntax' is enabled requires using 'export type'."},"category":"error"}
+m 82496d {"kind":1,"message":{"id":"TS1238","description":"Unable to resolve signature of class decorator when called as an expression.\n  Argument of type 'typeof Row' is not assignable to parameter of type 'string'."},"category":"error"}
+m e7b2e9 {"kind":1,"message":{"id":"TS1240","description":"Unable to resolve signature of property decorator when called as an expression.\n  Argument of type 'undefined' is not assignable to parameter of type 'string'."},"category":"error"}
+m 885f14 {"kind":1,"message":{"id":"TS1270","description":"Decorator function return type 'string' is not assignable to type 'void | ((this: Row, value: number) => number)'."},"category":"error"}
+m 52cd40 {"kind":1,"message":{"id":"TS1270","description":"Decorator function return type 'string' is not assignable to type 'void | typeof Row'."},"category":"error"}
+m 10befb {"kind":1,"message":{"id":"TS1287","description":"A top-level 'export' modifier cannot be used on value declarations in a CommonJS module when 'verbatimModuleSyntax' is enabled."},"category":"error"}
+m 472312 {"kind":1,"message":{"id":"TS1294","description":"This syntax is not allowed when 'erasableSyntaxOnly' is enabled."},"category":"error"}
+m ac3fad {"kind":1,"message":{"id":"TS1308","description":"'await' expressions are only allowed within async functions and at the top levels of modules."},"category":"error"}
+m 8e03bb {"kind":1,"message":{"id":"TS1361","description":"'OptionValue' cannot be used as a value because it was imported using 'import type'."},"category":"error"}
+m 61dd04 {"kind":1,"message":{"id":"TS1470","description":"The 'import.meta' meta-property is not allowed in files which will build into CommonJS output."},"category":"error"}
+m 50bba0 {"kind":1,"message":{"id":"TS1484","description":"'Effect' is a type and must be imported using a type-only import when 'verbatimModuleSyntax' is enabled."},"category":"error"}
+m bfd3e5 {"kind":1,"message":{"id":"TS1484","description":"'Layer' is a type and must be imported using a type-only import when 'verbatimModuleSyntax' is enabled."},"category":"error"}
+m 2b7a72 {"kind":1,"message":{"id":"TS1543","description":"Importing a JSON file into an ECMAScript module requires a 'type: \"json\"' import attribute when 'module' is set to 'NodeNext'."},"category":"error"}
+m 3ecbbc {"kind":1,"message":{"id":"TS17002","description":"Expected corresponding JSX closing tag for 'p'."},"category":"error"}
+m a7cfd7 {"kind":1,"message":{"id":"TS18048","description":"'maybe' is possibly 'undefined'."},"category":"error"}
+m 16c731 {"kind":1,"message":{"id":"TS2300","description":"Duplicate identifier '#a'."},"category":"error"}
+m 3b6b7a {"kind":1,"message":{"id":"TS2300","description":"Duplicate identifier 'Row2'."},"category":"error"}
+m 7e3b28 {"kind":1,"message":{"id":"TS2300","description":"Duplicate identifier 'a'."},"category":"error"}
+m f49ce3 {"kind":1,"message":{"id":"TS2304","description":"Cannot find name 'HTMLElement'."},"category":"error"}
+m d07a68 {"kind":1,"message":{"id":"TS2304","description":"Cannot find name 'Missing'."},"category":"error"}
+m a2aaa2 {"kind":1,"message":{"id":"TS2304","description":"Cannot find name 'missing'."},"category":"error"}
+m e37028 {"kind":1,"message":{"id":"TS2304","description":"Cannot find name 'window'."},"category":"error"}
+m e21064 {"kind":1,"message":{"id":"TS2305","description":"Module '\"../../../../packages/shared/src/lint-seeds/type-assign-basic.any1.ts\"' has no exported member 'missing'."},"category":"error"}
+m 8f9787 {"kind":1,"message":{"id":"TS2305","description":"Module '\"./type-assign-basic.any1.ts\"' has no exported member 'Missing'."},"category":"error"}
+m cd0308 {"kind":1,"message":{"id":"TS2305","description":"Module '\"./type-assign-basic.any1.ts\"' has no exported member 'nothing'."},"category":"error"}
+m 9a5d8a {"kind":1,"message":{"id":"TS2305","description":"Module '\"@t3tools/contracts/baseSchemas\"' has no exported member 'nope'."},"category":"error"}
+m 0dad69 {"kind":1,"message":{"id":"TS2307","description":"Cannot find module './no-such-file.ts' or its corresponding type declarations."},"category":"error"}
+m c0acd0 {"kind":1,"message":{"id":"TS2307","description":"Cannot find module '@effect/match' or its corresponding type declarations."},"category":"error"}
+m 1e5f89 {"kind":1,"message":{"id":"TS2307","description":"Cannot find module '@effect/match/Match' or its corresponding type declarations."},"category":"error"}
+m 75b785 {"kind":1,"message":{"id":"TS2307","description":"Cannot find module '@effect/schema' or its corresponding type declarations."},"category":"error"}
+m 351f95 {"kind":1,"message":{"id":"TS2307","description":"Cannot find module '@effect/schema/Schema' or its corresponding type declarations."},"category":"error"}
+m a9a03c {"kind":1,"message":{"id":"TS2307","description":"Cannot find module 'no-such-package' or its corresponding type declarations."},"category":"error"}
+m 921fbf {"kind":1,"message":{"id":"TS2307","description":"Cannot find module '~/no-such-alias' or its corresponding type declarations."},"category":"error"}
+m 68d702 {"kind":1,"message":{"id":"TS2314","description":"Generic type 'Array<T>' requires 1 type argument(s)."},"category":"error"}
+m 753a7b {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'Array'."},"category":"error"}
+m 5cb16a {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'Boolean'."},"category":"error"}
+m a73303 {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'CallableFunction'."},"category":"error"}
+m bfee85 {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'Function'."},"category":"error"}
+m 88b46c {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'IArguments'."},"category":"error"}
+m a9b67e {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'NewableFunction'."},"category":"error"}
+m 08879a {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'Number'."},"category":"error"}
+m 072e33 {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'Object'."},"category":"error"}
+m c20250 {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'RegExp'."},"category":"error"}
+m 42ef4b {"kind":1,"message":{"id":"TS2318","description":"Cannot find global type 'String'."},"category":"error"}
+m 4101db {"kind":1,"message":{"id":"TS2322","description":"Type '(id: number) => Effect<void, never, never>' is not assignable to type '(id: string) => Effect<void, never, never>'.\n  Types of parameters 'id' and 'id' are incompatible.\n    Type 'string' is not assignable to type 'number'."},"category":"error"}
+m a0e357 {"kind":1,"message":{"id":"TS2322","description":"Type '(value: number) => number' is not assignable to type '(value: string) => number'.\n  Types of parameters 'value' and 'value' are incompatible.\n    Type 'string' is not assignable to type 'number'."},"category":"error"}
+m bb62e0 {"kind":1,"message":{"id":"TS2322","description":"Type '(value: string) => string' is not assignable to type '() => void'.\n  Target signature provides too few arguments. Expected 1 or more, but got 0."},"category":"error"}
+m 9399bf {"kind":1,"message":{"id":"TS2322","description":"Type '({ id, name }: { readonly id: string; }) => { id: string; total: any; }' is not assignable to type 'FC<{ readonly id: string; }>'.\n  Type '{ id: string; total: any; }' is not assignable to type 'Promise<ReactNode> | ReactNode'."},"category":"error"}
+m d140e6 {"kind":1,"message":{"id":"TS2322","description":"Type '2' is not assignable to type 'Mode'."},"category":"error"}
+m 16c865 {"kind":1,"message":{"id":"TS2322","description":"Type 'Promise<readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[]>' is not assignable to type 'Promise<number>'.\n  Type 'readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[]' is not assignable to type 'number'."},"category":"error"}
+m 5be91d {"kind":1,"message":{"id":"TS2322","description":"Type 'Struct<{ readonly id: String; readonly at: optionalKey<Number>; readonly tags: $Array<String>; }>' is not assignable to type 'Codec<{ readonly id: number; }, { readonly id: number; }, never, never>'.\n  The types of '[\"Encoded\"].id' are incompatible between these types.\n    Type 'string' is not assignable to type 'number'."},"category":"error"}
+m 0e2a0b {"kind":1,"message":{"id":"TS2322","description":"Type '\"a\"' is not assignable to type 'Mode'."},"category":"error"}
+m c836a3 {"kind":1,"message":{"id":"TS2322","description":"Type '\"c\"' is not assignable to type '\"a\" | \"b\"'."},"category":"error"}
+m 8533c5 {"kind":1,"message":{"id":"TS2322","description":"Type '\"gone\"' is not assignable to type '\"close\" | \"open\"'."},"category":"error"}
+m 5d1174 {"kind":1,"message":{"id":"TS2322","description":"Type '\"red\"' is not assignable to type '`#${string}`'."},"category":"error"}
+m 82cfc7 {"kind":1,"message":{"id":"TS2322","description":"Type 'null' is not assignable to type 'string'."},"category":"error"}
+m e251f5 {"kind":1,"message":{"id":"TS2322","description":"Type 'number | undefined' is not assignable to type 'number'.\n  Type 'undefined' is not assignable to type 'number'."},"category":"error"}
+m 613d82 {"kind":1,"message":{"id":"TS2322","description":"Type 'number' is not assignable to type 'never'."},"category":"error"}
+m d99a7e {"kind":1,"message":{"id":"TS2322","description":"Type 'number' is not assignable to type 'string'."},"category":"error"}
+m 951e8f {"kind":1,"message":{"id":"TS2322","description":"Type 'readonly string[]' is not assignable to type 'readonly [string]'.\n  Target requires 1 element(s) but source may have fewer."},"category":"error"}
+m f9fc80 {"kind":1,"message":{"id":"TS2322","description":"Type 'string | undefined' is not assignable to type 'string'.\n  Type 'undefined' is not assignable to type 'string'."},"category":"error"}
+m eb6a3b {"kind":1,"message":{"id":"TS2322","description":"Type 'string' is not assignable to type 'Mode'."},"category":"error"}
+m aca832 {"kind":1,"message":{"id":"TS2322","description":"Type 'string' is not assignable to type 'MouseEventHandler<HTMLDivElement>'."},"category":"error"}
+m 2d08e2 {"kind":1,"message":{"id":"TS2322","description":"Type 'string' is not assignable to type 'number'."},"category":"error"}
+m f9383a {"kind":1,"message":{"id":"TS2322","description":"Type '{ kind: \"a\"; size: number; children: string; }' is not assignable to type 'IntrinsicAttributes & { readonly kind: \"a\" | \"b\"; readonly onPress?: () => void; readonly children: ReactNode; }'.\n  Property 'size' does not exist on type 'IntrinsicAttributes & { readonly kind: \"a\" | \"b\"; readonly onPress?: () => void; readonly children: ReactNode; }'."},"category":"error"}
+m 5b1adc {"kind":1,"message":{"id":"TS2322","description":"Type '{ kind: number; children: string; }' is not assignable to type '{ readonly kind: \"a\" | \"b\"; readonly onPress?: () => void; readonly children: ReactNode; }'.\n  Types of property 'kind' are incompatible.\n    Type 'number' is not assignable to type '\"a\" | \"b\"'."},"category":"error"}
+m 92cfb3 {"kind":1,"message":{"id":"TS2322","description":"Type '{ mode: 1; label: string; nope: true; }' is not assignable to type 'IntrinsicAttributes & { readonly mode: Mode; readonly label: string; }'.\n  Property 'nope' does not exist on type 'IntrinsicAttributes & { readonly mode: Mode; readonly label: string; }'."},"category":"error"}
+m 5983fd {"kind":1,"message":{"id":"TS2322","description":"Type '{ readonly type: \"close\"; readonly code: number; }' is not assignable to type 'never'."},"category":"error"}
+m b4bfb9 {"kind":1,"message":{"id":"TS2322","description":"Type '{}' is not assignable to type 'Event'."},"category":"error"}
+m 16b8f6 {"kind":1,"message":{"id":"TS2339","description":"Property 'b' does not exist on type 'number'."},"category":"error"}
+m c74a5d {"kind":1,"message":{"id":"TS2339","description":"Property 'catchAll' does not exist on type 'typeof import(\"node_modules/.pnpm/effect@4.2.0_patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea/node_modules/effect/dist/Effect\")'."},"category":"error"}
+m 495257 {"kind":1,"message":{"id":"TS2339","description":"Property 'e' does not exist on type 'Box'."},"category":"error"}
+m 2be2d6 {"kind":1,"message":{"id":"TS2339","description":"Property 'either' does not exist on type 'typeof import(\"node_modules/.pnpm/effect@4.2.0_patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea/node_modules/effect/dist/Effect\")'."},"category":"error"}
+m c1d8a1 {"kind":1,"message":{"id":"TS2339","description":"Property 'fork' does not exist on type 'typeof import(\"node_modules/.pnpm/effect@4.2.0_patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea/node_modules/effect/dist/Effect\")'."},"category":"error"}
+m b038f4 {"kind":1,"message":{"id":"TS2339","description":"Property 'id' does not exist on type 'Event'.\n  Property 'id' does not exist on type '{ readonly type: \"close\"; readonly code: number; }'."},"category":"error"}
+m 4b1ad8 {"kind":1,"message":{"id":"TS2339","description":"Property 'length' does not exist on type 'number'."},"category":"error"}
+m 47cefd {"kind":1,"message":{"id":"TS2339","description":"Property 'map' does not exist on type 'ArrayIterator<number>'."},"category":"error"}
+m 0bc2ac {"kind":1,"message":{"id":"TS2339","description":"Property 'name' does not exist on type 'Session'."},"category":"error"}
+m eb8b19 {"kind":1,"message":{"id":"TS2339","description":"Property 'name' does not exist on type '{ readonly id: string; }'."},"category":"error"}
+m e386a3 {"kind":1,"message":{"id":"TS2339","description":"Property 'nmae' does not exist on type '{ readonly name: string; }'."},"category":"error"}
+m af44f5 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'DateConstructor'."},"category":"error"}
+m d29450 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'Effect<number, Late, never>'."},"category":"error"}
+m b40301 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'Late'."},"category":"error"}
+m b9537f {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type '{ readonly value: number; }'."},"category":"error"}
+m e55f99 {"kind":1,"message":{"id":"TS2339","description":"Property 'push' does not exist on type 'readonly string[]'."},"category":"error"}
+m cc05da {"kind":1,"message":{"id":"TS2339","description":"Property 'read' does not exist on type 'typeof Box'."},"category":"error"}
+m de5369 {"kind":1,"message":{"id":"TS2339","description":"Property 'runtime' does not exist on type 'typeof import(\"node_modules/.pnpm/effect@4.2.0_patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea/node_modules/effect/dist/Effect\")'."},"category":"error"}
+m ecefe8 {"kind":1,"message":{"id":"TS2339","description":"Property 'sep' does not exist on type 'typeof import(\"node:fs\")'."},"category":"error"}
+m 03933a {"kind":1,"message":{"id":"TS2339","description":"Property 'sucess' does not exist on type 'typeof import(\"node_modules/.pnpm/effect@4.2.0_patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea/node_modules/effect/dist/Effect\")'."},"category":"error"}
+m bef560 {"kind":1,"message":{"id":"TS2339","description":"Property 'unknown-tag' does not exist on type 'JSX.IntrinsicElements'."},"category":"error"}
+m fd7b61 {"kind":1,"message":{"id":"TS2339","description":"Property 'value' does not exist on type 'typeof Port'."},"category":"error"}
+m acae64 {"kind":1,"message":{"id":"TS2341","description":"Property 'a' is private and only accessible within class 'Box'."},"category":"error"}
+m b995d9 {"kind":1,"message":{"id":"TS2345","description":"Argument of type '($: any) => Generator<Effect<number, never, never>, number, any>' is not assignable to parameter of type '() => Generator<Effect<number, never, never>, number, never>'.\n  Target signature provides too few arguments. Expected 1 or more, but got 0."},"category":"error"}
+m 4401b6 {"kind":1,"message":{"id":"TS2345","description":"Argument of type '(_: any) => Generator<Effect<void, never, never>, number, any>' is not assignable to parameter of type '() => Generator<Effect<void, never, never>, number, never>'.\n  Target signature provides too few arguments. Expected 1 or more, but got 0."},"category":"error"}
+m 1980dc {"kind":1,"message":{"id":"TS2345","description":"Argument of type '(old: number) => string' is not assignable to parameter of type 'SetStateAction<number>'.\n  Type '(old: number) => string' is not assignable to type '(prevState: number) => number'.\n    Type 'string' is not assignable to type 'number'."},"category":"error"}
+m 087067 {"kind":1,"message":{"id":"TS2345","description":"Argument of type '<E, R>(self: Effect<string, E, R>) => Effect<number, E, R>' is not assignable to parameter of type '(_: Effect<number, never, never>) => Effect<number, never, never>'.\n  Types of parameters 'self' and '_' are incompatible.\n    Type 'Effect<number, never, never>' is not assignable to type 'Effect<string, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n      Type 'number' is not assignable to type 'string'."},"category":"error"}
+m 69cf3f {"kind":1,"message":{"id":"TS2345","description":"Argument of type '\"Lat\"' is not assignable to parameter of type '\"Late\" | readonly [\"Late\", ...\"Late\"[]]'."},"category":"error"}
+m 82d579 {"kind":1,"message":{"id":"TS2345","description":"Argument of type '\"name\"' is not assignable to parameter of type '\"id\"'."},"category":"error"}
+m 8bf8de {"kind":1,"message":{"id":"TS2345","description":"Argument of type 'number' is not assignable to parameter of type 'Box'."},"category":"error"}
+m 033e04 {"kind":1,"message":{"id":"TS2345","description":"Argument of type 'number' is not assignable to parameter of type 'string'."},"category":"error"}
+m 193206 {"kind":1,"message":{"id":"TS2345","description":"Argument of type 'string' is not assignable to parameter of type 'number | (() => number)'."},"category":"error"}
+m 48707a {"kind":1,"message":{"id":"TS2345","description":"Argument of type 'string' is not assignable to parameter of type 'number'."},"category":"error"}
+m 23b37b {"kind":1,"message":{"id":"TS2349","description":"This expression is not callable.\n  Type 'Number' has no call signatures."},"category":"error"}
+m b3b40f {"kind":1,"message":{"id":"TS2349","description":"This expression is not callable.\n  Type 'String' has no call signatures."},"category":"error"}
+m fb49b2 {"kind":1,"message":{"id":"TS2349","description":"This expression is not callable.\n  Type '{ readonly a: number; }' has no call signatures."},"category":"error"}
+m b54995 {"kind":1,"message":{"id":"TS2351","description":"This expression is not constructable.\n  Type '{ readonly a: number; }' has no construct signatures."},"category":"error"}
+m 329eb2 {"kind":1,"message":{"id":"TS2352","description":"Conversion of type 'string' to type 'number' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first."},"category":"error"}
+m 8cf25b {"kind":1,"message":{"id":"TS2353","description":"Object literal may only specify known properties, and 'a' does not exist in type '{ readonly b: string; }'."},"category":"error"}
+m f0b594 {"kind":1,"message":{"id":"TS2353","description":"Object literal may only specify known properties, and 'age' does not exist in type '{ readonly name: string; }'."},"category":"error"}
+m 290e6e {"kind":1,"message":{"id":"TS2353","description":"Object literal may only specify known properties, and 'b' does not exist in type '{ readonly a: number; }'."},"category":"error"}
+m 55c7b5 {"kind":1,"message":{"id":"TS2353","description":"Object literal may only specify known properties, and 'code' does not exist in type '{ readonly type: \"open\"; readonly id: string; }'."},"category":"error"}
+m 2069bd {"kind":1,"message":{"id":"TS2362","description":"The left-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type."},"category":"error"}
+m fc7139 {"kind":1,"message":{"id":"TS2365","description":"Operator '+' cannot be applied to types '1n' and '1'."},"category":"error"}
+m 565c5d {"kind":1,"message":{"id":"TS2365","description":"Operator '+' cannot be applied to types 'number' and '{}'."},"category":"error"}
+m 98b42e {"kind":1,"message":{"id":"TS2365","description":"Operator '<' cannot be applied to types '{ readonly a: number; }' and 'number'."},"category":"error"}
+m 5df956 {"kind":1,"message":{"id":"TS2366","description":"Function lacks ending return statement and return type does not include 'undefined'."},"category":"error"}
+m 40651a {"kind":1,"message":{"id":"TS2367","description":"This comparison appears to be unintentional because the types 'Mode' and '7' have no overlap."},"category":"error"}
+m 68b661 {"kind":1,"message":{"id":"TS2367","description":"This comparison appears to be unintentional because the types 'Mode' and 'string' have no overlap."},"category":"error"}
+m 56e149 {"kind":1,"message":{"id":"TS2367","description":"This comparison appears to be unintentional because the types '\"a\" | \"b\"' and '\"c\"' have no overlap."},"category":"error"}
+m 2e83fa {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<never, \"boom\", never>' is not assignable to type 'Effect<number, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type '\"boom\"' is not assignable to type 'never'."},"category":"error"}
+m 320bcd {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<number, Closed | Late, never>' is not assignable to type 'Effect<number, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Closed | Late' is not assignable to type 'never'.\n    Type 'Closed' is not assignable to type 'never'."},"category":"error"}
+m a71ee9 {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<number, Late, never>' is not assignable to type 'Effect<string, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'number' is not assignable to type 'string'."},"category":"error"}
+m a570af {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<number, never, Port>' is not assignable to type 'Effect<string, never, Port>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'number' is not assignable to type 'string'."},"category":"error"}
+m 2d6e38 {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<number, string, A | B>' is not assignable to type 'Effect<number, string, B>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'A | B' is not assignable to type 'B'.\n    Type 'A' is not assignable to type 'B'.\n      Types of property 'Service' are incompatible.\n        Property 'b' is missing in type '{ readonly a: number; }' but required in type '{ readonly b: number; }'."},"category":"error"}
+m 3af01b {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<number, string, A | B>' is not assignable to type 'Effect<number, string, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'A | B' is not assignable to type 'never'.\n    Type 'A' is not assignable to type 'never'."},"category":"error"}
+m a21bfc {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[], Gone | SchemaError, Files | Scope>' is not assignable to type 'Effect<readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<string>>; }[], Gone | SchemaError, Files | Scope>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[]' is not assignable to type 'readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<string>>; }[]'.\n    Type '{ readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }' is not assignable to type '{ readonly id: string; readonly parts: ReadonlyMap<string, Option<string>>; }'.\n      Types of property 'parts' are incompatible.\n        Type 'ReadonlyMap<string, Option<number>>' is not assignable to type 'ReadonlyMap<string, Option<string>>'.\n          Type 'Option<number>' is not assignable to type 'Option<string>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n            Type 'None<number>' is not assignable to type 'Option<string>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n              Type 'None<number>' is not assignable to type 'None<string>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n                Type 'number' is not assignable to type 'string'."},"category":"error"}
+m bfe5e0 {"kind":1,"message":{"id":"TS2375","description":"Type 'Effect<{ readonly a: number; }, never, Store>' is not assignable to type 'Effect<{ readonly a: number; }, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Store' is not assignable to type 'never'."},"category":"error"}
+m acce83 {"kind":1,"message":{"id":"TS2375","description":"Type 'Layer<A, never, B>' is not assignable to type 'Layer<A, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'B' is not assignable to type 'never'."},"category":"error"}
+m 4dd4a5 {"kind":1,"message":{"id":"TS2375","description":"Type 'Layer<A, never, Scope>' is not assignable to type 'Layer<A, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Scope' is not assignable to type 'never'."},"category":"error"}
+m df9a85 {"kind":1,"message":{"id":"TS2375","description":"Type 'Layer<A, never, never>' is not assignable to type 'Layer<A | B, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'A | B' is not assignable to type 'A'.\n    Type 'B' is not assignable to type 'A'.\n      Types of property 'Service' are incompatible.\n        Property 'a' is missing in type '{ readonly b: string; }' but required in type '{ readonly a: number; }'."},"category":"error"}
+m a11c45 {"kind":1,"message":{"id":"TS2375","description":"Type 'Option<number>' is not assignable to type 'Option<string>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'None<number>' is not assignable to type 'Option<string>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n    Type 'None<number>' is not assignable to type 'None<string>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n      Type 'number' is not assignable to type 'string'."},"category":"error"}
+m f43697 {"kind":1,"message":{"id":"TS2375","description":"Type 'Stream<number, Closed | Late, never>' is not assignable to type 'Stream<number, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Closed | Late' is not assignable to type 'never'.\n    Type 'Closed' is not assignable to type 'never'."},"category":"error"}
+m 333667 {"kind":1,"message":{"id":"TS2375","description":"Type 'Tree<{ readonly items: readonly { readonly at: Date; readonly run: (n: number) => string; }[]; }>' is not assignable to type 'Tree<{ readonly items: readonly { readonly at: Date; readonly run: (n: string) => string; }[]; }>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type '{ readonly items: readonly { readonly at: Date; readonly run: (n: number) => string; }[]; }' is not assignable to type '{ readonly items: readonly { readonly at: Date; readonly run: (n: string) => string; }[]; }'.\n    Types of property 'items' are incompatible.\n      Type 'readonly { readonly at: Date; readonly run: (n: number) => string; }[]' is not assignable to type 'readonly { readonly at: Date; readonly run: (n: string) => string; }[]'.\n        Type '{ readonly at: Date; readonly run: (n: number) => string; }' is not assignable to type '{ readonly at: Date; readonly run: (n: string) => string; }'.\n          Types of property 'run' are incompatible.\n            Type '(n: number) => string' is not assignable to type '(n: string) => string'.\n              Types of parameters 'n' and 'n' are incompatible.\n                Type 'string' is not assignable to type 'number'."},"category":"error"}
+m 941697 {"kind":1,"message":{"id":"TS2375","description":"Type '{ id: string; tags: never[]; at: undefined; }' is not assignable to type '{ readonly id: string; readonly at?: number; readonly tags: readonly string[]; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Types of property 'at' are incompatible.\n    Type 'undefined' is not assignable to type 'number'."},"category":"error"}
+m 32b6b7 {"kind":1,"message":{"id":"TS2375","description":"Type '{ kind: \"a\"; onPress: undefined; children: string; }' is not assignable to type '{ readonly kind: \"a\" | \"b\"; readonly onPress?: () => void; readonly children: ReactNode; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Types of property 'onPress' are incompatible.\n    Type 'undefined' is not assignable to type '() => void'."},"category":"error"}
+m b7ae65 {"kind":1,"message":{"id":"TS2375","description":"Type '{ port: number | undefined; }' is not assignable to type 'Options' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Types of property 'port' are incompatible.\n    Type 'number | undefined' is not assignable to type 'number'.\n      Type 'undefined' is not assignable to type 'number'."},"category":"error"}
+m a1e69a {"kind":1,"message":{"id":"TS2375","description":"Type '{ port: undefined; }' is not assignable to type 'Options' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Types of property 'port' are incompatible.\n    Type 'undefined' is not assignable to type 'number'."},"category":"error"}
+m de989d {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<number, Closed | Late, never>' is not assignable to parameter of type 'Effect<number, Late, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Closed | Late' is not assignable to type 'Late' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n    Type 'Closed' is not assignable to type 'Late' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n      Types of property '_tag' are incompatible.\n        Type '\"Closed\"' is not assignable to type '\"Late\"'."},"category":"error"}
+m 03cc3f {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<number, string, A | B>' is not assignable to parameter of type 'Effect<number, string, A>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'A | B' is not assignable to type 'A'.\n    Type 'B' is not assignable to type 'A'.\n      Types of property 'Service' are incompatible.\n        Property 'a' is missing in type '{ readonly b: number; }' but required in type '{ readonly a: number; }'."},"category":"error"}
+m 16e2af {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[], Gone | SchemaError, Files>' is not assignable to parameter of type 'Effect<readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[], Gone | SchemaError, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Files' is not assignable to type 'never'."},"category":"error"}
+m a5cc5d {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<{ a: string; }, never, B>' is not assignable to parameter of type 'Effect<{ readonly a: number; }, never, B>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type '{ a: string; }' is not assignable to type '{ readonly a: number; }'.\n    Types of property 'a' are incompatible.\n      Type 'string' is not assignable to type 'number'."},"category":"error"}
+m f9b927 {"kind":1,"message":{"id":"TS2416","description":"Property 'name' in type 'Child' is not assignable to the same property in base type 'Base'.\n  Type 'number' is not assignable to type 'string'."},"category":"error"}
+m 797453 {"kind":1,"message":{"id":"TS2420","description":"Class 'Store' incorrectly implements interface 'Iterable<number>'.\n  Property '[Symbol.iterator]' is missing in type 'Store' but required in type 'Iterable<number>'."},"category":"error"}
+m 5c64e6 {"kind":1,"message":{"id":"TS2445","description":"Property 'b' is protected and only accessible within class 'Box' and its subclasses."},"category":"error"}
+m 9526f5 {"kind":1,"message":{"id":"TS2448","description":"Block-scoped variable 'later' used before its declaration."},"category":"error"}
+m 6f2ecd {"kind":1,"message":{"id":"TS2448","description":"Block-scoped variable 'self' used before its declaration."},"category":"error"}
+m 2d8bdc {"kind":1,"message":{"id":"TS2451","description":"Cannot redeclare block-scoped variable 'same'."},"category":"error"}
+m 3613e8 {"kind":1,"message":{"id":"TS2451","description":"Cannot redeclare block-scoped variable 'twice'."},"category":"error"}
+m 101f00 {"kind":1,"message":{"id":"TS2454","description":"Variable 'later' is used before being assigned."},"category":"error"}
+m 5f1ca2 {"kind":1,"message":{"id":"TS2454","description":"Variable 'open' is used before being assigned."},"category":"error"}
+m 9ffd85 {"kind":1,"message":{"id":"TS2456","description":"Type alias 'Loop' circularly references itself."},"category":"error"}
+m afd9a8 {"kind":1,"message":{"id":"TS2488","description":"Type '1' must have a '[Symbol.iterator]()' method that returns an iterator."},"category":"error"}
+m 0dfa6d {"kind":1,"message":{"id":"TS2488","description":"Type '{ a: number; }' must have a '[Symbol.iterator]()' method that returns an iterator."},"category":"error"}
+m 5732c7 {"kind":1,"message":{"id":"TS2488","description":"Type '{ b: number; }' must have a '[Symbol.iterator]()' method that returns an iterator."},"category":"error"}
+m e76259 {"kind":1,"message":{"id":"TS2506","description":"'Circular' is referenced directly or indirectly in its own base expression."},"category":"error"}
+m d41def {"kind":1,"message":{"id":"TS2511","description":"Cannot create an instance of an abstract class."},"category":"error"}
+m db98ce {"kind":1,"message":{"id":"TS2515","description":"Non-abstract class 'Square' does not implement inherited abstract member area from class 'Shape'."},"category":"error"}
+m 2086db {"kind":1,"message":{"id":"TS2528","description":"A module cannot have multiple default exports."},"category":"error"}
+m 2f37b2 {"kind":1,"message":{"id":"TS2531","description":"Object is possibly 'null'."},"category":"error"}
+m bcb6a1 {"kind":1,"message":{"id":"TS2532","description":"Object is possibly 'undefined'."},"category":"error"}
+m 1bd9ef {"kind":1,"message":{"id":"TS2536","description":"Type '\"a\"' cannot be used to index type '{ readonly [K in keyof T]: Deep<T[K]>; }'."},"category":"error"}
+m bdb28d {"kind":1,"message":{"id":"TS2536","description":"Type '\"nope\"' cannot be used to index type 'T[\"length\"]'."},"category":"error"}
+m ad528f {"kind":1,"message":{"id":"TS2540","description":"Cannot assign to 'a' because it is a read-only property."},"category":"error"}
+m 8f8133 {"kind":1,"message":{"id":"TS2540","description":"Cannot assign to 'seed' because it is a read-only property."},"category":"error"}
+m 1ab709 {"kind":1,"message":{"id":"TS2542","description":"Index signature in type 'readonly string[]' only permits reading."},"category":"error"}
+m 716b65 {"kind":1,"message":{"id":"TS2550","description":"Property 'getOrInsert' does not exist on type 'Map<string, number>'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2026' or later."},"category":"error"}
+m a5680c {"kind":1,"message":{"id":"TS2551","description":"Property 'toFixed' does not exist on type 'string'. Did you mean 'fixed'?"},"category":"error"}
+m 2566b2 {"kind":1,"message":{"id":"TS2551","description":"Property 'toIsoString' does not exist on type 'Date'. Did you mean 'toISOString'?"},"category":"error"}
+m b3c6e6 {"kind":1,"message":{"id":"TS2551","description":"Property 'username' does not exist on type '{ readonly userName: string; readonly startedAt: Date; }'. Did you mean 'userName'?"},"category":"error"}
+m 510d8e {"kind":1,"message":{"id":"TS2552","description":"Cannot find name 'Mth'. Did you mean 'Math'?"},"category":"error"}
+m 365459 {"kind":1,"message":{"id":"TS2552","description":"Cannot find name 'sesion'. Did you mean 'session'?"},"category":"error"}
+m 7e578a {"kind":1,"message":{"id":"TS2554","description":"Expected 0 arguments, but got 1."},"category":"error"}
+m 1f9cf6 {"kind":1,"message":{"id":"TS2554","description":"Expected 1-2 arguments, but got 0."},"category":"error"}
+m 1d088c {"kind":1,"message":{"id":"TS2554","description":"Expected 1-2 arguments, but got 3."},"category":"error"}
+m 24ca89 {"kind":1,"message":{"id":"TS2558","description":"Expected 2 type arguments, but got 1."},"category":"error"}
+m 3054c7 {"kind":1,"message":{"id":"TS2561","description":"Object literal may only specify known properties, but 'username' does not exist in type '{ readonly userName: string; }'. Did you mean to write 'userName'?"},"category":"error"}
+m e75783 {"kind":1,"message":{"id":"TS2564","description":"Property 'b' has no initializer and is not definitely assigned in the constructor."},"category":"error"}
+m b4fdea {"kind":1,"message":{"id":"TS2564","description":"Property 'd' has no initializer and is not definitely assigned in the constructor."},"category":"error"}
+m 32fc8d {"kind":1,"message":{"id":"TS2578","description":"Unused '@ts-expect-error' directive."},"category":"error"}
+m 6d68f4 {"kind":1,"message":{"id":"TS2584","description":"Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'."},"category":"error"}
+m 97a619 {"kind":1,"message":{"id":"TS2588","description":"Cannot assign to 'fixed' because it is a constant."},"category":"error"}
+m 20e861 {"kind":1,"message":{"id":"TS2589","description":"Type instantiation is excessively deep and possibly infinite."},"category":"error"}
+m 981ab6 {"kind":1,"message":{"id":"TS2678","description":"Type '\"d\"' is not comparable to type '\"a\" | \"b\"'."},"category":"error"}
+m 320ee1 {"kind":1,"message":{"id":"TS2693","description":"'Iterator' only refers to a type, but is being used as a value here."},"category":"error"}
+m 32e069 {"kind":1,"message":{"id":"TS2704","description":"The operand of a 'delete' operator cannot be a read-only property."},"category":"error"}
+m 08af79 {"kind":1,"message":{"id":"TS2717","description":"Subsequent property declarations must have the same type.  Property 'a' must be of type 'string', but here has type 'number'."},"category":"error"}
+m 48ed0e {"kind":1,"message":{"id":"TS2722","description":"Cannot invoke an object which is possibly 'undefined'."},"category":"error"}
+m ea42ea {"kind":1,"message":{"id":"TS2724","description":"'\"@t3tools/shared/projectMonogram\"' has no exported member named 'projectMonograms'. Did you mean 'projectMonogram'?"},"category":"error"}
+m 06e6ff {"kind":1,"message":{"id":"TS2739","description":"Type 'Effect<number, never, never>' is missing the following properties from type 'Key<never, number>': Identifier, [ServiceTypeId], Service, key"},"category":"error"}
+m 93cf9b {"kind":1,"message":{"id":"TS2741","description":"Property 'children' is missing in type '{ kind: \"a\"; }' but required in type '{ readonly kind: \"a\" | \"b\"; readonly onPress?: () => void; readonly children: ReactNode; }'."},"category":"error"}
+m 3b8909 {"kind":1,"message":{"id":"TS2741","description":"Property 'kind' is missing in type '{ children: string; }' but required in type '{ readonly kind: \"a\" | \"b\"; readonly onPress?: () => void; readonly children: ReactNode; }'."},"category":"error"}
+m 398c96 {"kind":1,"message":{"id":"TS2741","description":"Property 'name' is missing in type '{}' but required in type '{ readonly name: string; }'."},"category":"error"}
+m 194906 {"kind":1,"message":{"id":"TS2741","description":"Property 'onSuccess' is missing in type '{ onFailure: (error: Late) => any; }' but required in type '{ readonly onFailure: (error: Late) => unknown; readonly onSuccess: (value: number) => unknown; }'."},"category":"error"}
+m 8c6cd3 {"kind":1,"message":{"id":"TS2741","description":"Property 'tags' is missing in type '{ id: string; }' but required in type '{ readonly id: string; readonly at?: number; readonly tags: readonly string[]; }'."},"category":"error"}
+m cee2a2 {"kind":1,"message":{"id":"TS2748","description":"Cannot access ambient const enums when 'isolatedModules' is enabled."},"category":"error"}
+m 2ec912 {"kind":1,"message":{"id":"TS2748","description":"Cannot access ambient const enums when 'verbatimModuleSyntax' is enabled."},"category":"error"}
+m c90ac1 {"kind":1,"message":{"id":"TS2769","description":"No overload matches this call.\n  The last overload gave the following error.\n    Type '() => Effect.Effect<number, never, never>' is not assignable to type 'never'."},"category":"error"}
+m e7d76c {"kind":1,"message":{"id":"TS2769","description":"No overload matches this call.\n  The last overload gave the following error.\n    Type '() => number' is not assignable to type '(error: Late) => Effect<any, any, any>'.\n      Type 'number' is not assignable to type 'Effect<any, any, any>'."},"category":"error"}
+m 186c7c {"kind":1,"message":{"id":"TS2835","description":"Relative import paths need explicit file extensions in ECMAScript imports when '--moduleResolution' is 'node16' or 'nodenext'. Did you mean '../config.js'?"},"category":"error"}
+m e46d9d {"kind":1,"message":{"id":"TS4094","description":"Property 'a' of exported anonymous class type may not be private or protected."},"category":"error"}
+m 63d809 {"kind":1,"message":{"id":"TS4094","description":"Property 'b' of exported anonymous class type may not be private or protected."},"category":"error"}
+m bc7011 {"kind":1,"message":{"id":"TS4104","description":"The type 'readonly string[]' is 'readonly' and cannot be assigned to the mutable type 'string[]'."},"category":"error"}
+m dd19e2 {"kind":1,"message":{"id":"TS4113","description":"This member cannot have an 'override' modifier because it is not declared in the base class 'Base'."},"category":"error"}
+m dbb380 {"kind":1,"message":{"id":"TS4114","description":"This member must have an 'override' modifier because it overrides a member in the base class 'Base'."},"category":"error"}
+m 1fedb1 {"kind":1,"message":{"id":"TS7006","description":"Parameter '$' implicitly has an 'any' type."},"category":"error"}
+m 2db5ae {"kind":1,"message":{"id":"TS7006","description":"Parameter '_' implicitly has an 'any' type."},"category":"error"}
+m 7fc079 {"kind":1,"message":{"id":"TS7006","description":"Parameter 'a' implicitly has an 'any' type."},"category":"error"}
+m a41d85 {"kind":1,"message":{"id":"TS7006","description":"Parameter 'n' implicitly has an 'any' type."},"category":"error"}
+m 5ea417 {"kind":1,"message":{"id":"TS7006","description":"Parameter 'value' implicitly has an 'any' type."},"category":"error"}
+m eb135b {"kind":1,"message":{"id":"TS7015","description":"Element implicitly has an 'any' type because index expression is not of type 'number'."},"category":"error"}
+m 5135e8 {"kind":1,"message":{"id":"TS7019","description":"Rest parameter 'c' implicitly has an 'any[]' type."},"category":"error"}
+m d691b3 {"kind":1,"message":{"id":"TS7022","description":"'self' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer."},"category":"error"}
+m eabdb0 {"kind":1,"message":{"id":"TS7031","description":"Binding element 'b' implicitly has an 'any' type."},"category":"error"}
+m 752fd7 {"kind":1,"message":{"id":"TS7053","description":"Element implicitly has an 'any' type because expression of type '\"title\"' can't be used to index type 'Session'.\n  Property 'title' does not exist on type 'Session'."},"category":"error"}
+m 84ebb4 {"kind":1,"message":{"id":"TS7053","description":"Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ readonly a: number; }'.\n  No index signature with a parameter of type 'string' was found on type '{ readonly a: number; }'."},"category":"error"}
+m 4e91c9 {"kind":1,"message":{"id":"TS8010","description":"Type annotations can only be used in TypeScript files."},"category":"error"}
+m a3315f {"kind":0,"message":{"id":"TS377111","description":"`AbortController` is manually constructed inside Effect code. Use `Effect.abortSignal` for Effect-managed cancellation."},"rule":"effecttsgo/abort-controller-in-effect"}
+m 3106a8 {"kind":0,"message":{"id":"TS377119","description":"`Effect.acquireDisposable` expresses this disposable resource acquisition more directly than `Effect.acquireRelease` with a manual disposal finalizer."},"rule":"effecttsgo/acquire-release-disposable"}
+m bdc8b9 {"kind":0,"message":{"id":"TS377113","description":"`Effect.forEach` expresses this effectful array mapping more directly than `Effect.all` over `Array#map`."},"rule":"effecttsgo/all-of-map-to-for-each"}
+m 4fd935 {"kind":0,"message":{"id":"TS377030","description":"This has any in the error channel which is not recommended.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m ac7252 {"kind":0,"message":{"id":"TS377030","description":"This has any in the requirements channel and any in the error channel which is not recommended.\nOnly service identifiers should appear in the requirements channel.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m 65226e {"kind":0,"message":{"id":"TS377030","description":"This has any in the requirements channel and unknown in the error channel which is not recommended.\nOnly service identifiers should appear in the requirements channel.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m 2ae2e8 {"kind":0,"message":{"id":"TS377030","description":"This has unknown in the error channel which is not recommended.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m e3f718 {"kind":0,"message":{"id":"TS377030","description":"This has unknown in the requirements channel and unknown in the error channel which is not recommended.\nOnly service identifiers should appear in the requirements channel.\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m 354cf5 {"kind":0,"message":{"id":"TS377030","description":"This has unknown in the requirements channel which is not recommended.\nOnly service identifiers should appear in the requirements channel."},"rule":"effecttsgo/any-unknown-in-error-context"}
+m 629c72 {"kind":0,"message":{"id":"TS377122","description":"Branching on `error._tag` inside `Effect.catch` hand-rolls tagged error dispatch; use `Effect.catchTag` or `Effect.catchTags`, which re-fail unmatched errors automatically."},"rule":"effecttsgo/catch-all-tag-dispatch-to-catch-tag"}
+m eecf96 {"kind":0,"message":{"id":"TS377010","description":"`Effect.mapError` expresses the same error-type transformation more directly than `Effect.catch` followed by `Effect.fail`."},"rule":"effecttsgo/catch-all-to-map-error"}
+m 7a6695 {"kind":0,"message":{"id":"TS377107","description":"Chained Effect.catch fallbacks that ignore the error can be written with Effect.firstSuccessOf. Wrap each lazy fallback with Effect.suspend to preserve when it is constructed."},"rule":"effecttsgo/catch-chain-to-first-success-of"}
+m 8054d3 {"kind":0,"message":{"id":"TS377116","description":"`Effect.catchCauseIf` expresses selective recovery more directly than `Effect.catchCause` with a conditional `Effect.failCause` passthrough."},"rule":"effecttsgo/catch-conditional-refail-to-catch-if"}
+m f97498 {"kind":0,"message":{"id":"TS377116","description":"`Effect.catchIf` expresses selective recovery more directly than `Effect.catch` with a conditional `Effect.fail` passthrough."},"rule":"effecttsgo/catch-conditional-refail-to-catch-if"}
+m 414fec {"kind":0,"message":{"id":"TS377115","description":"`Effect.orDie` expresses escalating every typed failure into a defect more directly than `Effect.catch` with an identity-forwarding `Effect.die` handler."},"rule":"effecttsgo/catch-die-to-or-die"}
+m 9234eb {"kind":0,"message":{"id":"TS377131","description":"Effect.catchTag expresses tagged error recovery more directly than Effect.catchIf with a `_tag` equality predicate."},"rule":"effecttsgo/catch-if-tag-to-catch-tag"}
+m 03f018 {"kind":0,"message":{"id":"TS377133","description":"Use Effect.tapError to observe the error and preserve the original failure without having to re-fail it."},"rule":"effecttsgo/catch-refail-to-tap-error"}
+m f09ad8 {"kind":0,"message":{"id":"TS377110","description":"Branching on `error.reason._tag` inside `Effect.catchTag` hand-rolls reason dispatch; use `Effect.catchReason` or `Effect.catchReasons`, which re-fail unmatched reasons automatically."},"rule":"effecttsgo/catch-tag-to-catch-reason"}
+m a660c3 {"kind":0,"message":{"id":"TS377099","description":"`Effect.ignoreCause` expresses ignored failure more directly than `Effect.catchCause` returning `Effect.void`."},"rule":"effecttsgo/catch-to-ignore"}
+m c1ef93 {"kind":0,"message":{"id":"TS377099","description":"`Effect.ignore` expresses ignored failure more directly than `Effect.catch` returning `Effect.void`."},"rule":"effecttsgo/catch-to-ignore"}
+m 8e8b2f {"kind":0,"message":{"id":"TS377095","description":"`Effect.orElseSucceed` expresses the same recovery more directly than `Effect.catch` followed by `Effect.succeed`."},"rule":"effecttsgo/catch-to-or-else-succeed"}
+m ac4065 {"kind":0,"message":{"id":"TS377009","description":"The previous Effect does not fail, so this error-handling branch will never run."},"rule":"effecttsgo/catch-unfailable-effect"}
+m e99d19 {"kind":0,"message":{"id":"TS377046","description":"The `Self` type parameter for this class should be `Store`."},"rule":"effecttsgo/class-self-mismatch"}
+m 871215 {"kind":0,"message":{"id":"TS377046","description":"The `Self` type parameter for this class should be `WrongError`."},"rule":"effecttsgo/class-self-mismatch"}
+m 87f5f0 {"kind":0,"message":{"id":"TS377046","description":"The `Self` type parameter for this class should be `Wrong`."},"rule":"effecttsgo/class-self-mismatch"}
+m b39ce1 {"kind":0,"message":{"id":"TS377078","description":"This code uses `crypto.randomUUID()`, prefer `SecureRandom` from `effect/crypto` instead."},"rule":"effecttsgo/crypto-random-uuid"}
+m 75dfb5 {"kind":0,"message":{"id":"TS377079","description":"This Effect code uses `crypto.randomUUID()`, prefer `SecureRandom` from `effect/crypto` instead."},"rule":"effecttsgo/crypto-random-uuid-in-effect"}
+m e3eb78 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/deterministic-keys.bad2/Cache`."},"rule":"effecttsgo/deterministic-keys"}
+m 2f35fc {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/effect-fn-opportunity.bad2/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m 44aa73 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/flat-map-provide-service-to-provide-service-effect.bad2/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m ddaff2 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/layer-merge-all-with-dependencies.bad2/A`."},"rule":"effecttsgo/deterministic-keys"}
+m c1b6ef {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/layer-merge-all-with-dependencies.bad2/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 00325d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/layer-merge-all-with-dependencies.bad2/C`."},"rule":"effecttsgo/deterministic-keys"}
+m 857b70 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/leaking-requirements.bad2/Cache`."},"rule":"effecttsgo/deterministic-keys"}
+m 938666 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/leaking-requirements.bad2/Files`."},"rule":"effecttsgo/deterministic-keys"}
+m 1b9bba {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/leaking-requirements.bad2/Net`."},"rule":"effecttsgo/deterministic-keys"}
+m 6c9c84 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/missing-effect-context.bad2/A`."},"rule":"effecttsgo/deterministic-keys"}
+m ed9f4e {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/missing-effect-context.bad2/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 3cc025 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/missing-layer-context.bad2/A`."},"rule":"effecttsgo/deterministic-keys"}
+m 7fc37b {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/missing-layer-context.bad2/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 5b13b2 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/multiple-effect-provide.bad2/A`."},"rule":"effecttsgo/deterministic-keys"}
+m d2fdd4 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/multiple-effect-provide.bad2/B`."},"rule":"effecttsgo/deterministic-keys"}
+m a2ac9d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/provide-layer-succeed-to-provide-service.bad2/Port`."},"rule":"effecttsgo/deterministic-keys"}
+m 7dce10 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/type-effect-layer.any1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m b41744 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/type-effect-layer.any1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 2e84f3 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/generic-effect-services.bad1/Box`."},"rule":"effecttsgo/deterministic-keys"}
+m 9b726b {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.bad1/Db`."},"rule":"effecttsgo/deterministic-keys"}
+m d0d6cf {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.bad1/Repo`."},"rule":"effecttsgo/deterministic-keys"}
+m 6649d5 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.bad2/Db`."},"rule":"effecttsgo/deterministic-keys"}
+m 13bff9 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.bad2/Net`."},"rule":"effecttsgo/deterministic-keys"}
+m 3e03ca {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.bad2/Repo`."},"rule":"effecttsgo/deterministic-keys"}
+m 33594e {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.ok1/Db`."},"rule":"effecttsgo/deterministic-keys"}
+m 14872d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.ok1/Repo`."},"rule":"effecttsgo/deterministic-keys"}
+m 71d612 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/non-object-effect-service-type.bad1/Name`."},"rule":"effecttsgo/deterministic-keys"}
+m 61937c {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/non-object-effect-service-type.bad2/Flag`."},"rule":"effecttsgo/deterministic-keys"}
+m dc361c {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/non-object-effect-service-type.bad2/Port`."},"rule":"effecttsgo/deterministic-keys"}
+m 20dc9d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/non-object-effect-service-type.ok1/Name`."},"rule":"effecttsgo/deterministic-keys"}
+m b418f0 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/scope-in-layer-effect.bad2/Cache`."},"rule":"effecttsgo/deterministic-keys"}
+m d6ba2c {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/class-self-mismatch.bad1/Other`."},"rule":"effecttsgo/deterministic-keys"}
+m 789467 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/class-self-mismatch.bad1/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m 3ae31e {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/class-self-mismatch.ok1/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m 3013a8 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/deterministic-keys.bad1/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m 89e55d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/flat-map-provide-service-to-provide-service-effect.bad1/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m c88a40 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/flat-map-provide-service-to-provide-service-effect.ok1/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m ef5145 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/layer-merge-all-with-dependencies.bad1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m 6cf5d1 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/layer-merge-all-with-dependencies.bad1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 36ab06 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/layer-merge-all-with-dependencies.ok1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m 6277ba {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/layer-merge-all-with-dependencies.ok1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 5d3d81 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/layer-merge-all-with-dependencies.ok1/C`."},"rule":"effecttsgo/deterministic-keys"}
+m ab9d61 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/leaking-requirements.bad1/Cache`."},"rule":"effecttsgo/deterministic-keys"}
+m 471744 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/leaking-requirements.bad1/Files`."},"rule":"effecttsgo/deterministic-keys"}
+m bd31f1 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/leaking-requirements.ok1/Cache`."},"rule":"effecttsgo/deterministic-keys"}
+m 871d9f {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/leaking-requirements.ok1/Files`."},"rule":"effecttsgo/deterministic-keys"}
+m 1b9cd6 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/leaking-requirements.ok1/Known`."},"rule":"effecttsgo/deterministic-keys"}
+m 10cd08 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/missing-effect-context.bad1/Store`."},"rule":"effecttsgo/deterministic-keys"}
+m 415027 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/missing-effect-context.ok1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m d38b33 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/missing-effect-context.ok1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 2714b8 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/missing-layer-context.bad1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m fca60a {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/missing-layer-context.ok1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m cd5b4d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/missing-layer-context.ok1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 4bc75e {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/multiple-effect-provide.bad1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m eaf8a0 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/multiple-effect-provide.bad1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m b5f11e {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/multiple-effect-provide.ok1/A`."},"rule":"effecttsgo/deterministic-keys"}
+m 109a72 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/multiple-effect-provide.ok1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 1ed029 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/provide-layer-succeed-to-provide-service.bad1/Port`."},"rule":"effecttsgo/deterministic-keys"}
+m 1823e9 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/provide-layer-succeed-to-provide-service.ok1/Port`."},"rule":"effecttsgo/deterministic-keys"}
+m b93162 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/type-assign-long-effect.any1/Files`."},"rule":"effecttsgo/deterministic-keys"}
+m 75a5b9 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/type-effect-gen.any1/Port`."},"rule":"effecttsgo/deterministic-keys"}
+m b9adcf {"kind":0,"message":{"id":"TS377051","description":"Multiple versions of package `effect-ext` were detected: 1.0.0 @ packages/shared/lint-seeds-twice/node_modules/effect-ext, 2.1.0 @ packages/shared/lint-seeds-twice/node_modules/user/node_modules/effect-ext. Package duplication can change runtime identity and type equality across Effect modules.\nIf this is intentional, set the LSP config `allowedDuplicatedPackages` to [\"effect-ext\"]."},"rule":"effecttsgo/duplicate-package"}
+m afeaf5 {"kind":0,"message":{"id":"TS377011","description":"`Effect.fnUntraced` returns a reusable function that can take arguments, but it is invoked immediately here. `Effect.gen` represents the immediate-use form for this pattern."},"rule":"effecttsgo/effect-fn-iife"}
+m 2f96fa {"kind":0,"message":{"id":"TS377011","description":"`Effect.fn` returns a reusable function that can take arguments, but it is invoked immediately here. `Effect.gen` represents the immediate-use form for this pattern with Effect.withSpan(\"once\") piped in the end to maintain tracing spans."},"rule":"effecttsgo/effect-fn-iife"}
+m 2c03c6 {"kind":0,"message":{"id":"TS377011","description":"`Effect.fn` returns a reusable function that can take arguments, but it is invoked immediately here. `Effect.gen` represents the immediate-use form for this pattern."},"rule":"effecttsgo/effect-fn-iife"}
+m 2c8f73 {"kind":0,"message":{"id":"TS377062","description":"Parameter `[first]` implicitly has type `any` in `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`. No parameter type is available from an explicit annotation or contextual function type."},"rule":"effecttsgo/effect-fn-implicit-any"}
+m abe11b {"kind":0,"message":{"id":"TS377062","description":"Parameter `id` implicitly has type `any` in `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`. No parameter type is available from an explicit annotation or contextual function type."},"rule":"effecttsgo/effect-fn-implicit-any"}
+m ce5e43 {"kind":0,"message":{"id":"TS377062","description":"Parameter `input` implicitly has type `any` in `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`. No parameter type is available from an explicit annotation or contextual function type."},"rule":"effecttsgo/effect-fn-implicit-any"}
+m b1e450 {"kind":0,"message":{"id":"TS377062","description":"Parameter `rest` implicitly has type `any` in `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`. No parameter type is available from an explicit annotation or contextual function type."},"rule":"effecttsgo/effect-fn-implicit-any"}
+m 57947c {"kind":0,"message":{"id":"TS377062","description":"Parameter `{ id }` implicitly has type `any` in `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`. No parameter type is available from an explicit annotation or contextual function type."},"rule":"effecttsgo/effect-fn-implicit-any"}
+m 0d01a8 {"kind":0,"message":{"id":"TS377047","description":"This expression can be rewritten in the reusable function form `Effect.fn(\"Store.get\")((id) => { ... })`."},"rule":"effecttsgo/effect-fn-opportunity"}
+m b40479 {"kind":0,"message":{"id":"TS377047","description":"This expression can be rewritten in the reusable function form `Effect.fn(\"load\")(function*(id) { ... })`."},"rule":"effecttsgo/effect-fn-opportunity"}
+m 44bdbe {"kind":0,"message":{"id":"TS377047","description":"This expression can be rewritten in the reusable function form `Effect.fn(\"load\")(function*(id) { ... }, ...pipeTransformations)`."},"rule":"effecttsgo/effect-fn-opportunity"}
+m 710ee2 {"kind":0,"message":{"id":"TS377047","description":"This expression can be rewritten in the reusable function form `Effect.fn(\"long\")((id) => { ... })`."},"rule":"effecttsgo/effect-fn-opportunity"}
+m 79178c {"kind":0,"message":{"id":"TS377027","description":"The adapter of Effect.gen is not required anymore, it is now just an alias of pipe."},"rule":"effecttsgo/effect-gen-uses-adapter"}
+m fe1b52 {"kind":0,"message":{"id":"TS377054","description":"The error channel contains an Effect (Effect<void, never, never>). Putting Effect computations in the failure channel is not intended; keep only failure types there."},"rule":"effecttsgo/effect-in-failure"}
+m b64743 {"kind":0,"message":{"id":"TS377020","description":"There is a nested 'Effect<number, never, never>' in the 'void' success channel, beware that this could lead to nested Effect<Effect<...>> that won't be executed."},"rule":"effecttsgo/effect-in-void-success"}
+m 477407 {"kind":0,"message":{"id":"TS377020","description":"There is a nested 'Effect<void, never, never>' in the 'void' success channel, beware that this could lead to nested Effect<Effect<...>> that won't be executed."},"rule":"effecttsgo/effect-in-void-success"}
+m 5d23df {"kind":0,"message":{"id":"TS377086","description":"`Effect.map` + `Effect.flatten` is the same as `Effect.flatMap` that expresses the same steps more directly."},"rule":"effecttsgo/effect-map-flatten"}
+m 86f18e {"kind":0,"message":{"id":"TS377018","description":"This expression discards the success value through mapping. `Effect.asVoid` represents that form directly."},"rule":"effecttsgo/effect-map-void"}
+m 53edd7 {"kind":0,"message":{"id":"TS377142","description":"Consider `Effect.yieldNow` for cooperative yielding instead of sleeping for zero duration."},"rule":"effecttsgo/effect-sleep-zero-to-yield-now"}
+m 2014b9 {"kind":0,"message":{"id":"TS377162","description":"`Effect.undefined` represents the same outcome as `Effect.succeed(undefined)` or `Effect.succeed(void 0)`."},"rule":"effecttsgo/effect-succeed-with-undefined"}
+m 03b602 {"kind":0,"message":{"id":"TS377016","description":"`Effect.void` represents the same outcome as `Effect.succeed(undefined)` or `Effect.succeed(void 0)`."},"rule":"effecttsgo/effect-succeed-with-void"}
+m aaf521 {"kind":0,"message":{"id":"TS377169","description":"Effect.try is called without a `catch` handler, so failures surface as the generic `UnknownError`. The object form `{ try, catch }` maps the cause to a typed, domain-specific error."},"rule":"effecttsgo/effect-try-without-catch"}
+m a34ca4 {"kind":0,"message":{"id":"TS377169","description":"Effect.tryPromise is called without a `catch` handler, so failures surface as the generic `UnknownError`. The object form `{ try, catch }` maps the cause to a typed, domain-specific error."},"rule":"effecttsgo/effect-try-without-catch"}
+m 305d50 {"kind":0,"message":{"id":"TS377145","description":"The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it."},"rule":"effecttsgo/error-payload-shadows-name"}
+m 6f7020 {"kind":0,"message":{"id":"TS377055","description":"This class extends the native `Error` type directly. Untagged native errors lose distinction in the Effect failure channel."},"rule":"effecttsgo/extends-native-error"}
+m f3d968 {"kind":0,"message":{"id":"TS377155","description":"`Effect.die` expresses this failure directly instead of wrapping `Cause.die` in `Effect.failCause`."},"rule":"effecttsgo/fail-cause-to-constructor"}
+m 85b932 {"kind":0,"message":{"id":"TS377155","description":"`Effect.failSync` expresses this failure directly instead of wrapping `Cause.fail` in `Effect.failCauseSync`."},"rule":"effecttsgo/fail-cause-to-constructor"}
+m 606894 {"kind":0,"message":{"id":"TS377155","description":"`Effect.fail` expresses this failure directly instead of wrapping `Cause.fail` in `Effect.failCause`."},"rule":"effecttsgo/fail-cause-to-constructor"}
+m 5be7dc {"kind":0,"message":{"id":"TS377120","description":"`Effect.filterOrElse` expresses this conditional validation more directly than `Effect.flatMap` with an identity `Effect.succeed` branch."},"rule":"effecttsgo/flat-map-conditional-to-filter-or-fail"}
+m c182c9 {"kind":0,"message":{"id":"TS377120","description":"`Effect.filterOrFail` expresses this conditional validation more directly than `Effect.flatMap` with an identity `Effect.succeed` branch."},"rule":"effecttsgo/flat-map-conditional-to-filter-or-fail"}
+m 467026 {"kind":0,"message":{"id":"TS377151","description":"`Effect.flatten` expresses this unwrapping more directly than `Effect.flatMap` with an identity callback."},"rule":"effecttsgo/flat-map-identity-to-flatten"}
+m ce539e {"kind":0,"message":{"id":"TS377132","description":"`Effect.andThen` expresses this sequencing more directly than `Effect.flatMap` with a zero-parameter callback."},"rule":"effecttsgo/flat-map-ignored-param-to-and-then"}
+m ba8b7e {"kind":0,"message":{"id":"TS377218","description":"`Effect.zipWith` combines these two independent effects directly instead of `Effect.flatMap` nesting an `Effect.map` over an effect that does not use the outer result."},"rule":"effecttsgo/flat-map-map-to-zip-with"}
+m e82586 {"kind":0,"message":{"id":"TS377194","description":"`Effect.provideServiceEffect` provides this service from the acquiring effect directly instead of `Effect.andThen` forwarding its parameter to `Effect.provideService`."},"rule":"effecttsgo/flat-map-provide-service-to-provide-service-effect"}
+m 3971db {"kind":0,"message":{"id":"TS377194","description":"`Effect.provideServiceEffect` provides this service from the acquiring effect directly instead of `Effect.flatMap` forwarding its parameter to `Effect.provideService`."},"rule":"effecttsgo/flat-map-provide-service-to-provide-service-effect"}
+m 9481fd {"kind":0,"message":{"id":"TS377100","description":"`Effect.map` expresses this success-value transformation more directly than `Effect.flatMap` followed by `Effect.succeed`."},"rule":"effecttsgo/flat-map-to-map"}
+m b1f2cd {"kind":0,"message":{"id":"TS377144","description":"`Effect.tap` expresses this observation more directly than `Effect.andThen` with a manual re-yield."},"rule":"effecttsgo/flat-map-to-tap"}
+m f86559 {"kind":0,"message":{"id":"TS377144","description":"`Effect.tap` expresses this observation more directly than `Effect.flatMap` with a manual re-yield."},"rule":"effecttsgo/flat-map-to-tap"}
+m 0b64f9 {"kind":0,"message":{"id":"TS377001","description":"This Effect value is neither yielded nor used in an assignment."},"rule":"effecttsgo/floating-effect"}
+m 96bb77 {"kind":0,"message":{"id":"TS377105","description":"This Vitest callback returns an Effect that Vitest does not run. Use an Effect-aware test API or run the Effect with Effect.runPromise."},"rule":"effecttsgo/floating-effect-in-vitest"}
+m 3c0d0c {"kind":0,"message":{"id":"TS377170","description":"`Effect.forEach` expresses this for-of loop that pushes yielded results into an accumulator more directly, and makes ordering and concurrency explicit."},"rule":"effecttsgo/for-loop-push-to-for-each"}
+m f48a2d {"kind":0,"message":{"id":"TS377043","description":"Effect Services with type parameters are not supported because they cannot be properly discriminated at runtime, which may cause unexpected behavior."},"rule":"effecttsgo/generic-effect-services"}
+m e70a51 {"kind":0,"message":{"id":"TS377064","description":"This code uses `console.error`, the corresponding Effect logging API is `Effect.logError or Logger`."},"rule":"effecttsgo/global-console"}
+m e5499e {"kind":0,"message":{"id":"TS377064","description":"This code uses `console.info`, the corresponding Effect logging API is `Effect.logInfo or Logger`."},"rule":"effecttsgo/global-console"}
+m 4746c7 {"kind":0,"message":{"id":"TS377064","description":"This code uses `console.log`, the corresponding Effect logging API is `Effect.log or Logger`."},"rule":"effecttsgo/global-console"}
+m 64b5e4 {"kind":0,"message":{"id":"TS377064","description":"This code uses `console.warn`, the corresponding Effect logging API is `Effect.logWarning or Logger`."},"rule":"effecttsgo/global-console"}
+m 0ff390 {"kind":0,"message":{"id":"TS377065","description":"This Effect code uses `console.log`, logging in Effect code is represented through `Effect.log or Logger`."},"rule":"effecttsgo/global-console-in-effect"}
+m bc4dfd {"kind":0,"message":{"id":"TS377065","description":"This Effect code uses `console.warn`, logging in Effect code is represented through `Effect.logWarning or Logger`."},"rule":"effecttsgo/global-console-in-effect"}
+m eb81dc {"kind":0,"message":{"id":"TS377066","description":"This code uses `Date.now()`, time access is represented through `Clock` from Effect."},"rule":"effecttsgo/global-date"}
+m 94963f {"kind":0,"message":{"id":"TS377068","description":"This code constructs `new Date()`, date values are represented through `DateTime` from Effect."},"rule":"effecttsgo/global-date"}
+m ef1f96 {"kind":0,"message":{"id":"TS377067","description":"This Effect code uses `Date.now()`, time access in Effect code is represented through `Clock` from Effect."},"rule":"effecttsgo/global-date-in-effect"}
+m f829ab {"kind":0,"message":{"id":"TS377069","description":"This Effect code constructs `new Date()`, date values in Effect code are represented through `DateTime` from Effect."},"rule":"effecttsgo/global-date-in-effect"}
+m 8c8110 {"kind":0,"message":{"id":"TS377022","description":"The `catch` callback in `Effect.tryPromise` returns the global `Error` type. Untagged errors merge together in the Effect error channel and lose type-level distinction; a tagged error preserves that distinction and can wrap the original error in a `cause` property."},"rule":"effecttsgo/global-error-in-effect-catch"}
+m 985bd3 {"kind":0,"message":{"id":"TS377022","description":"The `catch` callback in `Effect.try` returns the global `Error` type. Untagged errors merge together in the Effect error channel and lose type-level distinction; a tagged error preserves that distinction and can wrap the original error in a `cause` property."},"rule":"effecttsgo/global-error-in-effect-catch"}
+m 95552b {"kind":0,"message":{"id":"TS377023","description":"Global 'Error' loses type safety as untagged errors merge together in the Effect failure channel. Consider using a tagged error and optionally wrapping the original in a 'cause' property."},"rule":"effecttsgo/global-error-in-effect-failure"}
+m 28bc61 {"kind":0,"message":{"id":"TS377061","description":"This code uses the global `fetch` function, HTTP requests are represented through `HttpClient` from `effect/http`."},"rule":"effecttsgo/global-fetch"}
+m baf461 {"kind":0,"message":{"id":"TS377063","description":"This Effect code calls the global `fetch` function, HTTP requests in Effect code are represented through `HttpClient` from `effect/http`."},"rule":"effecttsgo/global-fetch-in-effect"}
+m 6e2940 {"kind":0,"message":{"id":"TS377157","description":"This Effect code uses `JSON.parse`, which throws instead of failing with a typed error. Use `Schema.fromJsonString(Schema.Unknown)` for unknown shapes, `Schema.fromJsonString(schema)` for known ones, or `Schema.toCodecJson(schema)` when working with JSON values instead of strings."},"rule":"effecttsgo/global-json-in-effect"}
+m 096d34 {"kind":0,"message":{"id":"TS377157","description":"This Effect code uses `JSON.stringify`, which throws instead of failing with a typed error. Use `Schema.fromJsonString(Schema.Unknown)` for unknown shapes, `Schema.fromJsonString(schema)` for known ones, or `Schema.toCodecJson(schema)` when working with JSON values instead of strings."},"rule":"effecttsgo/global-json-in-effect"}
+m bf1023 {"kind":0,"message":{"id":"TS377070","description":"This code uses `Math.random()`, randomness is represented through the Effect `Random` service."},"rule":"effecttsgo/global-random"}
+m 161fed {"kind":0,"message":{"id":"TS377071","description":"This Effect code uses `Math.random()`, randomness is represented through the Effect `Random` service."},"rule":"effecttsgo/global-random-in-effect"}
+m a5d148 {"kind":0,"message":{"id":"TS377072","description":"This code uses `setInterval`, the corresponding Effect timer API is `Schedule or Effect.repeat` from Effect."},"rule":"effecttsgo/global-timers"}
+m 801015 {"kind":0,"message":{"id":"TS377072","description":"This code uses `setTimeout`, the corresponding Effect timer API is `Effect.sleep or Schedule` from Effect."},"rule":"effecttsgo/global-timers"}
+m a328ea {"kind":0,"message":{"id":"TS377073","description":"This Effect code uses `setInterval`, the corresponding timer API in this context is `Schedule or Effect.repeat` from Effect."},"rule":"effecttsgo/global-timers-in-effect"}
+m 075b44 {"kind":0,"message":{"id":"TS377073","description":"This Effect code uses `setTimeout`, the corresponding timer API in this context is `Effect.sleep or Schedule` from Effect."},"rule":"effecttsgo/global-timers-in-effect"}
+m 1a95a6 {"kind":0,"message":{"id":"TS377042","description":"This code uses `instanceof` with an Effect Schema type. `Schema.is` is the schema-aware runtime check for this case."},"rule":"effecttsgo/instance-of-schema"}
+m 3dbed9 {"kind":0,"message":{"id":"TS377035","description":"This layer provides A which is required by another layer in the same Layer.mergeAll call. Layer.mergeAll creates layers in parallel, so dependencies between layers will not be satisfied. Consider moving this layer into a Layer.provideMerge after the Layer.mergeAll."},"rule":"effecttsgo/layer-merge-all-with-dependencies"}
+m 216eb0 {"kind":0,"message":{"id":"TS377035","description":"This layer provides A, B which is required by another layer in the same Layer.mergeAll call. Layer.mergeAll creates layers in parallel, so dependencies between layers will not be satisfied. Consider moving this layer into a Layer.provideMerge after the Layer.mergeAll."},"rule":"effecttsgo/layer-merge-all-with-dependencies"}
+m f1a3cb {"kind":0,"message":{"id":"TS377082","description":"This `Effect.sync` thunk returns a Promise. Use `Effect.promise` or `Effect.tryPromise` to represent async work."},"rule":"effecttsgo/lazy-promise-in-effect-sync"}
+m 064f0c {"kind":0,"message":{"id":"TS377041","description":"Methods of this Service require `Files | Net` from every caller.\n\nThe requirement becomes part of the public service surface instead of remaining internal to Layer implementation.\n\nResolve these dependencies at Layer creation and provide them to each method, so the service's type reflects its purpose, not its implementation.\n\nTo suppress this diagnostic for specific dependency types that are intentionally passed through (e.g., HttpServerRequest), add `@effect-leakable-service` JSDoc to their interface declarations, or to this service by adding a `@effect-expect-leaking Files | Net` JSDoc.\n\nMore info and examples at https://effect.website/docs/requirements-management/layers/#avoiding-requirement-leakage"},"rule":"effecttsgo/leaking-requirements"}
+m e103dc {"kind":0,"message":{"id":"TS377041","description":"Methods of this Service require `Files` from every caller.\n\nThe requirement becomes part of the public service surface instead of remaining internal to Layer implementation.\n\nResolve these dependencies at Layer creation and provide them to each method, so the service's type reflects its purpose, not its implementation.\n\nTo suppress this diagnostic for specific dependency types that are intentionally passed through (e.g., HttpServerRequest), add `@effect-leakable-service` JSDoc to their interface declarations, or to this service by adding a `@effect-expect-leaking Files` JSDoc.\n\nMore info and examples at https://effect.website/docs/requirements-management/layers/#avoiding-requirement-leakage"},"rule":"effecttsgo/leaking-requirements"}
+m 1c2529 {"kind":0,"message":{"id":"TS377154","description":"`Effect.trackDefects` expresses recording a metric on every defect directly."},"rule":"effecttsgo/manual-metric-tap-to-track"}
+m 1f219f {"kind":0,"message":{"id":"TS377154","description":"`Effect.trackErrors` expresses recording a metric on every error directly."},"rule":"effecttsgo/manual-metric-tap-to-track"}
+m 78577c {"kind":0,"message":{"id":"TS377154","description":"`Effect.trackSuccesses` expresses recording a metric on every success directly."},"rule":"effecttsgo/manual-metric-tap-to-track"}
+m ddc5c8 {"kind":0,"message":{"id":"TS377152","description":"`Effect.as` expresses replacing the success value with a constant directly."},"rule":"effecttsgo/map-const-to-as"}
+m 5ce516 {"kind":0,"message":{"id":"TS377167","description":"Use Effect.catchNoSuchElement instead of wrapping successes in Option.some and catching NoSuchElementError into Option.none."},"rule":"effecttsgo/map-some-catch-no-such-element"}
+m 984733 {"kind":0,"message":{"id":"TS377114","description":"`Effect.asSome` expresses wrapping the success value in `Option.some` directly."},"rule":"effecttsgo/map-some-to-as-some"}
+m c51ff2 {"kind":0,"message":{"id":"TS377173","description":"`Effect.isSuccess` expresses this check more directly than `Effect.matchEager` folding to complementary boolean literals."},"rule":"effecttsgo/match-boolean-to-is-success"}
+m 5aeaf8 {"kind":0,"message":{"id":"TS377173","description":"`Effect.isSuccess` expresses this check more directly than `Effect.match` folding to complementary boolean literals."},"rule":"effecttsgo/match-boolean-to-is-success"}
+m 80bb3c {"kind":0,"message":{"id":"TS377174","description":"`Effect.isFailure` expresses this check more directly than `Effect.match` folding to complementary boolean literals."},"rule":"effecttsgo/match-boolean-to-is-success"}
+m 970d7f {"kind":0,"message":{"id":"TS377126","description":"`Effect.mapBoth` expresses these failure and success transformations more directly than `Effect.matchEffect`."},"rule":"effecttsgo/match-effect-to-map-both"}
+m cd8c35 {"kind":0,"message":{"id":"TS377125","description":"`Effect.matchCause` expresses this non-effectful fold more directly than `Effect.matchCauseEffect` with `Effect.succeed` handlers."},"rule":"effecttsgo/match-effect-to-match"}
+m 6a3440 {"kind":0,"message":{"id":"TS377125","description":"`Effect.match` expresses this non-effectful fold more directly than `Effect.matchEffect` with `Effect.succeed` handlers."},"rule":"effecttsgo/match-effect-to-match"}
+m 999b1b {"kind":0,"message":{"id":"TS377175","description":"`Effect.option` reifies the outcome directly; these `Effect.map/catch` handlers only wrap the value and the error."},"rule":"effecttsgo/match-to-result-or-option"}
+m 3c02c3 {"kind":0,"message":{"id":"TS377175","description":"`Effect.option` reifies the outcome directly; these `Effect.match` handlers only wrap the value and the error."},"rule":"effecttsgo/match-to-result-or-option"}
+m c0ee01 {"kind":0,"message":{"id":"TS377175","description":"`Effect.result` reifies the outcome directly; these `Effect.match` handlers only wrap the value and the error."},"rule":"effecttsgo/match-to-result-or-option"}
+m cf08fe {"kind":0,"message":{"id":"TS377004","description":"This Effect requires a service that is missing from the expected Effect context: `A | B`."},"rule":"effecttsgo/missing-effect-context"}
+m cd72b0 {"kind":0,"message":{"id":"TS377004","description":"This Effect requires a service that is missing from the expected Effect context: `A`."},"rule":"effecttsgo/missing-effect-context"}
+m 0c8c06 {"kind":0,"message":{"id":"TS377004","description":"This Effect requires a service that is missing from the expected Effect context: `B`."},"rule":"effecttsgo/missing-effect-context"}
+m 269b2a {"kind":0,"message":{"id":"TS377004","description":"This Effect requires a service that is missing from the expected Effect context: `Files`."},"rule":"effecttsgo/missing-effect-context"}
+m c3a872 {"kind":0,"message":{"id":"TS377004","description":"This Effect requires a service that is missing from the expected Effect context: `Store`."},"rule":"effecttsgo/missing-effect-context"}
+m 83ec93 {"kind":0,"message":{"id":"TS377003","description":"Missing errors Closed in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m abde6b {"kind":0,"message":{"id":"TS377003","description":"Missing errors Closed | Late in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m 2efcb4 {"kind":0,"message":{"id":"TS377003","description":"Missing errors Late in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m 5aefcd {"kind":0,"message":{"id":"TS377003","description":"Missing errors \"boom\" in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m ded1f9 {"kind":0,"message":{"id":"TS377039","description":"Service 'Db' is required but not provided by dependencies."},"rule":"effecttsgo/missing-effect-service-dependency"}
+m 233090 {"kind":0,"message":{"id":"TS377039","description":"Service 'Net' is required but not provided by dependencies."},"rule":"effecttsgo/missing-effect-service-dependency"}
+m dfdb95 {"kind":0,"message":{"id":"TS377039","description":"Service 'Scope' is required but not provided by dependencies."},"rule":"effecttsgo/missing-effect-service-dependency"}
+m ff12d5 {"kind":0,"message":{"id":"TS377034","description":"Missing 'B' in the expected Layer context."},"rule":"effecttsgo/missing-layer-context"}
+m 361bfa {"kind":0,"message":{"id":"TS377034","description":"Missing 'Scope' in the expected Layer context."},"rule":"effecttsgo/missing-layer-context"}
+m 9ea908 {"kind":0,"message":{"id":"TS377006","description":"This Effect never succeeds; using `return yield*` preserves a definitive generator exit point for type narrowing and tooling support."},"rule":"effecttsgo/missing-return-yield-star"}
+m 4cdb14 {"kind":0,"message":{"id":"TS377008","description":"This uses `yield` for an `Effect` value. `yield*` is the Effect-aware form in this context."},"rule":"effecttsgo/missing-star-in-yield-effect-gen"}
+m 126045 {"kind":0,"message":{"id":"TS377092","description":"These 2 consecutive `catchTag` transformations can be collapsed into a single `catchTags` call."},"rule":"effecttsgo/multiple-catch-tag"}
+m a028bd {"kind":0,"message":{"id":"TS377092","description":"These 3 consecutive `catchTag` transformations can be collapsed into a single `catchTags` call."},"rule":"effecttsgo/multiple-catch-tag"}
+m f5a122 {"kind":0,"message":{"id":"TS377033","description":"This expression chains multiple `Effect.provide` calls. Providing Layers in multiple calls in a chain can break service lifecycle behavior compared with a single combined provide with merged layers."},"rule":"effecttsgo/multiple-effect-provide"}
+m 95cf22 {"kind":0,"message":{"id":"TS377083","description":"This `yield*` is applied to a nested `Effect.gen(...)` that can be inlined in the parent Effect generator context."},"rule":"effecttsgo/nested-effect-gen-yield"}
+m b5a76a {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `child_process` module, the corresponding Effect API is `ChildProcess` from `effect/process`."},"rule":"effecttsgo/node-builtin-import"}
+m f37f51 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `crypto` module, the corresponding Effect API is `crypto` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 59a7e8 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `fs` module, the corresponding Effect API is `FileSystem` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 6a0aaf {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `path` module, the corresponding Effect API is `Path` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m f5c407 {"kind":0,"message":{"id":"TS377048","description":"`Effect.Service` is declared with a primitive service type. `Effect.Service` models object-shaped services; primitive values use `Context.Tag` or `Effect.Tag` directly."},"rule":"effecttsgo/non-object-effect-service-type"}
+m 4fa083 {"kind":0,"message":{"id":"TS377129","description":"This module reference imports `@effect/match/Match`, which is obsolete in Effect v4. In Effect v4, pattern matching is provided directly by `Match` from `effect` (or `effect/Match`)."},"rule":"effecttsgo/obsolete-match-import"}
+m c12d4a {"kind":0,"message":{"id":"TS377129","description":"This module reference imports `@effect/match`, which is obsolete in Effect v4. In Effect v4, pattern matching is provided directly by `Match` from `effect` (or `effect/Match`)."},"rule":"effecttsgo/obsolete-match-import"}
+m c05994 {"kind":0,"message":{"id":"TS377128","description":"This module reference imports `@effect/schema/Schema`, which is obsolete in Effect v4. In Effect v4, Schema is provided directly by `Schema` from `effect` (or `effect/Schema`)."},"rule":"effecttsgo/obsolete-schema-import"}
+m 8b01a0 {"kind":0,"message":{"id":"TS377128","description":"This module reference imports `@effect/schema`, which is obsolete in Effect v4. In Effect v4, Schema is provided directly by `Schema` from `effect` (or `effect/Schema`)."},"rule":"effecttsgo/obsolete-schema-import"}
+m 74c1c6 {"kind":0,"message":{"id":"TS377184","description":"Effect.onError expresses this failure-only Effect.onExit callback more directly."},"rule":"effecttsgo/on-exit-failure-to-on-error"}
+m 90761c {"kind":0,"message":{"id":"TS377118","description":"`Effect.fromOption` expresses this Option-to-Effect conversion more directly than `Option.match` or an Option tag conditional."},"rule":"effecttsgo/option-match-to-from-option"}
+m 3eb41b {"kind":0,"message":{"id":"TS377052","description":"This project targets Effect v4, but this code uses the Effect v3 API `catchAll`. The referenced API belongs to the v3 surface rather than the configured v4 surface. Renamed to catch."},"rule":"effecttsgo/outdated-api"}
+m 7a36c7 {"kind":0,"message":{"id":"TS377052","description":"This project targets Effect v4, but this code uses the Effect v3 API `either`. The referenced API belongs to the v3 surface rather than the configured v4 surface. Renamed to result. Note: returns Result.Result<A, E> instead of Either<E, A>. Use the Result module to work with the result."},"rule":"effecttsgo/outdated-api"}
+m a5597c {"kind":0,"message":{"id":"TS377052","description":"This project targets Effect v4, but this code uses the Effect v3 API `fork`. The referenced API belongs to the v3 surface rather than the configured v4 surface. Renamed to forkChild."},"rule":"effecttsgo/outdated-api"}
+m 6eea7a {"kind":0,"message":{"id":"TS377052","description":"This project targets Effect v4, but this code uses the Effect v3 API `runtime`. The referenced API belongs to the v3 surface rather than the configured v4 surface. Runtime has been removed in Effect v4. Use Effect.context to grab services and then run using Effect.runPromiseWith."},"rule":"effecttsgo/outdated-api"}
+m b6b701 {"kind":0,"message":{"id":"TS377053","description":"This project targets Effect v4, but this code uses Effect v3 APIs. The referenced API belongs to the v3 surface rather than the configured v4 surface."},"rule":"effecttsgo/outdated-api"}
+m 67f0a4 {"kind":0,"message":{"id":"TS377044","description":"This Schema subclass defines its own constructor. For Schema classes, constructor overrides break decoding behavior for the class shape. Custom construction can be expressed through a static `new` method instead."},"rule":"effecttsgo/overridden-schema-constructor"}
+m 0a2330 {"kind":0,"message":{"id":"TS377146","description":"'Context' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import type * as Context from \"effect/Context\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m b57d19 {"kind":0,"message":{"id":"TS377146","description":"'Effect' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import * as Effect from \"effect/Effect\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 2e41c1 {"kind":0,"message":{"id":"TS377146","description":"'Effect' is imported by name from 'effect/Effect', but namespaceImportPackages expects a namespace import. Use 'import * as Effect from \"effect/Effect\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 0e3b93 {"kind":0,"message":{"id":"TS377146","description":"'Effect' is imported by name from 'effect/Effect', but namespaceImportPackages expects a namespace import. Use 'import type * as Effect from \"effect/Effect\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 17cbc0 {"kind":0,"message":{"id":"TS377146","description":"'Layer' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import * as L from \"effect/Layer\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 31cb50 {"kind":0,"message":{"id":"TS377146","description":"'Layer' is imported by name from 'effect/Layer', but namespaceImportPackages expects a namespace import. Use 'import * as Layer from \"effect/Layer\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m d841cb {"kind":0,"message":{"id":"TS377146","description":"'Option' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import type * as OptionValue from \"effect/Option\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 586845 {"kind":0,"message":{"id":"TS377146","description":"'Scope' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import type * as Scope from \"effect/Scope\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 02b9be {"kind":0,"message":{"id":"TS377146","description":"'TaggedError' is imported by name from 'effect/Data', but namespaceImportPackages expects a namespace import. Use 'import * as Data from \"effect/Data\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 723953 {"kind":0,"message":{"id":"TS377146","description":"'identity' is imported by name from 'effect/Function', but namespaceImportPackages expects a namespace import. Use 'import * as Function from \"effect/Function\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 04ba10 {"kind":0,"message":{"id":"TS377146","description":"'pipe' is imported by name from 'effect/Function', but namespaceImportPackages expects a namespace import. Use 'import * as Function from \"effect/Function\"' instead."},"rule":"effecttsgo/prefer-namespace-import"}
+m 11e46a {"kind":0,"message":{"id":"TS377139","description":"Prefer `Schema.TaggedError` over `Data.TaggedError` for an explicit schema contract."},"rule":"effecttsgo/prefer-schema-tagged-error"}
+m b38b35 {"kind":0,"message":{"id":"TS377104","description":"Do not use `Schema.Codec.Encoded<typeof X>`. Use `typeof X.Encoded` instead."},"rule":"effecttsgo/prefer-schema-type-property"}
+m 21ca75 {"kind":0,"message":{"id":"TS377104","description":"Do not use `Schema.Schema.Type<typeof X>`. Use `typeof X.Type` instead."},"rule":"effecttsgo/prefer-schema-type-property"}
+m 05b1b3 {"kind":0,"message":{"id":"TS377117","description":"`Effect.succeedNone` expresses this Option success value directly."},"rule":"effecttsgo/prefer-succeed-some-or-none"}
+m 06fe65 {"kind":0,"message":{"id":"TS377117","description":"`Effect.succeedSome` expresses this Option success value directly."},"rule":"effecttsgo/prefer-succeed-some-or-none"}
+m e43d7f {"kind":0,"message":{"id":"TS377112","description":"This input is already assignable to the schema's Encoded type. Use `decodeEffect` to preserve compile-time type checking instead of discarding the input type through `decodeUnknownEffect`."},"rule":"effecttsgo/prefer-typed-schema-decoder"}
+m 8b6345 {"kind":0,"message":{"id":"TS377112","description":"This input is already assignable to the schema's Encoded type. Use `decodeExit` to preserve compile-time type checking instead of discarding the input type through `decodeUnknownExit`."},"rule":"effecttsgo/prefer-typed-schema-decoder"}
+m b1d2c5 {"kind":0,"message":{"id":"TS377112","description":"This input is already assignable to the schema's Encoded type. Use `decodeOption` to preserve compile-time type checking instead of discarding the input type through `decodeUnknownOption`."},"rule":"effecttsgo/prefer-typed-schema-decoder"}
+m 788d1b {"kind":0,"message":{"id":"TS377112","description":"This input is already assignable to the schema's Encoded type. Use `decodeSync` to preserve compile-time type checking instead of discarding the input type through `decodeUnknownSync`."},"rule":"effecttsgo/prefer-typed-schema-decoder"}
+m ee11ad {"kind":0,"message":{"id":"TS377109","description":"`Effect.runSync(Deferred.make(...))` starts a fiber to run a pure constructor. Use the synchronous variant `Deferred.makeUnsafe(...)` instead."},"rule":"effecttsgo/prefer-unsafe-constructor"}
+m dd3e4c {"kind":0,"message":{"id":"TS377109","description":"`Effect.runSync(Scope.make(...))` starts a fiber to run a pure constructor. Use the synchronous variant `Scope.makeUnsafe(...)` instead."},"rule":"effecttsgo/prefer-unsafe-constructor"}
+m 62f041 {"kind":0,"message":{"id":"TS377077","description":"This Effect code reads from `process.env`, environment configuration in Effect code is represented through `Config` from Effect."},"rule":"effecttsgo/process-env-in-effect"}
+m 67f83a {"kind":0,"message":{"id":"TS377198","description":"`Promise.allSettled` starts every promise at once with no concurrency bound, and they keep running when the fiber is interrupted. Use `Effect.all(..., { mode: \"result\" })` with a concurrency option instead."},"rule":"effecttsgo/promise-all-in-effect"}
+m d9a058 {"kind":0,"message":{"id":"TS377198","description":"`Promise.all` starts every promise at once with no concurrency bound, and they keep running when the fiber is interrupted. Use `Effect.forEach` with a concurrency option instead."},"rule":"effecttsgo/promise-all-in-effect"}
+m 595664 {"kind":0,"message":{"id":"TS377108","description":"The Effect success channel contains a Promise that is not awaited. Use Effect.promise or Effect.tryPromise to represent async work."},"rule":"effecttsgo/promise-in-effect-success"}
+m e1b011 {"kind":0,"message":{"id":"TS377212","description":"This Effect code races promises with `Promise.any`; the losing promises keep running and are not interrupted. Use `Effect.raceAll` over Effect values instead."},"rule":"effecttsgo/promise-race-in-effect"}
+m 601677 {"kind":0,"message":{"id":"TS377212","description":"This Effect code races promises with `Promise.race`; the losing promises keep running and are not interrupted. Use `Effect.raceAllFirst` over Effect values instead."},"rule":"effecttsgo/promise-race-in-effect"}
+m e06b41 {"kind":0,"message":{"id":"TS377124","description":"`Effect.provideServiceEffect` provides this inline single-service layer directly."},"rule":"effecttsgo/provide-layer-succeed-to-provide-service"}
+m ce4601 {"kind":0,"message":{"id":"TS377124","description":"`Effect.provideService` provides this inline single-service layer directly."},"rule":"effecttsgo/provide-layer-succeed-to-provide-service"}
+m 2a543d {"kind":0,"message":{"id":"TS377121","description":"This Effect first-completion race has exactly one sleep- or delay-based timer arm. `Effect.timeoutOrElse` expresses the timeout and fallback directly."},"rule":"effecttsgo/race-first-with-sleep-to-timeout"}
+m 386540 {"kind":0,"message":{"id":"TS377088","description":"This generator applies the same inline `Effect.mapError(...)` to every yielded effect. Keep that `Effect.mapError(...)` inline and hoist it once to the generator result: `Effect.gen(...).pipe(Effect.mapError(...))`, or `Effect.fn(function*(){ ... }, Effect.mapError(...))`."},"rule":"effecttsgo/redundant-map-error"}
+m fb2a97 {"kind":0,"message":{"id":"TS377096","description":"This generator applies `Effect.orDie` to every yielded effect. Hoist it once to the generator result: `Effect.gen(...).pipe(Effect.orDie)`, or `Effect.fn(function*(){ ... }, Effect.orDie)`."},"rule":"effecttsgo/redundant-or-die"}
+m c7df46 {"kind":0,"message":{"id":"TS377045","description":"Identifier 'Missing' is redundant since it equals the _tag value."},"rule":"effecttsgo/redundant-schema-tag-identifier"}
+m b75717 {"kind":0,"message":{"id":"TS377045","description":"Identifier 'Point' is redundant since it equals the _tag value."},"rule":"effecttsgo/redundant-schema-tag-identifier"}
+m e4e5e3 {"kind":0,"message":{"id":"TS377165","description":"`Effect.fromResult` expresses this Result-to-Effect conversion more directly than `Result.match` or a Result guard conditional."},"rule":"effecttsgo/result-match-to-from-result"}
+m 68558d {"kind":0,"message":{"id":"TS377074","description":"`Effect.runFork` is called inside an Effect with a separate services invocation. In this context, child Effects run with the surrounding services, which can be accessed through `Effect.context` and `Effect.runForkWith`."},"rule":"effecttsgo/run-effect-inside-effect"}
+m 9556f9 {"kind":0,"message":{"id":"TS377074","description":"`Effect.runPromise` is called inside an Effect with a separate services invocation. In this context, child Effects run with the surrounding services, which can be accessed through `Effect.context` and `Effect.runPromiseWith`."},"rule":"effecttsgo/run-effect-inside-effect"}
+m 0e8eb2 {"kind":0,"message":{"id":"TS377074","description":"`Effect.runSync` is called inside an Effect with a separate services invocation. In this context, child Effects run with the surrounding services, which can be accessed through `Effect.context` and `Effect.runSyncWith`."},"rule":"effecttsgo/run-effect-inside-effect"}
+m 8e8157 {"kind":0,"message":{"id":"TS377123","description":"`Effect.runPromise` of `Effect.exit` re-implements `Effect.runPromiseExit`. Use the dedicated Exit runner directly."},"rule":"effecttsgo/run-of-exit-to-run-exit"}
+m 89c964 {"kind":0,"message":{"id":"TS377149","description":"This object literal is checked as an instance of Schema class 'Point' but has no class prototype. instanceof checks, methods, and Schema encoding can fail. Use 'Point.make(...)' or 'new Point(...)' instead."},"rule":"effecttsgo/schema-class-object-literal"}
+m c684d9 {"kind":0,"message":{"id":"TS377149","description":"This object literal is checked as an instance of Schema class 'User' but has no class prototype. instanceof checks, methods, and Schema encoding can fail. Use 'User.make(...)' or 'new User(...)' instead."},"rule":"effecttsgo/schema-class-object-literal"}
+m f5ec9f {"kind":0,"message":{"id":"TS377106","description":"Schema literal values must be finite numbers; `-Infinity` throws during schema construction. Use a finite literal or model non-finite values with a refined Schema.Number."},"rule":"effecttsgo/schema-literal-non-finite"}
+m ba7ad3 {"kind":0,"message":{"id":"TS377106","description":"Schema literal values must be finite numbers; `1 / 0` throws during schema construction. Use a finite literal or model non-finite values with a refined Schema.Number."},"rule":"effecttsgo/schema-literal-non-finite"}
+m 40a1b3 {"kind":0,"message":{"id":"TS377106","description":"Schema literal values must be finite numbers; `NaN` throws during schema construction. Use a finite literal or model non-finite values with a refined Schema.Number."},"rule":"effecttsgo/schema-literal-non-finite"}
+m b5077d {"kind":0,"message":{"id":"TS377106","description":"Schema literal values must be finite numbers; `Number.POSITIVE_INFINITY` throws during schema construction. Use a finite literal or model non-finite values with a refined Schema.Number."},"rule":"effecttsgo/schema-literal-non-finite"}
+m 751f40 {"kind":0,"message":{"id":"TS377102","description":"Classes extending `Schema.Opaque` must not declare instance members."},"rule":"effecttsgo/schema-opaque-instance-member"}
+m 95efcf {"kind":0,"message":{"id":"TS377036","description":"This `Schema.Struct` includes a `_tag` field. `Schema.TaggedStruct` is the tagged-struct form for this pattern and makes the tag optional in the constructor."},"rule":"effecttsgo/schema-struct-with-tag"}
+m a25983 {"kind":0,"message":{"id":"TS377037","description":"`Schema.decodeUnknownSync` is used inside an Effect generator. `Schema.decodeUnknownEffect` preserves the typed Effect error channel for this operation without throwing."},"rule":"effecttsgo/schema-sync-in-effect"}
+m 359d57 {"kind":0,"message":{"id":"TS377037","description":"`Schema.encodeSync` is used inside an Effect generator. `Schema.encodeEffect` preserves the typed Effect error channel for this operation without throwing."},"rule":"effecttsgo/schema-sync-in-effect"}
+m 27d079 {"kind":0,"message":{"id":"TS377037","description":"`Schema.encodeUnknownSync` is used inside an Effect generator. `Schema.encodeUnknownEffect` preserves the typed Effect error channel for this operation without throwing."},"rule":"effecttsgo/schema-sync-in-effect"}
+m 613d5f {"kind":0,"message":{"id":"TS377031","description":"This layer construction leaves `Scope` in the requirement set. The scoped API removes `Scope` from the resulting requirements."},"rule":"effecttsgo/scope-in-layer-effect"}
+m a9b0ba {"kind":0,"message":{"id":"TS377163","description":"`Effect.failSync` builds this error lazily directly instead of wrapping `Effect.fail` in `Effect.suspend`."},"rule":"effecttsgo/suspend-fail-to-fail-sync"}
+m aa1799 {"kind":0,"message":{"id":"TS377103","description":"`Effect.succeed` expresses this constant value more directly than `Effect.sync`."},"rule":"effecttsgo/sync-to-succeed"}
+m fb8a93 {"kind":0,"message":{"id":"TS377127","description":"Use `Effect.timeoutOption` to handle this timeout directly."},"rule":"effecttsgo/timeout-catch-tag-to-timeout-or-else"}
+m 84939e {"kind":0,"message":{"id":"TS377127","description":"Use `Effect.timeoutOrElse` to handle this timeout directly."},"rule":"effecttsgo/timeout-catch-tag-to-timeout-or-else"}
+m af11e1 {"kind":0,"message":{"id":"TS377012","description":"This Effect generator contains `try/catch`; in this context, error handling is expressed with Effect APIs such as Effect.try, Effect.tryPromise, Effect.catch, Effect.catchTag)."},"rule":"effecttsgo/try-catch-in-effect-gen"}
+m a61027 {"kind":0,"message":{"id":"TS377021","description":"The `catch` callback in `Effect.tryPromise` returns `unknown`, so the Effect error type stays untyped. A specific typed error preserves error-channel information, for example by narrowing the value or wrapping it in `Data.TaggedError`."},"rule":"effecttsgo/unknown-in-effect-catch"}
+m 7a8464 {"kind":0,"message":{"id":"TS377021","description":"The `catch` callback in `Effect.try` returns `unknown`, so the Effect error type stays untyped. A specific typed error preserves error-channel information, for example by narrowing the value or wrapping it in `Data.TaggedError`."},"rule":"effecttsgo/unknown-in-effect-catch"}
+m 85fe5f {"kind":0,"message":{"id":"TS377017","description":"This Effect.gen contains a single return statement."},"rule":"effecttsgo/unnecessary-effect-gen"}
+m 8b61b9 {"kind":0,"message":{"id":"TS377019","description":"This `yield* Effect.fail(...)` passes a yieldable error value. `yield*` represents that value directly without wrapping it in `Effect.fail`."},"rule":"effecttsgo/unnecessary-fail-yieldable-error"}
+m 4a7ab3 {"kind":0,"message":{"id":"TS377013","description":"This pipe call contains no arguments."},"rule":"effecttsgo/unnecessary-pipe"}
+m eb7e05 {"kind":0,"message":{"id":"TS377015","description":"This expression contains chained `pipe` calls that can be simplified to a single `pipe` call."},"rule":"effecttsgo/unnecessary-pipe-chain"}
+m 8e0161 {"kind":0,"message":{"id":"TS377090","description":"This `typeof ... .Type` query can be replaced with `User`."},"rule":"effecttsgo/unnecessary-typeof-type"}
+m caa1a1 {"kind":0,"message":{"id":"TS377090","description":"This `typeof ... .Type` query can be replaced with `Wire.Port`."},"rule":"effecttsgo/unnecessary-typeof-type"}
+m a12e89 {"kind":0,"message":{"id":"TS377075","description":"This type assertion unsafely narrows the error or requirements channels."},"rule":"effecttsgo/unsafe-effect-type-assertion"}
+m 26de54 {"kind":0,"message":{"id":"noArrayDelete","description":"Using the `delete` operator with an array expression is unsafe."},"rule":"no-array-delete"}
+m 6f353d {"kind":0,"message":{"id":"forInViolation","description":"For-in loops over arrays skips holes, returns indices as strings, and may visit the prototype chain or other enumerable properties.","help":"Use a more robust iteration method such as for-of or array.forEach instead."},"rule":"no-for-in-array"}
+m 6183b3 {"kind":0,"message":{"id":"noUnnecessaryTemplateExpression","description":"Template literal expression is unnecessary and can be simplified."},"rule":"no-unnecessary-template-expression"}
+m 21a54f {"kind":0,"message":{"id":"unsafeEnumAccess","description":"The computed key used here does not have a shared enum type with the expected enum 'Mode'."},"rule":"no-unsafe-enum-assignment"}
+m 210614 {"kind":0,"message":{"id":"unsafeEnumArgument","description":"The argument passed here does not have a shared enum type with the expected enum 'Mode'."},"rule":"no-unsafe-enum-assignment"}
+m 6d9a5d {"kind":0,"message":{"id":"unsafeEnumArgument","description":"The argument passed here does not have a shared enum type with the expected enum 'Size'."},"rule":"no-unsafe-enum-assignment"}
+m d54b73 {"kind":0,"message":{"id":"unsafeEnumAssertion","description":"The value asserted here does not have a shared enum type with the expected enum 'Color'."},"rule":"no-unsafe-enum-assignment"}
+m 7664c1 {"kind":0,"message":{"id":"unsafeEnumAssertion","description":"The value asserted here does not have a shared enum type with the expected enum 'Kind'."},"rule":"no-unsafe-enum-assignment"}
+m 1e828d {"kind":0,"message":{"id":"unsafeEnumAssertion","description":"The value asserted here does not have a shared enum type with the expected enum 'Mode'."},"rule":"no-unsafe-enum-assignment"}
+m af5627 {"kind":0,"message":{"id":"unsafeEnumAssignment","description":"The value assigned here does not have a shared enum type with the expected enum 'Kind'."},"rule":"no-unsafe-enum-assignment"}
+m 991b6e {"kind":0,"message":{"id":"unsafeEnumAssignment","description":"The value assigned here does not have a shared enum type with the expected enum 'Mode'."},"rule":"no-unsafe-enum-assignment"}
+m 272f7c {"kind":0,"message":{"id":"unsafeEnumAssignment","description":"The value assigned here does not have a shared enum type with the expected enum 'Size'."},"rule":"no-unsafe-enum-assignment"}
+m 3ed8a6 {"kind":0,"message":{"id":"unsafeEnumMutation","description":"This mutation can produce a value outside of the expected enum 'Mode'."},"rule":"no-unsafe-enum-assignment"}
+m 5944cb {"kind":0,"message":{"id":"unsafeEnumReturn","description":"The value returned here does not have a shared enum type with the expected enum 'Mode'."},"rule":"no-unsafe-enum-assignment"}
+m dda5d7 {"kind":0,"message":{"id":"mismatchedCase","description":"The case statement does not have a shared enum type with the switch predicate.","help":"Compare against a member of the same enum as the switch value, or normalize both sides to the same primitive representation first."},"rule":"no-unsafe-enum-comparison"}
+m e48b36 {"kind":0,"message":{"id":"mismatchedCondition","description":"The two values in this comparison do not have a shared enum type.","help":"Compare enum values to members of the same enum, or convert both sides to the same primitive type before comparing them."},"rule":"no-unsafe-enum-comparison"}
+m 7df787 {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is Date instead."},"rule":"no-unsafe-unary-minus"}
+m f8c8eb {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is \"a\" instead."},"rule":"no-unsafe-unary-minus"}
+m 236e57 {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is \"ä1\" instead."},"rule":"no-unsafe-unary-minus"}
+m fa78c4 {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is false instead."},"rule":"no-unsafe-unary-minus"}
+m 43b014 {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is number[] instead."},"rule":"no-unsafe-unary-minus"}
+m c5ad38 {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is string instead."},"rule":"no-unsafe-unary-minus"}
+m 0e8b3c {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is {} instead."},"rule":"no-unsafe-unary-minus"}
+m 6c3f70 {"kind":0,"message":{"id":"noStrictNullCheck","description":"This rule requires the `strictNullChecks` compiler option to be turned on to function correctly."},"rule":"no-useless-default-assignment"}
+m 5dfc6a {"kind":0,"message":{"id":"preferOptionalSyntax","description":"Using `= undefined` to make a parameter optional adds unnecessary runtime logic."},"rule":"no-useless-default-assignment"}
+m 42d688 {"kind":0,"message":{"id":"uselessDefaultAssignment","description":"Default value is useless because the parameter has type `number` (not nullish). This default assignment will never be used.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+m e12f36 {"kind":0,"message":{"id":"uselessDefaultAssignment","description":"Default value is useless because the parameter has type `string` (not nullish). This default assignment will never be used.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+m 9d2149 {"kind":0,"message":{"id":"uselessDefaultAssignment","description":"Default value is useless because the property has type `number` (not nullish). This default assignment will never be used.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+m 802da9 {"kind":0,"message":{"id":"uselessDefaultAssignment","description":"Default value is useless because the property has type `string` (not nullish). This default assignment will never be used.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+m a2aed4 {"kind":0,"message":{"id":"uselessDefaultAssignment","description":"Default value is useless because the property is not nullish. This default assignment will never be used.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+m 735660 {"kind":0,"message":{"id":"uselessUndefined","description":"Default value is useless because it is undefined. Optional parameters are already undefined by default.","help":"Remove the default assignment"},"rule":"no-useless-default-assignment"}
+m 957155 {"kind":1,"message":{"id":"tsconfig-error","description":"Invalid tsconfig","help":"Argument for '--target' option must be: 'es6', 'es2015', 'es2016', 'es2017', 'es2018', 'es2019', 'es2020', 'es2021', 'es2022', 'es2023', 'es2024', 'es2025', 'es2026', 'esnext'."}}
+m 105b2e {"kind":1,"message":{"id":"tsconfig-error","description":"Invalid tsconfig","help":"Option 'module' must be set to 'NodeNext' when option 'moduleResolution' is set to 'NodeNext'."}}
+m e974a4 {"kind":1,"message":{"id":"tsconfig-error","description":"Invalid tsconfig","help":"Unknown compiler option 'nope'."}}
+apps/server/src/lint-seeds/abort-controller-in-effect.bad1.ts
+  171-192 a3315f
+apps/server/src/lint-seeds/acquire-release-disposable.bad1.ts
+  117-138 3106a8
+apps/server/src/lint-seeds/all-of-map-to-for-each.bad1.ts
+  172-182 bdc8b9
+apps/server/src/lint-seeds/any-unknown-in-error-context.bad1.ts
+  112-117 4fd935
+apps/server/src/lint-seeds/catch-all-tag-dispatch-to-catch-tag.bad1.ts
+  448-460 629c72
+apps/server/src/lint-seeds/catch-all-to-map-error.bad1.ts
+  259-271 eecf96
+apps/server/src/lint-seeds/catch-chain-to-first-success-of.bad1.ts
+  281-293 7a6695
+apps/server/src/lint-seeds/catch-conditional-refail-to-catch-if.bad1.ts
+  339-351 f97498
+  364-388 1a95a6
+apps/server/src/lint-seeds/catch-die-to-or-die.bad1.ts
+  148-160 414fec
+apps/server/src/lint-seeds/catch-if-tag-to-catch-tag.bad1.ts
+  314-328 9234eb
+apps/server/src/lint-seeds/catch-refail-to-tap-error.bad1.ts
+  162-174 03f018
+apps/server/src/lint-seeds/catch-tag-to-catch-reason.bad1.ts
+  442-457 f09ad8
+apps/server/src/lint-seeds/catch-to-ignore.bad1.ts
+  123-135 c1ef93
+apps/server/src/lint-seeds/catch-to-or-else-succeed.bad1.ts
+  129-141 8e8b2f
+apps/server/src/lint-seeds/catch-unfailable-effect.bad1.ts
+  161-173 ac4065
+apps/server/src/lint-seeds/class-self-mismatch.bad1.ts
+  86-91 e99d19
+  119-126 789467
+  200-207 d6ba2c
+apps/server/src/lint-seeds/class-self-mismatch.ok1.ts
+  160-167 3ae31e
+apps/server/src/lint-seeds/comment-crlf-and-bom.any1.ts
+  96-106 eb81dc
+  122-127 2d08e2
+apps/server/src/lint-seeds/comment-disable-line.any1.ts
+  88-98 eb81dc
+  126-136 eb81dc
+  332-338 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":339,"end":343}}]}
+  380-397 4746c7
+  466-472 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":473,"end":477}}]}
+apps/server/src/lint-seeds/comment-effect-section.any1.ts
+  41-73 0b64f9
+  161-171 eb81dc
+  227-256 0b64f9
+  348-370 0b64f9
+apps/server/src/lint-seeds/comment-effect-skip-file.any1.ts
+  161-187 0b64f9
+apps/server/src/lint-seeds/comment-expect-error-on-finding.any1.ts
+  122-141 32fc8d
+  142-211 0b64f9
+  227-267 0b64f9
+  302-307 5aefcd
+  363-382 32fc8d
+  383-389 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":390,"end":394}}]}
+apps/server/src/lint-seeds/comment-hashbang.any1.mjs
+  40-46 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":47,"end":51}}]}
+  77-81 f8c8eb
+apps/server/src/lint-seeds/comment-type-and-finding.any1.ts
+  239-243 2efcb4
+  239-243 a71ee9
+  278-282 d29450
+  289-293 af44f5
+  294-304 eb81dc
+  320-324 2d08e2
+  336-342 6183b3
+  345-351 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":352,"end":356}}]}
+  357-360 eb135b
+  376-381 d99a7e
+  392-396 f8c8eb
+  436-449 6e2940
+  447-448 033e04
+apps/server/src/lint-seeds/crypto-random-uuid-in-effect.bad1.ts
+  77-96 75dfb5
+apps/server/src/lint-seeds/crypto-random-uuid-in-effect.ok1.ts
+  24-43 b39ce1
+apps/server/src/lint-seeds/crypto-random-uuid.bad1.ts
+  24-43 b39ce1
+apps/server/src/lint-seeds/deterministic-keys.bad1.ts
+  119-134 3013a8
+apps/server/src/lint-seeds/effect-fn-iife.bad1.ts
+  61-136 2f96fa
+apps/server/src/lint-seeds/effect-fn-implicit-any.bad1.ts
+  90-92 abe11b
+apps/server/src/lint-seeds/effect-fn-opportunity.bad1.ts
+  113-117 b40479
+apps/server/src/lint-seeds/effect-gen-uses-adapter.bad1.ts
+  60-127 ac7252
+  71-79 4401b6
+  82-83 2db5ae
+  82-83 79178c
+apps/server/src/lint-seeds/effect-in-failure.bad1.ts
+  97-172 fe1b52
+apps/server/src/lint-seeds/effect-in-void-success.bad1.ts
+  54-60 477407
+apps/server/src/lint-seeds/effect-map-flatten.bad1.ts
+  173-187 5d23df
+apps/server/src/lint-seeds/effect-map-void.bad1.ts
+  115-125 86f18e
+apps/server/src/lint-seeds/effect-map-void.ok1.ts
+  115-125 ddc5c8
+apps/server/src/lint-seeds/effect-sleep-zero-to-yield-now.bad1.ts
+  62-74 53edd7
+apps/server/src/lint-seeds/effect-succeed-with-undefined.bad1.ts
+  64-78 2014b9
+apps/server/src/lint-seeds/effect-succeed-with-void.bad1.ts
+  64-78 03b602
+apps/server/src/lint-seeds/effect-try-without-catch.bad1.ts
+  95-105 aaf521
+apps/server/src/lint-seeds/error-payload-shadows-name.bad1.ts
+  50-57 11e46a
+  105-109 305d50
+apps/server/src/lint-seeds/extends-native-error.bad1.ts
+  13-19 6f7020
+apps/server/src/lint-seeds/fail-cause-to-constructor.bad1.ts
+  103-119 f3d968
+apps/server/src/lint-seeds/flat-map-conditional-to-filter-or-fail.bad1.ts
+  121-135 c182c9
+apps/server/src/lint-seeds/flat-map-identity-to-flatten.bad1.ts
+  133-147 467026
+apps/server/src/lint-seeds/flat-map-ignored-param-to-and-then.bad1.ts
+  157-171 ce539e
+apps/server/src/lint-seeds/flat-map-map-to-zip-with.bad1.ts
+  190-204 ba8b7e
+apps/server/src/lint-seeds/flat-map-provide-service-to-provide-service-effect.bad1.ts
+  170-177 89e55d
+  324-338 3971db
+apps/server/src/lint-seeds/flat-map-provide-service-to-provide-service-effect.ok1.ts
+  170-177 c88a40
+apps/server/src/lint-seeds/flat-map-to-map.bad1.ts
+  115-129 9481fd
+apps/server/src/lint-seeds/flat-map-to-tap.bad1.ts
+  248-262 f86559
+apps/server/src/lint-seeds/floating-effect-in-vitest.bad1.test.ts
+  103-114 96bb77
+apps/server/src/lint-seeds/floating-effect.bad1.ts
+  41-64 0b64f9
+apps/server/src/lint-seeds/for-loop-push-to-for-each.bad1.ts
+  226-288 3c0d0c
+apps/server/src/lint-seeds/global-console-in-effect.bad1.ts
+  118-137 0ff390
+apps/server/src/lint-seeds/global-console-in-effect.ok1.ts
+  29-51 4746c7
+apps/server/src/lint-seeds/global-console.bad1.ts
+  41-58 4746c7
+  62-91 e70a51
+apps/server/src/lint-seeds/global-date-in-effect.bad1.ts
+  78-88 ef1f96
+apps/server/src/lint-seeds/global-date.bad1.ts
+  25-35 eb81dc
+  64-74 94963f
+  115-128 94963f
+apps/server/src/lint-seeds/global-error-in-effect-catch.bad1.ts
+  104-121 8c8110
+  161-196 95552b
+apps/server/src/lint-seeds/global-error-in-effect-failure.bad1.ts
+  73-102 95552b
+apps/server/src/lint-seeds/global-fetch-in-effect.bad1.ts
+  82-87 baf461
+apps/server/src/lint-seeds/global-fetch-in-effect.ok1.ts
+  29-34 28bc61
+apps/server/src/lint-seeds/global-fetch.bad1.ts
+  26-31 28bc61
+apps/server/src/lint-seeds/global-json-in-effect.bad1.ts
+  169-185 6e2940
+apps/server/src/lint-seeds/global-random-in-effect.bad1.ts
+  79-92 161fed
+apps/server/src/lint-seeds/global-random-in-effect.ok1.ts
+  26-39 bf1023
+apps/server/src/lint-seeds/global-random.bad1.ts
+  37-50 bf1023
+apps/server/src/lint-seeds/global-timers-in-effect.bad1.ts
+  80-105 075b44
+apps/server/src/lint-seeds/global-timers-in-effect.ok1.ts
+  44-64 801015
+apps/server/src/lint-seeds/global-timers.bad1.ts
+  42-62 801015
+apps/server/src/lint-seeds/instance-of-schema.bad1.ts
+  164-185 1a95a6
+apps/server/src/lint-seeds/instance-of-schema.ok1.ts
+  57-64 11e46a
+apps/server/src/lint-seeds/layer-merge-all-with-dependencies.bad1.ts
+  184-187 ef5145
+  253-256 6cf5d1
+  407-412 3dbed9
+apps/server/src/lint-seeds/layer-merge-all-with-dependencies.ok1.ts
+  143-146 36ab06
+  212-215 6277ba
+  281-284 5d3d81
+apps/server/src/lint-seeds/lazy-promise-in-effect-sync.bad1.ts
+  115-127 f1a3cb
+apps/server/src/lint-seeds/leaking-requirements.bad1.ts
+  171-178 471744
+  196-201 e103dc
+  375-382 ab9d61
+apps/server/src/lint-seeds/leaking-requirements.ok1.ts
+  171-178 871d9f
+  409-416 bd31f1
+  631-638 1b9cd6
+apps/server/src/lint-seeds/manual-metric-tap-to-track.bad1.ts
+  204-214 78577c
+apps/server/src/lint-seeds/map-const-to-as.bad1.ts
+  138-148 ddc5c8
+apps/server/src/lint-seeds/map-some-catch-no-such-element.bad1.ts
+  235-245 984733
+  264-279 5ce516
+  308-322 05b1b3
+apps/server/src/lint-seeds/map-some-catch-no-such-element.ok1.ts
+  232-242 984733
+  303-317 06fe65
+apps/server/src/lint-seeds/map-some-to-as-some.bad1.ts
+  155-165 984733
+apps/server/src/lint-seeds/match-boolean-to-is-success.bad1.ts
+  113-125 5aeaf8
+apps/server/src/lint-seeds/match-effect-to-map-both.bad1.ts
+  125-143 970d7f
+apps/server/src/lint-seeds/match-effect-to-match.bad1.ts
+  125-143 6a3440
+apps/server/src/lint-seeds/match-to-result-or-option.bad1.ts
+  157-169 c0ee01
+apps/server/src/lint-seeds/missing-effect-context.bad1.ts
+  153-160 10cd08
+  178-181 bfe5e0
+  178-181 c3a872
+apps/server/src/lint-seeds/missing-effect-context.ok1.ts
+  145-148 415027
+  214-217 d38b33
+apps/server/src/lint-seeds/missing-effect-error.bad1.ts
+  54-57 2e83fa
+  54-57 5aefcd
+apps/server/src/lint-seeds/missing-layer-context.bad1.ts
+  182-185 2714b8
+  260-264 361bfa
+  260-264 4dd4a5
+apps/server/src/lint-seeds/missing-layer-context.ok1.ts
+  143-146 fca60a
+  212-215 cd5b4d
+apps/server/src/lint-seeds/missing-return-yield-star.bad1.ts
+  120-125 9ea908
+apps/server/src/lint-seeds/missing-star-in-yield-effect-gen.bad1.ts
+  88-93 4cdb14 {"labeled_ranges":[{"label":"Inside this Effect generator.","range":{"pos":71,"end":79}}]}
+apps/server/src/lint-seeds/multiple-catch-tag.bad1.ts
+  356-371 126045 {"labeled_ranges":[{"label":"This `catchTag` transformation is part of a consecutive chain that can be collapsed into `catchTags`.","range":{"pos":399,"end":414}}]}
+apps/server/src/lint-seeds/multiple-effect-provide.bad1.ts
+  184-187 4bc75e
+  253-256 eaf8a0
+  419-436 f5a122
+apps/server/src/lint-seeds/multiple-effect-provide.ok1.ts
+  184-187 b5f11e
+  253-256 109a72
+apps/server/src/lint-seeds/nested-effect-gen-yield.bad1.ts
+  123-209 95cf22
+apps/server/src/lint-seeds/no-array-delete.bad1.ts
+  211-217 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":218,"end":222}}]}
+  229-235 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":236,"end":242}}]}
+  250-256 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":259,"end":263}}]}
+  277-283 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":284,"end":288}}]}
+  295-301 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":302,"end":343}}]}
+  350-356 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":357,"end":364}}]}
+apps/server/src/lint-seeds/no-for-in-array.bad1.ts
+  137-159 6f353d
+  160-175 4746c7
+  177-200 6f353d
+  205-220 4746c7
+  224-258 6f353d
+  275-290 4746c7
+  292-315 6f353d
+  316-331 4746c7
+  397-418 6f353d
+  419-434 4746c7
+apps/server/src/lint-seeds/no-for-in-array.ok1.ts
+  136-152 4746c7
+  179-195 4746c7
+  277-293 4746c7
+apps/server/src/lint-seeds/no-unnecessary-template-expression.bad1.ts
+  79-86 6183b3
+  113-118 6183b3
+  145-151 6183b3
+  154-158 6183b3
+  161-168 6183b3
+  171-183 6183b3
+  211-225 6183b3
+  253-264 6183b3
+  291-303 6183b3
+  334-340 6183b3
+apps/server/src/lint-seeds/no-unsafe-unary-minus.bad1.ts
+  144-149 c5ad38
+  200-205 fa78c4
+  207-212 7df787
+  214-217 0e8b3c
+  219-223 43b014
+apps/server/src/lint-seeds/no-useless-default-assignment.bad1.ts
+  153-159 802da9 {"labeled_ranges":[{"label":"Default value","range":{"pos":153,"end":159}},{"label":"property type `string` is not nullish","range":{"pos":146,"end":150}}]}
+  175-179 a2aed4 {"labeled_ranges":[{"label":"Default value","range":{"pos":175,"end":179}}]}
+  212-215 802da9 {"labeled_ranges":[{"label":"Default value","range":{"pos":212,"end":215}},{"label":"property type `string` is not nullish","range":{"pos":204,"end":209}}]}
+  265-268 802da9 {"labeled_ranges":[{"label":"Default value","range":{"pos":265,"end":268}},{"label":"property type `string` is not nullish","range":{"pos":260,"end":262}}]}
+  305-314 735660
+  373-376 e12f36 {"labeled_ranges":[{"label":"Default value","range":{"pos":373,"end":376}},{"label":"parameter type `string` is not nullish","range":{"pos":366,"end":370}}]}
+  383-384 42d688 {"labeled_ranges":[{"label":"Default value","range":{"pos":383,"end":384}},{"label":"parameter type `number` is not nullish","range":{"pos":378,"end":380}}]}
+  461-470 5dfc6a
+  486-487 9d2149 {"labeled_ranges":[{"label":"Default value","range":{"pos":486,"end":487}},{"label":"property type `number` is not nullish","range":{"pos":482,"end":483}}]}
+apps/server/src/lint-seeds/node-builtin-import.bad1.ts
+  22-33 6a0aaf
+  64-73 59a7e8
+apps/server/src/lint-seeds/obsolete-match-import.bad1.ts
+  23-38 c0acd0
+  23-38 c12d4a
+apps/server/src/lint-seeds/obsolete-schema-import.bad1.ts
+  19-42 351f95
+  19-42 c05994
+apps/server/src/lint-seeds/on-exit-failure-to-on-error.bad1.ts
+  163-176 74c1c6
+apps/server/src/lint-seeds/option-match-to-from-option.bad1.ts
+  146-158 90761c
+apps/server/src/lint-seeds/outdated-api.bad1.ts
+  0-0 b6b701
+  71-78 6eea7a
+  71-78 de5369
+apps/server/src/lint-seeds/overridden-schema-constructor.bad1.ts
+  121-132 67f0a4
+apps/server/src/lint-seeds/prefer-namespace-import.bad1.ts
+  9-15 b57d19
+apps/server/src/lint-seeds/prefer-namespace-import.ok1.ts
+  105-118 f37f51
+apps/server/src/lint-seeds/prefer-schema-tagged-error.bad1.ts
+  50-57 11e46a
+apps/server/src/lint-seeds/prefer-schema-type-property.bad1.ts
+  111-142 21ca75
+apps/server/src/lint-seeds/prefer-succeed-some-or-none.bad1.ts
+  102-116 05b1b3
+apps/server/src/lint-seeds/prefer-typed-schema-decoder.bad1.ts
+  119-136 788d1b
+apps/server/src/lint-seeds/prefer-unsafe-constructor.bad1.ts
+  101-129 dd3e4c
+apps/server/src/lint-seeds/process-env-in-effect.bad1.ts
+  79-102 62f041
+apps/server/src/lint-seeds/process-env-in-effect.ok1.ts
+  100-111 aa1799
+apps/server/src/lint-seeds/promise-all-in-effect.bad1.ts
+  176-187 d9a058
+apps/server/src/lint-seeds/promise-in-effect-success.bad1.ts
+  112-152 595664
+apps/server/src/lint-seeds/promise-race-in-effect.bad1.ts
+  184-195 e1b011
+apps/server/src/lint-seeds/provide-layer-succeed-to-provide-service.bad1.ts
+  194-200 1ed029
+  296-310 ce4601
+apps/server/src/lint-seeds/provide-layer-succeed-to-provide-service.ok1.ts
+  194-200 1823e9
+apps/server/src/lint-seeds/race-first-with-sleep-to-timeout.bad1.ts
+  114-130 2a543d
+apps/server/src/lint-seeds/redundant-map-error.bad1.ts
+  335-344 386540 {"labeled_ranges":[{"label":"This repeated `Effect.mapError(...)` site participates in the hoistable generator-wide mapping.","range":{"pos":379,"end":394}},{"label":"This repeated `Effect.mapError(...)` site participates in the hoistable generator-wide mapping.","range":{"pos":459,"end":474}}]}
+apps/server/src/lint-seeds/redundant-or-die.bad1.ts
+  188-197 fb2a97 {"labeled_ranges":[{"label":"This repeated `Effect.orDie` site participates in the hoistable generator-wide `orDie`.","range":{"pos":232,"end":244}},{"label":"This repeated `Effect.orDie` site participates in the hoistable generator-wide `orDie`.","range":{"pos":270,"end":282}}]}
+apps/server/src/lint-seeds/redundant-schema-tag-identifier.bad1.ts
+  94-101 b75717
+apps/server/src/lint-seeds/result-match-to-from-result.bad1.ts
+  156-168 e4e5e3
+apps/server/src/lint-seeds/run-effect-inside-effect.bad1.ts
+  177-191 0e8eb2
+apps/server/src/lint-seeds/run-of-exit-to-run-exit.bad1.ts
+  115-132 8e8157
+apps/server/src/lint-seeds/schema-class-object-literal.bad1.ts
+  200-211 c684d9
+apps/server/src/lint-seeds/schema-literal-non-finite.bad1.ts
+  82-85 40a1b3
+apps/server/src/lint-seeds/schema-opaque-instance-member.bad1.ts
+  131-136 751f40
+apps/server/src/lint-seeds/schema-struct-with-tag.bad1.ts
+  62-128 95efcf
+apps/server/src/lint-seeds/schema-sync-in-effect.bad1.ts
+  217-241 a25983
+apps/server/src/lint-seeds/suspend-fail-to-fail-sync.bad1.ts
+  218-232 a9b0ba
+apps/server/src/lint-seeds/sync-to-succeed.bad1.ts
+  65-76 aa1799
+apps/server/src/lint-seeds/timeout-catch-tag-to-timeout-or-else.bad1.ts
+  148-163 84939e
+apps/server/src/lint-seeds/try-catch-in-effect-gen.bad1.ts
+  131-190 af11e1
+apps/server/src/lint-seeds/type-assign-long-effect.any1.ts
+  396-403 b93162
+  615-618 a21bfc
+  814-821 16c865
+  859-881 16e2af
+  859-881 269b2a
+apps/server/src/lint-seeds/type-async.any1.ts
+  31-37 36b092
+  80-85 0c2640
+  175-183 0dfa6d
+  204-207 5732c7
+  291-292 d99a7e
+apps/server/src/lint-seeds/type-commonjs.any1.cts
+  14-20 0e3b93
+  66-77 6a0aaf
+  80-86 10befb
+  93-98 2d08e2
+  163-169 10befb
+  183-194 61dd04
+apps/server/src/lint-seeds/type-control-flow.any1.ts
+  42-48 5df956
+  137-149 56e149
+  188-191 981ab6
+  290-295 101f00
+  290-295 9526f5
+  305-310 86b9ad
+  358-362 5f1ca2
+  385-390 97a619
+apps/server/src/lint-seeds/type-deep.any1.ts
+  220-221 333667
+  470-481 20e861
+apps/server/src/lint-seeds/type-effect-gen.any1.ts
+  155-175 75a5b9
+  199-378 e3f718
+  261-266 d99a7e
+  319-324 fd7b61
+  335-336 afd9a8
+  370-374 b9537f
+  393-398 a570af
+  529-531 4101db
+apps/server/src/lint-seeds/type-erasable-only.any1.ts
+  12-16 472312
+  45-48 472312
+  108-135 472312
+  142-173 472312
+  194-202 472312
+  205-208 ecefe8
+apps/server/src/lint-seeds/type-expect-error.any1.ts
+  0-19 32fc8d
+  206-247 32fc8d
+  311-351 32fc8d
+apps/server/src/lint-seeds/type-imports.any1.ts
+  9-16 e21064
+  118-137 0dad69
+  146-153 dd9c69
+  286-306 2b7a72
+  328-339 186c7c
+  390-397 a5680c
+apps/server/src/lint-seeds/type-javascript.any2.mjs
+  25-26 72ae79
+apps/server/src/lint-seeds/type-lib-missing.any1.ts
+  20-28 6d68f4
+  36-42 e37028
+  57-68 f49ce3
+apps/server/src/lint-seeds/type-missing-property.any1.ts
+  190-194 0bc2ac
+  209-213 e386a3
+  215-231 752fd7
+  240-246 03933a
+  314-317 f0b594
+  369-373 398c96
+apps/server/src/lint-seeds/type-overload.any1.ts
+  209-210 033e04
+  223-226 48707a
+  229-233 1f9cf6
+  250-251 1d088c
+  276-312 e3f718
+  289-306 06e6ff
+  358-393 087067
+apps/server/src/lint-seeds/type-override.any1.ts
+  121-124 dbb380
+  166-173 dd19e2
+  199-203 f9b927
+  291-297 db98ce
+  336-347 d41def
+  362-367 797453
+apps/server/src/lint-seeds/type-syntax-brace.any1.ts
+  126-131 2d08e2
+  147-147 7125df
+apps/server/src/lint-seeds/type-unchecked-index.any1.ts
+  115-120 f9fc80
+  160-168 bcb6a1
+  173-180 bcb6a1
+  202-208 951e8f
+  258-266 bcb6a1
+apps/server/src/lint-seeds/unknown-in-effect-catch.bad1.ts
+  104-121 a61027
+  104-169 2ae2e8
+apps/server/src/lint-seeds/unnecessary-effect-gen.bad1.ts
+  103-153 85fe5f
+apps/server/src/lint-seeds/unnecessary-fail-yieldable-error.bad1.ts
+  235-240 8b61b9
+apps/server/src/lint-seeds/unnecessary-pipe-chain.bad1.ts
+  105-153 eb7e05
+apps/server/src/lint-seeds/unnecessary-pipe-chain.ok1.ts
+  115-129 f86559
+apps/server/src/lint-seeds/unnecessary-pipe.bad1.ts
+  104-115 4a7ab3
+  136-160 4a7ab3
+apps/server/src/lint-seeds/unnecessary-typeof-type.bad1.ts
+  141-157 8e0161
+apps/server/src/lint-seeds/unsafe-effect-type-assertion.bad1.ts
+  167-199 a12e89 {"labeled_ranges":[{"label":"The error channel is narrowed from `\"boom\"` to `never`.","range":{"pos":178,"end":199}},{"label":"The requirements channel is narrowed from `Scope` to `never`.","range":{"pos":178,"end":199}}]}
+apps/web/src/lint-seeds/abort-controller-in-effect.bad2.tsx
+  290-322 a3315f
+apps/web/src/lint-seeds/catch-to-ignore.bad2.ts
+  112-124 c1ef93
+  189-206 a660c3
+apps/web/src/lint-seeds/comment-disable-all.any1.tsx
+  41-47 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":48,"end":52}}]}
+  94-100 6183b3
+  104-114 eb81dc
+apps/web/src/lint-seeds/comment-effect-skip-all.any1.tsx
+  96-102 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":103,"end":107}}]}
+  144-149 2d08e2
+apps/web/src/lint-seeds/comment-type-and-default.any1.tsx
+  23-25 d99a7e
+  28-29 802da9 {"labeled_ranges":[{"label":"Default value","range":{"pos":28,"end":29}},{"label":"property type `string` is not nullish","range":{"pos":23,"end":25}}]}
+  38-41 802da9 {"labeled_ranges":[{"label":"Default value","range":{"pos":38,"end":41}},{"label":"property type `string` is not nullish","range":{"pos":31,"end":35}}]}
+  148-157 2d08e2
+  154-157 42d688 {"labeled_ranges":[{"label":"Default value","range":{"pos":154,"end":157}},{"label":"parameter type `number` is not nullish","range":{"pos":148,"end":151}}]}
+  166-172 4b1ad8
+apps/web/src/lint-seeds/comment-type-and-enum.any1.tsx
+  173-177 d140e6
+  179-180 991b6e
+  191-195 eb6a3b
+  200-205 d99a7e
+  225-226 991b6e
+  236-242 6183b3
+  245-249 92cfb3
+  268-272 0e2a0b
+  323-336 68b661
+  340-351 40651a
+  340-351 e48b36 {"labeled_ranges":[{"label":"Left operand: Mode","range":{"pos":340,"end":345}},{"label":"Right operand: 7","range":{"pos":350,"end":351}}]}
+apps/web/src/lint-seeds/crypto-random-uuid.bad2.tsx
+  98-128 b39ce1
+apps/web/src/lint-seeds/effect-fn-implicit-any.bad2.tsx
+  82-87 ce5e43
+  177-183 57947c
+  185-192 2c8f73
+  197-201 b1e450
+apps/web/src/lint-seeds/effect-map-void.bad2.ts
+  106-116 86f18e
+  171-181 86f18e
+  233-243 86f18e
+apps/web/src/lint-seeds/effect-try-without-catch.bad2.ts
+  124-141 a34ca4
+  189-206 a34ca4
+  304-321 a34ca4
+apps/web/src/lint-seeds/extends-native-error.bad2.ts
+  13-19 6f7020
+apps/web/src/lint-seeds/flat-map-ignored-param-to-and-then.bad2.ts
+  215-229 ce539e
+  285-299 ce539e
+apps/web/src/lint-seeds/floating-effect.bad2.tsx
+  250-259 0b64f9
+  353-382 0b64f9
+apps/web/src/lint-seeds/global-console-in-effect.bad2.ts
+  135-150 e5499e
+  222-242 bc4dfd
+apps/web/src/lint-seeds/global-error-in-effect-catch.bad2.ts
+  167-177 985bd3
+  232-242 985bd3
+  299-334 95552b
+apps/web/src/lint-seeds/global-fetch-in-effect.bad2.ts
+  204-209 baf461
+apps/web/src/lint-seeds/global-timers-in-effect.bad2.ts
+  114-157 a328ea
+apps/web/src/lint-seeds/instance-of-schema.bad2.tsx
+  258-282 1a95a6
+  350-372 1a95a6
+apps/web/src/lint-seeds/map-const-to-as.bad2.ts
+  150-160 ddc5c8
+  212-222 ddc5c8
+  270-280 ddc5c8
+apps/web/src/lint-seeds/missing-star-in-yield-effect-gen.bad2.ts
+  147-152 4cdb14 {"labeled_ranges":[{"label":"Inside this Effect generator.","range":{"pos":120,"end":128}}]}
+apps/web/src/lint-seeds/no-for-in-array.bad2.tsx
+  97-125 6f353d
+  162-210 6f353d
+apps/web/src/lint-seeds/no-unnecessary-template-expression.bad2.tsx
+  122-129 6183b3
+  140-147 6183b3
+  158-165 6183b3
+  166-174 6183b3
+  184-193 6183b3
+apps/web/src/lint-seeds/no-unsafe-enum-assignment.bad1.ts
+  337-351 991b6e
+  353-361 991b6e
+  363-369 3ed8a6
+  371-380 3ed8a6
+  382-391 991b6e
+  398-399 210614
+  401-402 210614
+  419-445 210614
+  474-481 991b6e
+  492-493 991b6e
+  495-496 991b6e
+  521-530 1e828d
+  559-560 21a54f
+  595-596 5944cb
+  650-659 5944cb
+  686-701 991b6e
+  725-740 991b6e
+  762-777 991b6e
+  824-838 d54b73
+  958-969 991b6e
+apps/web/src/lint-seeds/no-unsafe-enum-assignment.bad2.tsx
+  172-173 6d9a5d
+  232-233 272f7c
+apps/web/src/lint-seeds/no-unsafe-enum-comparison.bad1.ts
+  261-271 e48b36 {"labeled_ranges":[{"label":"Left operand: Mode","range":{"pos":261,"end":265}},{"label":"Right operand: 1","range":{"pos":270,"end":271}}]}
+  275-285 e48b36 {"labeled_ranges":[{"label":"Left operand: 0","range":{"pos":275,"end":276}},{"label":"Right operand: Mode","range":{"pos":281,"end":285}}]}
+  289-302 e48b36 {"labeled_ranges":[{"label":"Left operand: Mode","range":{"pos":289,"end":293}},{"label":"Right operand: number","range":{"pos":296,"end":302}}]}
+  306-333 e48b36 {"labeled_ranges":[{"label":"Left operand: Color","range":{"pos":306,"end":311}},{"label":"Right operand: string","range":{"pos":316,"end":333}}]}
+  337-347 e48b36 {"labeled_ranges":[{"label":"Left operand: string | Mode","range":{"pos":337,"end":342}},{"label":"Right operand: 1","range":{"pos":346,"end":347}}]}
+  351-396 e48b36 {"labeled_ranges":[{"label":"Left operand: Mode | Other","range":{"pos":351,"end":373}},{"label":"Right operand: number","range":{"pos":378,"end":396}}]}
+  419-437 dda5d7 {"labeled_ranges":[{"label":"Switch value: Mode","range":{"pos":409,"end":413}},{"label":"Case value: 0","range":{"pos":424,"end":425}}]}
+  506-542 e48b36 {"labeled_ranges":[{"label":"Left operand: number","range":{"pos":506,"end":534}},{"label":"Right operand: Mode","range":{"pos":538,"end":542}}]}
+apps/web/src/lint-seeds/no-unsafe-enum-comparison.bad2.tsx
+  140-154 e48b36 {"labeled_ranges":[{"label":"Left operand: string","range":{"pos":140,"end":144}},{"label":"Right operand: Color","range":{"pos":149,"end":154}}]}
+  182-194 e48b36 {"labeled_ranges":[{"label":"Left operand: Color","range":{"pos":182,"end":187}},{"label":"Right operand: string","range":{"pos":190,"end":194}}]}
+apps/web/src/lint-seeds/no-useless-default-assignment.bad2.tsx
+  23-29 802da9 {"labeled_ranges":[{"label":"Default value","range":{"pos":23,"end":29}},{"label":"property type `string` is not nullish","range":{"pos":15,"end":20}}]}
+  233-237 e12f36 {"labeled_ranges":[{"label":"Default value","range":{"pos":233,"end":237}},{"label":"parameter type `string` is not nullish","range":{"pos":227,"end":230}}]}
+apps/web/src/lint-seeds/prefer-namespace-import.bad2.ts
+  9-19 17cbc0
+  21-33 0a2330
+  65-70 586845
+  97-101 04ba10
+apps/web/src/lint-seeds/prefer-unsafe-constructor.bad2.ts
+  149-188 ee11ad
+apps/web/src/lint-seeds/promise-all-in-effect.bad2.ts
+  217-235 67f83a
+  279-367 85fe5f
+  342-353 d9a058
+  441-452 d9a058
+apps/web/src/lint-seeds/run-effect-inside-effect.bad2.ts
+  245-259 68558d
+  318-335 9556f9
+apps/web/src/lint-seeds/run-of-exit-to-run-exit.bad2.ts
+  142-159 8e8157
+  244-261 8e8157
+apps/web/src/lint-seeds/try-catch-in-effect-gen.bad2.ts
+  155-248 af11e1
+apps/web/src/lint-seeds/type-decorators.any1.ts
+  40-44 52cd40
+  40-44 82496d
+  67-71 885f14
+  67-71 e7b2e9
+  83-90 a2aaa2
+apps/web/src/lint-seeds/type-javascript.any1.mjs
+  197-203 4e91c9
+apps/web/src/lint-seeds/type-jsx-hooks.any1.tsx
+  65-69 9399bf
+  108-112 eb8b19
+  166-169 193206
+  208-214 4b1ad8
+  237-254 1980dc
+apps/web/src/lint-seeds/type-jsx-props.any1.tsx
+  206-210 c836a3
+  230-236 3b8909
+  252-258 93cf9b
+  291-295 f9383a
+  331-338 bb62e0
+  381-387 32b6b7
+  432-439 d07a68
+  446-461 bef560
+  470-479 d99a7e
+  484-491 aca832
+  509-515 5b1adc
+apps/web/src/lint-seeds/type-lib-old.any1.ts
+  40-51 716b65
+  74-77 47cefd
+  79-80 a41d85
+  89-97 320ee1
+apps/web/src/lint-seeds/type-multibyte.any1.tsx
+  29-34 d99a7e
+  80-85 2d08e2
+  117-119 d99a7e
+apps/web/src/lint-seeds/type-package-imports.any1.ts
+  9-13 9a5d8a
+  64-80 ea42ea
+  144-161 a9a03c
+  215-232 921fbf
+apps/web/src/lint-seeds/type-syntax-text.any1.tsx
+  49-50 3ecbbc
+  96-96 e0b98b
+  124-125 23b37b
+  128-128 a52cdf
+apps/web/src/lint-seeds/unnecessary-typeof-type.bad2.ts
+  183-204 caa1a1
+  236-257 caa1a1
+apps/web/src/lint-seeds/unsafe-effect-type-assertion.bad2.ts
+  355-390 a12e89 {"labeled_ranges":[{"label":"The error channel is narrowed from `\"a\" | \"b\"` to `\"a\"`.","range":{"pos":356,"end":382}}]}
+  418-449 a12e89 {"labeled_ranges":[{"label":"The error channel is narrowed from `\"boom\"` to `never`.","range":{"pos":428,"end":449}}]}
+  476-511 a12e89 {"labeled_ranges":[{"label":"The requirements channel is narrowed from `Scope` to `never`.","range":{"pos":485,"end":511}}]}
+packages/client-runtime/src/lint-seeds/acquire-release-disposable.bad2.ts
+  138-159 3106a8
+  254-275 3106a8
+packages/client-runtime/src/lint-seeds/all-of-map-to-for-each.bad2.ts
+  50-54 04ba10
+  205-215 bdc8b9
+  315-325 bdc8b9
+  458-468 bdc8b9
+packages/client-runtime/src/lint-seeds/any-unknown-in-error-context.bad2.ts
+  271-278 354cf5
+  303-309 65226e
+  358-364 65226e
+packages/client-runtime/src/lint-seeds/catch-all-tag-dispatch-to-catch-tag.bad2.ts
+  316-328 629c72
+  487-499 629c72
+packages/client-runtime/src/lint-seeds/catch-chain-to-first-success-of.bad2.ts
+  274-286 7a6695
+packages/client-runtime/src/lint-seeds/catch-conditional-refail-to-catch-if.bad2.ts
+  175-187 f97498
+  345-362 8054d3
+packages/client-runtime/src/lint-seeds/catch-if-tag-to-catch-tag.bad2.ts
+  462-476 9234eb
+packages/client-runtime/src/lint-seeds/catch-refail-to-tap-error.bad2.ts
+  195-207 03f018
+  311-323 03f018
+packages/client-runtime/src/lint-seeds/catch-tag-to-catch-reason.bad2.ts
+  375-390 f09ad8
+packages/client-runtime/src/lint-seeds/catch-unfailable-effect.bad2.ts
+  273-287 ac4065
+  360-372 ac4065
+packages/client-runtime/src/lint-seeds/comment-effect-next-line.any1.ts
+  93-110 0b64f9
+  112-128 0b64f9
+  178-211 0b64f9
+  292-302 eb81dc
+packages/client-runtime/src/lint-seeds/crypto-random-uuid-in-effect.bad2.ts
+  148-167 b39ce1
+  180-199 75dfb5
+packages/client-runtime/src/lint-seeds/deterministic-keys.bad2.ts
+  136-152 e3eb78
+packages/client-runtime/src/lint-seeds/effect-fn-opportunity.bad2.ts
+  198-202 44bdbe
+  376-380 710ee2
+  662-669 2f35fc
+  717-720 0d01a8
+packages/client-runtime/src/lint-seeds/effect-in-failure.bad2.ts
+  177-204 fe1b52
+  228-282 fe1b52
+packages/client-runtime/src/lint-seeds/effect-in-void-success.bad2.ts
+  161-165 b64743
+  216-220 b64743
+packages/client-runtime/src/lint-seeds/effect-sleep-zero-to-yield-now.bad2.ts
+  108-120 53edd7
+  158-170 53edd7
+  214-226 53edd7
+packages/client-runtime/src/lint-seeds/effect-succeed-with-void.bad2.ts
+  63-77 03b602
+  139-153 2014b9
+  188-202 03b602
+packages/client-runtime/src/lint-seeds/flat-map-conditional-to-filter-or-fail.bad2.ts
+  162-176 c182c9
+  298-312 c182c9
+  407-421 5be7dc
+packages/client-runtime/src/lint-seeds/flat-map-map-to-zip-with.bad2.ts
+  196-210 ba8b7e
+  300-314 ba8b7e
+packages/client-runtime/src/lint-seeds/flat-map-provide-service-to-provide-service-effect.bad2.ts
+  170-177 44aa73
+  320-334 3971db
+  437-451 e82586
+packages/client-runtime/src/lint-seeds/flat-map-to-tap.bad2.ts
+  204-218 f86559
+  306-320 b1f2cd
+  405-419 f86559
+packages/client-runtime/src/lint-seeds/floating-effect-in-vitest.bad2.test.ts
+  146-238 96bb77
+  288-325 96bb77
+packages/client-runtime/src/lint-seeds/for-loop-push-to-for-each.bad2.ts
+  385-441 3c0d0c
+packages/client-runtime/src/lint-seeds/global-date-in-effect.bad2.ts
+  131-141 f829ab
+  162-172 ef1f96
+packages/client-runtime/src/lint-seeds/global-error-in-effect-failure.bad2.ts
+  180-197 95552b
+packages/client-runtime/src/lint-seeds/global-fetch.bad2.ts
+  50-66 28bc61
+packages/client-runtime/src/lint-seeds/global-json-in-effect.bad2.ts
+  217-247 096d34
+packages/client-runtime/src/lint-seeds/global-random-in-effect.bad2.ts
+  126-139 161fed
+  141-154 161fed
+packages/client-runtime/src/lint-seeds/layer-merge-all-with-dependencies.bad2.ts
+  143-146 ddaff2
+  212-215 c1b6ef
+  281-284 00325d
+  466-468 216eb0
+packages/client-runtime/src/lint-seeds/lazy-promise-in-effect-sync.bad2.ts
+  118-122 f1a3cb
+  160-173 f1a3cb
+packages/client-runtime/src/lint-seeds/leaking-requirements.bad2.ts
+  171-178 938666
+  266-271 1b9bba
+  289-294 064f0c
+  491-498 857b70
+packages/client-runtime/src/lint-seeds/manual-metric-tap-to-track.bad2.ts
+  261-276 1f219f
+  345-361 1c2529
+  431-441 78577c
+packages/client-runtime/src/lint-seeds/match-boolean-to-is-success.bad2.ts
+  122-134 80bb3c
+  222-239 c51ff2
+packages/client-runtime/src/lint-seeds/match-effect-to-match.bad2.ts
+  151-169 6a3440
+  300-323 cd8c35
+packages/client-runtime/src/lint-seeds/match-to-result-or-option.bad2.ts
+  167-179 3c02c3
+  281-291 984733
+  308-320 8e8b2f
+  308-320 999b1b
+  327-341 05b1b3
+packages/client-runtime/src/lint-seeds/missing-effect-context.bad2.ts
+  145-148 6c9c84
+  214-217 ed9f4e
+  363-370 03cc3f
+  363-370 0c8c06
+  430-437 3af01b
+  430-437 cf08fe
+  517-520 2d6e38
+  517-520 cd72b0
+packages/client-runtime/src/lint-seeds/missing-effect-error.bad2.ts
+  387-394 83ec93
+  387-394 83ec93
+  387-394 83ec93
+  387-394 de989d
+  446-453 320bcd
+  446-453 abde6b
+  468-474 f43697
+packages/client-runtime/src/lint-seeds/missing-layer-context.bad2.ts
+  184-187 3cc025
+  253-256 7fc37b
+  303-356 acce83
+  303-356 ff12d5
+packages/client-runtime/src/lint-seeds/missing-return-yield-star.bad2.ts
+  278-283 9ea908
+  305-310 9ea908
+packages/client-runtime/src/lint-seeds/multiple-catch-tag.bad2.ts
+  91-95 04ba10
+  444-459 a028bd {"labeled_ranges":[{"label":"This `catchTag` transformation is part of a consecutive chain that can be collapsed into `catchTags`.","range":{"pos":511,"end":526}},{"label":"This `catchTag` transformation is part of a consecutive chain that can be collapsed into `catchTags`.","range":{"pos":568,"end":583}}]}
+packages/client-runtime/src/lint-seeds/multiple-effect-provide.bad2.ts
+  132-136 04ba10
+  224-227 5b13b2
+  293-296 d2fdd4
+  475-492 f5a122
+  580-606 f5a122
+packages/client-runtime/src/lint-seeds/nested-effect-gen-yield.bad2.ts
+  115-187 95cf22
+packages/client-runtime/src/lint-seeds/on-exit-failure-to-on-error.bad2.ts
+  267-280 74c1c6
+packages/client-runtime/src/lint-seeds/outdated-api.bad2.ts
+  0-0 b6b701
+  131-139 3eb41b
+  131-139 c74a5d
+  196-200 a5597c
+  196-200 c1d8a1
+  237-243 2be2d6
+  237-243 7a36c7
+packages/client-runtime/src/lint-seeds/prefer-schema-tagged-error.bad2.ts
+  9-20 02b9be
+  56-63 11e46a
+packages/client-runtime/src/lint-seeds/prefer-succeed-some-or-none.bad2.ts
+  132-146 06fe65
+  274-288 05b1b3
+packages/client-runtime/src/lint-seeds/promise-in-effect-success.bad2.ts
+  106-128 595664
+  151-225 595664
+packages/client-runtime/src/lint-seeds/promise-race-in-effect.bad2.ts
+  193-205 601677
+  238-342 85fe5f
+packages/client-runtime/src/lint-seeds/provide-layer-succeed-to-provide-service.bad2.ts
+  194-200 a2ac9d
+  341-355 ce4601
+  438-452 e06b41
+  517-531 ce4601
+packages/client-runtime/src/lint-seeds/race-first-with-sleep-to-timeout.bad2.ts
+  115-131 2a543d
+  210-229 2a543d
+  307-323 2a543d
+packages/client-runtime/src/lint-seeds/redundant-map-error.bad2.ts
+  342-351 386540 {"labeled_ranges":[{"label":"This repeated `Effect.mapError(...)` site participates in the hoistable generator-wide mapping.","range":{"pos":387,"end":402}},{"label":"This repeated `Effect.mapError(...)` site participates in the hoistable generator-wide mapping.","range":{"pos":481,"end":496}}]}
+packages/client-runtime/src/lint-seeds/redundant-or-die.bad2.ts
+  195-204 fb2a97 {"labeled_ranges":[{"label":"This repeated `Effect.orDie` site participates in the hoistable generator-wide `orDie`.","range":{"pos":240,"end":252}},{"label":"This repeated `Effect.orDie` site participates in the hoistable generator-wide `orDie`.","range":{"pos":269,"end":281}}]}
+packages/client-runtime/src/lint-seeds/schema-sync-in-effect.bad2.ts
+  278-295 359d57
+  327-351 27d079
+packages/client-runtime/src/lint-seeds/suspend-fail-to-fail-sync.bad2.ts
+  180-194 a9b0ba
+packages/client-runtime/src/lint-seeds/timeout-catch-tag-to-timeout-or-else.bad2.ts
+  250-265 fb8a93
+  385-395 984733
+  412-427 fb8a93
+  450-464 05b1b3
+packages/client-runtime/src/lint-seeds/type-effect-layer.any1.ts
+  184-201 7dce10
+  267-284 b41744
+  328-329 2d08e2
+  385-386 290e6e
+  431-467 a5cc5d
+  483-486 df9a85
+  592-593 8cf25b
+packages/client-runtime/src/lint-seeds/unknown-in-effect-catch.bad2.ts
+  193-203 7a8464
+  193-232 2ae2e8
+  253-263 7a8464
+  253-311 4fd935
+packages/client-runtime/src/lint-seeds/unnecessary-effect-gen.bad2.ts
+  187-242 85fe5f
+packages/client-runtime/src/lint-seeds/unnecessary-pipe-chain.bad2.ts
+  50-54 04ba10
+  146-196 eb7e05
+  219-262 eb7e05
+  219-281 eb7e05
+packages/contracts/src/lint-seeds/class-self-mismatch.bad2.ts
+  155-160 87f5f0
+  247-252 871215
+packages/contracts/src/lint-seeds/error-payload-shadows-name.bad2.ts
+  113-117 305d50
+  216-220 305d50
+packages/contracts/src/lint-seeds/obsolete-schema-import.bad2.ts
+  28-44 75b785
+  28-44 8b01a0
+  74-90 75b785
+  74-90 8b01a0
+packages/contracts/src/lint-seeds/overridden-schema-constructor.bad2.ts
+  138-149 67f0a4
+  352-363 67f0a4
+packages/contracts/src/lint-seeds/prefer-schema-type-property.bad2.ts
+  101-134 b38b35
+  165-196 21ca75
+  198-240 b38b35
+  271-302 21ca75
+packages/contracts/src/lint-seeds/prefer-typed-schema-decoder.bad2.ts
+  223-242 e43d7f
+  288-307 b1d2c5
+  351-368 8b6345
+packages/contracts/src/lint-seeds/redundant-schema-tag-identifier.bad2.ts
+  98-107 c7df46
+packages/contracts/src/lint-seeds/schema-class-object-literal.bad2.ts
+  164-172 89c964
+  217-225 89c964
+  283-291 89c964
+packages/contracts/src/lint-seeds/schema-literal-non-finite.bad2.ts
+  77-101 b5077d
+  147-156 f5ec9f
+  158-163 ba7ad3
+packages/contracts/src/lint-seeds/schema-opaque-instance-member.bad2.ts
+  163-168 751f40
+  195-200 751f40
+packages/contracts/src/lint-seeds/schema-struct-with-tag.bad2.ts
+  79-145 95efcf
+  149-216 95efcf
+packages/contracts/src/lint-seeds/type-assign-schema.any1.ts
+  178-185 8c6cd3
+  258-260 d99a7e
+  272-273 d99a7e
+  291-299 941697
+  370-375 5be91d
+packages/contracts/src/lint-seeds/type-duplicate.any1.ts
+  34-35 7e3b28
+  56-57 08af79
+  56-57 7e3b28
+  81-85 3b6b7a
+  108-112 3b6b7a
+  136-140 2d8bdc
+  159-163 2d8bdc
+  182-190 e76259
+  223-227 9ffd85
+  245-262 2086db
+  263-280 2086db
+packages/contracts/src/lint-seeds/type-unions.any1.ts
+  157-159 b038f4
+  211-215 55c7b5
+  267-271 8533c5
+  300-304 2d08e2
+  313-315 b4bfb9
+  463-467 5983fd
+packages/shared/lint-seeds-declarations/program-declarations.any1.ts
+  54-57 63d809
+  54-57 e46d9d
+  125-130 d99a7e
+  144-166 0b64f9
+packages/shared/lint-seeds-effect3/generic-effect-services.bad1.ts
+  54-57 f48a2d
+  97-102 2e84f3
+packages/shared/lint-seeds-effect3/generic-effect-services.bad2.ts
+  56-61 f48a2d
+packages/shared/lint-seeds-effect3/missing-effect-service-dependency.bad1.ts
+  79-83 9b726b
+  130-134 ded1f9
+  166-172 d0d6cf
+packages/shared/lint-seeds-effect3/missing-effect-service-dependency.bad2.ts
+  79-83 6649d5
+  157-162 13bff9
+  207-211 233090
+  243-249 3e03ca
+packages/shared/lint-seeds-effect3/missing-effect-service-dependency.ok1.ts
+  79-83 33594e
+  166-172 14872d
+packages/shared/lint-seeds-effect3/non-object-effect-service-type.bad1.ts
+  90-96 71d612
+  100-107 f5c407
+packages/shared/lint-seeds-effect3/non-object-effect-service-type.bad2.ts
+  90-96 dc361c
+  100-104 f5c407
+  172-178 61937c
+  182-188 f5c407
+packages/shared/lint-seeds-effect3/non-object-effect-service-type.ok1.ts
+  90-96 20dc9d
+packages/shared/lint-seeds-effect3/scope-in-layer-effect.bad1.ts
+  219-368 613d5f
+packages/shared/lint-seeds-effect3/scope-in-layer-effect.bad2.ts
+  54-59 613d5f
+  54-59 dfdb95
+  92-99 b418f0
+packages/shared/lint-seeds-files/program-files.any1.ts
+  67-71 2d08e2
+packages/shared/lint-seeds-files/program-files.any2.ts
+  167-172 5ea417
+  197-205 82cfc7
+packages/shared/lint-seeds-isolated/program-isolated.any1.ts
+  128-132 cee2a2
+packages/shared/lint-seeds-isolated/program-isolated.any2.ts
+  63-66 09cea7
+  163-165 d99a7e
+  214-219 ab139f
+packages/shared/lint-seeds-json/program-json.any1.ts
+  63-68 5ea417
+  93-98 d99a7e
+  112-134 0b64f9
+packages/shared/lint-seeds-loose/program-loose.any1.ts
+  0-0 6c3f70
+  101-107 802da9 {"labeled_ranges":[{"label":"Default value","range":{"pos":101,"end":107}},{"label":"property type `string` is not nullish","range":{"pos":94,"end":98}}]}
+  194-204 ef1f96
+  273-295 0b64f9
+packages/shared/lint-seeds-mix/tsconfig.json
+  49-57 105b2e
+packages/shared/lint-seeds-nolib/program-nolib.any1.ts
+  13-18 d99a7e
+packages/shared/lint-seeds-nolib/tsconfig.json
+  - 072e33
+  - 08879a
+  - 42ef4b
+  - 5cb16a
+  - 753a7b
+  - 88b46c
+  - a73303
+  - a9b67e
+  - bfee85
+  - c20250
+packages/shared/lint-seeds-option/tsconfig.json
+  39-45 e974a4
+  63-68 957155
+packages/shared/lint-seeds-scripts/program-scripts.any1.ts
+  122-127 3613e8
+packages/shared/lint-seeds-scripts/program-scripts.any2.ts
+  6-11 3613e8
+  23-28 d99a7e
+  82-86 8f8133
+packages/shared/lint-seeds-twice/duplicate-package.bad1.ts
+  0-40 b9adcf
+packages/shared/lint-seeds-twice/duplicate-package.bad2.ts
+  44-67 b9adcf
+packages/shared/src/lint-seeds/catch-all-to-map-error.bad2.ts
+  50-54 04ba10
+  171-183 eecf96
+  278-290 eecf96
+packages/shared/src/lint-seeds/catch-die-to-or-die.bad2.ts
+  50-54 04ba10
+  155-167 414fec
+  227-239 414fec
+packages/shared/src/lint-seeds/catch-to-or-else-succeed.bad2.ts
+  50-54 04ba10
+  173-185 8e8b2f
+  314-326 8e8b2f
+packages/shared/src/lint-seeds/comment-disable-file.any1.ts
+  107-120 bf1023
+  122-146 6f353d
+  234-247 bf1023
+packages/shared/src/lint-seeds/comment-effect-wrong.any1.ts
+  84-130 0b64f9
+  175-196 0b64f9
+  320-346 0b64f9
+packages/shared/src/lint-seeds/effect-fn-iife.bad2.ts
+  61-138 2c03c6
+  164-264 afeaf5
+packages/shared/src/lint-seeds/effect-gen-uses-adapter.bad2.ts
+  60-159 ac7252
+  71-79 b995d9
+  82-83 1fedb1
+  82-83 79178c
+packages/shared/src/lint-seeds/effect-map-flatten.bad2.ts
+  50-54 04ba10
+  289-303 5d23df
+packages/shared/src/lint-seeds/effect-succeed-with-undefined.bad2.ts
+  50-54 04ba10
+  103-117 2014b9
+  149-163 2014b9
+  247-261 2014b9
+  317-331 2014b9
+packages/shared/src/lint-seeds/fail-cause-to-constructor.bad2.ts
+  102-118 606894
+  165-185 85b932
+packages/shared/src/lint-seeds/flat-map-identity-to-flatten.bad2.ts
+  50-58 723953
+  60-64 04ba10
+  184-198 467026
+  275-289 467026
+packages/shared/src/lint-seeds/flat-map-to-map.bad2.ts
+  50-54 04ba10
+  149-163 9481fd
+  247-261 9481fd
+packages/shared/src/lint-seeds/global-console.bad2.ts
+  101-120 64b5e4
+  122-162 e5499e
+packages/shared/src/lint-seeds/global-date.bad2.ts
+  30-51 eb81dc
+  90-100 94963f
+packages/shared/src/lint-seeds/global-random.bad2.ts
+  66-90 bf1023
+packages/shared/src/lint-seeds/global-timers.bad2.ts
+  60-94 a5d148
+packages/shared/src/lint-seeds/map-some-catch-no-such-element.bad2.ts
+  229-239 984733
+  274-289 5ce516
+  395-410 5ce516
+  439-453 05b1b3
+packages/shared/src/lint-seeds/map-some-to-as-some.bad2.ts
+  150-160 984733
+  214-224 984733
+packages/shared/src/lint-seeds/match-effect-to-map-both.bad2.ts
+  112-130 970d7f
+packages/shared/src/lint-seeds/no-array-delete.bad2.mjs
+  26-32 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":33,"end":37}}]}
+  101-107 26de54 {"labeled_ranges":[{"label":"This expression evaluates to an array.","range":{"pos":108,"end":115}}]}
+packages/shared/src/lint-seeds/no-unsafe-enum-assignment.bad3.ts
+  53-67 af5627
+  118-174 7664c1
+packages/shared/src/lint-seeds/no-unsafe-unary-minus.bad2.mjs
+  41-46 236e57
+  118-124 c5ad38
+  149-160 7df787
+  150-160 94963f
+packages/shared/src/lint-seeds/node-builtin-import.bad2.ts
+  27-31 59a7e8
+  55-70 b5a76a
+packages/shared/src/lint-seeds/obsolete-match-import.bad2.ts
+  22-43 1e5f89
+  22-43 4fa083
+  79-94 c0acd0
+packages/shared/src/lint-seeds/option-match-to-from-option.bad2.ts
+  158-170 90761c
+  259-272 90761c
+  353-366 90761c
+packages/shared/src/lint-seeds/process-env-in-effect.bad2.ts
+  162-181 62f041
+  183-210 62f041
+packages/shared/src/lint-seeds/result-match-to-from-result.bad2.ts
+  166-178 e4e5e3
+  259-275 e4e5e3
+  367-383 e4e5e3
+packages/shared/src/lint-seeds/sync-to-succeed.bad2.ts
+  81-92 aa1799
+  130-141 aa1799
+  191-202 aa1799
+packages/shared/src/lint-seeds/type-assign-basic.any1.ts
+  13-17 d99a7e
+  44-49 c836a3
+  112-116 2d08e2
+  135-139 a0e357
+  208-213 613d82
+  250-254 2d08e2
+packages/shared/src/lint-seeds/type-calls.any1.ts
+  110-115 48ed0e
+  119-122 fb49b2
+  130-133 b54995
+  137-140 b3b40f
+  148-149 23b37b
+  153-159 565c5d
+  161-168 98b42e
+  170-173 2069bd
+  179-185 fc7139
+  194-195 16b8f6
+  245-248 fb49b2
+packages/shared/src/lint-seeds/type-class-members.any1.ts
+  57-58 e75783
+  96-97 b4fdea
+  136-137 ad528f
+  159-160 495257
+  216-217 acae64
+  223-224 5c64e6
+  241-242 7e578a
+  249-253 cc05da
+  271-272 8bf8de
+packages/shared/src/lint-seeds/type-effect-match.any1.ts
+  281-286 69cf3f
+  364-368 e7d76c
+  379-384 c90ac1
+  458-494 194906
+  488-492 b40301
+  510-516 a11c45
+packages/shared/src/lint-seeds/type-exact-optional.any1.ts
+  170-178 b7ae65
+  180-199 a1e69a
+  222-237 b7ae65
+  285-289 e251f5
+packages/shared/src/lint-seeds/type-generics.any1.ts
+  127-129 d99a7e
+  160-166 82d579
+  173-179 24ca89
+  208-229 68d702
+  271-290 bdb28d
+  322-366 1bd9ef
+packages/shared/src/lint-seeds/type-implicit-any.any1.ts
+  22-27 5ea417
+  71-72 7fc079
+  76-77 eabdb0
+  81-85 5135e8
+  188-239 84ebb4
+  254-258 d691b3
+  261-265 6f2ecd
+packages/shared/src/lint-seeds/type-isolated.any1.ts
+  14-21 8f9787
+  23-30 cd0308
+  178-182 2ec912
+packages/shared/src/lint-seeds/type-nocheck.any1.ts
+  90-138 0b64f9
+packages/shared/src/lint-seeds/type-readonly.any1.ts
+  118-122 e55f99
+  129-136 1ab709
+  148-149 ad528f
+  175-180 32e069
+  195-202 bc7011
+  280-281 ad528f
+packages/shared/src/lint-seeds/type-satisfies.any1.ts
+  138-141 5d1174
+  220-221 d99a7e
+  281-294 329eb2
+packages/shared/src/lint-seeds/type-strict-null.any1.ts
+  106-111 a7cfd7
+  106-115 48ed0e
+  106-119 2f37b2
+  145-160 2f37b2
+  233-266 f9fc80
+packages/shared/src/lint-seeds/type-suggestion-names.any1.ts
+  108-116 b3c6e6
+  118-124 365459
+  126-129 510d8e
+  159-170 2566b2
+  227-235 3054c7
+packages/shared/src/lint-seeds/type-syntax-modern.any1.ts
+  21-23 16c731
+  31-33 16c731
+  58-63 8b2e9b
+  109-114 ac3fad
+  162-163 4115fa
+  188-205 048749
+packages/shared/src/lint-seeds/type-syntax-token.any1.ts
+  66-67 72ae79
+  89-90 32268b
+  97-98 d1cb26
+  99-100 d1cb26
+  102-136 0b64f9
+packages/shared/src/lint-seeds/type-verbatim-imports.any1.ts
+  9-29 2e41c1
+  9-29 50bba0
+  63-68 31cb50
+  63-68 bfd3e5
+  106-127 d841cb
+  262-273 8e03bb
+  291-297 ee9db3
+packages/shared/src/lint-seeds/unnecessary-fail-yieldable-error.bad2.ts
+  84-90 11e46a
+  334-339 8b61b9
+packages/shared/src/lint-seeds/unnecessary-pipe.bad2.ts
+  9-13 04ba10
+  59-66 4a7ab3
+  88-103 4a7ab3

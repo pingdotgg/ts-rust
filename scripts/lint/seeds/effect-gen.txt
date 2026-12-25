@@ -1,0 +1,322 @@
+Rules about Effect.gen, Effect.fn, yield, and effects that nobody runs.
+
+//// any-unknown-in-error-context bad server
+declare const loose: Effect.Effect<number, any>;
+export const mapped = loose.pipe(Effect.map((n) => n + 1));
+//// any-unknown-in-error-context bad client
+declare const context: Effect.Effect<number, never, unknown>;
+declare const make: () => Effect.Effect<string, unknown, any>;
+export const inGen = Effect.gen(function* () {
+  const n = yield* context;
+  return `${n}${yield* make()}`;
+});
+export const layer = Layer.effectDiscard(make());
+//// any-unknown-in-error-context ok server
+declare const typed: Effect.Effect<any, string>;
+export const mapped = typed.pipe(Effect.map((value: unknown) => String(value)));
+
+//// effect-fn-iife bad server
+export const once = Effect.fn("once")(function* () {
+  yield* Effect.log("a");
+  return 1;
+})();
+//// effect-fn-iife bad shared
+export const bare = Effect.fn(function* (n: number) {
+  yield* Effect.log("a");
+  return n;
+})(1);
+export const untraced = Effect.fnUntraced(function* (n: number) {
+  yield* Effect.log("a");
+  return n;
+}, Effect.asVoid)(2);
+//// effect-fn-iife ok server
+const once = Effect.fn("once")(function* () {
+  yield* Effect.log("a");
+  return 1;
+});
+export const called = once();
+
+//// effect-fn-implicit-any bad server
+export const load = Effect.fn("load")(function* (id) {
+  yield* Effect.log(id);
+});
+//// effect-fn-implicit-any bad web.tsx
+export const arrow = Effect.fn("arrow")((input) => Effect.succeed(<p>{input}</p>));
+export const several = Effect.fnUntraced(function* ({ id }, [first], ...rest) {
+  yield* Effect.log(id, first, rest);
+});
+//// effect-fn-implicit-any ok server
+export const typed = Effect.fn("typed")(function* (id: string, count = 1) {
+  yield* Effect.log(id, count);
+});
+export const contextual: (id: string) => Effect.Effect<void> = Effect.fn("contextual")(function* (id) {
+  yield* Effect.log(id);
+});
+
+//// effect-fn-opportunity bad server
+declare const read: (id: string) => Effect.Effect<string>;
+export const load = (id: string) =>
+  Effect.gen(function* () {
+    const text = yield* read(id);
+    return text.length;
+  });
+//// effect-fn-opportunity bad client
+declare const read: (id: string) => Effect.Effect<string>;
+export function load(id: string) {
+  return Effect.gen(function* () {
+    const text = yield* read(id);
+    return text.length;
+  }).pipe(Effect.asVoid, Effect.withSpan("load"));
+}
+export const long = (id: string) => {
+  const a = id.trim();
+  const b = a.toUpperCase();
+  const c = b.slice(1);
+  const d = c.length;
+  const e = d + 1;
+  return read(`${a}${b}${c}${d}${e}`);
+};
+class Store extends Context.Service<Store, { readonly get: (id: string) => Effect.Effect<string> }>()("Store") {}
+export const live = Layer.succeed(Store, { get: (id) => read(id) });
+//// effect-fn-opportunity ok server
+declare const read: Effect.Effect<string>;
+export const load = Effect.gen(function* () {
+  const text = yield* read;
+  return text.length;
+});
+export const alias = (id: string) => Effect.succeed(id);
+export const usesParameter = (id: string) =>
+  Effect.gen(function* () {
+    yield* Effect.log("a");
+    return yield* read;
+  }).pipe(Effect.withSpan("load", { attributes: { id } }));
+
+//// effect-gen-uses-adapter bad server +types
+export const old = Effect.gen(function* (_) {
+  yield* Effect.log("a");
+  return 1;
+});
+//// effect-gen-uses-adapter bad shared +types
+export const old = Effect.gen(function* ($) {
+  const n = yield* Effect.sync(() => Math.max(1, 2));
+  return n + 1;
+}).pipe(Effect.asVoid);
+//// effect-gen-uses-adapter ok server
+export const load = Effect.fn("load")(function* (_: string) {
+  yield* Effect.log("a");
+  return 1;
+});
+
+//// effect-in-void-success bad server
+export const nested: Effect.Effect<void> = Effect.succeed(Effect.log("never runs"));
+//// effect-in-void-success bad client
+declare const run: (effect: Effect.Effect<void>) => void;
+declare const save: Effect.Effect<Effect.Effect<number>>;
+run(save);
+export const later = (): Effect.Effect<void> => save;
+//// effect-in-void-success ok server
+declare const save: Effect.Effect<Effect.Effect<number>>;
+export const typed: Effect.Effect<Effect.Effect<number>> = save;
+export const flat: Effect.Effect<void> = save.pipe(Effect.flatten, Effect.asVoid);
+
+//// floating-effect bad server
+Effect.log("forgotten");
+export const done = true;
+//// floating-effect bad web.tsx
+declare const Button: (props: { readonly onClick: () => void }) => null;
+declare const save: (id: string) => Effect.Effect<void, string>;
+export const SaveButton = () => (
+  <Button
+    onClick={() => {
+      save("a");
+    }}
+  />
+);
+export const run = Effect.gen(function* () {
+  yield* Effect.log("start");
+  save("b").pipe(Effect.ignore);
+});
+//// floating-effect ok server
+declare const save: Effect.Effect<void>;
+export const kept = save;
+void save;
+export const run = Effect.gen(function* () {
+  yield* Effect.log("start");
+  yield* save;
+});
+
+//// floating-effect-in-vitest bad server.test.ts
+import { it } from "@effect/vitest";
+it("does not run", () => Effect.void);
+//// floating-effect-in-vitest bad client.test.ts
+import { describe, it, test } from "@effect/vitest";
+describe("group", () => {
+  test("arrow", () =>
+    Effect.gen(function* () {
+      yield* Effect.log("a");
+      yield* Effect.log("b");
+    }));
+  it.skipIf(false)("block", () => {
+    return Effect.succeed(1).pipe(Effect.asVoid);
+  });
+});
+//// floating-effect-in-vitest ok server.test.ts
+import { it } from "@effect/vitest";
+it.effect("runs", () => Effect.void);
+it("runs too", () => Effect.runPromise(Effect.void));
+
+//// for-loop-push-to-for-each bad server
+declare const ids: ReadonlyArray<string>;
+declare const load: (id: string) => Effect.Effect<number>;
+export const all = Effect.gen(function* () {
+  const results: Array<number> = [];
+  for (const id of ids) {
+    results.push(yield* load(id));
+  }
+  return results;
+});
+//// for-loop-push-to-for-each bad client
+declare const ids: ReadonlyMap<string, number>;
+declare const load: (id: string) => Effect.Effect<number>;
+export const all = Effect.fn("all")(function* (add: number) {
+  const results = new Array<number>();
+  for (const [id, count] of ids) {
+    const loaded = yield* load(id);
+    results.push(loaded + count + add);
+  }
+  const more = [];
+  for (const id of ids.keys()) more.push(yield* load(id));
+  return [...results, ...more];
+});
+//// for-loop-push-to-for-each ok server
+declare const ids: ReadonlyArray<string>;
+declare const load: (id: string) => Effect.Effect<number>;
+export const all = Effect.gen(function* () {
+  const results: Array<number> = [];
+  for (const id of ids) {
+    if (results.length > 3) break;
+    results.push(yield* load(id));
+  }
+  return results;
+});
+
+//// missing-return-yield-star bad server
+export const stop = Effect.gen(function* () {
+  yield* Effect.log("before");
+  yield* Effect.fail("stop");
+});
+//// missing-return-yield-star bad client
+class Closed extends Schema.TaggedError<Closed>()("Closed", {}) {}
+declare const open: Effect.Effect<boolean>;
+export const run = Effect.fn("run")(function* (n: number) {
+  if (yield* open) {
+    yield* new Closed();
+  }
+  yield* n > 1 ? Effect.interrupt : Effect.never;
+});
+//// missing-return-yield-star ok server
+declare const maybe: Effect.Effect<number, string>;
+export const stop = Effect.gen(function* () {
+  yield* maybe;
+  return yield* Effect.fail("stop");
+});
+
+//// missing-star-in-yield-effect-gen bad server +types
+export const run = Effect.gen(function* () {
+  yield Effect.log("a");
+});
+//// missing-star-in-yield-effect-gen bad web +types
+declare const size: Effect.Effect<number>;
+export const run = Effect.fn("run")(function* () {
+  const n = yield size;
+  yield* Effect.log("a");
+  return n;
+});
+//// missing-star-in-yield-effect-gen ok server
+export function* numbers() {
+  yield Effect.void;
+  yield 2;
+}
+
+//// nested-effect-gen-yield bad server
+export const outer = Effect.gen(function* () {
+  yield* Effect.log("a");
+  yield* Effect.gen(function* () {
+    yield* Effect.log("b");
+    yield* Effect.log("c");
+  });
+});
+//// nested-effect-gen-yield bad client
+export const outer = Effect.fn("outer")(function* () {
+  const n = yield* Effect.gen(function* () {
+    yield* Effect.log("b");
+    return 1;
+  });
+  return n + 1;
+});
+//// nested-effect-gen-yield ok server
+export const outer = Effect.gen(function* () {
+  yield* Effect.log("a");
+  yield* Effect.gen(function* () {
+    yield* Effect.log("b");
+    yield* Effect.log("c");
+  }).pipe(Effect.withSpan("inner"));
+});
+
+//// try-catch-in-effect-gen bad server
+declare const load: Effect.Effect<number>;
+export const run = Effect.gen(function* () {
+  try {
+    return yield* load;
+  } catch {
+    return 0;
+  }
+});
+//// try-catch-in-effect-gen bad web
+declare const parse: () => number;
+export const run = Effect.fn("run")(function* () {
+  yield* Effect.log("a");
+  try {
+    return parse();
+  } catch (error) {
+    yield* Effect.log(error);
+    return 0;
+  }
+});
+//// try-catch-in-effect-gen ok server
+declare const parse: () => number;
+export const run = Effect.gen(function* () {
+  yield* Effect.log("a");
+  const safe = () => {
+    try {
+      return parse();
+    } catch {
+      return 0;
+    }
+  };
+  try {
+    return safe();
+  } finally {
+    yield* Effect.log("b");
+  }
+});
+
+//// unnecessary-effect-gen bad server
+declare const load: Effect.Effect<number>;
+export const run = Effect.gen(function* () {
+  return yield* load;
+});
+//// unnecessary-effect-gen bad client
+declare const load: (id: string) => Effect.Effect<number>;
+export const constant = Effect.gen(function* () {
+  return 1;
+});
+export const piped = Effect.gen(function* () {
+  return yield* load("a");
+}).pipe(Effect.asVoid);
+//// unnecessary-effect-gen ok server
+declare const load: Effect.Effect<number>;
+export const run = Effect.gen(function* () {
+  const n = yield* load;
+  return n;
+});

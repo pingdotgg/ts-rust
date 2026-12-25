@@ -1,0 +1,465 @@
+Rules about the form of a flow: map, flatMap, pipe, all, race.
+
+//// all-of-map-to-for-each bad server
+declare const ids: ReadonlyArray<string>;
+declare const load: (id: string) => Effect.Effect<number, string>;
+export const loaded = Effect.all(ids.map((id) => load(id)));
+//// all-of-map-to-for-each bad client
+import { pipe } from "effect/Function";
+declare const ids: Array<string>;
+declare const load: (id: string) => Effect.Effect<number, string>;
+export const bounded = Effect.all(
+  ids.map((id, index) => load(`${id}:${index}`)),
+  { concurrency: 4 },
+);
+export const chained = Effect.all(ids.filter((id) => id !== "").map((id) => load(id))).pipe(Effect.asVoid);
+export const piped = pipe(
+  ids.map((id) => load(id)),
+  Effect.all,
+);
+//// all-of-map-to-for-each ok server
+declare const ids: ReadonlyArray<string>;
+declare const load: (id: string) => Effect.Effect<number, string>;
+export const tuple = Effect.all([load("a"), load("b")]);
+export const known = ids.map((id) => load(id));
+export const later = Effect.all(known);
+
+//// effect-map-flatten bad server
+declare const load: (id: number) => Effect.Effect<string>;
+export const flat = Effect.succeed(1).pipe(Effect.map((id) => load(id)), Effect.flatten);
+//// effect-map-flatten bad shared
+import { pipe } from "effect/Function";
+declare const id: Effect.Effect<number>;
+declare const load: (id: number) => Effect.Effect<string>;
+export const nested = Effect.flatten(Effect.map(id, load));
+export const piped = pipe(id, Effect.map(load), Effect.flatten, Effect.asVoid);
+//// effect-map-flatten ok server
+declare const nested: Effect.Effect<Effect.Effect<number>>;
+export const flat = nested.pipe(Effect.tap(() => Effect.log("load")), Effect.flatten);
+
+//// effect-map-void bad server
+declare const save: Effect.Effect<number>;
+export const saved = save.pipe(Effect.map(() => undefined));
+//// effect-map-void bad web
+declare const save: Effect.Effect<number>;
+export const byVoid = Effect.map(save, () => void 0);
+export const byBlock = save.pipe(Effect.map(() => {}));
+export const byFunction = save.pipe(
+  Effect.map(function () {
+    return undefined;
+  }),
+);
+//// effect-map-void ok server
+declare const save: Effect.Effect<number>;
+export const saved = save.pipe(Effect.map(() => null));
+export const used = save.pipe(Effect.map((n) => void n));
+
+//// effect-succeed-with-undefined bad server
+export const nothing = Effect.succeed(undefined);
+//// effect-succeed-with-undefined bad shared
+import { pipe } from "effect/Function";
+export const byVoid = Effect.succeed(void 0);
+export const inPipe = Effect.succeed(undefined).pipe(Effect.withSpan("nothing"));
+export const byPipe = pipe(undefined, Effect.succeed);
+export const inBranch = (ready: boolean) => (ready ? Effect.succeed(undefined) : Effect.never);
+//// effect-succeed-with-undefined ok server
+export const typed = Effect.succeed<string | undefined>(undefined);
+export const nothing = Effect.succeed(null);
+//// effect-succeed-with-void bad server
+export const nothing = Effect.succeed<void>(undefined);
+//// effect-succeed-with-void bad client
+export const byVoid = Effect.succeed<void>(void 0);
+export const annotated: Effect.Effect<void> = Effect.succeed(undefined);
+export const inPipe = Effect.succeed<void>(undefined).pipe(Effect.withSpan("nothing"));
+//// effect-succeed-with-void ok server
+export const nothing = Effect.void;
+export const text = Effect.succeed<void | string>("text");
+
+//// flat-map-conditional-to-filter-or-fail bad server
+declare const size: Effect.Effect<number>;
+export const positive = size.pipe(
+  Effect.flatMap((n) => (n > 0 ? Effect.succeed(n) : Effect.fail("empty"))),
+);
+//// flat-map-conditional-to-filter-or-fail bad client
+declare const size: Effect.Effect<number>;
+declare const fallback: Effect.Effect<number, string>;
+export const byBlock = Effect.flatMap(size, (n) => {
+  if (n > 0) return Effect.succeed(n);
+  return Effect.fail("empty");
+});
+export const turned = size.pipe(Effect.flatMap((n) => (n <= 0 ? Effect.fail("empty") : Effect.succeed(n))));
+export const orElse = size.pipe(Effect.flatMap((n) => (n > 0 ? Effect.succeed(n) : fallback)));
+//// flat-map-conditional-to-filter-or-fail ok server
+declare const size: Effect.Effect<number>;
+export const changed = size.pipe(
+  Effect.flatMap((n) => (n > 0 ? Effect.succeed(n - 1) : Effect.fail("empty"))),
+);
+
+//// flat-map-identity-to-flatten bad server
+declare const nested: Effect.Effect<Effect.Effect<string>>;
+export const flat = nested.pipe(Effect.flatMap((inner) => inner));
+//// flat-map-identity-to-flatten bad shared
+import { identity, pipe } from "effect/Function";
+declare const nested: Effect.Effect<Effect.Effect<string, number>>;
+export const dataFirst = Effect.flatMap(nested, (inner) => {
+  return inner;
+});
+export const byName = pipe(nested, Effect.flatMap(identity));
+//// flat-map-identity-to-flatten ok server
+declare const nested: Effect.Effect<{ readonly run: Effect.Effect<string> }>;
+export const flat = nested.pipe(Effect.flatMap((inner) => inner.run));
+
+//// flat-map-ignored-param-to-and-then bad server
+declare const lock: Effect.Effect<void>;
+declare const work: Effect.Effect<string>;
+export const locked = lock.pipe(Effect.flatMap(() => work));
+//// flat-map-ignored-param-to-and-then bad web
+declare const lock: Effect.Effect<void>;
+declare const work: Effect.Effect<string>;
+declare const service: { readonly work: Effect.Effect<string> };
+export const dataFirst = Effect.flatMap(lock, () => work);
+export const byBlock = lock.pipe(
+  Effect.flatMap(() => {
+    return work;
+  }),
+);
+export const byProperty = lock.pipe(Effect.flatMap(() => service.work));
+//// flat-map-ignored-param-to-and-then ok server
+declare const lock: Effect.Effect<void>;
+declare const work: () => Effect.Effect<string>;
+export const locked = lock.pipe(Effect.flatMap(() => work()));
+
+//// flat-map-map-to-zip-with bad server
+declare const user: Effect.Effect<{ readonly name: string }>;
+declare const place: Effect.Effect<{ readonly city: string }>;
+export const greeting = Effect.flatMap(user, (u) => Effect.map(place, (p) => `${u.name} in ${p.city}`));
+//// flat-map-map-to-zip-with bad client
+declare const user: Effect.Effect<{ readonly name: string }>;
+declare const place: Effect.Effect<{ readonly city: string }>;
+export const pair = user.pipe(Effect.flatMap((u) => place.pipe(Effect.map((p) => [u, p] as const))));
+export const sum = user.pipe(
+  Effect.flatMap((u) => {
+    return place.pipe(Effect.map((p) => u.name.length + p.city.length));
+  }),
+);
+//// flat-map-map-to-zip-with ok server
+declare const user: Effect.Effect<{ readonly name: string }>;
+declare const place: (name: string) => Effect.Effect<{ readonly city: string }>;
+export const greeting = Effect.flatMap(user, (u) => Effect.map(place(u.name), (p) => `${u.name} in ${p.city}`));
+
+//// flat-map-provide-service-to-provide-service-effect bad server
+class Store extends Context.Service<Store, { readonly get: Effect.Effect<string> }>()("Store") {}
+declare const program: Effect.Effect<string, never, Store>;
+declare const open: Effect.Effect<Store["Service"]>;
+export const run = open.pipe(Effect.flatMap((store) => Effect.provideService(program, Store, store)));
+//// flat-map-provide-service-to-provide-service-effect bad client
+class Store extends Context.Service<Store, { readonly get: Effect.Effect<string> }>()("Store") {}
+declare const program: Effect.Effect<string, never, Store>;
+declare const open: Effect.Effect<Store["Service"]>;
+export const dataFirst = Effect.flatMap(open, (store) => program.pipe(Effect.provideService(Store, store)));
+export const andThen = open.pipe(Effect.andThen((store) => Effect.provideService(program, Store, store)));
+//// flat-map-provide-service-to-provide-service-effect ok server
+class Store extends Context.Service<Store, { readonly get: Effect.Effect<string> }>()("Store") {}
+declare const program: Effect.Effect<string, never, Store>;
+declare const open: Effect.Effect<string>;
+export const run = open.pipe(
+  Effect.flatMap((text) => Effect.provideService(program, Store, { get: Effect.succeed(text) })),
+);
+
+//// flat-map-to-map bad server
+declare const size: Effect.Effect<number>;
+export const twice = size.pipe(Effect.flatMap((n) => Effect.succeed(n * 2)));
+//// flat-map-to-map bad shared
+import { pipe } from "effect/Function";
+declare const size: Effect.Effect<number>;
+export const dataFirst = Effect.flatMap(size, (n) => {
+  return Effect.succeed(n * 2);
+});
+export const piped = pipe(size, Effect.flatMap((n) => Effect.succeed(`${n}`)), Effect.asVoid);
+//// flat-map-to-map ok server
+declare const size: Effect.Effect<number>;
+export const twice = size.pipe(Effect.flatMap((n) => Effect.sync(() => n * 2)));
+
+//// flat-map-to-tap bad server
+declare const find: (id: string) => Effect.Effect<{ readonly name: string }>;
+declare const audit: (user: { readonly name: string }) => Effect.Effect<void>;
+export const user = (id: string) => find(id).pipe(Effect.flatMap((found) => audit(found).pipe(Effect.as(found))));
+//// flat-map-to-tap bad client
+declare const find: Effect.Effect<{ readonly name: string }>;
+declare const audit: (user: { readonly name: string }) => Effect.Effect<void>;
+export const mapped = Effect.flatMap(find, (user) => Effect.map(audit(user), () => user));
+export const andThen = find.pipe(Effect.andThen((user) => audit(user).pipe(Effect.as(user))));
+export const dataFirstAs = find.pipe(Effect.flatMap((user) => Effect.as(audit(user), user)));
+//// flat-map-to-tap ok server
+declare const find: Effect.Effect<{ readonly name: string }>;
+declare const audit: (user: { readonly name: string }) => Effect.Effect<void>;
+export const name = find.pipe(Effect.flatMap((user) => audit(user).pipe(Effect.as(user.name))));
+
+//// map-const-to-as bad server
+declare const save: (name: string) => Effect.Effect<number>;
+export const saved = save("a").pipe(Effect.map(() => "saved"));
+//// map-const-to-as bad web
+declare const save: Effect.Effect<number>;
+const done = { state: "done" } as const;
+export const dataFirst = Effect.map(save, () => true);
+export const byName = save.pipe(Effect.map(() => done));
+export const nothing = save.pipe(Effect.map(() => null));
+//// map-const-to-as ok server
+declare const save: Effect.Effect<number>;
+declare const make: () => string;
+export const called = save.pipe(Effect.map(() => make()));
+export const fresh = save.pipe(Effect.map(() => ({ list: [] as Array<string> })));
+
+//// map-some-to-as-some bad server
+declare const size: Effect.Effect<number>;
+export const some = size.pipe(Effect.map(Option.some));
+//// map-some-to-as-some bad shared
+declare const size: Effect.Effect<number>;
+export const dataFirst = Effect.map(size, Option.some);
+export const byArrow = size.pipe(Effect.map((n) => Option.some(n)));
+//// map-some-to-as-some ok server
+declare const size: Effect.Effect<number>;
+export const changed = size.pipe(Effect.map((n) => Option.some(n + 1)));
+
+//// prefer-succeed-some-or-none bad server
+export const none = Effect.succeed(Option.none());
+//// prefer-succeed-some-or-none bad client
+declare const cached: string;
+export const some = Effect.succeed(Option.some(cached));
+export const typed = Effect.succeed(Option.none<string>());
+export const lazyNone = Effect.suspend(() => Effect.succeed(Option.none()));
+//// prefer-succeed-some-or-none ok server
+declare const cached: string | undefined;
+export const maybe = Effect.succeed(Option.fromUndefinedOr(cached));
+
+//// promise-all-in-effect bad server
+declare const ids: ReadonlyArray<string>;
+declare const load: (id: string) => Promise<number>;
+export const all = Effect.promise(() => Promise.all(ids.map((id) => load(id))));
+//// promise-all-in-effect bad web
+declare const ids: Set<string>;
+declare const load: (id: string) => Promise<number>;
+declare const running: Array<Promise<number>>;
+export const settled = Effect.promise(() => Promise.allSettled([...ids].map(load)));
+export const known = Effect.gen(function* () {
+  return yield* Effect.promise(() => Promise.all(running));
+});
+export const awaited = Effect.promise(async () => {
+  const all = await Promise.all(Array.from(ids, (id) => load(id)));
+  return all.length;
+});
+//// promise-all-in-effect ok server
+declare const load: (id: string) => Promise<number>;
+declare const ids: ReadonlyArray<string>;
+export const tuple = Effect.promise(() => Promise.all([load("a"), load("b")]));
+export const outside = () => Promise.all(ids.map((id) => load(id)));
+
+//// promise-race-in-effect bad server
+declare const hosts: ReadonlyArray<string>;
+declare const ping: (host: string) => Promise<number>;
+export const fastest = Effect.promise(() => Promise.any(hosts.map((host) => ping(host))));
+//// promise-race-in-effect bad client
+declare const ping: (host: string) => Promise<number>;
+declare const running: ReadonlyArray<Promise<number>>;
+export const raced = Effect.promise(() => Promise.race(running));
+export const inGen = Effect.gen(function* () {
+  return yield* Effect.promise(() => Promise.race([ping("a"), ping("b")]));
+});
+//// promise-race-in-effect ok server
+declare const running: ReadonlyArray<Promise<number>>;
+export const outside = () => Promise.race(running);
+export const effects = Effect.race(Effect.succeed(1), Effect.never);
+
+//// provide-layer-succeed-to-provide-service bad server
+class Port extends Context.Service<Port, { readonly value: number }>()("Port") {}
+declare const program: Effect.Effect<string, never, Port>;
+export const run = program.pipe(Effect.provide(Layer.succeed(Port, { value: 1 })));
+//// provide-layer-succeed-to-provide-service bad client
+class Port extends Context.Service<Port, { readonly value: number }>()("Port") {}
+declare const program: Effect.Effect<string, never, Port>;
+declare const pick: Effect.Effect<Port["Service"]>;
+export const dataFirst = Effect.provide(program, Layer.succeed(Port, { value: 2 }));
+export const byEffect = program.pipe(Effect.provide(Layer.effect(Port, pick)));
+export const curried = program.pipe(Effect.provide(Layer.succeed(Port)({ value: 3 })));
+//// provide-layer-succeed-to-provide-service ok server
+class Port extends Context.Service<Port, { readonly value: number }>()("Port") {}
+declare const program: Effect.Effect<string, never, Port>;
+const PortLive = Layer.succeed(Port, { value: 1 });
+export const run = program.pipe(Effect.provide(PortLive));
+
+//// race-first-with-sleep-to-timeout bad server
+declare const ask: Effect.Effect<string, string>;
+export const limited = Effect.raceFirst(ask, Effect.sleep("5 seconds").pipe(Effect.andThen(Effect.fail("late"))));
+//// race-first-with-sleep-to-timeout bad client
+declare const ask: Effect.Effect<string>;
+export const delayed = ask.pipe(Effect.raceFirst(Effect.succeed("late").pipe(Effect.delay("1 second"))));
+export const byAll = Effect.raceAllFirst([ask, Effect.sleep(500).pipe(Effect.as("late"))]);
+export const timerFirst = Effect.raceFirst(Effect.as(Effect.sleep("2 seconds"), "late"), ask);
+//// race-first-with-sleep-to-timeout ok server
+declare const ask: Effect.Effect<string>;
+declare const other: Effect.Effect<string>;
+export const raced = Effect.raceFirst(ask, other);
+export const bothTimers = Effect.raceFirst(Effect.sleep(1), Effect.sleep(2));
+
+//// redundant-map-error bad server
+class StoreFailed extends Schema.TaggedError<StoreFailed>()("StoreFailed", { cause: Schema.Defect() }) {}
+declare const read: Effect.Effect<number, string>;
+declare const write: (n: number) => Effect.Effect<void, string>;
+export const copy = Effect.gen(function* () {
+  const n = yield* read.pipe(Effect.mapError((cause) => new StoreFailed({ cause })));
+  yield* write(n).pipe(Effect.mapError((cause) => new StoreFailed({ cause })));
+});
+//// redundant-map-error bad client
+class StoreFailed extends Schema.TaggedError<StoreFailed>()("StoreFailed", { cause: Schema.Defect() }) {}
+declare const read: Effect.Effect<number, string>;
+declare const write: (n: number) => Effect.Effect<void, string>;
+export const copy = Effect.fn("copy")(function* (add: number) {
+  const n = yield* Effect.mapError(read, (cause) => new StoreFailed({ cause }));
+  if (n === 0) return;
+  yield* Effect.mapError(write(n + add), (cause) => new StoreFailed({ cause }));
+});
+//// redundant-map-error ok server
+class ReadFailed extends Schema.TaggedError<ReadFailed>()("ReadFailed", { cause: Schema.Defect() }) {}
+class WriteFailed extends Schema.TaggedError<WriteFailed>()("WriteFailed", { cause: Schema.Defect() }) {}
+declare const read: Effect.Effect<number, string>;
+declare const write: (n: number) => Effect.Effect<void, string>;
+export const copy = Effect.gen(function* () {
+  const n = yield* read.pipe(Effect.mapError((cause) => new ReadFailed({ cause })));
+  yield* write(n).pipe(Effect.mapError((cause) => new WriteFailed({ cause })));
+});
+
+//// redundant-or-die bad server
+declare const read: Effect.Effect<number, string>;
+declare const write: (n: number) => Effect.Effect<void, string>;
+export const copy = Effect.gen(function* () {
+  const n = yield* read.pipe(Effect.orDie);
+  yield* write(n).pipe(Effect.orDie);
+});
+//// redundant-or-die bad client
+declare const read: Effect.Effect<number, string>;
+declare const write: (n: number) => Effect.Effect<void, string>;
+export const copy = Effect.fnUntraced(function* (add: number) {
+  const n = yield* Effect.orDie(read);
+  yield* Effect.orDie(write(n + add));
+  return n;
+});
+//// redundant-or-die ok server
+declare const read: Effect.Effect<number, string>;
+declare const write: (n: number) => Effect.Effect<void, string>;
+export const copy = Effect.gen(function* () {
+  const n = yield* read.pipe(Effect.orDie);
+  yield* write(n);
+});
+
+//// run-of-exit-to-run-exit bad server
+declare const program: Effect.Effect<number, string>;
+export const exit = Effect.runPromise(Effect.exit(program));
+//// run-of-exit-to-run-exit bad web
+declare const program: Effect.Effect<number, string>;
+export const piped = program.pipe(Effect.exit, Effect.runPromise);
+export const sync = Effect.runSync(Effect.exit(program));
+export const runPiped = Effect.runPromise(program.pipe(Effect.exit));
+//// run-of-exit-to-run-exit ok server
+declare const program: Effect.Effect<number, string>;
+export const exit = Effect.runPromiseExit(program);
+export const later = Effect.runPromise(program.pipe(Effect.exit, Effect.map(Exit.isSuccess)));
+
+//// sync-to-succeed bad server
+export const constant = Effect.sync(() => "constant");
+//// sync-to-succeed bad shared
+const limit = 10;
+export const byName = Effect.sync(() => limit);
+export const byBlock = Effect.sync(() => {
+  return 42;
+});
+export const negative = Effect.sync(() => -1);
+//// sync-to-succeed ok server
+let count = 0;
+export const mutable = Effect.sync(() => count);
+export const next = Effect.sync(() => ++count);
+export const fresh = Effect.sync(() => []);
+
+//// unnecessary-pipe bad server
+declare const size: Effect.Effect<number>;
+export const same = size.pipe();
+export const own = { pipe: () => 1 }.pipe();
+//// unnecessary-pipe bad shared
+import { pipe } from "effect/Function";
+export const one = pipe(1);
+export const text = pipe("a" + "b");
+//// unnecessary-pipe ok server
+declare const size: Effect.Effect<number>;
+export const done = size.pipe(Effect.asVoid);
+
+//// unnecessary-pipe-chain bad server
+declare const size: Effect.Effect<number>;
+export const chain = size.pipe(Effect.asVoid).pipe(Effect.as("done"));
+//// unnecessary-pipe-chain bad client
+import { pipe } from "effect/Function";
+declare const size: Effect.Effect<number>;
+export const nested = pipe(pipe(size, Effect.asVoid), Effect.as("done"));
+export const three = size.pipe(Effect.asVoid).pipe(Effect.as(1)).pipe(Effect.as(2));
+//// unnecessary-pipe-chain ok server
+declare const size: Effect.Effect<number>;
+export const inner = size.pipe(Effect.flatMap((n) => Effect.log(n).pipe(Effect.as(n))));
+
+//// effect-sleep-zero-to-yield-now bad server
+export const pause = Effect.sleep(0);
+//// effect-sleep-zero-to-yield-now bad client
+export const byText = Effect.sleep("0 millis");
+export const byModule = Effect.sleep(Duration.millis(0));
+export const byZero = Effect.sleep(Duration.zero).pipe(Effect.andThen(Effect.log("on")));
+//// effect-sleep-zero-to-yield-now ok server
+declare const wait: number;
+export const pause = Effect.sleep(1);
+export const byName = Effect.sleep(wait);
+
+//// manual-metric-tap-to-track bad server
+const size = Metric.gauge("seed_size");
+declare const ask: Effect.Effect<number, string>;
+export const tracked = ask.pipe(Effect.tap((n) => Metric.update(size, n)));
+//// manual-metric-tap-to-track bad client
+const errors = Metric.frequency("seed_errors");
+const defects = Metric.counter("seed_defects");
+declare const ask: Effect.Effect<number, string>;
+export const failures = ask.pipe(Effect.tapError((reason) => Metric.update(errors, reason)));
+export const crashes = Effect.tapDefect(ask, () => Metric.update(defects, 1));
+export const every = ask.pipe(Effect.tap(() => Metric.update(defects, 1)));
+//// manual-metric-tap-to-track ok server
+const size = Metric.gauge("seed_size");
+declare const ask: Effect.Effect<number, string>;
+export const two = ask.pipe(Effect.tap((n) => Metric.update(size, n).pipe(Effect.andThen(Effect.log(n)))));
+
+//// run-effect-inside-effect bad server
+declare const step: Effect.Effect<number>;
+export const inside = Effect.gen(function* () {
+  yield* Effect.log("start");
+  return () => Effect.runSync(step);
+});
+//// run-effect-inside-effect bad web
+declare const step: Effect.Effect<number>;
+declare const listen: (handler: () => void) => void;
+export const byFork = Effect.fn("byFork")(function* () {
+  yield* Effect.log("start");
+  listen(() => {
+    Effect.runFork(step);
+  });
+  yield* Effect.sync(() => listen(() => void Effect.runPromise(step)));
+});
+//// run-effect-inside-effect ok server
+declare const step: Effect.Effect<number, never, never>;
+export const outside = () => Effect.runSync(step);
+export const withContext = Effect.gen(function* () {
+  const context = yield* Effect.context<never>();
+  return () => Effect.runSyncWith(context)(step);
+});
+
+//// prefer-unsafe-constructor bad server
+export const scope = Effect.runSync(Scope.make());
+//// prefer-unsafe-constructor bad web
+export const deferred = Effect.runSync(Deferred.make<string>());
+export const piped = Scope.make().pipe(Effect.runSync);
+//// prefer-unsafe-constructor ok server
+declare const make: () => Effect.Effect<number>;
+export const own = Effect.runSync(make());
+export const direct = Scope.makeUnsafe();
