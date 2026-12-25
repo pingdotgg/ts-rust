@@ -224,7 +224,7 @@ one() {
   (
     # Exit above 2: rc 1 and 2 are expected diagnostics, so a failed cd must not look like one.
     [[ $name == build ]] || cd "$dir/projects/$name" || exit 3
-    [[ -z ${PGO_PROFILE_DIR:-} ]] || export LLVM_PROFILE_FILE="$PGO_PROFILE_DIR/$name-$run.profraw"
+    [[ -z ${PGO_PROFILE_DIR:-} ]] || export PGO_TURNS=1 LLVM_PROFILE_FILE="$PGO_PROFILE_DIR/$name-$run.profraw"
     "$dir/bin/tsc$exe" "$@"
   ) > "$o.out" 2> "$o.err" || rc=$?
   echo "$rc" > "$o.rc"
@@ -239,13 +239,14 @@ one() {
 # profile <tsc> <out.profdata> [<out tiers.csv>]
 # On Linux two trainings of one tsc give the same profile, also on two machines. The set runs from a copy in memory
 # (/dev/shm), so no thread waits for a disk, and file times and the order in a directory are the same. All threads get one CPU
-# and the FIFO scheduler: a thread runs until it waits, and none loses counts to another (the counters are not atomic).
+# and the FIFO scheduler: a thread runs until it waits, and none loses counts to another (the counters are not atomic). With
+# PGO_TURNS a thread that waits for a lock of the kernel, because another process reads its /proc, still keeps its turn.
 # GOMAXPROCS keeps the 16 threads of a usual machine. Addresses, process ids, limits, signals, environment and working
 # directory are fixed (the shell gives the last one to the tsc, and a longer text there moves the stack), and pgo-train-rt.c
 # fixes the clock and hides the machine.
-# What is left: in 1 of 40 runs, another process (one that reads /proc) holds a lock of the kernel, and the threads take
-# another order. So the set runs until pgo-merge.py has two equal profiles of each run. A very slow machine (an emulated CPU)
-# gets other counts: the file watcher of the watch run wakes up each half second.
+# What is left: the watch run and the editor sessions wait for another process, so they have no turns, and a reader of /proc
+# changes the order of their threads (without one: 1 of 5 watch runs, for the file watcher wakes up each half second). So the
+# set runs until pgo-merge.py has two equal profiles of each run. A very slow machine (an emulated CPU) gets other counts.
 # chrt and unshare need root, so this needs sudo with no password.
 profile() {
   local tsc=$1 set shm=/dev/shm/tsc-train

@@ -80,6 +80,7 @@ case $target in
     flags+="$(link -fuse-ld=lld "-B$llvm/gcc-ld" -Wl,--icf=all -Wl,-z,keep-text-section-prefix)"
     [[ $target != x86_64-* ]] || flags+=" $("$here/memfast.sh" "$work/memfast.o")"
     wrap=-Wl,--wrap=syscall,--wrap=open,--wrap=read,--wrap=clock_gettime,--wrap=clock_nanosleep,--wrap=fanotify_init,--wrap=raise
+    wrap+=,--wrap=sched_yield,--wrap=pthread_create,--wrap=pthread_join,--wrap=recv
     "$CC" -O1 -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt.o"
     "$CC" -O1 -DCONTEXT_SENSITIVE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt-cs.o"
     gen+=" -Clinker=$CC$(link "$work/pgo-train-rt.o" $wrap)"
