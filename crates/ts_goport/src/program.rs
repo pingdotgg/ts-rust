@@ -1123,6 +1123,8 @@ pub fn new_alias_resolver_program(
         shares_cores: Default::default(),
         checks_again: Default::default(),
         run_context: Default::default(),
+        checker_count: Default::default(),
+        shares_files: false,
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -2195,6 +2197,12 @@ pub fn new_program_version(
     go_frontend::new_program_version(np, previous)
 }
 
+/// Binds a new file for the programs of many threads (`SharedLoads`).
+pub(crate) fn bind_shared_file(file: Node) {
+    bind_source_file(file);
+    BindNote::of(file);
+}
+
 /// Go `binder.BindSourceFile` for a file that no program includes (Go
 /// `BindOnce`: a program that includes it later does not bind it again).
 pub fn bind_file_outside_program(file: Node) {
@@ -2825,9 +2833,26 @@ pub fn spawn_seeded_thread<R: Send + 'static>(
         })
 }
 
+/// Sets the number of checkers of the current program, which has none yet. The
+/// option `checkers` and `--singleThreaded` come first.
+// PORT: not in Go.
+pub fn set_checker_count(count: usize) {
+    let is_first = prog().checker_count.set(count).is_ok();
+    assert!(
+        is_first && !checker_pool_created(),
+        "the program has checkers"
+    );
+}
+
 fn checker_count() -> usize {
     let program = prog();
     let files = held_tables(program).source_files.len();
+    if let Some(&count) = program.checker_count.get()
+        && program.options.checkers.is_none()
+        && !program.single_threaded()
+    {
+        return limit_checkers(count as i64, files);
+    }
     let np = go_frontend_program();
     checker_count_of(
         program.single_threaded(),
@@ -3317,7 +3342,7 @@ impl InlineChecker {
 /// wasm: drops checker `index` of the current program's pool, as its
 /// worker would when the program is released, so its tables are freed
 /// before the next checker is made. A later job for it panics. Native
-/// checkers live until the program is released.
+/// checkers live until the program is released, or `end_checker`.
 #[cfg(target_family = "wasm")]
 pub fn release_checker(index: usize) {
     let id = prog().id;
@@ -3330,6 +3355,18 @@ pub fn release_checker(index: usize) {
     if let Some(InlineChecker::Busy) = slot {
         std::panic!("checker {index} released while in use");
     }
+}
+
+/// Frees checker `index` of the current program behind the jobs that were sent to it.
+/// Do not call it for a store, whose workers use the memory of each other. A later job
+/// for the checker panics.
+#[cfg(not(target_family = "wasm"))]
+pub fn end_checker(index: usize) {
+    assert!(!pool_has_store(), "a store ends as a whole");
+    drop(send_thread_job(index, || {
+        drop(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
+        free_synthetic_nodes();
+    }));
 }
 
 /// PORT: not in Go (perf). Sends each checker thread of the current
