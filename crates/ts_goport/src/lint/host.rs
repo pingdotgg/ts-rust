@@ -23,7 +23,7 @@
 //! - A unit of work is one checker of one program. `set_checker_count` chooses how many
 //!   the program has, before the first use of them. The jobs of
 //!   `send_type_checker_job_for_file` run on the threads of the checkers, so a schedule
-//!   can hold a checker back with a first job that waits. `release_checker` frees a
+//!   can hold a checker back with a first job that waits. `end_checker` frees a
 //!   checker behind its last job, while the others go on. Ask for the global errors
 //!   (`get_global_diagnostics`) before it.
 //! - A `Program` is a handle that each thread can have. When it drops, its home releases
@@ -641,7 +641,7 @@ mod tests {
                 })
             };
             let jobs: Vec<_> = source_files().into_iter().map(count).collect();
-            (0..checkers).for_each(release_checker);
+            (0..checkers).for_each(end_checker);
             let found: usize = jobs.into_iter().map(CheckerJob::wait).sum();
             (checkers, found)
         });
