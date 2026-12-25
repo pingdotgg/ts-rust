@@ -77,6 +77,16 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
 
+        // The checker treats a never-typed spread as array-like when it checks the
+        // enclosing array literal or call, but checking the spread element on its
+        // own reports TS2488 as a side effect.
+        if node.kind() == SyntaxKind::SpreadElement {
+            let t = self.get_type_at_location(node.expression());
+            if t.is_some() && t.flags().intersects(TypeFlags::NEVER) {
+                return t;
+            }
+        }
+
         // Go: defer func() { if r := recover(); r != nil { result = nil } }()
         self.ask_checker(|c| c.get_type_at_location(node))
     }

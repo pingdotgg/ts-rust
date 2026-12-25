@@ -1,4 +1,8 @@
 {
+	"Consider effect/Array.{0} instead of native Array.{1}. {2} effect(preferEffectArray)": {
+		"category": "Warning",
+		"code": 377140
+	},
 	"Effect.catchTag expresses tagged error recovery more directly than Effect.catchIf with a `_tag` equality predicate. effect(catchIfTagToCatchTag)": {
 		"category": "Suggestion",
 		"code": 377131
@@ -102,6 +106,10 @@
     "`{0}` is called inside an Effect with a separate services invocation. In this context, child Effects run with the surrounding services, which can be accessed through `Effect.context` and `Effect.{1}With`. effect(runEffectInsideEffect)": {
         "category": "Suggestion",
         "code": 377074
+    },
+    "`{0}` is called inside an existing Effect context and starts a separate root runtime that the surrounding Effect does not own. Return the Effect instead and call `{0}` once at the application entry point. effect(runEffectInsideEffect)": {
+        "category": "Suggestion",
+        "code": 377160
     },
     "This type assertion unsafely narrows the error or requirements channels. effect(unsafeEffectTypeAssertion)": {
         "category": "Warning",
@@ -307,11 +315,11 @@
         "category": "Warning",
         "code": 377073
     },
-    "This code uses `crypto.randomUUID()`, prefer the Effect `Crypto` module instead. effect(cryptoRandomUUID)": {
+    "This code uses `crypto.randomUUID()`, prefer `SecureRandom` from `effect/crypto` instead. effect(cryptoRandomUUID)": {
         "category": "Warning",
         "code": 377078
     },
-    "This Effect code uses `crypto.randomUUID()`, prefer the Effect `Crypto` module instead. effect(cryptoRandomUUIDInEffect)": {
+    "This Effect code uses `crypto.randomUUID()`, prefer `SecureRandom` from `effect/crypto` instead. effect(cryptoRandomUUIDInEffect)": {
         "category": "Warning",
         "code": 377079
     },
@@ -322,6 +330,14 @@
     "This `Effect.sync` thunk returns a Promise. Use `Effect.promise` or `Effect.tryPromise` to represent async work. effect(lazyPromiseInEffectSync)": {
         "category": "Warning",
         "code": 377082
+    },
+    "This Effect code races promises with `Promise.{0}`; the losing promises keep running and are not interrupted. Use `Effect.{1}` over Effect values instead. effect(promiseRaceInEffect)": {
+        "category": "Warning",
+        "code": 377212
+    },
+    "This Effect code races promises with `Promise.race`; the losing promises keep running and are not interrupted. effect(promiseRaceInEffect)": {
+        "category": "Warning",
+        "code": 377213
     },
     "This `yield*` is applied to a nested `Effect.gen(...)` that can be inlined in the parent Effect generator context. effect(nestedEffectGenYield)": {
         "category": "Warning",
@@ -411,7 +427,7 @@
         "category": "Suggestion",
         "code": 377103
     },
-    "Do not use `Schema.Schema.Type<typeof X>` to extract a schema's type. Use `typeof X.Type` instead. effect(preferSchemaTypeProperty)": {
+    "Do not use `{0}<typeof X>`. Use `typeof X.{1}` instead. effect(preferSchemaTypeProperty)": {
         "category": "Error",
         "code": 377104
     },
@@ -546,5 +562,157 @@
     "`{0}` is declared {1} here. effect(apiStabilityLeak)": {
         "category": "Message",
         "code": 377138
+    },
+    "Prefer `Schema.TaggedError` over `Data.TaggedError` for an explicit schema contract. effect(preferSchemaTaggedError)": {
+        "category": "Suggestion",
+        "code": 377139
+    },
+    "Add `{ readonly brand: unique symbol }` as the second type argument. Without a brand, TypeScript may accept structurally compatible values where this class instance type is expected. effect(schemaClassMissingBrand)": {
+        "category": "Suggestion",
+        "code": 377141
+    },
+    "Consider `Effect.yieldNow` for cooperative yielding instead of sleeping for zero duration. effect(effectSleepZeroToYieldNow)": {
+        "category": "Suggestion",
+        "code": 377142
+    },
+    "Consider effect/Record.{0} instead of native {1}. {2} effect(preferEffectRecord)": {
+        "category": "Warning",
+        "code": 377143
+    },
+    "`Effect.tap` expresses this observation more directly than `Effect.{0}` with a manual re-yield. effect(flatMapToTap)": {
+        "category": "Suggestion",
+        "code": 377144
+    },
+    "The payload field `name` shadows this error's own `name`, so logs and `String(error)` show the field value instead of the error type. Consider renaming it. effect(errorPayloadShadowsName)": {
+        "category": "Suggestion",
+        "code": 377145
+    },
+    "'{0}' is imported by name from '{1}', but namespaceImportPackages expects a namespace import. Use '{2}' instead. effect(preferNamespaceImport)": {
+        "category": "Suggestion",
+        "code": 377146
+    },
+    "'{0}' is imported by name from '{1}', but namespaceImportPackages expects a namespace import of the module that declares '{0}'. effect(preferNamespaceImport)": {
+        "category": "Suggestion",
+        "code": 377147
+    },
+    "'{0}' is imported directly, but barrelImportPackages expects named imports from the barrel '{1}'. Use '{2}' instead. effect(preferBarrelImport)": {
+        "category": "Suggestion",
+        "code": 377148
+    },
+    "This object literal is checked as an instance of Schema class '{0}' but has no class prototype. instanceof checks, methods, and Schema encoding can fail. Use '{0}.make(...)' or 'new {0}(...)' instead. effect(schemaClassObjectLiteral)": {
+        "category": "Warning",
+        "code": 377149
+    },
+    "Consider effect/String.{0} instead of native String.{1}. {2} effect(preferEffectString)": {
+        "category": "Warning",
+        "code": 377150
+    },
+    "`Effect.flatten` expresses this unwrapping more directly than `Effect.flatMap` with an identity callback. effect(flatMapIdentityToFlatten)": {
+        "category": "Suggestion",
+        "code": 377151
+    },
+    "`Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)": {
+        "category": "Suggestion",
+        "code": 377152
+    },
+    "`Effect.{0}` + `Effect.{1}` transform the success and failure channels one step at a time; `Effect.{2}` expresses both transformations in a single step. effect(mapMapErrorToMapBoth)": {
+        "category": "Suggestion",
+        "code": 377153
+    },
+    "`Effect.{0}` expresses recording a metric on every {1} directly. effect(manualMetricTapToTrack)": {
+        "category": "Suggestion",
+        "code": 377154
+    },
+    "`Effect.{0}` expresses this failure directly instead of wrapping `Cause.{2}` in `Effect.{1}`. effect(failCauseToConstructor)": {
+        "category": "Suggestion",
+        "code": 377155
+    },
+    "This code uses `JSON.{0}`, which throws instead of failing with a typed error. {1} effect(globalJson)": {
+        "category": "Warning",
+        "code": 377156
+    },
+    "This Effect code uses `JSON.{0}`, which throws instead of failing with a typed error. {1} effect(globalJsonInEffect)": {
+        "category": "Warning",
+        "code": 377157
+    },
+    "Effect diagnostic rule `{0}` is deprecated; use {1} instead. effect(deprecatedRuleName)": {
+        "category": "Warning",
+        "code": 377158
+    },
+    "This type alias unions Schema `.{0}` types without a runtime schema; compose them with `Schema.Union` and derive the type from it. effect(typeUnionToSchemaUnion)": {
+        "category": "Suggestion",
+        "code": 377159
+    },
+    "Effect.provide accepts an array of layers and merges them itself; pass the layers as an array instead of wrapping them in Layer.mergeAll. effect(provideMergeAllToArray)": {
+        "category": "Suggestion",
+        "code": 377161
+    },
+    "`Effect.undefined` represents the same outcome as `Effect.succeed(undefined)` or `Effect.succeed(void 0)`. effect(effectSucceedWithUndefined)": {
+        "category": "Suggestion",
+        "code": 377162
+    },
+    "`Effect.{0}` builds this {1} lazily directly instead of wrapping `Effect.{2}` in `Effect.suspend`. effect(suspendFailToFailSync)": {
+        "category": "Suggestion",
+        "code": 377163
+    },
+    "Use Effect.catchNoSuchElement instead of wrapping successes in Option.some and catching NoSuchElementError into Option.none. effect(mapSomeCatchNoSuchElement)": {
+        "category": "Suggestion",
+        "code": 377167
+    },
+    "Effect.{0} is called without a `catch` handler, so failures surface as the generic `{1}`. The object form `{ try, catch }` maps the cause to a typed, domain-specific error. effect(effectTryWithoutCatch)": {
+        "category": "Warning",
+        "code": 377169
+    },
+    "`Effect.forEach` expresses this for-of loop that pushes yielded results into an accumulator more directly, and makes ordering and concurrency explicit. effect(forLoopPushToForEach)": {
+        "category": "Suggestion",
+        "code": 377170
+    },
+    "`Effect.{0}` reifies the outcome directly; these `Effect.{1}` handlers only wrap the value and the error. effect(matchToResultOrOption)": {
+        "category": "Suggestion",
+        "code": 377175
+    },
+    "`Effect.isSuccess` expresses this check more directly than `Effect.{0}` folding to complementary boolean literals. effect(matchBooleanToIsSuccess)": {
+        "category": "Suggestion",
+        "code": 377173
+    },
+    "`Effect.isFailure` expresses this check more directly than `Effect.{0}` folding to complementary boolean literals. effect(matchBooleanToIsSuccess)": {
+        "category": "Suggestion",
+        "code": 377174
+    },
+    "This `yield*` is used as a call argument; yield it into a const first, or map the effect, so running the effect and building the call stay separate steps. effect(yieldInCallArgument)": {
+        "category": "Warning",
+        "code": 377171
+    },
+    "`Effect.fromResult` expresses this Result-to-Effect conversion more directly than `Result.match` or a Result guard conditional. effect(resultMatchToFromResult)": {
+        "category": "Suggestion",
+        "code": 377165
+    },
+    "Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)": {
+        "category": "Suggestion",
+        "code": 377184
+    },
+    "`Effect.{0}` runs sequentially unless `concurrency` is set; pass `{ concurrency: 1 }` to keep sequential execution or set the concurrency you intend. effect(missingConcurrencyOption)": {
+        "category": "Warning",
+        "code": 377188
+    },
+    "`Effect.provideServiceEffect` provides this service from the acquiring effect directly instead of `Effect.{0}` forwarding its parameter to `Effect.provideService`. effect(flatMapProvideServiceToProvideServiceEffect)": {
+        "category": "Suggestion",
+        "code": 377194
+    },
+    "`{0}` starts every promise at once with no concurrency bound, and they keep running when the fiber is interrupted. Use `{1}` with a concurrency option instead. effect(promiseAllInEffect)": {
+        "category": "Warning",
+        "code": 377198
+    },
+    "`Effect.zipWith` combines these two independent effects directly instead of `Effect.flatMap` nesting an `Effect.map` over an effect that does not use the outer result. effect(flatMapMapToZipWith)": {
+        "category": "Suggestion",
+        "code": 377218
+    },
+    "The sql tagged template only asserts its row type {0} and does not validate it at runtime; use SqlSchema (findAll, findOne, findOneOption, findNonEmpty, void) with a Schema for Result to decode rows. effect(sqlTaggedRowTypeToSqlSchema)": {
+        "category": "Warning",
+        "code": 377224
+    },
+    "Consider {0} instead of {1}. {2} effect(preferEffectNumber)": {
+        "category": "Warning",
+        "code": 377230
     }
 }

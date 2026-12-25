@@ -20,6 +20,7 @@
 
 use crate::effect::etscore::{EffectPluginOptions, Named, TopLevelNamedReexportsMode};
 use crate::effect::rulerunner::enabled_options;
+use crate::effect::typeparser::infer_namespace_name;
 use crate::gostd::strings;
 use crate::ls::autoimport::{Export, ExportSyntax, Fix, ModuleID};
 use crate::ls::prelude::*;
@@ -347,44 +348,6 @@ fn effect_nested_barrel(specifier: &str) -> String {
     format!("effect/{group}")
 }
 
-// Go: internal/autoimportstyle/stylepolicy.go:291 packageNameFromSpecifier
-// packageNameFromSpecifier extracts the npm package name from a bare module specifier.
-// For scoped packages like "@scope/pkg/sub", returns "@scope/pkg".
-// For non-scoped packages like "pkg/sub", returns "pkg".
-// For relative paths, returns "".
-// PORT: as in Go, only the tests call it.
-#[cfg_attr(not(test), allow(dead_code))]
-fn package_name_from_specifier(specifier: &str) -> &str {
-    if specifier.is_empty() || specifier.starts_with('.') || specifier.starts_with('/') {
-        return "";
-    }
-    if specifier.starts_with('@') {
-        // Scoped package: @scope/name or @scope/name/sub
-        let Some(slash_idx) = specifier.find('/') else {
-            return specifier;
-        };
-        let Some(second_slash) = specifier[slash_idx + 1..].find('/') else {
-            return specifier;
-        };
-        return &specifier[..slash_idx + 1 + second_slash];
-    }
-    // Non-scoped: name or name/sub
-    match specifier.split_once('/') {
-        Some((name, _)) => name,
-        None => specifier,
-    }
-}
-
-// Go: internal/autoimportstyle/stylepolicy.go:317 inferNamespaceName
-// inferNamespaceName derives a namespace name from the last segment of a module specifier path.
-// For example, "effect/Effect" → "Effect", "effect" → "effect", "@scope/pkg/Foo" → "Foo".
-fn infer_namespace_name(module_specifier: &str) -> &str {
-    match module_specifier.rfind('/') {
-        Some(last_slash) => &module_specifier[last_slash + 1..],
-        None => module_specifier,
-    }
-}
-
 // Go: etslshooks/init.go:51 (the factory that init registers with
 // autoimport.RegisterAutoImportFixTransformer)
 /// The fix transformer of an auto-import view, or None when the program has
@@ -434,6 +397,7 @@ pub fn new_view_fix_transformer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::typeparser::package_name_from_specifier;
     use crate::ls::autoimport::{ExportID, ambient_module_id};
 
     // Go: shim/ls/autoimport/integration.go NewAmbientModuleID (effect-tsgo 0.51.1)

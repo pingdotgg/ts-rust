@@ -34,7 +34,7 @@ pub fn catch_if_tag_to_catch_tag(tp: &mut TypeParser<'_>, step: Step) -> Option<
     if symbol.is_nil() || tp.checker.is_symbol_assigned(symbol) {
         return None;
     }
-    let (subject, value) = parse_tag_match(predicate.expression);
+    let (subject, value) = tp.parse_tag_match(predicate.expression);
     if !is_string_literal(value) || !tp.is_name_of(unwrap_expression(subject), symbol) {
         return None;
     }

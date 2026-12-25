@@ -31,7 +31,7 @@ pub fn flat_map_conditional(tp: &mut TypeParser<'_>, step: Step) -> Option<Filte
     if !tp.step_calls(step, 1, member!("flatMap")) {
         return None;
     }
-    let callback = parse_returning_dispatch(step.args()[0])?;
+    let callback = tp.parse_returning_dispatch(step.args()[0], false)?;
     let (&[parameter], &[branch]) = (&*callback.params, &*callback.dispatch.branches) else {
         return None;
     };
