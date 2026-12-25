@@ -28,6 +28,7 @@
 # The runs are what users run. Each project: a check with the default threads, with
 # --singleThreaded and with --fast; the ones marked emit also `tsc -p <config>` with --outDir, and
 # as a library for older projects builds: CommonJS for ES2019, with declarations and source maps, without a check (cjs).
+# Three projects also run the lint of T3 Code (pgo-lint.py: all its rules and the type check).
 # Then build mode on two of them (a full build, then one with nothing to do). `profile` adds a
 # watch run and four editor sessions (pgo-sessions.py).
 # Output, emit and build info go to <dir>/out, so the runs only read the projects.
@@ -179,6 +180,13 @@ run_set() {
       one "$name" cjs -p "$config" --pretty false --noEmit false --outDir "$o/cjs" --tsBuildInfoFile "$o/cjs.tsbuildinfo" \
         --noCheck --module commonjs --moduleResolution bundler --target es2019 --declaration --declarationMap --sourceMap
     fi
+    # The lint of T3 Code (`tsc --lint headless`), with one CPU as the other runs.
+    case $name in
+      effect | umami | nestjs-cqrs)
+        python "$repo/scripts/goport/pgo-lint.py" "$dir/projects/$name/${4%%,*}" "$o/lint.json"
+        one "$name" lint --lint headless < "$o/lint.json"
+        ;;
+    esac
     echo "train $name $runs $((SECONDS - s))s"
   }
   projects
@@ -220,7 +228,8 @@ one() {
     "$dir/bin/tsc$exe" "$@"
   ) > "$o.out" 2> "$o.err" || rc=$?
   echo "$rc" > "$o.rc"
-  if ((rc > 2)); then
+  # A lint exits with 1 when it stops early. Findings give 0.
+  if ((rc > 2)) || [[ $run == lint && $rc != 0 ]]; then
     echo "error: tsc exited $rc on $name $run: $*" >&2
     tail -5 "$o.err" >&2
     exit 1
