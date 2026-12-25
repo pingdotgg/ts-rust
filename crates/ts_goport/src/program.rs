@@ -3348,7 +3348,8 @@ impl InlineChecker {
 
 /// wasm: drops checker `index` of the current program's pool, as its
 /// worker would when the program is released, so its tables are freed
-/// before the next checker is made. A later job for it panics.
+/// before the next checker is made. A later job for it panics. Native
+/// checkers live until the program is released, or `end_checker`.
 #[cfg(target_family = "wasm")]
 pub fn release_checker(index: usize) {
     let id = prog().id;
@@ -3363,14 +3364,12 @@ pub fn release_checker(index: usize) {
     }
 }
 
-/// Frees checker `index` of the current program, which has no store, when the jobs
-/// that were sent to it have ended. A later job for it panics.
+/// Frees checker `index` of the current program behind the jobs that were sent to it.
+/// Do not call it for a store, whose workers use the memory of each other. A later job
+/// for the checker panics.
 #[cfg(not(target_family = "wasm"))]
-pub fn release_checker(index: usize) {
-    assert!(
-        !pool_has_store(),
-        "the workers of a store share their memory"
-    );
+pub fn end_checker(index: usize) {
+    assert!(!pool_has_store(), "a store ends as a whole");
     drop(send_thread_job(index, || {
         drop(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
         free_synthetic_nodes();
