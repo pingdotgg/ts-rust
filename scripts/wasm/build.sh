@@ -67,7 +67,8 @@ if [[ "$profile" == wasm ]]; then
   patch="$repo/scripts/wasm/std.patch"
   std="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
   export __CARGO_TESTS_ONLY_SRC_ROOT="$tools/std-$RUSTUP_TOOLCHAIN-$(cksum <"$patch" | cut -d ' ' -f 1)"
-  if [[ ! -d "$__CARGO_TESTS_ONLY_SRC_ROOT" ]]; then
+  # Not the directory: the cache of CI keeps it without its files.
+  if [[ ! -f "$__CARGO_TESTS_ONLY_SRC_ROOT/Cargo.toml" ]]; then
     rm -rf "$tools"/std*
     cp -R "$std" "$tools/std"
     if ! patch -d "$tools/std" -p1 -F0 -s <"$patch"; then
