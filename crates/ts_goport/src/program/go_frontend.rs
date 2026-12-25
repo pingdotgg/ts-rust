@@ -854,6 +854,7 @@ fn build_program(
         checks_again: Default::default(),
         run_context: Default::default(),
         checker_count: Default::default(),
+        shares_files: np.host().shared_loads().is_some(),
     }));
     FRONTENDS.with(|frontends| {
         let old = frontends.borrow_mut().insert(program.id, Rc::clone(np));

@@ -1124,6 +1124,7 @@ pub fn new_alias_resolver_program(
         checks_again: Default::default(),
         run_context: Default::default(),
         checker_count: Default::default(),
+        shares_files: false,
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -1245,7 +1246,7 @@ pub fn bind_all() {
             || loading_thread_frontend().is_some_and(|np| np.host().shared_loads().is_some());
         if files.is_empty() && early.is_none() {
             // All are bound.
-        } else if shares_files() {
+        } else if program.shares_files {
             files.iter().copied().for_each(bind_shared_file);
         } else if program.single_threaded() || cfg!(target_family = "wasm") {
             // wasm has one thread.

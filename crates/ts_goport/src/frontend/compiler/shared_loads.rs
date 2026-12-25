@@ -8,7 +8,7 @@
 //! - The answers of the file system, the package.json files and the package scopes
 //!   are one table for all programs.
 //! - The answers of the module resolution are shared by the programs with equal
-//!   options for the resolver (`resolution_options`).
+//!   options for the resolver (`ResolverInput`).
 //!
 //! A file is freeable (`ast/file_version.rs`): it lives as long as a program or this
 //! table holds it. The table holds each file for the loads that come, until `end`. When
@@ -51,17 +51,16 @@ pub struct SharedLoads {
     pub(super) stats: OfThreads<SharedStatCache>,
     package_jsons: OfThreads<SharedInfoCache>,
     scopes: OfThreads<SharedScopes>,
-    /// The options of `resolution_options` and the answers with them. A request
-    /// has few different ones.
-    modules: Mutex<Vec<(CompilerOptions, OfThreads<SharedModules>)>>,
+    /// The answers for each `ResolverInput`. A request has few different ones.
+    modules: Mutex<Vec<(ResolverInput, OfThreads<SharedModules>)>>,
     /// `end` was called.
     ended: AtomicBool,
 }
 
 impl SharedLoads {
     #[must_use]
-    pub fn new() -> Arc<Self> {
-        Arc::default()
+    pub fn new() -> OfThreads<Self> {
+        OfThreads::default()
     }
 
     /// The OS file system of this thread, with the answers of all threads.
@@ -135,21 +134,32 @@ impl SharedLoads {
         }
     }
 
-    /// The table for the resolutions of a program with `options`.
-    pub(super) fn resolutions(&self, options: &CompilerOptions) -> SharedResolutionCache {
-        let options = resolution_options(options);
-        let mut modules = self.modules.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = modules.iter().find(|(known, _)| known.deep_equal(&options));
-        let answers = match known {
-            Some((_, answers)) => answers.clone(),
-            None => {
-                let answers = OfThreads::default();
-                modules.push((options, OfThreads::clone(&answers)));
-                answers
-            }
+    /// The table for the resolutions of a program with `config`.
+    pub(super) fn resolutions(
+        &self,
+        config: &ParsedCommandLine,
+        current_directory: &str,
+    ) -> SharedResolutionCache {
+        let answers = if config.content_mappers().is_empty() {
+            self.answers_for(ResolverInput::of(
+                config.compiler_options(),
+                current_directory,
+            ))
+        } else {
+            // They have extensions of their own.
+            OfThreads::default()
         };
-        drop(modules);
         SharedResolutionCache::of_request(answers, self.scopes.clone(), self.package_jsons.clone())
+    }
+
+    fn answers_for(&self, input: ResolverInput) -> OfThreads<SharedModules> {
+        let mut modules = self.modules.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, answers)) = modules.iter().find(|(known, _)| known.same(&input)) {
+            return answers.clone();
+        }
+        let answers = OfThreads::default();
+        modules.push((input, OfThreads::clone(&answers)));
+        answers
     }
 
     /// Lets go of the sources that no program has, when the process has a lot of memory.
@@ -187,61 +197,82 @@ impl SharedLoads {
     }
 }
 
-/// `options` without those that the resolution of a module name does not read, so
-/// two programs with equal ones find the same files for the same names. An option
-/// that is missing here only makes one table more.
-fn resolution_options(options: &CompilerOptions) -> CompilerOptions {
-    let mut own = options.clone();
-    // They name the directory of the config (`get_paths_base_path`,
-    // `try_load_input_file_for_path`).
-    if own.paths.is_none() {
-        own.paths_base_path = String::new();
-        if own.out_dir.is_empty() && own.declaration_dir.is_empty() {
+/// What decides the answer for a module name, other than the name, its place and the
+/// files: two programs with the same input share their answers.
+struct ResolverInput {
+    options: CompilerOptions,
+    /// Empty when the options have no path that needs it.
+    current_directory: String,
+}
+
+impl ResolverInput {
+    /// `options` without those that the resolution of a module name does not read. One
+    /// that is missing here only makes one table more.
+    fn of(options: &CompilerOptions, current_directory: &str) -> Self {
+        let mut own = options.clone();
+        // `get_paths_base_path` and `try_load_input_file_for_path`.
+        let has_paths = own.paths.is_some();
+        let has_outputs = !own.out_dir.is_empty() || !own.declaration_dir.is_empty();
+        if !has_paths {
+            own.paths_base_path = String::new();
+        }
+        if !has_outputs {
             own.config_file_path = String::new();
         }
+        // Only for type reference directives, which each program resolves alone.
+        own.types = None;
+        own.type_roots = None;
+        own.lib = None;
+        own.plugins = None;
+        own.effect = None;
+        // It decides the module kind when there is none.
+        own.module = options.get_emit_module_kind();
+        own.target = ScriptTarget::default();
+        own.jsx = JsxEmit::default();
+        own.jsx_import_source = String::new();
+        own.ts_build_info_file = String::new();
+        for option in [
+            &mut own.allow_importing_ts_extensions,
+            &mut own.composite,
+            &mut own.declaration,
+            &mut own.declaration_map,
+            &mut own.emit_declaration_only,
+            &mut own.erasable_syntax_only,
+            &mut own.exact_optional_property_types,
+            &mut own.experimental_decorators,
+            &mut own.incremental,
+            &mut own.isolated_modules,
+            &mut own.no_emit,
+            &mut own.no_fallthrough_cases_in_switch,
+            &mut own.no_implicit_any,
+            &mut own.no_implicit_override,
+            &mut own.no_implicit_returns,
+            &mut own.no_property_access_from_index_signature,
+            &mut own.no_unchecked_indexed_access,
+            &mut own.no_unchecked_side_effect_imports,
+            &mut own.no_unused_locals,
+            &mut own.no_unused_parameters,
+            &mut own.rewrite_relative_import_extensions,
+            &mut own.skip_lib_check,
+            &mut own.source_map,
+            &mut own.strict,
+            &mut own.strict_null_checks,
+            &mut own.use_define_for_class_fields,
+            &mut own.verbatim_module_syntax,
+        ] {
+            *option = Tristate::Unknown;
+        }
+        ResolverInput {
+            options: own,
+            current_directory: if has_paths || has_outputs {
+                current_directory.to_string()
+            } else {
+                String::new()
+            },
+        }
     }
-    // Only for type reference directives, which each program resolves alone.
-    own.types = None;
-    own.type_roots = None;
-    own.lib = None;
-    own.plugins = None;
-    own.effect = None;
-    // It decides the module kind when there is none.
-    own.module = options.get_emit_module_kind();
-    own.target = ScriptTarget::default();
-    own.jsx = JsxEmit::default();
-    own.jsx_import_source = String::new();
-    own.ts_build_info_file = String::new();
-    for option in [
-        &mut own.allow_importing_ts_extensions,
-        &mut own.composite,
-        &mut own.declaration,
-        &mut own.declaration_map,
-        &mut own.emit_declaration_only,
-        &mut own.erasable_syntax_only,
-        &mut own.exact_optional_property_types,
-        &mut own.experimental_decorators,
-        &mut own.incremental,
-        &mut own.isolated_modules,
-        &mut own.no_emit,
-        &mut own.no_fallthrough_cases_in_switch,
-        &mut own.no_implicit_any,
-        &mut own.no_implicit_override,
-        &mut own.no_implicit_returns,
-        &mut own.no_property_access_from_index_signature,
-        &mut own.no_unchecked_indexed_access,
-        &mut own.no_unchecked_side_effect_imports,
-        &mut own.no_unused_locals,
-        &mut own.no_unused_parameters,
-        &mut own.rewrite_relative_import_extensions,
-        &mut own.skip_lib_check,
-        &mut own.source_map,
-        &mut own.strict,
-        &mut own.strict_null_checks,
-        &mut own.use_define_for_class_fields,
-        &mut own.verbatim_module_syntax,
-    ] {
-        *option = Tristate::Unknown;
+
+    fn same(&self, other: &Self) -> bool {
+        self.current_directory == other.current_directory && self.options.deep_equal(&other.options)
     }
-    own
 }

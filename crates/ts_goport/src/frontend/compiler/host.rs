@@ -4,6 +4,7 @@
 use crate::contentmapper::{self, Mapper, Project, SourceFiles};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
+use crate::switch::OfThreads;
 
 /// Go `compiler.CompilerHost`.
 // PORT: Go `FS()` returns the `vfs.FS` interface. This returns a shared
@@ -53,7 +54,7 @@ pub trait CompilerHost {
     /// where the parse workers can use them too (`BuildStatCache`). Only
     /// the `tsc -b` host does: its cache lasts for all programs of a build.
     // PORT: not in Go. Go parse tasks share the host's cachedvfs.
-    fn stat_cache(&self) -> Option<crate::switch::OfThreads<BuildStatCache>> {
+    fn stat_cache(&self) -> Option<OfThreads<BuildStatCache>> {
         None
     }
 
@@ -119,7 +120,7 @@ pub trait CompilerHost {
     /// What the loads of this process share (`tsgo --lint`). The host then gives
     /// the files of it, and `fs()` answers from it.
     // PORT: not in Go.
-    fn shared_loads(&self) -> Option<&Arc<super::shared_loads::SharedLoads>> {
+    fn shared_loads(&self) -> Option<&OfThreads<SharedLoads>> {
         None
     }
 
@@ -213,7 +214,7 @@ pub struct CompilerHostImpl {
     /// `fs` is `bundled::is_wrapped_os_fs` (maybe behind the cache).
     plain_os_fs: bool,
     /// See `CompilerHost::shared_loads`.
-    shared_loads: Option<Arc<super::shared_loads::SharedLoads>>,
+    shared_loads: Option<OfThreads<SharedLoads>>,
 }
 
 /// A host on the plain OS file system whose loads share what `loads` has.
@@ -222,7 +223,7 @@ pub fn new_shared_compiler_host(
     current_directory: &str,
     default_library_path: &str,
     extended_config_cache: Option<Rc<dyn ExtendedConfigCache>>,
-    loads: &Arc<super::shared_loads::SharedLoads>,
+    loads: &OfThreads<SharedLoads>,
 ) -> Rc<dyn CompilerHost> {
     Rc::new(CompilerHostImpl {
         current_directory: current_directory.to_string(),
@@ -232,7 +233,7 @@ pub fn new_shared_compiler_host(
         trace: Rc::new(|_msg: &'static Message, _args: Vec<String>| {}),
         content_mapper_project: None,
         plain_os_fs: true,
-        shared_loads: Some(Arc::clone(loads)),
+        shared_loads: Some(loads.clone()),
     })
 }
 
@@ -370,7 +371,7 @@ impl CompilerHost for CompilerHostImpl {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
         if let Some(loads) = &self.shared_loads {
             let file = loads.source_file(opts, script_kind, &*self.fs)?;
-            super::shared_loads::SharedLoads::bind_without_workers(&file);
+            SharedLoads::bind_without_workers(&file);
             return Some(file);
         }
         let freeable = crate::ast::freeable_path(&opts.path);
@@ -460,7 +461,7 @@ impl CompilerHost for CompilerHostImpl {
         self.plain_os_fs
     }
 
-    fn shared_loads(&self) -> Option<&Arc<super::shared_loads::SharedLoads>> {
+    fn shared_loads(&self) -> Option<&OfThreads<SharedLoads>> {
         self.shared_loads.as_ref()
     }
 }

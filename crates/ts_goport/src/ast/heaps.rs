@@ -445,6 +445,7 @@ mod tests {
             checks_again: Default::default(),
             run_context: Default::default(),
             checker_count: Default::default(),
+            shares_files: false,
         }))
     }
 

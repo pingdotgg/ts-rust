@@ -244,6 +244,8 @@ pub struct GoProgram {
     /// The number of checkers, when the owner of the program chose one
     /// (`program::set_checker_count`).
     pub(crate) checker_count: goport_cell::once::OnceLock<usize>,
+    /// Programs on other threads can have the files too (`SharedLoads`).
+    pub(crate) shares_files: bool,
 }
 
 impl GoProgram {

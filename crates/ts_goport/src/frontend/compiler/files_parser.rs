@@ -650,7 +650,7 @@ impl FilesParser {
         let is_new = |task: &&SubTask| !cached.contains_key(task.file_name.as_str());
         let begins_alone = !cached.is_empty()
             && early.is_none()
-            && parse_threads_from_env().is_none()
+            && chosen_parse_threads().is_none()
             && roots.iter().filter(is_new).nth(FEW_ROOTS).is_none();
         if begins_alone {
             self.alone_until = Some(std::time::Instant::now() + ALONE);
@@ -1772,7 +1772,7 @@ pub(crate) fn prefetch_worker_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    if let Some(count) = parse_threads_from_env() {
+    if let Some(count) = chosen_parse_threads() {
         return count;
     }
     match ThreadBudget::current().threads(false) {
@@ -1794,16 +1794,31 @@ fn mapped_worker_count() -> usize {
 /// (`note_program_load`), up to `ThreadBudget::threads`. None when
 /// `GOPORT_PARSE_THREADS` sets the count.
 fn extra_worker_count(large: bool) -> usize {
-    if parse_threads_from_env().is_some() {
+    if chosen_parse_threads().is_some() {
         return 0;
     }
     let budget = ThreadBudget::current();
     budget.threads(large) - budget.threads(false)
 }
 
-/// The parse thread count that `GOPORT_PARSE_THREADS` sets, if any.
-fn parse_threads_from_env() -> Option<usize> {
-    crate::switch::var("GOPORT_PARSE_THREADS").and_then(|value| value.parse().ok())
+/// The parse thread count that `with_parse_workers` or `GOPORT_PARSE_THREADS` sets,
+/// if any.
+fn chosen_parse_threads() -> Option<usize> {
+    let from_env = || crate::switch::var("GOPORT_PARSE_THREADS")?.parse().ok();
+    PARSE_WORKERS.with(Cell::get).or_else(from_env)
+}
+
+thread_local! {
+    static PARSE_WORKERS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Runs `load`, whose program loads on this thread have `count` parse workers. With 0
+/// this thread parses the files.
+pub(crate) fn with_parse_workers<R>(count: usize, load: impl FnOnce() -> R) -> R {
+    let before = PARSE_WORKERS.replace(Some(count));
+    let result = load();
+    PARSE_WORKERS.set(before);
+    result
 }
 
 /// True when a program load on this thread starts parse workers
@@ -2549,7 +2564,7 @@ struct PrefetchShared {
     /// The stat cache of the workers' file systems (`WorkerFs`).
     stats: OfThreads<SharedStatCache>,
     /// See `CompilerHost::shared_loads`.
-    loads: Option<Arc<super::shared_loads::SharedLoads>>,
+    loads: Option<OfThreads<SharedLoads>>,
     /// Set when the loader takes the workers (`FilesParser::parse`), or
     /// before the loader exists by an early pool with root jobs
     /// (`start_default_lib_prefetch`), which the loader takes only with an
@@ -2710,7 +2725,7 @@ thread_local! {
 }
 
 impl PrefetchShared {
-    fn new(config: PrefetchConfig, loads: Option<Arc<super::shared_loads::SharedLoads>>) -> Self {
+    fn new(config: PrefetchConfig, loads: Option<OfThreads<SharedLoads>>) -> Self {
         let jobs = Arc::new(JobMap::default());
         Self {
             queue: Mutex::new(PrefetchQueue {
@@ -3096,7 +3111,7 @@ struct PrefetchPool {
 
 impl PrefetchPool {
     /// A pool with no workers yet.
-    fn new(config: PrefetchConfig, loads: Option<Arc<super::shared_loads::SharedLoads>>) -> Self {
+    fn new(config: PrefetchConfig, loads: Option<OfThreads<SharedLoads>>) -> Self {
         Self {
             shared: OfThreads::new(PrefetchShared::new(config, loads)),
             workers: 0,
@@ -3637,7 +3652,7 @@ impl<'s> PrefetchWorker<'s> {
         if shared.loads.is_some()
             && let Some(WorkerParse::Registered(file)) = &result.parse
         {
-            super::shared_loads::SharedLoads::bind(file);
+            SharedLoads::bind(file);
         }
         if crate::program::binds_after_parse()
             && !job.freeable

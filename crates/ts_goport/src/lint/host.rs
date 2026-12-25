@@ -31,6 +31,7 @@
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::frontend::prelude::*;
 use crate::gostd::Context;
+use crate::switch::OfThreads;
 use goport_cell::channel;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -52,15 +53,18 @@ pub enum Input {
 pub struct Limits {
     /// The loads that run at the same time.
     pub at_once: usize,
-    /// The loaded programs that nobody took.
+    /// The programs that load or that nobody took.
     pub ahead: usize,
+    /// The threads of a load that parse, beside its home. With 0 the home parses.
+    pub workers: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             at_once: 2,
-            ahead: 8,
+            ahead: 4,
+            workers: 8,
         }
     }
 }
@@ -70,7 +74,7 @@ impl Default for Limits {
 pub struct Host {
     ctx: Context,
     library: Arc<str>,
-    loads: Arc<SharedLoads>,
+    loads: OfThreads<SharedLoads>,
 }
 
 impl Host {
@@ -265,7 +269,8 @@ impl Shared {
         let (sender, jobs) = channel::channel::<Job>();
         let load = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let (host, config) = self.host.config_of(input)?;
-            let frontend = self.host.frontend(host, &config, input)?;
+            let load = || self.host.frontend(host, &config, input);
+            let frontend = with_parse_workers(self.limits.workers, load)?;
             let program = new_program_version(&frontend, None);
             program.set_run_context(&self.host.ctx);
             {

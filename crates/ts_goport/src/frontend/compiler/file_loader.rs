@@ -435,7 +435,9 @@ pub fn process_all_program_files(
                     .resolved_project_reference_paths()
                     .is_empty();
             let shared = early.unwrap_or_else(|| match loads {
-                Some(loads) => OfThreads::new(loads.resolutions(&compiler_options)),
+                Some(loads) => {
+                    OfThreads::new(loads.resolutions(&loader.opts.config, &current_directory))
+                }
                 None => OfThreads::default(),
             });
             resolver
@@ -452,7 +454,8 @@ pub fn process_all_program_files(
             && compiler_options.trace_resolution != Tristate::True
         {
             // No workers: this thread resolves for the other programs too.
-            let shared = OfThreads::new(loads.resolutions(&compiler_options));
+            let shared = loads.resolutions(&loader.opts.config, &current_directory);
+            let shared = OfThreads::new(shared);
             resolver
                 .package_json_info_cache
                 .share(shared.package_jsons.clone());
