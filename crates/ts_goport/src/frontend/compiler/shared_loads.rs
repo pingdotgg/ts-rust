@@ -10,9 +10,10 @@
 //! - The answers of the module resolution are shared by the programs with equal
 //!   options for the resolver (`resolution_options`).
 //!
-//! A file lives as long as a program has it (`ast/file_version.rs`): the table does
-//! not hold it. So a program that comes later than the last program with a file parses
-//! it again.
+//! A file is freeable (`ast/file_version.rs`): it lives as long as a program or this
+//! table holds it. The table holds each file for the loads that come, until `end`. When
+//! the process has a lot of memory, it lets go of those that no program has
+//! (`release_unused`), and a later program parses such a file again.
 
 use super::files_parser::{HostStatCache, HostStatFs, SharedStatCache, has_parse_workers};
 use crate::ast::FileText;
@@ -22,12 +23,24 @@ use crate::frontend::module::cache::{
 use crate::frontend::packagejson::SharedInfoCache;
 use crate::frontend::prelude::*;
 use crate::switch::OfThreads;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// The parses of one file name, one for each different set of module indicator
 /// options that a parse read. The lock is held while a thread parses.
 #[derive(Default)]
-struct Parses(Mutex<Vec<Weak<SourceFile>>>);
+struct Parses(Mutex<Vec<Parse>>);
+
+struct Parse {
+    file: Weak<SourceFile>,
+    /// The file, while the table holds it.
+    kept: Option<Arc<SourceFile>>,
+}
+
+/// With more memory than this in use, `release_unused` works.
+// PERF: T3 Code has 1.8 GB of files. The peak comes when the largest programs are
+// checked, which are the first ones.
+const LARGE: u64 = 2 << 30;
 
 /// See the head of this file.
 #[derive(Default)]
@@ -40,6 +53,8 @@ pub struct SharedLoads {
     /// The options of `resolution_options` and the answers with them. A request
     /// has few different ones.
     modules: Mutex<Vec<(CompilerOptions, OfThreads<SharedModules>)>>,
+    /// `end` was called.
+    ended: AtomicBool,
 }
 
 impl SharedLoads {
@@ -68,13 +83,16 @@ impl SharedLoads {
             }
         };
         let mut parses = parses.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let living = parses.iter().filter_map(Weak::upgrade);
-        if let Some(file) = living.into_iter().find(|file| file.is_parse_with(opts)) {
+        let mut living = parses.iter().filter_map(|parse| parse.file.upgrade());
+        if let Some(file) = living.find(|file| file.is_parse_with(opts)) {
             return Some(file);
         }
         let file = self.parse(opts, script_kind, fs)?;
-        parses.retain(|file| file.strong_count() > 0);
-        parses.push(Arc::downgrade(&file));
+        parses.retain(|parse| parse.file.strong_count() > 0);
+        parses.push(Parse {
+            file: Arc::downgrade(&file),
+            kept: (!self.ended.load(Ordering::Relaxed)).then(|| Arc::clone(&file)),
+        });
         Some(file)
     }
 
@@ -133,9 +151,33 @@ impl SharedLoads {
         SharedResolutionCache::of_request(answers, self.scopes.clone(), self.package_jsons.clone())
     }
 
-    /// All programs are loaded: frees the answers of the module resolution. The
-    /// programs have those that they use.
+    /// Lets go of the files that no program has, when the process has a lot of memory.
+    /// Call it after the release of a program.
+    pub fn release_unused(&self) {
+        if crate::alloc::stats().bytes > LARGE {
+            self.release(|file| Arc::strong_count(file) == 1);
+        }
+    }
+
+    fn release(&self, goes: impl Fn(&Arc<SourceFile>) -> bool) {
+        let mut files = Vec::new();
+        self.files.for_each_value(|parses| {
+            // A parse that runs now is not for this call.
+            let Ok(mut parses) = parses.0.try_lock() else {
+                return;
+            };
+            for parse in parses.iter_mut() {
+                files.extend(parse.kept.take_if(|file| goes(file)));
+            }
+        });
+        drop(files);
+    }
+
+    /// The last load ended: lets go of all files, and frees the answers of the module
+    /// resolution. The programs have what they use.
     pub fn end(&self) {
+        self.ended.store(true, Ordering::Relaxed);
+        self.release(|_| true);
         let modules =
             std::mem::take(&mut *self.modules.lock().unwrap_or_else(PoisonError::into_inner));
         drop(modules);

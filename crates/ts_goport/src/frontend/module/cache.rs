@@ -749,7 +749,7 @@ impl<K, V> SharedMap<K, V> {
     }
 
     /// Calls `f` with each value, one shard at a time.
-    fn for_each_value(&self, mut f: impl FnMut(&V)) {
+    pub(crate) fn for_each_value(&self, mut f: impl FnMut(&V)) {
         for shard in &self.shards {
             lock_shared(shard).values().for_each(&mut f);
         }

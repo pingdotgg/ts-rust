@@ -23,9 +23,9 @@
 //!   The jobs of the checkers run on their own threads, so a unit of work is one
 //!   checker: start it with `send`, and let its first job wait for a free CPU.
 //! - `Program` is a handle that any thread can have. When it drops, its home releases
-//!   the program and ends. The memory of a file goes with the last loaded program that
-//!   has it. A program that loads later reads and parses such a file again, so load
-//!   some programs `ahead`.
+//!   the program and ends. The host keeps the files for the programs that load later.
+//!   After the last load, or when the process has a lot of memory, a file goes with the
+//!   last program that has it (`SharedLoads::release_unused`).
 //! - A panic of a load comes out of `take`, and one of a function out of `run`.
 
 use crate::execute::build::host::TscExtendedConfigCache;
@@ -298,6 +298,7 @@ impl Shared {
             }
             self.start_next();
         }
+        let host = self.host.clone();
         drop(self);
         if let Some((program, config)) = program {
             {
@@ -308,6 +309,7 @@ impl Shared {
             }
             drop(config);
             release_program(program);
+            host.loads.release_unused();
             crate::ast::free_dead_files();
         }
     }
