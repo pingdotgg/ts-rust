@@ -29,9 +29,9 @@ pub struct RuleSet {
 impl RuleSet {
     /// A rule that comes two times counts once.
     #[must_use]
-    pub fn new(names: &[&'static TypedRule]) -> Self {
+    pub fn new(requested: &[&'static TypedRule]) -> Self {
         let mut rules: Vec<&'static TypedRule> = Vec::new();
-        for &rule in names {
+        for &rule in requested {
             if !rules.iter().any(|other| other.name == rule.name) {
                 rules.push(rule);
             }

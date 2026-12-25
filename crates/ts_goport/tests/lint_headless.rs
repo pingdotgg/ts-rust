@@ -35,8 +35,8 @@ static NODES: TypedRule = TypedRule {
     start: None,
     check: |ctx, node| {
         let range = ctx.trim(node);
-        let text =
-            source_file_text(ctx.file)[range.pos() as usize..range.end() as usize].to_string();
+        let at = |pos: i32| usize::try_from(pos).unwrap();
+        let text = source_file_text(ctx.file)[at(range.pos())..at(range.end())].to_string();
         ctx.report(range, "node", text);
     },
 };
@@ -128,7 +128,7 @@ fn a_pattern_gets_no_call() {
     );
 }
 
-/// The parser puts the types of JSDoc in the tree. The one of an assignment has no
+/// The parser puts the types of `JSDoc` in the tree. The one of an assignment has no
 /// call.
 #[test]
 fn the_types_of_jsdoc_are_in_the_walk() {
