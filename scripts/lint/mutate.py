@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stress test: real files of T3 Code with many small mistakes in them, our binary against the reference.
 
-Usage: mutate.py BINARY [--seed N] [--rounds N] [--edits N] [--mode all|hub|staged|config|files|odd|syntax|effect|types] [--tree ROOT] [--out DIR]
+Usage: mutate.py BINARY [--seed N] [--rounds N] [--edits N] [--mode all|hub|dense|staged|config|files|odd|syntax|effect|types] [--tree ROOT] [--out DIR]
                         [--cases N] [--seconds N] [--cpus A,B] [--repeat N]
        mutate.py --summary [--out DIR]    the counts of all rounds in DIR, by kind of difference
        mutate.py --restore [--tree ROOT]  takes back what a killed run left in the tree
@@ -11,7 +11,7 @@ A round takes N random edits (default 800; mutations.py has the kinds) in files 
 the reference tsrs and BINARY on the whole request, and compares the frames of each file. The same seed gives the same edits.
 `staged` gives both only 60 files, as a commit does: half of them have edits. `config` also breaks some tsconfig.json and package.json
 files and deletes some files. `files` copies and moves files: beside another one with the same name, into another package, out of each tsconfig.json.
-`odd` takes JavaScript files and files that no tsconfig.json has.
+`dense` puts 30 edits into each of its files. `odd` takes JavaScript files and files that no tsconfig.json has.
 Modes: `all` (default) spreads the edits over all packages; `hub` makes few edits (default 25) in files that many others import;
 `syntax` breaks brackets and words; `effect` and `types` only take edits of that kind.
 
@@ -25,6 +25,8 @@ with only these files. Then each difference has a verdict:
   reference BINARY has what Go has, and the reference has something that no Go has. For a finding on a relation error: Go has it when it
             checks the file first
   order     as MISSED or INVENTED, but BINARY is right when it gets only this file
+  split     not a verdict above, and with one checker for the program both sides say the same. After a circular type
+            (TS7022) what a checker reports depends on the files that it has checked before, in Go too
 For each new kind of difference the edits are taken away one by one until the difference goes (--cases N: for the first N of each kind,
 default 2; --seconds N: at most this long for one case, default 240). The case is in <out>/cases, as JSON and as text.
 
@@ -65,6 +67,7 @@ MODES = {
     "types": {"ts": 80, "jsx": 20},
     "staged": {"ts": 45, "jsx": 12, "effect": 40, "syntax": 3},
     "config": {"ts": 60, "jsx": 10, "effect": 30},
+    "dense": {"ts": 45, "jsx": 12, "effect": 43},
     "files": {"ts": 60, "jsx": 10, "effect": 30},
     "odd": {"ts": 58, "effect": 40, "syntax": 2},
 }
@@ -209,7 +212,7 @@ def choose(tree, importers, rng, mode, count):
             if len(shares) == 1:
                 continue
             del shares["effect"]
-        number = min(rng.choice((1, 1, 1, 2, 2, 3, 5)), count - len(edits))
+        number = min(30 if mode == "dense" else rng.choice((1, 1, 1, 2, 2, 3, 5)), count - len(edits))
         edits += [(path, kind, changes) for kind, changes in mutations.make(rng, tree.text(path), shares, number)]
     return edits
 
@@ -283,6 +286,30 @@ def is_effect(frame):
     return frame.get("rule", "").startswith("effecttsgo/")
 
 
+def one_checker(tree, path):
+    """An edit of the tsconfig.json of `path`: the program gets one checker."""
+    folder = os.path.dirname(path)
+    while folder and tree.now(f"{folder}/tsconfig.json") is None:
+        folder = os.path.dirname(folder)
+    config = f"{folder}/tsconfig.json"
+    at = (tree.text(config) or "").find('"compilerOptions": {') if folder and config not in tree.changed else -1
+    return (config, "one-checker", [(at + 20, at + 20, ' "checkers": 1,')]) if at >= 0 else None
+
+
+def same_with_one_checker(sides, edits, files, path, kind):
+    """True when the difference of `kind` in the file `path` is not there with one checker."""
+    config = one_checker(sides.tree, path)
+    if not config:
+        return False
+    folder = "/".join(path.split("/")[:2]) + "/" if path.count("/") > 1 and not path.startswith("scripts/") else "scripts/"
+    sides.tree.set([*edits, config])
+    (old, _, _), (ours, _, _) = sides.both([file for file in files if file.startswith(folder)])
+    sides.tree.set(edits)
+    empty = collections.Counter()
+    old, ours = old.get(path, empty), ours.get(path, empty)
+    return bool(old or ours) and all(name_of(a, b) != kind for a, b in pairs(*without(old, ours)))
+
+
 def pairs(only_old, only_ours):
     """[(frame or None, frame or None)]: the frames of both sides at one place go together."""
     out, rest = [], [json.loads(text) for text in only_ours.elements()]
@@ -332,7 +359,7 @@ def without(old, ours):
     return old - ours, ours - old
 
 
-def compare(sides, files, whole, log):
+def compare(sides, edits, files, whole, log):
     """All differences between the reference and ours: ([record], numbers for the log)."""
     (old, old_time, old_wrong), (ours, our_time, our_wrong) = sides.both(files)
     known = cmpframes.by_file(cmpframes.load(os.path.join(verify.EXPECTED, "captured.pin.txt"), "-"))
@@ -364,6 +391,9 @@ def compare(sides, files, whole, log):
                 if path not in alone:
                     alone[path] = sides.go([path])[path]
                 right = verdict(a, b, alone[path], beta.get(path), of_new, small_ours)
+            one_side = right == "reference" and None in (a, b)
+            if (one_side or right.endswith(("MISSED", "INVENTED"))) and same_with_one_checker(sides, edits, files, path, name_of(a, b)):
+                right = "split"
             records.append({"file": path, "kind": name_of(a, b), "verdict": right, "old": a, "ours": b, "type errors": sum(json.loads(text)["kind"] for text in ours.get(path, empty))})
     return records, numbers
 
@@ -405,7 +435,7 @@ def shrink(sides, edits, all_files, record, seconds, log):
         # It needs the check of other files too: first those of the same package.
         folder = "/".join(path.split("/")[:2]) + "/"
         files = [file for file in all_files if file.startswith(folder)]
-        if record["verdict"] in ("version", "reference") or not still(edits, files):
+        if record["verdict"] in ("version", "reference", "split") or not still(edits, files):
             log(f"    {record['kind']} in {path}: not there in a smaller request")
             return None
         others = fewest([file for file in files if file != path], lambda some: still(edits, [path, *some]), stop)
@@ -418,7 +448,7 @@ def shrink(sides, edits, all_files, record, seconds, log):
 def show_frame(tree, frame):
     if frame is None:
         return "-"
-    data = (tree.now(frame["file_path"]) or "").encode() if frame["file_path"] in tree.configs.files else b""
+    data = (tree.now(frame["file_path"]) or "").removeprefix("\ufeff").encode() if frame["file_path"] in tree.configs.files else b""
     span = frame.get("range", {"pos": 0, "end": 0})
     line = data[: span["pos"]].count(b"\n") + 1
     code = data[span["pos"] : span["end"]].decode(errors="replace")
@@ -465,7 +495,7 @@ def play(tree, sides, args, importers, seed, known, log):
     if args.mode == "staged":
         edited = sorted({edit[0] for edit in edits})
         files = sorted({*rng.sample(edited, 30), *rng.sample(sorted(files), 30)})
-    records, numbers = compare(sides, files, args.mode != "staged", log)
+    records, numbers = compare(sides, edits, files, args.mode != "staged", log)
     if args.repeat and not sides.is_stable(files, args.repeat, log):
         numbers["wrong"] = "the bytes of ours change from run to run"
     table = collections.Counter((record["verdict"], record["kind"]) for record in records)

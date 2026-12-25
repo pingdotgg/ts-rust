@@ -97,6 +97,7 @@ m af44f5 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does 
 m d29450 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'Effect<number, Late, never>'."},"category":"error"}
 m b40301 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'Late'."},"category":"error"}
 m b9537f {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type '{ readonly value: number; }'."},"category":"error"}
+m f8a6a8 {"kind":1,"message":{"id":"TS2339","description":"Property 'path' does not exist on type 'Layer<Store, unknown, unknown>'."},"category":"error"}
 m e55f99 {"kind":1,"message":{"id":"TS2339","description":"Property 'push' does not exist on type 'readonly string[]'."},"category":"error"}
 m cc05da {"kind":1,"message":{"id":"TS2339","description":"Property 'read' does not exist on type 'typeof Box'."},"category":"error"}
 m de5369 {"kind":1,"message":{"id":"TS2339","description":"Property 'runtime' does not exist on type 'typeof import(\"node_modules/.pnpm/effect@4.2.0_patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea/node_modules/effect/dist/Effect\")'."},"category":"error"}
@@ -227,7 +228,10 @@ m a41d85 {"kind":1,"message":{"id":"TS7006","description":"Parameter 'n' implici
 m 5ea417 {"kind":1,"message":{"id":"TS7006","description":"Parameter 'value' implicitly has an 'any' type."},"category":"error"}
 m eb135b {"kind":1,"message":{"id":"TS7015","description":"Element implicitly has an 'any' type because index expression is not of type 'number'."},"category":"error"}
 m 5135e8 {"kind":1,"message":{"id":"TS7019","description":"Rest parameter 'c' implicitly has an 'any[]' type."},"category":"error"}
+m 0026b6 {"kind":1,"message":{"id":"TS7022","description":"'environment' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer."},"category":"error"}
+m b8241c {"kind":1,"message":{"id":"TS7022","description":"'make' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer."},"category":"error"}
 m d691b3 {"kind":1,"message":{"id":"TS7022","description":"'self' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer."},"category":"error"}
+m f4838d {"kind":1,"message":{"id":"TS7024","description":"Function implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions."},"category":"error"}
 m eabdb0 {"kind":1,"message":{"id":"TS7031","description":"Binding element 'b' implicitly has an 'any' type."},"category":"error"}
 m 752fd7 {"kind":1,"message":{"id":"TS7053","description":"Element implicitly has an 'any' type because expression of type '\"title\"' can't be used to index type 'Session'.\n  Property 'title' does not exist on type 'Session'."},"category":"error"}
 m 84ebb4 {"kind":1,"message":{"id":"TS7053","description":"Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ readonly a: number; }'.\n  No index signature with a parameter of type 'string' was found on type '{ readonly a: number; }'."},"category":"error"}
@@ -293,6 +297,7 @@ m 61937c {"kind":0,"message":{"id":"TS377049","description":"This key does not m
 m dc361c {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/non-object-effect-service-type.bad2/Port`."},"rule":"effecttsgo/deterministic-keys"}
 m 20dc9d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/non-object-effect-service-type.ok1/Name`."},"rule":"effecttsgo/deterministic-keys"}
 m b418f0 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/scope-in-layer-effect.bad2/Cache`."},"rule":"effecttsgo/deterministic-keys"}
+m fed096 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/any-unknown-in-error-context.bad3/Store`."},"rule":"effecttsgo/deterministic-keys"}
 m d6ba2c {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/class-self-mismatch.bad1/Other`."},"rule":"effecttsgo/deterministic-keys"}
 m 789467 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/class-self-mismatch.bad1/Store`."},"rule":"effecttsgo/deterministic-keys"}
 m 3ae31e {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `t3/lint-seeds/class-self-mismatch.ok1/Store`."},"rule":"effecttsgo/deterministic-keys"}
@@ -556,6 +561,15 @@ apps/server/src/lint-seeds/all-of-map-to-for-each.bad1.ts
   172-182 bdc8b9
 apps/server/src/lint-seeds/any-unknown-in-error-context.bad1.ts
   112-117 4fd935
+apps/server/src/lint-seeds/any-unknown-in-error-context.bad3.ts
+  321-328 fed096
+  407-411 b8241c
+  414-543 ac7252
+  425-433 f4838d
+  448-459 0026b6
+  462-487 e3f718
+  519-530 e3f718
+  531-535 f8a6a8
 apps/server/src/lint-seeds/catch-all-tag-dispatch-to-catch-tag.bad1.ts
   448-460 629c72
 apps/server/src/lint-seeds/catch-all-to-map-error.bad1.ts

@@ -55,7 +55,11 @@ scripts/lint/mutate.py --replay <out>/cases/<name>.json <binary>      # one smal
 |---|---|
 | `version` | TypeScript 7.1.0-beta against our pin: the order of names in "missing the following properties", TS2769 for an overload in place of TS2345, "Did you mean" |
 | `newer` | `missing-effect-error`, `missing-effect-context`, `missing-layer-context`: 0.76.2 loses a finding when the check of another file comes first. 0.80.0 and tsc-rs keep it |
-| `reference` | the category of TS1450, TS1261 in place of TS1149, and errors that only the reference loses after a circular type |
+| `split` | errors after a circular type (TS7022, which every side reports): they depend on the files that a checker saw before. Go splits the files over four checkers as tsc-rs does, the reference does it in another way |
+| `reference` | the category of TS1450, TS1261 in place of TS1149, and a few errors after a syntax error that only the reference loses |
+
+One kind of `MISSED` came up in 340,000 edits, and its case is a seed now (`any-unknown-in-error-context.bad3.ts`): the rules must read the
+types that the check of the file has made, not ask for them again.
 
 ## The reference
 

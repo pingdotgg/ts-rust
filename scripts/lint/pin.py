@@ -72,7 +72,8 @@ class Server:
                 return message["result"]
 
     def diagnostics(self, path):
-        data = open(os.path.join(self.root, path), "rb").read()
+        # The ranges of a frame do not count a byte order mark.
+        data = open(os.path.join(self.root, path), "rb").read().removeprefix(b"\xef\xbb\xbf")
         uri = f"file://{self.root}/{path}"
         language = "typescriptreact" if path.endswith("x") else "typescript" if "ts" in path.rsplit(".", 1)[-1] else "javascript"
         document = {"uri": uri, "languageId": language, "version": 1, "text": data.decode()}

@@ -3,6 +3,7 @@
 An edit is (name, [(start, end, new text), ..]) on the text of one file. No parser: `mask` blanks comments and strings, and the
 rest is regular expressions, so a few edits give a syntax error. That is fine: people make these too.
 """
+import functools
 import re
 
 BLANK = "\x00"
@@ -861,14 +862,19 @@ def rename_tag(file):
     return [[(found.start(1), found.end(1), rename(file.text[found.start(1) : found.end(1)]))] for found in file.all(r"\bSchema\.Tagged\w+<\w+>\(\)\(\s*\"(\x00+)\"")]
 
 
+@functools.cache
+def bad_seeds():
+    import seeds
+
+    return [seed for seed in seeds.load()[0] if seed.want == "bad"]
+
+
 @kind("paste-seed", "effect")
 def paste_seed(file):
     """The bad code of one of our seeds at the end of a real file: each rule comes up in real surroundings."""
-    import seeds
-
     out, jsx = [], re.search(r"</\w|/>", file.mask)
-    for seed in seeds.load()[0]:
-        if seed.want == "bad" and (jsx or not seed.path.endswith("x")):
+    for seed in bad_seeds():
+        if jsx or not seed.path.endswith("x"):
             body = "".join(line for line in seed.text.splitlines(True) if not (line.startswith("import ") and line.rstrip() in file.text))
             out.append([(len(file.text), len(file.text), "\n" + body)])
     return out
