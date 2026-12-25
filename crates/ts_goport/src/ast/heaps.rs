@@ -444,6 +444,7 @@ mod tests {
             shares_cores: Default::default(),
             checks_again: Default::default(),
             run_context: Default::default(),
+            checker_count: Default::default(),
         }))
     }
 

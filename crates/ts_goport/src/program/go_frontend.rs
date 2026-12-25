@@ -853,6 +853,7 @@ fn build_program(
         shares_cores: Default::default(),
         checks_again: Default::default(),
         run_context: Default::default(),
+        checker_count: Default::default(),
     }));
     FRONTENDS.with(|frontends| {
         let old = frontends.borrow_mut().insert(program.id, Rc::clone(np));

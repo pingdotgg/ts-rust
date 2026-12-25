@@ -1123,6 +1123,7 @@ pub fn new_alias_resolver_program(
         shares_cores: Default::default(),
         checks_again: Default::default(),
         run_context: Default::default(),
+        checker_count: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -2839,9 +2840,26 @@ pub fn spawn_seeded_thread<R: Send + 'static>(
         })
 }
 
+/// Sets the number of checkers of the current program, which has none yet. The
+/// option `checkers` and `--singleThreaded` come first.
+// PORT: not in Go.
+pub fn set_checker_count(count: usize) {
+    let is_first = prog().checker_count.set(count).is_ok();
+    assert!(
+        is_first && !checker_pool_created(),
+        "the program has checkers"
+    );
+}
+
 fn checker_count() -> usize {
     let program = prog();
     let files = held_tables(program).source_files.len();
+    if let Some(&count) = program.checker_count.get()
+        && program.options.checkers.is_none()
+        && !program.single_threaded()
+    {
+        return limit_checkers(count as i64, files);
+    }
     let np = go_frontend_program();
     checker_count_of(
         program.single_threaded(),

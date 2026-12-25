@@ -399,7 +399,8 @@ pub fn process_all_program_files(
         // answers. Only when every resolver sees the same files: the plain OS
         // file system (for `tsc -b`, the workers read the host's cache,
         // `BuildStatCache`), no project reference faking host (only a
-        // program that uses the sources of its references has one) and no
+        // program that uses the sources of its references has one, when it has
+        // references: `resolution_host`) and no
         // traced resolution (Go then skips the cache too). A worker resolves
         // the files of a project reference with its redirect, from the
         // source file, as the loader does (Go `getRedirectForResolution`,
@@ -416,7 +417,8 @@ pub fn process_all_program_files(
             && !loader.opts.skip_module_resolution
             && loader.host.is_plain_os_fs()
             && compiler_options.trace_resolution != Tristate::True
-            && !loader.opts.can_use_project_reference_source()
+            && (!loader.opts.can_use_project_reference_source()
+                || loader.project_reference_file_mapper.borrow().is_empty())
         {
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.

@@ -28,7 +28,6 @@
 //! - A panic of a load comes out of `take`, and one of a function out of `run`.
 
 use crate::execute::build::host::TscExtendedConfigCache;
-use crate::execute::execute_tsc::new_frontend_program;
 use crate::frontend::prelude::*;
 use crate::gostd::Context;
 use goport_cell::channel;
@@ -146,6 +145,31 @@ impl Host {
     }
 }
 
+impl Host {
+    fn frontend(
+        &self,
+        host: Rc<dyn CompilerHost>,
+        config: &Rc<ParsedCommandLine>,
+        input: &Input,
+    ) -> Result<Rc<NewProgram>, String> {
+        let options = ProgramOptions {
+            host,
+            config: Rc::clone(config),
+            // No build has to run before the lint.
+            use_source_of_project_reference: matches!(input, Input::Config(_)),
+            single_threaded: Tristate::Unknown,
+            typings_location: String::new(),
+            project_name: String::new(),
+            create_module_resolver: None,
+            skip_module_resolution: false,
+        };
+        // The frontend parses with no current program.
+        let _scope = enter_program(None);
+        let program = new_program_with_context(&self.ctx, options);
+        program.map(Rc::new).map_err(|error| error.to_string())
+    }
+}
+
 struct ConfigHost<'a>(&'a dyn CompilerHost);
 
 impl ParseConfigHost for ConfigHost<'_> {
@@ -240,8 +264,7 @@ impl Shared {
         let (sender, jobs) = channel::channel::<Job>();
         let load = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let (host, config) = self.host.config_of(input)?;
-            let frontend = new_frontend_program(&self.host.ctx, host, Rc::clone(&config));
-            let frontend = frontend.map_err(|error| error.to_string())?;
+            let frontend = self.host.frontend(host, &config, input)?;
             let program = new_program_version(&frontend, None);
             program.set_run_context(&self.host.ctx);
             {
