@@ -73,9 +73,12 @@ type Types = SmallVec<[TypeId; 4]>;
 
 fn check(ctx: &mut LintContext<'_>, node: Node) {
     match node.kind() {
-        K::VariableDeclaration | K::Parameter | K::BindingElement => {
-            check_initializer(ctx, node, node.initializer());
+        K::VariableDeclaration => {
+            if !has_type_of_initializer(node) {
+                check_initializer(ctx, node, node.initializer());
+            }
         }
+        K::Parameter | K::BindingElement => check_initializer(ctx, node, node.initializer()),
         K::ShorthandPropertyAssignment => {
             check_initializer(ctx, node, node.object_assignment_initializer());
         }
@@ -101,7 +104,9 @@ fn check(ctx: &mut LintContext<'_>, node: Node) {
             }
         }
         K::ArrowFunction => {
-            if !is_block(node.body()) {
+            // PERF: without a type node the type is the one of the body.
+            let is_inferred = node.type_().is_nil() && !is_in_js_file(node);
+            if !is_block(node.body()) && !is_inferred {
                 check_return(ctx, node.body(), node.body());
             }
         }
@@ -138,6 +143,17 @@ fn check_initializer(ctx: &mut LintContext<'_>, node: Node, initializer: Node) {
         let receiver = ctx.type_at(node.name());
         check_value(ctx, receiver, initializer, node, ASSIGNMENT);
     }
+}
+
+/// Is the type of the variable the one of its initializer, but with `string` for `"a"` and
+/// `number` for `1`? Then the initializer is always right.
+///
+/// PERF: this is so for nearly all variables. It saves the search for an enum in large types.
+fn has_type_of_initializer(variable: Node) -> bool {
+    variable.type_().is_nil()
+        && !is_in_js_file(variable)
+        // The first declaration gives the type.
+        && variable.symbol().declarations().len() <= 1
 }
 
 fn check_against_type_node(ctx: &mut LintContext<'_>, node: Node, message: Message) {

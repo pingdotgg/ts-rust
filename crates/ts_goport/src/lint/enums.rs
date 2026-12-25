@@ -1,46 +1,63 @@
-//! What the two enum rules know about types: which enums are in a type, and when
-//! a value of one type can break an enum of another type (`mismatch`).
+//! What the two enum rules know about types: which enums are in a type, and when a
+//! value of one type can break an enum of another type (`mismatch`).
 //!
-//! `mismatch` is slow: it goes through the type arguments, the elements and the
-//! properties of two types, `MOST_STEPS` levels deep. And it needs the type of the
-//! sender, for which the checker checks an expression again. So a rule first asks
-//! `can_mismatch(receiver)`, which needs only the receiver.
+//! `mismatch` goes through the type arguments, the elements and the properties of two
+//! types, `MOST_STEPS` levels deep. And it needs the type of the sender, for which the
+//! checker checks an expression again. So a rule first asks `can_mismatch(receiver)`,
+//! which needs only the receiver:
 //!
-//! Its answer is right, because a mismatch is always at an enum of the receiver:
-//! `is_direct_mismatch` is false when no part of the receiver is an enum. And
-//! `mismatch` gets from a type of the receiver to the next one in three ways only: a
-//! type argument, the element type, the type of a property. `can_mismatch` goes all
-//! these ways and as many steps. `GOPORT_LINT_ENUMS=slow` turns it off: the findings
+//! - A mismatch is always at an enum of the receiver (`is_direct_mismatch`), and there are
+//!   only three ways from one type of the receiver to the next: a type argument, the element
+//!   type, the type of a property. When none of them comes to an enum, no sender can mismatch.
+//! - `is_free` says so for most types, from their flags. `reaches_enum` goes the three ways,
+//!   but only for a small type. For a large one it takes more time than `mismatch`.
+//!
+//! `GOPORT_LINT_ENUMS=slow` is for tests: `mismatch` then compares all types. The findings
 //! must be the same.
 
 use crate::lint::context::{LintContext, parts};
 use crate::prelude::*;
 use crate::read_once;
 use goport_cell::small::SmallVec;
+use std::collections::BTreeSet;
 
 /// How many steps `mismatch` and `enum_names` go from the first type.
 const MOST_STEPS: u8 = 5;
+
+/// How many object types `reaches_enum` looks into, and how many properties one of them can
+/// have that it must look at. More of them find no more enums in the same time.
+const MOST_OBJECTS: usize = 4;
+const MOST_PROPERTIES: usize = 4;
 
 /// The state of `no-unsafe-enum-assignment` for one file.
 #[derive(Default)]
 pub struct EnumFile {
     /// The values of a finding: what is inside of one gets no finding of its own.
     pub(super) reported: FxHashSet<Node>,
+    /// The file has asked for `EnumTypes`.
+    has_types: bool,
+}
+
+/// What a checker knows about types, from all files so far.
+#[derive(Default)]
+pub struct EnumTypes {
     /// The answers of `mismatch`.
     mismatches: FxHashMap<(TypeId, TypeId), bool>,
     /// The answers of `is_generic`.
     generic: FxHashMap<TypeId, bool>,
-    /// The answers of `reaches_enum`, by the type after `constraint`.
+    /// What `reaches_enum` has found out.
     near: FxHashMap<TypeId, Near>,
+    /// The answer of `primitives_are_free`.
+    primitives_are_free: Option<bool>,
 }
 
 /// What is known about the enums near a type.
 #[derive(Clone, Copy, Default)]
 struct Near {
-    /// There is one in `MOST_STEPS` steps.
-    has_enum: bool,
     /// There is none in fewer steps than this.
     free_steps: u8,
+    /// The search has found one in at most `MOST_STEPS` steps, or it was too long.
+    is_open: bool,
 }
 
 /// The types of enums. Nearly always there is one or none.
@@ -56,9 +73,7 @@ pub(super) fn has_enum_member(t: TypeId) -> bool {
 fn has_part(t: TypeId, flags: TypeFlags) -> bool {
     if t.flags().intersects(TypeFlags::UNION) {
         return t.member_mask().intersects(flags)
-            && t.types()
-                .into_iter()
-                .any(|part| part.flags().intersects(flags));
+            && (t.types().into_iter()).any(|part| part.flags().intersects(flags));
     }
     t.flags().intersects(flags)
 }
@@ -75,7 +90,33 @@ pub(super) fn share_type(a: &Enums, b: &Enums) -> bool {
     a.iter().any(|t| b.contains(t))
 }
 
+/// Is each instantiation of `t` an object type? The one of a mapped type can be the argument
+/// of the type.
+fn is_always_object(t: TypeId) -> bool {
+    t.flags().intersects(TypeFlags::OBJECT) && !t.object_flags().intersects(ObjectFlags::MAPPED)
+}
+
+/// The switch `GOPORT_LINT_ENUMS`: no short way of the rules.
+pub(super) fn is_slow() -> bool {
+    read_once!(bool, {
+        crate::switch::var("GOPORT_LINT_ENUMS").as_deref() == Some("slow")
+    })
+}
+
+// ── The types around a type ───────────────────────────────────────────
+
 impl LintContext<'_> {
+    fn enum_types(&mut self) -> &mut EnumTypes {
+        if !self.enums.has_types {
+            self.enums.has_types = true;
+            // In a store a type can end with the job of its file.
+            if self.checker.has_frames() {
+                self.checker.lint_enums = None;
+            }
+        }
+        self.checker.lint_enums.get_or_insert_default()
+    }
+
     /// The enums of the members in `t`, one for each member.
     pub(super) fn enums_in(&mut self, t: TypeId) -> Enums {
         let mut enums = Enums::new();
@@ -106,23 +147,121 @@ impl LintContext<'_> {
         List::NIL
     }
 
-    /// Can a value of the type `sender` break an enum that `receiver` expects, at any
-    /// place inside of the value?
-    pub(super) fn mismatch(&mut self, sender: TypeId, receiver: TypeId) -> bool {
-        if let Some(&known) = self.enums.mismatches.get(&(sender, receiver)) {
+    /// `Checker::get_number_index_type`.
+    ///
+    /// PERF: the checker finds the elements of a union or an intersection only together with
+    /// its signatures. These took two thirds of the time of the rule, and it has no use for
+    /// them.
+    pub(super) fn element_of(&mut self, t: TypeId) -> TypeId {
+        let t = self.checker.get_reduced_apparent_type(t);
+        let flags = t.flags();
+        if !flags.intersects(TypeFlags::UNION_OR_INTERSECTION) || t.known_members().is_some() {
+            return self.checker.get_number_index_type(t);
+        }
+        let is_union = flags.intersects(TypeFlags::UNION);
+        let mut elements: SmallVec<[TypeId; 8]> = SmallVec::new();
+        for part in t.types() {
+            let element = self.element_of(part);
+            if element.is_some() {
+                elements.push(element);
+            } else if is_union {
+                return TypeId::NIL;
+            }
+        }
+        if is_union {
+            return self.checker.get_union_type(&elements);
+        }
+        let first = elements.first().copied().unwrap_or(TypeId::NIL);
+        (elements.into_iter().skip(1)).fold(first, |all, element| {
+            self.checker.get_intersection_type(&[all, element])
+        })
+    }
+
+    /// Has `t` a type that is not known before an instantiation, in its parts or its type
+    /// arguments?
+    fn is_generic(&mut self, t: TypeId) -> bool {
+        if let Some(&known) = self.enum_types().generic.get(&t) {
             return known;
         }
-        let answer = self.can_mismatch(receiver)
-            && Comparison {
-                ctx: self,
-                seen: FxHashMap::default(),
-            }
-            .differs(sender, receiver, 0, false);
-        self.enums.mismatches.insert((sender, receiver), answer);
+        // A type can have itself as an argument.
+        self.enum_types().generic.insert(t, false);
+        let mut arguments = t.alias().type_arguments().into_iter();
+        let answer = t.flags().intersects(TypeFlags::INSTANTIABLE)
+            || t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION)
+                && t.types().into_iter().any(|part| self.is_generic(part))
+            || arguments.any(|argument| self.is_generic(argument))
+            || (self.arguments_of(t).into_iter()).any(|argument| self.is_generic(argument));
+        self.enum_types().generic.insert(t, answer);
         answer
     }
 
-    /// Is `receiver` an enum that no enum and no other type of `sender` allows?
+    /// The enums in `types` and `MOST_STEPS` steps around them, as `'A', 'B'`.
+    pub(super) fn enum_names(&mut self, types: &[TypeId]) -> String {
+        let mut names = BTreeSet::new();
+        let mut seen = FxHashMap::default();
+        for &t in types {
+            self.add_enum_names(t, 0, &mut names, &mut seen);
+        }
+        names.into_iter().collect::<Vec<_>>().join(", ")
+    }
+
+    fn add_enum_names(
+        &mut self,
+        t: TypeId,
+        step: u8,
+        names: &mut BTreeSet<String>,
+        seen: &mut FxHashMap<TypeId, u8>,
+    ) {
+        if step > MOST_STEPS {
+            return;
+        }
+        let t = self.constraint(t);
+        if seen.get(&t).is_some_and(|&before| before <= step) {
+            return;
+        }
+        seen.insert(t, step);
+        for t in self.enums_in(t) {
+            let name = self.checker.type_to_string_exported(t);
+            names.insert(format!("'{name}'"));
+        }
+        for argument in self.arguments_of(t) {
+            self.add_enum_names(argument, step + 1, names, seen);
+        }
+        let element = self.element_of(t);
+        if element.is_some() {
+            self.add_enum_names(element, step + 1, names, seen);
+        }
+        for property in self.checker.get_properties_of_type(t) {
+            let property = self.checker.get_type_of_symbol(property);
+            self.add_enum_names(property, step + 1, names, seen);
+        }
+    }
+}
+
+// ── The comparison ────────────────────────────────────────────────────
+
+impl LintContext<'_> {
+    /// Can a value of the type `sender` break an enum that `receiver` expects, at any
+    /// place inside of the value?
+    pub(super) fn mismatch(&mut self, sender: TypeId, receiver: TypeId) -> bool {
+        if !self.can_mismatch(receiver) {
+            return false;
+        }
+        let key = (sender, receiver);
+        if let Some(&known) = self.enum_types().mismatches.get(&key) {
+            return known;
+        }
+        let mut comparison = Comparison {
+            ctx: self,
+            seen: FxHashMap::default(),
+        };
+        let answer = comparison.differs(sender, receiver, 0, false);
+        self.enum_types().mismatches.insert(key, answer);
+        answer
+    }
+
+    /// Is there an enum in `receiver`, and a value in `sender` that is no member of it and of
+    /// no other type in `receiver`?
     pub(super) fn is_direct_mismatch(&mut self, sender: TypeId, receiver: TypeId) -> bool {
         if !has_part(receiver, TypeFlags::ENUM_LIKE) {
             return false;
@@ -147,141 +286,12 @@ impl LintContext<'_> {
             if !is_possible || share_type(&self.enums_in(part), &expected) {
                 continue;
             }
-            let checker = &mut *self.checker;
-            if !others
-                .iter()
-                .any(|&other| checker.is_type_assignable_to(part, other))
-            {
+            let mut others = others.iter();
+            if !others.any(|&other| self.checker.is_type_assignable_to(part, other)) {
                 return true;
             }
         }
         false
-    }
-
-    /// False when `mismatch` is false for each sender.
-    pub(super) fn can_mismatch(&mut self, receiver: TypeId) -> bool {
-        if read_once!(bool, {
-            crate::switch::var("GOPORT_LINT_ENUMS").as_deref() == Some("slow")
-        }) {
-            return true;
-        }
-        self.reaches_enum(receiver)
-    }
-
-    /// Is there an enum in `t`, or in a type that is at most `MOST_STEPS` steps away
-    /// from it?
-    fn reaches_enum(&mut self, t: TypeId) -> bool {
-        let start = self.constraint(t);
-        if let Some(near) = self.enums.near.get(&start)
-            && (near.has_enum || near.free_steps > MOST_STEPS)
-        {
-            return near.has_enum;
-        }
-        // The nearest types come first. So each type gets the most steps that it can
-        // have, and one visit.
-        let mut found = vec![(start, MOST_STEPS)];
-        let mut next = 0;
-        while let Some(&(t, steps)) = found.get(next) {
-            next += 1;
-            if has_part(t, TypeFlags::ENUM_LIKE) {
-                // What this search has written is only right without an enum.
-                for (t, _) in &found[..next] {
-                    self.enums.near.remove(t);
-                }
-                self.enums.near.entry(start).or_default().has_enum = true;
-                return true;
-            }
-            let near = self.enums.near.entry(t).or_default();
-            if near.free_steps > steps {
-                continue;
-            }
-            near.free_steps = steps + 1;
-            if steps == 0 {
-                continue;
-            }
-            for argument in self.arguments_of(t) {
-                found.push((self.constraint(argument), steps - 1));
-            }
-            let element = self.checker.get_number_index_type(t);
-            if element.is_some() {
-                found.push((self.constraint(element), steps - 1));
-            }
-            for property in self.checker.get_properties_of_type(t) {
-                let property = self.checker.get_type_of_symbol(property);
-                found.push((self.constraint(property), steps - 1));
-            }
-        }
-        false
-    }
-
-    /// Has `t` a type that is not known before an instantiation, in its parts or its type
-    /// arguments?
-    fn is_generic(&mut self, t: TypeId) -> bool {
-        if let Some(&known) = self.enums.generic.get(&t) {
-            return known;
-        }
-        // A type can have itself as an argument.
-        self.enums.generic.insert(t, false);
-        let flags = t.flags();
-        let mut answer = flags.intersects(TypeFlags::INSTANTIABLE);
-        if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-            answer = t.types().into_iter().any(|part| self.is_generic(part));
-        }
-        let of_alias = t.alias().type_arguments();
-        answer = answer
-            || of_alias
-                .into_iter()
-                .any(|argument| self.is_generic(argument));
-        if !answer {
-            let arguments = self.arguments_of(t);
-            answer = arguments
-                .into_iter()
-                .any(|argument| self.is_generic(argument));
-        }
-        self.enums.generic.insert(t, answer);
-        answer
-    }
-
-    /// The enums in `types` and `MOST_STEPS` steps around them, as `'A', 'B'`.
-    pub(super) fn enum_names(&mut self, types: &[TypeId]) -> String {
-        let mut names = std::collections::BTreeSet::new();
-        let mut seen = FxHashMap::default();
-        for &t in types {
-            self.add_enum_names(t, 0, &mut names, &mut seen);
-        }
-        names.into_iter().collect::<Vec<_>>().join(", ")
-    }
-
-    fn add_enum_names(
-        &mut self,
-        t: TypeId,
-        step: u8,
-        names: &mut std::collections::BTreeSet<String>,
-        seen: &mut FxHashMap<TypeId, u8>,
-    ) {
-        if step > MOST_STEPS {
-            return;
-        }
-        let t = self.constraint(t);
-        if seen.get(&t).is_some_and(|&before| before <= step) {
-            return;
-        }
-        seen.insert(t, step);
-        for t in self.enums_in(t) {
-            let name = self.checker.type_to_string_exported(t);
-            names.insert(format!("'{name}'"));
-        }
-        for argument in self.arguments_of(t) {
-            self.add_enum_names(argument, step + 1, names, seen);
-        }
-        let element = self.checker.get_number_index_type(t);
-        if element.is_some() {
-            self.add_enum_names(element, step + 1, names, seen);
-        }
-        for property in self.checker.get_properties_of_type(t) {
-            let property = self.checker.get_type_of_symbol(property);
-            self.add_enum_names(property, step + 1, names, seen);
-        }
     }
 }
 
@@ -296,7 +306,8 @@ impl Comparison<'_, '_> {
     /// `in_generic`: the two types are elements or members of a generic type. There, the
     /// elements and the members of the next generic type do not count.
     fn differs(&mut self, sender: TypeId, receiver: TypeId, step: u8, in_generic: bool) -> bool {
-        // Flags of types that have the same members. Only the enums in them count.
+        // The types with flags of one of these have the same members. Only the enums in them
+        // count.
         const SAME_MEMBERS: [TypeFlags; 5] = [
             TypeFlags(TypeFlags::STRING.0 | TypeFlags::STRING_LITERAL.0),
             TypeFlags::NUMBER_LIKE,
@@ -309,7 +320,7 @@ impl Comparison<'_, '_> {
         }
         let sender = self.ctx.constraint(sender);
         let receiver = self.ctx.constraint(receiver);
-        if sender == receiver {
+        if sender == receiver || self.ctx.is_free(receiver) {
             return false;
         }
         let key = (sender, receiver, in_generic);
@@ -320,15 +331,15 @@ impl Comparison<'_, '_> {
         if self.ctx.is_direct_mismatch(sender, receiver) {
             return true;
         }
-        let have_same_members = |&flags: &TypeFlags| {
+        let have_both = |&flags: &TypeFlags| {
             sender.flags().intersects(flags) && receiver.flags().intersects(flags)
         };
-        if SAME_MEMBERS.iter().any(have_same_members) {
+        if SAME_MEMBERS.iter().any(have_both) {
             return false;
         }
         let given = self.ctx.arguments_of(sender);
         let expected = self.ctx.arguments_of(receiver);
-        // Also when the two generic types are not the same.
+        // Also when they are not of the same generic type.
         if given.len() == expected.len()
             && (given.into_iter().zip(expected))
                 .any(|(given, expected)| self.differs(given, expected, step + 1, in_generic))
@@ -340,26 +351,217 @@ impl Comparison<'_, '_> {
             return false;
         }
         let in_generic = is_generic || in_generic;
-        let given = self.ctx.checker.get_number_index_type(sender);
-        let expected = self.ctx.checker.get_number_index_type(receiver);
-        if given.is_some()
-            && expected.is_some()
-            && self.differs(given, expected, step + 1, in_generic)
-        {
-            return true;
+        let expected = self.ctx.element_of(receiver);
+        if expected.is_some() {
+            let given = self.ctx.element_of(sender);
+            if given.is_some() && self.differs(given, expected, step + 1, in_generic) {
+                return true;
+            }
         }
-        for expected in self.ctx.checker.get_properties_of_type(receiver) {
+        for property in self.ctx.checker.get_properties_of_type(receiver) {
+            if self.ctx.is_free_property(property) {
+                continue;
+            }
             let checker = &mut *self.ctx.checker;
-            let given = checker.get_property_of_type(sender, expected.name());
+            let given = checker.get_property_of_type(sender, property.name());
             if given.is_nil() {
                 continue;
             }
+            let expected = checker.get_type_of_symbol(property);
             let given = checker.get_type_of_symbol(given);
-            let expected = checker.get_type_of_symbol(expected);
             if self.differs(given, expected, step + 1, in_generic) {
                 return true;
             }
         }
         false
+    }
+}
+
+// ── The search for an enum ────────────────────────────────────────────
+
+impl LintContext<'_> {
+    /// False when `mismatch` is false for each sender.
+    pub(super) fn can_mismatch(&mut self, receiver: TypeId) -> bool {
+        is_slow() || !self.is_free(receiver) && self.reaches_enum(receiver)
+    }
+
+    /// False when there is no enum in `t`, and none in the types that are at most `MOST_STEPS`
+    /// steps away from it. Else there can be one.
+    ///
+    /// A union or an intersection counts as its parts. These have all its enums and more, and
+    /// the checker does not have to make its elements and properties.
+    fn reaches_enum(&mut self, t: TypeId) -> bool {
+        // Before the search: it is a search of its own.
+        self.primitives_are_free();
+        let start = self.constraint(t);
+        if let Some(near) = self.enum_types().near.get(&start)
+            && (near.is_open || near.free_steps > MOST_STEPS)
+        {
+            return near.is_open;
+        }
+        // The nearest types come first. So each type gets the most steps that it can have.
+        let mut found = Vec::new();
+        let mut is_open = self.look_at(start, MOST_STEPS, &mut found);
+        let mut objects: SmallVec<[TypeId; MOST_OBJECTS]> = SmallVec::new();
+        let mut next = 0;
+        while !is_open && let Some(&(t, steps)) = found.get(next) {
+            next += 1;
+            let near = self.enum_types().near.entry(t).or_default();
+            if near.free_steps > steps {
+                continue;
+            }
+            is_open = objects.len() == MOST_OBJECTS || self.look_around(t, steps, &mut found);
+            // This is right only when the search finds no enum.
+            self.enum_types().near.entry(t).or_default().free_steps = steps + 1;
+            objects.push(t);
+        }
+        if is_open {
+            for t in objects {
+                self.enum_types().near.entry(t).or_default().free_steps = 0;
+            }
+        }
+        let near = self.enum_types().near.entry(start).or_default();
+        near.is_open = is_open;
+        near.free_steps = if is_open { 0 } else { MOST_STEPS + 1 };
+        is_open
+    }
+
+    /// Is an enum in `t`? If not, and there are steps left, this adds the object types in `t`
+    /// to `found`.
+    fn look_at(&mut self, t: TypeId, steps: u8, found: &mut Vec<(TypeId, u8)>) -> bool {
+        let t = self.constraint(t);
+        let flags = t.flags();
+        let is_combined = flags.intersects(TypeFlags::UNION_OR_INTERSECTION);
+        if flags.intersects(TypeFlags::ENUM_LIKE)
+            || is_combined && t.member_mask().intersects(TypeFlags::ENUM_LIKE)
+        {
+            return true;
+        }
+        if steps == 0 || self.is_free(t) {
+            return false;
+        }
+        if is_combined {
+            let mut parts = t.types().into_iter();
+            return parts.any(|part| self.look_at(part, steps, found));
+        }
+        // Of a primitive: `String` and so on.
+        let object = self.checker.get_reduced_apparent_type(t);
+        if object.flags().intersects(TypeFlags::OBJECT) {
+            found.push((object, steps));
+        }
+        false
+    }
+
+    /// `look_at` for the types that are one step away from the object type `t`. Also true when
+    /// there are too many of them.
+    fn look_around(&mut self, t: TypeId, steps: u8, found: &mut Vec<(TypeId, u8)>) -> bool {
+        let steps = steps - 1;
+        for argument in self.arguments_of(t) {
+            if self.look_at(argument, steps, found) {
+                return true;
+            }
+        }
+        let mut properties: SmallVec<[SymbolId; MOST_PROPERTIES]> = SmallVec::new();
+        for property in self.checker.get_properties_of_type(t) {
+            if self.is_free_property(property)
+                || steps == 0 && self.declared_type(property).is_some_and(is_always_object)
+            {
+                continue;
+            }
+            if properties.len() == MOST_PROPERTIES {
+                return true;
+            }
+            properties.push(property);
+        }
+        let element = self.checker.get_number_index_type(t);
+        if element.is_some() && self.look_at(element, steps, found) {
+            return true;
+        }
+        properties.into_iter().any(|property| {
+            let t = self.checker.get_type_of_symbol(property);
+            self.look_at(t, steps, found)
+        })
+    }
+
+    /// True when there is no enum in `t`, and none around it at any distance. This looks only at
+    /// `t` itself.
+    fn is_free(&mut self, t: TypeId) -> bool {
+        if is_slow() {
+            return false;
+        }
+        let flags = t.flags();
+        let is_combined = flags.intersects(TypeFlags::UNION_OR_INTERSECTION);
+        let all = if is_combined { t.member_mask() } else { flags };
+        if all.intersects(TypeFlags::ENUM_LIKE | TypeFlags::INSTANTIABLE) {
+            return false;
+        }
+        if !all.intersects(TypeFlags::OBJECT) {
+            return !all.intersects(TypeFlags::PRIMITIVE) || self.primitives_are_free();
+        }
+        if is_combined {
+            // A union has only the properties that all its parts have. These parts have none.
+            let has_none = TypeFlags::NULLABLE | TypeFlags::VOID;
+            return flags.intersects(TypeFlags::UNION) && has_part(t, has_none);
+        }
+        self.is_bare(t)
+    }
+
+    /// Is there no enum around `String`, `Number` and so on? A project can add properties to
+    /// them.
+    fn primitives_are_free(&mut self) -> bool {
+        if let Some(known) = self.enum_types().primitives_are_free {
+            return known;
+        }
+        let checker = &*self.checker;
+        let primitives = [
+            checker.string_type,
+            checker.number_type,
+            checker.bigint_type,
+            checker.boolean_type,
+            checker.es_symbol_type,
+        ];
+        let objects = primitives.map(|t| self.checker.get_reduced_apparent_type(t));
+        // The search asks for it at `String.length`. All of them are in the search, so the
+        // answer is no when one of them has an enum.
+        self.enum_types().primitives_are_free = Some(true);
+        let answer = !objects.into_iter().any(|t| self.reaches_enum(t));
+        if !answer {
+            self.enum_types().near.clear();
+        }
+        self.enum_types().primitives_are_free = Some(answer);
+        answer
+    }
+
+    /// Is `t` the type of a function with no properties and no elements?
+    ///
+    /// PERF: an instantiation has as many of them as its target. So this makes no signature.
+    fn is_bare(&mut self, t: TypeId) -> bool {
+        if !t.object_flags().intersects(ObjectFlags::ANONYMOUS) {
+            return false;
+        }
+        let target = t.target();
+        let t = if target.is_some() { target } else { t };
+        self.checker.get_properties_of_type(t).is_empty()
+            && self.checker.get_index_infos_of_type(t).is_empty()
+    }
+
+    /// `is_free` for the type of `property`, when this needs no instantiation.
+    fn is_free_property(&mut self, property: SymbolId) -> bool {
+        if is_slow() {
+            return false;
+        }
+        // The type of a method is a function, with a `?` also `undefined`.
+        property.flags().intersects(SymbolFlags::METHOD)
+            || (self.declared_type(property))
+                .is_some_and(|t| is_always_object(t) && self.is_bare(t))
+    }
+
+    /// The type of `property` before its instantiation, if it has one.
+    fn declared_type(&mut self, property: SymbolId) -> Option<TypeId> {
+        if !property.check_flags().intersects(CheckFlags::INSTANTIATED) {
+            return None;
+        }
+        let declared = self.checker.value_symbol_links(property).target();
+        Some(self.checker.get_type_of_symbol(declared))
     }
 }

@@ -1,7 +1,7 @@
 //! `no-unsafe-enum-comparison`: a comparison of an enum with a value that is not of the enum.
 
 use crate::lint::context::{LintContext, parts};
-use crate::lint::enums::{has_enum_member, is_like, share_type};
+use crate::lint::enums::{has_enum_member, is_like, is_slow, share_type};
 use crate::lint::rules::TypedRule;
 use crate::prelude::SyntaxKind as K;
 use crate::prelude::*;
@@ -24,6 +24,10 @@ fn check(ctx: &mut LintContext<'_>, node: Node) {
         }
         (node.left(), node.right())
     };
+    if !is_slow() && (is_never_like_enum(ctx, left, right) || is_never_like_enum(ctx, right, left))
+    {
+        return;
+    }
     let left_type = ctx.type_at(left);
     let right_type = ctx.type_at(right);
     if !is_mismatch(ctx, left_type, right_type) {
@@ -69,6 +73,24 @@ fn is_comparison(operator: SyntaxKind) -> bool {
             | K::ExclamationEqualsToken
             | K::ExclamationEqualsEqualsToken
     )
+}
+
+/// Does `node` say without a type that a comparison with `other` is right? A mismatch needs an
+/// enum on one side, and an enum, a number or a text on the other one.
+///
+/// PERF: these are most comparisons, and the type of `other` can need a flow analysis.
+fn is_never_like_enum(ctx: &mut LintContext<'_>, node: Node, other: Node) -> bool {
+    let node = skip_parentheses(node);
+    match node.kind() {
+        K::NullKeyword | K::TrueKeyword | K::FalseKeyword | K::RegularExpressionLiteral => true,
+        // `undefined` can also be the name of a parameter.
+        K::Identifier => {
+            node.text() == "undefined" && ctx.type_at(node).flags().intersects(TypeFlags::UNDEFINED)
+        }
+        // Both sides are texts.
+        K::TypeOfExpression => is_string_literal_like(skip_parentheses(other)),
+        _ => false,
+    }
 }
 
 fn is_mismatch(ctx: &mut LintContext<'_>, left: TypeId, right: TypeId) -> bool {

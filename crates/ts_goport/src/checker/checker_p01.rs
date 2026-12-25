@@ -1074,6 +1074,8 @@ pub struct Checker {
     /// Effect-TS/tsgo patch 023 `EffectLinks`: the Effect type parser caches
     /// (`effect::typeparser`). None until a rule first runs.
     pub effect_links: Option<Box<crate::effect::typeparser::EffectLinks>>,
+    /// Rust-only: what the enum rules of `--lint` know about types.
+    pub(crate) lint_enums: Option<Box<crate::lint::enums::EnumTypes>>,
     /// Rust-only: the work stack of `check_binary_like_expression` (issue
     /// #99). Go checks each operand that is a BinaryExpression by
     /// recursion; here it gets a frame. Empty between checks, and it keeps
@@ -1270,6 +1272,7 @@ impl Checker {
             free_contexts: Vec::new(),
             tracer: None,
             effect_links: None,
+            lint_enums: None,
             binary_frames: Vec::new(),
         }
     }
