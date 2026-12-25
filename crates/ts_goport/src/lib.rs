@@ -30,6 +30,8 @@ pub use goport_core::{
     prelude, printer, program, pseudochecker, scanner_util, sourcemap, spanmap, tracing,
     transformers, transpile,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use goport_core::lint;
 /// `go_enum!` and `go_flags!` (`#[macro_export]` in goport_util).
 mod flags_macros {
     pub(crate) use goport_util::{go_enum, go_flags};

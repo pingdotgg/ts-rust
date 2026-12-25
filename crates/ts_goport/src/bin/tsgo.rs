@@ -1042,6 +1042,12 @@ fn run_main(ctx: &Context, start: Instant) -> i32 {
                 let run = || run_api(ctx, &args[1..]);
                 return finish(catch_unwind(AssertUnwindSafe(run)), true);
             }
+            // Not in Go: Oxlint starts it (`lint`).
+            #[cfg(not(target_family = "wasm"))]
+            "--lint" => {
+                let run = || ts_goport::lint::run_command(ctx, &args[1..]);
+                return finish(catch_unwind(AssertUnwindSafe(run)), false);
+            }
             _ => {}
         }
     }
