@@ -1,0 +1,5 @@
+main.ts(7,31): warning TS377154: `Effect.trackSuccesses` expresses recording a metric on every success directly. effect(manualMetricTapToTrack)
+main.ts(8,34): warning TS377154: `Effect.trackErrors` expresses recording a metric on every error directly. effect(manualMetricTapToTrack)
+main.ts(9,23): warning TS377154: `Effect.trackDefects` expresses recording a metric on every defect directly. effect(manualMetricTapToTrack)
+main.ts(12,62): warning TS377154: `Effect.trackSuccesses` expresses recording a metric on every success directly. effect(manualMetricTapToTrack)
+main.ts(13,32): warning TS377154: `Effect.trackSuccesses` expresses recording a metric on every success directly. effect(manualMetricTapToTrack)
