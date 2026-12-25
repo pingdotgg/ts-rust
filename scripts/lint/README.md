@@ -31,7 +31,7 @@ Another place: `--tree DIR` or `T3CODE_SEED=DIR`. The expected output has no abs
 | `seeds/*.txt` | the seeds. The head of `seeds.py` has the format. For each rule: two or more `bad` files that report it, and an `ok` file, a near miss, that does not. `types.txt`: 45 files with type errors. `comments.txt`: comments, and a type error and a finding at one place. `programs.txt`: other options and broken configs. `edits.txt`: changes of T3 Code files whose errors show in other files |
 | `expected/request.txt` | the request that Oxlint sent for T3 Code, without the root (`remap.py`) |
 | `expected/<request>.txt` | the output of the reference as text (`cmpframes.py` has the format) |
-| `expected/<request>.pin.txt` | files where TypeScript at our pin gives another answer (`pin.py`). For these files both answers are right |
+| `expected/<request>.pin.txt` | files where TypeScript at our pin gives another answer (`pin.py`). For these files both answers are right. Also a file where the reference loses findings because of the order of the files |
 | `expected/rules.txt` | in how many seed files each rule reports |
 
 ## The reference
@@ -51,6 +51,6 @@ agrees with the reference on each Effect rule of this list, so these stay as the
 | `process-env-in-effect` in `SpawnWorker.test.ts` | 2 less |
 | `error-payload-shadows-name` | another range |
 | `catch-tag-to-catch-reason`, `timeout-catch-tag-to-timeout-or-else` | 1 more each: `f(self, ..)` calls |
-| `missing-effect-error`, `missing-effect-context` in `CliTokenManager.ts` (whole) | 1 more each |
+| `missing-effect-error`, `missing-effect-context` in `CliTokenManager.ts` (whole) | 1 more each, as tsc-rs. The reference gives them only for the file alone |
 | `no-array-delete` with a text key | none |
 | TS2345, TS2739, TS2375 in 4 files | TS2769, another order of names: as our pin, so both are right |

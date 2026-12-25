@@ -38,6 +38,7 @@
 // --effect-repo is the Effect-TS/tsgo checkout with `pnpm install --filter ./testdata/tests/effect-v4
 // --filter ./testdata/tests/effect-v3`. --check writes nothing: exit 1 when a generated file differs
 // from the committed one. Prints the coverage of the Effect diagnostic codes.
+// After it, give the cases that the head of <suite>.txt names to update-effect-cases.py: they have a later reference.
 import { execFile, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";

@@ -4,6 +4,8 @@
 //! which the reference binary (effect-tsgo 0.51.1 `tsc`) printed.
 //! `scripts/effect/gen-effect-cases.mjs` writes those files and `names.rs`
 //! (its header gives the format). Do not edit them by hand: run it again.
+//! The outputs of the cases that the head of a file names are from 0.76.2:
+//! `scripts/effect/update-effect-cases.py` writes them.
 //!
 //! Suites:
 //! - `go_unit`: the inline sources of the Go unit tests of the API stability
@@ -443,8 +445,8 @@ fn own_cases() {
     assert!(failed.is_empty(), "failed: {}", failed.join(", "));
 }
 
-/// `schemaOpaqueInstanceMember` is for a class without a brand type. The
-/// output is the one of effect-tsgo 0.51.1.
+/// Since effect-tsgo 0.76.2 `schemaOpaqueInstanceMember` is also for a class with a
+/// brand type. The output is the one of 0.76.2: with 0.51.1 there was none.
 #[test]
 fn an_opaque_schema_with_a_brand_can_have_members() {
     let text = r#"import { Schema } from "effect"
@@ -453,7 +455,8 @@ export class User extends Schema.Opaque<User, Brand>()(Schema.Struct({ name: Sch
   greet() { return "hi" }
 }
 "#;
-    run_own("opaque_with_a_brand", text, "");
+    let out = "main.ts(4,3): error TS377102: Classes extending `Schema.Opaque` must not declare instance members. effect(schemaOpaqueInstanceMember)\n";
+    run_own("opaque_with_a_brand", text, out);
 }
 
 /// `deterministicKeys` with patterns for classes that have a tag. The outputs of this
