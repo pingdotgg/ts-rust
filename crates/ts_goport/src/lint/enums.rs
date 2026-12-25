@@ -49,9 +49,17 @@ pub struct EnumTypes {
     /// The answers of `is_generic`.
     generic: FxHashMap<TypeId, bool>,
     /// What `reaches_enum` has found out.
-    near: FxHashMap<TypeId, Near>,
+    near: FxHashMap<Place, Near>,
     /// The answer of `has_search`.
     has_search: Option<bool>,
+}
+
+/// Where a search is: at a type, or at that type as a part of an intersection or below
+/// one. There, `undefined` does not end the search: `{ a?: A } & { a: B }` has an `A` at `a`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Place {
+    t: TypeId,
+    in_intersection: bool,
 }
 
 /// What is known about the enums near a type.
@@ -441,7 +449,10 @@ impl LintContext<'_> {
     /// A union or an intersection counts as its parts. These have all its enums and more, and
     /// the checker does not have to make its elements and properties.
     fn reaches_enum(&mut self, t: TypeId, most_objects: usize, most_properties: usize) -> bool {
-        let start = self.constraint(t);
+        let start = Place {
+            t: self.constraint(t),
+            in_intersection: false,
+        };
         if let Some(near) = self.enum_types().near.get(&start)
             && (near.is_open || near.free_steps > MOST_STEPS)
         {
@@ -450,23 +461,23 @@ impl LintContext<'_> {
         // The nearest types come first. So each type gets the most steps that it can have.
         let mut found = Vec::new();
         let mut is_open = self.look_at(start, MOST_STEPS, &mut found);
-        let mut objects: SmallVec<[TypeId; MOST_OBJECTS]> = SmallVec::new();
+        let mut objects: SmallVec<[Place; MOST_OBJECTS]> = SmallVec::new();
         let mut next = 0;
-        while !is_open && let Some(&(t, steps)) = found.get(next) {
+        while !is_open && let Some(&(place, steps)) = found.get(next) {
             next += 1;
-            let near = self.enum_types().near.entry(t).or_default();
+            let near = self.enum_types().near.entry(place).or_default();
             if near.free_steps > steps {
                 continue;
             }
             is_open = objects.len() == most_objects
-                || self.look_around(t, steps, most_properties, &mut found);
+                || self.look_around(place, steps, most_properties, &mut found);
             // This is right only when the search finds no enum.
-            self.enum_types().near.entry(t).or_default().free_steps = steps + 1;
-            objects.push(t);
+            self.enum_types().near.entry(place).or_default().free_steps = steps + 1;
+            objects.push(place);
         }
         if is_open {
-            for t in objects {
-                self.enum_types().near.entry(t).or_default().free_steps = 0;
+            for place in objects {
+                self.enum_types().near.entry(place).or_default().free_steps = 0;
             }
         }
         let near = self.enum_types().near.entry(start).or_default();
@@ -475,44 +486,51 @@ impl LintContext<'_> {
         is_open
     }
 
-    /// Is an enum in `t`? If not, and there are steps left, this adds the object types in `t`
-    /// to `found`.
-    fn look_at(&mut self, t: TypeId, steps: u8, found: &mut Vec<(TypeId, u8)>) -> bool {
-        let t = self.constraint(t);
+    /// Is an enum in the type of `place`? If not, and there are steps left, this adds the object
+    /// types in it to `found`.
+    fn look_at(&mut self, place: Place, steps: u8, found: &mut Vec<(Place, u8)>) -> bool {
+        let t = self.constraint(place.t);
         let flags = t.flags();
         let is_combined = flags.intersects(TypeFlags::UNION_OR_INTERSECTION);
-        if flags.intersects(TypeFlags::ENUM_LIKE)
-            || is_combined && t.member_mask().intersects(TypeFlags::ENUM_LIKE)
-        {
+        let all = if is_combined { t.member_mask() } else { flags };
+        if (flags | all).intersects(TypeFlags::ENUM_LIKE) {
             return true;
         }
-        if steps == 0 || self.is_free(t) {
+        if steps == 0 {
             return false;
         }
         if is_combined {
+            let in_intersection =
+                place.in_intersection || flags.intersects(TypeFlags::INTERSECTION);
+            if !in_intersection && self.is_free(t) {
+                return false;
+            }
             let mut parts = t.types().into_iter();
-            return parts.any(|part| self.look_at(part, steps, found));
+            return parts.any(|t| self.look_at(Place { t, in_intersection }, steps, found));
         }
-        // Of a primitive: `String` and so on.
-        let object = self.checker.get_reduced_apparent_type(t);
-        if object.flags().intersects(TypeFlags::OBJECT) {
-            found.push((object, steps));
+        if !self.is_free(t) {
+            // Of a primitive: `String` and so on.
+            let t = self.checker.get_reduced_apparent_type(t);
+            if t.flags().intersects(TypeFlags::OBJECT) {
+                found.push((Place { t, ..place }, steps));
+            }
         }
         false
     }
 
-    /// `look_at` for the types that are one step away from the object type `t`. Also true when
-    /// there are too many of them.
+    /// `look_at` for the types that are one step away from the object type of `place`. Also true
+    /// when there are too many of them.
     fn look_around(
         &mut self,
-        t: TypeId,
+        place: Place,
         steps: u8,
         most_properties: usize,
-        found: &mut Vec<(TypeId, u8)>,
+        found: &mut Vec<(Place, u8)>,
     ) -> bool {
+        let t = place.t;
         let steps = steps - 1;
-        for argument in self.arguments_of(t) {
-            if self.look_at(argument, steps, found) {
+        for t in self.arguments_of(t) {
+            if self.look_at(Place { t, ..place }, steps, found) {
                 return true;
             }
         }
@@ -530,13 +548,14 @@ impl LintContext<'_> {
         }
         // Not only the one for numbers: a union with `t` can have a property from another one.
         for info in self.checker.get_index_infos_of_type(t) {
-            if self.look_at(info.value_type(), steps, found) {
+            let t = info.value_type();
+            if self.look_at(Place { t, ..place }, steps, found) {
                 return true;
             }
         }
         properties.into_iter().any(|property| {
             let t = self.checker.get_type_of_symbol(property);
-            self.look_at(t, steps, found)
+            self.look_at(Place { t, ..place }, steps, found)
         })
     }
 
@@ -557,7 +576,7 @@ impl LintContext<'_> {
             return true;
         }
         if is_combined {
-            // A union has only the properties that all its parts have. These parts have none.
+            // A union has only the properties that all its parts have, and these parts have none.
             let has_none = TypeFlags::NULLABLE | TypeFlags::VOID;
             return flags.intersects(TypeFlags::UNION) && has_part(t, has_none);
         }

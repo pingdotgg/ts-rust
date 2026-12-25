@@ -555,6 +555,16 @@ fn deep_types() {
             ("function f(a: { a: number }, b?: In<Fruit>) { b = a; }", &[]),
             ("const a: { a: number } = thing; const b: In<Fruit> | In<Nut> = a;", &["Assignment: b: In<Fruit> | In<Nut> = a -> 'Fruit', 'Nut'"]),
             ("const a: { a: number } = thing; const b: In<Fruit> & { b?: 1 } = a;", &["Assignment: b: In<Fruit> & { b?: 1 } = a -> 'Fruit'"]),
+            // `undefined` is not in the property of the intersection.
+            (
+                "const a: { a: { a: number } } = thing; const b: { a?: In<Fruit> } & { a: object } = a;",
+                &["Assignment: b: { a?: In<Fruit> } & { a: object } = a -> 'Fruit'"],
+            ),
+            // The property `a` of the union is also the one of the index signature.
+            (
+                "const a: In<number> = thing; const b: In<string> | { [key: string]: Fruit } = a;",
+                &["Assignment: b: In<string> | { [key: string]: Fruit } = a -> 'Fruit'"],
+            ),
             // Functions are not compared, but their properties are.
             ("const a: (a: number) => void = thing; const b: Call = a;", &[]),
             ("const a: { (): void; fruit: number } = thing; const b: CallWith = a;", &["Assignment: b: CallWith = a -> 'Fruit'"]),
