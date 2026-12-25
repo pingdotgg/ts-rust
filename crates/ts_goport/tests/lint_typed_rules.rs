@@ -1,6 +1,7 @@
 //! The typed rules of `--lint headless` that are not about enums (`src/lint/rules`).
 //! What each case expects is what the `tsrs` 7.1.0-beta of T3 Code answers.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -56,7 +57,7 @@ fn lines(text: &str, found: &[Finding], from: &str) -> Vec<String> {
             line += &finding.text[start..];
         }
         for label in &finding.labels {
-            line += &format!(" [{}: {}]", at(label.range), label.text);
+            write!(line, " [{}: {}]", at(label.range), label.text).unwrap();
         }
         line
     };
@@ -458,7 +459,9 @@ fn no_useless_default_assignment_of_a_parameter() {
 #[test]
 fn no_useless_default_assignment_needs_strict_null_checks() {
     let lint = |options: &str| {
-        let text = "const { a = 1 } = { a: 2 };\n";
+        // The type of `b` is `number` without `strictNullChecks`, but it is optional.
+        let text =
+            "const { a = 1 } = { a: 2 };\ndeclare const v: { b?: number }; const { b = 1 } = v;\n";
         let found = lint("no-useless-default-assignment", options, &[text, ""]);
         let ids = |found: &Vec<Finding>| {
             let id = |finding: &Finding| (finding.id.to_string(), finding.range.unwrap());
