@@ -340,19 +340,17 @@ mod tests {
     /// `indexes_of` and `popped` give what a walk of the whole file finds.
     #[test]
     fn lists_of_kinds_are_the_ones_of_a_walk() {
-        use SyntaxKind::{
-            ArrowFunction, CallExpression, Identifier, NumericLiteral, SwitchStatement,
-        };
+        type K = SyntaxKind;
         let sf = parse(
             "f(a, g(b, () => h(1)(c)), (d) => i(d))(j(2));\nlet x = [k(e), () => l(m(n()))];\no();\n",
         );
         let order = NodeOrder::build(sf);
         let lists: [&[SyntaxKind]; 5] = [
-            &[CallExpression],
-            &[Identifier, CallExpression],
-            &[ArrowFunction, NumericLiteral, CallExpression],
-            &[SwitchStatement],
-            &[SyntaxKind::SourceFile, SyntaxKind::EndOfFile],
+            &[K::CallExpression],
+            &[K::Identifier, K::CallExpression],
+            &[K::ArrowFunction, K::NumericLiteral, K::CallExpression],
+            &[K::SwitchStatement],
+            &[K::SourceFile, K::EndOfFile],
         ];
         for kinds in lists {
             let nodes = |indexes: &[u32]| -> Vec<Node> {
