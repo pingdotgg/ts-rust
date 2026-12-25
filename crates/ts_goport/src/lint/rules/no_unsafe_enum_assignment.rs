@@ -6,7 +6,7 @@
 //! for the type of the sender.
 
 use crate::lint::context::LintContext;
-use crate::lint::enums::has_enum_member;
+use crate::lint::enums::{has_enum_member, is_slow};
 use crate::lint::rules::TypedRule;
 use crate::prelude::SyntaxKind as K;
 use crate::prelude::*;
@@ -105,7 +105,7 @@ fn check(ctx: &mut LintContext<'_>, node: Node) {
         }
         K::ArrowFunction => {
             // PERF: without a type node the type is the one of the body.
-            let is_inferred = node.type_().is_nil() && !is_in_js_file(node);
+            let is_inferred = node.type_().is_nil() && !is_in_js_file(node) && !is_slow();
             if !is_block(node.body()) && !is_inferred {
                 check_return(ctx, node.body(), node.body());
             }
@@ -152,6 +152,7 @@ fn check_initializer(ctx: &mut LintContext<'_>, node: Node, initializer: Node) {
 fn has_type_of_initializer(variable: Node) -> bool {
     variable.type_().is_nil()
         && !is_in_js_file(variable)
+        && !is_slow()
         // The first declaration gives the type.
         && variable.symbol().declarations().len() <= 1
 }
@@ -274,7 +275,7 @@ fn check_literal(ctx: &mut LintContext<'_>, literal: Node) {
             return;
         }
         let receiver = ctx.checker.get_contextual_type(place, ContextFlags::NONE);
-        if receiver.is_some() && ctx.can_mismatch(receiver) {
+        if receiver.is_some() {
             values.push((receiver, sender, node));
         }
     };

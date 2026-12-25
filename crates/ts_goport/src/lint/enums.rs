@@ -11,9 +11,12 @@
 //!   type, the type of a property. When none of them comes to an enum, no sender can mismatch.
 //! - `is_free` says so for most types, from their flags. `reaches_enum` goes the three ways,
 //!   but only for a small type. For a large one it takes more time than `mismatch`.
+//! - A union also has properties from the index signatures of its parts, and from `Object` and
+//!   `Function`. So the search goes to each index signature, and there is no search at all
+//!   when a project gives one of the global types an enum (`has_search`).
 //!
-//! `GOPORT_LINT_ENUMS=slow` is for tests: `mismatch` then compares all types. The findings
-//! must be the same.
+//! `GOPORT_LINT_ENUMS=slow` is for tests: it turns off each short way of the two rules. The
+//! findings must be the same.
 
 use crate::lint::context::{LintContext, parts};
 use crate::prelude::*;
@@ -47,8 +50,8 @@ pub struct EnumTypes {
     generic: FxHashMap<TypeId, bool>,
     /// What `reaches_enum` has found out.
     near: FxHashMap<TypeId, Near>,
-    /// The answer of `primitives_are_free`.
-    primitives_are_free: Option<bool>,
+    /// The answer of `has_search`.
+    has_search: Option<bool>,
 }
 
 /// What is known about the enums near a type.
@@ -90,8 +93,8 @@ pub(super) fn share_type(a: &Enums, b: &Enums) -> bool {
     a.iter().any(|t| b.contains(t))
 }
 
-/// Is each instantiation of `t` an object type? The one of a mapped type can be the argument
-/// of the type.
+/// Is each instantiation of `t` an object type, or a union of them? The one of a mapped type
+/// can be the argument of the type.
 fn is_always_object(t: TypeId) -> bool {
     t.flags().intersects(TypeFlags::OBJECT) && !t.object_flags().intersects(ObjectFlags::MAPPED)
 }
@@ -178,21 +181,36 @@ impl LintContext<'_> {
     }
 
     /// Has `t` a type that is not known before an instantiation, in its parts or its type
-    /// arguments?
+    /// arguments, at any depth?
     fn is_generic(&mut self, t: TypeId) -> bool {
         if let Some(&known) = self.enum_types().generic.get(&t) {
             return known;
         }
-        // A type can have itself as an argument.
-        self.enum_types().generic.insert(t, false);
-        let mut arguments = t.alias().type_arguments().into_iter();
-        let answer = t.flags().intersects(TypeFlags::INSTANTIABLE)
-            || t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION)
-                && t.types().into_iter().any(|part| self.is_generic(part))
-            || arguments.any(|argument| self.is_generic(argument))
-            || (self.arguments_of(t).into_iter()).any(|argument| self.is_generic(argument));
-        self.enum_types().generic.insert(t, answer);
+        let mut seen = FxHashSet::default();
+        let answer = self.finds_generic(t, &mut seen);
+        if answer {
+            self.enum_types().generic.insert(t, true);
+        } else {
+            let seen = seen.into_iter().map(|t| (t, false));
+            self.enum_types().generic.extend(seen);
+        }
         answer
+    }
+
+    /// A type can have itself as an argument. So `seen` has the types of this search, and only
+    /// the answer for the first one is sure.
+    fn finds_generic(&mut self, t: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
+        if t.flags().intersects(TypeFlags::INSTANTIABLE) {
+            return true;
+        }
+        if !seen.insert(t) {
+            return false;
+        }
+        let whole = TypeFlags::UNION_OR_INTERSECTION;
+        t.flags().intersects(whole) && parts(t, whole).any(|part| self.finds_generic(part, seen))
+            || (t.alias().type_arguments().into_iter())
+                .any(|argument| self.finds_generic(argument, seen))
+            || (self.arguments_of(t).into_iter()).any(|argument| self.finds_generic(argument, seen))
     }
 
     /// The enums in `types` and `MOST_STEPS` steps around them, as `'A', 'B'`.
@@ -382,17 +400,47 @@ impl Comparison<'_, '_> {
 impl LintContext<'_> {
     /// False when `mismatch` is false for each sender.
     pub(super) fn can_mismatch(&mut self, receiver: TypeId) -> bool {
-        is_slow() || !self.is_free(receiver) && self.reaches_enum(receiver)
+        !self.has_search()
+            || !self.is_free(receiver) && self.reaches_enum(receiver, MOST_OBJECTS, MOST_PROPERTIES)
+    }
+
+    /// False when an enum is around one of the types whose properties other types have, too:
+    /// the project has given it one. Then `is_free` and `reaches_enum` are not right.
+    fn has_search(&mut self) -> bool {
+        if let Some(known) = self.enum_types().has_search {
+            return known;
+        }
+        // The search for these types needs the answer, for example at `String.length`. A yes is
+        // right for it: all types that this leaves out are in the list.
+        self.enum_types().has_search = Some(true);
+        let c = &*self.checker;
+        let types = [
+            c.string_type,
+            c.number_type,
+            c.bigint_type,
+            c.boolean_type,
+            c.es_symbol_type,
+            c.global_object_type,
+            c.global_function_type,
+            c.global_callable_function_type,
+            c.global_newable_function_type,
+        ];
+        let answer = !is_slow()
+            && !types.into_iter().any(|t| {
+                let object = self.checker.get_reduced_apparent_type(t);
+                self.reaches_enum(object, usize::MAX, usize::MAX)
+            });
+        self.enum_types().has_search = Some(answer);
+        answer
     }
 
     /// False when there is no enum in `t`, and none in the types that are at most `MOST_STEPS`
-    /// steps away from it. Else there can be one.
+    /// steps away from it. Else there can be one: the search ends after `most_objects` object
+    /// types, and at one with more than `most_properties` properties that it must look at.
     ///
     /// A union or an intersection counts as its parts. These have all its enums and more, and
     /// the checker does not have to make its elements and properties.
-    fn reaches_enum(&mut self, t: TypeId) -> bool {
-        // Before the search: it is a search of its own.
-        self.primitives_are_free();
+    fn reaches_enum(&mut self, t: TypeId, most_objects: usize, most_properties: usize) -> bool {
         let start = self.constraint(t);
         if let Some(near) = self.enum_types().near.get(&start)
             && (near.is_open || near.free_steps > MOST_STEPS)
@@ -410,7 +458,8 @@ impl LintContext<'_> {
             if near.free_steps > steps {
                 continue;
             }
-            is_open = objects.len() == MOST_OBJECTS || self.look_around(t, steps, &mut found);
+            is_open = objects.len() == most_objects
+                || self.look_around(t, steps, most_properties, &mut found);
             // This is right only when the search finds no enum.
             self.enum_types().near.entry(t).or_default().free_steps = steps + 1;
             objects.push(t);
@@ -454,7 +503,13 @@ impl LintContext<'_> {
 
     /// `look_at` for the types that are one step away from the object type `t`. Also true when
     /// there are too many of them.
-    fn look_around(&mut self, t: TypeId, steps: u8, found: &mut Vec<(TypeId, u8)>) -> bool {
+    fn look_around(
+        &mut self,
+        t: TypeId,
+        steps: u8,
+        most_properties: usize,
+        found: &mut Vec<(TypeId, u8)>,
+    ) -> bool {
         let steps = steps - 1;
         for argument in self.arguments_of(t) {
             if self.look_at(argument, steps, found) {
@@ -468,14 +523,16 @@ impl LintContext<'_> {
             {
                 continue;
             }
-            if properties.len() == MOST_PROPERTIES {
+            if properties.len() == most_properties {
                 return true;
             }
             properties.push(property);
         }
-        let element = self.checker.get_number_index_type(t);
-        if element.is_some() && self.look_at(element, steps, found) {
-            return true;
+        // Not only the one for numbers: a union with `t` can have a property from another one.
+        for info in self.checker.get_index_infos_of_type(t) {
+            if self.look_at(info.value_type(), steps, found) {
+                return true;
+            }
         }
         properties.into_iter().any(|property| {
             let t = self.checker.get_type_of_symbol(property);
@@ -483,10 +540,10 @@ impl LintContext<'_> {
         })
     }
 
-    /// True when there is no enum in `t`, and none around it at any distance. This looks only at
+    /// True when there is no enum in `t`, and none around it (`reaches_enum`). This looks only at
     /// `t` itself.
     fn is_free(&mut self, t: TypeId) -> bool {
-        if is_slow() {
+        if !self.has_search() {
             return false;
         }
         let flags = t.flags();
@@ -496,7 +553,8 @@ impl LintContext<'_> {
             return false;
         }
         if !all.intersects(TypeFlags::OBJECT) {
-            return !all.intersects(TypeFlags::PRIMITIVE) || self.primitives_are_free();
+            // `has_search` has looked at the properties of texts, numbers and so on.
+            return true;
         }
         if is_combined {
             // A union has only the properties that all its parts have. These parts have none.
@@ -504,32 +562,6 @@ impl LintContext<'_> {
             return flags.intersects(TypeFlags::UNION) && has_part(t, has_none);
         }
         self.is_bare(t)
-    }
-
-    /// Is there no enum around `String`, `Number` and so on? A project can add properties to
-    /// them.
-    fn primitives_are_free(&mut self) -> bool {
-        if let Some(known) = self.enum_types().primitives_are_free {
-            return known;
-        }
-        let checker = &*self.checker;
-        let primitives = [
-            checker.string_type,
-            checker.number_type,
-            checker.bigint_type,
-            checker.boolean_type,
-            checker.es_symbol_type,
-        ];
-        let objects = primitives.map(|t| self.checker.get_reduced_apparent_type(t));
-        // The search asks for it at `String.length`. All of them are in the search, so the
-        // answer is no when one of them has an enum.
-        self.enum_types().primitives_are_free = Some(true);
-        let answer = !objects.into_iter().any(|t| self.reaches_enum(t));
-        if !answer {
-            self.enum_types().near.clear();
-        }
-        self.enum_types().primitives_are_free = Some(answer);
-        answer
     }
 
     /// Is `t` the type of a function with no properties and no elements?
@@ -547,11 +579,13 @@ impl LintContext<'_> {
 
     /// `is_free` for the type of `property`, when this needs no instantiation.
     fn is_free_property(&mut self, property: SymbolId) -> bool {
-        if is_slow() {
+        if !self.has_search() {
             return false;
         }
-        // The type of a method is a function, with a `?` also `undefined`.
-        property.flags().intersects(SymbolFlags::METHOD)
+        let flags = property.flags();
+        // The type of a method is a function, with a `?` also `undefined`. In a JavaScript file a
+        // name can be both a method and a property.
+        flags.intersects(SymbolFlags::METHOD) && !flags.intersects(SymbolFlags::PROPERTY)
             || (self.declared_type(property))
                 .is_some_and(|t| is_always_object(t) && self.is_bare(t))
     }
