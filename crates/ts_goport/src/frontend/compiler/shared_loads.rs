@@ -15,7 +15,7 @@
 //! the process has a lot of memory, it lets go of the sources that no program has
 //! (`after_release`), and a later program parses such a file again.
 
-use super::files_parser::{HostStatCache, HostStatFs, SharedStatCache, has_parse_workers};
+use super::files_parser::{HostStatCache, HostStatFs, SharedStatCache};
 use crate::ast::FileText;
 use crate::frontend::module::cache::{
     SharedMap, SharedModules, SharedResolutionCache, SharedScopes, key_hash,
@@ -27,7 +27,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// The parses of one file name, one for each different set of module indicator
-/// options that a parse read. The lock is held while a thread parses.
+/// options that a parse read. The lock is held while a thread parses and binds: a bind
+/// writes the flags of the nodes, which each load reads.
 #[derive(Default)]
 struct Parses(Mutex<Vec<Parse>>);
 
@@ -68,7 +69,8 @@ impl SharedLoads {
         Rc::new(HostStatFs::new(HostStatCache::Load(self.stats.clone())))
     }
 
-    /// Go `CompilerHost.GetSourceFile`. `None`: the file cannot be read.
+    /// Go `CompilerHost.GetSourceFile`, and the bind of the file. `None`: the file cannot
+    /// be read.
     pub fn source_file(
         &self,
         opts: &SourceFileParseOptions,
@@ -88,6 +90,7 @@ impl SharedLoads {
             return Some(file);
         }
         let file = self.parse(opts, script_kind, fs)?;
+        crate::program::bind_shared_file(file.root);
         parses.retain(|parse| parse.file.strong_count() > 0);
         parses.push(Parse {
             file: Arc::downgrade(&file),
@@ -115,23 +118,6 @@ impl SharedLoads {
             FileText::new(text, true),
             script_kind,
         ))
-    }
-
-    /// Binds `file` now, when Go binds it in each program: a program with a syntax
-    /// error in one of its files may not bind it.
-    // PERF: the nodes are still in the cache of this core.
-    pub(super) fn bind(file: &SourceFile) {
-        if file.diagnostics.is_empty() && file.js_diagnostics.is_empty() {
-            crate::program::bind_shared_file(file.root);
-        }
-    }
-
-    /// As `bind`, for a file that the loading thread got: with parse workers they
-    /// did it, and `program::bind_all` binds what is left.
-    pub(super) fn bind_without_workers(file: &SourceFile) {
-        if !has_parse_workers() {
-            Self::bind(file);
-        }
     }
 
     /// The table for the resolutions of a program with `config`.

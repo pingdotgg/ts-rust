@@ -370,9 +370,7 @@ impl CompilerHost for CompilerHostImpl {
     fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
         if let Some(loads) = &self.shared_loads {
-            let file = loads.source_file(opts, script_kind, &*self.fs)?;
-            SharedLoads::bind_without_workers(&file);
-            return Some(file);
+            return loads.source_file(opts, script_kind, &*self.fs);
         }
         let freeable = crate::ast::freeable_path(&opts.path);
         let text: FileText = if self.plain_os_fs {
