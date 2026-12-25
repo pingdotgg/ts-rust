@@ -121,22 +121,27 @@ the plugin, as with `@effect/language-service`:
 ```
 
 The rules, options and `@effect-diagnostics` comments are a port of
-[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1. The language server also has its editor
+[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.76.2. It has 156 rules, and `tsc-rs` has 143 of them:
+[the missing 13](docs/effect-diagnostics.md#missing-rules). The language server also has the editor
 features: hover (with the Layer summary), inlay hints, quick fixes, document symbols, completions,
-refactors and the auto-import style. All the editor features of 0.51.1 are ported. The lightbulb, the quick
+refactors and the auto-import style. The quick fixes are the ones of 0.51.1. The lightbulb, the quick
 fix menu and the editor's Refactor menu show the Effect refactors.
 
-The API stability rules of 0.51.1 read the `@stability` JSDoc tags of Effect 4.
+The API stability rules read the `@stability` JSDoc tags of Effect 4.
 `unstableApiUsage` (TS377136) and `experimentalApiUsage` (TS377135) report each use of an
 `unstable` or `experimental` API, as warnings by default. `allowedUnstableApis` and
 `allowedExperimentalApis` in the plugin entry allow a module (`effect/cli`) or one export
 (`effect/cli/Command#make`). `apiStabilityLeak` (TS377137, off by default) is for library
 maintainers. So a project on `effect@4` gets TS377136 warnings for its unstable imports, as with
-effect-tsgo 0.51.1. See [the Effect diagnostics doc](docs/effect-diagnostics.md#api-stability-rules).
+effect-tsgo. See [the Effect diagnostics doc](docs/effect-diagnostics.md#api-stability-rules).
 
-Newer plugins have more rules. `@effect/tsgo` 0.76.2, which T3 Code uses now, has 156 rules, and 0.51.1
-has 119. `tsc-rs` does not have the newer rules yet, so it reports fewer Effect diagnostics than that
-version.
+## The lint of T3 Code
+
+`tsc-rs --lint headless` is the type-aware part of [Oxlint](https://oxc.rs): it reads a request on stdin
+and writes the findings to stdout, as `tsgolint` and `tsrs` do. It has the rules that
+[T3 Code](https://github.com/pingdotgg/t3code) turns on: 7 typed rules and 123 Effect rules. A request with
+another rule or with rule options ends with an error. It sends no fixes. See
+[scripts/lint](scripts/lint/README.md) for the checks against `tsrs`.
 
 ## Status
 
@@ -460,8 +465,8 @@ With `--fast`:
 
 With and without `--fast`:
 
-- **Newer Effect plugins have more rules.** Ours are the ones of 0.51.1: see [Effect
-  diagnostics](#effect-diagnostics).
+- **13 rules of effect-tsgo 0.76.2 are missing**, and the Effect quick fixes are the ones of 0.51.1: see
+  [Effect diagnostics](#effect-diagnostics).
 - **The build info after an edit is not the one of `tsc` 7** in a project with `incremental` and
   `noEmit` and more than 32 source files. This is so after an edit that changes the declarations of a
   file with importers. `tsc` 7 stores a hash of the `.d.ts` text for each file that imports it. `tsc-rs`

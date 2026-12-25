@@ -7,7 +7,7 @@ binary, patch or second pass is needed.
 
 The code is `crates/ts_goport/src/effect`, a port of
 [Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) at the
-`@effect/tsgo@0.51.1` release commit `47cb1ed7`. Read
+`@effect/tsgo@0.76.2` release commit `5902600c`. Read
 `crates/ts_goport/src/effect/PORTING.md` before you change it.
 
 ## What it does
@@ -20,7 +20,7 @@ The code is `crates/ts_goport/src/effect`, a port of
   replaces the plugin list but keeps the base's Effect options, so Effect
   still runs. To turn the rules off in a child, list the plugin with
   `"diagnostics": false`.
-- Runs all 119 rules after the checker has checked each project file
+- Runs 143 of the 156 rules ([the missing ones](#missing-rules)) after the checker has checked each project file
   (not declaration files and not files from `node_modules`). Rule
   severities come from `diagnosticSeverity`, matching `overrides`, and
   `@effect-diagnostics` / `@effect-diagnostics-next-line` comments.
@@ -36,7 +36,7 @@ The code is `crates/ts_goport/src/effect`, a port of
   `@ts-ignore` does not hide Effect diagnostics.
 - Effect options are stored in `.tsbuildinfo`, so a change to them
   invalidates the cached diagnostics. With the plugin on, `.tsbuildinfo`
-  records the version `<version>+effect-tsgo.0.51.1`, as effect-tsgo does.
+  records the version `<version>+effect-tsgo.0.76.2`, as effect-tsgo does.
   Plain tsgo and tsc-rs without the plugin then check the project again
   instead of reading Effect diagnostics (plain tsgo panics on those:
   "Unknown diagnostic message"). tsc-rs from Theo PR #4, before this
@@ -45,10 +45,18 @@ The code is `crates/ts_goport/src/effect`, a port of
   still panics on it until one tsc-rs run writes it again. The language
   server shows the same diagnostics. `tsc -v`, `tsc --help` and the
   language server's `serverInfo` print the plain version; effect-tsgo
-  prints `<version>+effect-tsgo.0.51.1` there.
+  prints `<version>+effect-tsgo.0.76.2` there.
 - With no plugin entry, nothing runs. An entry with only a `name` runs every
   rule at its default severity. `"diagnostics": false` or
   `"diagnosticSeverity": null` turns the rules off.
+
+## Missing rules
+
+T3 Code has these 13 rules of 0.76.2 off, and tsc-rs does not have them: `globalJson`, `mapMapErrorToMapBoth`,
+`missingConcurrencyOption`, `preferBarrelImport`, `preferEffectArray`, `preferEffectNumber`, `preferEffectRecord`,
+`preferEffectString`, `provideMergeAllToArray`, `schemaClassMissingBrand`, `sqlTaggedRowTypeToSqlSchema`,
+`typeUnionToSchemaUnion` and `yieldInCallArgument`. Only `schemaClassMissingBrand` is on by default in effect-tsgo.
+A tsconfig that names one of them gets the warning TS377134. A `@effect-diagnostics` comment that names one does nothing.
 
 ## API stability rules
 
