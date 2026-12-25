@@ -13,6 +13,7 @@ use crate::lint::frames::{Finding, write_finding};
 use crate::lint::request::Request;
 use crate::lint::rules;
 use crate::lint::walk::RuleSet;
+use crate::switch::OfThreads;
 use std::io::Write;
 
 /// A file of the request.
@@ -38,8 +39,9 @@ pub fn run(
     }
     let extended: Rc<TscExtendedConfigCache> = Rc::default();
     let found = find_projects(sys, &extended, listed.keys().cloned().collect())?;
+    let loads = SharedLoads::new();
     for project in &found.projects {
-        let answer = run_project(ctx, sys, &extended, project, &listed)?;
+        let answer = run_project(ctx, sys, &extended, &loads, project, &listed)?;
         let written = out.write_all(&answer).and_then(|()| out.flush());
         written.map_err(|error| format!("cannot write the answer: {error}"))?;
     }
@@ -82,6 +84,7 @@ fn run_project(
     ctx: &Context,
     sys: &dyn System,
     extended: &Rc<TscExtendedConfigCache>,
+    loads: &OfThreads<SharedLoads>,
     project: &Project,
     listed: &ListedFiles,
 ) -> Result<Vec<u8>, String> {
@@ -94,13 +97,11 @@ fn run_project(
             "error running linter: '{name}' has content mappers, which are not supported"
         ));
     }
-    let host = new_cached_fs_compiler_host(
+    let host = new_shared_compiler_host(
         &get_directory_path(&project.config_name),
-        sys.fs(),
         &sys.default_library_path(),
         Some(extended.clone() as Rc<dyn ExtendedConfigCache>),
-        None,
-        None,
+        loads,
     );
     let frontend = new_frontend_program(ctx, host, project.config.clone());
     let frontend = frontend.map_err(|error| error.to_string())?;
@@ -117,6 +118,7 @@ fn run_project(
         }
     };
     release_program(program);
+    loads.after_release();
     answer
 }
 
