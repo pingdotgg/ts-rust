@@ -228,7 +228,8 @@ one() {
     "$dir/bin/tsc$exe" "$@"
   ) > "$o.out" 2> "$o.err" || rc=$?
   echo "$rc" > "$o.rc"
-  if ((rc > 2)); then
+  # A lint exits with 1 when it stops early. Findings give 0.
+  if ((rc > 2)) || [[ $run == lint && $rc != 0 ]]; then
     echo "error: tsc exited $rc on $name $run: $*" >&2
     tail -5 "$o.err" >&2
     exit 1
