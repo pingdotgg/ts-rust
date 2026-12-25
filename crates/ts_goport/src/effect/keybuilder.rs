@@ -39,8 +39,7 @@ fn imul(a: u32, b: u32) -> u32 {
 /// CreateString computes the expected key string for a class declaration.
 /// It takes the source file name, package name, package directory, class name,
 /// and target category, and returns the expected key string using the first
-/// matching key pattern. Returns empty string if no pattern matches or if
-/// package info is missing.
+/// matching key pattern. Returns empty string if no pattern matches.
 pub fn create_string(
     source_file_name: &str,
     package_name: &str,
@@ -49,9 +48,6 @@ pub fn create_string(
     target: &str,
     key_patterns: &[KeyPattern],
 ) -> String {
-    if package_name.is_empty() {
-        return String::new();
-    }
     let Some(pattern) = key_patterns.iter().find(|p| p.target == target) else {
         return String::new();
     };
@@ -73,10 +69,11 @@ pub fn create_string(
     let directory = directory.strip_prefix('/').unwrap_or(&directory);
     let mut folders = pattern.skip_leading_path.iter().flatten();
     let below = folders.find_map(|folder| directory.strip_prefix(folder));
-    let directory = match pattern.pattern {
-        "package-identifier" => "",
+    let (package_name, directory, name) = match pattern.pattern {
+        "package-identifier" => (package_name, "", name),
+        "identifier" => ("", "", ""),
         // "default" and "default-hashed"
-        _ => below.unwrap_or(directory),
+        _ => (package_name, below.unwrap_or(directory), name),
     };
 
     let same = crate::fswatch::pathcompare::equal_fold(name, class_name);

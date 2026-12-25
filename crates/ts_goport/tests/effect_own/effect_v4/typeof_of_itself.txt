@@ -1,0 +1,2 @@
+main.ts(9,21): warning TS377090: This `typeof ... .Type` query can be replaced with `Member`. effect(unnecessaryTypeofType)
+main.ts(13,37): warning TS377090: This `typeof ... .Type` query can be replaced with `Alias`. effect(unnecessaryTypeofType)

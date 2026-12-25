@@ -93,8 +93,8 @@ and "Types" sections and follow them. This file adds the Effect rules.
   const a = 1` with `export { a }`, or two names that change places in
   `export { a as b, b as a }`. Go does not end there (`ResolveAliasedSymbol`).
   The port stops after 100 steps, at one of these names.
-- `allOfMapToForEach` with `pipe(effects, Effect.all, Effect.all)`: Go panics,
-  the port does not.
+- `allOfMapToForEach` with `Effect.all` after a step that is no call, such as
+  `pipe(effects, Effect.all, Effect.all)`: Go panics, the port does not.
 - `leakingRequirements` names one service. When a requirement is `any`, Go
   names another one from run to run, because it goes over a map. The port
   names the first one.
@@ -107,10 +107,20 @@ language service (`ls/`) and the API stability rules stay at 0.51.1, and
 
 - The messages are the ones of 0.76.2, for all of its rules
   (`data/effect/README.md`).
-- 13 of its rules are not here: `rules/mod.rs` names them at `ALL`.
-- A rule with `Check::NotPorted` is in `ALL` and finds nothing yet.
-  `Rule::is_ported()` is false for it. A caller that gets the names of rules from
-  a user must fail for such a rule.
+- 13 of its rules are not here: `rules/mod.rs` names them at `ALL`. A lint request
+  for one of them gives an error frame, as for a name that no rule has.
+- The rules on relation errors (`missingEffectError`, `missingEffectContext`,
+  `missingLayerContext`): Go clears the relation errors of a file when its check
+  starts. So it loses the ones that the check of another file has found there
+  before. A lint checks the files by name, so there this is common, and the lint
+  keeps them (`check_source_file_once`). Go and tsrs check an import before the file
+  that has it, so they lose fewer of them: `a.ts` when it and `b.ts` import each
+  other.
+- A finding on a relation error of `x satisfies T` comes more than one time in a
+  lint, as from tsrs. How often depends on how many rules ask for the type.
+- An override can set `namespaceImportPackages` and `topLevelNamedReexports`, for
+  `preferNamespaceImport`. The auto imports read only the ones of the root, and
+  no rule here reads the other two options on imports.
 - `get_symbol_at_location` is nil for `x.a` in `delete x.a`, as in Go: see "TS2790
   with the stability rules".
 - `effectSucceedWithVoid` and `effectSucceedWithUndefined` have a code fix for
@@ -120,7 +130,10 @@ language service (`ls/`) and the API stability rules stay at 0.51.1, and
 To compare with the reference: its npm package has the Go compiler for our
 TypeScript pin (`@effect/tsgo-linux-x64`, `artifacts/typescript/<version>/tsc`).
 `scripts/effect/reference-cases.mjs --rules a,b` compares the messages of single
-rules in all cases of Effect-TS/tsgo. Our own cases are in
+rules in all cases of Effect-TS/tsgo. With `--error a,b` these rules are on in each
+case, also the ones that are off by default. `scripts/lint/effect_cases.py` does the
+same in lint form, against the tsrs that T3 Code runs. `scripts/effect/corpus.py` compares all
+rules of T3 Code on the sources of Effect and alchemy. Our own cases are in
 `tests/effect_own/<suite>/<name>.ts` (`own_cases` in `tests/effect_cases.rs`
 writes the outputs with the reference), and `tests/effect_syntax.rs` asks the
 type parser directly.

@@ -75,12 +75,17 @@ pub fn set_lint_process() {
     IS_LINT.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[must_use]
+pub fn is_lint_process() -> bool {
+    IS_LINT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// True when a rule can ask for the relation errors of a file
 /// (`Checker::get_relation_errors`). A lint request has rules also for a program
 /// without a plugin.
 #[must_use]
 pub fn reads_relation_errors(options: &CompilerOptions) -> bool {
-    options.effect.is_some() || IS_LINT.load(std::sync::atomic::Ordering::Relaxed)
+    options.effect.is_some() || is_lint_process()
 }
 
 /// True when the config turns on `apiStabilityLeak`. What it says depends on

@@ -1,0 +1,7 @@
+main.ts(6,27): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)
+main.ts(7,18): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)
+main.ts(8,18): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)
+main.ts(9,18): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)
+main.ts(10,18): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)
+main.ts(11,18): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)
+main.ts(12,18): warning TS377184: Effect.onError expresses this failure-only Effect.onExit callback more directly. effect(onExitFailureToOnError)

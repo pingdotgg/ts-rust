@@ -151,9 +151,12 @@ m 32b6b7 {"kind":1,"message":{"id":"TS2375","description":"Type '{ kind: \"a\"; 
 m b7ae65 {"kind":1,"message":{"id":"TS2375","description":"Type '{ port: number | undefined; }' is not assignable to type 'Options' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Types of property 'port' are incompatible.\n    Type 'number | undefined' is not assignable to type 'number'.\n      Type 'undefined' is not assignable to type 'number'."},"category":"error"}
 m a1e69a {"kind":1,"message":{"id":"TS2375","description":"Type '{ port: undefined; }' is not assignable to type 'Options' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Types of property 'port' are incompatible.\n    Type 'undefined' is not assignable to type 'number'."},"category":"error"}
 m de989d {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<number, Closed | Late, never>' is not assignable to parameter of type 'Effect<number, Late, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Closed | Late' is not assignable to type 'Late' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n    Type 'Closed' is not assignable to type 'Late' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n      Types of property '_tag' are incompatible.\n        Type '\"Closed\"' is not assignable to type '\"Late\"'."},"category":"error"}
+m 95e788 {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<number, never, B>' is not assignable to parameter of type 'Effect<number, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'B' is not assignable to type 'never'."},"category":"error"}
 m 03cc3f {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<number, string, A | B>' is not assignable to parameter of type 'Effect<number, string, A>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'A | B' is not assignable to type 'A'.\n    Type 'B' is not assignable to type 'A'.\n      Types of property 'Service' are incompatible.\n        Property 'a' is missing in type '{ readonly b: number; }' but required in type '{ readonly a: number; }'."},"category":"error"}
 m 16e2af {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[], Gone | SchemaError, Files>' is not assignable to parameter of type 'Effect<readonly { readonly id: string; readonly parts: ReadonlyMap<string, Option<number>>; }[], Gone | SchemaError, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'Files' is not assignable to type 'never'."},"category":"error"}
 m a5cc5d {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<{ a: string; }, never, B>' is not assignable to parameter of type 'Effect<{ readonly a: number; }, never, B>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type '{ a: string; }' is not assignable to type '{ readonly a: number; }'.\n    Types of property 'a' are incompatible.\n      Type 'string' is not assignable to type 'number'."},"category":"error"}
+m 898f80 {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Effect<{ run: Effect<never, \"boom\", never>; }, never, never>' is not assignable to parameter of type 'Effect<{ readonly run: Effect<number, never, never>; }, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type '{ run: Effect.Effect<never, \"boom\", never>; }' is not assignable to type '{ readonly run: Effect<number, never, never>; }'.\n    Types of property 'run' are incompatible.\n      Type 'Effect<never, \"boom\", never>' is not assignable to type 'Effect<number, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n        Type '\"boom\"' is not assignable to type 'never'."},"category":"error"}
+m 9b5b6d {"kind":1,"message":{"id":"TS2379","description":"Argument of type 'Layer<never, never, C>' is not assignable to parameter of type 'Layer<never, never, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n  Type 'C' is not assignable to type 'never'."},"category":"error"}
 m f9b927 {"kind":1,"message":{"id":"TS2416","description":"Property 'name' in type 'Child' is not assignable to the same property in base type 'Base'.\n  Type 'number' is not assignable to type 'string'."},"category":"error"}
 m 797453 {"kind":1,"message":{"id":"TS2420","description":"Class 'Store' incorrectly implements interface 'Iterable<number>'.\n  Property '[Symbol.iterator]' is missing in type 'Store' but required in type 'Iterable<number>'."},"category":"error"}
 m 5c64e6 {"kind":1,"message":{"id":"TS2445","description":"Property 'b' is protected and only accessible within class 'Box' and its subclasses."},"category":"error"}
@@ -274,6 +277,9 @@ m d2fdd4 {"kind":0,"message":{"id":"TS377049","description":"This key does not m
 m a2ac9d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/provide-layer-succeed-to-provide-service.bad2/Port`."},"rule":"effecttsgo/deterministic-keys"}
 m 7dce10 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/type-effect-layer.any1/A`."},"rule":"effecttsgo/deterministic-keys"}
 m b41744 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/client-runtime/lint-seeds/type-effect-layer.any1/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 6176a0 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-early/missing-effect-context.bad3/B`."},"rule":"effecttsgo/deterministic-keys"}
+m 444b2b {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-early/missing-effect-error.bad3/A`."},"rule":"effecttsgo/deterministic-keys"}
+m d38c2d {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-early/missing-layer-context.bad3/C`."},"rule":"effecttsgo/deterministic-keys"}
 m 2e84f3 {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/generic-effect-services.bad1/Box`."},"rule":"effecttsgo/deterministic-keys"}
 m 9b726b {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.bad1/Db`."},"rule":"effecttsgo/deterministic-keys"}
 m d0d6cf {"kind":0,"message":{"id":"TS377049","description":"This key does not match the deterministic key for this declaration. The expected key is `@t3tools/shared/lint-seeds-effect3/missing-effect-service-dependency.bad1/Repo`."},"rule":"effecttsgo/deterministic-keys"}
@@ -417,6 +423,7 @@ m ded1f9 {"kind":0,"message":{"id":"TS377039","description":"Service 'Db' is req
 m 233090 {"kind":0,"message":{"id":"TS377039","description":"Service 'Net' is required but not provided by dependencies."},"rule":"effecttsgo/missing-effect-service-dependency"}
 m dfdb95 {"kind":0,"message":{"id":"TS377039","description":"Service 'Scope' is required but not provided by dependencies."},"rule":"effecttsgo/missing-effect-service-dependency"}
 m ff12d5 {"kind":0,"message":{"id":"TS377034","description":"Missing 'B' in the expected Layer context."},"rule":"effecttsgo/missing-layer-context"}
+m c42465 {"kind":0,"message":{"id":"TS377034","description":"Missing 'C' in the expected Layer context."},"rule":"effecttsgo/missing-layer-context"}
 m 361bfa {"kind":0,"message":{"id":"TS377034","description":"Missing 'Scope' in the expected Layer context."},"rule":"effecttsgo/missing-layer-context"}
 m 9ea908 {"kind":0,"message":{"id":"TS377006","description":"This Effect never succeeds; using `return yield*` preserves a definitive generator exit point for type narrowing and tooling support."},"rule":"effecttsgo/missing-return-yield-star"}
 m 4cdb14 {"kind":0,"message":{"id":"TS377008","description":"This uses `yield` for an `Effect` value. `yield*` is the Effect-aware form in this context."},"rule":"effecttsgo/missing-star-in-yield-effect-gen"}
@@ -1524,6 +1531,20 @@ packages/shared/lint-seeds-declarations/program-declarations.any1.ts
   54-57 e46d9d
   125-130 d99a7e
   144-166 0b64f9
+packages/shared/lint-seeds-early/missing-effect-context.bad3.ts
+  145-148 6176a0
+  253-280 0c8c06
+  253-280 95e788
+packages/shared/lint-seeds-early/missing-effect-error.bad3.ts
+  201-204 444b2b
+  294-297 2e83fa
+  294-297 5aefcd
+  347-384 5aefcd
+  347-384 898f80
+packages/shared/lint-seeds-early/missing-layer-context.bad3.ts
+  143-146 d38c2d
+  296-301 9b5b6d
+  296-301 c42465
 packages/shared/lint-seeds-effect3/generic-effect-services.bad1.ts
   54-57 f48a2d
   97-102 2e84f3

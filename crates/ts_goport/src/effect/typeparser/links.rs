@@ -24,6 +24,8 @@ pub enum Topic {
     Generator,
     // The Effect types in a type.
     Parsed,
+    // The class is one of the Schema module.
+    SchemaClass,
     // The packages that declare the symbol, and: it is this export of a module.
     Packages,
     Export,

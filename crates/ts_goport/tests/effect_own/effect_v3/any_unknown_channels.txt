@@ -1,0 +1,8 @@
+main.ts(4,26): warning TS377030: This has unknown in the requirements channel and any in the error channel which is not recommended.
+Only service identifiers should appear in the requirements channel.
+Having an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example. effect(anyUnknownInErrorContext)
+main.ts(5,38): warning TS377030: This has unknown in the requirements channel and any in the error channel which is not recommended.
+Only service identifiers should appear in the requirements channel.
+Having an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example. effect(anyUnknownInErrorContext)
+main.ts(6,23): warning TS377054: The error channel contains an Effect (Effect<number, never, never>). Putting Effect computations in the failure channel is not intended; keep only failure types there. effect(effectInFailure)
+main.ts(7,23): warning TS377054: The error channel contains an Effect (Effect<number, never, never>). Putting Effect computations in the failure channel is not intended; keep only failure types there. effect(effectInFailure)

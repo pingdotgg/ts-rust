@@ -10,6 +10,10 @@ pub static TIMEOUT_CATCH_TAG_TO_TIMEOUT_OR_ELSE_FIX: Fixable = Fixable {
         let Some((catch, method)) = timeout_with_catch_tag(ctx.tp, timeout) else {
             return;
         };
+        // The new call cannot have them.
+        if timeout.has_type_arguments() {
+            return;
+        }
         ctx.change_step(catch, method, &mut |tracker| {
             let callee = tracker.effect_method(module_of(catch.callee()), method);
             let f = tracker.node_factory();
