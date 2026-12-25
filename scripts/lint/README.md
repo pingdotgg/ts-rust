@@ -58,7 +58,7 @@ scripts/lint/mutate.py --replay <out>/cases/<name>.json <binary>      # one smal
 | `split` | errors after a circular type (TS7022, which every side reports): they depend on the files that a checker saw before. Go splits the files over four checkers as tsc-rs does, the reference does it in another way |
 | `reference` | the category of TS1450, TS1261 in place of TS1149, and a few errors after a syntax error that only the reference loses |
 
-One kind of `MISSED` came up in 340,000 edits, and its case is a seed now (`any-unknown-in-error-context.bad3.ts`): the rules must read the
+One kind of `MISSED` came up, 2 times in 225,300 edits, and its case is a seed now (`any-unknown-in-error-context.bad3.ts`): the rules must read the
 types that the check of the file has made, not ask for them again.
 
 ## The reference
