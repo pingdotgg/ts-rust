@@ -44,7 +44,7 @@ fn effect_api(module: &str, is_v3: bool) -> Option<[&'static str; 2]> {
         "console" => [["Console", "effect"]; 2],
         "timers" => [["Effect", "effect"]; 2],
         "stream" => [["Stream", "effect"]; 2],
-        "crypto" if !is_v3 => [["Crypto", "effect"]; 2],
+        "crypto" if !is_v3 => [["crypto", "effect"]; 2],
         _ => return None,
     };
     Some(if is_v3 { v3 } else { v4 })

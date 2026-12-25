@@ -7,7 +7,7 @@ pub static SCHEMA_STRUCT_WITH_TAG: Rule = Rule {
     default_severity: Severity::Suggestion,
     codes: &[377036],
     only: None,
-    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::PoppedCalls(|ctx, call| {
         if tag_of_struct(ctx.tp, call).is_some() {
             ctx.report_node(call, diag::This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag, &[]);
         }

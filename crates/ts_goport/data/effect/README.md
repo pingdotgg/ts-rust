@@ -1,8 +1,8 @@
 # Effect diagnostics reference data
 
 `effectDiagnosticMessages.json` is copied unchanged from
-[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) at the `@effect/tsgo@0.51.1`
-release commit `47cb1ed7704aff44cacaa0f4d2ef24de990cba0e`
+[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) at the `@effect/tsgo@0.76.2`
+release commit `5902600c2d7c690d3f5ff095236a9639d0bc93ce`
 (`internal/diagnostics/effectDiagnosticMessages.json`).
 
 `scripts/effect/gen-effect-messages.mjs` turns it into

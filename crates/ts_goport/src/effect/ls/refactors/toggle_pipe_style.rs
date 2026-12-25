@@ -18,7 +18,7 @@ pub static TOGGLE_PIPE_STYLE: Refactor = Refactor {
             let (description, new) = match pipe.kind() {
                 TransformationKind::Pipe => {
                     let t = ctx.tp.get_type_at_location(pipe.subject());
-                    if !ctx.tp.is_pipeable_type(t) {
+                    if !ctx.tp.pipe_accepts_functions(t, pipe.args().len()) {
                         continue;
                     }
                     (

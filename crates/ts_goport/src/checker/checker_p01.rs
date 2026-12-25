@@ -1070,10 +1070,17 @@ pub struct Checker {
     /// Go `tracer *Tracer` (checker.go:897): optional tracer for trace
     /// events and type recording (for --generateTrace). None is Go nil.
     pub tracer: Option<crate::tracing::Tracer>,
+    /// Something happens at the end of the check of an expression: a trace event,
+    /// or its type goes to `checked_types`.
+    pub(super) watches_expressions: bool,
+    pub(super) checked_types: Option<Box<super::checked_types::CheckedTypes>>,
 
     /// Effect-TS/tsgo patch 023 `EffectLinks`: the Effect type parser caches
     /// (`effect::typeparser`). None until a rule first runs.
     pub effect_links: Option<Box<crate::effect::typeparser::EffectLinks>>,
+    /// Rust-only: what the enum rules of `--lint` know about types.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) lint_enums: Option<Box<crate::lint::enums::EnumTypes>>,
     /// Rust-only: the work stack of `check_binary_like_expression` (issue
     /// #99). Go checks each operand that is a BinaryExpression by
     /// recursion; here it gets a frame. Empty between checks, and it keeps
@@ -1269,7 +1276,11 @@ impl Checker {
             inference_heap: Bump::new(),
             free_contexts: Vec::new(),
             tracer: None,
+            watches_expressions: false,
+            checked_types: None,
             effect_links: None,
+            #[cfg(not(target_family = "wasm"))]
+            lint_enums: None,
             binary_frames: Vec::new(),
         }
     }
@@ -1313,6 +1324,7 @@ impl Checker {
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool
         // has a tracing session; NewChecker stores it (checker.go:941).
         c.tracer = crate::tracing::new_checker_tracer(checker_index);
+        c.watches_expressions = c.tracer.is_some();
         c.fixed.array_variances = c.list(&[VarianceFlags::COVARIANT]);
         c.fixed.lazy_globals = LazyGlobals::alloc(&c.heap);
         // PORT: Go `make(ast.SymbolTable, n)` sizes the map, and so does this.

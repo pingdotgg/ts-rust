@@ -19,14 +19,14 @@ pub static MULTIPLE_EFFECT_PROVIDE_FIX: Fixable = Fixable {
                 let f = tracker.node_factory();
                 let effect = match chain[0].module() {
                     module if module.kind() == SyntaxKind::Identifier => module.text(),
-                    _ => find_effect_module_identifier(sf),
+                    _ => find_effect_module_reference(sf),
                 };
-                let layer = f.new_identifier(find_module_identifier(sf, "Layer"));
+                let layer = path(f, find_module_reference(sf, "Layer"));
                 let layers = chain
                     .iter()
                     .map(|step| f.deep_clone_node(step.args().at(0)));
                 let layers = call(f, access(f, layer, "mergeAll"), &layers.collect::<Vec<_>>());
-                let provide = call(f, access(f, f.new_identifier(effect), "provide"), &[layers]);
+                let provide = call(f, access(f, path(f, effect), "provide"), &[layers]);
                 set_parent_in_children(provide);
                 tracker.insert_node_at(sf, start, provide, NodeOptions::default());
             });

@@ -1,0 +1,7 @@
+main.ts(8,28): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)
+main.ts(9,18): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)
+main.ts(10,29): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)
+main.ts(11,18): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)
+main.ts(12,28): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)
+main.ts(12,53): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)
+main.ts(13,70): warning TS377152: `Effect.as` expresses replacing the success value with a constant directly. effect(mapConstToAs)

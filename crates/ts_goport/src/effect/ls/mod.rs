@@ -1,5 +1,6 @@
-//! Port of Effect-TS/tsgo `etslshooks` at effect-tsgo 0.51.1 (`47cb1ed7`):
-//! the Effect language service hooks.
+//! Port of Effect-TS/tsgo `etslshooks` at effect-tsgo 0.76.2 (`5902600c`): the
+//! Effect language service hooks. The code fixes are the ones of 0.51.1
+//! (`47cb1ed7`). `../PORTING.md` says what else is.
 //!
 //! Go registers each hook in `init()` (`etslshooks/init.go:37-85`), and the
 //! patched TypeScript code calls it. The port calls the hook functions here
@@ -21,7 +22,7 @@
 //! off unless `TSGO_EFFECT_API=1` (`rulerunner::enabled_options`), as for
 //! the rules.
 //!
-//! All the editor features of effect-tsgo 0.51.1 are ported: the Effect
+//! All the editor features are ported: the Effect
 //! hover and the inlay filter, the auto-import style, the fixable framework
 //! with the disable actions and all 55 fixes, the completions, the Layer
 //! hover, the document symbols and the refactor framework with all 21

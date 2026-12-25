@@ -698,7 +698,7 @@ impl Caches {
 // adds them to its own package.json cache.
 #[derive(Default)]
 pub struct SharedResolutionCache {
-    modules: SharedMap<ModuleResolutionCacheKey, SharedResolution<Arc<ResolvedModule>>>,
+    modules: OfThreads<SharedModules>,
     type_ref_directives: SharedMap<
         TypeRefDirectiveResolutionCacheKey,
         SharedResolution<Arc<ResolvedTypeReferenceDirective>>,
@@ -706,10 +706,17 @@ pub struct SharedResolutionCache {
     /// The package scopes that resolve-ahead workers found, by directory
     /// (`DefaultResolver::publish_package_scope`), or that parse workers
     /// found for the metadata of the files they parse (`store_scope`).
-    scopes: SharedMap<String, SharedResolution<Option<PackageScope>>>,
+    scopes: OfThreads<SharedScopes>,
     /// The package.json entries of the load.
     pub package_jsons: OfThreads<SharedInfoCache>,
+    /// The other tables than `type_ref_directives` live longer than the load
+    /// (`SharedLoads`).
+    pub of_request: bool,
 }
+
+pub(crate) type SharedModules =
+    SharedMap<ModuleResolutionCacheKey, SharedResolution<Arc<ResolvedModule>>>;
+pub(crate) type SharedScopes = SharedMap<String, SharedResolution<Option<PackageScope>>>;
 
 /// The shards of a `SharedMap`.
 const SHARED_MAP_SHARDS: usize = 64;
@@ -742,7 +749,7 @@ impl<K, V> SharedMap<K, V> {
     }
 
     /// Calls `f` with each value, one shard at a time.
-    fn for_each_value(&self, mut f: impl FnMut(&V)) {
+    pub(crate) fn for_each_value(&self, mut f: impl FnMut(&V)) {
         for shard in &self.shards {
             lock_shared(shard).values().for_each(&mut f);
         }
@@ -1201,6 +1208,21 @@ fn lock_shared<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl SharedResolutionCache {
+    /// The cache of one load that shares these tables with other loads.
+    pub(crate) fn of_request(
+        modules: OfThreads<SharedModules>,
+        scopes: OfThreads<SharedScopes>,
+        package_jsons: OfThreads<SharedInfoCache>,
+    ) -> Self {
+        SharedResolutionCache {
+            modules,
+            type_ref_directives: SharedMap::default(),
+            scopes,
+            package_jsons,
+            of_request: true,
+        }
+    }
+
     /// Go `moduleResolutionCache.Get`.
     #[must_use]
     pub fn get_module(&self, key: &dyn ModuleKey) -> Option<SharedResolution<Arc<ResolvedModule>>> {
@@ -1321,6 +1343,14 @@ impl Caches {
         self.shared.as_ref().is_some_and(|shared| shared.publish)
     }
 
+    /// The answers are for the loads of a request (`SharedLoads`): nobody reads their
+    /// lookups, which are for the build info.
+    fn shares_with_request(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|shared| shared.cache.of_request)
+    }
+
     /// Records a package.json lookup of a parse worker's resolution
     /// (`publishes`). `entry` is the package.json cache entry that the
     /// lookup read or stored.
@@ -1330,7 +1360,7 @@ impl Caches {
     /// worker made them, but Go makes them in whichever resolution of the
     /// load reads the entry first, so each one that reads it lists them.
     pub fn log_package_json(&self, entry: &Arc<InfoCacheEntry>) {
-        if self.publishes() && !log_ahead_package_json(entry) {
+        if self.publishes() && !self.shares_with_request() && !log_ahead_package_json(entry) {
             self.package_json_log.borrow_mut().push(PackageJsonLookup {
                 package_directory: entry.package_directory.clone(),
                 directory_exists: entry.directory_exists,

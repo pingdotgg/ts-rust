@@ -510,6 +510,13 @@ pub fn end_pin_epoch() {
     drop(old);
 }
 
+/// Frees the memory of the dead files now, without the second guard of
+/// `end_pin_epoch`: for a process whose programs do not follow each other, where the
+/// threads of a program have ended before its release.
+pub fn free_dead_files() {
+    drop(std::mem::take(&mut *lock(&DEAD_MEMORY)));
+}
+
 /// Drops the pins of this thread for the files that are in no live program.
 fn drop_old_pins() {
     let old = PINS.try_with(|pins| {

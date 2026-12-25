@@ -1,0 +1,216 @@
+Rules about services, layers and missing requirements.
+
+//// acquire-release-disposable bad server
+declare const open: Effect.Effect<AsyncDisposable>;
+export const resource = Effect.acquireRelease(open, (handle) => Effect.promise(() => handle[Symbol.asyncDispose]()));
+//// acquire-release-disposable bad client
+declare const open: Effect.Effect<Disposable & { readonly id: string }>;
+export const resource = Effect.acquireRelease(open, (handle, _exit) => Effect.sync(() => handle[Symbol.dispose]()));
+export const byBlock = Effect.acquireRelease(open, (handle) => {
+  return Effect.sync(() => {
+    return handle[Symbol.dispose]();
+  });
+}).pipe(Effect.asVoid);
+//// acquire-release-disposable ok server
+declare const open: Effect.Effect<Disposable & { readonly close: () => void }>;
+export const resource = Effect.acquireRelease(open, (handle) => Effect.sync(() => handle.close()));
+
+//// class-self-mismatch bad server
+export class Store extends Context.Service<Other, { readonly a: number }>()("Store") {}
+class Other extends Context.Service<Other, { readonly a: number }>()("Other") {}
+export const other = Other;
+//// class-self-mismatch bad contracts
+class Right extends Schema.Class<Right>("Right")({ a: Schema.String }) {}
+export class Wrong extends Schema.Class<Right>("Wrong")({ a: Schema.String }) {}
+export class WrongError extends Schema.TaggedError<Right>()("WrongError", { a: Schema.String }) {}
+export class WrongOpaque extends Schema.Opaque<Right>()(Schema.Struct({ a: Schema.String })) {}
+//// class-self-mismatch ok server
+export class Store extends Context.Service<Store, { readonly a: number }>()("Store") {}
+export class Named extends Schema.Class<Named>("AnotherName")({ a: Schema.String }) {}
+
+//// deterministic-keys bad server
+export class Store extends Context.Service<Store, { readonly a: number }>()("SomethingElse") {}
+//// deterministic-keys bad client
+export class Cache extends Context.Service<Cache>()("t3/wrong/Cache", { make: Effect.succeed({ a: 1 }) }) {}
+//// deterministic-keys ok contracts
+export const plain = { key: "Store" };
+export class Point extends Schema.Class<Point>("Other")({ x: Schema.Number }) {}
+
+//// layer-merge-all-with-dependencies bad server
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+const ALive = Layer.succeed(A, { a: 1 });
+const BLive = Layer.effect(B, Effect.map(A, ({ a }) => ({ b: a })));
+export const both = Layer.mergeAll(ALive, BLive);
+//// layer-merge-all-with-dependencies bad client
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+class C extends Context.Service<C, { readonly c: number }>()("C") {}
+declare const ab: Layer.Layer<A | B>;
+declare const c: Layer.Layer<C, never, B>;
+declare const free: Layer.Layer<never, string, A>;
+export const three = Layer.mergeAll(free, c, ab).pipe(Layer.provide(Layer.empty));
+//// layer-merge-all-with-dependencies ok server
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+class C extends Context.Service<C, { readonly c: number }>()("C") {}
+declare const a: Layer.Layer<A, never, C>;
+declare const b: Layer.Layer<B, never, C>;
+export const both = Layer.mergeAll(a, b);
+export const ordered = b.pipe(Layer.provideMerge(a));
+
+//// leaking-requirements bad server
+class Files extends Context.Service<Files, { readonly read: Effect.Effect<string> }>()("Files") {}
+export class Cache extends Context.Service<
+  Cache,
+  {
+    readonly get: (key: string) => Effect.Effect<string, never, Files>;
+    readonly clear: Effect.Effect<void, never, Files>;
+  }
+>()("Cache") {}
+//// leaking-requirements bad client
+class Files extends Context.Service<Files, { readonly read: Effect.Effect<string> }>()("Files") {}
+class Net extends Context.Service<Net, { readonly read: Effect.Effect<string> }>()("Net") {}
+export class Cache extends Context.Service<
+  Cache,
+  {
+    readonly get: () => Effect.Effect<string, never, Files | Net>;
+    readonly all: () => Effect.Effect<ReadonlyArray<string>, string, Net | Files>;
+  }
+>()("Cache") {}
+//// leaking-requirements ok server
+class Files extends Context.Service<Files, { readonly read: Effect.Effect<string> }>()("Files") {}
+export class Cache extends Context.Service<
+  Cache,
+  {
+    readonly get: (key: string) => Effect.Effect<string, string>;
+    readonly run: <R>(effect: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>;
+  }
+>()("Cache") {}
+/** @effect-expect-leaking Files */
+export class Known extends Context.Service<
+  Known,
+  { readonly get: () => Effect.Effect<string, never, Files>; readonly set: () => Effect.Effect<void, never, Files> }
+>()("Known") {}
+
+//// missing-effect-context bad server +types
+class Store extends Context.Service<Store, { readonly a: number }>()("Store") {}
+export const run: Effect.Effect<Store["Service"]> = Effect.service(Store);
+//// missing-effect-context bad client +types
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+declare const program: Effect.Effect<number, string, A | B>;
+declare const start: (program: Effect.Effect<number, string, A>) => void;
+start(program);
+export const make = (): Effect.Effect<number, string> => program;
+export const inObject: { readonly run: Effect.Effect<number, string, B> } = { run: program };
+//// missing-effect-context ok server
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+declare const program: Effect.Effect<number, string, A>;
+export const wider: Effect.Effect<number, string, A | B> = program;
+export const provided: Effect.Effect<number, string> = program.pipe(Effect.provideService(A, { a: 1 }));
+
+//// missing-effect-error bad server +types
+export const run: Effect.Effect<number> = Effect.fail("boom" as const);
+//// missing-effect-error bad client +types
+class Closed extends Schema.TaggedError<Closed>()("Closed", {}) {}
+class Late extends Schema.TaggedError<Late>()("Late", {}) {}
+declare const program: Effect.Effect<number, Closed | Late>;
+declare const start: (program: Effect.Effect<number, Late>) => void;
+start(program);
+export const make = (): Effect.Effect<number> => program;
+export const stream: Stream.Stream<number> = Stream.fromEffect(program);
+//// missing-effect-error ok server
+class Closed extends Schema.TaggedError<Closed>()("Closed", {}) {}
+class Late extends Schema.TaggedError<Late>()("Late", {}) {}
+declare const program: Effect.Effect<number, Closed>;
+export const wider: Effect.Effect<number, Closed | Late> = program;
+export const none: Effect.Effect<number> = program.pipe(Effect.orDie);
+
+//// missing-layer-context bad server +types
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+declare const layer: Layer.Layer<A, never, Scope.Scope>;
+export const live: Layer.Layer<A> = layer;
+//// missing-layer-context bad client +types
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+export const live = (): Layer.Layer<A> => Layer.effect(A, Effect.map(B, ({ b }) => ({ a: b })));
+//// missing-layer-context ok server
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+declare const layer: Layer.Layer<A, never, B>;
+export const same: Layer.Layer<A, never, B> = layer;
+export const live: Layer.Layer<A> = layer.pipe(Layer.provide(Layer.succeed(B, { b: 1 })));
+
+//// multiple-effect-provide bad server
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+declare const a: Layer.Layer<A>;
+declare const b: Layer.Layer<B>;
+declare const program: Effect.Effect<number, never, A | B>;
+export const run = program.pipe(Effect.provide(a), Effect.provide(b));
+//// multiple-effect-provide bad client
+import { pipe } from "effect/Function";
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+declare const a: Layer.Layer<A>;
+declare const b: Layer.Layer<B>;
+declare const program: Effect.Effect<number, never, A | B>;
+export const run = pipe(program, Effect.asVoid, Effect.provide(a), Effect.provide(b), Effect.provide(Layer.empty));
+export const nested = Effect.provide(Effect.provide(program, a), b);
+//// multiple-effect-provide ok server
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+declare const a: Layer.Layer<A>;
+declare const b: Layer.Layer<B>;
+declare const program: Effect.Effect<number, never, A | B>;
+export const run = program.pipe(Effect.provide([a, b]));
+export const apart = program.pipe(Effect.provide(a), Effect.tap(Effect.log("a")), Effect.provide(b));
+
+//// unsafe-effect-type-assertion bad server
+declare const program: Effect.Effect<string, "boom", Scope.Scope>;
+export const cast = program as Effect.Effect<string>;
+//// unsafe-effect-type-assertion bad web
+declare const stream: Stream.Stream<string, "boom">;
+declare const layer: Layer.Layer<never, string, Scope.Scope>;
+declare const program: Effect.Effect<string, "a" | "b">;
+export const byAngle = <Effect.Effect<string, "a">>program;
+export const castStream = stream as Stream.Stream<string>;
+export const castLayer = layer as Layer.Layer<never, string>;
+//// unsafe-effect-type-assertion ok server
+declare const program: Effect.Effect<string, "boom">;
+export const success = program as Effect.Effect<"a", "boom">;
+export const wider = program as Effect.Effect<string, "boom" | "bang", Scope.Scope>;
+
+//// error-payload-shadows-name bad server
+export class Missing extends Data.TaggedError("Missing")<{ readonly name: string }> {}
+//// error-payload-shadows-name bad contracts
+export class Missing extends Schema.TaggedError<Missing>()("Missing", { name: Schema.String, at: Schema.Number }) {}
+export class Plain extends Schema.Error<Plain>("Plain")({ name: Schema.String }) {}
+//// error-payload-shadows-name ok contracts
+export class Missing extends Schema.TaggedError<Missing>()("Missing", { fileName: Schema.String }) {}
+export class User extends Schema.Class<User>("User")({ name: Schema.String }) {}
+
+//// extends-native-error bad server
+export class Closed extends Error {}
+//// extends-native-error bad web
+export class Closed extends globalThis.Error {
+  override readonly name = "Closed";
+}
+export class Bad extends TypeError {}
+const Base = class extends Error {};
+export const base = Base;
+//// extends-native-error ok server
+class Error {}
+export class Closed extends Error {}
+export class Tagged extends Schema.TaggedError<Tagged>()("Tagged", {}) {}
+
+//// prefer-schema-tagged-error bad server
+export class Missing extends Data.TaggedError("Missing")<{ readonly id: string }> {}
+//// prefer-schema-tagged-error bad client
+import { TaggedError } from "effect/Data";
+export class Missing extends TaggedError("Missing") {}
+//// prefer-schema-tagged-error ok server
+export class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+export class Event extends Data.TaggedClass("Event")<{ readonly id: string }> {}

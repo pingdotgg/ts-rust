@@ -13,6 +13,15 @@ pub fn is_plain_parameter(parameter: Node) -> bool {
         && parameter.initializer().is_nil()
 }
 
+/// A function with these parameters can ignore the value that it gets: there
+/// are none, or the first one is plain and not `this`.
+// Go: rules/map_const_to_as.go isIgnorableMapParameterList
+#[must_use]
+pub fn can_ignore_parameters(parameters: &[Node]) -> bool {
+    let first = parameters.at(0);
+    first.is_nil() || !is_this_parameter(first) && is_plain_parameter(first)
+}
+
 /// The node is the identifier `name`.
 #[must_use]
 pub fn is_identifier_named(node: Node, name: &str) -> bool {
@@ -44,6 +53,50 @@ pub fn unwrap_expression(mut node: Node) -> Node {
     node
 }
 
+/// The expression without the parentheses, `as`, `<T>` and `satisfies` around
+/// it. `x!` stays.
+// Go: rules/effect_sleep_zero_to_yield_now.go UnwrapZeroDurationExpression
+#[must_use]
+pub fn unwrap_typed_expression(node: Node) -> Node {
+    skip_outer_expressions(
+        node,
+        OuterExpressionKinds::OEK_PARENTHESES
+            | OuterExpressionKinds::OEK_TYPE_ASSERTIONS
+            | OuterExpressionKinds::OEK_SATISFIES,
+    )
+}
+
+/// The node that has the type of `node`, when that is another one. A rule that
+/// asks for the type of every node can leave `node` out: its walk comes to the
+/// other one too. Nil when `node` has a type of its own.
+///
+/// - `b` in `a.b` has the type of `a.b`.
+/// - The name of a variable, a parameter, a property or a member of an object
+///   literal has the type of its declaration.
+/// - `(x)` and `x satisfies T` have the type of `x`.
+// Go: typeparser/type_equivalent_node.go TypeEquivalentNode
+#[must_use]
+pub fn type_equivalent_node(node: Node) -> Node {
+    let parent = node.parent();
+    if parent.is_nil() {
+        return Node::NIL;
+    }
+    match node.kind() {
+        SyntaxKind::ParenthesizedExpression | SyntaxKind::SatisfiesExpression => node.expression(),
+        SyntaxKind::Identifier if parent.name() == node => match parent.kind() {
+            SyntaxKind::PropertyAccessExpression if is_part_of_type_node(parent) => Node::NIL,
+            SyntaxKind::PropertyAccessExpression
+            | SyntaxKind::VariableDeclaration
+            | SyntaxKind::Parameter
+            | SyntaxKind::PropertyDeclaration
+            | SyntaxKind::PropertyAssignment
+            | SyntaxKind::ShorthandPropertyAssignment => parent,
+            _ => Node::NIL,
+        },
+        _ => Node::NIL,
+    }
+}
+
 /// The call that `node` is, maybe in parentheses. Nil for another node.
 /// `new f(x)` has `arguments()` and an `expression()` too, but it is no call.
 #[must_use]
@@ -54,6 +107,47 @@ pub fn call_in(node: Node) -> Node {
     } else {
         Node::NIL
     }
+}
+
+/// `node` reads the `this`, `super` or `new.target` of `function`.
+// Go: typeparser/uses_function_own_bindings.go usesThisContainerKeywords
+fn reads_this_of(function: Node, node: Node) -> bool {
+    match node.kind() {
+        SyntaxKind::Unknown => return false,
+        SyntaxKind::ThisKeyword | SyntaxKind::SuperKeyword => {
+            return get_this_container(node, false, false) == function;
+        }
+        SyntaxKind::MetaProperty => {
+            return node.keyword_token() == SyntaxKind::NewKeyword
+                && get_new_target_container(node) == function;
+        }
+        // Nothing of another function runs with the `this` of the outer one.
+        SyntaxKind::FunctionExpression | SyntaxKind::FunctionDeclaration if node != function => {
+            return false;
+        }
+        // Of a member only its decorators, the ones of its parameters and its
+        // computed name do.
+        SyntaxKind::MethodDeclaration
+        | SyntaxKind::GetAccessor
+        | SyntaxKind::SetAccessor
+        | SyntaxKind::Constructor
+        | SyntaxKind::PropertyDeclaration
+        | SyntaxKind::ClassStaticBlockDeclaration
+            if node != function =>
+        {
+            let reads = |part: Node| reads_this_of(function, part);
+            let name = node.name();
+            return node.modifier_nodes().iter().any(reads)
+                || name.kind() == SyntaxKind::ComputedPropertyName && reads(name)
+                || is_function_like(node)
+                    && node.parameters().iter().any(|parameter| {
+                        let mut modifiers = parameter.modifier_nodes().iter();
+                        modifiers.any(reads)
+                    });
+        }
+        _ => {}
+    }
+    node.for_each_child(|child| reads_this_of(function, child))
 }
 
 /// Reads a node of a list that can be too short.
@@ -82,10 +176,61 @@ impl TypeParser<'_> {
         }
     }
 
+    /// The names of `symbol` in `root`, in the order of the source. `a` in `{ a }`
+    /// is one for the variable `a`, not for the property.
+    // Go: typeparser/references_to_symbol.go ReferencesToSymbol
+    pub fn references_to_symbol(&mut self, root: Node, symbol: SymbolId) -> Vec<Node> {
+        fn visit(tp: &mut TypeParser<'_>, node: Node, symbol: SymbolId, found: &mut Vec<Node>) {
+            let parent = node.parent();
+            let actual = match node.kind() {
+                SyntaxKind::Identifier
+                    if parent.kind() == SyntaxKind::ShorthandPropertyAssignment
+                        && parent.name() == node =>
+                {
+                    tp.checker.get_shorthand_assignment_value_symbol(parent)
+                }
+                SyntaxKind::Identifier => tp.get_symbol_at_location(node),
+                _ => SymbolId::NIL,
+            };
+            if same_symbol_reference(tp.checker, actual, symbol) {
+                found.push(node);
+            }
+            node.for_each_child(|child| {
+                visit(tp, child, symbol, found);
+                false
+            });
+        }
+        let mut found = Vec::new();
+        if root.is_some() && symbol.is_some() {
+            visit(self, root, symbol, &mut found);
+        }
+        found
+    }
+
     /// `node` has a name of `symbol` in it.
     pub fn mentions(&mut self, node: Node, symbol: SymbolId) -> bool {
-        self.is_name_of(node, symbol)
-            || node.is_some() && node.for_each_child(|child| self.mentions(child, symbol))
+        !self.references_to_symbol(node, symbol).is_empty()
+    }
+
+    /// `root` in `function` reads something that `function` itself gives: its
+    /// `this`, `super`, `new.target` or `arguments`, or the name of the function
+    /// expression. An arrow function has none of them. The parameters do not count.
+    // Go: typeparser/uses_function_own_bindings.go UsesFunctionOwnBindings
+    pub fn uses_function_own_bindings(&mut self, function: Node, root: Node) -> bool {
+        if function.kind() == SyntaxKind::ArrowFunction {
+            return false;
+        }
+        if function.kind() == SyntaxKind::FunctionExpression {
+            let name = self.get_symbol_at_location(function.name());
+            if self.mentions(root, name) {
+                return true;
+            }
+        }
+        let arguments = self.checker.get_arguments_symbol();
+        self.references_to_symbol(root, arguments)
+            .into_iter()
+            .any(|name| get_this_container(name, false, false) == function)
+            || reads_this_of(function, root)
     }
 
     pub fn is_effect_expression(&mut self, node: Node) -> bool {

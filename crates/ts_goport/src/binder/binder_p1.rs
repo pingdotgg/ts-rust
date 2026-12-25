@@ -751,14 +751,21 @@ pub struct PrivateNumbers {
 }
 
 impl PrivateNumbers {
-    pub(crate) fn new(files: impl Iterator<Item = Node>) -> Self {
+    /// `shares_files`: other programs have the files too, on threads that decide the
+    /// ids of the classes. So the numbers are the places of the classes in this
+    /// program.
+    pub(crate) fn new(files: impl Iterator<Item = Node>, shares_files: bool) -> Self {
         let mut numbers = Self::default();
         for file in files {
             let file = source_file(file);
             let classes = file.file_bind.get().map(|bind| &bind.private_name_classes);
             for (index, &class) in classes.into_iter().flatten().enumerate() {
                 let key = class_key(file.file_name(), index);
-                let id = symbol_handle_number(class.symbol()).into();
+                let id = if shares_files {
+                    numbers.id_of_key.len() as u128 + 1
+                } else {
+                    symbol_handle_number(class.symbol()).into()
+                };
                 numbers.id_of_key.insert(key.to_string(), id);
                 numbers.key_of_id.insert(id.to_string(), key);
             }

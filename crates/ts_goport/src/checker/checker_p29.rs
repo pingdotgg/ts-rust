@@ -1561,7 +1561,7 @@ impl Checker {
     fn private_numbers(&self) -> &PrivateNumbers {
         let files = self.program.source_files().map(|file| file.root);
         self.private_numbers
-            .get_or_init(|| PrivateNumbers::new(files))
+            .get_or_init(|| PrivateNumbers::new(files, self.program.shares_files))
     }
 
     // Go: checker/checker.go:27820 getLiteralTypeFromPropertyName

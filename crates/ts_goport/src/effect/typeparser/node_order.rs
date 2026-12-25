@@ -11,6 +11,7 @@
 
 use crate::effect::typeparser::TypeParser;
 use crate::prelude::*;
+use std::cell::Cell;
 
 /// The nodes of one subtree in Go `ForEachChild` pre-order (no JSDoc): the
 /// root at index 0, then each child's subtree in child order. `end[i]` is
@@ -18,8 +19,14 @@ use crate::prelude::*;
 pub struct NodeOrder {
     nodes: Vec<Node>,
     end: Vec<u32>,
+    /// The indexes of all nodes, one kind after the other, and in their order for
+    /// each kind. The ones of kind `k` begin at `starts[k]` and end at `starts[k + 1]`.
+    by_kind: Vec<u32>,
+    starts: Vec<u32>,
     /// What `TypeParser::nodes_of` gave for this file.
     lists: RefCell<Vec<(&'static [SyntaxKind], bool, List<Node>)>>,
+    /// What `TypeParser::calls_of_packages` gave, in the two orders.
+    calls_of_packages: [Cell<Option<(List<Node>, List<Node>)>>; 2],
 }
 
 /// What `NodeOrder::walk_preorder` does after a node. No Go walk that
@@ -61,12 +68,70 @@ impl NodeOrder {
         let mut order = NodeOrder {
             nodes: Vec::new(),
             end: Vec::new(),
+            by_kind: Vec::new(),
+            starts: vec![0; SyntaxKind::COUNT + 2],
             lists: RefCell::default(),
+            calls_of_packages: Default::default(),
         };
         if root.is_some() {
             visit(root, &mut order.nodes, &mut order.end);
         }
+        order.sort_by_kind();
         order
+    }
+
+    fn sort_by_kind(&mut self) {
+        // The count of kind `k` goes to `k + 2`. After the sum, `starts[k + 1]` is
+        // the start of `k`, and each node moves it, up to the end of `k`.
+        let starts = &mut self.starts;
+        for node in &self.nodes {
+            if let Some(count) = starts.get_mut(usize::from(node.kind().0) + 2) {
+                *count += 1;
+            }
+        }
+        let mut sum = 0;
+        for start in &mut *starts {
+            sum += *start;
+            *start = sum;
+        }
+        self.by_kind = vec![0; self.nodes.len()];
+        for (i, node) in self.nodes.iter().enumerate() {
+            let next = &mut starts[usize::from(node.kind().0) + 1];
+            self.by_kind[*next as usize] = i as u32;
+            *next += 1;
+        }
+    }
+
+    /// The indexes of the nodes of these kinds, in the order of the file.
+    fn indexes_of(&self, kinds: &[SyntaxKind]) -> Vec<u32> {
+        let mut found = Vec::new();
+        for &kind in kinds {
+            let kind = usize::from(kind.0);
+            let range = self.starts[kind] as usize..self.starts[kind + 1] as usize;
+            found.extend_from_slice(&self.by_kind[range]);
+        }
+        if kinds.len() > 1 {
+            found.sort_unstable();
+        }
+        found
+    }
+
+    /// Brings `indexes` from the order of the file into the order of a walk that
+    /// keeps the nodes to visit on a stack: a node comes before the nodes in it, and
+    /// of two others the last one comes first. That is the way back through the order
+    /// in which each node comes after the nodes in it.
+    fn popped(&self, indexes: &[u32]) -> Vec<u32> {
+        let mut done = Vec::with_capacity(indexes.len());
+        let mut open: Vec<u32> = Vec::new();
+        for &i in indexes {
+            while let Some(around) = open.pop_if(|around| self.end[*around as usize] <= i) {
+                done.push(around);
+            }
+            open.push(i);
+        }
+        done.extend(open.into_iter().rev());
+        done.reverse();
+        done
     }
 
     /// The root node (Node::NIL for an empty order).
@@ -85,6 +150,50 @@ impl NodeOrder {
     #[must_use]
     pub fn node(&self, i: u32) -> Node {
         self.nodes[i as usize]
+    }
+
+    /// The index after the subtree of node `i`.
+    #[must_use]
+    pub fn end(&self, i: u32) -> u32 {
+        self.end[i as usize]
+    }
+
+    /// For each index the next one, from itself on, of a node of this kind. The number
+    /// of all nodes when there is none.
+    #[must_use]
+    pub fn next_of_kind(&self, kind: SyntaxKind) -> Vec<u32> {
+        let count = self.nodes.len();
+        let mut found = vec![count as u32; count];
+        let mut from = 0;
+        for i in self.indexes_of(&[kind]) {
+            found[from..=i as usize].fill(i);
+            from = i as usize + 1;
+        }
+        found
+    }
+
+    /// The index of `node`, which is in the subtree of node `i`.
+    ///
+    /// # Panics
+    ///
+    /// When it is not there.
+    #[must_use]
+    pub fn index_in(&self, i: u32, node: Node) -> u32 {
+        let has = |i: u32| {
+            let other = self.node(i);
+            other == node || other.pos() <= node.pos() && node.end() <= other.end()
+        };
+        let mut at = Some(i);
+        while let Some(i) = at {
+            if self.node(i) == node {
+                return i;
+            }
+            at = self.children(i).find(|&child| has(child));
+        }
+        // A node without text can also seem to be in the one before it.
+        let mut all = i..self.end(i);
+        all.find(|&i| self.node(i) == node)
+            .expect("a node of the subtree")
     }
 
     /// The indexes of the children of node `i`, in `for_each_child` order.
@@ -133,24 +242,32 @@ impl TypeParser<'_> {
         if let Some(found) = lists.iter().find(|l| l.0 == kinds && l.1 == popped) {
             return found.2;
         }
-        let mut found = Vec::new();
-        let mut add = |node: Node| {
-            if kinds.contains(&node.kind()) {
-                found.push(node);
-            }
-        };
+        let mut found = order.indexes_of(kinds);
         if popped {
-            let mut stack = vec![0];
-            while let Some(i) = stack.pop() {
-                add(order.node(i));
-                stack.extend(order.children(i));
-            }
-        } else {
-            order.nodes.iter().copied().for_each(add);
+            found = order.popped(&found);
         }
-        let list = List::new(&self.checker.heap, &found);
+        let list = List::build(&self.checker.heap, found.len(), |i| order.node(found[i]));
         lists.push((kinds, popped, list));
         list
+    }
+
+    /// The calls of `sf` whose function comes from a package with a `Module`. In a
+    /// debug build also the other calls.
+    pub fn calls_of_packages(&mut self, sf: Node, popped: bool) -> (List<Node>, List<Node>) {
+        let order = self.node_order(sf);
+        let known = order.calls_of_packages[usize::from(popped)].get();
+        known.unwrap_or_else(|| {
+            let mut calls = self
+                .node_list(sf, &[SyntaxKind::CallExpression], popped)
+                .to_vec();
+            let mut others = calls.clone();
+            calls.retain(|call| self.is_of_packages(call.expression()));
+            others.retain(|call| cfg!(debug_assertions) && !self.is_of_packages(call.expression()));
+            let heap = &self.checker.heap;
+            let found = (List::new(heap, &calls), List::new(heap, &others));
+            order.calls_of_packages[usize::from(popped)].set(Some(found));
+            found
+        })
     }
 
     /// The node order of `sf`, built at the first call for that file. The
@@ -218,6 +335,63 @@ mod tests {
         assert_eq!(order.nodes(), &[array, a, b]);
         let kids: Vec<Node> = order.children(0).map(|c| order.node(c)).collect();
         assert_eq!(kids, [a, b]);
+    }
+
+    /// `indexes_of` and `popped` give what a walk of the whole file finds.
+    #[test]
+    fn lists_of_kinds_are_the_ones_of_a_walk() {
+        type K = SyntaxKind;
+        let sf = parse(
+            "f(a, g(b, () => h(1)(c)), (d) => i(d))(j(2));\nlet x = [k(e), () => l(m(n()))];\no();\n",
+        );
+        let order = NodeOrder::build(sf);
+        let lists: [&[SyntaxKind]; 5] = [
+            &[K::CallExpression],
+            &[K::Identifier, K::CallExpression],
+            &[K::ArrowFunction, K::NumericLiteral, K::CallExpression],
+            &[K::SwitchStatement],
+            &[K::SourceFile, K::EndOfFile],
+        ];
+        for kinds in lists {
+            let nodes = |indexes: &[u32]| -> Vec<Node> {
+                let nodes = indexes.iter().map(|&i| order.node(i));
+                nodes.collect()
+            };
+            let mut expect = order.nodes().to_vec();
+            expect.retain(|node| kinds.contains(&node.kind()));
+            let found = order.indexes_of(kinds);
+            assert_eq!(nodes(&found), expect, "{kinds:?}");
+            let mut expect = Vec::new();
+            let mut stack = vec![sf];
+            while let Some(node) = stack.pop() {
+                if kinds.contains(&node.kind()) {
+                    expect.push(node);
+                }
+                stack.extend(node.iter_children());
+            }
+            assert_eq!(nodes(&order.popped(&found)), expect, "{kinds:?}");
+        }
+    }
+
+    #[test]
+    fn a_node_is_found_by_its_index() {
+        let sf = parse("f(a, (g)(b), (() => h(1)(c)))(j(,2), );\nlet x = [k(e), , o];\n");
+        let order = NodeOrder::build(sf);
+        let next = order.next_of_kind(SyntaxKind::CallExpression);
+        for (i, &node) in order.nodes().iter().enumerate() {
+            let mut around = node;
+            while around.is_some() {
+                let place = order.nodes().iter().position(|&other| other == around);
+                assert_eq!(order.index_in(place.unwrap() as u32, node), i as u32);
+                around = around.parent();
+            }
+            let mut rest = order.nodes()[i..].iter();
+            let call = rest.position(|node| node.kind() == SyntaxKind::CallExpression);
+            assert_eq!(
+                next[i] as usize,
+                call.map_or(order.nodes().len(), |call| i + call)
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,18 @@
+// rules: raceFirstWithSleepToTimeout
+import { Effect, pipe } from "effect"
+const task = Effect.succeed(1)
+const timer = Effect.sleep(100)
+export const a = Effect.raceFirst(task, Effect.sleep(100))
+export const b = task.pipe(Effect.raceFirst(Effect.sleep(100).pipe(Effect.as(2))))
+export const c = pipe(Effect.sleep(100), Effect.andThen(task), Effect.raceFirst(task))
+export const d = Effect.raceAllFirst([task, task.pipe(Effect.delay(100))])
+export const e = Effect.raceAllFirst([task, Effect.sleep(100)], { onWinner: () => {} })
+export const f = pipe([Effect.sleep(1), task], Effect.raceAllFirst)
+export const g = Effect.raceFirst(Effect.sleep(1), Effect.sleep(2))
+export const h = Effect.raceFirst(task, Effect.sleep(1).pipe(Effect.exit))
+export const i = Effect.raceAllFirst([task, Effect.sleep(1), task])
+export const j = Effect.raceFirst(task, timer)
+export const k = Effect.raceFirst(task, Effect.sleep(1), { onWinner: () => {} })
+export const l = Effect.race(task, Effect.sleep(1))
+export const m = Effect.raceFirst(task, pipe(1, () => Effect.sleep(1), Effect.delay(1)))
+export const n = Effect.raceFirst(task, pipe("1 millis", Effect.sleep, Effect.map(() => 1)))

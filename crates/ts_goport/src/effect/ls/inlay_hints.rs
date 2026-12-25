@@ -1,4 +1,4 @@
-//! Port of Effect-TS/tsgo `etslshooks/inlay_hints.go` (effect-tsgo 0.51.1):
+//! Port of Effect-TS/tsgo `etslshooks/inlay_hints.go` (effect-tsgo 0.76.2):
 //! the inlay hint filter. Option `inlays` (default false).
 
 use crate::astnav;

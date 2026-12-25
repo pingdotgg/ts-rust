@@ -1,0 +1,5 @@
+main.ts(5,18): warning TS377173: `Effect.isSuccess` expresses this check more directly than `Effect.match` folding to complementary boolean literals. effect(matchBooleanToIsSuccess)
+main.ts(6,28): warning TS377174: `Effect.isFailure` expresses this check more directly than `Effect.match` folding to complementary boolean literals. effect(matchBooleanToIsSuccess)
+main.ts(7,18): warning TS377173: `Effect.isSuccess` expresses this check more directly than `Effect.matchEager` folding to complementary boolean literals. effect(matchBooleanToIsSuccess)
+main.ts(8,18): warning TS377174: `Effect.isFailure` expresses this check more directly than `Effect.match` folding to complementary boolean literals. effect(matchBooleanToIsSuccess)
+main.ts(9,18): warning TS377173: `Effect.isSuccess` expresses this check more directly than `Effect.match` folding to complementary boolean literals. effect(matchBooleanToIsSuccess)

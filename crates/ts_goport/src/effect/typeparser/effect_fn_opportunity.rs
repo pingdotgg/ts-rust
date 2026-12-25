@@ -196,8 +196,11 @@ impl TypeParser<'_> {
             return false;
         }
         let skip = |node: Node| {
+            // The class that a class extends is a value.
+            let is_type = is_type_node(node)
+                && !is_expression_with_type_arguments_in_class_extends_clause(node);
             node.pos() >= function.pos()
-                || is_type_node(node)
+                || is_type
                 || node.kind() == SyntaxKind::ExportDeclaration
                 || node.kind() == SyntaxKind::Identifier && node.text() != name.text()
         };

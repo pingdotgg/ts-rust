@@ -7,7 +7,7 @@ pub static EFFECT_IN_VOID_SUCCESS: Rule = Rule {
     default_severity: Severity::Warning,
     codes: &[377020],
     only: None,
-    check: Check::File(|ctx| {
+    check: Check::FileWith(TypeTraits::EFFECT_IN_SUCCESS, |ctx| {
         for (place, expected, real) in typed_places(ctx.tp, ctx.source_file) {
             if expected == real {
                 continue;
@@ -36,6 +36,12 @@ pub static EFFECT_IN_VOID_SUCCESS: Rule = Rule {
 /// outer places come first.
 fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)> {
     let mut places = Vec::new();
+    // PERF: Go makes the type of each value. Nearly no place expects an effect.
+    let mut add = |tp: &mut TypeParser<'_>, place: Node, expected: TypeId, value: Node| {
+        if tp.can_be_effect(sf, expected) {
+            places.push((place, expected, tp.get_type_at_location(value)));
+        }
+    };
     let mut nodes = vec![sf];
     let mut i = 0;
     while let Some(&node) = nodes.get(i) {
@@ -47,7 +53,7 @@ fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)
             SyntaxKind::VariableDeclaration if node.initializer().is_some() => {
                 next = node.initializer();
                 let expected = tp.get_type_at_location(node.name());
-                places.push((node.name(), expected, tp.get_type_at_location(next)));
+                add(tp, node.name(), expected, next);
             }
             SyntaxKind::CallExpression => {
                 let signature = tp.checker.get_resolved_signature_exported(node);
@@ -55,7 +61,7 @@ fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)
                     let arguments = node.arguments().into_iter();
                     for (&parameter, argument) in signature.parameters().iter().zip(arguments) {
                         let expected = tp.checker.get_type_of_symbol_at_location(parameter, node);
-                        places.push((argument, expected, tp.get_type_at_location(argument)));
+                        add(tp, argument, expected, argument);
                     }
                 }
             }
@@ -65,7 +71,7 @@ fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)
             | SyntaxKind::NoSubstitutionTemplateLiteral => {
                 let expected = type_of_member_name(tp, node);
                 if expected.is_some() {
-                    places.push((node, expected, tp.get_type_at_location(node)));
+                    add(tp, node, expected, node);
                 }
             }
             SyntaxKind::BinaryExpression
@@ -73,13 +79,13 @@ fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)
             {
                 next = node.right();
                 let expected = tp.get_type_at_location(node.left());
-                places.push((node.left(), expected, tp.get_type_at_location(next)));
+                add(tp, node.left(), expected, next);
             }
             SyntaxKind::ReturnStatement if node.expression().is_some() => {
                 let function = get_containing_function(node);
                 let expected = tp.return_type_of(function, true);
                 if expected.is_some() {
-                    places.push((node, expected, tp.get_type_at_location(node.expression())));
+                    add(tp, node, expected, node.expression());
                 }
             }
             SyntaxKind::ArrowFunction if node.body().kind() != SyntaxKind::Block => {
@@ -91,13 +97,13 @@ fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)
                     tp.return_type_of(node, true)
                 };
                 if expected.is_some() {
-                    places.push((inside, expected, tp.get_type_at_location(inside)));
+                    add(tp, inside, expected, inside);
                 }
             }
             SyntaxKind::SatisfiesExpression => {
                 next = node.expression();
                 let expected = tp.get_type_at_location(node.type_());
-                places.push((next, expected, tp.get_type_at_location(next)));
+                add(tp, next, expected, next);
             }
             _ => {}
         }

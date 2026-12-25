@@ -11,10 +11,12 @@ pub static PREFER_SCHEMA_TYPE_PROPERTY_FIX: Fixable = Fixable {
         if schema.is_nil() || !ctx.touches(node) {
             return;
         }
-        let description = format!("Replace with 'typeof {}.Type'", get_text_of_node(schema));
+        let property = node.type_name().right().text();
+        let text = get_text_of_node(schema);
+        let description = format!("Replace with 'typeof {text}.{property}'");
         ctx.action(&description, &mut |tracker| {
             let f = tracker.node_factory();
-            let name = f.new_qualified_name(f.deep_clone_node(schema), f.new_identifier("Type"));
+            let name = f.new_qualified_name(f.deep_clone_node(schema), f.new_identifier(property));
             tracker.replace(node, f.new_type_query_node(name, NodeList::NIL));
         });
     }),

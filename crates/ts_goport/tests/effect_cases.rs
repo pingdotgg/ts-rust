@@ -4,6 +4,8 @@
 //! which the reference binary (effect-tsgo 0.51.1 `tsc`) printed.
 //! `scripts/effect/gen-effect-cases.mjs` writes those files and `names.rs`
 //! (its header gives the format). Do not edit them by hand: run it again.
+//! The outputs of the cases that the head of a file names are from 0.76.2:
+//! `scripts/effect/update-effect-cases.py` writes them.
 //!
 //! Suites:
 //! - `go_unit`: the inline sources of the Go unit tests of the API stability
@@ -23,6 +25,9 @@
 //! dir is `<case>` and the unpacked `node_modules` (absolute or relative to the
 //! cwd) is `<modules>`.
 //! A passing test deletes its dir; a failing one keeps it and names it.
+//!
+//! `own_cases` runs the cases that are not from that repo: small programs of our
+//! own, for what the rules of effect-tsgo 0.76.2 do.
 #![cfg(unix)]
 
 use std::collections::HashMap;
@@ -71,6 +76,8 @@ struct Case {
     fails: bool,
     out: String,
     pretty: Option<String>,
+    /// The output goes to this file, and nothing is compared.
+    update: Option<PathBuf>,
 }
 
 struct Suite {
@@ -210,8 +217,12 @@ struct Output {
     stdout: String,
 }
 
+/// Another compiler to run in place of `tsgo`, for `own_cases`.
+const REFERENCE: &str = "EFFECT_REFERENCE";
+
 fn tsgo(cwd: &Path, config: &str, pretty: bool) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_tsgo"))
+    let compiler = std::env::var_os(REFERENCE);
+    let output = Command::new(compiler.unwrap_or_else(|| env!("CARGO_BIN_EXE_tsgo").into()))
         .args([
             "-p",
             config,
@@ -317,6 +328,12 @@ fn check(suite: &str, name: &str, case: &Case) {
 
     let mut problems = Vec::new();
     let plain = tsgo(&cwd, &case.config, false);
+    if let Some(path) = &case.update {
+        let crashed = plain.fails && plain.stdout.is_empty();
+        assert!(!crashed, "{suite}::{name}: the reference crashed");
+        write_file(path, &normalize(&plain.stdout));
+        return fs::remove_dir_all(&dir).expect("remove the project");
+    }
     if plain.fails != case.fails {
         problems.push(format!(
             "tsgo {}, the reference {}",
@@ -349,26 +366,104 @@ fn check(suite: &str, name: &str, case: &Case) {
     fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("remove {}: {e}", dir.display()));
 }
 
-/// Runs `text`, a program that Go has no case for, with the default rules.
-fn run_own(name: &str, text: &str, out: &str) {
-    let config = r#"{"compilerOptions":{"target":"esnext","module":"nodenext","strict":true,"noEmit":true,"skipLibCheck":true,"plugins":[{"name":"@effect/language-service"}]},"files":["main.ts"]}"#;
+/// A program that Go has no case for, with the Effect plugin and its `options`.
+fn own_case(text: &str, options: &str, out: &str) -> Case {
+    let config = format!(
+        r#"{{"compilerOptions":{{"target":"esnext","module":"nodenext","strict":true,"exactOptionalPropertyTypes":true,"noEmit":true,"skipLibCheck":true,"plugins":[{{"name":"@effect/language-service"{options}}}]}},"files":["main.ts"]}}"#
+    );
     let file = |path: &str, text: &str| (path.to_string(), text.to_string());
-    let case = Case {
+    Case {
         origin: "effect_cases.rs".to_string(),
         links: ["@standard-schema/spec", "effect"]
             .map(String::from)
             .to_vec(),
-        files: vec![file("main.ts", text), file("tsconfig.json", config)],
+        files: vec![file("main.ts", text), file("tsconfig.json", &config)],
         config: "tsconfig.json".to_string(),
         fails: !out.is_empty(),
         out: out.to_string(),
         ..Case::default()
-    };
-    check("effect_v4", name, &case);
+    }
 }
 
-/// `schemaOpaqueInstanceMember` is for a class without a brand type. The
-/// output is the one of effect-tsgo 0.51.1.
+/// The messages of the rules are generated from this commit of Effect-TS/tsgo, which is
+/// this release. A build reads the build info of its own `EFFECT_VERSION` only, and that
+/// has the findings of the rules. So a port of newer rules with the old version hides
+/// the new findings until a file changes.
+#[test]
+fn the_version_moves_with_the_rules() {
+    let release = ("5902600c2d7c690d3f5ff095236a9639d0bc93ce", "0.76.2");
+    let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/diagnostics/effect_catalog.rs");
+    let catalog = fs::read_to_string(catalog).expect("the messages");
+    let source = catalog
+        .lines()
+        .find_map(|line| line.strip_prefix("// Source: Effect-TS/tsgo@"));
+    let commit = source.and_then(|source| source.split(' ').next());
+    let version = ts_goport::effect::etscore::EFFECT_VERSION;
+    assert_eq!((commit.expect("a commit"), version), release);
+}
+
+/// Runs `text`, a program that Go has no case for, with the default rules.
+fn run_own(name: &str, text: &str, out: &str) {
+    check("effect_v4", name, &own_case(text, "", out));
+}
+
+/// The cases of our own, `effect_own/<suite>/<name>.ts`. The first line has the
+/// rules that the case is for: `// rules: globalJsonInEffect, globalDate`. A second
+/// line `// options: "a":["b"]` adds options of the plugin, and lines
+/// `#### file <path>` start other files of the project. The
+/// output in `<name>.txt` is the one of effect-tsgo 0.76.2. To write it:
+/// `EFFECT_REFERENCE=<tsc of effect-tsgo> cargo test -p ts_goport --test effect_cases own_cases`.
+#[test]
+fn own_cases() {
+    let mut failed = Vec::new();
+    for suite in ["effect_v3", "effect_v4"] {
+        let dir = Path::new(DIR).with_file_name("effect_own").join(suite);
+        let files = fs::read_dir(&dir).expect("the cases of our own");
+        let mut files: Vec<PathBuf> = files.map(|file| file.expect("a file").path()).collect();
+        files.retain(|file| file.extension().is_some_and(|extension| extension == "ts"));
+        files.sort();
+        for file in files {
+            let name = file.file_stem().expect("a name").to_string_lossy();
+            let text = fs::read_to_string(&file).expect("a case");
+            let (text, others) = match text.find(MARK) {
+                Some(start) => text.split_at(start),
+                None => (&*text, ""),
+            };
+            let mut lines = text.lines();
+            let mut header = |name| lines.next().and_then(|line| line.strip_prefix(name));
+            let rules = header("// rules: ");
+            let more = header("// options: ").map_or(String::new(), |more| format!(",{more}"));
+            let rules = rules.unwrap_or_else(|| panic!("no `// rules: ` in {}", file.display()));
+            let rules = rules
+                .split(", ")
+                .map(|rule| format!(r#""{rule}":"warning""#));
+            // The rules that are only suggestions stay hidden.
+            let options = format!(
+                r#","includeSuggestionsInTsc":false,"diagnosticSeverity":{{{}}}{more}"#,
+                rules.collect::<Vec<_>>().join(",")
+            );
+            let out = file.with_extension("txt");
+            let mut case = own_case(text, &options, "");
+            for (marker, content) in sections(others) {
+                let path = marker.strip_prefix("file ").expect("a file section");
+                case.files.push((path.to_string(), content));
+            }
+            if std::env::var_os(REFERENCE).is_some() {
+                case.update = Some(out);
+            } else {
+                case.out = fs::read_to_string(&out).expect("the output of the case");
+                case.fails = !case.out.is_empty();
+            }
+            if std::panic::catch_unwind(|| check(suite, &name, &case)).is_err() {
+                failed.push(format!("{suite}/{name}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "failed: {}", failed.join(", "));
+}
+
+/// Since effect-tsgo 0.76.2 `schemaOpaqueInstanceMember` is also for a class with a
+/// brand type. The output is the one of 0.76.2: with 0.51.1 there was none.
 #[test]
 fn an_opaque_schema_with_a_brand_can_have_members() {
     let text = r#"import { Schema } from "effect"
@@ -377,7 +472,80 @@ export class User extends Schema.Opaque<User, Brand>()(Schema.Struct({ name: Sch
   greet() { return "hi" }
 }
 "#;
-    run_own("opaque_with_a_brand", text, "");
+    let out = "main.ts(4,3): error TS377102: Classes extending `Schema.Opaque` must not declare instance members. effect(schemaOpaqueInstanceMember)\n";
+    run_own("opaque_with_a_brand", text, out);
+}
+
+/// `deterministicKeys` with patterns for classes that have a tag. The outputs of this
+/// test and of the next one are the ones of effect-tsgo 0.76.2.
+#[test]
+fn a_tagged_class_has_a_key_pattern() {
+    let text = r#"import { Data, Schema } from "effect"
+export class A extends Schema.TaggedClass<A>("other")("B", { n: Schema.Number }) {}
+export class C extends Schema.TaggedClass<C>("other")("C", { n: Schema.Number }) {}
+export class D extends Data.TaggedClass("E")<{ readonly n: number }> {}
+export class F extends Data.TaggedError("G")<{ readonly n: number }> {}
+export class main extends Data.TaggedError("H")<{ readonly n: number }> {}
+"#;
+    let options = r#","includeSuggestionsInTsc":false,"diagnosticSeverity":{"deterministicKeys":"warning"},"keyPatterns":[{"target":"taggedClass","pattern":"identifier"},{"target":"error","pattern":"package-identifier"}]"#;
+    let text_of = |(place, key): (&str, &str)| {
+        format!(
+            "main.ts({place}): warning TS377049: This key does not match the deterministic key for this declaration. The expected key is `{key}`. effect(deterministicKeys)\n"
+        )
+    };
+    let out = [
+        ("2,55", "A"),
+        ("4,41", "D"),
+        ("5,41", "main/F"),
+        ("6,44", "main"),
+    ];
+    let out: String = out.into_iter().map(text_of).collect();
+    check(
+        "effect_v4",
+        "tagged_class_key",
+        &own_case(text, options, &out),
+    );
+}
+
+/// `floatingEffectInVitest` with the hooks of Vitest 5, and a small package `vitest`.
+#[test]
+fn a_hook_around_the_tests_does_not_run_an_effect() {
+    let text = r#"import { Effect } from "effect"
+import { aroundAll, aroundEach, beforeAll, it } from "vitest"
+aroundAll(() => Effect.void)
+aroundEach((run) => Effect.promise(run))
+aroundEach((run) => run())
+it.aroundEach((run) => Effect.promise(run))
+beforeAll(() => Effect.runPromise(Effect.void))
+"#;
+    let vitest = r"type Hook = (f: (run: () => Promise<void>) => unknown) => void
+export declare const aroundAll: Hook, aroundEach: Hook, beforeAll: Hook
+export declare const it: { (name: string, f: () => unknown): void; readonly aroundEach: Hook }
+";
+    let out = ["3,17", "4,21", "6,24"].map(|place| {
+        format!(
+            "main.ts({place}): error TS377105: This Vitest callback returns an Effect that Vitest does not run. Use an Effect-aware test API or run the Effect with Effect.runPromise. effect(floatingEffectInVitest)\n"
+        )
+    });
+    let mut case = own_case(text, "", &out.concat());
+    let package = r#"{"name":"vitest","version":"5.0.2","type":"module","types":"index.d.ts"}"#;
+    for (name, text) in [("package.json", package), ("index.d.ts", vitest)] {
+        let path = format!("node_modules/vitest/{name}");
+        case.files.push((path, text.to_string()));
+    }
+    check("effect_v4", "vitest_hooks", &case);
+}
+
+/// `Effect.all` after a step that is no call. The output is the one of the lint of
+/// `@effect/tsgo` 0.76.2: its Go compiler panics.
+#[test]
+fn all_after_a_step_that_is_no_call() {
+    let text = r#"import { Effect, pipe } from "effect"
+const effects = [1].map((n) => Effect.succeed(n))
+export const a = pipe(effects, (all) => all, Effect.all)
+export const b = pipe(effects, (all) => all.map((effect) => effect), Effect.all)
+"#;
+    run_own("all_after_a_step", text, "");
 }
 
 /// The alias `A` resolves to itself here. effect-tsgo 0.51.1 does not end.

@@ -1,0 +1,4 @@
+m 2996ad {"kind":1,"message":{"id":"TS2345","description":"Argument of type '<T extends EnvironmentUnaryRpcTag>(tag: T, input: EnvironmentRpcInput<T>) => Effect<EnvironmentRpcSuccess<T>, EnvironmentAuthorizationError | EnvironmentRpcUnavailableError | EnvironmentRpcFailure<...>, EnvironmentRegistry | EnvironmentSupervisor>' is not assignable to parameter of type 'ReturnType<(options?: PullRequestRouterOptions | undefined) => <T extends EnvironmentUnaryRpcTag>(tag: T, input: EnvironmentRpcInput<T>) => Effect<...>>'."},"category":"error"}
+packages/client-runtime/testkit/story/PullRequests.ts
+  49014-49020 2996ad
+  49186-49192 2996ad

@@ -553,6 +553,19 @@ it is not accepted until Theo approves.
     output where Go reads new in 6 of 6 runs (probe q1b2,
     k2sched/design-a-check.md). Go runs each status check on the builder
     that takes the task.
+- `tsgo --lint` (not in Go) has many programs, and no file changes while it runs. So
+  its programs share more than those of a build, and each one has a loading thread of
+  its own (`lint/host.rs`): some load while others are checked. `SharedLoads`
+  (`frontend/compiler/shared_loads.rs`) has one copy of each file, parsed and bound,
+  one table for the file system and the package.json files, and the module
+  resolutions of the programs with the same options. All files are freeable: a file
+  goes with the last program that has it, when all programs are loaded. The threads
+  decide the order of the binds, so the number in a private name is the place of its
+  class in the program, not the id of the class (`PrivateNumbers`).
+  The checkers of all programs share the CPUs (`lint/schedule.rs`). A program has 1 to 4
+  of them by the nodes of its listed files, the same number on each machine, and not
+  Go's 4. A tsconfig with `checkers` decides for itself. The thread of a checker waits
+  for a CPU before it makes the checker (`program::set_checker_gate`).
 - An incremental `noEmit` program of more than 32 files skips Go's d.ts
   walk (t3inc1, not in Go; `incremental/affected_files.rs`
   `skips_dts_walk`). When a changed file gets a new d.ts signature, Go's

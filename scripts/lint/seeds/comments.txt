@@ -1,0 +1,122 @@
+Comments that turn rules off, and findings and type errors at the same place.
+The checker reports a finding under an `oxlint-disable` comment all the same: Oxlint drops it. An `@effect-diagnostics` comment is the checker's work.
+
+//// comment-disable-line any server
+// oxlint-disable-next-line effecttsgo/global-date -- a reason
+export const now = () => Date.now();
+export const same = () => Date.now(); // oxlint-disable-line effecttsgo/global-date
+declare const list: Array<string>;
+export const run = () => {
+  // oxlint-disable-next-line typescript/no-array-delete, effecttsgo/global-console
+  delete list[0];
+  // oxlint-disable-next-line
+  console.log(list);
+  // eslint-disable-next-line @typescript-eslint/no-array-delete
+  delete list[1];
+};
+//// comment-disable-file any shared
+/* oxlint-disable effecttsgo/global-random, no-for-in-array -- the whole file */
+export const dice = () => Math.random();
+for (const at in [1, 2]) {
+  void at;
+}
+/* oxlint-enable effecttsgo/global-random */
+export const again = () => Math.random();
+//// comment-disable-all any web.tsx
+/* oxlint-disable */
+const list = ["a"];
+delete list[0];
+export const View = () => <p title={`${"a"}`}>{Date.now()}</p>;
+//// comment-disable-unused any server
+// oxlint-disable-next-line effecttsgo/global-date -- nothing to disable here
+export const one = 1;
+/* oxlint-disable typescript/no-for-in-array -- nothing in the file */
+export const two = 2;
+//// comment-effect-section any server
+Effect.log("before the comment");
+// @effect-diagnostics floatingEffect:off
+Effect.log("off");
+export const now = () => Date.now();
+// @effect-diagnostics-next-line floatingEffect:error
+Effect.log("on for one line");
+Effect.log("off again");
+/** @effect-diagnostics floatingEffect:warning globalDate:off */
+Effect.log("on again");
+export const later = () => Date.now();
+//// comment-effect-next-line any client
+// @effect-diagnostics-next-line floatingEffect:off
+Effect.log("off");
+Effect.log("on");
+// @effect-diagnostics-next-line globalDate:off
+Effect.log("another rule is off");
+export const pair = [
+  // @effect-diagnostics-next-line *:off
+  Date.now(),
+  Date.now(),
+];
+//// comment-effect-skip-file any server
+export const early = () => Date.now();
+// @effect-diagnostics globalDate:skip-file
+export const now = () => Date.now();
+Effect.log("another rule");
+//// comment-effect-skip-all any web.tsx
+// @effect-diagnostics *:skip-file
+const list = ["a"];
+delete list[0];
+Effect.log("off");
+export const wrong: number = "still a type error";
+export const View = () => <p>{Date.now()}</p>;
+//// comment-effect-wrong any shared
+// @effect-diagnostics floating-effect:off
+Effect.log("the comment needs the other name");
+// @effect-diagnostics floatingEffect: off
+Effect.log("a space");
+// @effect-diagnostics FloatingEffect:off
+Effect.log("another case");
+// @effect-diagnostics nope:off floatingEffect:none
+Effect.log("another word");
+//// comment-expect-error-on-finding any server
+declare const env: { [key: string]: string };
+declare const list: Array<string>;
+// @ts-expect-error
+Effect.log("a finding is not a type error, so the comment is unused");
+// @ts-ignore
+Effect.log("ts-ignore hides no finding");
+// @ts-expect-error
+export const wrong: Effect.Effect<number> = Effect.fail("boom" as const);
+// @ts-expect-error
+delete list[0];
+delete env.FOO;
+//// comment-type-and-finding any server
+class Late extends Schema.TaggedError<Late>()("Late", {}) {}
+declare const run: Effect.Effect<number, Late>;
+declare const list: Array<string>;
+export const both: Effect.Effect<string> = run;
+run.nope;
+Date.nope(Date.now());
+export const text: number = `${"a"}`;
+delete list["a"];
+export const minus: string = -"a";
+export const json = Effect.sync(() => JSON.parse(1));
+//// comment-type-and-enum any web.tsx
+enum Mode {
+  Off = 0,
+  On = 1,
+}
+const Box = (props: { readonly mode: Mode; readonly label: string }) => <p title={props.label}>{props.mode}</p>;
+export const all = [<Box mode={2} />, <Box mode="a" label={1} />, <Box mode={1} label={`${"b"}`} nope />];
+export const mode: Mode = "a";
+export const same = (value: Mode) => value === "a" || value === 7;
+//// comment-type-and-default any web.tsx
+export const View = ({ id = 1, name = "a" }: { readonly id: string; readonly name: string }) => <p id={id}>{name}</p>;
+export const rows = [1].map((row = "a") => row.length);
+//// comment-crlf-and-bom any server +crlf
+﻿// The file starts with a byte order mark. The offsets do not count it.
+export const now = () => Date.now();
+export const wrong: number = "ä";
+//// comment-hashbang any server.mjs
+#!/usr/bin/env node
+const list = ["a"];
+delete list[0];
+export const wrong = -"a";
+//// comment-empty any server

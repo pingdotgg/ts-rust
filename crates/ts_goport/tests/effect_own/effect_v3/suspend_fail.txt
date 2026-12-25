@@ -1,0 +1,2 @@
+main.ts(4,21): warning TS377163: `Effect.failSync` builds this error lazily directly instead of wrapping `Effect.fail` in `Effect.suspend`. effect(suspendFailToFailSync)
+main.ts(5,20): warning TS377163: `Effect.dieSync` builds this defect lazily directly instead of wrapping `Effect.die` in `Effect.suspend`. effect(suspendFailToFailSync)

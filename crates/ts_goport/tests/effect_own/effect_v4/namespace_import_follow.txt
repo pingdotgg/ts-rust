@@ -1,0 +1,6 @@
+main.ts(3,10): warning TS377146: 'Effect' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import * as Effect from "effect/Effect"' instead. effect(preferNamespaceImport)
+main.ts(3,18): warning TS377146: 'pipe' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import * as Function from "effect/Function"' instead. effect(preferNamespaceImport)
+main.ts(3,24): warning TS377146: 'flow' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import * as Function from "effect/Function"' instead. effect(preferNamespaceImport)
+main.ts(4,15): error TS2305: Module '"effect"' has no exported member 'LazyArg'.
+other.ts(2,13): warning TS377146: 'b' is imported by name from 'kit', but namespaceImportPackages expects a namespace import. Use 'import * as kit from "kit"' instead. effect(preferNamespaceImport)
+other.ts(2,16): warning TS377146: 'C' is imported by name from 'kit', but namespaceImportPackages expects a namespace import. Use 'import * as C from "kit/a"' instead. effect(preferNamespaceImport)

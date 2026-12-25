@@ -1,10 +1,14 @@
 //! Port of Effect-TS/tsgo `internal/typeparser/effect_context.go` at
 //! `@effect/tsgo@0.51.1` (`47cb1ed7`): is a node in the generator of an
 //! `Effect.gen` or in the function of an `Effect.sync`?
+//!
+//! PERF: Go goes through the whole file and keeps flags for each node. Few nodes
+//! are asked about, and all nodes in the body of one function have the same flags,
+//! up to the next function in it. So the port goes from a node up to the function
+//! around it, and keeps the flags of that function.
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use goport_cell::list::Word;
 
 crate::flags_macros::go_flags!(EffectContextFlags, u8 {
     NONE = 0;
@@ -12,51 +16,8 @@ crate::flags_macros::go_flags!(EffectContextFlags, u8 {
     CAN_YIELD_EFFECT = 1 << 1;
     /// In the function that an Effect constructor takes.
     IN_EFFECT_CONSTRUCTOR_THUNK = 1 << 2;
-    /// The next function is the one of an Effect constructor.
-    PENDING_NEXT_FUNCTION_IS_EFFECT_THUNK = 1 << 3;
-    /// The property `try` of the next object has that function.
-    PENDING_NEXT_OBJECT_TRY_PROPERTY_IS_EFFECT_THUNK = 1 << 4;
     IN_EFFECT = (1 << 1) | (1 << 2);
-    PENDING = (1 << 3) | (1 << 4);
-    ALL = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4);
 });
-
-/// What is known about a node. A node has the flags of its parent without
-/// `off` and with `on`, which a node above it sets.
-#[derive(Clone, Copy, Default)]
-pub(super) struct EffectContext {
-    flags: EffectContextFlags,
-    on: EffectContextFlags,
-    off: EffectContextFlags,
-}
-
-impl EffectContext {
-    /// Adds flags to what the nodes above `node` set for it.
-    fn set(
-        contexts: &mut LinkStore<Self>,
-        node: Node,
-        on: EffectContextFlags,
-        off: EffectContextFlags,
-    ) {
-        if node.is_some() {
-            let mut context = contexts.try_get(node).unwrap_or_default();
-            context.on |= on;
-            context.off |= off;
-            contexts.set(node, context);
-        }
-    }
-}
-
-impl Word for EffectContext {
-    fn to_bits(self) -> u32 {
-        u32::from_le_bytes([self.flags.0, self.on.0, self.off.0, 0])
-    }
-
-    fn from_bits(bits: u32) -> Self {
-        let [flags, on, off, _] = bits.to_le_bytes().map(EffectContextFlags);
-        EffectContext { flags, on, off }
-    }
-}
 
 /// The functions of Effect that take a function to run. The last two also take
 /// an object with it in the property `try`.
@@ -72,136 +33,112 @@ static CONSTRUCTORS: [ExportMember; 6] = [
 impl TypeParser<'_> {
     // Go: typeparser/effect_context.go GetEffectContextFlags
     pub fn get_effect_context_flags(&mut self, node: Node) -> EffectContextFlags {
-        self.effect_context_of(node) & EffectContextFlags::IN_EFFECT
+        let function = function_with_body_around(node);
+        self.flags_of_function(function)
     }
 
     // Go: typeparser/effect_context.go GetEffectYieldGeneratorFunction
     /// The function of the closest `Effect.gen` or `Effect.fn`.
-    // PERF: Go keeps it for each node, the port for the body of the function.
-    pub fn get_effect_yield_generator_function(&mut self, mut node: Node) -> Node {
-        let can_yield = EffectContextFlags::CAN_YIELD_EFFECT;
-        while self.effect_context_of(node).intersects(can_yield) {
-            let key = LinkKey::new(Topic::Generator, node, 0);
-            if let Some(&generator) = self.links().table.get(&key) {
-                return Node::from_bits(generator);
-            }
-            node = node.parent();
+    pub fn get_effect_yield_generator_function(&mut self, node: Node) -> Node {
+        let function = function_with_body_around(node);
+        let flags = self.flags_of_function(function);
+        if flags.intersects(EffectContextFlags::CAN_YIELD_EFFECT) {
+            return function;
         }
         Node::NIL
     }
 
-    /// The flags of the closest node of the file, for a node that is not in the
-    /// tree.
-    fn effect_context_of(&mut self, mut node: Node) -> EffectContextFlags {
-        if !self.links().effect_context.has(node) {
-            let file = get_source_file_of_node(node);
-            if file.is_some() && !self.links().effect_context.has(file) {
-                for &node in self.node_order(file).nodes() {
-                    self.find_effect_context(node);
-                }
-            }
+    /// The flags of the nodes in the body of `function`.
+    // Go: typeparser/effect_context.go analyzeEffectContextForSourceFile
+    fn flags_of_function(&mut self, function: Node) -> EffectContextFlags {
+        if !matches!(
+            function.kind(),
+            SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
+        ) {
+            return EffectContextFlags::NONE;
         }
-        while node.is_some() {
-            if let Some(context) = self.links().effect_context.try_get(node) {
-                return context.flags;
+        let flags = self.kept(LinkKey::new(Topic::Context, function, 0), &mut |tp| {
+            let mut flags = EffectContextFlags::NONE;
+            if tp.is_effect_generator(function) {
+                flags |= EffectContextFlags::CAN_YIELD_EFFECT;
             }
-            node = node.parent();
-        }
-        EffectContextFlags::NONE
+            if tp.is_effect_thunk(function) {
+                flags |= EffectContextFlags::IN_EFFECT_CONSTRUCTOR_THUNK;
+            }
+            flags.0.into()
+        });
+        EffectContextFlags(flags as u8)
     }
 
-    /// Finds the context of `node`, after the one of its parent, and what it
-    /// changes for the nodes in it.
-    // Go: typeparser/effect_context.go analyzeEffectContextForSourceFile
-    fn find_effect_context(&mut self, node: Node) {
-        type Flags = EffectContextFlags;
-        let contexts = &mut self.links().effect_context;
-        let mut above = EffectContext::default();
-        if node.parent().is_some() {
-            above = contexts.get(node.parent());
+    /// `function` is the generator in the call of an `Effect.gen` or an `Effect.fn`.
+    fn is_effect_generator(&mut self, function: Node) -> bool {
+        let call = function.parent();
+        if function.asterisk_token().is_nil() || call.kind() != SyntaxKind::CallExpression {
+            return false;
         }
-        let mut context = contexts.try_get(node).unwrap_or_default();
-        let flags = above.flags.without(context.off) | context.on;
-        context.flags = flags;
-        contexts.set(node, context);
-
-        let is_wrapper = matches!(
-            node.kind(),
-            SyntaxKind::ParenthesizedExpression
-                | SyntaxKind::SatisfiesExpression
-                | SyntaxKind::AsExpression
-                | SyntaxKind::NonNullExpression
-                | SyntaxKind::TypeAssertionExpression
-        );
-        let off = if is_function_like(node) {
-            Flags::ALL
-        } else if is_wrapper {
-            Flags::NONE
-        } else {
-            flags & Flags::PENDING
-        };
-        if off != Flags::NONE {
-            let off = off | Flags::PENDING;
-            node.for_each_child(|child| {
-                EffectContext::set(contexts, child, Flags::NONE, off);
-                false
-            });
-        }
-        let mut turn_on = |node: Node, on: Flags| {
-            EffectContext::set(contexts, node, on, Flags::NONE);
-        };
-        if flags.intersects(Flags::PENDING_NEXT_FUNCTION_IS_EFFECT_THUNK)
-            && matches!(
-                node.kind(),
-                SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
-            )
-        {
-            turn_on(node.body(), Flags::IN_EFFECT_CONSTRUCTOR_THUNK);
-        } else if flags.intersects(Flags::PENDING_NEXT_OBJECT_TRY_PROPERTY_IS_EFFECT_THUNK)
-            && node.kind() == SyntaxKind::ObjectLiteralExpression
-        {
-            for property in node.properties().iter() {
-                if property.kind() == SyntaxKind::PropertyAssignment
-                    && property.name().text() == "try"
-                {
-                    turn_on(
-                        property.initializer(),
-                        Flags::PENDING_NEXT_FUNCTION_IS_EFFECT_THUNK,
-                    );
-                }
-            }
-        }
-        if node.kind() != SyntaxKind::CallExpression {
-            return;
-        }
-
-        let generator = match self.effect_gen_call(node) {
+        let generator = match self.effect_gen_call(call) {
             Some(call) => call.generator_function(),
             None => self
-                .effect_fn_call(node)
+                .effect_fn_call(call)
                 .map_or(Node::NIL, EffectFn::generator_function),
         };
-        let body = generator.body();
-        if body.is_some() {
-            let links = self.links();
-            let key = LinkKey::new(Topic::Generator, body, 0);
-            links.table.insert(key, generator.to_bits());
-            let contexts = &mut links.effect_context;
-            EffectContext::set(contexts, body, Flags::CAN_YIELD_EFFECT, Flags::NONE);
-        }
-        let argument = node.arguments().at(0);
-        if argument.is_nil() {
-            return;
-        }
-        let place = CONSTRUCTORS
-            .iter()
-            .position(|member| self.is_effect_api(node.expression(), member));
-        let on = match place {
-            None => Flags::NONE,
-            Some(0..4) => Flags::PENDING_NEXT_FUNCTION_IS_EFFECT_THUNK,
-            Some(_) => Flags::PENDING,
-        };
-        let contexts = &mut self.links().effect_context;
-        EffectContext::set(contexts, argument, on, Flags::NONE);
+        generator == function
     }
+
+    /// `function` is `f` in `Effect.sync(f)`, or in `Effect.try({ try: f })`.
+    fn is_effect_thunk(&mut self, function: Node) -> bool {
+        let value = wrapped(function);
+        let parent = value.parent();
+        if parent.kind() == SyntaxKind::PropertyAssignment {
+            let object = parent.parent();
+            return parent.initializer() == value
+                && object.kind() == SyntaxKind::ObjectLiteralExpression
+                && parent.name().text() == "try"
+                && self.is_taken_by(wrapped(object), &CONSTRUCTORS[4..]);
+        }
+        self.is_taken_by(value, &CONSTRUCTORS)
+    }
+
+    /// `value` is the first argument of a call of one of these.
+    fn is_taken_by(&mut self, value: Node, constructors: &[ExportMember]) -> bool {
+        let call = value.parent();
+        call.kind() == SyntaxKind::CallExpression
+            && call.arguments().at(0) == value
+            && self.is_one_of_effect(call.expression(), constructors)
+    }
+}
+
+/// The closest function that has `node` in its body. Nil when another part of a
+/// function, for example a parameter, is closer.
+fn function_with_body_around(mut node: Node) -> Node {
+    loop {
+        let parent = node.parent();
+        if parent.is_nil() {
+            return Node::NIL;
+        }
+        if is_function_like(parent) {
+            return if parent.body() == node {
+                parent
+            } else {
+                Node::NIL
+            };
+        }
+        node = parent;
+    }
+}
+
+/// `node`, or the outermost expression that is only `node` in parentheses, with
+/// `as`, `satisfies` or `!`.
+fn wrapped(mut node: Node) -> Node {
+    while matches!(
+        node.parent().kind(),
+        SyntaxKind::ParenthesizedExpression
+            | SyntaxKind::SatisfiesExpression
+            | SyntaxKind::AsExpression
+            | SyntaxKind::NonNullExpression
+            | SyntaxKind::TypeAssertionExpression
+    ) {
+        node = node.parent();
+    }
+    node
 }

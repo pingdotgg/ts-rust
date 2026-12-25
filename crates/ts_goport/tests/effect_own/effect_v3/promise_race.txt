@@ -1,0 +1,2 @@
+main.ts(4,42): warning TS377213: This Effect code races promises with `Promise.race`; the losing promises keep running and are not interrupted. effect(promiseRaceInEffect)
+main.ts(5,41): warning TS377212: This Effect code races promises with `Promise.any`; the losing promises keep running and are not interrupted. Use `Effect.raceAll` over Effect values instead. effect(promiseRaceInEffect)

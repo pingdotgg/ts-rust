@@ -241,6 +241,13 @@ pub struct GoProgram {
     pub(crate) checks_again: std::sync::atomic::AtomicBool,
     /// See `run_context`.
     pub(crate) run_context: goport_cell::once::OnceLock<crate::gostd::context::Context>,
+    /// The number of checkers, when the owner of the program chose one
+    /// (`program::set_checker_count`).
+    pub(crate) checker_count: goport_cell::once::OnceLock<usize>,
+    /// `program::set_checker_gate`.
+    pub(crate) checker_gate: goport_cell::once::OnceLock<crate::program::CheckerGate>,
+    /// Programs on other threads can have the files too (`SharedLoads`).
+    pub(crate) shares_files: bool,
 }
 
 impl GoProgram {

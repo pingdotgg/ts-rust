@@ -1,0 +1,384 @@
+Type errors of many kinds, each beside code that must stay quiet. `any`: what they report is only in expected/.
+
+//// type-assign-long-effect any server
+class Gone extends Schema.TaggedError<Gone>()("Gone", { id: Schema.String }) {}
+class Files extends Context.Service<Files, { readonly read: (path: string) => Effect.Effect<string, Gone> }>()("Files") {}
+declare const program: Effect.Effect<
+  ReadonlyArray<{ readonly id: string; readonly parts: ReadonlyMap<string, Option.Option<number>> }>,
+  Gone | Schema.SchemaError,
+  Files | Scope.Scope
+>;
+export const run: Effect.Effect<
+  ReadonlyArray<{ readonly id: string; readonly parts: ReadonlyMap<string, Option.Option<string>> }>,
+  Gone | Schema.SchemaError,
+  Files | Scope.Scope
+> = program;
+export const promise: Promise<number> = Effect.runPromise(Effect.scoped(program));
+//// type-assign-schema any contracts
+const Row = Schema.Struct({ id: Schema.String, at: Schema.optionalKey(Schema.Number), tags: Schema.Array(Schema.String) });
+export const missing: typeof Row.Type = { id: "a" };
+export const wrong: typeof Row.Type = { id: 1, tags: [2] };
+export const optional: typeof Row.Type = { id: "a", tags: [], at: undefined };
+export const codec: Schema.Codec<{ readonly id: number }> = Row;
+//// type-assign-basic any shared
+export const text: string = 1;
+export const union: "a" | "b" = "c";
+export const many: ReadonlyArray<number> = ["ä", 2];
+export const func: (value: string) => number = (value: number) => value;
+export const never: never = 1 as number;
+let last = 1;
+last = "b";
+export { last };
+//// type-missing-property any server
+interface Session {
+  readonly id: string;
+  readonly user: { readonly name: string };
+}
+declare const session: Session;
+export const all = [session.name, session.user.nmae, session["title"], Effect.sucess(1)];
+export const literal: Session = { id: "a", user: { name: "b", age: 1 } };
+export const partial: Session = { id: "a", user: {} };
+//// type-overload any server
+declare function open(path: string): string;
+declare function open(path: string, mode: number): number;
+export const all = [open(1), open("a", "b"), open(), open("a", 1, 2)];
+export const layer = Layer.effect(Effect.succeed(1), "b");
+export const piped = Effect.succeed(1).pipe(Effect.map((n: string) => n.length));
+//// type-implicit-any any shared
+export function plain(value) {
+  return value;
+}
+export const arrow = (a, { b }, ...c) => [a, b, c];
+let open;
+export const read = () => open;
+export const list = [];
+export const index = ({ a: 1 } as { readonly a: number })["b" as string];
+export const self = self;
+//// type-expect-error any server
+// @ts-expect-error
+export const fine: number = 1;
+// @ts-expect-error a real one
+export const used: number = "a";
+// @ts-ignore
+export const ignored: number = "b";
+/* @ts-expect-error in a block comment */
+export const block = Effect.succeed(1);
+export const last = 1; // @ts-expect-error at the end of a line
+//// type-nocheck any shared
+// @ts-nocheck
+export const wrong: number = "a";
+Effect.log("floating in a file without a check");
+//// type-syntax-brace any server
+export const open = Effect.gen(function* () {
+  yield* Effect.log("a");
+export const after: number = "b";
+//// type-syntax-token any shared
+export const list = [1, 2;
+export const at = 1 +;
+const = 2;
+Effect.log("after a syntax error");
+//// type-syntax-text any web.tsx
+export const View = () => (
+  <div>
+    <p>open</b>
+  </div>
+);
+export const text = "not closed;
+export const template = `${1`;
+//// type-syntax-modern any shared
+export class Box {
+  #a = 1;
+  #a = 2;
+  constructor();
+  async constructor() {}
+}
+export const wait = () => await Promise.resolve(1);
+export const all = { a: 1, a: 2 };
+label: for (;;) { continue missing; }
+//// type-jsx-props any web.tsx
+import type { ReactNode } from "react";
+declare const Button: (props: { readonly kind: "a" | "b"; readonly onPress?: () => void; readonly children: ReactNode }) => ReactNode;
+export const all = [
+  <Button kind="c">x</Button>,
+  <Button>x</Button>,
+  <Button kind="a" />,
+  <Button kind="a" size={1}>x</Button>,
+  <Button kind="a" onPress={(value: string) => value}>x</Button>,
+  <Button kind="a" onPress={undefined}>x</Button>,
+  <Missing />,
+  <unknown-tag />,
+  <div className={1} onClick="a" hiden />,
+  <Button {...{ kind: 1 }}>x</Button>,
+];
+//// type-jsx-hooks any web.tsx
+import { useState, useMemo, type FC } from "react";
+export const View: FC<{ readonly id: string }> = ({ id, name }) => {
+  const [count, setCount] = useState<number>("a");
+  const total = useMemo(() => count.length, [count]);
+  setCount((old) => `${old}`);
+  return { id, total };
+};
+//// type-erasable-only any server
+export enum Mode {
+  Off,
+}
+export namespace Box {
+  export const a = 1;
+}
+export class Row {
+  constructor(private readonly id: string) {}
+}
+import fs = require("node:fs");
+export const text = <string>fs.sep;
+//// type-verbatim-imports any shared
+import { Effect as EffectType } from "effect/Effect";
+import { Layer } from "effect/Layer";
+import type { Option as OptionValue } from "effect";
+export const one: EffectType<number> = 1 as never;
+export const two: Layer<never> = 1 as never;
+export const three = OptionValue.none();
+export { Effect } from "effect/Effect";
+//// type-isolated any shared
+export { type Missing, nothing } from "./type-assign-basic.any1.ts";
+export { text } from "./type-assign-basic.any1.ts";
+declare const enum Kind {
+  A = 1,
+}
+export const kind = Kind.A;
+//// type-exact-optional any shared
+interface Options {
+  readonly port?: number;
+  readonly host?: string | undefined;
+}
+declare const port: number | undefined;
+export const all: ReadonlyArray<Options> = [{ port }, { port: undefined }, { host: undefined }, { ...{ port } }];
+export const required: Required<Options> = { port, host: undefined };
+//// type-unchecked-index any server
+declare const list: ReadonlyArray<string>;
+declare const map: Record<string, { readonly a: number }>;
+export const first: string = list[0];
+export const deep = map["a"].a + list[1].length;
+export const [head]: readonly [string] = list;
+for (const at of [0]) list[at].trim();
+//// type-strict-null any shared
+declare const maybe: { readonly run?: () => { readonly n: number | null } } | undefined;
+export const n = maybe.run().n + 1;
+export const sure = maybe!.run!().n.toFixed();
+export const find = (list: ReadonlyArray<string>): string => list.find((item) => item === "a");
+//// type-override any server
+class Base {
+  run(): number {
+    return 1;
+  }
+  readonly name: string = "base";
+}
+export class Child extends Base {
+  run(): number {
+    return 2;
+  }
+  override missing() {}
+  override readonly name: number = 1;
+}
+export abstract class Shape {
+  abstract area(): number;
+}
+export class Square extends Shape {}
+export const shape = new Shape();
+export class Store implements Iterable<number> {}
+//// type-class-members any shared
+export class Box {
+  private readonly a = 1;
+  protected b: string;
+  static #c = 1;
+  readonly d: number;
+  read(this: Box) {
+    this.a = 2;
+    return this.e;
+  }
+}
+declare const box: Box;
+export const all = [box.a, box.b, box.d, new Box(1), Box.read(), box.read.call(1)];
+//// type-imports any server
+import { missing } from "../../../../packages/shared/src/lint-seeds/type-assign-basic.any1.ts";
+import * as Nope from "./no-such-file.ts";
+import nothing from "effect/Effect";
+import { text } from "../../../../packages/shared/src/lint-seeds/type-assign-basic.any1.ts";
+import data from "../../package.json";
+import extless from "../config";
+export const all = [missing, Nope, nothing, text.toFixed(), data, extless];
+//// type-package-imports any web
+import { nope } from "@t3tools/contracts/baseSchemas";
+import { projectMonograms } from "@t3tools/shared/projectMonogram";
+import { also } from "no-such-package";
+import "no-such-side-effect.css";
+import value from "~/no-such-alias";
+export const all = [nope, also, value, projectMonograms];
+//// type-generics any shared
+declare const get: <T extends { readonly id: string }, K extends keyof T>(value: T, key: K) => T[K];
+export const all = [get({ id: 1 }, "id"), get({ id: "a" }, "name"), get<string>("a")];
+export type Wrong = Array<string, number>;
+export type Bad<T> = T extends string ? T["length"]["nope"] : never;
+export type Deep<T> = { readonly [K in keyof T]: Deep<T[K]> }["a"];
+export const pick = <T,>(value: T): T => ({ ...value, a: 1 });
+//// type-control-flow any server
+export const missing = (kind: "a" | "b"): number => {
+  if (kind === "a") return 1;
+};
+export const never = (kind: "a" | "b") => {
+  if (kind === "c") return 1;
+  switch (kind) {
+    case "d":
+      return 2;
+    default:
+      return 3;
+  }
+};
+export const used = () => {
+  const before = later;
+  const later: number;
+  let open: number;
+  return [before, open];
+};
+const fixed = 1;
+fixed = 2;
+//// type-calls any shared
+declare const maybe: (() => void) | undefined;
+declare const obj: { readonly a: number };
+export const all = [maybe(), obj(), new obj(), "a"(), obj.a(), 1 + {}, obj < 1, "a" * 2, 1n + 1, !obj.a.b];
+if (maybe) {
+  void 0;
+}
+export const tagged = obj`a`;
+//// type-async any server
+export const wrong = async (): number => 1;
+export const inside = () => {
+  for await (const item of [1]) void item;
+};
+export const loop = async () => {
+  for (const item of { a: 1 }) void item;
+  const [a] = { b: 1 };
+  return a;
+};
+export function* numbers(): Generator<string> {
+  yield 1;
+}
+//// type-duplicate any contracts
+export interface Row {
+  readonly a: string;
+  readonly a: number;
+}
+export type Row2 = string;
+export type Row2 = number;
+export const same = 1;
+export const same = 2;
+export class Circular extends Circular {}
+export type Loop = Loop | string;
+export default 1;
+export default 2;
+//// type-suggestion-names any shared
+declare const session: { readonly userName: string; readonly startedAt: Date };
+export const all = [session.username, sesion, Mth.max(1, 2), session.startedAt.toIsoString()];
+export const obj: { readonly userName: string } = { username: "a" };
+//// type-lib-missing any server
+export const all = [document.title, window.location, new HTMLElement(), localStorage];
+export const node = [process.version, Buffer.from("a"), __dirname];
+//// type-lib-old any web
+export const all = [new Map([["a", 1]]).getOrInsert("b", 2), [1].values().map((n) => n), Iterator.from([1])];
+//// type-effect-gen any server
+class Port extends Context.Service<Port, { readonly value: number }>()("t3/lint-seeds/Port") {}
+export const run = Effect.gen(function* () {
+  const port = yield* Port;
+  const wrong: string = port.value;
+  const missing = yield* Port.value;
+  yield* 1;
+  return wrong + missing + port.nope;
+});
+export const typed: Effect.Effect<string, never, Port> = Effect.gen(function* () {
+  const port = yield* Port;
+  return port.value;
+});
+export const fn: (id: string) => Effect.Effect<void> = Effect.fn("fn")(function* (id: number) {
+  yield* Effect.log(id);
+});
+//// type-effect-layer any client
+class A extends Context.Service<A, { readonly a: number }>()("t3/lint-seeds/A") {}
+class B extends Context.Service<B, { readonly b: string }>()("t3/lint-seeds/B") {}
+export const live = Layer.succeed(A, { a: "1" });
+export const extra = Layer.succeed(A, { a: 1, b: 2 });
+export const fromB = Layer.effect(A, Effect.map(B, ({ b }) => ({ a: b })));
+export const all: Layer.Layer<A | B> = Layer.mergeAll(live, extra);
+export const provided = Effect.provideService(A, B, { a: 1 });
+//// type-effect-match any shared
+class Late extends Schema.TaggedError<Late>()("Late", {}) {}
+declare const run: Effect.Effect<number, Late>;
+export const wrongTag = run.pipe(Effect.catchTag("Lat", () => Effect.succeed(1)));
+export const wrongTags = Effect.catchTags(run, { Late: () => 1, Early: () => Effect.succeed(1) });
+export const wrongMatch = Effect.match(run, { onFailure: (error) => error.nope });
+export const option: Option.Option<string> = Option.some(1);
+//// type-decorators any web
+const mark = (value: string) => value;
+@mark
+export class Row {
+  @mark id = 1;
+  @missing name = 2;
+}
+//// type-satisfies any shared
+interface Theme {
+  readonly name: string;
+  readonly colors: Record<string, `#${string}`>;
+}
+export const theme = { name: "a", colors: { red: "red", blue: "#00f" }, extra: 1 } satisfies Theme;
+export const constant = { a: 1 } as const satisfies { a: string };
+export const cast = "a" as number;
+export const twice = "a" as unknown as number;
+//// type-unions any contracts
+type Event = { readonly type: "open"; readonly id: string } | { readonly type: "close"; readonly code: number };
+export const read = (event: Event) => event.id;
+export const make = (): Event => ({ type: "open", code: 1 });
+export const all: ReadonlyArray<Event> = [{ type: "gone" }, { type: "close", code: "1" }, {}];
+export const exhaustive = (event: Event): string => {
+  switch (event.type) {
+    case "open":
+      return event.id;
+    default: {
+      const rest: never = event;
+      return rest;
+    }
+  }
+};
+//// type-readonly any shared
+declare const list: ReadonlyArray<string>;
+declare const row: { readonly a: number; readonly b: { c: number } };
+list.push("a");
+list[0] = "b";
+row.a = 1;
+row.b.c = 2;
+delete row.b;
+export const mutable: Array<string> = list;
+export const config = Object.freeze({ a: 1 });
+config.a = 2;
+//// type-declaration any shared.d.ts
+export declare const a: number;
+export const b = 1;
+export declare const c: Missing;
+//// type-commonjs any server.cts
+import type { Effect } from "effect/Effect";
+const path = require("node:path");
+export const wrong: number = path.sep as string;
+export type Run = Effect<number>;
+export const meta = import.meta.url;
+//// type-javascript any web.mjs
+// Not in the program of apps/web: the inferred program, where a .js file has no check but still has its syntax errors.
+/** @type {number} */
+export const wrong = "a";
+export const typed = (value: string) => value;
+//// type-javascript any server.mjs
+export const list = [1, 2;
+//// type-multibyte any web.tsx
+export const View = () => <p title={1}>{"äöü 🚀 日本"}</p>; export const after: number = "🚀"; export const é: string = 1;
+//// type-deep any server
+type Tree<T> = { readonly value: T; readonly left?: Tree<T>; readonly right?: Tree<T> };
+declare const a: Tree<{ readonly items: ReadonlyArray<{ readonly at: Date; readonly run: (n: number) => string }> }>;
+export const b: Tree<{ readonly items: ReadonlyArray<{ readonly at: Date; readonly run: (n: string) => string }> }> = a;
+export type Count<N extends number, T extends ReadonlyArray<1> = []> = T["length"] extends N ? T : Count<N, [...T, 1]>;
+export type TooDeep = Count<5000>;

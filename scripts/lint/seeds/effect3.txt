@@ -1,0 +1,201 @@
+The 4 rules for Effect 3, and duplicate-package. T3 Code has Effect 4, where these 4 rules never report. So they run in a
+program of their own, with a small `effect` package that only has the types that the rules look at (we wrote it).
+
+//// file packages/shared/lint-seeds-effect3/tsconfig.json
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "types": [] },
+  "include": ["*.ts"]
+}
+//// file packages/shared/lint-seeds-effect3/node_modules/effect/package.json
+{
+  "name": "effect",
+  "version": "3.19.0",
+  "type": "module",
+  "exports": { "./*": { "types": "./*.d.ts" } }
+}
+//// file packages/shared/lint-seeds-effect3/node_modules/effect/Effect.d.ts
+import type { Tag } from "./Context.js";
+import type { Layer } from "./Layer.js";
+import type { Pipeable } from "./Pipeable.js";
+import type { Scope } from "./Scope.js";
+export declare const EffectTypeId: unique symbol;
+export interface Effect<out A, out E = never, out R = never> extends Pipeable {
+  readonly [EffectTypeId]: { readonly _A: (_: never) => A; readonly _E: (_: never) => E; readonly _R: (_: never) => R };
+  [Symbol.iterator](): Generator<Effect<A, E, R>, A>;
+}
+export declare const succeed: <A>(value: A) => Effect<A>;
+export declare const addFinalizer: (finalizer: () => Effect<unknown>) => Effect<void, never, Scope>;
+export declare const gen: <Eff extends Effect<any, any, any>, A>(
+  f: () => Generator<Eff, A, never>,
+) => Effect<
+  A,
+  [Eff] extends [never] ? never : Eff extends Effect<any, infer E, any> ? E : never,
+  [Eff] extends [never] ? never : Eff extends Effect<any, any, infer R> ? R : never
+>;
+type Need<Options> = Options extends { readonly effect: Effect<any, any, infer R> } ? R : never;
+type Shape<Options> = Options extends { readonly effect: Effect<infer A, any, any> }
+  ? A
+  : Options extends { readonly succeed: infer A }
+    ? A
+    : Options extends { readonly sync: () => infer A }
+      ? A
+      : never;
+export declare const Service: <Self>() => <const Key extends string, const Options>(
+  key: Key,
+  options: Options,
+) => Tag<Self, Shape<Options>> & {
+  new (): Shape<Options> extends object ? Shape<Options> : {};
+  readonly Default: Layer<Self, never, Need<Options>>;
+  readonly DefaultWithoutDependencies: Layer<Self, never, Need<Options>>;
+};
+//// file packages/shared/lint-seeds-effect3/node_modules/effect/Pipeable.d.ts
+export interface Pipeable {
+  pipe<A>(this: A): A;
+  pipe<A, B>(this: A, ab: (_: A) => B): B;
+  pipe<A, B, C>(this: A, ab: (_: A) => B, bc: (_: B) => C): C;
+}
+//// file packages/shared/lint-seeds-effect3/node_modules/effect/Scope.d.ts
+import type { Pipeable } from "./Pipeable.js";
+export declare const ScopeTypeId: unique symbol;
+export declare const CloseableScopeTypeId: unique symbol;
+export interface Scope extends Pipeable {
+  readonly [ScopeTypeId]: typeof ScopeTypeId;
+  readonly strategy: "sequential";
+}
+//// file packages/shared/lint-seeds-effect3/node_modules/effect/Context.d.ts
+import type { Effect } from "./Effect.js";
+export declare const TagTypeId: unique symbol;
+export interface Tag<in out Id, in out Value> extends Effect<Value, never, Id> {
+  readonly [TagTypeId]: { readonly _Service: (_: Value) => Value; readonly _Identifier: (_: Id) => Id };
+  readonly key: string;
+}
+export interface TagClass<Self, Id, Value> extends Tag<Self, Value> {
+  new (_: never): { readonly key: Id };
+}
+export declare const Tag: <const Id extends string>(id: Id) => <Self, Shape>() => TagClass<Self, Id, Shape>;
+//// file packages/shared/lint-seeds-effect3/node_modules/effect/Layer.d.ts
+import type { Tag } from "./Context.js";
+import type { Effect } from "./Effect.js";
+import type { Pipeable } from "./Pipeable.js";
+import type { Scope } from "./Scope.js";
+export declare const LayerTypeId: unique symbol;
+export interface Layer<in ROut, out E = never, out RIn = never> extends Pipeable {
+  readonly [LayerTypeId]: {
+    readonly _ROut: (_: ROut) => void;
+    readonly _E: (_: never) => E;
+    readonly _RIn: (_: never) => RIn;
+  };
+}
+export declare const effect: {
+  <I, S>(tag: Tag<I, S>): <E, R>(effect: Effect<NoInfer<S>, E, R>) => Layer<I, E, R>;
+  <I, S, E, R>(tag: Tag<I, S>, effect: Effect<NoInfer<S>, E, R>): Layer<I, E, R>;
+};
+export declare const scoped: {
+  <I, S>(tag: Tag<I, S>): <E, R>(effect: Effect<NoInfer<S>, E, R>) => Layer<I, E, Exclude<R, Scope>>;
+  <I, S, E, R>(tag: Tag<I, S>, effect: Effect<NoInfer<S>, E, R>): Layer<I, E, Exclude<R, Scope>>;
+};
+
+//// generic-effect-services bad @effect3
+export class Box<_A> extends Effect.Service<Box<any>>()("Box", { succeed: { open: true } }) {}
+//// generic-effect-services bad @effect3
+export class Store<A> extends Context.Tag("Store")<Store<any>, { readonly all: ReadonlyArray<string> }>() {
+  declare readonly phantom: A;
+}
+//// generic-effect-services ok @effect3
+export class Store extends Context.Tag("Store")<Store, { readonly all: ReadonlyArray<string> }>() {}
+export class Plain<A> {
+  declare readonly value: A;
+}
+
+//// missing-effect-service-dependency bad @effect3
+class Db extends Effect.Service<Db>()("Db", { succeed: { open: true } }) {}
+export class Repo extends Effect.Service<Repo>()("Repo", {
+  effect: Effect.gen(function* () {
+    const db = yield* Db;
+    return { open: db.open };
+  }),
+}) {}
+//// missing-effect-service-dependency bad @effect3
+class Db extends Effect.Service<Db>()("Db", { succeed: { open: true } }) {}
+class Net extends Effect.Service<Net>()("Net", { succeed: { up: true } }) {}
+export class Repo extends Effect.Service<Repo>()("Repo", {
+  effect: Effect.gen(function* () {
+    const db = yield* Db;
+    const net = yield* Net;
+    return { ready: [db.open, net.up] };
+  }),
+  dependencies: [Db.Default],
+}) {}
+//// missing-effect-service-dependency ok @effect3
+class Db extends Effect.Service<Db>()("Db", { succeed: { open: true } }) {}
+export class Repo extends Effect.Service<Repo>()("Repo", {
+  effect: Effect.gen(function* () {
+    const db = yield* Db;
+    return { open: db.open };
+  }),
+  dependencies: [Db.Default],
+}) {}
+
+//// non-object-effect-service-type bad @effect3
+export class Name extends Effect.Service<Name>()("Name", { succeed: "t3" as string }) {}
+//// non-object-effect-service-type bad @effect3
+export class Port extends Effect.Service<Port>()("Port", { sync: () => 3773 }) {}
+export class Flag extends Effect.Service<Flag>()("Flag", { effect: Effect.succeed(true) }) {}
+//// non-object-effect-service-type ok @effect3
+export class Name extends Effect.Service<Name>()("Name", { succeed: { value: "t3" } }) {}
+
+//// scope-in-layer-effect bad @effect3
+class Cache extends Context.Tag("Cache")<Cache, { readonly ok: true }>() {}
+export const live = Layer.effect(
+  Cache,
+  Effect.gen(function* () {
+    yield* Effect.addFinalizer(() => Effect.succeed(1));
+    return { ok: true as const };
+  }),
+);
+//// scope-in-layer-effect bad @effect3
+export class Cache extends Effect.Service<Cache>()("Cache", {
+  effect: Effect.gen(function* () {
+    yield* Effect.addFinalizer(() => Effect.succeed(1));
+    return { ok: true };
+  }),
+}) {}
+//// scope-in-layer-effect ok @effect3
+class Cache extends Context.Tag("Cache")<Cache, { readonly ok: true }>() {}
+export const live = Layer.scoped(
+  Cache,
+  Effect.gen(function* () {
+    yield* Effect.addFinalizer(() => Effect.succeed(1));
+    return { ok: true as const };
+  }),
+);
+
+//// file packages/shared/lint-seeds-twice/tsconfig.json
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "types": [] },
+  "include": ["*.ts"]
+}
+//// file packages/shared/lint-seeds-twice/node_modules/effect-ext/package.json
+{ "name": "effect-ext", "version": "1.0.0", "type": "module", "types": "./index.d.ts", "peerDependencies": { "effect": "^4.0.0" } }
+//// file packages/shared/lint-seeds-twice/node_modules/effect-ext/index.d.ts
+export declare const one: number;
+//// file packages/shared/lint-seeds-twice/node_modules/user/package.json
+{ "name": "user", "version": "1.0.0", "type": "module", "types": "./index.d.ts" }
+//// file packages/shared/lint-seeds-twice/node_modules/user/index.d.ts
+export { two } from "effect-ext";
+//// file packages/shared/lint-seeds-twice/node_modules/user/node_modules/effect-ext/package.json
+{ "name": "effect-ext", "version": "2.1.0", "type": "module", "types": "./index.d.ts", "peerDependencies": { "effect": "^4.0.0" } }
+//// file packages/shared/lint-seeds-twice/node_modules/user/node_modules/effect-ext/index.d.ts
+export declare const two: number;
+
+//// duplicate-package bad @twice
+import { one } from "effect-ext";
+import { two } from "user";
+export const sum = Effect.sync(() => one + two);
+//// duplicate-package bad @twice
+// Each file of the program has the report.
+export const other = 1;
+//// duplicate-package ok shared
+export const one = Effect.sync(() => Math.max(1, 2));

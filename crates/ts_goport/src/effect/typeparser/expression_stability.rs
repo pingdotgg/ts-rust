@@ -31,6 +31,34 @@ impl TypeParser<'_> {
             | SyntaxKind::NullKeyword => {
                 return true;
             }
+            // `-1` and `-1n`, and no other operator.
+            SyntaxKind::PrefixUnaryExpression => {
+                return expression.operator() == SyntaxKind::MinusToken
+                    && matches!(
+                        expression.operand().kind(),
+                        SyntaxKind::NumericLiteral | SyntaxKind::BigIntLiteral
+                    );
+            }
+            // Nothing can assign a member of an enum. The object must be the enum
+            // itself.
+            SyntaxKind::PropertyAccessExpression => {
+                let object = expression.expression();
+                if !is_entity_name_expression(object) {
+                    return false;
+                }
+                let owner = self.get_symbol_at_location(object);
+                let member = self.get_symbol_at_location(expression.name());
+                if owner.is_nil()
+                    || member.is_nil()
+                    || !owner.flags().intersects(SymbolFlags::ENUM)
+                    || !member.flags().intersects(SymbolFlags::ENUM_MEMBER)
+                {
+                    return false;
+                }
+                let declaration = member.value_declaration();
+                return declaration.kind() == SyntaxKind::EnumMember
+                    && self.is_declared_before(declaration.parent(), location);
+            }
             SyntaxKind::Identifier => {
                 let symbol = self.get_symbol_at_location(expression);
                 if expression.text() == "undefined" {
@@ -42,41 +70,31 @@ impl TypeParser<'_> {
                                 None,
                             );
                 }
-                if symbol.is_nil() {
+                if symbol.is_nil() || !self.checker.is_constant_variable(symbol) {
                     return false;
                 }
-                let value_declaration = symbol.value_declaration();
-                if value_declaration.is_nil()
-                    || value_declaration.kind() != SyntaxKind::VariableDeclaration
-                {
-                    return false;
-                }
-
-                if value_declaration.initializer().is_nil()
-                    || value_declaration.parent().is_nil()
-                    || value_declaration.parent().kind() != SyntaxKind::VariableDeclarationList
-                {
-                    return false;
-                }
-                if !value_declaration
-                    .parent()
-                    .flags()
-                    .intersects(NodeFlags::CONST)
-                    || get_source_file_of_node(value_declaration)
-                        != get_source_file_of_node(location)
-                {
-                    return false;
-                }
-
-                // Symbol resolution already proves the declaration is visible here. A
-                // const's value is stable across nested lexical scopes as long as its
-                // initializer occurs before the use; the same-container restriction would
-                // incorrectly reject module constants referenced inside a function.
-                return value_declaration.initializer().end() <= location.pos();
+                let declaration = symbol.value_declaration();
+                // `declare const` has no initializer, but nothing can assign it.
+                return declaration.kind() == SyntaxKind::VariableDeclaration
+                    && (declaration.initializer().is_some()
+                        || declaration.flags().intersects(NodeFlags::AMBIENT))
+                    && self.is_declared_before(declaration, location);
             }
             _ => {}
         }
 
         false
+    }
+
+    /// The value of `declaration` is there when `location` runs. The checker alone
+    /// also takes a later declaration for a use in the body of a function.
+    // Go: typeparser/expression_stability.go isDeclaredBeforeLocation
+    fn is_declared_before(&mut self, declaration: Node, location: Node) -> bool {
+        declaration.is_some()
+            && get_source_file_of_node(declaration) == get_source_file_of_node(location)
+            && declaration.end() <= location.pos()
+            && self
+                .checker
+                .is_block_scoped_name_declared_before_use(declaration, location)
     }
 }

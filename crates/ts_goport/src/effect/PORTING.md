@@ -8,6 +8,10 @@ history; its HEAD is not the tag, so read files with
 `git show 47cb1ed7:<path>` or from a checkout at the tag). Go package
 `internal/X` becomes `crate::effect::X`.
 
+The rules and the type parser move to `@effect/tsgo@0.76.2`
+(`5902600c2d7c690d3f5ff095236a9639d0bc93ce`), whose TypeScript is our own pin.
+See "The move to 0.76.2".
+
 The port gives the same diagnostics as Go: the same text, order and place,
 and the same quick fixes and refactors. It asks the checker for the same types
 in the same order where that can change an output. It does not copy the Go code
@@ -47,6 +51,12 @@ and "Types" sections and follow them. This file adds the Effect rules.
   TS6133 that plain tsgo gives.
 - A standalone API process runs no rules unless `TSGO_EFFECT_API=1`
   (`rulerunner::enabled_options`).
+- A lint request (`tsgo --lint headless`, `src/lint`) names the rules that it
+  wants, so `rulerunner::run_for_lint` has a list in place of the severities of
+  the config (`internal/etsoxlintrunner`, `RunRule`). It runs after the check
+  of the file has given its errors, and its findings do not go to the checker.
+  The hook of patch 002 runs too, as in `tsrs --lint`: with `diagnostics` on in
+  the plugin, the errors of the check have the findings of the config.
 - Patch 031 (`stability-tag-fast-path`) adds a scanner token flag and a
   parser node flag (`NodeFlagsPossiblyContainsStabilityTag`, 1<<29) set when
   a JSDoc comment in a node's leading trivia has `@stability`. The port does
@@ -83,11 +93,64 @@ and "Types" sections and follow them. This file adds the Effect rules.
   const a = 1` with `export { a }`, or two names that change places in
   `export { a as b, b as a }`. Go does not end there (`ResolveAliasedSymbol`).
   The port stops after 100 steps, at one of these names.
-- `allOfMapToForEach` with `pipe(effects, Effect.all, Effect.all)`: Go panics,
-  the port does not.
+- `allOfMapToForEach` with `Effect.all` after a step that is no call, such as
+  `pipe(effects, Effect.all, Effect.all)`: Go panics, the port does not.
 - `leakingRequirements` names one service. When a requirement is `any`, Go
   names another one from run to run, because it goes over a map. The port
   names the first one.
+
+## The move to 0.76.2
+
+The rules that T3 Code has on follow 0.76.2, in lint mode and in tsc mode, and so
+does what its editor shows: hover, document symbols, completions and refactors. The
+API stability rules and the code fixes stay at 0.51.1, and `etscore::EFFECT_VERSION`
+says so in build info.
+
+- The messages are the ones of 0.76.2, for all of its rules
+  (`data/effect/README.md`).
+- 13 of its rules are not here: `rules/mod.rs` names them at `ALL`. A lint request
+  for one of them gives an error frame, as for a name that no rule has.
+- The rules on relation errors (`missingEffectError`, `missingEffectContext`,
+  `missingLayerContext`): Go clears the relation errors of a file when its check
+  starts. So it loses the ones that the check of another file has found there
+  before. A lint checks the files by name, so there this is common, and the lint
+  keeps them (`check_source_file_once`). Go and tsrs check an import before the file
+  that has it, so they lose fewer of them: `a.ts` when it and `b.ts` import each
+  other.
+- A finding on a relation error of `x satisfies T` comes more than one time in a
+  lint, as from tsrs. How often depends on how many rules ask for the type.
+- An edit names a module as the file reaches it: `find_module_reference` gives
+  `Effect`, or `X.Effect` for `import * as X from "effect"`. `path` and `type_path`
+  (`ls/rewriter.rs`) make the nodes of it, and `is_reference` compares a node.
+- Not here, as no config of T3 Code can show it. The code fixes of the new rules and the
+  changes of the old fixes: `"diagnostics": false` gives no error to fix. The option
+  `brandedSchemaClasses`: a schema class of Effect 4 always gets a brand. Barrels that an
+  index file names (`internal/importstyle`): `barrelImportPackages` works as in 0.51.1.
+  The completion of `// @effect-diagnostics` names the rules that are here.
+- With `"diagnostics": false` a check does nothing for the plugin
+  (`rulerunner::has_rules_after_check`).
+- With `diagnostics` on in an editor, a text with syntax errors can have a few errors
+  more than in Go. Go reads the types that the check has made
+  (`typeparser/checked_expression_types.go`); here a rule asks the checker again.
+- An override can set `namespaceImportPackages` and `topLevelNamedReexports`, for
+  `preferNamespaceImport`. The auto imports read only the ones of the root, and
+  no rule here reads the other two options on imports.
+- `get_symbol_at_location` is nil for `x.a` in `delete x.a`, as in Go: see "TS2790
+  with the stability rules".
+- `effectSucceedWithVoid` and `effectSucceedWithUndefined` have a code fix for
+  `Effect.succeed(undefined)`, and none for a step of a `pipe`. The other new
+  rules have no code fix.
+
+To compare with the reference: its npm package has the Go compiler for our
+TypeScript pin (`@effect/tsgo-linux-x64`, `artifacts/typescript/<version>/tsc`).
+`scripts/effect/reference-cases.mjs --rules a,b` compares the messages of single
+rules in all cases of Effect-TS/tsgo. With `--error a,b` these rules are on in each
+case, also the ones that are off by default. `scripts/lint/effect_cases.py` does the
+same in lint form, against the tsrs that T3 Code runs. `scripts/effect/corpus.py` compares all
+rules of T3 Code on the sources of Effect and alchemy. Our own cases are in
+`tests/effect_own/<suite>/<name>.ts` (`own_cases` in `tests/effect_cases.rs`
+writes the outputs with the reference), and `tests/effect_syntax.rs` asks the
+type parser directly.
 
 ## Go shim -> Rust
 
@@ -142,27 +205,49 @@ function that takes `tp` and maybe `c` takes only `tp` here: the checker is
   one table maps a `LinkKey` (a `Topic`, what it is about, and one more thing) to
   one number: `tp.kept(LinkKey::new(Topic::X, id, within), &mut |tp| ..)`, or
   `tp.kept_some(..)` when there can be no answer. The answers for nearly each node
-  of a file (its type, its symbol, its Effect context) are in node tables.
+  of a file (its type, its symbol) are in node tables.
+- **Types of nodes** (`get_type_at_location.rs`). In a lint the check of a file keeps
+  the type of each expression, and the rules get that one (`checker/checked_types.rs`,
+  Go `checked_expression_types.go`). In tsc mode the checker checks it again. So ask
+  the type parser and not the checker for the type of a node.
 - **Modules** (`modules.rs`). A `Module` is known by what it exports. `tp.is_effect_api(node,
   member!("map"))` asks if `node` is `Effect.map` by any name; `is_layer_api`,
   `is_schema_api` and so on do the same for the other modules. `member!` makes a
-  static name that keeps its id.
+  static name that keeps its id. For a node that no module knows, each of them is one
+  read. A new `Module` also goes into `MODULES`.
+- **Context** (`effect_context.rs`). `tp.get_effect_context_flags(node)` says if `node`
+  is in Effect code. The flags are the ones of the function around it, so the
+  question goes up the tree. Ask it last.
+- **Traits** (`type_traits.rs`). `tp.file_has(sf, trait)` says if a node of the file has
+  a type with a `TypeTraits`, such as an Effect with an untyped error. In a lint one
+  walk finds them all. In tsc mode the answer is always yes, because there the walk
+  would make types.
 - **Types of Effect** (`effect_types.rs`). `EffectKind` lists what a type can be,
   with one function `type_of_kind`. `tp.effect_type(t)` gives `Effect { a, e, r }`,
   `tp.layer_type(t)`, `tp.stream_type(t)` and the others do the same.
 - **Classes** (`class_parent.rs`). `tp.class_parent(class, &CONTEXT_SERVICE)` finds
   the parts of `class A extends Context.Service<A>()("A")`. A new maker is one
-  static `ClassMaker`.
+  static `ClassMaker`. It also takes a class without a name: Go does not for the
+  Schema makers, so a rule on them tests the name.
 - **Flows** (`piping_flow.rs`). A `PipingFlow` is a start and `Step`s: one step is
   one function that a value goes through, in `pipe(..)`, `x.pipe(..)`, a call, or
   a call with the data first. `tp.step_calls(step, 1, member!("map"))` asks what a
   step calls.
+  The flows are the ones of 0.76.2, and `tests/effect_pipings.rs` compares them
+  with Go in all Effect 4 cases.
 - **Node lists** (`node_order.rs`). A file is walked once. `nodes_of` gives its
   nodes of some kinds in the order of Go `ForEachChild`, `nodes_popped` in the
   order of a Go walk with a stack. A walk of a small part of a file uses
   `for_each_child`.
 - `syntax.rs` has the short questions on syntax that many rules ask, and
-  `helpers.rs` the texts and the safe forms of checker calls.
+  `helpers.rs` the texts and the safe forms of checker calls. In `syntax.rs`:
+  `references_to_symbol` (Go `ReferencesToSymbol`), `uses_function_own_bindings`,
+  `type_equivalent_node`, `can_ignore_parameters` (Go
+  `isIgnorableMapParameterList`), `unwrap_typed_expression` (Go
+  `UnwrapZeroDurationExpression`).
+- `returning_dispatch.rs` has functions that only select what they return, and
+  the tests on `_tag` (`parse_tag_match`), `native_array.rs` the methods of arrays,
+  `import_style.rs` the names of packages and index files.
 
 ## Rules shape
 
@@ -174,10 +259,21 @@ node, one step or one file:
 - `Nodes(kinds, f)`: each node of these kinds, in the order of Go `ForEachChild`.
 - `Popped(kinds, f)`: the same for a Go walk with a stack.
 - `Outermost(kinds, f)`: as `Popped`, but not inside a node for which `f` gave true.
-- `Steps(f)`: each step of the flows.
-- `Innermost { .. }`: from the inside to the outside; a find hides the nodes
-  around it.
+- `Calls(f)`: each call whose function comes from a package with a `Module`, such as
+  `Effect.map(..)`. `PoppedCalls(f)` in the order of `Popped`. A rule that first asks
+  `is_effect_api(call.expression(), ..)` or the same for another module needs no other
+  call.
+- `Steps(f)`: each step of the flows whose function comes from such a package.
+- `AllSteps(f)`: each step, for a rule on other functions, such as `Promise.all`.
+- `Innermost { wanted, .. }`: from the inside to the outside; a find hides the nodes
+  around it. Only for a file where a type has the `wanted` trait.
+- `FileWith(wanted, f)`: once for such a file.
 - `File(f)`: once for a file, for what does not fit.
+
+A debug build also runs a rule on the calls, the steps and the files that `Calls`,
+`Steps`, `Innermost` and `FileWith` leave out, and stops when it finds something. So
+after a change there, run a lint of T3 Code and of the Effect cases with
+`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`.
 
 The runner has the loops. `rules::ALL` has the order of Go `rules.All`, and each
 rule runs alone on a file, one after the other: do not mix them, as the order of
@@ -191,7 +287,9 @@ the type queries can change what the checker says.
 - Rules that differ only in names are rows of one table with one body:
   `globals.rs` (the globals and new promises), `module_imports.rs`,
   `schema_sync.rs`, `effect_catch.rs`, `effect_in_failure.rs`,
-  `redundant_error_step.rs`. Rules that say "a step calls `X`, it could be `Y`" give
+  `redundant_error_step.rs`. `result_dispatch.rs` has what rules on the handlers
+  of errors share (`catch_handler_ignores_error`, `catch_handler_returns_none`).
+  Rules that say "a step calls `X`, it could be `Y`" give
   a `Renamed` or a `Replaced`, and their code fix is one line (`Fix::Rename`,
   `Fix::Replace`).
 
@@ -277,32 +375,15 @@ the 3 rules on, `--pretty false` and `--pretty true`), and the fixtures
 
 ### TS2790 with the stability rules
 
-With `unstableApiUsage` or `experimentalApiUsage` on (the default), a
-`delete` of a property that an index signature gives, under
-`exactOptionalPropertyTypes`, gets TS2790 ("The operand of a 'delete'
-operator must be optional"). effect-tsgo 0.51.1 prints it too, and plain
-TypeScript-Go does not. On T3 Code `apps/server` these are the 14 TS2790
-lines (`delete process.env.X`). The cause, in rule order:
+effect-tsgo 0.51.1, and the port of it, printed TS2790 ("The operand of a
+'delete' operator must be optional") for `delete env.X` of an index signature
+under `exactOptionalPropertyTypes`, when a stability rule was on. T3 Code
+`apps/server` had 14 of them. TypeScript-Go keeps the symbol of a name that
+someone asks for (`getSymbolOfNameOrPropertyAccessExpression`), and a later check
+of the `delete` expression, which `floatingEffect` asks for, reads it as a
+property that is not optional.
 
-1. The two usage rules come before `floatingEffect` in Go `rules.All`
-   (`internal/rules/rules.go:11-14`). They call `GetSymbolAtLocation` on each
-   identifier (`stability_api_usage.go:91`).
-2. On the name of `env.X`, TypeScript-Go
-   `getSymbolOfNameOrPropertyAccessExpression` (pinned
-   `internal/checker/checker.go:32422-32431`) stores the synthetic index
-   symbol of `getApplicableIndexSymbol` (`checker.go:32639`: flags
-   `Property`, not `Optional`) as the access's `resolvedSymbol`.
-3. `floatingEffect` calls `GetTypeAtLocation` on the expression of each
-   expression statement (`floating_effect.go:109`). For `delete env.X` this
-   runs `checkExpression` again (`getTypeOfExpression`, `checker.go:7539`).
-   `checkDeleteExpression` (`checker.go:11040`) now finds the index symbol,
-   and `checkDeleteExpressionMustBeOptional` (`checker.go:11061`) reports
-   TS2790: with `exactOptionalPropertyTypes` only the `Optional` flag counts.
-
-The first check of the file found no symbol there, so plain TypeScript-Go and
-a run with the two rules off report nothing. The port makes the same calls in
-the same order (`rules/stability_api_usage.rs`, `rules/floating_effect.rs`),
-so it prints the same lines. A small case: `declare const env: { [key:
-string]: string | undefined }; delete env.FOO;` with `strict`,
-`exactOptionalPropertyTypes` and the plugin. `scripts/effect/t3-rules-off.sh`
-runs T3 Code with the rules on and off against effect-tsgo 0.51.1.
+Since 0.76.2 `GetSymbolAtLocation` of the type parser gives nil for the operand of
+`delete`, so nothing keeps this symbol and nothing is reported. The port does the
+same (`typeparser/helpers.rs`). Always ask the type parser and not the checker for
+the symbol of a node.

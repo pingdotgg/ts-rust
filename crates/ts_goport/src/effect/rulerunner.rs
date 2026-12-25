@@ -6,8 +6,8 @@ use crate::effect::directives::{
     DirectiveSet, build_directive_set, collect_effect_directives, to_category,
 };
 use crate::effect::etscore::{
-    EffectPluginOptions, OverrideOptions, ResolvedEffectPluginOptions, Severity, Switch,
-    diagnostics_enabled, is_command_line_mode,
+    EffectPluginOptions, Origin, OverrideOptions, ResolvedEffectPluginOptions, SWITCHES, Severity,
+    Switch, Values, diagnostics_enabled, is_command_line_mode,
 };
 use crate::effect::pluginoptions::resolve_effect_plugin_options_for_source_file;
 use crate::effect::rule::{Rule, RuleContext, RuleDiagnostic, UNUSED_DIRECTIVE_NAME};
@@ -68,6 +68,34 @@ pub fn enabled_options(options: &CompilerOptions) -> Option<&EffectPluginOptions
         .filter(|_| !API_RULES_OFF.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+static IS_LINT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Marks this process as one that answers a lint request (`run_for_lint`).
+pub fn set_lint_process() {
+    IS_LINT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[must_use]
+pub fn is_lint_process() -> bool {
+    IS_LINT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// True when the check of a file ends with the rules that the config turns on. The
+/// plugin of T3 Code has `"diagnostics": false`: then a check does nothing more than
+/// without a plugin.
+#[must_use]
+pub fn has_rules_after_check(options: &CompilerOptions) -> bool {
+    diagnostics_enabled(enabled_options(options))
+}
+
+/// True when a rule can ask for the relation errors of a file
+/// (`Checker::get_relation_errors`). A lint request has rules also for a program
+/// without a plugin.
+#[must_use]
+pub fn reads_relation_errors(options: &CompilerOptions) -> bool {
+    has_rules_after_check(options) || is_lint_process()
+}
+
 /// True when the config turns on `apiStabilityLeak`. What it says depends on
 /// what the checker knows from other files, so on the split of the files, also
 /// in Go. Then fast mode has the split of Go (`fast_mode::check_as_go`).
@@ -90,85 +118,132 @@ pub fn depends_on_split(options: &CompilerOptions) -> bool {
 
 // Go: rulerunner.Run
 /// The Effect diagnostics of `sf`.
-// PORT: no caller asks for some of the rules, so all of them run.
+// PORT: a lint request names the rules that it wants (`run_for_lint`). All other
+// callers want what the config turns on.
 pub fn run(
     ctx: &Context,
-    program: &'static GoProgram,
     c: &mut Checker,
     sf: Node,
     config: &EffectPluginOptions,
     min_severity: Severity,
 ) -> Vec<Diagnostic> {
-    if with_source_file_info(sf, |info| info.is_declaration_file)
-        || is_source_file_from_external_library(sf)
-        || !diagnostics_enabled(Some(config))
-    {
+    if !has_rules(sf) || !diagnostics_enabled(Some(config)) {
         return Vec::new();
     }
-    let options = resolve_effect_plugin_options_for_source_file(
-        config,
-        source_file_file_name(sf),
-        program.options.config_file_path.as_str(),
-        use_case_sensitive_file_names(),
-    );
+    let options = options_for_file(config, c.program, sf);
     let mut directives = build_directive_set(collect_effect_directives(&source_file_text(sf)));
     if directives.is_skip_file("*") {
         return Vec::new();
     }
 
-    let mut tp = TypeParser::new(program, c);
     let run_all = config.is_on(Switch::SkipDisabledOptimization);
-    let found = collect_diagnostics(
-        ctx,
-        program,
-        &mut tp,
-        sf,
-        &options,
-        &directives,
-        run_all,
-        min_severity,
-    );
-    let mut result = transform_diagnostics(found, sf, &mut directives, &options, min_severity);
+    let severity = |rule: &Rule| {
+        let severity = options.severity_of(rule.name);
+        severity.unwrap_or(rule.default_severity)
+    };
+    let is_wanted = |rule: &&Rule| {
+        // A rule below the minimum visible severity can only surface if a
+        // directive raises it, and it must still run when any directive
+        // references it so the directive is marked used.
+        let severity = severity(rule);
+        run_all
+            || !(severity.is_off() && !directives.has_enabling_directive(rule.name)
+                || !severity.at_least_as_visible_as(min_severity)
+                    && !directives.has_any_directive_for_rule(rule.name))
+    };
+    let rules = rules::ALL.iter().copied().filter(is_wanted);
+    let mut found = collect_diagnostics(ctx, c, sf, &options, &directives, rules);
+    transform_diagnostics(&mut found, sf, &mut directives, severity, min_severity);
+    let mut result = found.into_iter().map(|found| found.diagnostic).collect();
     add_unused_directives(sf, &directives, &options, &mut result);
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+// PORT: not in Go here. It is `RunRule` of `internal/etsoxlintrunner`, for all
+// rules of a file at once.
+/// What `rules` find in `sf`, in the order of `rules`, for a lint request. Each
+/// rule is an error: the request has its severity. So of the config only the
+/// other options count, and of the directives in the file `off` and `skip-file`.
+/// Without a plugin in the config the options are the ones of an entry with only
+/// a name.
+pub fn run_for_lint(
+    ctx: &Context,
+    c: &mut Checker,
+    sf: Node,
+    rules: &[&'static Rule],
+) -> Vec<RuleDiagnostic> {
+    if rules.is_empty() || !has_rules(sf) {
+        return Vec::new();
+    }
+    crate::effect::forget_file(c);
+    let mut directives = build_directive_set(collect_effect_directives(&source_file_text(sf)));
+    if directives.is_skip_file("*") {
+        return Vec::new();
+    }
+    let default;
+    let config = match c.compiler_options.effect.as_deref() {
+        Some(config) => config,
+        None => {
+            default = default_options();
+            &default
+        }
+    };
+    let options = options_for_file(config, c.program, sf);
+    let rules = rules.iter().copied();
+    let mut found = collect_diagnostics(ctx, c, sf, &options, &directives, rules);
+    let error = |_: &Rule| Severity::Error;
+    transform_diagnostics(&mut found, sf, &mut directives, error, Severity::Message);
+    found
+}
+
+/// The options of a plugin entry with only a name.
+fn default_options() -> EffectPluginOptions {
+    let switches = SWITCHES.map(|(_, on)| on);
+    EffectPluginOptions::read(&Values::default(), switches, Origin::Config)
+}
+
+/// False for a file that no rule looks at.
+fn has_rules(sf: Node) -> bool {
+    !with_source_file_info(sf, |info| info.is_declaration_file)
+        && !is_source_file_from_external_library(sf)
+}
+
+fn options_for_file<'a>(
+    config: &'a EffectPluginOptions,
+    program: &GoProgram,
+    sf: Node,
+) -> ResolvedEffectPluginOptions<'a> {
+    resolve_effect_plugin_options_for_source_file(
+        config,
+        source_file_file_name(sf),
+        program.options.config_file_path.as_str(),
+        use_case_sensitive_file_names(),
+    )
+}
+
+/// What `rules` report, without the ones that a directive turns off for the file.
 fn collect_diagnostics(
     ctx: &Context,
-    program: &'static GoProgram,
-    tp: &mut TypeParser<'_>,
+    c: &mut Checker,
     sf: Node,
     options: &ResolvedEffectPluginOptions<'_>,
     directives: &DirectiveSet,
-    run_all: bool,
-    min_severity: Severity,
+    rules: impl Iterator<Item = &'static Rule>,
 ) -> Vec<RuleDiagnostic> {
+    let program = c.program;
+    let mut tp = TypeParser::new(program, c);
     let mut results = Vec::new();
-    for &r in rules::ALL {
-        let severity = options.severity_of(r.name).unwrap_or(r.default_severity);
-        if !run_all && severity.is_off() && !directives.has_enabling_directive(r.name) {
-            continue;
-        }
-        // A rule below the minimum visible severity can only surface if a
-        // directive raises it, and it must still run when any directive
-        // references it so the directive is marked used.
-        if !run_all
-            && !severity.at_least_as_visible_as(min_severity)
-            && !directives.has_any_directive_for_rule(r.name)
-        {
-            continue;
-        }
-        if directives.is_skip_file(r.name) {
+    for rule in rules {
+        if directives.is_skip_file(rule.name) {
             continue;
         }
         let mut ctx = RuleContext {
             context: ctx,
             program,
-            tp: &mut *tp,
+            tp: &mut tp,
             source_file: sf,
             options,
-            rule: r,
+            rule,
             found: &mut results,
         };
         ctx.run();
@@ -176,33 +251,27 @@ fn collect_diagnostics(
     results
 }
 
+/// Gives each finding its severity, which a directive can change, and drops the
+/// ones that are not visible.
 fn transform_diagnostics(
-    found: Vec<RuleDiagnostic>,
+    found: &mut Vec<RuleDiagnostic>,
     sf: Node,
     directives: &mut DirectiveSet,
-    options: &ResolvedEffectPluginOptions<'_>,
+    severity: impl Fn(&Rule) -> Severity,
     min_severity: Severity,
-) -> Vec<Diagnostic> {
+) {
     let line_map = get_ecma_line_starts(sf);
-    let mut results = Vec::new();
-    for RuleDiagnostic {
-        rule,
-        mut diagnostic,
-    } in found
-    {
+    found.retain_mut(|RuleDiagnostic { rule, diagnostic }| {
         let line = compute_line_of_position(&line_map, diagnostic.pos);
-        let severity = options
-            .severity_of(rule.name)
-            .unwrap_or(rule.default_severity);
+        let severity = severity(rule);
         let severity = directives.get_effective_severity_and_mark_used(rule.name, line, severity);
         if severity.is_off() || !severity.at_least_as_visible_as(min_severity) {
-            continue;
+            return false;
         }
         // Go makes a copy with the new category (createTransformedDiagnostic).
         diagnostic.category = to_category(severity);
-        results.push(diagnostic);
-    }
-    results
+        true
+    });
 }
 
 fn add_unused_directives(

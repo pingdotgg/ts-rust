@@ -1,7 +1,7 @@
 // Go: internal/rules/timeout_catch_tag_to_timeout_or_else.go
 
-use super::prefer_succeed_some_or_none::is_option_none_call;
 use super::prelude::*;
+use super::result_dispatch::{catch_handler_ignores_error, catch_handler_returns_none};
 
 /// TimeoutCatchTagToTimeoutOrElse suggests using Effect.timeoutOrElse or
 /// Effect.timeoutOption when a catch only handles the timeout.
@@ -40,19 +40,19 @@ pub fn timeout_with_catch_tag(
     }
     let tag = skip_parentheses(catch.args()[0]);
     let handler = skip_parentheses(catch.args()[1]);
+    // The type arguments of `timeout` stay the same, so only the fix refuses them.
     if tag.kind() != SyntaxKind::StringLiteral
         || tag.text() != "TimeoutError"
-        || !timeout_ignores_error(tp, handler)
-        || option && !timeout_returns_none(tp, handler)
+        || steps[start + 1..=end]
+            .iter()
+            .any(|step| step.has_type_arguments())
+        || !catch_handler_ignores_error(tp, handler)
+        || option && !catch_handler_returns_none(tp, handler)
     {
         return None;
     }
     let input = tp.strict_effect_type(timeout.input_type())?;
-    if !timeout_error_excluded(tp, input.e)
-        || steps[start..=end]
-            .iter()
-            .any(|step| step.has_type_arguments())
-    {
+    if !timeout_error_excluded(tp, input.e) {
         return None;
     }
     let method = if option {
@@ -69,22 +69,6 @@ fn timeout_as_some(tp: &mut TypeParser<'_>, step: Step) -> bool {
             && tp.is_option_api(step.args()[0], member!("some"))
 }
 
-fn timeout_returns_none(tp: &mut TypeParser<'_>, handler: Node) -> bool {
-    let returned = lazy_expression(handler, LazyExpressionFlags::NONE);
-    let Some(flow) = tp.longest_piping_flow_at(returned, false) else {
-        return false;
-    };
-    match &*flow.transformations() {
-        [] => tp.is_effect_api(flow.subject_node(), member!("succeedNone")),
-        &[step] => {
-            is_option_none_call(tp, flow.subject_node())
-                && !step.has_type_arguments()
-                && tp.step_calls(step, 0, member!("succeed"))
-        }
-        _ => false,
-    }
-}
-
 /// Each member of the type has a `_tag` that is not `TimeoutError`.
 fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
     if error_type.is_nil() {
@@ -93,50 +77,18 @@ fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
     if error_type.flags().intersects(TypeFlags::NEVER) {
         return true;
     }
-    tp.unroll_union_members(error_type)
-        .into_iter()
-        .all(|member| {
-            let checker = &mut tp.checker;
-            let tag = checker.get_type_of_property_of_type_exported(member, "_tag");
-            tag.is_some()
-                && tp.unroll_union_members(tag).iter().all(|value| {
-                    value.flags().intersects(TypeFlags::STRING_LITERAL)
-                        && matches!(value.as_literal_type().literal_value(),
-                        Some(LiteralValue::String(text)) if text != "TimeoutError")
-                })
+    let mut members = tp.unroll_union_members(error_type).into_iter();
+    members.all(|member| has_only_tags(tp, member, &|tag| tag != "TimeoutError"))
+}
+
+/// `t` has a `_tag`, each value of it is a text, and `test` holds for all of them.
+pub fn has_only_tags(tp: &mut TypeParser<'_>, t: TypeId, test: &dyn Fn(&str) -> bool) -> bool {
+    let tag = tp.get_type_of_property_by_name(t, "_tag");
+    let values = tp.unroll_union_members(tag);
+    !values.is_empty()
+        && values.iter().all(|value| {
+            value.flags().intersects(TypeFlags::STRING_LITERAL)
+                && matches!(value.as_literal_type().literal_value(),
+                    Some(LiteralValue::String(text)) if test(&text))
         })
-}
-
-/// `handler` is an arrow function that does not read its parameter.
-fn timeout_ignores_error(tp: &mut TypeParser<'_>, handler: Node) -> bool {
-    let parameters = handler.parameters();
-    if handler.kind() != SyntaxKind::ArrowFunction
-        || get_combined_modifier_flags(handler).intersects(ModifierFlags::ASYNC)
-        || !handler.type_parameters().is_empty()
-        || parameters.len() > 1
-    {
-        return false;
-    }
-    if parameters.is_empty() {
-        return true;
-    }
-    if !is_plain_parameter(parameters.at(0)) {
-        return false;
-    }
-    let symbol = tp.get_symbol_at_location(parameters.at(0).name());
-    symbol.is_some()
-        && !uses_parameter(tp, symbol, handler.body())
-        && !uses_parameter(tp, symbol, handler.type_())
-}
-
-fn uses_parameter(tp: &mut TypeParser<'_>, symbol: SymbolId, node: Node) -> bool {
-    match node.kind() {
-        SyntaxKind::ShorthandPropertyAssignment
-            if tp.checker.get_shorthand_assignment_value_symbol(node) == symbol =>
-        {
-            true
-        }
-        SyntaxKind::Identifier if tp.get_symbol_at_location(node) == symbol => true,
-        _ => node.is_some() && node.for_each_child(|child| uses_parameter(tp, symbol, child)),
-    }
 }

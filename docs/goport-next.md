@@ -42,7 +42,7 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 
 **Follow-ups, TypeScript and Effect:**
 
-- The Effect rules are the ones of effect-tsgo 0.51.1. T3 Code uses 0.76.2: 237 more commits, 39 more rule files. Port them, with the oracle of `scripts/effect`.
+- The Effect rules are the ones of effect-tsgo 0.76.2, but for the 13 that T3 Code has off ([the list](effect-diagnostics.md#missing-rules)). The quick fixes are the ones of 0.51.1.
 - The next pin: the final TypeScript 7.2. [UPSTREAM.md](../UPSTREAM.md#pin-bump-checks) has the list of what to check.
 - `UPSTREAM.json` still has the old `"current"` pin, and AGENTS.md names the pin before this one and the lib blobs. Theo or root changes them.
 - The platform packages have two alias names, for the old and the new VS Code extension. Remove `@typescript/typescript-<os>-<arch>` when the old extension is gone.

@@ -1,0 +1,38 @@
+m eb81dc {"kind":0,"message":{"id":"TS377066","description":"This code uses `Date.now()`, time access is represented through `Clock` from Effect."},"rule":"effecttsgo/global-date"}
+m 94963f {"kind":0,"message":{"id":"TS377068","description":"This code constructs `new Date()`, date values are represented through `DateTime` from Effect."},"rule":"effecttsgo/global-date"}
+m 801015 {"kind":0,"message":{"id":"TS377072","description":"This code uses `setTimeout`, the corresponding Effect timer API is `Effect.sleep or Schedule` from Effect."},"rule":"effecttsgo/global-timers"}
+m b5a76a {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `child_process` module, the corresponding Effect API is `ChildProcess` from `effect/process`."},"rule":"effecttsgo/node-builtin-import"}
+m f37f51 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `crypto` module, the corresponding Effect API is `crypto` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 59a7e8 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `fs` module, the corresponding Effect API is `FileSystem` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 5a960f {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `http` module, the corresponding Effect API is `HttpClient` from `effect/http`."},"rule":"effecttsgo/node-builtin-import"}
+m 6a0aaf {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `path` module, the corresponding Effect API is `Path` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+m 138ea6 {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `stream` module, the corresponding Effect API is `Stream` from `effect`."},"rule":"effecttsgo/node-builtin-import"}
+apps/mobile-nitro/scripts/ios-release-identity.ts
+  548-568 b5a76a
+  598-611 f37f51
+  637-646 59a7e8
+  709-720 6a0aaf
+apps/server/src/mcp/AcpMcpStdioBridge.test.ts
+  142-155 138ea6
+apps/server/src/provider/acp/AntigravityProfilePaths.ts
+  126-135 59a7e8
+  162-180 59a7e8
+  208-219 6a0aaf
+apps/web/vite/desktopFrontend.ts
+  158-171 f37f51
+  197-206 59a7e8
+  239-250 5a960f
+  313-324 6a0aaf
+packages/client-runtime/src/zip/boundedZip.ts
+  4038-4264 94963f
+  11601-11611 eb81dc
+  12957-12967 eb81dc
+  13078-13310 801015
+  13155-13165 eb81dc
+scripts/lib/cached-tests.ts
+  155-168 f37f51
+  194-203 59a7e8
+  231-242 6a0aaf
+scripts/scenarios/workspace-import-skips-unreadable-workspace.e2e.ts
+  135-153 59a7e8
+  181-192 6a0aaf

@@ -17,7 +17,7 @@ pub const EFFECT_PLUGIN_NAME: &str = "@effect/language-service";
 // Go: etscore/version_generated.go EffectVersion
 /// The `@effect/tsgo` release this port follows. Update it with the port.
 /// Build info written with the rules on records it (`build_info_version`).
-pub const EFFECT_VERSION: &str = "0.51.1";
+pub const EFFECT_VERSION: &str = "0.76.2";
 
 // Go: etscore/severity.go
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -183,11 +183,8 @@ impl KeyPattern {
 /// `reflect.DeepEqual`).
 pub type SlicePtr<T> = Option<Option<Vec<T>>>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TopLevelNamedReexportsMode {
-    /// Go `""`, the zero value.
-    #[default]
-    Unset,
     Ignore,
     Follow,
 }
@@ -195,10 +192,16 @@ pub enum TopLevelNamedReexportsMode {
 impl TopLevelNamedReexportsMode {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Unset => "",
             Self::Ignore => "ignore",
             Self::Follow => "follow",
         }
+    }
+
+    // Go: etscore/options_parser.go parseTopLevelNamedReexports
+    fn parse(text: &str) -> Option<Self> {
+        let text = strings::to_lower(text);
+        let mut modes = [Self::Ignore, Self::Follow].into_iter();
+        modes.find(|mode| mode.as_str() == text)
     }
 }
 
@@ -248,10 +251,8 @@ pub struct EffectPluginOptions {
     pub switches: [bool; SWITCHES.len()],
     pub mermaid_provider: &'static str,
     pub layer_graph_follow_depth: i64,
-    pub namespace_import_packages: Vec<&'static str>,
     pub barrel_import_packages: Vec<&'static str>,
     pub import_aliases: Named<&'static str>,
-    pub top_level_named_reexports: TopLevelNamedReexportsMode,
     /// The options that an override can change.
     pub base: OverrideOptions,
     pub overrides: Vec<Override>,
@@ -298,6 +299,8 @@ pub struct OverrideOptions {
     pub extended_key_detection: Option<bool>,
     /// By `NameList`.
     pub names: [SlicePtr<&'static str>; NAME_LISTS.len()],
+    pub namespace_import_packages: Option<Vec<&'static str>>,
+    pub top_level_named_reexports: Option<TopLevelNamedReexportsMode>,
 }
 
 pub const EFFECT_FN_SPAN: &str = "span";
@@ -379,6 +382,18 @@ impl<'a> ResolvedEffectPluginOptions<'a> {
     pub fn names(&self, list: NameList) -> &'a [&'static str] {
         let names = self.last(|o| o.names[list as usize].as_ref());
         names.and_then(Option::as_deref).unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn namespace_import_packages(&self) -> &'a [&'static str] {
+        let packages = self.last(|o| o.namespace_import_packages.as_deref());
+        packages.unwrap_or_default()
+    }
+
+    /// The names that the main module of a package passes on count too.
+    #[must_use]
+    pub fn follows_named_reexports(&self) -> bool {
+        self.last(|o| o.top_level_named_reexports) == Some(TopLevelNamedReexportsMode::Follow)
     }
 
     // Go: etscore/options.go GetEffectFn, EffectFnIncludes
@@ -484,13 +499,13 @@ fn normalize_package_name(name: &str) -> &'static str {
 }
 
 // Go: etscore/options_parser.go parseNormalizedStringArrayStrict
-fn packages(value: Option<&Value>) -> Vec<&'static str> {
-    let mut packages = texts(value, false).unwrap_or_default();
+fn packages(value: Option<&Value>) -> Option<Vec<&'static str>> {
+    let mut packages = texts(value, false)?;
     for package in &mut packages {
         *package = normalize_package_name(package);
     }
     packages.retain(|package| !package.is_empty());
-    packages
+    Some(packages)
 }
 
 // Go: etscore/options_parser.go parseNormalizedStringMapStrict
@@ -561,20 +576,13 @@ impl EffectPluginOptions {
         }
         let text = |name: &str| values.get(name).and_then(as_str).unwrap_or_default();
         let depth = values.get("layerGraphFollowDepth").and_then(as_int);
-        let mode = strings::to_lower(text("topLevelNamedReexports"));
-        let mut modes = [
-            TopLevelNamedReexportsMode::Ignore,
-            TopLevelNamedReexportsMode::Follow,
-        ]
-        .into_iter();
         EffectPluginOptions {
             switches,
             mermaid_provider: text("mermaidProvider"),
             layer_graph_follow_depth: depth.unwrap_or_default(),
-            namespace_import_packages: packages(values.get("namespaceImportPackages")),
-            barrel_import_packages: packages(values.get("barrelImportPackages")),
+            barrel_import_packages: packages(values.get("barrelImportPackages"))
+                .unwrap_or_default(),
             import_aliases: aliases(values.get("importAliases")).unwrap_or_default(),
-            top_level_named_reexports: modes.find(|m| m.as_str() == mode).unwrap_or_default(),
             base: OverrideOptions::read(values, true, origin),
             overrides: overrides(values.get("overrides"), origin),
         }
@@ -626,6 +634,11 @@ impl OverrideOptions {
                 .and_then(as_bool)
                 .filter(|on| !is_root || *on),
             names: std::array::from_fn(names),
+            namespace_import_packages: packages(get("namespaceImportPackages"))
+                .filter(|packages| !is_root || !packages.is_empty()),
+            top_level_named_reexports: get("topLevelNamedReexports")
+                .and_then(as_str)
+                .and_then(TopLevelNamedReexportsMode::parse),
         }
     }
 
@@ -653,6 +666,23 @@ impl OverrideOptions {
             );
         }
         put(out, "diagnosticSeverity", severities);
+        // The root has these two before other ones.
+        if !is_root {
+            self.write_namespace_packages(out);
+            self.write_named_reexports(out);
+        }
+    }
+
+    fn write_namespace_packages(&self, out: &mut Values) {
+        let packages = self.namespace_import_packages.as_deref();
+        let packages = packages.map(|packages| list_value(Some(packages), &Value::Nil));
+        put(out, "namespaceImportPackages", packages);
+    }
+
+    fn write_named_reexports(&self, out: &mut Values) {
+        let mode = self.top_level_named_reexports;
+        let mode = mode.map(|mode| text_value(mode.as_str()));
+        put(out, "topLevelNamedReexports", mode);
     }
 }
 
@@ -684,11 +714,7 @@ impl EffectPluginOptions {
             put(&mut out, "layerGraphFollowDepth", Some(Value::Int(depth)));
         }
         put_switches(&mut out, 1);
-        put_list(
-            &mut out,
-            "namespaceImportPackages",
-            &self.namespace_import_packages,
-        );
+        self.base.write_namespace_packages(&mut out);
         put_list(
             &mut out,
             "barrelImportPackages",
@@ -699,8 +725,7 @@ impl EffectPluginOptions {
             put(&mut aliases, package, Some(text_value(alias)));
         }
         put_map(&mut out, "importAliases", aliases);
-        let mode = self.top_level_named_reexports.as_str();
-        put_text(&mut out, "topLevelNamedReexports", mode);
+        self.base.write_named_reexports(&mut out);
         self.base.write(&mut out, true, nil);
         let mut overrides = Vec::new();
         for o in &self.overrides {

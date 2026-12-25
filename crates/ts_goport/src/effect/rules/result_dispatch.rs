@@ -1,6 +1,7 @@
-// Go: internal/rules/result_dispatch.go, and what catch_tag_to_catch_reason.go
+// Go: internal/rules/result_dispatch.go, catch_handler.go, and what catch_tag_to_catch_reason.go
 // and catch_all_tag_dispatch_to_catch_tag.go do in the same way
 
+use super::prefer_succeed_some_or_none::is_option_none_call;
 use super::prelude::*;
 
 /// A function `(error) => ..` that has an effect for some values of
@@ -34,7 +35,7 @@ pub enum Tagged {
 }
 
 pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Option<TagHandler> {
-    let returning = parse_returning_dispatch(node)?;
+    let returning = tp.parse_returning_dispatch(node, false)?;
     let name = returning.params.at(0).name();
     if returning.params.len() != 1 || name.kind() != SyntaxKind::Identifier {
         return None;
@@ -161,5 +162,47 @@ impl TagHandler {
     /// The parts of the function can move to other functions.
     pub fn can_fix(&self, tp: &mut TypeParser<'_>) -> bool {
         self.node.kind() == SyntaxKind::ArrowFunction && !tp.checker.is_symbol_assigned(self.symbol)
+    }
+}
+
+/// `handler` is an arrow function that does not read its parameter, so it can
+/// become one without a parameter. Another function can read `arguments`.
+// Go: rules/catch_handler.go catchHandlerIgnoresError
+pub fn catch_handler_ignores_error(tp: &mut TypeParser<'_>, handler: Node) -> bool {
+    let parameters = handler.parameters();
+    if handler.kind() != SyntaxKind::ArrowFunction
+        || get_combined_modifier_flags(handler).intersects(ModifierFlags::ASYNC)
+        || !handler.type_parameters().is_empty()
+        || parameters.len() > 1
+    {
+        return false;
+    }
+    if parameters.is_empty() {
+        return true;
+    }
+    if !is_plain_parameter(parameters.at(0)) {
+        return false;
+    }
+    let symbol = tp.get_symbol_at_location(parameters.at(0).name());
+    symbol.is_some()
+        && !tp.mentions(handler.body(), symbol)
+        && !tp.mentions(handler.type_(), symbol)
+}
+
+/// `handler` gives `Effect.succeedNone` or `Effect.succeed(Option.none())`.
+// Go: rules/catch_handler.go catchHandlerReturnsSucceedNone
+pub fn catch_handler_returns_none(tp: &mut TypeParser<'_>, handler: Node) -> bool {
+    let returned = lazy_expression(handler, LazyExpressionFlags::NONE);
+    let Some(flow) = tp.longest_piping_flow_at(returned, false) else {
+        return false;
+    };
+    match &*flow.transformations() {
+        [] => tp.is_effect_api(flow.subject_node(), member!("succeedNone")),
+        &[step] => {
+            is_option_none_call(tp, flow.subject_node())
+                && !step.has_type_arguments()
+                && tp.step_calls(step, 0, member!("succeed"))
+        }
+        _ => false,
     }
 }
