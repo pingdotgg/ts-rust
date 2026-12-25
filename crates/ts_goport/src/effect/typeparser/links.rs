@@ -124,9 +124,8 @@ pub struct EffectLinks {
     pub(super) aliased_symbol: LinkStore<SymbolId>,
     /// For a node the place of its symbol in `symbols_of_modules`.
     pub(super) symbol_of_modules: LinkStore<u32>,
-    /// The symbols in the files of modules, with the modules. The first is for all
-    /// other symbols: nil and 0.
-    pub(super) symbols_of_modules: Vec<(SymbolId, u32)>,
+    /// The symbols in the files of modules. The first is for all other symbols.
+    pub(super) symbols_of_modules: Vec<SymbolOfModules>,
     /// The members of globals that rules have asked for, by the two names.
     pub(super) global_members: Vec<([&'static str; 2], SymbolId)>,
     /// The declared stability tags, with the numbers from 1; 0 is no tag.
@@ -143,7 +142,7 @@ impl Default for EffectLinks {
             reference_symbol: LinkStore::default(),
             aliased_symbol: LinkStore::default(),
             symbol_of_modules: LinkStore::default(),
-            symbols_of_modules: vec![(SymbolId::NIL, 0)],
+            symbols_of_modules: vec![SymbolOfModules::default()],
             global_members: Vec::new(),
             tags: Vec::new(),
             packages: None,

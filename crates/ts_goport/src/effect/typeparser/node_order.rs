@@ -152,6 +152,50 @@ impl NodeOrder {
         self.nodes[i as usize]
     }
 
+    /// The index after the subtree of node `i`.
+    #[must_use]
+    pub fn end(&self, i: u32) -> u32 {
+        self.end[i as usize]
+    }
+
+    /// For each index the next one, from itself on, of a node of this kind. The number
+    /// of all nodes when there is none.
+    #[must_use]
+    pub fn next_of_kind(&self, kind: SyntaxKind) -> Vec<u32> {
+        let count = self.nodes.len();
+        let mut found = vec![count as u32; count];
+        let mut from = 0;
+        for i in self.indexes_of(&[kind]) {
+            found[from..=i as usize].fill(i);
+            from = i as usize + 1;
+        }
+        found
+    }
+
+    /// The index of `node`, which is in the subtree of node `i`.
+    ///
+    /// # Panics
+    ///
+    /// When it is not there.
+    #[must_use]
+    pub fn index_in(&self, i: u32, node: Node) -> u32 {
+        let has = |i: u32| {
+            let other = self.node(i);
+            other == node || other.pos() <= node.pos() && node.end() <= other.end()
+        };
+        let mut at = Some(i);
+        while let Some(i) = at {
+            if self.node(i) == node {
+                return i;
+            }
+            at = self.children(i).find(|&child| has(child));
+        }
+        // A node without text can also seem to be in the one before it.
+        let mut all = i..self.end(i);
+        all.find(|&i| self.node(i) == node)
+            .expect("a node of the subtree")
+    }
+
     /// The indexes of the children of node `i`, in `for_each_child` order.
     pub fn children(&self, i: u32) -> impl Iterator<Item = u32> + '_ {
         let end = self.end[i as usize];
@@ -328,6 +372,27 @@ mod tests {
                 stack.extend(node.iter_children());
             }
             assert_eq!(nodes(&order.popped(&found)), expect, "{kinds:?}");
+        }
+    }
+
+    #[test]
+    fn a_node_is_found_by_its_index() {
+        let sf = parse("f(a, (g)(b), (() => h(1)(c)))(j(,2), );\nlet x = [k(e), , o];\n");
+        let order = NodeOrder::build(sf);
+        let next = order.next_of_kind(SyntaxKind::CallExpression);
+        for (i, &node) in order.nodes().iter().enumerate() {
+            let mut around = node;
+            while around.is_some() {
+                let place = order.nodes().iter().position(|&other| other == around);
+                assert_eq!(order.index_in(place.unwrap() as u32, node), i as u32);
+                around = around.parent();
+            }
+            let mut rest = order.nodes()[i..].iter();
+            let call = rest.position(|node| node.kind() == SyntaxKind::CallExpression);
+            assert_eq!(
+                next[i] as usize,
+                call.map_or(order.nodes().len(), |call| i + call)
+            );
         }
     }
 

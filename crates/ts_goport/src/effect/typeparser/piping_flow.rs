@@ -439,20 +439,24 @@ impl TypeParser<'_> {
     }
 
     fn find_piping_flows(&mut self, sf: Node, with_effect_fn: bool) -> List<PipingFlow> {
-        fn push_children(queue: &mut Vec<(Node, PipingFlow)>, node: Node) {
-            node.for_each_child(|child| {
-                queue.push((child, PipingFlow::NIL));
-                false
-            });
-        }
+        let order = self.node_order(sf);
+        // PERF: a flow is made of calls. So the walk leaves out each child without
+        // a call in it.
+        let next_call = order.next_of_kind(SyntaxKind::CallExpression);
+        let push_children = |queue: &mut Vec<(u32, PipingFlow)>, i: u32| {
+            let children = order.children(i);
+            let children = children.filter(|&child| next_call[child as usize] < order.end(child));
+            queue.extend(children.map(|child| (child, PipingFlow::NIL)));
+        };
         let mut flows: Vec<PipingFlow> = Vec::new();
         // What to look at, and the flow whose subject it is.
         let mut queue = Vec::new();
-        push_children(&mut queue, sf);
-        while let Some((node, flow)) = queue.pop() {
+        push_children(&mut queue, 0);
+        while let Some((i, flow)) = queue.pop() {
+            let node = order.node(i);
             let unwrapped = skip_parentheses(node);
             if unwrapped != node {
-                queue.push((unwrapped, flow));
+                queue.push((order.index_in(i, unwrapped), flow));
                 continue;
             }
             let effect_fn = self.effect_fn_flow(node, with_effect_fn);
@@ -463,12 +467,12 @@ impl TypeParser<'_> {
             };
             if let Some((call, steps)) = effect_fn {
                 flows.push(steps);
-                push_children(&mut queue, call.function_node());
+                push_children(&mut queue, order.index_in(i, call.function_node()));
                 for step in call.pipe_arguments() {
-                    push_children(&mut queue, step);
+                    push_children(&mut queue, order.index_in(i, step));
                 }
             } else if applied.is_none() {
-                push_children(&mut queue, node);
+                push_children(&mut queue, i);
             }
             let Some(applied) = applied else {
                 // The subject is found, so the flow is complete.
@@ -492,7 +496,7 @@ impl TypeParser<'_> {
                 step.set_next(flow.first());
                 flow.set_first(step);
             }
-            queue.push((applied.subject(), flow));
+            queue.push((order.index_in(i, applied.subject()), flow));
             // The arguments of a call are values, so each can be a flow of its
             // own, and so can the function in `f(x)(subject)`. The steps of a
             // pipe and the other functions are no values here, but what is in
@@ -501,11 +505,12 @@ impl TypeParser<'_> {
             let is_curried =
                 applied.kind() == TransformationKind::Call && !applied.args().is_empty();
             if is_curried {
-                queue.push((applied.callee(), PipingFlow::NIL));
+                queue.push((order.index_in(i, applied.callee()), PipingFlow::NIL));
             } else if has_values {
-                push_children(&mut queue, applied.callee());
+                push_children(&mut queue, order.index_in(i, applied.callee()));
             }
             for argument in applied.args() {
+                let argument = order.index_in(i, argument);
                 if has_values {
                     queue.push((argument, PipingFlow::NIL));
                 } else {

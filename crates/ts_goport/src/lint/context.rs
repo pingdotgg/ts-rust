@@ -86,6 +86,10 @@ impl<'a> LintContext<'a> {
     }
 
     pub fn type_at(&mut self, node: Node) -> TypeId {
+        let t = self.checker.checked_type(node);
+        if t.is_some() {
+            return t;
+        }
         self.checker.get_type_at_location(node)
     }
 

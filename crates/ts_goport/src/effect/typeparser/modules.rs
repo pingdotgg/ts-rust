@@ -211,6 +211,21 @@ impl Module {
     }
 }
 
+/// A symbol with a declaration in the file of a module.
+#[derive(Default)]
+pub(super) struct SymbolOfModules {
+    symbol: SymbolId,
+    /// The modules that have it in their file: `Module::bit`.
+    modules: u32,
+    /// All its declarations are in one file. Then each module that has it there gives
+    /// the same answers.
+    is_in_one_file: bool,
+    /// Two bits for each `ExportMember::id`: a rule has asked if the symbol is this
+    /// export, and it is.
+    // PERF: about 90 rules ask for the function of each step.
+    exports: Vec<[u32; 2]>,
+}
+
 /// `is_effect_api(node, member!("map"))`: `node` is `Effect.map`, by any name.
 macro_rules! apis {
     ($($name:ident: $module:ident,)*) => {
@@ -246,10 +261,19 @@ impl TypeParser<'_> {
     /// `node` refers to the export `member` of `module`, by any name.
     // Go: typeparser/module_export_reference.go IsNodeReferenceToModuleExport
     pub fn is_api(&mut self, node: Node, module: &Module, member: &ExportMember) -> bool {
-        let (symbol, modules) = self.symbol_of_modules(node);
-        if modules & module.bit() == 0 {
+        let place = self.place_of_symbol(node);
+        let known = &self.links().symbols_of_modules[place];
+        if known.modules & module.bit() == 0 {
             return false;
         }
+        let (at, bit) = (member.id() as usize / 32, 1 << (member.id() % 32));
+        if known.is_in_one_file
+            && let Some([asked, exports]) = known.exports.get(at)
+            && asked & bit != 0
+        {
+            return exports & bit != 0;
+        }
+        let symbol = known.symbol;
         let export = (member.id() << 8) | u32::from(module.id);
         let key = LinkKey::new(Topic::Export, symbol, export);
         let is_api = self.kept(key, &mut |tp| {
@@ -272,31 +296,38 @@ impl TypeParser<'_> {
             });
             is_export.into()
         });
+        let exports = &mut self.links().symbols_of_modules[place].exports;
+        if exports.len() <= at {
+            exports.resize(at + 1, [0; 2]);
+        }
+        exports[at][0] |= bit;
+        exports[at][1] |= if is_api != 0 { bit } else { 0 };
         is_api != 0
     }
 
     /// `node` refers to something in the file of `module`.
     // Go: typeparser/module_export_reference.go IsNodeReferenceToModule
     pub fn is_in_module(&mut self, node: Node, module: &Module) -> bool {
-        self.symbol_of_modules(node).1 & module.bit() != 0
+        let place = self.place_of_symbol(node);
+        self.links().symbols_of_modules[place].modules & module.bit() != 0
     }
 
     /// `node` refers to something in the file of one of the modules. When not,
     /// `is_api` and `is_in_module` are false for each module.
     pub fn is_of_packages(&mut self, node: Node) -> bool {
-        self.symbol_of_modules(node).1 != 0
+        self.place_of_symbol(node) != 0
     }
 
-    /// The symbol that `node` refers to, and the modules that have it in their file:
-    /// `Module::bit`. Nil and 0 when there are none.
-    // PERF: nearly no symbol has one, and each rule asks if `node` is one of its
+    /// The place in `symbols_of_modules` of the symbol that `node` refers to. 0 when
+    /// no module has it in its file.
+    // PERF: nearly no symbol has a module, and each rule asks if `node` is one of its
     // functions. So the answer is kept for the node.
-    fn symbol_of_modules(&mut self, node: Node) -> (SymbolId, u32) {
+    fn place_of_symbol(&mut self, node: Node) -> usize {
         if let Some(known) = self.links().symbol_of_modules.try_get(node) {
-            return self.links().symbols_of_modules[known as usize];
+            return known as usize;
         }
         if node.is_nil() {
-            return (SymbolId::NIL, 0);
+            return 0;
         }
         let symbol = self.reference_symbol_at_node(node);
         let mut place = 0;
@@ -306,13 +337,24 @@ impl TypeParser<'_> {
                 if modules == 0 {
                     return 0;
                 }
+                let declarations = symbol.declarations();
+                let mut files = declarations
+                    .iter()
+                    .map(|&node| get_source_file_of_node(node));
+                let first = files.next();
+                let known = SymbolOfModules {
+                    symbol,
+                    modules,
+                    is_in_one_file: files.all(|file| Some(file) == first),
+                    exports: Vec::new(),
+                };
                 let symbols = &mut tp.links().symbols_of_modules;
-                symbols.push((symbol, modules));
+                symbols.push(known);
                 symbols.len() as u32 - 1
             });
         }
         self.links().symbol_of_modules.set(node, place);
-        self.links().symbols_of_modules[place as usize]
+        place as usize
     }
 
     /// The modules that have a declaration of `symbol` in their file.

@@ -5,48 +5,46 @@
 //! A rule asks for the type of nearly each node of the file. Without this the
 //! checker checks each expression again, with all expressions in it.
 //!
-//! Only `--lint` turns it on, for one file at a time (`Checker::keep_types_of`).
+//! Only `--lint` turns it on, for the check of each file (`Checker::keep_types_of`).
 
 use crate::prelude::*;
 
 /// See the head of this file.
+#[derive(Default)]
 pub(super) struct CheckedTypes {
+    /// The check of this file is done, so its types are final. Nil for none.
     file: Node,
-    /// The check of the file is done, so the types are final.
-    is_done: bool,
+    /// Also the types of expressions in other files that a check has asked for.
     types: LinkStore<TypeId>,
 }
 
 impl Checker {
-    /// From now on the type of each expression is kept, until `stop_keeping_types`.
+    /// From now on the type of each expression is kept, until `use_checked_types`.
     /// Not in a store: there a type can end before the rules run.
-    pub fn keep_types_of(&mut self, file: Node) {
+    pub fn keep_checked_types(&mut self) {
         if !self.has_frames() {
-            self.checked_types = Some(Box::new(CheckedTypes {
-                file,
-                is_done: false,
-                types: LinkStore::default(),
-            }));
+            self.checked_types.get_or_insert_default();
             self.watches_expressions = true;
         }
     }
 
-    /// The check of the file is done: what the rules ask is not kept.
-    pub fn stop_keeping_types(&mut self) {
+    /// The rules of `file` run now. `checked_type` answers for this file, and what
+    /// they ask is not kept.
+    pub fn use_checked_types(&mut self, file: Node) {
         self.watches_expressions = self.tracer.is_some();
         // A file that gets no check has no types from it.
-        let Some(mut checked) = self.checked_types.take() else {
-            return;
-        };
-        let links = self.find_source_file_links(checked.file);
-        if links.is_some_and(|links| links.type_checked) {
-            checked.is_done = true;
-            self.checked_types = Some(checked);
+        let links = self.find_source_file_links(file);
+        let is_checked = links.is_some_and(|links| links.type_checked);
+        if let Some(checked) = &mut self.checked_types {
+            checked.file = if is_checked { file } else { Node::NIL };
         }
     }
 
-    pub fn forget_checked_types(&mut self) {
-        self.checked_types = None;
+    /// The rules of the file are done.
+    pub fn end_checked_types(&mut self) {
+        if let Some(checked) = &mut self.checked_types {
+            checked.file = Node::NIL;
+        }
     }
 
     /// The check of `node` gave `t`. Only a final check counts: not one for an
@@ -65,7 +63,7 @@ impl Checker {
     /// The types of the expressions of `file` are kept.
     pub fn has_checked_types(&self, file: Node) -> bool {
         let checked = self.checked_types.as_ref();
-        checked.is_some_and(|checked| checked.is_done && checked.file == file)
+        file.is_some() && checked.is_some_and(|checked| checked.file == file)
     }
 
     /// The type that a check gave `node`, as it is. Also for the name in `{ a }`,
@@ -81,9 +79,12 @@ impl Checker {
     /// has none.
     // Go: typeparser/checked_expression_types.go checkedExpressionType
     pub fn checked_type(&mut self, mut node: Node) -> TypeId {
-        let Some(checked) = self.checked_types.as_ref().filter(|types| types.is_done) else {
+        let Some(checked) = &self.checked_types else {
             return TypeId::NIL;
         };
+        if checked.file.is_nil() {
+            return TypeId::NIL;
+        }
         if !is_expression_node(node) || is_part_of_type_node(node) {
             return TypeId::NIL;
         }
