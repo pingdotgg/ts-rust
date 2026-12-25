@@ -34,7 +34,7 @@ struct FileRules {
     /// In the order of the request.
     effect: Vec<&'static Rule>,
     typed: RuleSet,
-    count: usize,
+    is_empty: bool,
 }
 
 /// A file of the request.
@@ -125,7 +125,7 @@ fn file_rules(names: &[String]) -> Result<FileRules, String> {
         }
     }
     Ok(FileRules {
-        count: names.len(),
+        is_empty: names.is_empty(),
         effect,
         typed: RuleSet::new(&typed),
     })
@@ -177,13 +177,10 @@ impl Run<'_> {
         let name = project.config_name.as_deref();
         if !project.config.errors.is_empty() {
             unmatched.extend(project.shadowed.iter().cloned());
-            let is_quiet = project.files.is_empty();
-            let errors = if is_quiet {
-                &[][..]
-            } else {
-                &project.config.errors
-            };
-            return Ok(config_errors(name, errors, false));
+            if project.files.is_empty() {
+                return Ok(Vec::new());
+            }
+            return Ok(config_errors(name, &project.config.errors, false));
         }
         if !project.config.content_mappers().is_empty() {
             return Err(format!(
@@ -195,6 +192,7 @@ impl Run<'_> {
         let frontend = self.load(project)?;
         let loaded = start.elapsed();
         let mut names: Vec<&String> = project.files.iter().collect();
+        let mut out = Vec::new();
         let answer = self.with_version(&frontend, || {
             for name in &project.shadowed {
                 if get_source_file(name).is_some() {
@@ -205,20 +203,20 @@ impl Run<'_> {
             }
             names.sort_unstable();
             if names.is_empty() {
-                return Ok(Err(Vec::new()));
+                return Ok(None);
             }
             // As in `tsgolint`, nobody reads the ones of the files without a config.
             if name.is_some() {
                 let errors = get_program_diagnostics();
                 if !errors.is_empty() {
-                    return Ok(Err(config_errors(name, &errors, true)));
+                    out = config_errors(name, &errors, true);
+                    return Ok(None);
                 }
             }
-            self.check(&names, true).map(Ok)
+            self.check(&names, true).map(Some)
         })?;
-        let mut answer = match answer {
-            Ok(answer) => answer,
-            Err(frames) => return Ok(frames),
+        let Some(mut answer) = answer else {
+            return Ok(out);
         };
         self.trace(|| {
             let name = name.unwrap_or("no config");
@@ -230,7 +228,6 @@ impl Run<'_> {
             answer.type_errors = again.type_errors;
             answer.globals = again.globals;
         }
-        let mut out = Vec::new();
         for ((name, errors), found) in names.iter().zip(&answer.type_errors).zip(&answer.found) {
             for path in &self.listed[*name].paths {
                 for finding in errors.iter().chain(found) {
@@ -298,7 +295,7 @@ impl Run<'_> {
         let all: Arc<FxHashSet<Node>> = Arc::new(files.iter().copied().collect());
         let send = |(name, &file): (&&String, &Node)| {
             let rules = &self.listed[*name].rules;
-            let rules = (with_rules && rules.count > 0).then(|| Arc::clone(rules));
+            let rules = (with_rules && !rules.is_empty).then(|| Arc::clone(rules));
             if rules.is_none() && !self.semantic {
                 return None;
             }
