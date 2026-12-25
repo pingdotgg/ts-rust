@@ -114,27 +114,28 @@ impl Host {
         Loads(shared)
     }
 
-    fn compiler_host(&self, directory: &str) -> Rc<dyn CompilerHost> {
-        let extended: Rc<dyn ExtendedConfigCache> = Rc::new(TscExtendedConfigCache::default());
-        new_shared_compiler_host(directory, &self.library, Some(extended), &self.loads)
-    }
-
-    /// The host and the config of `input`. None: the tsconfig cannot be read.
+    /// The host and the config of `input`. The error: the tsconfig cannot be read.
     fn config_of(
         &self,
         input: &Input,
     ) -> Result<(Rc<dyn CompilerHost>, Rc<ParsedCommandLine>), String> {
+        // PERF: a config takes less than 1 ms, so each program reads those that its
+        // config extends.
+        let extended = Rc::new(TscExtendedConfigCache::default());
+        let new_host = |directory: &str| {
+            let extended = Rc::clone(&extended) as Rc<dyn ExtendedConfigCache>;
+            new_shared_compiler_host(directory, &self.library, Some(extended), &self.loads)
+        };
         match input {
             Input::Config(name) => {
-                let host = self.compiler_host(&get_directory_path(name));
+                let host = new_host(&get_directory_path(name));
                 let parse_host = ConfigHost(&*host);
-                let extended = TscExtendedConfigCache::default();
                 let (config, _) = get_parsed_command_line_of_config_file(
                     name,
                     None,
                     None,
                     &parse_host,
-                    Some(&extended),
+                    Some(&*extended),
                 );
                 let config = config.ok_or_else(|| format!("cannot read '{name}'"))?;
                 Ok((host, Rc::new(config)))
@@ -144,7 +145,7 @@ impl Host {
                 options,
                 files,
             } => {
-                let host = self.compiler_host(directory);
+                let host = new_host(directory);
                 let paths = ComparePathsOptions {
                     use_case_sensitive_file_names: host.fs().use_case_sensitive_file_names(),
                     current_directory: directory.clone(),
@@ -155,9 +156,7 @@ impl Host {
             }
         }
     }
-}
 
-impl Host {
     fn frontend(
         &self,
         host: Rc<dyn CompilerHost>,
@@ -441,13 +440,14 @@ mod tests {
     fn programs_have_the_same_files_when_their_options_give_the_same_parse() {
         let config = |more: &str| {
             format!(
-                r#"{{"compilerOptions":{{{LIB}{more}}},"files":["globals.d.ts","shared.ts","script.ts"]}}"#
+                r#"{{"compilerOptions":{{{LIB}{more}}},"files":["globals.d.ts","shared.ts","script.ts","broken.ts"]}}"#
             )
         };
         let files = [
             ("globals.d.ts", GLOBALS),
             ("shared.ts", "export const shared: string = 1;\n"),
             ("script.ts", "const script = 1;\n"),
+            ("broken.ts", "export const broken = (1;\n"),
             ("a.json", &config("")),
             ("b.json", &config(r#","strict":true"#)),
             ("c.json", &config(r#","moduleDetection":"force""#)),
@@ -681,7 +681,10 @@ mod tests {
         );
         let directory = normalize_slashes(&dir.to_string_lossy());
         let input = Input::Files {
-            options: Arc::new(CompilerOptions::default()),
+            options: Arc::new(CompilerOptions {
+                no_lib: Tristate::True,
+                ..CompilerOptions::default()
+            }),
             files: vec![format!("{directory}/a.ts")],
             directory,
         };

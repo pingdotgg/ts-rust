@@ -3649,11 +3649,6 @@ impl<'s> PrefetchWorker<'s> {
             result.load = shared.queue_references(&*self.fs, parse, resolver, input);
         }
         // Other workers have the files that this one references now.
-        if shared.loads.is_some()
-            && let Some(WorkerParse::Registered(file)) = &result.parse
-        {
-            SharedLoads::bind(file);
-        }
         if crate::program::binds_after_parse()
             && !job.freeable
             && let Some(WorkerParse::New(parse)) = result.parse.take()
