@@ -12,7 +12,7 @@
 //!
 //! A file is freeable (`ast/file_version.rs`): it lives as long as a program or this
 //! table holds it. The table holds each file for the loads that come, until `end`. When
-//! the process has a lot of memory, it lets go of those that no program has
+//! the process has a lot of memory, it lets go of the sources that no program has
 //! (`release_unused`), and a later program parses such a file again.
 
 use super::files_parser::{HostStatCache, HostStatFs, SharedStatCache, has_parse_workers};
@@ -39,7 +39,8 @@ struct Parse {
 
 /// With more memory than this in use, `release_unused` works.
 // PERF: T3 Code has 1.8 GB of files. The peak comes when the largest programs are
-// checked, which are the first ones.
+// checked, which are the first ones. Their own sources are 350 MB. A package is
+// mostly for more programs: three small ones have 550 MB of the same ones.
 const LARGE: u64 = 2 << 30;
 
 /// See the head of this file.
@@ -151,11 +152,13 @@ impl SharedLoads {
         SharedResolutionCache::of_request(answers, self.scopes.clone(), self.package_jsons.clone())
     }
 
-    /// Lets go of the files that no program has, when the process has a lot of memory.
+    /// Lets go of the sources that no program has, when the process has a lot of memory.
     /// Call it after the release of a program.
     pub fn release_unused(&self) {
         if crate::alloc::stats().bytes > LARGE {
-            self.release(|file| Arc::strong_count(file) == 1);
+            self.release(|file| {
+                Arc::strong_count(file) == 1 && !file.path().contains("/node_modules/")
+            });
         }
     }
 
