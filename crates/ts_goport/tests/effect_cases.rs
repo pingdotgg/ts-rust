@@ -486,10 +486,10 @@ aroundEach((run) => run())
 it.aroundEach((run) => Effect.promise(run))
 beforeAll(() => Effect.runPromise(Effect.void))
 "#;
-    let vitest = r#"type Hook = (f: (run: () => Promise<void>) => unknown) => void
+    let vitest = r"type Hook = (f: (run: () => Promise<void>) => unknown) => void
 export declare const aroundAll: Hook, aroundEach: Hook, beforeAll: Hook
 export declare const it: { (name: string, f: () => unknown): void; readonly aroundEach: Hook }
-"#;
+";
     let out = ["3,17", "4,21", "6,24"].map(|place| {
         format!(
             "main.ts({place}): error TS377105: This Vitest callback returns an Effect that Vitest does not run. Use an Effect-aware test API or run the Effect with Effect.runPromise. effect(floatingEffectInVitest)\n"
