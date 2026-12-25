@@ -153,7 +153,7 @@ pub mod unnecessary_typeof_type;
 pub mod unsafe_effect_type_assertion;
 
 /// Go `rules.All`.
-// PORT: not in it are 13 rules that no user of the port has on: `globalJson`,
+// PORT: not in it are the 13 new rules that T3 Code has off: `globalJson`,
 // `mapMapErrorToMapBoth`, `missingConcurrencyOption`, `preferBarrelImport`,
 // `preferEffectArray`, `preferEffectNumber`, `preferEffectRecord`,
 // `preferEffectString`, `provideMergeAllToArray`, `schemaClassMissingBrand`,

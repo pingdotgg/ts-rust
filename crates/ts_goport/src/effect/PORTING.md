@@ -185,7 +185,8 @@ function that takes `tp` and maybe `c` takes only `tp` here: the checker is
   `tp.layer_type(t)`, `tp.stream_type(t)` and the others do the same.
 - **Classes** (`class_parent.rs`). `tp.class_parent(class, &CONTEXT_SERVICE)` finds
   the parts of `class A extends Context.Service<A>()("A")`. A new maker is one
-  static `ClassMaker`.
+  static `ClassMaker`. It also takes a class without a name: Go does not for the
+  Schema makers, so a rule on them tests the name.
 - **Flows** (`piping_flow.rs`). A `PipingFlow` is a start and `Step`s: one step is
   one function that a value goes through, in `pipe(..)`, `x.pipe(..)`, a call, or
   a call with the data first. `tp.step_calls(step, 1, member!("map"))` asks what a
@@ -197,7 +198,14 @@ function that takes `tp` and maybe `c` takes only `tp` here: the checker is
   order of a Go walk with a stack. A walk of a small part of a file uses
   `for_each_child`.
 - `syntax.rs` has the short questions on syntax that many rules ask, and
-  `helpers.rs` the texts and the safe forms of checker calls.
+  `helpers.rs` the texts and the safe forms of checker calls. In `syntax.rs`:
+  `references_to_symbol` (Go `ReferencesToSymbol`), `uses_function_own_bindings`,
+  `type_equivalent_node`, `can_ignore_parameters` (Go
+  `isIgnorableMapParameterList`), `unwrap_typed_expression` (Go
+  `UnwrapZeroDurationExpression`).
+- `returning_dispatch.rs` has functions that only select what they return, and
+  the tests on `_tag` (`parse_tag_match`), `native_array.rs` the methods of arrays,
+  `import_style.rs` the names of packages and index files.
 
 ## Rules shape
 
@@ -226,7 +234,9 @@ the type queries can change what the checker says.
 - Rules that differ only in names are rows of one table with one body:
   `globals.rs` (the globals and new promises), `module_imports.rs`,
   `schema_sync.rs`, `effect_catch.rs`, `effect_in_failure.rs`,
-  `redundant_error_step.rs`. Rules that say "a step calls `X`, it could be `Y`" give
+  `redundant_error_step.rs`. `result_dispatch.rs` has what rules on the handlers
+  of errors share (`catch_handler_ignores_error`, `catch_handler_returns_none`).
+  Rules that say "a step calls `X`, it could be `Y`" give
   a `Renamed` or a `Replaced`, and their code fix is one line (`Fix::Rename`,
   `Fix::Replace`).
 
