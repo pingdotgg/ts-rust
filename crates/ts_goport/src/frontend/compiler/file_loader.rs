@@ -447,6 +447,20 @@ pub fn process_all_program_files(
                 by_root: loader.host.stat_cache().is_none(),
             });
             loader.shared_resolution = Some(shared);
+        } else if let Some(loads) = loader.host.shared_loads()
+            && loader.project_reference_file_mapper.borrow().is_empty()
+            && compiler_options.trace_resolution != Tristate::True
+        {
+            // No workers: this thread resolves for the other programs too.
+            let shared = OfThreads::new(loads.resolutions(&compiler_options));
+            resolver
+                .package_json_info_cache
+                .share(shared.package_jsons.clone());
+            resolver.caches.shared = Some(SharedResolutionLink {
+                cache: shared,
+                publish: true,
+                by_root: true,
+            });
         } else if !cfg!(target_family = "wasm")
             && !single_threaded
             && super::resolve_ahead::mode() != super::resolve_ahead::Mode::Off
