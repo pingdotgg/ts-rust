@@ -5,6 +5,7 @@
 //! - `request`: the request.
 //! - `discover`: which program has a file.
 //! - `run`: the work of a request, program by program.
+//! - `effect`: the Effect rules of a request.
 //! - `walk`: the walk over a file that calls the typed rules.
 //! - `context`: what a typed rule gets, and how it reports.
 //! - `rules`: the table of the typed rules, and one file for each rule.
@@ -20,6 +21,7 @@ use std::io::{Read as _, Write as _};
 
 pub mod context;
 pub mod discover;
+pub mod effect;
 pub mod enums;
 pub mod frames;
 pub mod request;

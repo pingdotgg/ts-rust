@@ -39,6 +39,20 @@ pub struct Label {
 }
 
 impl Finding {
+    /// An error of the type check. Without a file it has no range.
+    #[must_use]
+    pub fn of_type_check(diagnostic: &Diagnostic) -> Self {
+        let range = TextRange::new(diagnostic.pos, diagnostic.end);
+        Finding {
+            source: Source::TypeCheck(diagnostic.category.name()),
+            id: format!("TS{}", diagnostic.code).into(),
+            text: text_with_chain(diagnostic).into(),
+            help: "".into(),
+            range: diagnostic.file.is_some().then_some(range),
+            labels: Vec::new(),
+        }
+    }
+
     /// An error of a tsconfig.
     #[must_use]
     pub fn of_config(diagnostic: &Diagnostic) -> Self {
