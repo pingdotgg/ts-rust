@@ -1,5 +1,5 @@
 //! Port of Effect-TS/tsgo `internal/typeparser/pipeable_signature_shape.go` at
-//! `@effect/tsgo@0.51.1` (`47cb1ed7`): has a signature that takes the subject
+//! `@effect/tsgo@0.76.2` (`5902600c`): has a signature that takes the subject
 //! last, as `(f) => (self) => R`, the same types as `(self, f) => R`?
 
 use crate::effect::typeparser::checker_integration as known;
@@ -21,18 +21,26 @@ pub fn raw_signature(mut signature: SignatureId) -> SignatureId {
     signature
 }
 
-// Go: typeparser/pipeable_signature_shape.go comparePipeableSignatureTypes
+// Go: typeparser/pipeable_signature_shape.go comparePipeableSignatureTypesWith
 /// `subject` is the place of the parameter of `data_first` that `candidate`
-/// takes last.
+/// takes last. `of_self`: `candidate` has one more type parameter, for the type
+/// of the subject, as `<S>(f) => (self: S) => ..` for `<A>(self: Box<A>, f) => ..`.
 pub(super) fn compare_pipeable_signatures(
     c: &mut Checker,
     data_first: SignatureId,
     candidate: SignatureId,
     subject: usize,
+    of_self: bool,
 ) -> bool {
-    let left = data_first.parameters();
+    let (left, right) = (data_first.parameters(), candidate.parameters());
+    if subject >= left.len()
+        || of_self && !is_likely_self_parameter(left[subject])
+        || right.len() != left.len() - 1
+    {
+        return false;
+    }
     let candidate_return = c.get_return_type_of_signature_exported(candidate);
-    if subject >= left.len() || candidate_return.is_nil() {
+    if candidate_return.is_nil() {
         return false;
     }
     let returned = c.get_signatures_of_type(candidate_return, SignatureKind::CALL);
@@ -45,12 +53,18 @@ pub(super) fn compare_pipeable_signatures(
     {
         return false;
     }
-    let mut matcher = Matcher::default();
+    let returned_subject = returned.parameters()[0];
+    if of_self && !is_likely_self_parameter(returned_subject) {
+        return false;
+    }
+    let mut matcher = Matcher {
+        of_self,
+        ..Matcher::default()
+    };
     bind(&mut matcher.left, &data_first.type_parameters());
     bind(&mut matcher.right, &candidate.type_parameters());
     bind(&mut matcher.right, &returned.type_parameters());
-    let right = candidate.parameters();
-    if matcher.left.len() != matcher.right.len() || right.len() != left.len() - 1 {
+    if matcher.right.len() != matcher.left.len() + usize::from(of_self) {
         return false;
     }
     let others = (0..left.len()).filter(|&i| i != subject);
@@ -63,9 +77,45 @@ pub(super) fn compare_pipeable_signatures(
             return false;
         }
     }
-    matcher.compare_parameter(c, left[subject], returned.parameters()[0], 0)
-        && matcher.compare_returned(c, data_first, returned, 0)
-        && matcher.compare_type_parameters(c)
+    if !matcher.compare_subject(c, left[subject], returned_subject) {
+        return false;
+    }
+    let same_result = if matcher.is_constrained_self(c, returned_subject) {
+        // `Array.sort` gives `ReadonlyArray.With<S, ReadonlyArray.Infer<S>>` in
+        // the one form and `Array<A>` in the other. Nothing compares these two:
+        // it is enough that the result has the type of the subject in it.
+        let result = c.get_return_type_of_signature_exported(returned);
+        mentions_type(result, matcher.extra, 0)
+    } else {
+        matcher.compare_returned(c, data_first, returned, 0)
+    };
+    same_result && matcher.compare_type_parameters(c)
+}
+
+/// The type of a subject without a check around it, as `S extends string ?
+/// never : S`.
+// Go: typeparser/pipeable_signature_shape.go selfTypeIgnoringGuard
+fn without_guard(c: &mut Checker, t: TypeId) -> TypeId {
+    if t.flags().intersects(TypeFlags::CONDITIONAL) && t.alias().is_nil() {
+        return c.get_false_type_of_conditional_type(t);
+    }
+    t
+}
+
+/// `t` is `parameter`, or has it in an argument of its alias or in a member.
+// Go: typeparser/pipeable_signature_shape.go typeMentionsBinder
+fn mentions_type(t: TypeId, parameter: TypeId, depth: i32) -> bool {
+    if t.is_nil() || parameter.is_nil() || depth > MAX_DEPTH {
+        return false;
+    }
+    let mentioned = |types: List<TypeId>| {
+        let mut types = types.into_iter();
+        types.any(|t| mentions_type(t, parameter, depth + 1))
+    };
+    let is_list = t
+        .flags()
+        .intersects(TypeFlags::UNION | TypeFlags::INTERSECTION);
+    t == parameter || mentioned(t.alias().type_arguments()) || is_list && mentioned(t.types())
 }
 
 /// Go `signatureTypeMatcher`: the type parameters of the two signatures, and
@@ -75,6 +125,16 @@ struct Matcher {
     left: Vec<TypeId>,
     right: Vec<TypeId>,
     pairs: Vec<(TypeId, TypeId)>,
+    /// `right` has one more type parameter, for the type of the subject.
+    of_self: bool,
+    /// That type parameter, and what it stands for on the left. Nil before it
+    /// is found.
+    extra: TypeId,
+    extra_target: TypeId,
+    /// The extra type parameter has the type of the subject as its constraint.
+    has_constrained_extra: bool,
+    /// In the constraints and defaults, `extra` can stand for each type.
+    is_extra_any: bool,
     /// The types that are compared now.
     active: Vec<(TypeId, TypeId)>,
     work: i32,
@@ -94,6 +154,59 @@ fn is_optional(symbol: SymbolId) -> bool {
 }
 
 impl Matcher {
+    /// Runs `compare`. When it says no, what it found is forgotten.
+    ///
+    /// PORT: Go compares with a copy of the matcher, and keeps the copy when the
+    /// answer is yes.
+    fn attempt(&mut self, compare: &mut dyn FnMut(&mut Self) -> bool) -> bool {
+        let (left, right, pairs) = (self.left.len(), self.right.len(), self.pairs.len());
+        let extra = (self.extra, self.extra_target);
+        let is_same = compare(self);
+        if !is_same {
+            self.left.truncate(left);
+            self.right.truncate(right);
+            self.pairs.truncate(pairs);
+            (self.extra, self.extra_target) = extra;
+        }
+        is_same
+    }
+
+    // Go: typeparser/pipeable_signature_shape.go compareSubjectParameter
+    fn compare_subject(&mut self, c: &mut Checker, left: SymbolId, right: SymbolId) -> bool {
+        if !self.of_self || is_optional(left) != is_optional(right) {
+            return self.compare_parameter(c, left, right, 0);
+        }
+        let right = c.get_type_of_symbol_exported(right);
+        let right = without_guard(c, right);
+        let left = c.get_type_of_symbol_exported(left);
+        self.compare_type(c, left, right, 1)
+    }
+
+    /// The subject `returned` is of the extra type parameter itself, and the
+    /// constraint of that is the type that it stands for.
+    // Go: typeparser/pipeable_signature_shape.go matchConstrainedSelfBinder
+    fn is_constrained_self(&mut self, c: &mut Checker, returned: SymbolId) -> bool {
+        if self.extra.is_nil() {
+            return false;
+        }
+        let t = c.get_type_of_symbol_exported(returned);
+        let t = without_guard(c, t);
+        if known::non_distributed(c, t) != self.extra {
+            return false;
+        }
+        let constraint = c.get_constraint_of_type_parameter_exported(self.extra);
+        if constraint.is_nil()
+            || c.get_default_from_type_parameter_exported(self.extra)
+                .is_some()
+        {
+            return false;
+        }
+        let target = self.extra_target;
+        self.has_constrained_extra =
+            self.attempt(&mut |matcher| matcher.compare_type(c, target, constraint, 1));
+        self.has_constrained_extra
+    }
+
     // Go: typeparser/pipeable_signature_shape.go compareParameter
     fn compare_parameter(
         &mut self,
@@ -140,6 +253,9 @@ impl Matcher {
         let base = no_infer_base_type(c, right);
         if base.is_some() {
             return self.compare_type(c, left, base, depth + 1);
+        }
+        if self.can_be_extra(left, right) {
+            return self.compare_extra(left, right);
         }
         if self.active.contains(&(left, right)) {
             return true;
@@ -216,8 +332,30 @@ impl Matcher {
         true
     }
 
+    /// `right` is a type parameter of the signature for `pipe` with no partner,
+    /// and `left` is another type.
+    // Go: typeparser/pipeable_signature_shape.go compareExtraBinder
+    fn can_be_extra(&self, left: TypeId, right: TypeId) -> bool {
+        let is_parameter = |t: TypeId| t.flags().intersects(TypeFlags::TYPE_PARAMETER);
+        self.of_self
+            && is_parameter(right)
+            && !is_parameter(left)
+            && self.right.contains(&right)
+            && self.pairs.iter().all(|pair| pair.1 != right)
+    }
+
+    fn compare_extra(&mut self, left: TypeId, right: TypeId) -> bool {
+        if self.extra.is_nil() && !self.is_extra_any {
+            (self.extra, self.extra_target) = (right, left);
+        }
+        right == self.extra && (self.is_extra_any || left == self.extra_target)
+    }
+
     // Go: typeparser/pipeable_signature_shape.go compareTypeParameter
     fn compare_type_parameter(&mut self, c: &mut Checker, left: TypeId, right: TypeId) -> bool {
+        if right == self.extra {
+            return false;
+        }
         let is_bound = self.left.contains(&left);
         if is_bound != self.right.contains(&right) {
             return false;
@@ -411,9 +549,6 @@ impl Matcher {
     // Go: typeparser/pipeable_signature_shape.go compareUnionAt
     /// Finds another member of `right` for each member of `left`. `used` has the
     /// places of the ones that are found.
-    ///
-    /// PORT: Go compares with a copy of the matcher, and keeps the copy when all
-    /// members match. Here the new type parameters are taken off again.
     fn compare_union(
         &mut self,
         c: &mut Checker,
@@ -433,18 +568,20 @@ impl Matcher {
             if self.union_search > MAX_UNION_SEARCH {
                 return false;
             }
-            let (bound_left, bound_right, pairs) =
-                (self.left.len(), self.right.len(), self.pairs.len());
-            if self.compare_type(c, member, other, depth + 1) {
-                used.push(i);
-                if self.compare_union(c, left, right, used, depth + 1) {
-                    return true;
+            let is_same = self.attempt(&mut |matcher| {
+                if !matcher.compare_type(c, member, other, depth + 1) {
+                    return false;
                 }
-                used.pop();
+                used.push(i);
+                let is_same = matcher.compare_union(c, left, right, used, depth + 1);
+                if !is_same {
+                    used.pop();
+                }
+                is_same
+            });
+            if is_same {
+                return true;
             }
-            self.left.truncate(bound_left);
-            self.right.truncate(bound_right);
-            self.pairs.truncate(pairs);
         }
         false
     }
@@ -453,26 +590,47 @@ impl Matcher {
     /// Is each type parameter found, with the same constraint and default?
     fn compare_type_parameters(&mut self, c: &mut Checker) -> bool {
         let n = self.pairs.len();
-        if self.left.len() != self.right.len() || self.left.len() != n {
+        let extra = usize::from(self.extra.is_some());
+        if self.left.len() + extra != self.right.len() || self.left.len() != n {
             return false;
         }
+        if self.of_self && !self.has_constrained_extra && !self.is_extra_free(c) {
+            return false;
+        }
+        self.is_extra_any = true;
         for i in 0..n {
             let (left, right) = self.pairs[i];
             if c.get_type_parameter_modifiers(left) != c.get_type_parameter_modifiers(right) {
                 return false;
             }
-            for part in [
-                Checker::get_constraint_of_type_parameter_exported
-                    as fn(&mut Checker, TypeId) -> TypeId,
-                Checker::get_default_from_type_parameter_exported,
-            ] {
-                let (left, right) = (part(c, left), part(c, right));
-                if !self.compare_optional(c, left, right, 0) {
-                    return false;
+            let constraints = [left, right].map(|t| c.get_constraint_of_type_parameter_exported(t));
+            if !self.compare_optional(c, constraints[0], constraints[1], 0) {
+                return false;
+            }
+            let mut defaults = [left, right].map(|t| c.get_default_from_type_parameter_exported(t));
+            // `S = {}` is as good as `S extends {}`.
+            if self.of_self && defaults[0].is_nil() != defaults[1].is_nil() {
+                for (default, constraint) in defaults.iter_mut().zip(constraints) {
+                    if default.is_nil() {
+                        *default = constraint;
+                    }
                 }
+            }
+            if !self.compare_optional(c, defaults[0], defaults[1], 0) {
+                return false;
             }
         }
         true
+    }
+
+    /// The extra type parameter is found, and has no constraint and no default.
+    // Go: typeparser/pipeable_signature_shape.go hasUnconstrainedExtraBinder
+    fn is_extra_free(&self, c: &mut Checker) -> bool {
+        self.extra.is_some()
+            && c.get_constraint_of_type_parameter_exported(self.extra)
+                .is_nil()
+            && c.get_default_from_type_parameter_exported(self.extra)
+                .is_nil()
     }
 
     // Go: typeparser/pipeable_signature_shape.go compareOptionalTypeAt
