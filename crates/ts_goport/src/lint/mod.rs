@@ -24,6 +24,7 @@ pub mod discover;
 pub mod effect;
 pub mod enums;
 pub mod frames;
+pub mod host;
 pub mod request;
 pub mod rules;
 pub mod run;

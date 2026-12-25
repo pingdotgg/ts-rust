@@ -399,7 +399,8 @@ pub fn process_all_program_files(
         // answers. Only when every resolver sees the same files: the plain OS
         // file system (for `tsc -b`, the workers read the host's cache,
         // `BuildStatCache`), no project reference faking host (only a
-        // program that uses the sources of its references has one) and no
+        // program that uses the sources of its references has one, when it has
+        // references: `resolution_host`) and no
         // traced resolution (Go then skips the cache too). A worker resolves
         // the files of a project reference with its redirect, from the
         // source file, as the loader does (Go `getRedirectForResolution`,
@@ -416,11 +417,16 @@ pub fn process_all_program_files(
             && !loader.opts.skip_module_resolution
             && loader.host.is_plain_os_fs()
             && compiler_options.trace_resolution != Tristate::True
-            && !loader.opts.can_use_project_reference_source()
+            && (!loader.opts.can_use_project_reference_source()
+                || loader.project_reference_file_mapper.borrow().is_empty())
         {
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.
-            let early = super::files_parser::early_shared_resolution(&loader);
+            let loads = loader.host.shared_loads();
+            let early = match loads {
+                Some(_) => None,
+                None => super::files_parser::early_shared_resolution(&loader),
+            };
             // A redirect of a project reference comes after Go's stat.
             roots_are_listed = early.is_some()
                 && loader
@@ -428,7 +434,12 @@ pub fn process_all_program_files(
                     .config
                     .resolved_project_reference_paths()
                     .is_empty();
-            let shared = early.unwrap_or_default();
+            let shared = early.unwrap_or_else(|| match loads {
+                Some(loads) => {
+                    OfThreads::new(loads.resolutions(&loader.opts.config, &current_directory))
+                }
+                None => OfThreads::default(),
+            });
             resolver
                 .package_json_info_cache
                 .share(shared.package_jsons.clone());
@@ -438,6 +449,21 @@ pub fn process_all_program_files(
                 by_root: loader.host.stat_cache().is_none(),
             });
             loader.shared_resolution = Some(shared);
+        } else if let Some(loads) = loader.host.shared_loads()
+            && loader.project_reference_file_mapper.borrow().is_empty()
+            && compiler_options.trace_resolution != Tristate::True
+        {
+            // No workers: this thread resolves for the other programs too.
+            let shared = loads.resolutions(&loader.opts.config, &current_directory);
+            let shared = OfThreads::new(shared);
+            resolver
+                .package_json_info_cache
+                .share(shared.package_jsons.clone());
+            resolver.caches.shared = Some(SharedResolutionLink {
+                cache: shared,
+                publish: true,
+                by_root: true,
+            });
         } else if !cfg!(target_family = "wasm")
             && !single_threaded
             && super::resolve_ahead::mode() != super::resolve_ahead::Mode::Off
@@ -558,6 +584,7 @@ pub fn process_all_program_files(
         .resolver
         .as_ref()
         .and_then(|resolver| resolver.as_default_resolver())
+        && loader.host.shared_loads().is_none()
     {
         resolver.package_json_info_cache.end_load();
     }
