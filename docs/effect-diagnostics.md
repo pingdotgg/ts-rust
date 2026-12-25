@@ -116,6 +116,8 @@ All take the reference Effect-patched `tsc` as `--ref`:
   `.tsbuildinfo`.
 - `scripts/effect/t3-parity.mjs` and `scripts/effect/bench-t3.mjs`: T3 Code
   parity and timing.
+- `scripts/effect/editor.py`: the answers and the speed of two language
+  servers in the editor of T3 Code.
 
 ## Editor features
 

@@ -455,7 +455,6 @@ def session(rows, exe, root, path, cpus):
     here = {"textDocument": document.id}
     server.ask("textDocument/diagnostic", here)
     rows[f"{path}: start to diagnostics (ms)"][exe].append((time.perf_counter() - started) * 1000)
-    end = document.text.rfind("\n", 0, len(document.text) // 2) + 1
     names = [match.start() for match in re.finditer(r"\bEffect\.\w+", document.text)] or [match.start() for match in re.finditer(r"\bconst \w+", document.text)]
     name = names[len(names) // 2]
     for i in range(50):
@@ -471,7 +470,6 @@ def session(rows, exe, root, path, cpus):
         else:
             timed("diagnostics after a change (ms)", "textDocument/diagnostic", here)
     rows[f"{path}: peak memory after 50 changes (MiB)"][exe].append(server.peak())
-    del end
     server.stop()
 
 

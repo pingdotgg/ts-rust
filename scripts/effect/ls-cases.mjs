@@ -913,6 +913,8 @@ function hoverCases() {
     const name = m[1][0].toLowerCase() + m[1].slice(1);
     cases.push({ name, content: content[1], checks });
   }
+  // The file has another form since effect-tsgo 0.76.
+  if (!cases.length) throw new Error("hover_test.go: this tool reads only the one of effect-tsgo 0.51.1");
   return cases;
 }
 
