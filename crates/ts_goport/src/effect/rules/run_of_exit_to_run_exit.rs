@@ -29,26 +29,16 @@ pub struct RunOfExit {
 
 pub fn runs_of_exit(tp: &mut TypeParser<'_>, sf: Node) -> Vec<RunOfExit> {
     let mut found: Vec<RunOfExit> = Vec::new();
-    let mut add = |tp: &mut TypeParser<'_>, exit: Step, callee: Node| {
-        if let Some(run) = exit_runner(tp, callee)
-            && tp.step_calls(exit, 0, member!("exit"))
-            && found.iter().all(|other| other.at != run.at)
-        {
-            found.push(RunOfExit { exit, ..run });
-        }
-    };
     for flow in tp.piping_flows(sf, false) {
         for pair in flow.transformations().windows(2) {
-            add(tp, pair[0], pair[1].callee());
-        }
-    }
-    for node in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        if !node.arguments().is_empty()
-            && exit_runner(tp, node.expression()).is_some()
-            && let Some(flow) = tp.longest_piping_flow_at(node.arguments().at(0), false)
-            && let Some(&last) = flow.transformations().last()
-        {
-            add(tp, last, node.expression());
+            if tp.step_calls(pair[0], 0, member!("exit"))
+                && let Some(run) = exit_runner(tp, pair[1].callee())
+            {
+                found.push(RunOfExit {
+                    exit: pair[0],
+                    ..run
+                });
+            }
         }
     }
     crate::gostd::slices::stable_sort_by(&mut found, |a, b| {

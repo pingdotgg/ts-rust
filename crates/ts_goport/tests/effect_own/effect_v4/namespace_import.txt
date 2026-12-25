@@ -1,0 +1,14 @@
+main.ts(3,10): warning TS377146: 'Effect' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import * as Effect from "effect/Effect"' instead. effect(preferNamespaceImport)
+main.ts(3,24): warning TS377146: 'Option' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import type * as O from "effect/Option"' instead. effect(preferNamespaceImport)
+main.ts(4,15): warning TS377146: 'Layer' is imported by name from 'effect', but namespaceImportPackages expects a namespace import. Use 'import type * as Layer from "effect/Layer"' instead. effect(preferNamespaceImport)
+main.ts(5,10): warning TS377146: 'identity' is imported by name from 'effect/Function', but namespaceImportPackages expects a namespace import. Use 'import * as Function from "effect/Function"' instead. effect(preferNamespaceImport)
+main.ts(5,20): warning TS377146: 'dual' is imported by name from 'effect/Function', but namespaceImportPackages expects a namespace import. Use 'import * as Function from "effect/Function"' instead. effect(preferNamespaceImport)
+main.ts(6,15): warning TS377146: 'LazyArg' is imported by name from 'effect/Function', but namespaceImportPackages expects a namespace import. Use 'import type * as Function from "effect/Function"' instead. effect(preferNamespaceImport)
+main.ts(8,15): warning TS377146: 'make' is imported by name from '@scope/kit', but namespaceImportPackages expects a namespace import. Use 'import * as kit from "@scope/kit"' instead. effect(preferNamespaceImport)
+main.ts(8,47): warning TS377147: 'Sub' is imported by name from '@scope/kit', but namespaceImportPackages expects a namespace import of the module that declares 'Sub'. effect(preferNamespaceImport)
+main.ts(9,10): warning TS377146: 'deep' is imported by name from '@scope/kit/deep', but namespaceImportPackages expects a namespace import. Use 'import * as deep from "@scope/kit/deep"' instead. effect(preferNamespaceImport)
+main.ts(9,16): warning TS377147: 'away' is imported by name from '@scope/kit/deep', but namespaceImportPackages expects a namespace import of the module that declares 'away'. effect(preferNamespaceImport)
+main.ts(10,10): error TS2305: Module '"effect"' has no exported member 'missing'.
+main.ts(13,10): error TS2395: Individual declarations in merged declaration 'local' must be all exported or all local.
+main.ts(13,10): error TS2440: Import declaration conflicts with local declaration of 'local'.
+main.ts(14,14): error TS2395: Individual declarations in merged declaration 'local' must be all exported or all local.

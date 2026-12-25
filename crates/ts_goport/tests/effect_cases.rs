@@ -327,6 +327,8 @@ fn check(suite: &str, name: &str, case: &Case) {
     let mut problems = Vec::new();
     let plain = tsgo(&cwd, &case.config, false);
     if let Some(path) = &case.update {
+        let crashed = plain.fails && plain.stdout.is_empty();
+        assert!(!crashed, "{suite}::{name}: the reference crashed");
         write_file(path, &normalize(&plain.stdout));
         return fs::remove_dir_all(&dir).expect("remove the project");
     }
@@ -387,7 +389,9 @@ fn run_own(name: &str, text: &str, out: &str) {
 }
 
 /// The cases of our own, `effect_own/<suite>/<name>.ts`. The first line has the
-/// rules that the case is for: `// rules: globalJsonInEffect, globalDate`. The
+/// rules that the case is for: `// rules: globalJsonInEffect, globalDate`. A second
+/// line `// options: "a":["b"]` adds options of the plugin, and lines
+/// `#### file <path>` start other files of the project. The
 /// output in `<name>.txt` is the one of effect-tsgo 0.76.2. To write it:
 /// `EFFECT_REFERENCE=<tsc of effect-tsgo> cargo test -p ts_goport --test effect_cases own_cases`.
 #[test]
@@ -402,21 +406,29 @@ fn own_cases() {
         for file in files {
             let name = file.file_stem().expect("a name").to_string_lossy();
             let text = fs::read_to_string(&file).expect("a case");
-            let rules = text
-                .lines()
-                .next()
-                .and_then(|line| line.strip_prefix("// rules: "));
+            let (text, others) = match text.find(MARK) {
+                Some(start) => text.split_at(start),
+                None => (&*text, ""),
+            };
+            let mut lines = text.lines();
+            let mut header = |name| lines.next().and_then(|line| line.strip_prefix(name));
+            let rules = header("// rules: ");
+            let more = header("// options: ").map_or(String::new(), |more| format!(",{more}"));
             let rules = rules.unwrap_or_else(|| panic!("no `// rules: ` in {}", file.display()));
             let rules = rules
                 .split(", ")
                 .map(|rule| format!(r#""{rule}":"warning""#));
             // The rules that are only suggestions stay hidden.
             let options = format!(
-                r#","includeSuggestionsInTsc":false,"diagnosticSeverity":{{{}}}"#,
+                r#","includeSuggestionsInTsc":false,"diagnosticSeverity":{{{}}}{more}"#,
                 rules.collect::<Vec<_>>().join(",")
             );
             let out = file.with_extension("txt");
-            let mut case = own_case(&text, &options, "");
+            let mut case = own_case(text, &options, "");
+            for (marker, content) in sections(others) {
+                let path = marker.strip_prefix("file ").expect("a file section");
+                case.files.push((path.to_string(), content));
+            }
             if std::env::var_os(REFERENCE).is_some() {
                 case.update = Some(out);
             } else {
@@ -502,6 +514,18 @@ export declare const it: { (name: string, f: () => unknown): void; readonly arou
         case.files.push((path, text.to_string()));
     }
     check("effect_v4", "vitest_hooks", &case);
+}
+
+/// `Effect.all` after a step that is no call. The output is the one of the lint of
+/// `@effect/tsgo` 0.76.2: its Go compiler panics.
+#[test]
+fn all_after_a_step_that_is_no_call() {
+    let text = r#"import { Effect, pipe } from "effect"
+const effects = [1].map((n) => Effect.succeed(n))
+export const a = pipe(effects, (all) => all, Effect.all)
+export const b = pipe(effects, (all) => all.map((effect) => effect), Effect.all)
+"#;
+    run_own("all_after_a_step", text, "");
 }
 
 /// The alias `A` resolves to itself here. effect-tsgo 0.51.1 does not end.

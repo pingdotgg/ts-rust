@@ -1,0 +1,7 @@
+main.ts(8,27): warning TS377124: `Effect.provideService` provides this inline single-service layer directly. effect(provideLayerSucceedToProvideService)
+main.ts(9,18): warning TS377124: `Effect.provideService` provides this inline single-service layer directly. effect(provideLayerSucceedToProvideService)
+main.ts(10,28): warning TS377124: `Effect.provideService` provides this inline single-service layer directly. effect(provideLayerSucceedToProvideService)
+main.ts(12,28): warning TS377124: `Effect.provideService` provides this inline single-service layer directly. effect(provideLayerSucceedToProvideService)
+main.ts(12,60): error TS2558: Expected 0 type arguments, but got 1.
+main.ts(13,28): warning TS377124: `Effect.provideService` provides this inline single-service layer directly. effect(provideLayerSucceedToProvideService)
+main.ts(18,28): warning TS377124: `Effect.provideService` provides this inline single-service layer directly. effect(provideLayerSucceedToProvideService)
