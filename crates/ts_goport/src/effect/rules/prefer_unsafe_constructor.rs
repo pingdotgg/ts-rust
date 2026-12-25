@@ -7,7 +7,7 @@ pub static PREFER_UNSAFE_CONSTRUCTOR: Rule = Rule {
     default_severity: Severity::Suggestion,
     codes: &[377109],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::Calls(|ctx, call| {
         let Some(found) = unsafe_constructor(ctx.tp, call) else {
             return;
         };

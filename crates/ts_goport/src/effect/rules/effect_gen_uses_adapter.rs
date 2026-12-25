@@ -7,7 +7,7 @@ pub static EFFECT_GEN_USES_ADAPTER: Rule = Rule {
     default_severity: Severity::Warning,
     codes: &[377027],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::Calls(|ctx, call| {
         let Some(found) = ctx.tp.effect_gen_call(call) else {
             return;
         };

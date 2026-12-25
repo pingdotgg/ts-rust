@@ -7,7 +7,7 @@ pub static SYNC_TO_SUCCEED: Rule = Rule {
     default_severity: Severity::Suggestion,
     codes: &[377103],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::Calls(|ctx, call| {
         if constant_thunk(ctx.tp, call).is_some() {
             ctx.report_node(call.expression(), diag::Effect_succeed_expresses_this_constant_value_more_directly_than_Effect_sync_effect_syncToSucceed, &[]);
         }

@@ -9,7 +9,7 @@ pub static PROMISE_ALL_IN_EFFECT: Rule = Rule {
     default_severity: Severity::Off,
     codes: &[377198],
     only: None,
-    check: Check::Steps(|ctx, step| {
+    check: Check::AllSteps(|ctx, step| {
         let Some(method) = promise_of_list(ctx.tp, step) else {
             return;
         };

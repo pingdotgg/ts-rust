@@ -222,7 +222,7 @@ fn report(ctx: &mut RuleContext<'_, '_>, globals: &'static [Global], code: Code)
     if all.all(|(global, symbol)| global.member.is_empty() && symbol.is_nil()) {
         return;
     }
-    for node in ctx.tp.nodes_of(ctx.source_file, &[CALL, NEW]) {
+    for node in uses_of_globals(ctx.tp, ctx.source_file) {
         let kind = node.kind();
         if !globals.iter().any(|global| global.kind == kind) || !is_in(ctx.tp, node, code) {
             continue;
@@ -250,6 +250,50 @@ fn report(ctx: &mut RuleContext<'_, '_>, globals: &'static [Global], code: Code)
     }
 }
 
+/// The calls and the `new` expressions of a global that is in one of the tables.
+// PERF: nearly no call is one, and 20 rules ask for them.
+fn uses_of_globals(tp: &mut TypeParser<'_>, sf: Node) -> List<Node> {
+    if tp.global_uses.0 == sf {
+        return tp.global_uses.1;
+    }
+    let tables = [
+        ABORT_CONTROLLER,
+        RANDOM_UUID,
+        CONSOLE,
+        DATE,
+        FETCH,
+        JSON,
+        RANDOM,
+        TIMERS,
+        PROMISE,
+    ];
+    let mut symbols = Vec::new();
+    let mut members = Vec::new();
+    for global in tables.into_iter().flatten() {
+        if global.member.is_empty() {
+            symbols.push(symbol_of_global(tp, global.name));
+        } else {
+            let member = tp.global_member(global.name, global.member);
+            members.push(tp.checker.get_resolved_target(member));
+        }
+    }
+    let mut uses = Vec::new();
+    for node in tp.nodes_of(sf, &[CALL, NEW]) {
+        let name = node.expression();
+        let member = tp.member_at_node(name);
+        let member = tp.checker.get_resolved_target(member);
+        if member.is_some() && members.contains(&member) || {
+            let symbol = global_used_by(tp, name);
+            symbol.is_some() && symbols.contains(&symbol)
+        } {
+            uses.push(node);
+        }
+    }
+    let uses = List::new(&tp.checker.heap, &uses);
+    tp.global_uses = (sf, uses);
+    uses
+}
+
 /// Reports each `process.env.name` and `process.env[name]`.
 fn report_process_env(ctx: &mut RuleContext<'_, '_>, code: Code, message: &'static Message) {
     let process = symbol_of_global(ctx.tp, "process");
@@ -262,10 +306,10 @@ fn report_process_env(ctx: &mut RuleContext<'_, '_>, code: Code, message: &'stat
     ];
     for node in ctx.tp.nodes_of(ctx.source_file, kinds) {
         let env = node.expression();
-        if is_in(ctx.tp, node, code)
-            && env.kind() == SyntaxKind::PropertyAccessExpression
+        if env.kind() == SyntaxKind::PropertyAccessExpression
             && env.name().text() == "env"
             && global_used_by(ctx.tp, env.expression()) == process
+            && is_in(ctx.tp, node, code)
         {
             ctx.report_node(node, message, &[]);
         }
@@ -278,7 +322,7 @@ fn symbol_of_global(tp: &mut TypeParser<'_>, name: &str) -> SymbolId {
 }
 
 fn global_used_by(tp: &mut TypeParser<'_>, name: Node) -> SymbolId {
-    let symbol = tp.get_symbol_at_location(name);
+    let symbol = tp.aliased_symbol_at(name);
     tp.resolve_to_global_symbol(symbol)
 }
 

@@ -7,7 +7,7 @@ pub static EFFECT_IN_VOID_SUCCESS: Rule = Rule {
     default_severity: Severity::Warning,
     codes: &[377020],
     only: None,
-    check: Check::File(|ctx| {
+    check: Check::FileWith(TypeTraits::EFFECT_IN_SUCCESS, |ctx| {
         for (place, expected, real) in typed_places(ctx.tp, ctx.source_file) {
             if expected == real {
                 continue;

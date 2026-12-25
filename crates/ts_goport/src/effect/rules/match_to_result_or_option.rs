@@ -10,7 +10,7 @@ pub static MATCH_TO_RESULT_OR_OPTION: Rule = Rule {
     codes: &[377175],
     only: None,
     // One time for each flow: all matches in it come before the other pattern.
-    check: Check::Steps(|ctx, step| {
+    check: Check::AllSteps(|ctx, step| {
         if step.index() != 0 {
             return;
         }

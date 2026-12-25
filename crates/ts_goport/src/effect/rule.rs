@@ -4,7 +4,7 @@
 use crate::diagnostics::Message;
 use crate::effect::directives::to_category;
 use crate::effect::etscore::{ResolvedEffectPluginOptions, Severity};
-use crate::effect::typeparser::{EffectMajorVersion, Step, TypeParser, Walk};
+use crate::effect::typeparser::{EffectMajorVersion, Step, TypeParser, TypeTraits, Walk};
 use crate::gostd::Context;
 use crate::prelude::*;
 
@@ -25,6 +25,9 @@ pub struct Rule {
 #[derive(Clone, Copy)]
 pub enum Check {
     File(fn(&mut RuleContext<'_, '_>)),
+    /// `File` for a rule that finds nothing in a file where no node has a type with
+    /// this trait.
+    FileWith(TypeTraits, fn(&mut RuleContext<'_, '_>)),
     /// The nodes of these kinds, in the order of a Go walk with `ForEachChild`.
     Nodes(&'static [SyntaxKind], fn(&mut RuleContext<'_, '_>, Node)),
     /// The same for a Go walk that keeps the nodes to visit on a stack.
@@ -35,13 +38,24 @@ pub enum Check {
         &'static [SyntaxKind],
         fn(&mut RuleContext<'_, '_>, Node) -> bool,
     ),
-    /// The steps of the piping flows, with the ones of `Effect.fn`.
+    /// The calls whose function comes from a package with a `Module`, such as
+    /// `Effect.map(..)`, in the order of a Go walk with `ForEachChild`.
+    // PERF: Go looks at each call. Nearly no call is one of these.
+    Calls(fn(&mut RuleContext<'_, '_>, Node)),
+    /// `Calls` in the order of `Popped`.
+    PoppedCalls(fn(&mut RuleContext<'_, '_>, Node)),
+    /// The steps of the piping flows, with the ones of `Effect.fn`, whose function
+    /// comes from such a package.
     Steps(fn(&mut RuleContext<'_, '_>, Step)),
+    /// The steps with any function.
+    AllSteps(fn(&mut RuleContext<'_, '_>, Step)),
     /// All nodes, the last one first and each one after the nodes in it. A node
     /// is not checked when `check` gave true for one in it, up to a node for
     /// which `ends` gives true. Nothing in a node for which `skips` gives true
-    /// is checked.
+    /// is checked. Nothing at all is checked when no node has a type with one of the
+    /// `wanted` traits.
     Innermost {
+        wanted: TypeTraits,
         skips: fn(Node) -> bool,
         ends: fn(Node) -> bool,
         check: fn(&mut RuleContext<'_, '_>, Node) -> bool,
@@ -94,6 +108,13 @@ impl RuleContext<'_, '_> {
         let sf = self.source_file;
         match self.rule.check {
             Check::File(check) => check(self),
+            Check::FileWith(wanted, check) => {
+                if self.tp.file_has(sf, wanted) {
+                    check(self);
+                } else if cfg!(debug_assertions) {
+                    self.find_nothing(check);
+                }
+            }
             Check::Nodes(kinds, check) => {
                 for node in self.tp.nodes_of(sf, kinds) {
                     check(self, node);
@@ -113,12 +134,36 @@ impl RuleContext<'_, '_> {
                     }
                 }
             }
+            Check::Calls(check) | Check::PoppedCalls(check) => {
+                let is_popped = matches!(self.rule.check, Check::PoppedCalls(_));
+                let (calls, others) = self.tp.calls_of_packages(sf, is_popped);
+                for call in calls {
+                    check(self, call);
+                }
+                self.find_nothing(|ctx| others.into_iter().for_each(|other| check(ctx, other)));
+            }
             Check::Steps(check) => {
+                let (steps, others) = self.tp.steps_of_packages(sf);
+                for step in steps {
+                    check(self, step);
+                }
+                self.find_nothing(|ctx| others.into_iter().for_each(|other| check(ctx, other)));
+            }
+            Check::AllSteps(check) => {
                 for step in self.tp.steps(sf) {
                     check(self, step);
                 }
             }
-            Check::Innermost { skips, ends, check } => {
+            Check::Innermost {
+                wanted,
+                skips,
+                ends,
+                check,
+            } => {
+                if !self.tp.file_has(sf, wanted) && !cfg!(debug_assertions) {
+                    return;
+                }
+                let before = self.found.len();
                 let mut nodes = Vec::new();
                 self.tp.node_order(sf).walk_preorder(&mut |node| {
                     if skips(node) {
@@ -141,8 +186,25 @@ impl RuleContext<'_, '_> {
                         holders.push(node.parent());
                     }
                 }
+                debug_assert!(
+                    self.found.len() == before || self.tp.file_has(sf, wanted),
+                    "{} finds a type without its trait",
+                    self.rule.name
+                );
             }
         }
+    }
+
+    /// Only a debug build has work here: `check` looks at places that a short way
+    /// leaves out, so it must find nothing.
+    fn find_nothing(&mut self, check: impl FnOnce(&mut Self)) {
+        let before = self.found.len();
+        check(self);
+        debug_assert!(
+            self.found.len() == before,
+            "{} would find more in the places that it leaves out",
+            self.rule.name
+        );
     }
 
     /// Go `ctx.Checker`.

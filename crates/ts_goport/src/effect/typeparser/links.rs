@@ -20,15 +20,20 @@ pub enum Topic {
     // The flows of a file, with and without the ones of `Effect.fn`.
     Flows,
     FlowsOfCalls,
-    // The generator function of this body.
-    Generator,
-    // The Effect types in a type.
+    // What the nodes in the body of this function are in.
+    Context,
+    // The Effect types in a type, its `TypeTraits` and its `Marks`.
     Parsed,
+    Traits,
+    Marks,
     // The class is one of the Schema module.
     SchemaClass,
-    // The packages that declare the symbol, and: it is this export of a module.
-    Packages,
+    // The place of the symbol in `symbols_of_modules`, and: it is this export of a
+    // module.
+    Modules,
     Export,
+    // The modules that the file is the file of.
+    ModulesOfFile,
     // The signature has a form for `pipe`, for its first, its second or its
     // last parameter.
     PipesFirst,
@@ -109,26 +114,52 @@ pub type LinkTable = FxHashMap<LinkKey, u32>;
 
 /// Go `EffectLinks`. It is on the checker, so every type parser of one checker
 /// shares it.
-#[derive(Default)]
 pub struct EffectLinks {
     /// The answers about the program, its files and its declarations.
     pub program: LinkTable,
     pub table: LinkTable,
     pub type_at_location: LinkStore<TypeId>,
     pub reference_symbol: LinkStore<SymbolId>,
-    pub(super) effect_context: LinkStore<EffectContext>,
+    /// `TypeParser::aliased_symbol_at`.
+    pub(super) aliased_symbol: LinkStore<SymbolId>,
+    /// For a node the place of its symbol in `symbols_of_modules`.
+    pub(super) symbol_of_modules: LinkStore<u32>,
+    /// The symbols in the files of modules, with the modules. The first is for all
+    /// other symbols: nil and 0.
+    pub(super) symbols_of_modules: Vec<(SymbolId, u32)>,
+    /// The members of globals that rules have asked for, by the two names.
+    pub(super) global_members: Vec<([&'static str; 2], SymbolId)>,
     /// The declared stability tags, with the numbers from 1; 0 is no tag.
     pub tags: Vec<ApiStabilityDependency>,
     pub packages: Option<Rc<[DiscoveredPackage]>>,
+}
+
+impl Default for EffectLinks {
+    fn default() -> Self {
+        EffectLinks {
+            program: LinkTable::default(),
+            table: LinkTable::default(),
+            type_at_location: LinkStore::default(),
+            reference_symbol: LinkStore::default(),
+            aliased_symbol: LinkStore::default(),
+            symbol_of_modules: LinkStore::default(),
+            symbols_of_modules: vec![(SymbolId::NIL, 0)],
+            global_members: Vec::new(),
+            tags: Vec::new(),
+            packages: None,
+        }
+    }
 }
 
 impl EffectLinks {
     /// The answers of the kind of `topic`.
     pub fn table_of(&mut self, topic: Topic) -> &mut LinkTable {
         match topic {
-            Topic::PackageName | Topic::ModuleName | Topic::Version | Topic::TagOfDeclaration => {
-                &mut self.program
-            }
+            Topic::PackageName
+            | Topic::ModuleName
+            | Topic::ModulesOfFile
+            | Topic::Version
+            | Topic::TagOfDeclaration => &mut self.program,
             _ => &mut self.table,
         }
     }
@@ -138,7 +169,10 @@ impl EffectLinks {
         self.table.clear();
         self.type_at_location = LinkStore::default();
         self.reference_symbol = LinkStore::default();
-        self.effect_context = LinkStore::default();
+        self.aliased_symbol = LinkStore::default();
+        self.symbol_of_modules = LinkStore::default();
+        self.symbols_of_modules.truncate(1);
+        self.global_members.clear();
     }
 }
 
