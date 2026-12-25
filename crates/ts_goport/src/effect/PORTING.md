@@ -47,6 +47,12 @@ and "Types" sections and follow them. This file adds the Effect rules.
   TS6133 that plain tsgo gives.
 - A standalone API process runs no rules unless `TSGO_EFFECT_API=1`
   (`rulerunner::enabled_options`).
+- A lint request (`tsgo --lint headless`, `src/lint`) names the rules that it
+  wants, so `rulerunner::run_for_lint` has a list in place of the severities of
+  the config (`internal/etsoxlintrunner`, `RunRule`). It runs after the check
+  of the file has given its errors, and its findings do not go to the checker.
+  The hook of patch 002 runs too, as in `tsrs --lint`: with `diagnostics` on in
+  the plugin, the errors of the check have the findings of the config.
 - Patch 031 (`stability-tag-fast-path`) adds a scanner token flag and a
   parser node flag (`NodeFlagsPossiblyContainsStabilityTag`, 1<<29) set when
   a JSDoc comment in a node's leading trivia has `@stability`. The port does
