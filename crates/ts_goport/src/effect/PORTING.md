@@ -116,7 +116,8 @@ TypeScript pin (`@effect/tsgo-linux-x64`, `artifacts/typescript/<version>/tsc`).
 `scripts/effect/reference-cases.mjs --rules a,b` compares the messages of single
 rules in all cases of Effect-TS/tsgo. With `--error a,b` these rules are on in each
 case, also the ones that are off by default. `scripts/lint/effect_cases.py` does the
-same in lint form, against the tsrs that T3 Code runs. Our own cases are in
+same in lint form, against the tsrs that T3 Code runs. `scripts/effect/corpus.py` compares all
+rules of T3 Code on the sources of Effect and alchemy. Our own cases are in
 `tests/effect_own/<suite>/<name>.ts` (`own_cases` in `tests/effect_cases.rs`
 writes the outputs with the reference), and `tests/effect_syntax.rs` asks the
 type parser directly.

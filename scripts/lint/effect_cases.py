@@ -4,6 +4,7 @@
 Usage: effect_cases.py PROJECTS REFERENCE BINARY [--only WORD] [--show N]
 
 PROJECTS: the folder `<out>/projects/<version>` that `scripts/effect/reference-cases.mjs` leaves behind: one project for each case.
+Or the folder that `scripts/effect/corpus.py make` made.
 REFERENCE: the tsrs that T3 Code runs (README.md). BINARY: ours.
 Only the findings of the rules count: TypeScript has another version in the reference, so type errors can differ, and also the text of a type.
 All cases go into one request, and each case is a program of its own. Exit code: 0 = same, 1 = different.
@@ -19,12 +20,15 @@ import remap
 
 
 def files_of(project):
-    """The files that the tsconfig of a case names, and no declaration files."""
+    """The files that the tsconfig of a case names, else all in `src`, and no declaration files."""
     for place in (os.path.join(project, ".src"), project):
         config = os.path.join(place, "tsconfig.json")
         if os.path.exists(config):
-            names = json.load(open(config, encoding="utf-8"))["files"]
-            return [os.path.normpath(os.path.join(place, name)) for name in names if not name.endswith((".d.ts", ".d.mts", ".d.cts"))]
+            names = json.load(open(config, encoding="utf-8")).get("files")
+            if names is None:
+                names = [os.path.join(at, name) for at, _, files in os.walk(os.path.join(place, "src")) for name in files]
+            kinds, no_kinds = (".ts", ".tsx", ".mts", ".cts"), (".d.ts", ".d.mts", ".d.cts")
+            return sorted(os.path.normpath(os.path.join(place, name)) for name in names if name.endswith(kinds) and not name.endswith(no_kinds))
     return []
 
 
