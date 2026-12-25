@@ -4,15 +4,16 @@
 //! and what `discover` names.
 
 use crate::execute::build::host::TscExtendedConfigCache;
+use crate::execute::execute_tsc::new_frontend_program;
 use crate::execute::tsc::System;
 use crate::frontend::prelude::*;
 use crate::gostd::Context;
 use crate::lint::discover::{Project, find_projects};
 use crate::lint::frames::{Finding, write_finding};
-use crate::lint::host::{Host, Input, Limits, Program};
 use crate::lint::request::Request;
 use crate::lint::rules;
 use crate::lint::walk::RuleSet;
+use crate::switch::OfThreads;
 use std::io::Write;
 
 /// A file of the request.
@@ -38,14 +39,9 @@ pub fn run(
     }
     let extended: Rc<TscExtendedConfigCache> = Rc::default();
     let found = find_projects(sys, &extended, listed.keys().cloned().collect())?;
-    let listed = Arc::new(listed);
-    let inputs = found.projects.iter();
-    let inputs = inputs.map(|project| Input::Config(project.config_name.clone()));
-    let host = Host::new(ctx, &sys.default_library_path());
-    let loads = host.start(inputs.collect(), Limits::default());
+    let loads = SharedLoads::new();
     for project in &found.projects {
-        let program = loads.take().expect("one for each project")?;
-        let answer = run_project(&program, project, &listed)?;
+        let answer = run_project(ctx, sys, &extended, &loads, project, &listed)?;
         let written = out.write_all(&answer).and_then(|()| out.flush());
         written.map_err(|error| format!("cannot write the answer: {error}"))?;
     }
@@ -85,35 +81,52 @@ fn listed_files(current_directory: &str, request: &Request) -> Result<ListedFile
 /// The frames of the files of `project`. A config with an error gives only that
 /// error.
 fn run_project(
-    program: &Program,
+    ctx: &Context,
+    sys: &dyn System,
+    extended: &Rc<TscExtendedConfigCache>,
+    loads: &OfThreads<SharedLoads>,
     project: &Project,
-    listed: &Arc<ListedFiles>,
+    listed: &ListedFiles,
 ) -> Result<Vec<u8>, String> {
-    let name = project.config_name.clone();
     if !project.config.errors.is_empty() {
-        return Ok(config_errors(&name, &project.config.errors));
+        return Ok(config_errors(project, &project.config.errors));
     }
     if !project.config.content_mappers().is_empty() {
+        let name = &project.config_name;
         return Err(format!(
             "error running linter: '{name}' has content mappers, which are not supported"
         ));
     }
-    let (files, listed) = (project.files.clone(), Arc::clone(listed));
-    program.run(move |_| {
+    let host = new_shared_compiler_host(
+        &get_directory_path(&project.config_name),
+        &sys.default_library_path(),
+        Some(extended.clone() as Rc<dyn ExtendedConfigCache>),
+        loads,
+    );
+    let frontend = new_frontend_program(ctx, host, project.config.clone());
+    let frontend = frontend.map_err(|error| error.to_string())?;
+    let program = new_program_version(&frontend, None);
+    program.set_run_context(ctx);
+    drop(frontend);
+    let answer = {
+        let _scope = enter_program(Some(program));
         let errors = get_program_diagnostics();
         if errors.is_empty() {
-            run_files(&files, &listed)
+            run_files(project, listed)
         } else {
-            Ok(config_errors(&name, &errors))
+            Ok(config_errors(project, &errors))
         }
-    })
+    };
+    release_program(program);
+    loads.after_release();
+    answer
 }
 
-fn config_errors(config: &str, errors: &[Diagnostic]) -> Vec<u8> {
+fn config_errors(project: &Project, errors: &[Diagnostic]) -> Vec<u8> {
     let mut out = Vec::new();
     for error in errors {
         let path = if error.file.is_nil() {
-            config
+            &project.config_name
         } else {
             error.file_name
         };
@@ -122,15 +135,19 @@ fn config_errors(config: &str, errors: &[Diagnostic]) -> Vec<u8> {
     out
 }
 
-/// The frames of `files` of the current program.
-fn run_files(files: &[String], listed: &ListedFiles) -> Result<Vec<u8>, String> {
+/// The frames of the files of the current program, in the order of `project`.
+fn run_files(project: &Project, listed: &ListedFiles) -> Result<Vec<u8>, String> {
     let find = |name: &String| {
         let file = get_source_file(name);
         let is_there = file.is_some().then_some((&listed[name], file));
         is_there
             .ok_or_else(|| format!("error running linter: Expected file '{name}' to be in program"))
     };
-    let files = files.iter().map(find).collect::<Result<Vec<_>, _>>()?;
+    let files = project
+        .files
+        .iter()
+        .map(find)
+        .collect::<Result<Vec<_>, _>>()?;
     let send = |&(listed, file): &(&ListedFile, Node)| {
         let rules = Arc::clone(&listed.rules);
         send_type_checker_job_for_file(file, move |checker| run_file(checker, file, &rules))

@@ -13,7 +13,7 @@
 //! A file is freeable (`ast/file_version.rs`): it lives as long as a program or this
 //! table holds it. The table holds each file for the loads that come, until `end`. When
 //! the process has a lot of memory, it lets go of the sources that no program has
-//! (`release_unused`), and a later program parses such a file again.
+//! (`after_release`), and a later program parses such a file again.
 
 use super::files_parser::{HostStatCache, HostStatFs, SharedStatCache, has_parse_workers};
 use crate::ast::FileText;
@@ -37,7 +37,7 @@ struct Parse {
     kept: Option<Arc<SourceFile>>,
 }
 
-/// With more memory than this in use, `release_unused` works.
+/// With more memory than this in use, `after_release` lets go of sources.
 // PERF: T3 Code has 1.8 GB of files. The peak comes when the largest programs are
 // checked, which are the first ones. Their own sources are 350 MB. A package is
 // mostly for more programs: three small ones have 550 MB of the same ones.
@@ -162,14 +162,16 @@ impl SharedLoads {
         answers
     }
 
-    /// Lets go of the sources that no program has, when the process has a lot of memory.
-    /// Call it after the release of a program.
-    pub fn release_unused(&self) {
+    /// Call it after the release of a program: frees the memory of the files that no
+    /// program has and this table does not hold. When the process has a lot of memory,
+    /// the table lets go of the sources that no program has.
+    pub fn after_release(&self) {
         if crate::alloc::stats().bytes > LARGE {
             self.release(|file| {
                 Arc::strong_count(file) == 1 && !file.path().contains("/node_modules/")
             });
         }
+        crate::ast::free_dead_files();
     }
 
     fn release(&self, goes: impl Fn(&Arc<SourceFile>) -> bool) {

@@ -1,32 +1,39 @@
-//! The programs of one request: loads on several threads, and one copy of each
-//! file for all programs (`frontend/compiler/shared_loads.rs`).
+//! The programs of one request: their loads on several threads, and one copy of each
+//! file for all of them (`frontend/compiler/shared_loads.rs`).
 //!
 //! ```ignore
-//! let host = Host::new(&library);
-//! let loads = host.start(programs, Limits { at_once: 2, ahead: 8 });
-//! while let Some(program) = loads.take() {     // any thread, in the order of `programs`
-//!     let answer = program.run(|config| ..);   // the program is current in there
-//!     drop(program);                           // or `release`: frees the program
+//! let host = Host::new(ctx, &sys.default_library_path());
+//! let loads = host.start(inputs, Limits::default());
+//! // On any thread, in the order of `inputs`:
+//! while let Some(program) = loads.take() {
+//!     let program = program?;
+//!     let answer = program.run(|config| check(config)); // the program is current in there
+//!     drop(program);                                    // releases the program
 //! }
 //! ```
 //!
-//! - `start` returns at once. The programs load in the order of the list, `at_once`
-//!   at the same time, while others are checked. `ahead` is the number of loaded
-//!   programs that nobody took yet: at the limit no new load starts. Each `take`
-//!   lets the next one start.
-//! - **Each program has a thread of its own** (its *home*), because the frontend
-//!   program and the checker pool belong to the thread that loaded it (`FRONTENDS`
-//!   and `POOLS` in `program.rs`). A home that waits costs no CPU time. `run` sends a
-//!   function to it and waits for its result, `send` does not wait. In there every
-//!   function of `program.rs` works as in a process with one program:
-//!   `get_program_diagnostics`, `make_checkers`, `send_type_checker_job_for_file`.
-//!   The jobs of the checkers run on their own threads, so a unit of work is one
-//!   checker: start it with `send`, and let its first job wait for a free CPU.
-//! - `Program` is a handle that any thread can have. When it drops, its home releases
-//!   the program and ends. The host keeps the files for the programs that load later.
-//!   After the last load, or when the process has a lot of memory, a file goes with the
-//!   last program that has it (`SharedLoads::release_unused`).
-//! - A panic of a load comes out of `take`, and one of a function out of `run`.
+//! - `Host::start` returns at once. The programs load in the order of the list while
+//!   others are checked, as far as the `Limits` allow. Each `take` lets the next one
+//!   start.
+//! - **Each program has a thread of its own**, its *home*: the frontend program and the
+//!   checker pool belong to the thread that loaded it (`FRONTENDS` and `POOLS` in
+//!   `program.rs`). `Program::run` sends a function to it and waits, `send` does not
+//!   wait. In there, all of `program.rs` works as in a process with one program. A home
+//!   with no function costs no CPU time.
+//! - A unit of work is one checker of one program. `set_checker_count` chooses how many
+//!   the program has, before the first use of them. The jobs of
+//!   `send_type_checker_job_for_file` run on the threads of the checkers, so a schedule
+//!   can hold a checker back with a first job that waits. `release_checker` frees a
+//!   checker behind its last job, while the others go on. Ask for the global errors
+//!   (`get_global_diagnostics`) before it.
+//! - A `Program` is a handle that each thread can have. When it drops, its home releases
+//!   the program. At the end of the process `std::mem::forget` saves that work.
+//! - **Nothing of a program may leave `run`**: a `Node`, a `TypeId` or a `Diagnostic` is a
+//!   place in memory that goes with the program. Give texts and numbers.
+//! - The host holds each file until the last program is loaded. Then a file goes with the
+//!   last program that has it. A second `start` still finds the files of the living
+//!   programs, and parses the others again.
+//! - A panic in a load comes out of `take`, and one in a function out of `run`.
 
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::frontend::prelude::*;
@@ -64,7 +71,7 @@ impl Default for Limits {
         Limits {
             at_once: 2,
             ahead: 4,
-            workers: 8,
+            workers: prefetch_worker_count(),
         }
     }
 }
@@ -314,8 +321,7 @@ impl Shared {
             }
             drop(config);
             release_program(program);
-            host.loads.release_unused();
-            crate::ast::free_dead_files();
+            host.loads.after_release();
         }
     }
 }
@@ -367,5 +373,324 @@ impl Program {
         f: impl FnOnce(&Rc<ParsedCommandLine>) -> R + Send + 'static,
     ) -> R {
         self.send(f).wait()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::{FileVersionProbe, file_version_probe};
+    use std::path::PathBuf;
+
+    /// Writes `files` to a new directory and gives a host.
+    fn project(name: &str, files: &[(&str, &str)]) -> (PathBuf, Host) {
+        let dir = std::env::temp_dir().join(format!("lint_host_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (file, text) in files {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let host = Host::new(&crate::gostd::context::background(), &lib_path());
+        (dir, host)
+    }
+
+    fn configs(dir: &std::path::Path, names: &[&str]) -> Vec<Input> {
+        let name = |name: &&str| normalize_slashes(&dir.join(name).to_string_lossy());
+        names.iter().map(|n| Input::Config(name(n))).collect()
+    }
+
+    fn take_all(loads: &Loads) -> Vec<Program> {
+        std::iter::from_fn(|| loads.take())
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// The id of each file of the program with one of `names` at its end.
+    fn file_ids(program: &Program, names: &'static [&'static str]) -> Vec<usize> {
+        program.run(|_| {
+            let file = |name: &&str| {
+                let files = source_files();
+                let mut files = files
+                    .iter()
+                    .filter(|&&f| source_file(f).path().ends_with(name));
+                files.next().expect(name).file_index()
+            };
+            names.iter().map(file).collect()
+        })
+    }
+
+    fn errors(program: &Program) -> Vec<String> {
+        program.run(|_| {
+            let files = source_files();
+            let errors = files
+                .iter()
+                .flat_map(|&file| get_semantic_diagnostics(file));
+            errors.map(|error| format_diagnostic(&error)).collect()
+        })
+    }
+
+    const LIB: &str =
+        r#""noLib":true,"types":[],"noEmit":true,"moduleResolution":"bundler","module":"esnext""#;
+    const GLOBALS: &str = "interface Array<T> {}\ninterface Boolean {}\ninterface CallableFunction {}\n\
+        interface Function {}\ninterface IArguments {}\ninterface NewableFunction {}\n\
+        interface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\n";
+
+    /// `kinds.ts` reads the module indicator options, the two others do not.
+    #[test]
+    fn programs_have_the_same_files_when_their_options_give_the_same_parse() {
+        let config = |more: &str| {
+            format!(
+                r#"{{"compilerOptions":{{{LIB}{more}}},"files":["globals.d.ts","shared.ts","script.ts"]}}"#
+            )
+        };
+        let files = [
+            ("globals.d.ts", GLOBALS),
+            ("shared.ts", "export const shared: string = 1;\n"),
+            ("script.ts", "const script = 1;\n"),
+            ("a.json", &config("")),
+            ("b.json", &config(r#","strict":true"#)),
+            ("c.json", &config(r#","moduleDetection":"force""#)),
+        ];
+        let (dir, host) = project("same", &files);
+        let loads = host.start(
+            configs(&dir, &["a.json", "b.json", "c.json"]),
+            Limits::default(),
+        );
+        let programs = take_all(&loads);
+        let ids = |i: usize| file_ids(&programs[i], &["/globals.d.ts", "/shared.ts", "/script.ts"]);
+        let (a, b, c) = (ids(0), ids(1), ids(2));
+        assert_eq!(a, b);
+        assert_eq!(a[..2], c[..2]);
+        assert_ne!(a[2], c[2], "a script and a module");
+        for program in &programs {
+            let errors = errors(program);
+            assert!(
+                errors.len() == 1 && errors[0].contains("TS2322"),
+                "{errors:?}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A program that is checked does not stop the next load, also when its thread
+    /// has work.
+    #[test]
+    fn a_program_loads_while_another_one_works() {
+        let config = format!(r#"{{"compilerOptions":{{{LIB}}},"files":["globals.d.ts"]}}"#);
+        let (dir, host) = project("while", &[("globals.d.ts", GLOBALS), ("a.json", &config)]);
+        let limits = Limits {
+            at_once: 1,
+            ahead: 1,
+            workers: 0,
+        };
+        let loads = host.start(configs(&dir, &["a.json", "a.json", "a.json"]), limits);
+        let first = loads.take().unwrap().unwrap();
+        let (go, wait) = channel::channel::<()>();
+        let works = first.send(move |_| wait.recv().is_ok());
+        let others = take_all(&loads);
+        assert_eq!((first.index, others[0].index, others[1].index), (0, 1, 2));
+        assert!(errors(&others[1]).is_empty());
+        go.send(()).unwrap();
+        assert!(works.wait());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The two programs find `lib` in another place. The third one has the options of
+    /// the first one.
+    #[test]
+    fn a_resolution_is_only_for_programs_with_the_same_options() {
+        let config = |more: &str, file: &str| {
+            format!(r#"{{"compilerOptions":{{{LIB}{more}}},"files":["globals.d.ts","{file}"]}}"#)
+        };
+        let paths = r#","paths":{"lib":["./other.ts"]}"#;
+        let files = [
+            ("globals.d.ts", GLOBALS),
+            (
+                "a.ts",
+                "import { lib } from \"lib\";\nexport const a: 0 = lib;\n",
+            ),
+            (
+                "b.ts",
+                "import { lib } from \"lib\";\nexport const b: 0 = lib;\n",
+            ),
+            ("other.ts", "export const lib = 2;\n"),
+            ("node_modules/lib/index.ts", "export const lib = 1;\n"),
+            ("node_modules/lib/import.ts", "export const lib = 3;\n"),
+            (
+                "node_modules/lib/package.json",
+                r#"{"name":"lib","exports":{"mine":"./import.ts","default":"./index.ts"}}"#,
+            ),
+            ("a.json", &config("", "a.ts")),
+            ("b.json", &config(paths, "a.ts")),
+            ("c.json", &config(r#","strict":true"#, "b.ts")),
+            ("d.json", &config(r#","customConditions":["mine"]"#, "a.ts")),
+        ];
+        for workers in [0, 4] {
+            let (dir, host) = project(&format!("resolution{workers}"), &files);
+            let limits = Limits {
+                workers,
+                ..Limits::default()
+            };
+            let names = ["a.json", "b.json", "c.json", "d.json"];
+            let loads = host.start(configs(&dir, &names), limits);
+            let found: Vec<_> = take_all(&loads).iter().map(errors).collect();
+            for (errors, number) in found.iter().zip(["1", "2", "1", "3"]) {
+                let text = format!("Type '{number}' is not assignable to type '0'");
+                assert!(errors.len() == 1 && errors[0].contains(&text), "{found:?}");
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// The number in the text of a private name is Go's id of the class. It must not
+    /// depend on the other programs.
+    #[test]
+    fn the_text_of_an_error_is_the_same_in_each_program() {
+        let config = |files: &str| {
+            format!(r#"{{"compilerOptions":{{{LIB}}},"files":["globals.d.ts",{files}]}}"#)
+        };
+        let class = |name: &str| {
+            format!(
+                "export class {name} {{ static readonly #d: unique symbol; \
+                 static t() {{ const n: number = {name}.#d; }} }}\n"
+            )
+        };
+        let files = [
+            ("globals.d.ts", GLOBALS),
+            ("a.ts", &class("A")),
+            ("b.ts", &class("B")),
+            ("a.json", &config(r#""a.ts","b.ts""#)),
+            ("b.json", &config(r#""b.ts","a.ts""#)),
+        ];
+        let (dir, host) = project("private", &files);
+        let loads = host.start(configs(&dir, &["b.json", "a.json"]), Limits::default());
+        let found: Vec<_> = take_all(&loads).iter().map(errors).collect();
+        for (errors, names) in found.iter().zip([["B", "A"], ["A", "B"]]) {
+            for (i, name) in names.iter().enumerate() {
+                let text = format!(".{name}[\"\\uFFFD#{}@#d\"]", i + 1);
+                assert!(errors.iter().any(|e| e.contains(&text)), "{found:?}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_goes_with_the_last_program_that_has_it() {
+        let config = |files: &str| format!(r#"{{"compilerOptions":{{{LIB}}},"files":[{files}]}}"#);
+        let files = [
+            ("globals.d.ts", GLOBALS),
+            ("a.ts", "export const a = 1;\n"),
+            ("a.json", &config(r#""globals.d.ts","a.ts""#)),
+            ("b.json", &config(r#""globals.d.ts""#)),
+        ];
+        let (dir, host) = project("last", &files);
+        let loads = host.start(configs(&dir, &["a.json", "b.json"]), Limits::default());
+        let mut programs = take_all(&loads);
+        let probes: Vec<FileVersionProbe> = programs[0].run(|_| {
+            let probes = source_files()
+                .into_iter()
+                .map(|file| file_version_probe(file).expect("it is freeable"));
+            probes.collect()
+        });
+        let is_freed = || probes.iter().map(FileVersionProbe::is_freed).collect();
+        let ends_with = |expected: Vec<bool>| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                let now: Vec<bool> = is_freed();
+                if now == expected {
+                    return;
+                }
+                assert!(std::time::Instant::now() < end, "{now:?}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let second = programs.pop();
+        ends_with(vec![false, false]);
+        drop(programs);
+        // The files of the program are globals.d.ts and a.ts.
+        ends_with(vec![false, true]);
+        drop(second);
+        ends_with(vec![true, true]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_checker_goes_before_its_program() {
+        let config = format!(
+            r#"{{"compilerOptions":{{{LIB}}},"files":["globals.d.ts","a.ts","b.ts","c.ts"]}}"#
+        );
+        let text = "export const n: string = 1;\n";
+        let files = [
+            ("globals.d.ts", GLOBALS),
+            ("a.ts", text),
+            ("b.ts", text),
+            ("c.ts", text),
+            ("a.json", &config),
+        ];
+        let (dir, host) = project("checker", &files);
+        let loads = host.start(configs(&dir, &["a.json"]), Limits::default());
+        let program = loads.take().unwrap().unwrap();
+        let (checkers, found) = program.run(|_| {
+            set_checker_count(3);
+            let checkers = for_each_checker_parallel(|index, _| index).len();
+            let count = |file: Node| {
+                send_type_checker_job_for_file(file, move |checker| {
+                    let ctx = crate::gostd::context::background();
+                    get_semantic_diagnostics_with_checker(&ctx, checker, file).len()
+                })
+            };
+            let jobs: Vec<_> = source_files().into_iter().map(count).collect();
+            (0..checkers).for_each(release_checker);
+            let found: usize = jobs.into_iter().map(CheckerJob::wait).sum();
+            (checkers, found)
+        });
+        assert_eq!((checkers, found), (3, 3));
+        drop(program);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An error and a panic of one program are not those of the next one.
+    #[test]
+    fn an_error_and_a_panic_go_to_the_caller() {
+        let config = format!(r#"{{"compilerOptions":{{{LIB}}},"files":["globals.d.ts"]}}"#);
+        let (dir, host) = project("error", &[("globals.d.ts", GLOBALS), ("a.json", &config)]);
+        let loads = host.start(configs(&dir, &["none.json", "a.json"]), Limits::default());
+        let error = loads.take().unwrap().err().expect("there is no such file");
+        assert!(error.contains("none.json"), "{error}");
+        let program = loads.take().unwrap().unwrap();
+        let answer = program.send::<()>(|_| panic!("a test"));
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer.wait()));
+        assert!(caught.is_err());
+        assert!(errors(&program).is_empty());
+        assert!(loads.take().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_without_a_config_are_a_program() {
+        let (dir, host) = project(
+            "files",
+            &[
+                (
+                    "a.ts",
+                    "import { b } from './b';\nexport const a: string = b;\n",
+                ),
+                ("b.ts", "export const b = 1;\n"),
+            ],
+        );
+        let directory = normalize_slashes(&dir.to_string_lossy());
+        let input = Input::Files {
+            options: Arc::new(CompilerOptions::default()),
+            files: vec![format!("{directory}/a.ts")],
+            directory,
+        };
+        let program = host.start(vec![input], Limits::default()).take();
+        let errors = errors(&program.unwrap().unwrap());
+        assert!(
+            errors.len() == 1 && errors[0].contains("TS2322"),
+            "{errors:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
