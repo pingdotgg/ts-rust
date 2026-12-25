@@ -1124,6 +1124,7 @@ pub fn new_alias_resolver_program(
         checks_again: Default::default(),
         run_context: Default::default(),
         checker_count: Default::default(),
+        checker_gate: Default::default(),
         shares_files: false,
     }));
     let program_state = ProgramState {
@@ -2840,11 +2841,27 @@ pub fn spawn_seeded_thread<R: Send + 'static>(
         })
 }
 
-/// Sets the number of checkers of the current program, which has none yet. The
-/// option `checkers` and `--singleThreaded` come first.
+/// Sets the number of checkers of the current program, which has none yet. Returns the
+/// number that it will have: the option `checkers` and `--singleThreaded` come first.
 // PORT: not in Go.
-pub fn set_checker_count(count: usize) {
+pub fn set_checker_count(count: usize) -> usize {
     let is_first = prog().checker_count.set(count).is_ok();
+    assert!(
+        is_first && !checker_pool_created(),
+        "the program has checkers"
+    );
+    checker_count()
+}
+
+/// What `set_checker_gate` sets.
+pub type CheckerGate = Box<dyn Fn(usize) -> bool + Send + Sync>;
+
+/// Each checker thread of the current program, which has none yet, calls `gate` with
+/// the index of its checker before it makes the checker. So the thread can wait there.
+/// False: nobody needs the checker, and a job for it panics.
+// PORT: not in Go.
+pub fn set_checker_gate(gate: CheckerGate) {
+    let is_first = prog().checker_gate.set(gate).is_ok();
     assert!(
         is_first && !checker_pool_created(),
         "the program has checkers"
@@ -3269,9 +3286,12 @@ fn start_checkers(count: usize, store: bool, new: fn(usize) -> Checker) -> Check
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    match new_worker_checker(index, store, new, start, give) {
-                        Ok(checker) => WORKER_CHECKER.set(Some(checker)),
-                        Err(panic) => NEW_CHECKER_PANIC.with(|slot| drop(slot.set(panic))),
+                    let gate = prog().checker_gate.get();
+                    if gate.is_none_or(|gate| gate(index)) {
+                        match new_worker_checker(index, store, new, start, give) {
+                            Ok(checker) => WORKER_CHECKER.set(Some(checker)),
+                            Err(panic) => NEW_CHECKER_PANIC.with(|slot| drop(slot.set(panic))),
+                        }
                     }
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
@@ -3669,7 +3689,7 @@ fn worker_index() -> Option<usize> {
 }
 
 /// The checker index of `file` (Go `fileAssociations[file]`).
-fn checker_index_for_file(file: Node) -> usize {
+pub fn checker_index_for_file(file: Node) -> usize {
     let index = |tables: &VersionTables| {
         Some(tables.file_associations.get()?[file.file_index()].load(Ordering::Relaxed))
     };
@@ -3735,6 +3755,17 @@ impl<R: 'static> CheckerJob<R> {
             CheckerJob::Inline(value) => value,
         }
     }
+}
+
+/// Sends `f` to the thread of checker `index`, behind the jobs that were sent to it.
+/// `f` can ask for the checker with `with_checker_at`. Not for a store.
+#[cfg(not(target_family = "wasm"))]
+pub fn send_checker_thread_job<R: Send + 'static>(
+    index: usize,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> CheckerJob<R> {
+    assert!(!pool_has_store(), "a job of a store has a file");
+    CheckerJob::Sent(send_thread_job(index, f))
 }
 
 /// `with_type_checker_for_file` without the wait: jobs for several files can
@@ -4466,7 +4497,7 @@ fn known_declaration_diagnostics(source_file: Node) -> Option<Vec<Diagnostic>> {
 }
 
 // Go: compiler/program.go:1814 getDeclarationDiagnosticsForFile
-fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
+pub fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     if let Some(known) = known_declaration_diagnostics(source_file) {
         return known;
     }

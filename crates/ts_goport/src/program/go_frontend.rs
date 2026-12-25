@@ -854,6 +854,7 @@ fn build_program(
         checks_again: Default::default(),
         run_context: Default::default(),
         checker_count: Default::default(),
+        checker_gate: Default::default(),
         shares_files: np.host().shared_loads().is_some(),
     }));
     FRONTENDS.with(|frontends| {

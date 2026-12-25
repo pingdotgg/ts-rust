@@ -38,6 +38,7 @@
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::frontend::prelude::*;
 use crate::gostd::Context;
+use crate::lint::schedule::Span;
 use crate::switch::OfThreads;
 use goport_cell::channel;
 use std::collections::VecDeque;
@@ -275,6 +276,10 @@ impl Shared {
     fn be_home(self: Arc<Self>, index: usize, input: &Input) {
         let (sender, jobs) = channel::channel::<Job>();
         let load = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _span = Span::new(|| match input {
+                Input::Config(name) => format!("{name} load"),
+                Input::Files { .. } => "no config load".to_string(),
+            });
             let (host, config) = self.host.config_of(input)?;
             let load = || self.host.frontend(host, &config, input);
             let frontend = with_parse_workers(self.limits.workers, load)?;
