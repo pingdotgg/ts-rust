@@ -73,8 +73,8 @@ pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
             format!("Convert to Effect.fn(\"{name}\")")
         };
         ctx.action(&description, &mut |tracker| {
-            let module = generator.effect_module();
-            replace_with_effect_fn(tracker, function, module, generator.body(), &steps);
+            let effect = find_effect_module_reference(ctx.source_file);
+            replace_with_effect_fn(tracker, function, effect, generator.body(), &steps);
         });
     },
 };
@@ -82,7 +82,7 @@ pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
 fn replace_with_effect_fn(
     tracker: &mut Tracker,
     function: Node,
-    module: Node,
+    effect: &str,
     body: Node,
     steps: &[Node],
 ) {
@@ -90,9 +90,7 @@ fn replace_with_effect_fn(
         return;
     }
     let f = tracker.node_factory();
-    let body = f.deep_clone_node(body);
-    let module = f.deep_clone_node(module);
-    let value = effect_fn(f, module, function, body, steps);
+    let value = effect_fn(f, effect, function, f.deep_clone_node(body), steps);
     let new = declare(f, function, value, &[]);
     replace_function(tracker, function, new);
 }
@@ -100,7 +98,7 @@ fn replace_with_effect_fn(
 /// `Effect.fn("name")(function*(..) { .. }, steps)`
 pub fn effect_fn(
     f: &NodeFactory,
-    module: Node,
+    effect: &str,
     function: Node,
     body: Node,
     steps: &[Node],
@@ -112,7 +110,7 @@ pub fn effect_fn(
     let type_parameters = clone_list(f, function.type_parameter_list());
     let mut arguments = vec![generator(f, type_parameters, parameters, body)];
     arguments.extend(steps.iter().map(|&step| f.deep_clone_node(step)));
-    let mut callee = access(f, module, "fn");
+    let mut callee = access(f, path(f, effect), "fn");
     let name = get_function_like_name(function);
     if !name.is_empty() {
         callee = call(f, callee, &[f.new_string_literal(name, TokenFlags::NONE)]);
@@ -190,8 +188,7 @@ pub fn clone_list(f: &NodeFactory, list: NodeList) -> NodeList {
     f.new_node_list(&nodes.collect::<Vec<_>>())
 }
 
-/// Puts `new` in the place of a function. The value of a variable is replaced
-/// with its statement.
+/// Puts `new` in the place of a function.
 pub fn replace_function(tracker: &mut Tracker, function: Node, new: Node) {
     set_parent_in_children(new);
     match function.kind() {
@@ -203,21 +200,22 @@ pub fn replace_function(tracker: &mut Tracker, function: Node, new: Node) {
 }
 
 // Go: refactors/async_await_to_gen.go replaceExpressionViaStatement
-/// Replaces an expression. When it is in a variable statement, the statement is
-/// replaced, with the expression as the value of its variable.
+/// Replaces an expression. When it is the value of the only variable of a
+/// statement, the statement is printed again with it.
 pub fn replace_expression_via_statement(tracker: &mut Tracker, old: Node, new: Node) {
-    let variable = find_ancestor_kind(old.parent(), SyntaxKind::VariableDeclaration);
-    let statement = find_ancestor_kind(variable.parent(), SyntaxKind::VariableStatement);
-    if statement.is_nil() {
+    let variable = old.parent();
+    let variables = variable.parent();
+    let statement = variables.parent();
+    if variable.kind() != SyntaxKind::VariableDeclaration
+        || variable.initializer() != old
+        || variables.kind() != SyntaxKind::VariableDeclarationList
+        || variables.declarations().nodes().len() != 1
+        || statement.kind() != SyntaxKind::VariableStatement
+    {
         tracker.replace(old, new);
         return;
     }
     let f = tracker.node_factory();
-    let variables = variable.parent();
-    if variables.kind() != SyntaxKind::VariableDeclarationList {
-        // Go casts the parent.
-        go_node_as_panic(variables, "VariableDeclarationList");
-    }
     let clone = |node: Node| {
         if node.is_nil() {
             node
@@ -263,7 +261,13 @@ mod tests {
         );
         let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // typeparser EffectGenCall gives no module for a named import.
-            replace_with_effect_fn(&mut tracker, call.parent(), Node::NIL, body, &[]);
+            replace_with_effect_fn(
+                &mut tracker,
+                call.parent(),
+                find_effect_module_reference(sf),
+                body,
+                &[],
+            );
         }))
         .expect_err("Go panics");
         payload

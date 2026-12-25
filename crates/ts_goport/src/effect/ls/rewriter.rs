@@ -1,6 +1,6 @@
-//! Port of Effect-TS/tsgo `internal/rewriter` (effect-tsgo 0.51.1,
-//! `47cb1ed7`): `tracker.go` here and `piping_flow.go` in
-//! `rewriter/piping_flow.rs`.
+//! Port of Effect-TS/tsgo `internal/rewriter`: `tracker.go` here (effect-tsgo
+//! 0.76.2, `5902600c`) and `piping_flow.go` in `rewriter/piping_flow.rs`
+//! (0.51.1, `47cb1ed7`: only code fixes use it).
 //!
 //! The rewriter tracker wraps `change::Tracker`. Its node edits are text
 //! edits: the new node is printed with the non-formatted printer and put in
@@ -22,14 +22,44 @@ mod piping_flow;
 
 pub use piping_flow::StepReplacement;
 
-use crate::effect::typeparser::{Step, find_effect_module_identifier, method_of};
+use crate::effect::typeparser::{Step, find_effect_module_reference, method_of};
+use crate::format::get_line_start_position_for_position;
 
 // Go: rewriter/tracker.go:27 pendingBeforeEdit
 struct PendingBeforeEdit {
     source_file: Node,
     before: Node,
     text: String,
+    blank_line_between: bool,
     leading: LeadingTriviaOption,
+}
+
+impl PendingBeforeEdit {
+    /// The text for a change that starts at `pos`. It gets the indentation of the
+    /// line of `before`, which goes to the next line with the same indentation. When
+    /// other code is before it on its line, as in `{ f() }`, the text stays there.
+    // Go: rewriter/tracker.go pendingBeforeText
+    fn text_at(&self, pos: i32) -> String {
+        let sf = self.source_file;
+        let line_start = |at| get_line_start_position_for_position(at, sf);
+        let start = get_token_pos_of_node(self.before, sf, false);
+        let source = source_file_text(sf);
+        let indentation = &source[line_start(start) as usize..start as usize];
+        let text = &*self.text;
+        if !indentation.trim_start_matches([' ', '\t']).is_empty() {
+            return [text, " "].concat();
+        }
+        let lines = if self.blank_line_between {
+            "\n\n"
+        } else {
+            "\n"
+        };
+        if pos == line_start(pos) {
+            [indentation, text, lines].concat()
+        } else {
+            [text, lines, indentation].concat()
+        }
+    }
 }
 
 // Go: rewriter/tracker.go:34 Tracker
@@ -95,14 +125,6 @@ impl Tracker {
             trailing_trivia_option: TrailingTriviaOption::EXCLUDE,
             ..NodeOptions::default()
         });
-        let mut text = self.consume_pending_prefix(source_file, old_node)
-            + &self.node_text(source_file, new_node);
-        if !options.prefix.is_empty() {
-            text = options.prefix.clone() + &text;
-        }
-        if !options.suffix.is_empty() {
-            text += &options.suffix;
-        }
         let rng = self.tracker.get_adjusted_range(
             source_file,
             old_node,
@@ -110,6 +132,14 @@ impl Tracker {
             options.leading_trivia_option,
             options.trailing_trivia_option,
         );
+        let mut text = self.consume_pending_prefix(source_file, old_node, rng.pos())
+            + &self.node_text(source_file, new_node);
+        if !options.prefix.is_empty() {
+            text = options.prefix.clone() + &text;
+        }
+        if !options.suffix.is_empty() {
+            text += &options.suffix;
+        }
         self.tracker
             .replace_text_range_with_text(source_file, rng, &text);
     }
@@ -126,16 +156,11 @@ impl Tracker {
         if before.is_nil() || new_node.is_nil() {
             return;
         }
-        let mut text = self.node_text(source_file, new_node);
-        if blank_line_between {
-            text += "\n\n";
-        } else {
-            text += "\n";
-        }
         self.pending_before.push(PendingBeforeEdit {
             source_file,
             before,
-            text,
+            text: self.node_text(source_file, new_node),
+            blank_line_between,
             leading: leading_trivia_option,
         });
     }
@@ -160,20 +185,21 @@ impl Tracker {
             self.tracker.replace_text_range_with_text(
                 edit.source_file,
                 TextRange::new(start, start),
-                &edit.text,
+                &edit.text_at(start),
             );
         }
     }
 
     // Go: rewriter/tracker.go:116 consumePendingPrefix
-    fn consume_pending_prefix(&mut self, source_file: Node, target: Node) -> String {
+    /// The inserts before `target`, for a change of it that starts at `pos`.
+    fn consume_pending_prefix(&mut self, source_file: Node, target: Node, pos: i32) -> String {
         if target.is_nil() || self.pending_before.is_empty() {
             return String::new();
         }
         let mut builder = String::new();
         self.pending_before.retain(|edit| {
             if edit.source_file == source_file && edit.before == target {
-                builder.push_str(&edit.text);
+                builder.push_str(&edit.text_at(pos));
                 return false;
             }
             true
@@ -242,7 +268,7 @@ impl Tracker {
     pub fn effect_method(&self, module: Node, method: &str) -> Node {
         let f = self.node_factory();
         let module = if module.is_nil() {
-            f.new_identifier(find_effect_module_identifier(self.source_file))
+            path(f, find_effect_module_reference(self.source_file))
         } else {
             f.deep_clone_node(module)
         };
@@ -264,6 +290,24 @@ impl Tracker {
 pub fn access(f: &NodeFactory, object: Node, name: &str) -> Node {
     let name = f.new_identifier(name);
     f.new_property_access_expression(object, Node::NIL, name, NodeFlags::NONE)
+}
+
+/// The expression `a.b.c`.
+// Go: rewriter/tracker.go NewPropertyAccessPath
+pub fn path(f: &NodeFactory, names: &str) -> Node {
+    match names.rsplit_once('.') {
+        Some((object, name)) => access(f, path(f, object), name),
+        None => f.new_identifier(names),
+    }
+}
+
+/// The name `a.b.c` in a type.
+// Go: rewriter/tracker.go NewQualifiedNamePath
+pub fn type_path(f: &NodeFactory, names: &str) -> Node {
+    match names.rsplit_once('.') {
+        Some((left, name)) => f.new_qualified_name(type_path(f, left), f.new_identifier(name)),
+        None => f.new_identifier(names),
+    }
 }
 
 /// Copies of the nodes, for a new parent.

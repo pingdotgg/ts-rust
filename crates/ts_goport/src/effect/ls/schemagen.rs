@@ -1,13 +1,15 @@
-//! Port of Effect-TS/tsgo `internal/schemagen` (effect-tsgo 0.51.1,
-//! `47cb1ed7`): `schemagen.go` converts type nodes into Effect Schema API
+//! Port of Effect-TS/tsgo `internal/schemagen` (effect-tsgo 0.76.2,
+//! `5902600c`): `schemagen.go` converts type nodes into Effect Schema API
 //! calls (the typeToEffectSchema and typeToEffectSchemaClass refactors), and
 //! `structural.go` converts checker types into them (structuralTypeToSchema).
 //!
 //! Go keeps the rewriter tracker in both generators and calls only its node
 //! factory (`g.Tracker.New*`). The port keeps that factory.
 
-use crate::effect::ls::rewriter::{access, call, property};
-use crate::effect::typeparser::{EffectMajorVersion, NodeAt, TypeParser, find_module_identifier};
+use crate::effect::ls::rewriter::{access, call, path, property};
+use crate::effect::typeparser::{
+    EffectMajorVersion, NodeAt, TypeParser, find_module_reference, is_reference,
+};
 use crate::prelude::*;
 use goport_cell::atom::Atom;
 
@@ -17,7 +19,7 @@ use goport_cell::atom::Atom;
 pub struct SchemaGen<'f> {
     f: &'f NodeFactory,
     source_file: Node,
-    /// The name of the Schema module in the file.
+    /// How the file reaches the Schema module.
     schema: &'static str,
     is_v4: bool,
 }
@@ -31,14 +33,14 @@ impl<'f> SchemaGen<'f> {
         SchemaGen {
             f,
             source_file: sf,
-            schema: find_module_identifier(sf, "Schema"),
+            schema: find_module_reference(sf, "Schema"),
             is_v4: version == EffectMajorVersion::V4,
         }
     }
 
     /// `Schema.name`
     fn api(&self, name: &str) -> Node {
-        access(self.f, self.f.new_identifier(self.schema), name)
+        access(self.f, path(self.f, self.schema), name)
     }
 
     /// `Schema.name(arguments)`
@@ -267,18 +269,13 @@ impl<'f> SchemaGen<'f> {
                 _ => "",
             };
         }
-        if name.left().kind() == SyntaxKind::Identifier {
-            let (left, right) = (
-                get_text_of_node(name.left()),
-                get_text_of_node(name.right()),
-            );
-            for module in ["Option", "Either", "Chunk", "Duration"] {
-                if right == module && left == find_module_identifier(self.source_file, module) {
-                    return module;
-                }
-            }
-        }
-        ""
+        let right = get_text_of_node(name.right());
+        let modules = ["Option", "Either", "Chunk", "Duration"].into_iter();
+        let mut modules = modules.filter(|&module| {
+            let reference = || find_module_reference(self.source_file, module);
+            right == module && is_reference(name.left(), reference())
+        });
+        modules.next().unwrap_or_default()
     }
 
     // Go: schemagen/schemagen.go:389 typeEntityNameToNode

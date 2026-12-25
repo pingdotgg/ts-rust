@@ -4,6 +4,29 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 impl TypeParser<'_> {
+    // Go: typeparser/pipeable.go TypeParser.PipeAcceptsFunctions
+    /// The method `pipe` of `t` takes `count` functions. The one of a stream of Node
+    /// takes another stream.
+    pub fn pipe_accepts_functions(&mut self, t: TypeId, count: usize) -> bool {
+        let pipe = self.get_type_of_property_by_name(t, "pipe");
+        if pipe.is_nil() {
+            return false;
+        }
+        let checker = &mut *self.checker;
+        let signatures = checker.get_signatures_of_type(pipe, SignatureKind::CALL);
+        signatures.iter().any(|&signature| {
+            (signature.has_rest_parameter() || signature.parameters().len() >= count)
+                && (0..count).all(|i| {
+                    let checker = &mut *self.checker;
+                    let mut t = checker.get_type_at_position_exported(signature, i as i32);
+                    if t.is_some() && t.flags().intersects(TypeFlags::INSTANTIABLE) {
+                        t = checker.get_base_constraint_of_type_exported(t);
+                    }
+                    self.is_callable(t)
+                })
+        })
+    }
+
     // Go: typeparser/pipeable.go TypeParser.IsSafelyPipeableCallee
     /// IsSafelyPipeableCallee returns true if a callee expression can be safely
     /// extracted into a pipe argument without losing `this` context.

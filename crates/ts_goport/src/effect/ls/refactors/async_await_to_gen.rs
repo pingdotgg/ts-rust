@@ -37,11 +37,11 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
     }
     ctx.action(description, &mut |tracker| {
         let f = tracker.node_factory();
-        let effect = find_effect_module_identifier(sf);
+        let effect = find_effect_module_reference(sf);
         let mut errors: Vec<Node> = Vec::new();
         let body = {
             let errors = RefCell::new(&mut errors);
-            let data = find_module_identifier(sf, "Data");
+            let data = find_module_reference(sf, "Data");
             let is_exported = is_exported(function);
             let mut visitor = VisitWith {
                 factory: f,
@@ -58,7 +58,7 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
                     } else {
                         ("promise", promise)
                     };
-                    let made = access(f, f.new_identifier(effect), method);
+                    let made = access(f, path(f, effect), method);
                     let made = call(f, made, &[argument]);
                     f.new_yield_expression(f.new_token(SyntaxKind::AsteriskToken), made)
                 },
@@ -66,11 +66,10 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
             f.deep_clone_node(visitor.visit_node(get_function_like_body(function)))
         };
         set_parent_in_children(body);
-        let module = f.new_identifier(effect);
         let is_async = [SyntaxKind::AsyncKeyword];
         let new = if as_fn {
             let is_statement = function.kind() == SyntaxKind::FunctionDeclaration;
-            let value = effect_fn(f, module, function, body, &[]);
+            let value = effect_fn(f, effect, function, body, &[]);
             if is_statement {
                 declare(f, function, value, &is_async)
             } else {
@@ -78,7 +77,7 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
             }
         } else {
             let body = generator(f, NodeList::NIL, f.new_node_list(&[]), body);
-            let value = call(f, access(f, module, "gen"), &[body]);
+            let value = call(f, access(f, path(f, effect), "gen"), &[body]);
             with_body(
                 f,
                 function,
@@ -179,7 +178,7 @@ fn try_and_catch(f: &NodeFactory, promise: Node, error: &str) -> Node {
 // Go: refactors/async_await_to_gen_try_promise.go buildTaggedErrorClass
 /// `class Error1 extends Data.TaggedError("Error1")<{ cause: unknown }> {}`
 fn error_class(f: &NodeFactory, data: &str, name: &str, is_exported: bool) -> Node {
-    let maker = access(f, f.new_identifier(data), "TaggedError");
+    let maker = access(f, path(f, data), "TaggedError");
     let parent = call(f, maker, &[f.new_string_literal(name, TokenFlags::NONE)]);
     let cause = f.new_property_signature_declaration(
         ModifierList::NIL,

@@ -1,5 +1,5 @@
-//! Port of Effect-TS/tsgo `internal/refactors` (effect-tsgo 0.51.1,
-//! `47cb1ed7`): all refactor implementations and the registry. One Go file
+//! Port of Effect-TS/tsgo `internal/refactors` (effect-tsgo 0.76.2,
+//! `5902600c`): all refactor implementations and the registry. One Go file
 //! per Rust file.
 //!
 //! All 21 refactors are ported, and [`ALL`] has them in Go order.

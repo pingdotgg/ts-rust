@@ -24,7 +24,7 @@ pub static LAYER_MERGE_ALL_WITH_DEPENDENCIES_FIX: Fixable = Fixable {
             let f = tracker.node_factory();
             let layer = module_of(node.expression());
             let layer = if layer.is_nil() {
-                f.new_identifier(find_module_identifier(sf, "Layer"))
+                path(f, find_module_reference(sf, "Layer"))
             } else {
                 f.deep_clone_node(layer)
             };

@@ -13,7 +13,7 @@ pub static INSTANCE_OF_SCHEMA_FIX: Fixable = Fixable {
         let sf = ctx.source_file;
         ctx.action("Replace with Schema.is", &mut |tracker| {
             let f = tracker.node_factory();
-            let schema = f.new_identifier(find_module_identifier(sf, "Schema"));
+            let schema = path(f, find_module_reference(sf, "Schema"));
             let is_schema = call(
                 f,
                 access(f, schema, "is"),
