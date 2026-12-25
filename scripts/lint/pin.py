@@ -28,6 +28,12 @@ TSC = f"node_modules/.pnpm/@effect+tsgo-linux-x64@0.76.2/node_modules/@effect/ts
 # TypeScript after 7.1.0-beta has two TS2345 here, and the reference has no frame in the file.
 NEW_ERRORS = {"packages/client-runtime/testkit/story/PullRequests.ts"}
 
+# The reference gives a finding on a relation error here only when the request has no other file. Else the check of another file finds the
+# error first, and the reference loses it, as Go does (crates/ts_goport/src/effect/PORTING.md). For these files its answer for the file
+# alone is right too.
+LOST = {"apps/server/src/cloud/CliTokenManager.ts"}
+TSRS = "node_modules/.pnpm/@effect+tsgo-linux-x64@0.76.2/node_modules/@effect/tsgo-linux-x64/artifacts/tsrs/7.1.0-beta.tsrs7/tsrs"
+
 
 class Server:
     def __init__(self, root):
@@ -128,6 +134,14 @@ def merge(reference, go, path):
     return out + new if path in NEW_ERRORS else out
 
 
+def alone(root, path, rules):
+    """What the reference says about one file."""
+    rules = [{"name": rule} for rule in sorted(rules)]
+    frames, wrong = seeds.run(os.path.join(root, TSRS), root, remap.request_bytes([{"file_paths": [f"{root}/{path}"], "rules": rules}]))
+    assert not wrong, wrong
+    return cmpframes.by_file(frames)[path]
+
+
 def turn_on(root, schema):
     """Effect diagnostics on, each rule an error: that is what the lint mode does. Returns how to undo it."""
     path = os.path.join(root, "tsconfig.effect.json")
@@ -154,6 +168,7 @@ def main(argv):
         reference = cmpframes.by_file(cmpframes.load(os.path.join(verify.EXPECTED, f"{name}.txt"), "-"))
         configs = json.loads(verify.request(name, root))["configs"]
         rules = {path[len(root) + 1 :]: {rule["name"] for rule in config["rules"]} for config in configs for path in config["file_paths"]}
+        lost = {path: alone(root, path, rules[path]) for path in LOST if path in rules}
         undo = turn_on(root, schema)
         try:
             server = Server(root)
@@ -163,10 +178,10 @@ def main(argv):
                 go = frames_of(server, path, rules[path])
                 kept = {t: n for t, n in reference[path].items() if "/" not in cmpframes.rule_of(t) and cmpframes.rule_of(t).startswith("no-")}
                 go += collections.Counter(kept)
-                right = merge(reference[path], go, path)
+                right = lost[path] if path in lost else merge(reference[path], go, path)
                 if right != reference[path]:
                     different += right
-                    print(f"== {path}: the pin is right too")
+                    print(f"== {path}: {'the file alone' if path in lost else 'the pin'} is right too")
                     cmpframes.report(reference[path], right, ("reference", "pin"), 6)
                 if right != go:
                     print(f"== {path}: not the same in the language server, the reference stays")

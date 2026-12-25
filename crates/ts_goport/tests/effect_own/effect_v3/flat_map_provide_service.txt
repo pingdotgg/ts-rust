@@ -1,0 +1,2 @@
+main.ts(6,28): warning TS377194: `Effect.provideServiceEffect` provides this service from the acquiring effect directly instead of `Effect.flatMap` forwarding its parameter to `Effect.provideService`. effect(flatMapProvideServiceToProvideServiceEffect)
+main.ts(7,28): warning TS377194: `Effect.provideServiceEffect` provides this service from the acquiring effect directly instead of `Effect.andThen` forwarding its parameter to `Effect.provideService`. effect(flatMapProvideServiceToProvideServiceEffect)

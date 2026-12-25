@@ -17,7 +17,7 @@
    2 class-self-mismatch
    4 crypto-random-uuid
    2 crypto-random-uuid-in-effect
-  37 deterministic-keys
+  40 deterministic-keys
    2 duplicate-package
    2 effect-fn-iife
    2 effect-fn-implicit-any
@@ -70,10 +70,10 @@
    2 match-effect-to-map-both
    2 match-effect-to-match
    2 match-to-result-or-option
-   3 missing-effect-context
-   4 missing-effect-error
+   4 missing-effect-context
+   5 missing-effect-error
    3 missing-effect-service-dependency
-   2 missing-layer-context
+   3 missing-layer-context
    2 missing-return-yield-star
    2 missing-star-in-yield-effect-gen
    2 multiple-catch-tag

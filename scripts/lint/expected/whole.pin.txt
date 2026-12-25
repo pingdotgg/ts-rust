@@ -1,3 +1,4 @@
+m a73f93 {"kind":1,"message":{"id":"TS2322","description":"Type '(target: string) => Effect<void, \"seed\" | ExternalLauncherBrowserSpawnError | ExternalLauncherCommandNotFoundError | ... 5 more ... | ExternalLauncherUnsupportedTargetError, Path>' is not assignable to type '(url: string) => Effect<void, ExternalLauncherBrowserSpawnError | ExternalLauncherCommandNotFoundError | ... 5 more ... | ExternalLauncherUnsupportedTargetError, never>'.\n  Type 'Effect<void, \"seed\" | ExternalLauncherBrowserSpawnError | ExternalLauncherCommandNotFoundError | ... 5 more ... | ExternalLauncherUnsupportedTargetError, Path>' is not assignable to type 'Effect<void, ExternalLauncherBrowserSpawnError | ExternalLauncherCommandNotFoundError | ExternalLauncherEditorSpawnError | ... 4 more ... | ExternalLauncherUnsupportedTargetError, never>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.\n    Type '\"seed\" | ExternalLauncherBrowserSpawnError | ExternalLauncherCommandNotFoundError | ExternalLauncherEditorSpawnError | ... 4 more ... | ExternalLauncherUnsupportedTargetError' is not assignable to type 'ExternalLauncherBrowserSpawnError | ExternalLauncherCommandNotFoundError | ExternalLauncherEditorSpawnError | ... 4 more ... | ExternalLauncherUnsupportedTargetError'.\n      Type 'string' is not assignable to type 'ExternalLauncherBrowserSpawnError | ExternalLauncherCommandNotFoundError | ExternalLauncherEditorSpawnError | ... 4 more ... | ExternalLauncherUnsupportedTargetError'."},"category":"error"}
 m d99a7e {"kind":1,"message":{"id":"TS2322","description":"Type 'number' is not assignable to type 'string'."},"category":"error"}
 m 2d08e2 {"kind":1,"message":{"id":"TS2322","description":"Type 'string' is not assignable to type 'number'."},"category":"error"}
 m af44f5 {"kind":1,"message":{"id":"TS2339","description":"Property 'nope' does not exist on type 'DateConstructor'."},"category":"error"}
@@ -25,9 +26,16 @@ m b43747 {"kind":0,"message":{"id":"TS377004","description":"This Effect require
 m 83ec93 {"kind":0,"message":{"id":"TS377003","description":"Missing errors Closed in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
 m abde6b {"kind":0,"message":{"id":"TS377003","description":"Missing errors Closed | Late in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
 m 2efcb4 {"kind":0,"message":{"id":"TS377003","description":"Missing errors Late in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m 89c00b {"kind":0,"message":{"id":"TS377003","description":"Missing errors \"seed\" in the expected Effect type."},"rule":"effecttsgo/missing-effect-error"}
+m 5a960f {"kind":0,"message":{"id":"TS377057","description":"This module reference uses the `http` module, the corresponding Effect API is `HttpClient` from `effect/http`."},"rule":"effecttsgo/node-builtin-import"}
 m 26de54 {"kind":0,"message":{"id":"noArrayDelete","description":"Using the `delete` operator with an array expression is unsafe."},"rule":"no-array-delete"}
 m 6183b3 {"kind":0,"message":{"id":"noUnnecessaryTemplateExpression","description":"Template literal expression is unnecessary and can be simplified."},"rule":"no-unnecessary-template-expression"}
 m f8c8eb {"kind":0,"message":{"id":"unaryMinus","description":"Argument of unary negation should be assignable to number | bigint but is \"a\" instead."},"rule":"no-unsafe-unary-minus"}
+apps/server/src/cloud/CliTokenManager.ts
+  135-146 5a960f
+  21996-22009 89c00b
+  21996-22009 a73f93
+  21996-22009 b43747
 apps/server/src/lint-seeds/comment-type-and-finding.any1.ts
   239-243 2efcb4
   239-243 a71ee9

@@ -1,0 +1,8 @@
+main.ts(4,18): warning TS377175: `Effect.result` reifies the outcome directly; these `Effect.match` handlers only wrap the value and the error. effect(matchToResultOrOption)
+main.ts(5,28): warning TS377175: `Effect.result` reifies the outcome directly; these `Effect.match` handlers only wrap the value and the error. effect(matchToResultOrOption)
+main.ts(6,28): warning TS377175: `Effect.option` reifies the outcome directly; these `Effect.match` handlers only wrap the value and the error. effect(matchToResultOrOption)
+main.ts(7,18): warning TS377175: `Effect.option` reifies the outcome directly; these `Effect.match` handlers only wrap the value and the error. effect(matchToResultOrOption)
+main.ts(8,18): warning TS377175: `Effect.result` reifies the outcome directly; these `Effect.matchEffect` handlers only wrap the value and the error. effect(matchToResultOrOption)
+main.ts(12,53): warning TS377175: `Effect.option` reifies the outcome directly; these `Effect.map/catch` handlers only wrap the value and the error. effect(matchToResultOrOption)
+main.ts(15,3): warning TS377175: `Effect.result` reifies the outcome directly; these `Effect.map/catch` handlers only wrap the value and the error. effect(matchToResultOrOption)
+main.ts(16,3): warning TS377175: `Effect.result` reifies the outcome directly; these `Effect.match` handlers only wrap the value and the error. effect(matchToResultOrOption)

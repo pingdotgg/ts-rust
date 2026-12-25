@@ -20,9 +20,11 @@ pub static FLOATING_EFFECT_IN_VITEST: Rule = Rule {
     }),
 };
 
-static HOOKS: [ExportMember; 4] = [
+static HOOKS: [ExportMember; 6] = [
     ExportMember::new("afterAll"),
     ExportMember::new("afterEach"),
+    ExportMember::new("aroundAll"),
+    ExportMember::new("aroundEach"),
     ExportMember::new("beforeAll"),
     ExportMember::new("beforeEach"),
 ];

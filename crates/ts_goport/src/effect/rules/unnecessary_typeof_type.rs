@@ -36,8 +36,14 @@ pub fn name_of_same_type(tp: &mut TypeParser<'_>, query: Node) -> Node {
     if new.is_nil() {
         return Node::NIL;
     }
+    // A type can not name itself in its alias, and an interface not in what it extends.
     let inside_itself = find_ancestor(query.parent(), |node| {
-        node.kind() == SyntaxKind::TypeAliasDeclaration && symbol.declarations().contains(&node)
+        let declaration = match node.kind() {
+            SyntaxKind::TypeAliasDeclaration => node,
+            SyntaxKind::HeritageClause if is_interface_declaration(node.parent()) => node.parent(),
+            _ => return false,
+        };
+        symbol.declarations().contains(&declaration)
     });
     let is_same = inside_itself.is_nil()
         && tp.checker.is_type_assignable_to(old, new)

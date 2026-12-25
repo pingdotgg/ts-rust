@@ -7,7 +7,10 @@ pub static RUN_EFFECT_INSIDE_EFFECT_FIX: Fixable = Fixable {
     error_codes: &[377025, 377074],
     fix_ids: &["runEffectInsideEffect_fix"],
     fix: Fix::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
-        let run = run_in_generator(ctx.tp, node);
+        if node.arguments().is_empty() {
+            return;
+        }
+        let run = run_in_generator(ctx.tp, node.expression(), node);
         let Some(run) = run.filter(|run| run.in_function && ctx.touches(node.expression())) else {
             return;
         };

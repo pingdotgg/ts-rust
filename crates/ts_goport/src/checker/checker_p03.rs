@@ -248,7 +248,11 @@ impl Checker {
                 )
             });
             // Effect-TS/tsgo patch 002: clear any stale relation errors before type checking.
-            self.job.relation_errors.remove(&source_file);
+            // PORT: not in a lint. It checks the files by name, so the check of another file
+            // can come first and find errors here that this check does not find again.
+            if !crate::effect::rulerunner::is_lint_process() {
+                self.job.relation_errors.remove(&source_file);
+            }
             // Grammar checking
             self.check_grammar_source_file(source_file);
             // PORT: the job of a store has a list of its own, and keeps it when
