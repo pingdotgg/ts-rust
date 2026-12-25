@@ -1,6 +1,8 @@
-//! The work of a request: one program after the other, each with the checkers of Go.
+//! The work of a request. The programs load, the largest first (`host`), and each one
+//! has its units of work: its checkers (`schedule`). The answer has the programs in the
+//! order of their names, so the order of the work does not show in it.
 //!
-//! A file has one job, on its checker (`run_file`):
+//! A checker takes its files in the order of their names. For each file (`run_file`):
 //!
 //! 1. The check of the file. It gives the type errors.
 //! 2. The rules, into a list of their own: first the Effect rules, then the walk for
@@ -16,18 +18,19 @@ use crate::diagnostics::Category;
 use crate::effect::rule::Rule;
 use crate::effect::rulerunner;
 use crate::execute::build::host::TscExtendedConfigCache;
-use crate::execute::tsc::{System, stdio};
-use crate::frontend::compiler::{NewProgram, ProgramOptions, new_program_with_context};
+use crate::execute::tsc::System;
 use crate::frontend::prelude::*;
 use crate::gostd::Context;
 use crate::lint::discover::{Project, find_projects};
 use crate::lint::effect;
 use crate::lint::frames::{Finding, write_finding};
+use crate::lint::host::{Host, Input, Limits, Program};
 use crate::lint::request::Request;
 use crate::lint::rules::{self, TypedRule};
+use crate::lint::schedule::{self, Arrival, Cpus, Span};
 use crate::lint::walk::RuleSet;
 use std::io::Write;
-use std::time::Instant;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 /// The rules of a file.
 struct FileRules {
@@ -55,37 +58,76 @@ pub fn run(
     request: &Request,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let error = |error: String| format!("error running linter: {error}");
-    let run = Run {
-        ctx,
-        sys,
-        extended: Rc::default(),
-        listed: listed_files(&sys.get_current_directory(), request).map_err(error)?,
+    let work = Work {
+        ctx: ctx.clone(),
+        listed: listed_files(&sys.get_current_directory(), request).map_err(run_error)?,
         syntactic: request.report_syntactic,
         semantic: request.report_semantic,
-        traces: crate::switch::var("GOPORT_TRACE").is_some(),
+        cpus: Cpus::new(available_cores()),
     };
     rulerunner::set_lint_process();
-    let start = Instant::now();
-    let found = find_projects(sys, &run.extended, run.listed.keys().cloned().collect());
-    run.trace(|| format!("{} projects: {:?}", found.projects.len(), start.elapsed()));
-    let mut unmatched = found.unmatched;
-    let mut send = |project: &Project, unmatched: &mut Vec<String>| {
-        let answer = run.project(project, unmatched).map_err(error)?;
-        // A cancelled check gives no error, and the answer is not complete.
-        if let Some(reason) = ctx.err() {
-            return Err(error(reason.to_string()));
-        }
-        let written = out.write_all(&answer).and_then(|()| out.flush());
-        written.map_err(|error| format!("cannot write the answer: {error}"))
+    answer(sys, work, out)
+}
+
+fn run_error(error: String) -> String {
+    format!("error running linter: {error}")
+}
+
+/// `run` for the files of `work`.
+fn answer(sys: &dyn System, work: Work, out: &mut dyn Write) -> Result<(), String> {
+    let _span = Span::new(|| "the run".to_string());
+    let found = {
+        let _span = Span::new(|| "find the projects".to_string());
+        let files = work.listed.keys().cloned().collect();
+        find_projects(sys, &TscExtendedConfigCache::default(), files)
     };
-    for project in &found.projects {
-        send(project, &mut unmatched)?;
+    let run = Run {
+        host: Host::new(&work.ctx, &sys.default_library_path()),
+        directory: sys.get_current_directory(),
+        work: Arc::new(work),
+    };
+    let mut unmatched = found.unmatched;
+    let mut programs = Vec::new();
+    let mut blocks: Vec<Option<Block>> = Vec::new();
+    for project in found.projects {
+        if project.config.errors.is_empty() && project.config.content_mappers().is_empty() {
+            programs.push((blocks.len(), project));
+            blocks.push(None);
+        } else {
+            let answer = without_program(project);
+            blocks.push(Some(Box::new(|| answer)));
+        }
     }
-    if unmatched.is_empty() {
-        return Ok(());
+    // A program with a shadowed file tells late that no config has it. Else the
+    // program without a config starts with the others.
+    let all_found = programs.len() == blocks.len()
+        && programs
+            .iter()
+            .all(|(_, project)| project.shadowed.is_empty());
+    if all_found && !unmatched.is_empty() {
+        let files = std::mem::take(&mut unmatched);
+        programs.push((blocks.len(), Project::without_config(sys, files)));
+        blocks.push(None);
     }
-    send(&Project::without_config(sys, unmatched), &mut Vec::new())
+    loop {
+        run.start(std::mem::take(&mut programs), &mut blocks);
+        for block in std::mem::take(&mut blocks) {
+            let answer = block.expect("each project has one")().map_err(run_error)?;
+            // A cancelled check gives no error, and the answer is not complete.
+            if let Some(reason) = run.work.ctx.err() {
+                return Err(run_error(reason.to_string()));
+            }
+            let written = out.write_all(&answer.frames).and_then(|()| out.flush());
+            written.map_err(|error| format!("cannot write the answer: {error}"))?;
+            unmatched.extend(answer.unmatched);
+        }
+        if unmatched.is_empty() {
+            return Ok(());
+        }
+        let files = std::mem::take(&mut unmatched);
+        programs.push((0, Project::without_config(sys, files)));
+        blocks.push(None);
+    }
 }
 
 /// The files of the request. The last config of a file wins.
@@ -131,15 +173,101 @@ fn file_rules(names: &[String]) -> Result<FileRules, String> {
     })
 }
 
-struct Run<'a> {
-    ctx: &'a Context,
-    sys: &'a dyn System,
-    extended: Rc<TscExtendedConfigCache>,
+struct Run {
+    host: Host,
+    /// The current directory.
+    directory: String,
+    work: Arc<Work>,
+}
+
+/// Waits for the answer of a program.
+type Block = Box<dyn FnOnce() -> Result<ProgramAnswer, String>>;
+
+/// What the answer has of a program.
+#[derive(Default)]
+struct ProgramAnswer {
+    frames: Vec<u8>,
+    /// The shadowed files that the program does not have.
+    unmatched: Vec<String>,
+}
+
+impl Run {
+    /// Starts the programs `projects`. Each has the index of its block.
+    fn start(&self, mut projects: Vec<(usize, Project)>, blocks: &mut [Option<Block>]) {
+        // The run is not over before the largest program is.
+        if projects.len() > 1 {
+            let _span = Span::new(|| "the sizes".to_string());
+            projects.sort_by_cached_key(|(_, one)| std::cmp::Reverse(size_of(&one.files)));
+        }
+        let input = |(_, project): &(usize, Project)| match &project.config_name {
+            Some(name) => Input::Config(name.clone()),
+            None => Input::Files {
+                directory: self.directory.clone(),
+                options: Arc::clone(project.config.compiler_options()),
+                files: project.files.clone(),
+            },
+        };
+        let limits = Limits {
+            at_once: 1,
+            ahead: 1,
+            ..Limits::default()
+        };
+        let inputs = projects.iter().map(input).collect();
+        let loads = self.host.start(inputs, limits);
+        for (index, project) in projects {
+            let arrival = self.work.cpus.wait_for_room();
+            let load = || loads.take().expect("one for each project");
+            blocks[index] = Some(match catch_unwind(AssertUnwindSafe(load)) {
+                Ok(Ok(program)) => self.send(&program, project, arrival),
+                Ok(Err(error)) => Box::new(|| Err(error)),
+                Err(panic) => Box::new(|| resume_unwind(panic)),
+            });
+        }
+    }
+
+    /// Starts the work of `program`. The program goes with the end of it.
+    fn send(&self, program: &Program, project: Project, arrival: Arrival) -> Block {
+        let work = Arc::clone(&self.work);
+        let (name, files, shadowed) = (project.config_name, project.files, project.shadowed);
+        let answer = program.send(move |_| work.program(name.as_deref(), files, shadowed, arrival));
+        Box::new(|| answer.wait())
+    }
+}
+
+/// The bytes of `files`.
+// PERF: this takes 10 ms for the 9,485 files of T3 Code. The number of files says that
+// apps/web is larger than apps/server, whose check takes two times as long.
+fn size_of(files: &[String]) -> u64 {
+    let size = |file: &String| std::fs::metadata(file).map_or(0, |file| file.len());
+    files.iter().map(size).sum()
+}
+
+/// The answer of a project whose config has an error: only that error.
+fn without_program(project: Project) -> Result<ProgramAnswer, String> {
+    let name = project.config_name.as_deref();
+    let errors = &project.config.errors;
+    if errors.is_empty() {
+        return Err(format!(
+            "'{}' has content mappers, which are not supported",
+            name.unwrap_or_default()
+        ));
+    }
+    let mut frames = Vec::new();
+    if !project.files.is_empty() {
+        frames = config_errors(name, errors, false);
+    }
+    let unmatched = project.shadowed;
+    Ok(ProgramAnswer { frames, unmatched })
+}
+
+/// What the threads of all programs read.
+struct Work {
+    ctx: Context,
     listed: ListedFiles,
     /// What of the type check the request wants.
     syntactic: bool,
     semantic: bool,
-    traces: bool,
+    cpus: Arc<Cpus>,
 }
 
 /// What a program says about its listed files.
@@ -155,7 +283,7 @@ struct Answer {
     doubts: usize,
 }
 
-/// What the job of a file gives.
+/// What the check of a file gives.
 #[derive(Default)]
 struct FileAnswer {
     errors: Vec<Diagnostic>,
@@ -163,172 +291,197 @@ struct FileAnswer {
     doubts: usize,
 }
 
-impl Run<'_> {
-    fn trace(&self, text: impl FnOnce() -> String) {
-        if self.traces {
-            let _ = writeln!(stdio::Stderr, "lint: {}", text());
-        }
-    }
+/// The work of a checker.
+#[derive(Default)]
+struct Unit {
+    files: Vec<UnitFile>,
+    nodes: usize,
+}
 
-    /// The frames of `project`. A project with an error in its config gives only
-    /// that error. The shadowed files that its program does not have go to
-    /// `unmatched`.
-    fn project(&self, project: &Project, unmatched: &mut Vec<String>) -> Result<Vec<u8>, String> {
-        let name = project.config_name.as_deref();
-        if !project.config.errors.is_empty() {
-            unmatched.extend(project.shadowed.iter().cloned());
-            if project.files.is_empty() {
-                return Ok(Vec::new());
+struct UnitFile {
+    /// The index in the list of the files of all checkers.
+    index: usize,
+    file: Node,
+    /// The rules that run.
+    rules: Option<Arc<FileRules>>,
+}
+
+impl Work {
+    /// The answer of the current program, on its loading thread.
+    fn program(
+        &self,
+        name: Option<&str>,
+        mut names: Vec<String>,
+        shadowed: Vec<String>,
+        arrival: Arrival,
+    ) -> Result<ProgramAnswer, String> {
+        let mut out = ProgramAnswer::default();
+        for name in shadowed {
+            if get_source_file(&name).is_some() {
+                names.push(name);
+            } else {
+                out.unmatched.push(name);
             }
-            return Ok(config_errors(name, &project.config.errors, false));
         }
-        if !project.config.content_mappers().is_empty() {
-            return Err(format!(
-                "'{}' has content mappers, which are not supported",
-                name.unwrap_or_default()
-            ));
-        }
-        let start = Instant::now();
-        let frontend = self.load(project)?;
-        let loaded = start.elapsed();
-        let mut names: Vec<&String> = project.files.iter().collect();
-        let mut out = Vec::new();
-        let answer = self.with_version(&frontend, || {
-            for name in &project.shadowed {
-                if get_source_file(name).is_some() {
-                    names.push(name);
-                } else {
-                    unmatched.push(name.clone());
-                }
-            }
-            names.sort_unstable();
-            if names.is_empty() {
-                return Ok(None);
-            }
-            // As in `tsgolint`, nobody reads the ones of the files without a config.
-            if name.is_some() {
-                let errors = get_program_diagnostics();
-                if !errors.is_empty() {
-                    out = config_errors(name, &errors, true);
-                    return Ok(None);
-                }
-            }
-            self.check(&names, true).map(Some)
-        })?;
-        let Some(mut answer) = answer else {
+        names.sort_unstable();
+        if names.is_empty() {
             return Ok(out);
-        };
-        self.trace(|| {
-            let name = name.unwrap_or("no config");
-            let (files, doubts, all) = (names.len(), answer.doubts, start.elapsed());
-            format!("{name}: {files} files, load {loaded:?}, all {all:?}, {doubts} doubts")
-        });
+        }
+        // As in `tsgolint`, nobody reads the ones of the files without a config.
+        if name.is_some() {
+            let errors = get_program_diagnostics();
+            if !errors.is_empty() {
+                out.frames = config_errors(name, &errors, true);
+                return Ok(out);
+            }
+        }
+        let title = name.unwrap_or("no config");
+        let mut answer = self.check(title, &names, true, Some(arrival))?;
         if answer.doubts > 0 {
-            let again = self.with_version(&frontend, || self.check(&names, false))?;
+            let _span = Span::new(|| format!("{title}: {} doubts", answer.doubts));
+            let frontend = loading_thread_frontend().expect("this thread loaded the program");
+            let program = new_program_version(&frontend, None);
+            program.set_run_context(&self.ctx);
+            let again = {
+                let _scope = enter_program(Some(program));
+                self.check(title, &names, false, None)?
+            };
+            release_program(program);
             answer.type_errors = again.type_errors;
             answer.globals = again.globals;
         }
         for ((name, errors), found) in names.iter().zip(&answer.type_errors).zip(&answer.found) {
-            for path in &self.listed[*name].paths {
+            for path in &self.listed[name].paths {
                 for finding in errors.iter().chain(found) {
-                    write_finding(&mut out, Some(path), finding);
+                    write_finding(&mut out.frames, Some(path), finding);
                 }
             }
         }
         for finding in &answer.globals {
-            write_finding(&mut out, name, finding);
+            write_finding(&mut out.frames, name, finding);
         }
         Ok(out)
     }
 
-    fn load(&self, project: &Project) -> Result<Rc<NewProgram>, String> {
-        let directory = match &project.config_name {
-            Some(name) => get_directory_path(name),
-            None => self.sys.get_current_directory(),
-        };
-        let host = new_cached_fs_compiler_host(
-            &directory,
-            self.sys.fs(),
-            &self.sys.default_library_path(),
-            Some(self.extended.clone() as Rc<dyn ExtendedConfigCache>),
-            None,
-            None,
-        );
-        let options = ProgramOptions {
-            host,
-            config: project.config.clone(),
-            // No build has to run before the lint.
-            use_source_of_project_reference: project.config_name.is_some(),
-            single_threaded: Tristate::Unknown,
-            typings_location: String::new(),
-            project_name: String::new(),
-            create_module_resolver: None,
-            skip_module_resolution: false,
-        };
-        // The frontend parses with no current program.
-        let _scope = enter_program(None);
-        let program = new_program_with_context(self.ctx, options);
-        program.map(Rc::new).map_err(|error| error.to_string())
-    }
-
-    /// Runs `f` with a new program of `frontend`, which has no checkers yet.
-    fn with_version<R>(&self, frontend: &Rc<NewProgram>, f: impl FnOnce() -> R) -> R {
-        let program = new_program_version(frontend, None);
-        program.set_run_context(self.ctx);
-        let result = {
-            let _scope = enter_program(Some(program));
-            f()
-        };
-        release_program(program);
-        result
-    }
-
     /// Checks the files `names` of the current program, and runs their rules when
     /// `with_rules` says so.
-    fn check(&self, names: &[&String], with_rules: bool) -> Result<Answer, String> {
-        let find = |name: &&String| {
+    fn check(
+        &self,
+        title: &str,
+        names: &[String],
+        with_rules: bool,
+        arrival: Option<Arrival>,
+    ) -> Result<Answer, String> {
+        let find = |name: &String| {
             let file = get_source_file(name);
             let file = file.is_some().then_some(file);
             file.ok_or_else(|| format!("Expected file '{name}' to be in program"))
         };
         let files = names.iter().map(find).collect::<Result<Vec<_>, _>>()?;
-        let all: Arc<FxHashSet<Node>> = Arc::new(files.iter().copied().collect());
-        let send = |(name, &file): (&&String, &Node)| {
-            let rules = &self.listed[*name].rules;
+        let nodes_of = |file: Node| source_file_info(file).node_count;
+        let nodes = files.iter().map(|&file| nodes_of(file)).sum();
+        let count = set_checker_count(schedule::checker_count(nodes));
+        let (starts, waits): (Vec<_>, Vec<_>) = (0..count).map(|_| schedule::unit()).unzip();
+        set_checker_gate(Box::new(move |checker| schedule::wait(&waits[checker])));
+        let mut units: Vec<Unit> = Vec::new();
+        units.resize_with(count, Unit::default);
+        for (index, (name, &file)) in names.iter().zip(&files).enumerate() {
+            let rules = &self.listed[name].rules;
             let rules = (with_rules && !rules.is_empty).then(|| Arc::clone(rules));
-            if rules.is_none() && !self.semantic {
-                return None;
+            if rules.is_some() || self.semantic {
+                let unit = &mut units[checker_index_for_file(file)];
+                unit.nodes += nodes_of(file);
+                unit.files.push(UnitFile { index, file, rules });
             }
+        }
+        let all: Arc<FxHashSet<Node>> = Arc::new(files.iter().copied().collect());
+        let mut jobs = Vec::new();
+        for (checker, (unit, start)) in units.into_iter().zip(starts).enumerate() {
+            // The drop of `start` lets the thread end without a checker.
+            if unit.files.is_empty() {
+                continue;
+            }
+            self.cpus.add_unit(unit.nodes, start);
+            let title = format!("{title}, checker {checker} of {count}");
             let (ctx, all, semantic) = (self.ctx.clone(), Arc::clone(&all), self.semantic);
-            Some(send_type_checker_job_for_file(file, move |checker| {
-                run_file(&ctx, checker, file, semantic, rules.as_deref(), &all)
-            }))
-        };
-        let jobs: Vec<_> = names.iter().zip(&files).map(send).collect();
-        let done = jobs.into_iter().map(|job| job.map(CheckerJob::wait));
-        let mut done: Vec<FileAnswer> = done.map(Option::unwrap_or_default).collect();
-        if self.semantic && options().get_emit_declarations() {
-            let more = get_declaration_diagnostics_per_file(&files);
-            for (answer, more) in done.iter_mut().zip(more) {
-                answer.errors.extend(more);
-            }
+            jobs.push(send_checker_thread_job(checker, move || {
+                run_unit(&title, &ctx, checker, unit, semantic, &all)
+            }));
+            end_checker(checker);
+            drop(send_checker_thread_job(checker, schedule::leave));
         }
+        drop(arrival);
         let mut answer = Answer::default();
-        for (&file, done) in files.iter().zip(done) {
-            let mut errors = Vec::new();
-            if self.syntactic {
-                errors = get_syntactic_diagnostics(file);
+        answer.type_errors.resize_with(files.len(), Vec::new);
+        answer.found.resize_with(files.len(), Vec::new);
+        if self.syntactic {
+            for (errors, &file) in answer.type_errors.iter_mut().zip(&files) {
+                *errors = type_errors(&get_syntactic_diagnostics(file));
             }
-            errors.extend(sort_and_deduplicate_diagnostics(done.errors));
-            errors.retain(|error| error.file == file);
-            answer.type_errors.push(type_errors(&errors));
-            answer.found.push(done.found);
+        }
+        let mut globals = Vec::new();
+        for job in jobs {
+            let done = job.wait();
+            globals.extend(done.globals);
             answer.doubts += done.doubts;
+            for (index, errors, found) in done.files {
+                answer.type_errors[index].extend(errors);
+                answer.found[index] = found;
+            }
         }
-        if self.semantic {
-            answer.globals = type_errors(&get_global_diagnostics());
-        }
+        answer.globals = type_errors(&sort_and_deduplicate_diagnostics(globals));
         Ok(answer)
+    }
+}
+
+/// What a unit gives.
+struct UnitAnswer {
+    /// For each file its index, its type errors, and what its rules found.
+    files: Vec<(usize, Vec<Finding>, Vec<Finding>)>,
+    /// The type errors with no file.
+    globals: Vec<Diagnostic>,
+    doubts: usize,
+}
+
+/// Does the work of a checker, on its thread. `all`: the files of all checkers.
+fn run_unit(
+    title: &str,
+    ctx: &Context,
+    checker: usize,
+    unit: Unit,
+    semantic: bool,
+    all: &FxHashSet<Node>,
+) -> UnitAnswer {
+    let mut done: Vec<FileAnswer> = with_checker_at(checker, |checker| {
+        let run = |one: &UnitFile| {
+            let rules = one.rules.as_deref();
+            run_file(ctx, checker, one.file, semantic, rules, all)
+        };
+        unit.files.iter().map(run).collect()
+    });
+    let mut globals = Vec::new();
+    if semantic && ctx.err().is_none() {
+        if options().get_emit_declarations() {
+            for (answer, one) in done.iter_mut().zip(&unit.files) {
+                (answer.errors).extend(get_declaration_diagnostics_for_file(one.file));
+            }
+        }
+        globals = with_checker_at(checker, |checker| checker.get_global_diagnostics());
+    }
+    schedule::trace_unit(|| {
+        let (files, nodes) = (unit.files.len(), unit.nodes);
+        format!("{title}, {files} files, {nodes} nodes")
+    });
+    let doubts = done.iter().map(|answer| answer.doubts).sum();
+    let finish = |(answer, UnitFile { index, file, .. }): (FileAnswer, UnitFile)| {
+        let mut errors = sort_and_deduplicate_diagnostics(answer.errors);
+        errors.retain(|error| error.file == file);
+        (index, type_errors(&errors), answer.found)
+    };
+    UnitAnswer {
+        files: done.into_iter().zip(unit.files).map(finish).collect(),
+        globals,
+        doubts,
     }
 }
 
@@ -363,7 +516,7 @@ fn type_errors(errors: &[Diagnostic]) -> Vec<Finding> {
     errors.map(Finding::of_type_check).collect()
 }
 
-/// The job of a file, on its checker. `all`: the files that get a job.
+/// The work for a file, on its checker. `all`: the files of all checkers.
 fn run_file(
     ctx: &Context,
     checker: &mut Checker,
@@ -373,7 +526,7 @@ fn run_file(
     all: &FxHashSet<Node>,
 ) -> FileAnswer {
     let mut answer = FileAnswer::default();
-    // The checker does no work after that (`Run::project` tells it).
+    // The checker does no work after that (`run` tells it).
     if ctx.err().is_some() {
         return answer;
     }
@@ -386,6 +539,10 @@ fn run_file(
     let Some(rules) = rules else {
         return answer;
     };
+    // A cancelled checker answers no question.
+    if ctx.err().is_some() {
+        return answer;
+    }
     checker.use_checked_types(file);
     let before = checker.job.diagnostics.all().len();
     let has_dropped = std::mem::take(&mut checker.job.drops_errors);
@@ -419,4 +576,171 @@ fn run_file(
     }
     checker.job.drops_errors |= has_dropped;
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::execute::tsc::new_os_system;
+    use crate::gostd::context::{CancelFunc, background, with_cancel};
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    /// Projects with a file `<project>/a.ts` each, and one with no project. Each file
+    /// has a type error.
+    fn write_files(name: &str, projects: &[&str]) -> (PathBuf, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("lint_run_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut files = Vec::new();
+        for project in projects {
+            let folder = dir.join(project);
+            std::fs::create_dir_all(&folder).unwrap();
+            let config = r#"{"compilerOptions":{"types":[],"strict":true}}"#;
+            std::fs::write(folder.join("tsconfig.json"), config).unwrap();
+            files.push(folder.join("a.ts"));
+        }
+        files.push(dir.join("alone.ts"));
+        for (i, file) in files.iter().enumerate() {
+            // The largest one is in the middle of the answer.
+            let more = "// more\n".repeat(if i == 1 { 1000 } else { i });
+            std::fs::write(file, format!("export const a: string = 1;\n{more}")).unwrap();
+        }
+        let names = files
+            .iter()
+            .map(|file| normalize_slashes(&file.to_string_lossy()));
+        (dir, names.collect())
+    }
+
+    fn work(ctx: &Context, cpus: usize, files: &[String], rule: &'static TypedRule) -> Work {
+        let rules = Arc::new(FileRules {
+            effect: Vec::new(),
+            typed: RuleSet::new(&[rule]),
+            is_empty: false,
+        });
+        let file = |name: &String| {
+            let (paths, rules) = (vec![name.clone()], Arc::clone(&rules));
+            (name.clone(), ListedFile { paths, rules })
+        };
+        Work {
+            ctx: ctx.clone(),
+            listed: files.iter().map(file).collect(),
+            syntactic: true,
+            semantic: true,
+            cpus: Cpus::new(cpus),
+        }
+    }
+
+    /// The files of the frames, in their order.
+    fn files_of(frames: &[u8], files: &[String]) -> Vec<usize> {
+        let text = String::from_utf8_lossy(frames);
+        let paths = text.split("\"file_path\":\"").skip(1);
+        let index = |path: &str| {
+            let is_file = |file: &String| path.starts_with(&format!("{file}\""));
+            files.iter().position(is_file).expect("a file")
+        };
+        paths.map(index).collect()
+    }
+
+    static NUMBERS: TypedRule = TypedRule {
+        name: "numbers",
+        kinds: &[SyntaxKind::NumericLiteral],
+        start: None,
+        check: |ctx, node| {
+            let t = ctx.type_at(node);
+            let text = ctx.checker.type_to_string_exported(t);
+            ctx.report(ctx.trim(node), "number", text);
+        },
+    };
+
+    #[test]
+    fn the_answer_is_the_same_with_each_number_of_cpus() {
+        let (dir, files) = write_files("cpus", &["b", "c", "d", "e", "f", "g"]);
+        let sys = new_os_system().unwrap();
+        let answer = |cpus: usize| {
+            let mut out = Vec::new();
+            answer(&sys, work(&background(), cpus, &files, &NUMBERS), &mut out).unwrap();
+            out
+        };
+        let first = answer(1);
+        // For each file its type error and its finding. The one with no project is last.
+        let expected: Vec<usize> = (0..files.len()).flat_map(|i| [i, i]).collect();
+        assert_eq!(files_of(&first, &files), expected);
+        for cpus in [1, 2, 3, 8, 8, 8] {
+            assert!(answer(cpus) == first, "{cpus} CPUs");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The panic comes out where the answer of the program would be, after the answers
+    /// of the programs before it.
+    #[test]
+    fn a_panic_of_one_program_ends_the_run() {
+        static PANICS: TypedRule = TypedRule {
+            name: "panics",
+            kinds: &[SyntaxKind::NumericLiteral],
+            start: None,
+            check: |ctx, _| {
+                let is_c = source_file(ctx.file).file_name().ends_with("/c/a.ts");
+                assert!(!is_c, "a rule has failed");
+            },
+        };
+        let (dir, files) = write_files("panic", &["a", "b", "c", "d"]);
+        let sys = new_os_system().unwrap();
+        for cpus in [1, 4] {
+            let mut out = Vec::new();
+            let run = || answer(&sys, work(&background(), cpus, &files, &PANICS), &mut out);
+            let panic = catch_unwind(AssertUnwindSafe(run)).expect_err("a panic");
+            assert_eq!(panic.downcast_ref(), Some(&"a rule has failed"));
+            assert_eq!(files_of(&out, &files), [0, 1]);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The checks after the cancel say nothing, so there is no good end.
+    #[test]
+    fn a_cancelled_run_is_an_error() {
+        static CANCEL: Mutex<Option<CancelFunc>> = Mutex::new(None);
+        static CANCELS: TypedRule = TypedRule {
+            name: "cancels",
+            kinds: &[SyntaxKind::NumericLiteral],
+            start: None,
+            check: |_, _| CANCEL.lock().unwrap().as_ref().expect("it is set")(),
+        };
+        let (dir, files) = write_files("cancel", &["a", "b", "c"]);
+        let sys = new_os_system().unwrap();
+        for cpus in [1, 4] {
+            let (ctx, cancel) = with_cancel(&background());
+            *CANCEL.lock().unwrap() = Some(cancel);
+            let answer = answer(&sys, work(&ctx, cpus, &files, &CANCELS), &mut Vec::new());
+            let error = answer.unwrap_err();
+            assert!(error.contains("context canceled"), "{error}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A program that does not load is an error in its place, and the others go on.
+    #[test]
+    fn a_program_that_does_not_load() {
+        let (dir, files) = write_files("load", &["a"]);
+        let sys = new_os_system().unwrap();
+        let run = Run {
+            host: Host::new(&background(), &sys.default_library_path()),
+            directory: normalize_slashes(&dir.to_string_lossy()),
+            work: Arc::new(work(&background(), 2, &files, &NUMBERS)),
+        };
+        let project = |config: Option<&str>| {
+            let mut project = Project::without_config(&sys, files[1..].to_vec());
+            project.config_name = config.map(|name| format!("{}/{name}", run.directory));
+            project
+        };
+        let mut blocks = vec![None, None];
+        let projects = vec![(0, project(Some("gone.json"))), (1, project(None))];
+        run.start(projects, &mut blocks);
+        let mut ends = blocks.into_iter().map(|block| block.unwrap()());
+        let error = ends.next().unwrap().err().unwrap();
+        assert!(error.contains("gone.json"), "{error}");
+        let frames = ends.next().unwrap().unwrap().frames;
+        assert_eq!(files_of(&frames, &files), [1, 1]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

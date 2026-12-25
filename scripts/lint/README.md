@@ -11,6 +11,7 @@ scripts/lint/verify.py <binary> --repeat 20     # the same bytes in each run
 scripts/lint/seeds.py try <tree> <binary> <word># what a binary says about the seeds with <word> in the name
 scripts/lint/cmpframes.py A ROOT_A B ROOT_B     # two outputs, by rule
 scripts/lint/effect_cases.py <projects> <reference> <binary>  # the cases of Effect-TS/tsgo in lint form (its head says how)
+scripts/lint/bench.py <tree> --cpus 4,8 a=<binary> b=<binary>   # wall and CPU time and peak memory, the binaries in turn
 ```
 
 ## The checkout

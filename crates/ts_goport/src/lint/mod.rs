@@ -4,7 +4,9 @@
 //!
 //! - `request`: the request.
 //! - `discover`: which program has a file.
-//! - `run`: the work of a request, program by program.
+//! - `run`: the work of a request.
+//! - `host`: the loads of the programs.
+//! - `schedule`: which checker of which program works when.
 //! - `effect`: the Effect rules of a request.
 //! - `walk`: the walk over a file that calls the typed rules.
 //! - `context`: what a typed rule gets, and how it reports.
@@ -24,9 +26,11 @@ pub mod discover;
 pub mod effect;
 pub mod enums;
 pub mod frames;
+pub mod host;
 pub mod request;
 pub mod rules;
 pub mod run;
+pub mod schedule;
 pub mod walk;
 
 const USAGE: &str = "usage: tsgo --lint headless [-fix] [-fix-suggestions] < request.json";
