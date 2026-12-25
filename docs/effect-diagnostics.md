@@ -116,11 +116,14 @@ All take the reference Effect-patched `tsc` as `--ref`:
   `.tsbuildinfo`.
 - `scripts/effect/t3-parity.mjs` and `scripts/effect/bench-t3.mjs`: T3 Code
   parity and timing.
+- `scripts/effect/editor.py`: the answers and the speed of two language
+  servers in the editor of T3 Code.
 
 ## Editor features
 
 The language server (`--lsp`) has these editor features of effect-tsgo
-0.51.1, each only with the plugin (`crates/ts_goport/src/effect/ls`):
+0.76.2, each only with the plugin (`crates/ts_goport/src/effect/ls`). The quick
+fixes and the barrel imports are the ones of 0.51.1:
 
 - Hover: the Effect type parameters, `yield*`, and the Layer summary with
   its Mermaid links.
@@ -129,7 +132,7 @@ The language server (`--lsp`) has these editor features of effect-tsgo
   `barrelImportPackages`, `importAliases`, `topLevelNamedReexports`).
 - Quick fixes: the 2 disable actions and all 55 fixes.
 - Document symbols: the `Effect` symbol with Layers, Services, Errors and
-  Schemas, and Flows with the `debug` option.
+  Schemas.
 - Completions (`completions`): the 13 providers. They add class snippets
   after `extends` (Schema, Model, Data, Context, v3 Effect, `@effect/sql`
   Model, `@effect/rpc`), `gen(function*(){})`, `fn` and `fnUntraced`

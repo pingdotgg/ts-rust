@@ -285,8 +285,7 @@ impl Checker {
         // A file with Effect rules always gets the unused check first. Without noUnusedLocals
         // and noUnusedParameters, that check only adds suggestions. A standalone API process
         // runs no Effect rules (`rulerunner::enabled_options`).
-        let run_effect = crate::effect::rulerunner::enabled_options(self.compiler_options)
-            .is_some()
+        let run_effect = crate::effect::rulerunner::has_rules_after_check(self.compiler_options)
             && !self.source_file_links(source_file).effect_checked;
         if (check_unused || run_effect) && !self.source_file_links(source_file).unused_checked {
             // The unused identifiers check relies on a full type check having first been performed

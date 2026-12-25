@@ -101,9 +101,10 @@ and "Types" sections and follow them. This file adds the Effect rules.
 
 ## The move to 0.76.2
 
-The rules that T3 Code has on follow 0.76.2, in lint mode and in tsc mode. The
-language service (`ls/`) and the API stability rules stay at 0.51.1, and
-`etscore::EFFECT_VERSION` says so in build info.
+The rules that T3 Code has on follow 0.76.2, in lint mode and in tsc mode, and so
+does what its editor shows: hover, document symbols, completions and refactors. The
+API stability rules and the code fixes stay at 0.51.1, and `etscore::EFFECT_VERSION`
+says so in build info.
 
 - The messages are the ones of 0.76.2, for all of its rules
   (`data/effect/README.md`).
@@ -118,6 +119,19 @@ language service (`ls/`) and the API stability rules stay at 0.51.1, and
   other.
 - A finding on a relation error of `x satisfies T` comes more than one time in a
   lint, as from tsrs. How often depends on how many rules ask for the type.
+- An edit names a module as the file reaches it: `find_module_reference` gives
+  `Effect`, or `X.Effect` for `import * as X from "effect"`. `path` and `type_path`
+  (`ls/rewriter.rs`) make the nodes of it, and `is_reference` compares a node.
+- Not here, as no config of T3 Code can show it. The code fixes of the new rules and the
+  changes of the old fixes: `"diagnostics": false` gives no error to fix. The option
+  `brandedSchemaClasses`: a schema class of Effect 4 always gets a brand. Barrels that an
+  index file names (`internal/importstyle`): `barrelImportPackages` works as in 0.51.1.
+  The completion of `// @effect-diagnostics` names the rules that are here.
+- With `"diagnostics": false` a check does nothing for the plugin
+  (`rulerunner::has_rules_after_check`).
+- With `diagnostics` on in an editor, a text with syntax errors can have a few errors
+  more than in Go. Go reads the types that the check has made
+  (`typeparser/checked_expression_types.go`); here a rule asks the checker again.
 - An override can set `namespaceImportPackages` and `topLevelNamedReexports`, for
   `preferNamespaceImport`. The auto imports read only the ones of the root, and
   no rule here reads the other two options on imports.

@@ -34,15 +34,27 @@ pub fn deterministic_key(
     if literal.is_nil() {
         return None;
     }
-    let expected = keybuilder::create_string(
-        source_file_file_name(sf),
-        tp.package_name_of(sf),
-        &root_directory(tp.program, sf),
-        &get_text_of_node(class.name()),
-        target,
-        &options.key_patterns(),
-    );
+    let name = get_text_of_node(class.name());
+    let expected = key_for(tp, options, sf, &name, target);
     (!expected.is_empty() && expected != literal.text()).then_some((literal, expected))
+}
+
+/// The key that a class of the file must have. "" when no pattern is for `target`.
+// Go: keybuilder/keybuilder.go CreateStringForSourceFile
+pub fn key_for(
+    tp: &mut TypeParser<'_>,
+    options: &ResolvedEffectPluginOptions<'_>,
+    sf: Node,
+    class: &str,
+    target: &str,
+) -> String {
+    let directory = root_directory(tp.program, sf);
+    if directory.is_empty() {
+        return String::new();
+    }
+    let (file, package) = (source_file_file_name(sf), tp.package_name_of(sf));
+    let patterns = options.key_patterns();
+    keybuilder::create_string(file, package, &directory, class, target, &patterns)
 }
 
 /// The directory that the keys of a file start from.

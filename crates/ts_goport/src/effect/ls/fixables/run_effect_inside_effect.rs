@@ -31,7 +31,7 @@ pub static RUN_EFFECT_INSIDE_EFFECT_FIX: Fixable = Fixable {
         let argument = node.arguments().at(0).pos();
         let insert_at = ctx.byte_pos_to_lsp_position(argument);
         ctx.action(description, &mut |tracker| {
-            let effect = find_module_identifier(sf, "Effect");
+            let effect = find_module_reference(sf, "Effect");
             let name = known.as_deref().unwrap_or(new_name);
             if known.is_none() {
                 insert_yield(tracker, block, &effect, getter.name, name);
@@ -42,7 +42,7 @@ pub static RUN_EFFECT_INSIDE_EFFECT_FIX: Fixable = Fixable {
             let new = if is_v4 {
                 format!("{effect}.{method}With({name})(")
             } else {
-                let runtime = find_module_identifier(sf, "Runtime");
+                let runtime = find_module_reference(sf, "Runtime");
                 format!("{runtime}.{method}({name}, ")
             };
             tracker.insert_text(sf, insert_at, &new);
@@ -78,7 +78,7 @@ fn insert_yield(tracker: &mut Tracker, block: Node, effect: &str, getter: &str, 
     let f = tracker.node_factory();
     let never = f.new_keyword_type_node(SyntaxKind::NeverKeyword);
     let got = f.new_call_expression(
-        access(f, f.new_identifier(effect), getter),
+        access(f, path(f, effect), getter),
         Node::NIL,
         f.new_node_list(&[never]),
         f.new_node_list(&[]),

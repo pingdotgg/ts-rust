@@ -18,9 +18,21 @@ pub static UNNECESSARY_EFFECT_GEN: Rule = Rule {
 /// The only effect of an Effect.gen.
 pub struct OnlyYield {
     pub effect: Node,
-    /// The generator gives the same value as the effect.
-    pub same_value: bool,
+    returns: bool,
     pub effect_module: Node,
+}
+
+impl OnlyYield {
+    /// The generator gives the same value as the effect. Only an edit asks this.
+    // Go: rules/unnecessary_effect_gen.go UnnecessaryEffectGenSuccessIsVoid
+    pub fn gives_same_value(&self, tp: &mut TypeParser<'_>) -> bool {
+        if self.returns {
+            return true;
+        }
+        let t = tp.get_type_at_location(self.effect);
+        let effect = tp.effect_type(t);
+        effect.is_some_and(|t| t.a.is_some() && t.a.flags().intersects(TypeFlags::VOID_LIKE))
+    }
 }
 
 pub fn unnecessary_effect_gen(tp: &mut TypeParser<'_>, node: Node) -> Option<OnlyYield> {
@@ -44,13 +56,9 @@ pub fn unnecessary_effect_gen(tp: &mut TypeParser<'_>, node: Node) -> Option<Onl
     {
         return None;
     }
-    let t = tp.get_type_at_location(effect);
-    let effect_type = tp.effect_type(t);
-    let is_void =
-        effect_type.is_some_and(|t| t.a.is_some() && t.a.flags().intersects(TypeFlags::VOID_LIKE));
     Some(OnlyYield {
         effect,
-        same_value: returns || is_void,
+        returns,
         effect_module: generator.effect_module(),
     })
 }

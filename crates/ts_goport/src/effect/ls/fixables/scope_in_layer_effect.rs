@@ -15,7 +15,7 @@ pub static SCOPE_IN_LAYER_EFFECT_SCOPED_FIX: Fixable = Fixable {
                     if method_of(callee).is_some() {
                         tracker.replace(method_of(callee), f.new_identifier("scoped"));
                     } else {
-                        let layer = f.new_identifier(find_module_identifier(sf, "Layer"));
+                        let layer = path(f, find_module_reference(sf, "Layer"));
                         tracker.replace(callee, access(f, layer, "scoped"));
                     }
                 });

@@ -1,5 +1,5 @@
-//! Port of Effect-TS/tsgo `internal/completions` (effect-tsgo 0.51.1,
-//! `47cb1ed7`): the items that are added to the completions of TypeScript.
+//! Port of Effect-TS/tsgo `internal/completions` (effect-tsgo 0.76.2,
+//! `5902600c`): the items that are added to the completions of TypeScript.
 
 use crate::effect::ls::completion::{CompletionContext, parse_accessed_expression_for_completion};
 use crate::effect::typeparser::*;
@@ -46,7 +46,7 @@ fn complete_generator(ctx: &mut CompletionContext<'_, '_>) {
             None,
         );
     }
-    if get_text_of_node(object) != find_effect_module_identifier(sf) {
+    if !is_reference(object, find_effect_module_reference(sf)) {
         return;
     }
     let range = ctx.range_to_cursor(start);
@@ -95,9 +95,8 @@ fn complete_brand(ctx: &mut CompletionContext<'_, '_>) {
         return;
     };
     let object = result.accessed_object;
-    if object.kind() != SyntaxKind::Identifier
-        || ctx.tp.supported_effect_version() != EffectMajorVersion::V3
-        || get_text_of_node(object) != find_module_identifier(sf, "Schema")
+    if ctx.tp.supported_effect_version() != EffectMajorVersion::V3
+        || !is_reference(object, find_module_reference(sf, "Schema"))
     {
         return;
     }

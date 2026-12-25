@@ -1,14 +1,13 @@
 //! Port of Effect-TS/tsgo `etslshooks/document_symbols.go` (effect-tsgo
-//! 0.51.1): the Effect document symbol tree. With the plugin, a synthetic
-//! `Effect` symbol (Layers, Services, Errors, Schemas, and Flows with the
-//! `debug` option) goes before the plain symbols of the file.
+//! 0.76.2): the Effect document symbol tree. With the plugin, a synthetic
+//! `Effect` symbol (Layers, Services, Errors and Schemas) goes before the plain
+//! symbols of the file.
 //!
 //! PORT: Go passes the checker beside the type parser to each helper. The
 //! port's type parser holds the checker (`tp.checker`), so the helpers take
 //! only the type parser. Go `*lsproto.DocumentSymbol` is `DocSymbol`
 //! (`ls/symbols.rs`).
 
-use crate::effect::etscore::Switch;
 use crate::effect::rulerunner::enabled_options;
 use crate::effect::typeparser::*;
 use crate::ls::prelude::*;
@@ -30,9 +29,9 @@ pub(crate) fn after_document_symbols(
     program: &compiler::NewProgram,
     lang_service: &LanguageService,
 ) -> Vec<DocSymbol> {
-    let Some(effect_config) = enabled_options(program.options()) else {
+    if enabled_options(program.options()).is_none() {
         return symbols;
-    };
+    }
 
     // PORT: Go `defer done()`: `_done` releases the checker when the hook
     // returns, after the checker borrow ends.
@@ -44,26 +43,20 @@ pub(crate) fn after_document_symbols(
     let service_children = collect_service_document_symbols(&mut tp, sf, lang_service);
     let error_children = collect_error_document_symbols(&mut tp, sf, lang_service);
     let schema_children = collect_schema_document_symbols(&mut tp, sf, lang_service);
-    let mut flow_children: Vec<DocSymbol> = Vec::new();
-    if effect_config.is_on(Switch::Debug) {
-        flow_children = collect_flow_document_symbols(&mut tp, sf, lang_service);
-    }
     if layer_children.is_empty()
         && service_children.is_empty()
         && error_children.is_empty()
         && schema_children.is_empty()
-        && flow_children.is_empty()
     {
         return symbols;
     }
 
-    let mut effect_children: Vec<DocSymbol> = Vec::with_capacity(5);
+    let mut effect_children: Vec<DocSymbol> = Vec::with_capacity(4);
     for (name, children) in [
         ("Layers", layer_children),
         ("Services", service_children),
         ("Errors", error_children),
         ("Schemas", schema_children),
-        ("Flows", flow_children),
     ] {
         if !children.is_empty() {
             let group = new_synthetic_namespace_symbol(name);
@@ -248,67 +241,6 @@ fn collect_schema_document_symbols(
     symbols
 }
 
-// Go: etslshooks/document_symbols.go:178 collectFlowDocumentSymbols
-// PORT: Go skips a nil flow; a Rust flow is never nil, so only the nil
-// `flow.Node` check is left.
-fn collect_flow_document_symbols(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    lang_service: &LanguageService,
-) -> Vec<DocSymbol> {
-    let flows = tp.piping_flows(sf, true);
-    if flows.is_empty() {
-        return Vec::new();
-    }
-
-    let mut symbols = Vec::with_capacity(flows.len());
-    for (i, flow) in flows.iter().enumerate() {
-        if flow.node().is_nil() {
-            continue;
-        }
-
-        let mut children = Vec::with_capacity(flow.transformations().len() + 1);
-        if flow.subject_node().is_some() {
-            let detail = type_to_detail(tp, flow.subject_type(), flow.subject_node());
-            children.push(new_named_document_symbol(
-                sf,
-                lang_service,
-                flow.subject_node(),
-                debug_flow_node_text(sf, flow.subject_node()),
-                detail,
-                layer_symbol_kind(flow.subject_node()),
-            ));
-        }
-        for (j, transformation) in flow.transformations().into_iter().enumerate() {
-            if transformation.callee().is_nil() {
-                continue;
-            }
-            let detail = type_to_detail(tp, transformation.out_type(), transformation.callee());
-            children.push(new_named_document_symbol(
-                sf,
-                lang_service,
-                transformation.callee(),
-                j.to_string() + ": " + &debug_flow_transformation_text(sf, transformation),
-                detail,
-                lsproto::SymbolKind::FUNCTION,
-            ));
-        }
-
-        let flow_symbol = new_named_document_symbol(
-            sf,
-            lang_service,
-            flow.node(),
-            "Flow ".to_string() + &i.to_string(),
-            None,
-            lsproto::SymbolKind::VARIABLE,
-        );
-        flow_symbol.borrow_mut().children = Some(children);
-        symbols.push(flow_symbol);
-    }
-
-    symbols
-}
-
 // Go: etslshooks/document_symbols.go:230 newSyntheticNamespaceSymbol
 fn new_synthetic_namespace_symbol(name: &str) -> DocSymbol {
     let zero = lsproto::Position::default();
@@ -384,44 +316,6 @@ fn new_effect_document_symbol(
         symbol_detail,
         layer_symbol_kind(display_node),
     )
-}
-
-// Go: etslshooks/document_symbols.go:311 typeToDetail
-// PORT: Go also returns nil for a nil checker; the type parser always has one.
-fn type_to_detail(tp: &mut TypeParser<'_>, t: TypeId, node: Node) -> Option<String> {
-    if t.is_nil() || node.is_nil() {
-        return None;
-    }
-    Some(
-        tp.checker
-            .type_to_string_ex(t, node, TypeFormatFlags::NO_TRUNCATION, None),
-    )
-}
-
-// Go: etslshooks/document_symbols.go:319 debugFlowNodeText
-fn debug_flow_node_text(sf: Node, node: Node) -> String {
-    if node.is_nil() {
-        return "<unknown>".to_string();
-    }
-    let text = get_source_text_of_node_from_source_file(sf, node, false)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if text.is_empty() {
-        return "<unknown>".to_string();
-    }
-    if text.len() > 80 {
-        return go_byte_prefix(&text, 77) + "...";
-    }
-    text
-}
-
-// Go: etslshooks/document_symbols.go:333 debugFlowTransformationText
-fn debug_flow_transformation_text(sf: Node, transformation: Step) -> String {
-    if transformation.callee().is_nil() {
-        return "<unknown>".to_string();
-    }
-    debug_flow_node_text(sf, transformation.callee())
 }
 
 // Go: etslshooks/document_symbols.go:340 layerSymbolDetail

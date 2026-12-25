@@ -80,12 +80,20 @@ pub fn is_lint_process() -> bool {
     IS_LINT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// True when the check of a file ends with the rules that the config turns on. The
+/// plugin of T3 Code has `"diagnostics": false`: then a check does nothing more than
+/// without a plugin.
+#[must_use]
+pub fn has_rules_after_check(options: &CompilerOptions) -> bool {
+    diagnostics_enabled(enabled_options(options))
+}
+
 /// True when a rule can ask for the relation errors of a file
 /// (`Checker::get_relation_errors`). A lint request has rules also for a program
 /// without a plugin.
 #[must_use]
 pub fn reads_relation_errors(options: &CompilerOptions) -> bool {
-    options.effect.is_some() || is_lint_process()
+    has_rules_after_check(options) || is_lint_process()
 }
 
 /// True when the config turns on `apiStabilityLeak`. What it says depends on

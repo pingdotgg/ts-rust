@@ -37,11 +37,11 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
     }
     ctx.action(description, &mut |tracker| {
         let f = tracker.node_factory();
-        let effect = find_effect_module_identifier(sf);
+        let effect = find_effect_module_reference(sf);
         let mut errors: Vec<Node> = Vec::new();
         let body = {
             let errors = RefCell::new(&mut errors);
-            let data = find_module_identifier(sf, "Data");
+            let data = find_module_reference(sf, "Data");
             let is_exported = is_exported(function);
             let mut visitor = VisitWith {
                 factory: f,
@@ -58,7 +58,7 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
                     } else {
                         ("promise", promise)
                     };
-                    let made = access(f, f.new_identifier(effect), method);
+                    let made = access(f, path(f, effect), method);
                     let made = call(f, made, &[argument]);
                     f.new_yield_expression(f.new_token(SyntaxKind::AsteriskToken), made)
                 },
@@ -66,11 +66,10 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
             f.deep_clone_node(visitor.visit_node(get_function_like_body(function)))
         };
         set_parent_in_children(body);
-        let module = f.new_identifier(effect);
         let is_async = [SyntaxKind::AsyncKeyword];
         let new = if as_fn {
             let is_statement = function.kind() == SyntaxKind::FunctionDeclaration;
-            let value = effect_fn(f, module, function, body, &[]);
+            let value = effect_fn(f, effect, function, body, &[]);
             if is_statement {
                 declare(f, function, value, &is_async)
             } else {
@@ -78,7 +77,7 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
             }
         } else {
             let body = generator(f, NodeList::NIL, f.new_node_list(&[]), body);
-            let value = call(f, access(f, module, "gen"), &[body]);
+            let value = call(f, access(f, path(f, effect), "gen"), &[body]);
             with_body(
                 f,
                 function,
@@ -179,7 +178,7 @@ fn try_and_catch(f: &NodeFactory, promise: Node, error: &str) -> Node {
 // Go: refactors/async_await_to_gen_try_promise.go buildTaggedErrorClass
 /// `class Error1 extends Data.TaggedError("Error1")<{ cause: unknown }> {}`
 fn error_class(f: &NodeFactory, data: &str, name: &str, is_exported: bool) -> Node {
-    let maker = access(f, f.new_identifier(data), "TaggedError");
+    let maker = access(f, path(f, data), "TaggedError");
     let parent = call(f, maker, &[f.new_string_literal(name, TokenFlags::NONE)]);
     let cause = f.new_property_signature_declaration(
         ModifierList::NIL,
@@ -213,11 +212,9 @@ mod tests {
     use crate::ls::{change, lsconv, lsutil};
     use crate::lsp::lsproto;
 
-    // A catch clause variable with an initializer parses (TS1197 is a
-    // checker error), and its VariableDeclaration has a CatchClause parent.
-    // Go `varDecl.Parent.AsVariableDeclarationList()` (async_await_to_gen.go:93)
-    // panics there, so the codeAction request answers an internal error
-    // with this text instead of any action.
+    // A catch clause variable with an initializer parses (TS1197 is a checker error). The
+    // name is from effect-tsgo 0.51.1, which had a panic here. Since 0.76.2 (b780f66b, #838)
+    // only the value is replaced.
     #[test]
     fn replace_expression_via_statement_panics_as_go_on_a_catch_variable() {
         let text = "export const handler = () => {\n  try {\n    return 1\n  } catch (e = async () => 1) {\n    return 2\n  }\n}\n";
@@ -238,19 +235,16 @@ mod tests {
                 &crate::gostd::context::background(),
                 &crate::options::CompilerOptions::default(),
                 lsutil::FormatCodeSettings::default(),
-                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
+                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| {
+                    Some(lsconv::compute_lsp_line_starts(text))
+                }),
             ),
         );
         let new_expr = tracker.node_factory().new_identifier("replacement");
-        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            replace_expression_via_statement(&mut tracker, async_fn, new_expr);
-        }))
-        .expect_err("Go panics");
-        assert_eq!(
-            payload
-                .downcast_ref::<crate::core::GoPanic>()
-                .map(|p| p.message.as_str()),
-            Some("Invalid node cast to VariableDeclarationList")
-        );
+        replace_expression_via_statement(&mut tracker, async_fn, new_expr);
+        let changes = tracker.get_changes();
+        let edits = &changes["/catch.ts"];
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].new_text, "replacement");
     }
 }

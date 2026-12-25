@@ -15,7 +15,7 @@ pub static SCHEMA_STRUCT_WITH_TAG_FIX: Fixable = Fixable {
         ctx.action("Rewrite as Schema.TaggedStruct", &mut |tracker| {
             let f = tracker.node_factory();
             let schema = match module_of(node.expression()) {
-                Node::NIL => f.new_identifier(find_module_identifier(sf, "Schema")),
+                Node::NIL => path(f, find_module_reference(sf, "Schema")),
                 module => f.deep_clone_node(module),
             };
             let text = tag.initializer().arguments().at(0).text();

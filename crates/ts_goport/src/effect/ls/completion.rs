@@ -1,5 +1,5 @@
-//! Port of Effect-TS/tsgo `internal/completion` (effect-tsgo 0.51.1,
-//! `47cb1ed7`): what a completion runs with, and the parsers of the place of the
+//! Port of Effect-TS/tsgo `internal/completion` (effect-tsgo 0.76.2,
+//! `5902600c`): what a completion runs with, and the parsers of the place of the
 //! cursor. The completions are in `effect::ls::completions`.
 
 use crate::effect::typeparser::TypeParser;
@@ -127,7 +127,7 @@ pub fn parse_data_for_extends_class_completion(
     ) {
         class = class.parent();
     }
-    if result.accessed_object.kind() != SyntaxKind::Identifier
+    if !is_entity_name_expression(result.accessed_object)
         || class.kind() != SyntaxKind::ClassDeclaration
         || class.name().is_nil()
     {
