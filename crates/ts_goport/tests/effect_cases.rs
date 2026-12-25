@@ -385,6 +385,23 @@ fn own_case(text: &str, options: &str, out: &str) -> Case {
     }
 }
 
+/// The messages of the rules are generated from this commit of Effect-TS/tsgo, which is
+/// this release. A build reads the build info of its own `EFFECT_VERSION` only, and that
+/// has the findings of the rules. So a port of newer rules with the old version hides
+/// the new findings until a file changes.
+#[test]
+fn the_version_moves_with_the_rules() {
+    let release = ("5902600c2d7c690d3f5ff095236a9639d0bc93ce", "0.76.2");
+    let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/diagnostics/effect_catalog.rs");
+    let catalog = fs::read_to_string(catalog).expect("the messages");
+    let source = catalog
+        .lines()
+        .find_map(|line| line.strip_prefix("// Source: Effect-TS/tsgo@"));
+    let commit = source.and_then(|source| source.split(' ').next());
+    let version = ts_goport::effect::etscore::EFFECT_VERSION;
+    assert_eq!((commit.expect("a commit"), version), release);
+}
+
 /// Runs `text`, a program that Go has no case for, with the default rules.
 fn run_own(name: &str, text: &str, out: &str) {
     check("effect_v4", name, &own_case(text, "", out));

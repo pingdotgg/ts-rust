@@ -208,8 +208,9 @@ impl ResolverInput {
             own.config_file_path = String::new();
         }
         // Only for type reference directives, which each program resolves alone.
+        // `type_roots` is not one of these: a module name that has no other answer
+        // looks there, too (`resolve_from_type_root`).
         own.types = None;
-        own.type_roots = None;
         own.lib = None;
         own.plugins = None;
         own.effect = None;

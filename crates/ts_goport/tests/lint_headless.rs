@@ -790,3 +790,32 @@ fn a_rule_that_finds_an_error_in_another_file() {
     assert!(traced.stderr.contains(" 3 doubts\n"), "{}", traced.stderr);
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// A program with `typeRoots` finds modules there that another program does not. The
+/// larger program loads first, and the other one must not take its answers.
+#[test]
+fn programs_with_other_type_roots_share_no_module() {
+    let options = r#""strict":true,"types":[],"noEmit":true,"module":"esnext","moduleResolution":"bundler","lib":["es5"]"#;
+    let with_roots =
+        format!(r#"{{"compilerOptions":{{{options},"typeRoots":["./types"]}},"files":["a.ts"]}}"#);
+    let without = format!(r#"{{"compilerOptions":{{{options}}},"files":["b.ts"]}}"#);
+    let small = "import { foo } from \"../shared/y\"; export const m: string = foo;\n";
+    let large = format!("{small}{}", "// long\n".repeat(2000));
+    let find = |a: &str, b: &str| {
+        let files = [
+            ("shared/y.ts", "export { foo } from \"foo\";\n"),
+            (
+                "a/types/foo/index.d.ts",
+                "export declare const foo: number;\n",
+            ),
+            ("a/tsconfig.json", with_roots.as_str()),
+            ("b/tsconfig.json", without.as_str()),
+            ("a/a.ts", a),
+            ("b/b.ts", b),
+        ];
+        findings("type_roots", &files, &["a/a.ts", "b/b.ts"], &[])
+    };
+    // In `b` nobody has `foo`, and the error of that is in the shared file.
+    assert_eq!(find(small, &large), ["a/a.ts 48-49 TS2322"]);
+    assert_eq!(find(&large, small), ["a/a.ts 48-49 TS2322"]);
+}
