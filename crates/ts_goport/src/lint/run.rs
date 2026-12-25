@@ -460,7 +460,7 @@ fn run_unit(
         unit.files.iter().map(run).collect()
     });
     let mut globals = Vec::new();
-    if semantic {
+    if semantic && ctx.err().is_none() {
         if options().get_emit_declarations() {
             for (answer, one) in done.iter_mut().zip(&unit.files) {
                 (answer.errors).extend(get_declaration_diagnostics_for_file(one.file));
@@ -536,6 +536,10 @@ fn run_file(
     let Some(rules) = rules else {
         return answer;
     };
+    // A cancelled checker answers no question.
+    if ctx.err().is_some() {
+        return answer;
+    }
     let before = checker.job.diagnostics.all().len();
     let has_dropped = std::mem::take(&mut checker.job.drops_errors);
     let found = RefCell::default();
@@ -599,7 +603,7 @@ mod tests {
         let names = files
             .iter()
             .map(|file| normalize_slashes(&file.to_string_lossy()));
-        (dir.clone(), names.collect())
+        (dir, names.collect())
     }
 
     fn work(ctx: &Context, cpus: usize, files: &[String], rule: &'static TypedRule) -> Work {

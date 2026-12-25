@@ -10,6 +10,7 @@ scripts/lint/verify.py <binary> --only seeds    # only the seeds: 1 s
 scripts/lint/verify.py <binary> --repeat 20     # the same bytes in each run
 scripts/lint/seeds.py try <tree> <binary> <word># what a binary says about the seeds with <word> in the name
 scripts/lint/cmpframes.py A ROOT_A B ROOT_B     # two outputs, by rule
+scripts/lint/bench.py <tree> --cpus 4,8 a=<binary> b=<binary>   # wall and CPU time and peak memory, the binaries in turn
 ```
 
 ## The checkout

@@ -23,10 +23,11 @@ use std::time::Instant;
 /// The nodes of the listed files for which a program gets one more checker.
 // PERF: each checker makes the types that it needs for itself. So more of them need
 // more CPU time and more memory, but the run is not over before the longest unit.
-// With 1, 3 and 4 checkers, apps/server of T3 Code (4.6 million nodes) takes 15.6,
-// 22.7 and 25.4 s of CPU time and its longest unit 15.6, 8.2 and 7.7 s. The whole
-// request takes the same time on 8 CPUs with 3 and with 4. With 3 it takes 1 s less
-// on 4 CPUs and 1.4 s more on 16, and the peak is 400 MB lower.
+// Alone on 8 CPUs, apps/server of T3 Code (4.6 million nodes) takes 12.9 s with 1
+// checker, 6.2 s with 3 and 5.3 s with 4, and 14.0, 17.5 and 19.5 s of CPU time. For
+// the whole request, where the CPUs have other work too, 3 and 4 take the same time on
+// 8 CPUs. On 4 CPUs 3 are 1 s faster, and on 16 CPUs 4 are 1 s faster. The peak with 4
+// is 300 MB higher, which is more than tsrs needs.
 const NODES_OF_CHECKER: usize = 1_800_000;
 
 /// The number of checkers of a program whose listed files have so many `nodes`: at
