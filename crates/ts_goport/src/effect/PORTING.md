@@ -191,11 +191,23 @@ function that takes `tp` and maybe `c` takes only `tp` here: the checker is
   one table maps a `LinkKey` (a `Topic`, what it is about, and one more thing) to
   one number: `tp.kept(LinkKey::new(Topic::X, id, within), &mut |tp| ..)`, or
   `tp.kept_some(..)` when there can be no answer. The answers for nearly each node
-  of a file (its type, its symbol, its Effect context) are in node tables.
+  of a file (its type, its symbol) are in node tables.
+- **Types of nodes** (`get_type_at_location.rs`). In a lint the check of a file keeps
+  the type of each expression, and the rules get that one (`checker/checked_types.rs`,
+  Go `checked_expression_types.go`). In tsc mode the checker checks it again. So ask
+  the type parser and not the checker for the type of a node.
 - **Modules** (`modules.rs`). A `Module` is known by what it exports. `tp.is_effect_api(node,
   member!("map"))` asks if `node` is `Effect.map` by any name; `is_layer_api`,
   `is_schema_api` and so on do the same for the other modules. `member!` makes a
-  static name that keeps its id.
+  static name that keeps its id. For a node that no module knows, each of them is one
+  read. A new `Module` also goes into `MODULES`.
+- **Context** (`effect_context.rs`). `tp.get_effect_context_flags(node)` says if `node`
+  is in Effect code. The flags are the ones of the function around it, so the
+  question goes up the tree. Ask it last.
+- **Traits** (`type_traits.rs`). `tp.file_has(sf, trait)` says if a node of the file has
+  a type with a `TypeTraits`, such as an Effect with an untyped error. In a lint one
+  walk finds them all. In tsc mode the answer is always yes, because there the walk
+  would make types.
 - **Types of Effect** (`effect_types.rs`). `EffectKind` lists what a type can be,
   with one function `type_of_kind`. `tp.effect_type(t)` gives `Effect { a, e, r }`,
   `tp.layer_type(t)`, `tp.stream_type(t)` and the others do the same.
@@ -233,10 +245,21 @@ node, one step or one file:
 - `Nodes(kinds, f)`: each node of these kinds, in the order of Go `ForEachChild`.
 - `Popped(kinds, f)`: the same for a Go walk with a stack.
 - `Outermost(kinds, f)`: as `Popped`, but not inside a node for which `f` gave true.
-- `Steps(f)`: each step of the flows.
-- `Innermost { .. }`: from the inside to the outside; a find hides the nodes
-  around it.
+- `Calls(f)`: each call whose function comes from a package with a `Module`, such as
+  `Effect.map(..)`. `PoppedCalls(f)` in the order of `Popped`. A rule that first asks
+  `is_effect_api(call.expression(), ..)` or the same for another module needs no other
+  call.
+- `Steps(f)`: each step of the flows whose function comes from such a package.
+- `AllSteps(f)`: each step, for a rule on other functions, such as `Promise.all`.
+- `Innermost { wanted, .. }`: from the inside to the outside; a find hides the nodes
+  around it. Only for a file where a type has the `wanted` trait.
+- `FileWith(wanted, f)`: once for such a file.
 - `File(f)`: once for a file, for what does not fit.
+
+A debug build also runs a rule on the calls, the steps and the files that `Calls`,
+`Steps`, `Innermost` and `FileWith` leave out, and stops when it finds something. So
+after a change there, run a lint of T3 Code and of the Effect cases with
+`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`.
 
 The runner has the loops. `rules::ALL` has the order of Go `rules.All`, and each
 rule runs alone on a file, one after the other: do not mix them, as the order of

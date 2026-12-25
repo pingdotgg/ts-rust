@@ -7,7 +7,7 @@ pub static STRICT_EFFECT_PROVIDE: Rule = Rule {
     default_severity: Severity::Off,
     codes: &[377032],
     only: None,
-    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::PoppedCalls(|ctx, call| {
         if call.arguments().is_empty()
             || !ctx.tp.is_effect_api(call.expression(), member!("provide"))
         {

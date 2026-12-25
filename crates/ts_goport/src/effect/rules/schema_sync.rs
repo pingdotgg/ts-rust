@@ -40,7 +40,7 @@ pub static SCHEMA_SYNC_IN_EFFECT: Rule = Rule {
     default_severity: Severity::Suggestion,
     codes: &[377037],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::Calls(|ctx, call| {
         let callee = call.expression();
         let Some(method) = effect_method(ctx.tp, callee, &[&PARSE_RESULT, &SCHEMA_PARSER]) else {
             return;

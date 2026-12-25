@@ -8,7 +8,7 @@ pub static GLOBAL_ERROR_IN_EFFECT_CATCH: Rule = Rule {
     default_severity: Severity::Warning,
     codes: &[377022],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::Calls(|ctx, call| {
         if catch_returns(ctx.tp, call, |tp, t| tp.is_of_kind(t, EffectKind::Error)) {
             let text = get_text_of_node(call.expression());
             ctx.report_node(call.expression(), diag::The_catch_callback_in_0_returns_the_global_Error_type_Untagged_errors_merge_together_in_the_Effect_error_channel_and_lose_type_level_distinction_a_tagged_error_preserves_that_distinction_and_can_wrap_the_original_error_in_a_cause_property_effect_globalErrorInEffectCatch, &[&text]);
@@ -21,7 +21,7 @@ pub static UNKNOWN_IN_EFFECT_CATCH: Rule = Rule {
     default_severity: Severity::Warning,
     codes: &[377021],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::Calls(|ctx, call| {
         let is_untyped =
             |_: &mut TypeParser<'_>, t: TypeId| t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN);
         if catch_returns(ctx.tp, call, is_untyped) {

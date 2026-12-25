@@ -7,7 +7,7 @@ pub static SCHEMA_LITERAL_NON_FINITE: Rule = Rule {
     default_severity: Severity::Error,
     codes: &[377106],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::Calls(|ctx, call| {
         let (callee, argument) = (call.expression(), call.arguments().at(0));
         if argument.is_nil() {
             return;

@@ -10,7 +10,7 @@ pub static PROMISE_RACE_IN_EFFECT: Rule = Rule {
     default_severity: Severity::Off,
     codes: &[377212, 377213],
     only: None,
-    check: Check::Steps(|ctx, step| {
+    check: Check::AllSteps(|ctx, step| {
         let Some(method) = promise_race_of_list(ctx.tp, step) else {
             return;
         };

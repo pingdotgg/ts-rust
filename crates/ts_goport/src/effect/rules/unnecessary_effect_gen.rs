@@ -8,7 +8,7 @@ pub static UNNECESSARY_EFFECT_GEN: Rule = Rule {
     default_severity: Severity::Suggestion,
     codes: &[377017],
     only: None,
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+    check: Check::Calls(|ctx, node| {
         if unnecessary_effect_gen(ctx.tp, node).is_some() {
             ctx.report_node(node, diag::This_Effect_gen_contains_a_single_return_statement_effect_unnecessaryEffectGen, &[]);
         }

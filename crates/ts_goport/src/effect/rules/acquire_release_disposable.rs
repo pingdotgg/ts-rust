@@ -10,7 +10,7 @@ pub static ACQUIRE_RELEASE_DISPOSABLE: Rule = Rule {
     default_severity: Severity::Suggestion,
     codes: &[377119],
     only: Some(EffectMajorVersion::V4),
-    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+    check: Check::Calls(|ctx, node| {
         if is_acquire_release_disposable(ctx.tp, node) {
             ctx.report_node(node.expression(), diag::Effect_acquireDisposable_expresses_this_disposable_resource_acquisition_more_directly_than_Effect_acquireRelease_with_a_manual_disposal_finalizer_effect_acquireReleaseDisposable, &[]);
         }

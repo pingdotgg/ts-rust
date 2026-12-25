@@ -7,7 +7,7 @@ pub static SCHEMA_UNION_OF_LITERALS: Rule = Rule {
     default_severity: Severity::Off,
     codes: &[377038],
     only: Some(EffectMajorVersion::V3),
-    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, call| {
+    check: Check::PoppedCalls(|ctx, call| {
         if is_union_of_literals(ctx.tp, call) {
             ctx.report_node(call, diag::This_Schema_Union_contains_multiple_Schema_Literal_members_and_can_be_simplified_to_a_single_Schema_Literal_call_effect_schemaUnionOfLiterals, &[]);
         }

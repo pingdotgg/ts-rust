@@ -31,6 +31,10 @@ impl TypeParser<'_> {
         {
             return None;
         }
+        let count = parameters.len().checked_sub(1)?;
+        if !self.has_overload_with(node.expression(), count) {
+            return None;
+        }
         let declaration = raw_signature(resolved).declaration();
         let symbol = self.symbol_of_signature(resolved);
         let callee_type = self.get_type_at_location(node.expression());
@@ -88,6 +92,18 @@ impl TypeParser<'_> {
             return Some(self.applied(node, kind, node, subject, &args));
         }
         None
+    }
+
+    /// The function `callee` has a signature with this number of parameters.
+    // PERF, not in Go: the form for `pipe` has one parameter less than the other
+    // form (`compare_pipeable_signatures`). Nearly no function has two such forms.
+    pub(super) fn has_overload_with(&mut self, callee: Node, count: usize) -> bool {
+        let callee = self.get_type_at_location(callee);
+        let signatures = self
+            .checker
+            .get_signatures_of_type(callee, SignatureKind::CALL);
+        let mut signatures = signatures.iter();
+        signatures.any(|signature| signature.parameters().len() == count)
     }
 
     /// The `places` in the arguments of a call of `form` whose argument can come

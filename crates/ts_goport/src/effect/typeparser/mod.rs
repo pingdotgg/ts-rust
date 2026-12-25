@@ -41,6 +41,7 @@ mod piping_flow;
 mod reconstruct;
 mod returning_dispatch;
 mod syntax;
+mod type_traits;
 mod unique_types_map;
 mod unroll_members;
 
@@ -76,6 +77,7 @@ pub use piping_flow::*;
 pub use reconstruct::*;
 pub use returning_dispatch::*;
 pub use syntax::*;
+pub use type_traits::*;
 pub use unroll_members::*;
 
 /// Go `TypeParser`. It borrows the checker for one rule run.
@@ -85,8 +87,12 @@ pub struct TypeParser<'c> {
     /// PORT: the node order of the file the rules run on
     /// (`TypeParser::node_order`). Not in Go.
     pub node_order: Option<Rc<NodeOrder>>,
-    /// The flow steps of that file (`TypeParser::steps`).
-    pub steps: (Node, List<Step>),
+    /// The flow steps of that file.
+    steps: StepsOfFile,
+    /// The nodes of that file that use a global (`rules::globals`).
+    pub global_uses: (Node, List<Node>),
+    /// What the types in that file have (`TypeParser::file_has`).
+    traits: (Node, TypeTraits),
 }
 
 impl<'c> TypeParser<'c> {
@@ -99,7 +105,9 @@ impl<'c> TypeParser<'c> {
             program,
             checker,
             node_order: None,
-            steps: (Node::NIL, List::NIL),
+            steps: StepsOfFile::default(),
+            global_uses: (Node::NIL, List::NIL),
+            traits: (Node::NIL, TypeTraits::NONE),
         }
     }
 }

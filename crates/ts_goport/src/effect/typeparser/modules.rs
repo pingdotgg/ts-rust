@@ -35,7 +35,7 @@ static PACKAGES: [&str; 8] = [
 
 /// A module of a package. Its file is known by what it exports.
 pub struct Module {
-    /// A part of the cache key.
+    /// Its place in `MODULES`, from 1. A part of the cache key.
     id: u8,
     package: Package,
     /// The file exports one of the names in each list.
@@ -175,6 +175,57 @@ static PLATFORM_NODE: Module = module(23, Package::PlatformNode, &[]);
 static PLATFORM_BUN: Module = module(24, Package::PlatformBun, &[]);
 static PLATFORM_BROWSER: Module = module(25, Package::PlatformBrowser, &[]);
 
+/// The modules in the order of their ids, from 1.
+static MODULES: [&Module; 25] = [
+    &EFFECT,
+    &LAYER,
+    &SCHEMA,
+    &CONTEXT,
+    &DATA,
+    &MODEL,
+    &SQL_MODEL,
+    &CAUSE,
+    &OPTION,
+    &PARSE_RESULT,
+    &SCHEMA_PARSER,
+    &EFFECT_PACKAGE,
+    &VITEST,
+    &VITEST_RUNNER,
+    &EFFECT_VITEST,
+    &FUNCTION,
+    &METRIC,
+    &DURATION,
+    &RESULT,
+    &EITHER,
+    &EXIT,
+    &PREDICATE,
+    &PLATFORM_NODE,
+    &PLATFORM_BUN,
+    &PLATFORM_BROWSER,
+];
+
+impl Module {
+    /// Its bit in a set of modules.
+    fn bit(&self) -> u32 {
+        1 << self.id
+    }
+}
+
+/// A symbol with a declaration in the file of a module.
+#[derive(Default)]
+pub(super) struct SymbolOfModules {
+    symbol: SymbolId,
+    /// The modules that have it in their file: `Module::bit`.
+    modules: u32,
+    /// All its declarations are in one file. Then each module that has it there gives
+    /// the same answers.
+    is_in_one_file: bool,
+    /// Two bits for each `ExportMember::id`: a rule has asked if the symbol is this
+    /// export, and it is.
+    // PERF: about 90 rules ask for the function of each step.
+    exports: Vec<[u32; 2]>,
+}
+
 /// `is_effect_api(node, member!("map"))`: `node` is `Effect.map`, by any name.
 macro_rules! apis {
     ($($name:ident: $module:ident,)*) => {
@@ -210,15 +261,27 @@ impl TypeParser<'_> {
     /// `node` refers to the export `member` of `module`, by any name.
     // Go: typeparser/module_export_reference.go IsNodeReferenceToModuleExport
     pub fn is_api(&mut self, node: Node, module: &Module, member: &ExportMember) -> bool {
-        let symbol = self.symbol_in_package(node, module.package);
-        if symbol.is_nil() {
+        let place = self.place_of_symbol(node);
+        let known = &self.links().symbols_of_modules[place];
+        if known.modules & module.bit() == 0 {
             return false;
         }
+        let (at, bit) = (member.id() as usize / 32, 1 << (member.id() % 32));
+        if known.is_in_one_file
+            && let Some([asked, exports]) = known.exports.get(at)
+            && asked & bit != 0
+        {
+            return exports & bit != 0;
+        }
+        let symbol = known.symbol;
         let export = (member.id() << 8) | u32::from(module.id);
         let key = LinkKey::new(Topic::Export, symbol, export);
         let is_api = self.kept(key, &mut |tp| {
             let is_export = symbol.declarations().iter().any(|&declaration| {
-                let file = tp.file_of_module(declaration, module);
+                let file = get_source_file_of_node(declaration);
+                if tp.modules_of_file(file) & module.bit() == 0 {
+                    return false;
+                }
                 let checker = &mut *tp.checker;
                 let file = checker.get_symbol_of_declaration(file);
                 if file.is_nil() {
@@ -233,43 +296,93 @@ impl TypeParser<'_> {
             });
             is_export.into()
         });
+        let exports = &mut self.links().symbols_of_modules[place].exports;
+        if exports.len() <= at {
+            exports.resize(at + 1, [0; 2]);
+        }
+        exports[at][0] |= bit;
+        exports[at][1] |= if is_api != 0 { bit } else { 0 };
         is_api != 0
     }
 
-    /// The symbol that `node` refers to, when `package` declares it.
-    // PERF: nearly no symbol is of these packages. So the table has one entry
-    // for a symbol, and not one for each export that a rule asks for.
-    fn symbol_in_package(&mut self, node: Node, package: Package) -> SymbolId {
-        let symbol = self.reference_symbol_at_node(node);
-        if symbol.is_nil() {
-            return symbol;
-        }
-        // A bit for each package.
-        let packages = self.kept(LinkKey::new(Topic::Packages, symbol, 0), &mut |tp| {
-            let mut packages = 0;
-            for &declaration in symbol.declarations().iter() {
-                let file = get_source_file_of_node(declaration);
-                for (i, name) in PACKAGES.iter().enumerate() {
-                    if file.is_some() && tp.is_source_file_in_package(file, name) {
-                        packages |= 1 << i;
-                    }
-                }
-            }
-            packages
-        });
-        if packages & (1 << package as u32) == 0 {
-            return SymbolId::NIL;
-        }
-        symbol
+    /// `node` refers to something in the file of `module`.
+    // Go: typeparser/module_export_reference.go IsNodeReferenceToModule
+    pub fn is_in_module(&mut self, node: Node, module: &Module) -> bool {
+        let place = self.place_of_symbol(node);
+        self.links().symbols_of_modules[place].modules & module.bit() != 0
     }
 
-    /// The file of `declaration` when it is the file of `module`.
-    fn file_of_module(&mut self, declaration: Node, module: &Module) -> Node {
-        let file = get_source_file_of_node(declaration);
-        let package = PACKAGES[module.package as usize];
-        if file.is_nil() || !self.is_source_file_in_package(file, package) {
-            return Node::NIL;
+    /// `node` refers to something in the file of one of the modules. When not,
+    /// `is_api` and `is_in_module` are false for each module.
+    pub fn is_of_packages(&mut self, node: Node) -> bool {
+        self.place_of_symbol(node) != 0
+    }
+
+    /// The place in `symbols_of_modules` of the symbol that `node` refers to. 0 when
+    /// no module has it in its file.
+    // PERF: nearly no symbol has a module, and each rule asks if `node` is one of its
+    // functions. So the answer is kept for the node.
+    fn place_of_symbol(&mut self, node: Node) -> usize {
+        if let Some(known) = self.links().symbol_of_modules.try_get(node) {
+            return known as usize;
         }
+        if node.is_nil() {
+            return 0;
+        }
+        let symbol = self.reference_symbol_at_node(node);
+        let mut place = 0;
+        if symbol.is_some() {
+            place = self.kept(LinkKey::new(Topic::Modules, symbol, 0), &mut |tp| {
+                let modules = tp.modules_of(symbol);
+                if modules == 0 {
+                    return 0;
+                }
+                let declarations = symbol.declarations();
+                let mut files = declarations
+                    .iter()
+                    .map(|&node| get_source_file_of_node(node));
+                let first = files.next();
+                let known = SymbolOfModules {
+                    symbol,
+                    modules,
+                    is_in_one_file: files.all(|file| Some(file) == first),
+                    exports: Vec::new(),
+                };
+                let symbols = &mut tp.links().symbols_of_modules;
+                symbols.push(known);
+                symbols.len() as u32 - 1
+            });
+        }
+        self.links().symbol_of_modules.set(node, place);
+        place as usize
+    }
+
+    /// The modules that have a declaration of `symbol` in their file.
+    fn modules_of(&mut self, symbol: SymbolId) -> u32 {
+        let declarations = symbol.declarations().into_iter();
+        declarations.fold(0, |modules, declaration| {
+            let file = get_source_file_of_node(declaration);
+            modules | self.modules_of_file(file)
+        })
+    }
+
+    /// The modules that `file` is the file of.
+    fn modules_of_file(&mut self, file: Node) -> u32 {
+        if file.is_nil() {
+            return 0;
+        }
+        self.kept(LinkKey::new(Topic::ModulesOfFile, file, 0), &mut |tp| {
+            let package = tp.package_name_of(file);
+            let modules = MODULES.iter().filter(|module| {
+                is_package_name(package, PACKAGES[module.package as usize])
+                    && tp.is_file_of_module(file, module)
+            });
+            modules.fold(0, |modules, module| modules | module.bit())
+        })
+    }
+
+    /// A file of the package of `module` is the file of `module`.
+    fn is_file_of_module(&mut self, file: Node, module: &Module) -> bool {
         let by_version = module.by_version.map(|[new, old]| {
             if self.supported_effect_version() == EffectMajorVersion::V4 {
                 new
@@ -289,34 +402,17 @@ impl TypeParser<'_> {
         if !lists.all(|names| names.iter().any(|name| export(name).is_some()))
             || by_version.is_some_and(|name| export(name).is_nil())
         {
-            return Node::NIL;
+            return false;
         }
-        if let Some((name, kind)) = module.type_of_kind {
-            let export = export(name);
-            if export.is_nil() {
-                return Node::NIL;
-            }
-            let t = self.checker.get_declared_type_of_symbol_exported(export);
-            if !self.is_of_kind(t, kind) {
-                return Node::NIL;
-            }
+        let Some((name, kind)) = module.type_of_kind else {
+            return true;
+        };
+        let export = export(name);
+        if export.is_nil() {
+            return false;
         }
-        file
-    }
-
-    /// `node` refers to something in the file of `module`.
-    // Go: typeparser/module_export_reference.go IsNodeReferenceToModule
-    pub fn is_in_module(&mut self, node: Node, module: &Module) -> bool {
-        let symbol = self.symbol_in_package(node, module.package);
-        self.is_declared_in(symbol, module)
-    }
-
-    fn is_declared_in(&mut self, symbol: SymbolId, module: &Module) -> bool {
-        symbol.is_some()
-            && symbol
-                .declarations()
-                .iter()
-                .any(|&declaration| self.file_of_module(declaration, module).is_some())
+        let t = self.checker.get_declared_type_of_symbol_exported(export);
+        self.is_of_kind(t, kind)
     }
 
     // Go: typeparser/vitest_api.go IsNodeReferenceToVitestApi
@@ -350,13 +446,14 @@ impl TypeParser<'_> {
     pub fn is_direct_function_api(&mut self, node: Node, member: &ExportMember) -> bool {
         let symbol = self.get_symbol_at_location(node);
         let symbol = self.resolve_aliased_symbol(symbol);
-        self.is_declared_in(symbol, &FUNCTION) && self.is_function_api(node, member)
+        symbol.is_some()
+            && self.modules_of(symbol) & FUNCTION.bit() != 0
+            && self.is_function_api(node, member)
     }
 
     // Go: typeparser/module_export_reference.go isSourceFileInPackage
     pub fn is_source_file_in_package(&mut self, file: Node, package: &str) -> bool {
-        let name = self.package_name_of(file);
-        crate::gostd::strings::equal_fold(name.as_bytes(), package.as_bytes())
+        is_package_name(self.package_name_of(file), package)
     }
 
     /// The symbol that the node refers to, not an alias of it.
@@ -368,9 +465,23 @@ impl TypeParser<'_> {
         if let Some(known) = self.links().reference_symbol.try_get(node) {
             return known;
         }
-        let symbol = self.get_symbol_at_location(node);
+        let symbol = self.aliased_symbol_at(node);
         let symbol = self.reference_symbol_from(node, symbol);
         self.links().reference_symbol.set(node, symbol);
+        symbol
+    }
+
+    /// `resolve_aliased_symbol(get_symbol_at_location(node))`.
+    pub fn aliased_symbol_at(&mut self, node: Node) -> SymbolId {
+        if node.is_nil() {
+            return SymbolId::NIL;
+        }
+        if let Some(known) = self.links().aliased_symbol.try_get(node) {
+            return known;
+        }
+        let symbol = self.get_symbol_at_location(node);
+        let symbol = self.resolve_aliased_symbol(symbol);
+        self.links().aliased_symbol.set(node, symbol);
         symbol
     }
 
@@ -410,6 +521,10 @@ impl TypeParser<'_> {
         }
         symbol
     }
+}
+
+fn is_package_name(name: &str, package: &str) -> bool {
+    crate::gostd::strings::equal_fold(name.as_bytes(), package.as_bytes())
 }
 
 /// A member name that a rule asks about (the `memberName` argument of Go
@@ -468,3 +583,15 @@ macro_rules! effect_export_member {
     }};
 }
 pub use crate::effect_export_member as member;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_module_has_its_place() {
+        for (i, module) in MODULES.iter().enumerate() {
+            assert_eq!(usize::from(module.id), i + 1);
+        }
+    }
+}

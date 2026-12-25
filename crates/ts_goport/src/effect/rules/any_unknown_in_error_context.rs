@@ -7,7 +7,7 @@ pub static ANY_UNKNOWN_IN_ERROR_CONTEXT: Rule = Rule {
     default_severity: Severity::Off,
     codes: &[377030],
     only: None,
-    check: Check::File(|ctx| {
+    check: Check::FileWith(TypeTraits::UNTYPED_CHANNEL, |ctx| {
         let order = ctx.tp.node_order(ctx.source_file);
         let mut todo: Vec<u32> = order.children(0).collect();
         let mut found: Vec<(Node, TextRange, Untyped)> = Vec::new();
