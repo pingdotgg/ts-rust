@@ -116,7 +116,7 @@ pub struct FileJob {
     /// runs again, it can report the error: Go keeps the value of the first run.
     has_lost_hidden: bool,
     /// The job has dropped an error in a print inside of a print.
-    drops_errors: bool,
+    pub(crate) drops_errors: bool,
     /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
     /// checks them between the others.
     pub(crate) has_late_nodes: bool,

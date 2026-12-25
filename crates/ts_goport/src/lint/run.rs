@@ -39,8 +39,9 @@ struct FileRules {
 
 /// A file of the request.
 struct ListedFile {
-    /// The path as the request has it. The answer must have the same text.
-    path: String,
+    /// The path as the request has it. The answer must have the same text. There
+    /// is more than one when the request names the file in two ways.
+    paths: Vec<String>,
     rules: Arc<FileRules>,
 }
 
@@ -93,11 +94,19 @@ fn listed_files(current_directory: &str, request: &Request) -> Result<ListedFile
     for config in &request.configs {
         let rules = Arc::new(file_rules(&config.rules)?);
         for path in &config.file_paths {
-            let file = ListedFile {
-                path: path.clone(),
+            let name = get_normalized_absolute_path(path, current_directory);
+            let file = listed.entry(name).or_insert_with(|| ListedFile {
+                paths: Vec::new(),
                 rules: Arc::clone(&rules),
-            };
-            listed.insert(get_normalized_absolute_path(path, current_directory), file);
+            });
+            let is_new = !file.paths.contains(path);
+            if !Arc::ptr_eq(&file.rules, &rules) && (is_new || file.paths.len() > 1) {
+                return Err(format!("'{path}' has two paths, with other rules"));
+            }
+            file.rules = Arc::clone(&rules);
+            if is_new {
+                file.paths.push(path.clone());
+            }
         }
     }
     Ok(listed)
@@ -223,8 +232,10 @@ impl Run<'_> {
         }
         let mut out = Vec::new();
         for ((name, errors), found) in names.iter().zip(&answer.type_errors).zip(&answer.found) {
-            for finding in errors.iter().chain(found) {
-                write_finding(&mut out, Some(&self.listed[*name].path), finding);
+            for path in &self.listed[*name].paths {
+                for finding in errors.iter().chain(found) {
+                    write_finding(&mut out, Some(path), finding);
+                }
             }
         }
         for finding in &answer.globals {
@@ -365,6 +376,10 @@ fn run_file(
     all: &FxHashSet<Node>,
 ) -> FileAnswer {
     let mut answer = FileAnswer::default();
+    // The checker does no work after that (`Run::project` tells it).
+    if ctx.err().is_some() {
+        return answer;
+    }
     if semantic {
         answer.errors = get_semantic_diagnostics_with_checker(ctx, checker, file);
     }
@@ -372,19 +387,20 @@ fn run_file(
         return answer;
     };
     let before = checker.job.diagnostics.all().len();
+    let has_dropped = std::mem::take(&mut checker.job.drops_errors);
     let found = RefCell::default();
     // In a store it can run again. So the list is new in each run.
     checker.run_statement(|checker| {
         let effect = rulerunner::run_for_lint(ctx, checker, file, &rules.effect);
-        let mut all: Vec<Finding> = effect
-            .iter()
-            .map(|one| effect::finding(file, one))
-            .collect();
+        let effect = effect.iter().map(|one| effect::finding(file, one));
+        let mut all: Vec<Finding> = effect.collect();
         all.extend(rules.typed.run(checker, file));
         found.replace(all);
     });
     answer.found = found.into_inner();
     if semantic {
+        // A dropped error has no place, so it can be one of each file.
+        answer.doubts = usize::from(checker.job.drops_errors);
         let errors = &checker.job.diagnostics.all()[before..];
         let is_doubt = |error: &&Diagnostic| {
             let other = error.file;
@@ -397,7 +413,8 @@ fn run_file(
                 && !links.is_some_and(|links| links.type_checked)
                 && !skip_type_checking(other, false)
         };
-        answer.doubts = errors.iter().filter(is_doubt).count();
+        answer.doubts += errors.iter().filter(is_doubt).count();
     }
+    checker.job.drops_errors |= has_dropped;
     answer
 }
