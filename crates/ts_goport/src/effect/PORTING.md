@@ -187,6 +187,8 @@ function that takes `tp` and maybe `c` takes only `tp` here: the checker is
   one function that a value goes through, in `pipe(..)`, `x.pipe(..)`, a call, or
   a call with the data first. `tp.step_calls(step, 1, member!("map"))` asks what a
   step calls.
+  The flows are the ones of 0.76.2, and `tests/effect_pipings.rs` compares them
+  with Go in all Effect 4 cases.
 - **Node lists** (`node_order.rs`). A file is walked once. `nodes_of` gives its
   nodes of some kinds in the order of Go `ForEachChild`, `nodes_popped` in the
   order of a Go walk with a stack. A walk of a small part of a file uses

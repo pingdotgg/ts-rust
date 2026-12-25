@@ -42,6 +42,12 @@ fn pipe(f: &NodeFactory, flow: PipingFlow, subject: Node, range: &Range<usize>) 
         new = match step.kind() {
             TransformationKind::EffectFn | TransformationKind::EffectFnUntraced => continue,
             TransformationKind::Call => call(f, f.deep_clone_node(step.callee()), &[new]),
+            TransformationKind::CallWithOptionals => {
+                let others = step.args();
+                let others = others.iter().map(|&node| f.deep_clone_node(node));
+                let arguments: Vec<Node> = std::iter::once(new).chain(others).collect();
+                call(f, f.deep_clone_node(step.callee()), &arguments)
+            }
             _ => call(f, function(step), &[new]),
         };
     }

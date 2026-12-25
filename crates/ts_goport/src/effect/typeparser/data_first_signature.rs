@@ -1,12 +1,20 @@
 //! Port of Effect-TS/tsgo `internal/typeparser/data_first_signature.go` at
-//! `@effect/tsgo@0.51.1` (`47cb1ed7`): the calls `f(self, x)` and `f(x, self)`
+//! `@effect/tsgo@0.76.2` (`5902600c`): the calls `f(self, x)` and `f(x, self)`
 //! of a function that also has the form `f(x)(self)`.
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::small::SmallVec;
+
+/// What `piped_form` says of two overloads: the types are the same, or the form
+/// for `pipe` has one more type parameter, for the type of the subject. Then
+/// only the types of a call can say that the two fit.
+// Go: typeparser/pipeable_signature_shape.go pipeableShapeMatch
+const EXACT: u32 = 1;
+const OF_SELF: u32 = 2;
 
 impl TypeParser<'_> {
-    // Go: typeparser/data_first_signature.go DataFirstOrLastCall
+    // Go: typeparser/data_first_signature.go parseDataFirstOrLastCall
     /// Which argument of a call is the subject? `None` when the call has no
     /// pipeable form, and when two arguments can be the subject.
     pub(super) fn data_first_or_last_call(&mut self, node: Node) -> Option<Applied> {
@@ -23,62 +31,93 @@ impl TypeParser<'_> {
         {
             return None;
         }
+        let declaration = raw_signature(resolved).declaration();
         let symbol = self.symbol_of_signature(resolved);
         let callee_type = self.get_type_at_location(node.expression());
-        if raw_signature(resolved).declaration().is_some() && symbol.is_nil()
-            || callee_type.is_nil()
-        {
+        if declaration.is_some() && symbol.is_nil() || callee_type.is_nil() {
             return None;
         }
-        let candidates = self
-            .checker
-            .get_signatures_of_type(callee_type, SignatureKind::CALL);
-        let is_self = |i: usize| {
-            let parameter = parameters.get(i);
-            parameter.is_some_and(|&parameter| is_likely_self_parameter(parameter))
+        // The signatures of the function that is called.
+        let mut overloads: SmallVec<[SignatureId; 4]> = SmallVec::new();
+        let kind = SignatureKind::CALL;
+        for overload in self.checker.get_signatures_of_type(callee_type, kind) {
+            let is_same_function = symbol.is_nil() || {
+                let other = self.symbol_of_signature(overload);
+                same_symbol_reference(self.checker, symbol, other)
+                    || are_in_one_intersection(declaration, raw_signature(overload).declaration())
+            };
+            if is_same_function {
+                overloads.push(overload);
+            }
+        }
+        let has_self = |signature: SignatureId, at: usize| {
+            let parameter = signature.parameters().get(at).copied();
+            parameter.is_some_and(is_likely_self_parameter)
         };
         let places: &[usize] = match arguments.len() {
-            2 if is_self(0) => &[0, 1],
+            2 if has_self(resolved, 0) => &[0, 1],
             2 => &[1, 0],
             _ => &[0],
         };
-        let mut found = None;
-        for &subject_index in places {
-            let subject = arguments.at(subject_index);
-            let subject_type = self.get_type_at_location(subject);
-            if subject_type.is_nil() {
+        // The resolved overload is not always the one that has a form for `pipe`:
+        // `Array.sort` has one more for a list that is not empty. So for a `self`
+        // the other overloads with as many parameters are asked too.
+        let is_other_form = |&&overload: &&SignatureId| {
+            has_self(resolved, 0)
+                && raw_signature(overload) != raw_signature(resolved)
+                && overload.parameters().len() == parameters.len()
+                && overload.has_rest_parameter() == resolved.has_rest_parameter()
+                && has_self(overload, 0)
+        };
+        let others = overloads.iter().filter(is_other_form).copied();
+        for form in std::iter::once(resolved).chain(others) {
+            let found = self.places_of_subject(&arguments, form, &overloads, places);
+            let Some(&place) = found.first() else {
                 continue;
+            };
+            if found.len() > 1 && !has_self(form, place) {
+                return None;
             }
-            let args: Vec<Node> = arguments.iter().filter(|&node| node != subject).collect();
-            let types: Vec<TypeId> = args
-                .iter()
-                .map(|&argument| self.get_type_at_location(argument))
-                .collect();
-            let is_match = candidates.into_iter().any(|candidate| {
-                let is_same_function = symbol.is_nil() || {
-                    let other = self.symbol_of_signature(candidate);
-                    same_symbol_reference(self.checker, symbol, other)
-                };
-                is_same_function
-                    && self.is_piped_form(resolved, candidate, subject_index, &types, subject_type)
-            });
-            if !is_match {
-                continue;
-            }
-            if let Some((first, first_index)) = found {
-                return is_self(first_index).then_some(first);
-            }
-            let kind = if subject_index == 0 {
+            let kind = if place == 0 {
                 TransformationKind::DataFirst
             } else {
                 TransformationKind::DataLast
             };
-            found = Some((
-                self.applied(node, kind, node, subject, &args),
-                subject_index,
-            ));
+            let mut args = arguments.to_vec();
+            let subject = args.remove(place);
+            return Some(self.applied(node, kind, node, subject, &args));
         }
-        found.map(|(found, _)| found)
+        None
+    }
+
+    /// The `places` in the arguments of a call of `form` whose argument can come
+    /// last, in the call of one of the `overloads`.
+    fn places_of_subject(
+        &mut self,
+        arguments: &[Node],
+        form: SignatureId,
+        overloads: &[SignatureId],
+        places: &[usize],
+    ) -> SmallVec<[usize; 2]> {
+        let mut found = SmallVec::new();
+        for &place in places {
+            let mut types = None;
+            let has_form = overloads.iter().any(|&overload| {
+                self.piped_form(form, overload, place) != 0 && {
+                    let (subject, others) = types.get_or_insert_with(|| {
+                        let mut others = arguments.to_vec();
+                        let subject = self.get_type_at_location(others.remove(place));
+                        let others = others.iter().map(|&node| self.get_type_at_location(node));
+                        (subject, others.collect::<Vec<_>>())
+                    });
+                    self.fits_call(overload, others, *subject)
+                }
+            });
+            if has_form {
+                found.push(place);
+            }
+        }
+        found
     }
 
     pub(super) fn symbol_of_signature(&mut self, signature: SignatureId) -> SymbolId {
@@ -86,7 +125,7 @@ impl TypeParser<'_> {
         self.checker.get_symbol_of_declaration(declaration)
     }
 
-    // Go: typeparser/data_first_signature.go matchesPipeableSignature
+    // Go: typeparser/data_first_signature.go matchesPipeableSignatureByDeclaration
     /// `piped` is the form for `pipe` of `signature`: it takes its parameter at
     /// `subject_index` last. `types` and `subject` are the types that the two
     /// must take.
@@ -98,12 +137,46 @@ impl TypeParser<'_> {
         types: &[TypeId],
         subject: TypeId,
     ) -> bool {
-        if subject_index >= signature.parameters().len()
-            || !accepts_arguments(self.checker, piped, types)
-            || !accepts_subject(self.checker, piped, subject)
-        {
-            return false;
-        }
+        subject_index < signature.parameters().len()
+            && self.fits_call(piped, types, subject)
+            && self.piped_form(signature, piped, subject_index) == EXACT
+    }
+
+    // Go: typeparser/data_first_signature.go matchesPipeableSignatureAtCall
+    /// `piped`, which is called with these types, is the form for `pipe` of one
+    /// of the other overloads.
+    pub(super) fn is_piped_call(
+        &mut self,
+        piped: SignatureId,
+        overloads: &[SignatureId],
+        types: &[TypeId],
+        subject: TypeId,
+    ) -> bool {
+        !overloads.is_empty()
+            && self.fits_call(piped, types, subject)
+            && overloads.iter().any(|&overload| {
+                let last = overload.parameters().len().saturating_sub(1);
+                [0, last]
+                    .into_iter()
+                    .any(|at| self.piped_form(overload, piped, at) != 0)
+            })
+    }
+
+    /// Can `piped` take the `types`, and what it returns the `subject`?
+    fn fits_call(&mut self, piped: SignatureId, types: &[TypeId], subject: TypeId) -> bool {
+        accepts_arguments(self.checker, piped, types)
+            && accepts_subject(self.checker, piped, subject)
+    }
+
+    // Go: typeparser/pipeable_signature_shape.go pipeableSignatureShape
+    /// `EXACT`, `OF_SELF`, or 0 when `piped` is no form of `signature` that takes
+    /// the parameter at `subject_index` last.
+    fn piped_form(
+        &mut self,
+        signature: SignatureId,
+        piped: SignatureId,
+        subject_index: usize,
+    ) -> u32 {
         // An index from 2 is the one of the last parameter.
         let topic = match subject_index {
             0 => Topic::PipesFirst,
@@ -111,11 +184,41 @@ impl TypeParser<'_> {
             _ => Topic::PipesLast,
         };
         let (signature, piped) = (raw_signature(signature), raw_signature(piped));
-        let same_types = self.kept(LinkKey::new(topic, signature, piped), &mut |tp| {
-            compare_pipeable_signatures(tp.checker, signature, piped, subject_index).into()
-        });
-        same_types != 0
+        self.kept(LinkKey::new(topic, signature, piped), &mut |tp| {
+            let mut has_form = |of_self| {
+                compare_pipeable_signatures(tp.checker, signature, piped, subject_index, of_self)
+            };
+            if has_form(false) {
+                EXACT
+            } else if has_form(true) {
+                OF_SELF
+            } else {
+                0
+            }
+        })
     }
+}
+
+/// Both are function types in the same intersection, as in the type
+/// `((f) => (self) => R) & ((self, f) => R)` of a function.
+// Go: typeparser/data_first_signature.go isSiblingIntersectionConstituent
+fn are_in_one_intersection(left: Node, right: Node) -> bool {
+    let intersection_of = |declaration: Node| {
+        if declaration.kind() != SyntaxKind::FunctionType {
+            return Node::NIL;
+        }
+        let mut parent = declaration.parent();
+        while parent.kind() == SyntaxKind::ParenthesizedType {
+            parent = parent.parent();
+        }
+        if parent.kind() == SyntaxKind::IntersectionType {
+            parent
+        } else {
+            Node::NIL
+        }
+    };
+    let left = intersection_of(left);
+    left.is_some() && left == intersection_of(right)
 }
 
 // Go: typeparser/data_first_signature.go argumentTypesMatchParameters
@@ -204,7 +307,7 @@ pub fn same_symbol_reference(c: &mut Checker, left: SymbolId, right: SymbolId) -
 }
 
 // Go: typeparser/data_first_signature.go isLikelySelfParameter
-fn is_likely_self_parameter(parameter: SymbolId) -> bool {
+pub(super) fn is_likely_self_parameter(parameter: SymbolId) -> bool {
     let name = crate::gostd::strings::to_lower(parameter.name().as_str());
     name.starts_with("self") || name == "this"
 }

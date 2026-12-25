@@ -60,6 +60,7 @@ impl Tracker {
         let transformation_node = piping_flow_transformation_node(last);
         let target = match last.kind() {
             TransformationKind::Call
+            | TransformationKind::CallWithOptionals
             | TransformationKind::DataFirst
             | TransformationKind::DataLast => transformation_node,
             TransformationKind::Pipe => {
@@ -279,6 +280,14 @@ impl Tracker {
                     operator,
                     &[f.deep_clone_node(transformation_node.arguments().at(0))],
                 )
+            }
+
+            // Only the callee is new: the call keeps its subject and its other
+            // arguments.
+            TransformationKind::CallWithOptionals => {
+                let arguments = transformation_node.argument_list();
+                let arguments = clone_node_list_nodes(f, arguments);
+                call(f, piping_flow_operator(f, replacement), &arguments)
             }
         };
         self.replace_by_new(transformation_node, replacement_node);
