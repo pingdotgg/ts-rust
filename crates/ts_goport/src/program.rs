@@ -1241,9 +1241,8 @@ pub fn bind_all() {
             note
         };
         let notes: Vec<Option<BindNote>> = tables.source_files.iter().map(note).collect();
-        let shares_files = || {
-            loading_thread_frontend().is_some_and(|np| np.host().shared_loads().is_some())
-        };
+        let shares_files =
+            || loading_thread_frontend().is_some_and(|np| np.host().shared_loads().is_some());
         if files.is_empty() && early.is_none() {
             // All are bound.
         } else if shares_files() {

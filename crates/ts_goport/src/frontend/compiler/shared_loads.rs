@@ -10,8 +10,9 @@
 //! - The answers of the module resolution are shared by the programs with equal
 //!   options for the resolver (`resolution_options`).
 //!
-//! A file is freeable (`ast/file_version.rs`): each program that has it holds it,
-//! and this table holds it until `release_files`.
+//! A file lives as long as a program has it (`ast/file_version.rs`): the table does
+//! not hold it. So a program that comes later than the last program with a file parses
+//! it again.
 
 use super::files_parser::{HostStatCache, HostStatFs, SharedStatCache, has_parse_workers};
 use crate::ast::FileText;
@@ -21,18 +22,18 @@ use crate::frontend::module::cache::{
 use crate::frontend::packagejson::SharedInfoCache;
 use crate::frontend::prelude::*;
 use crate::switch::OfThreads;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// The parses of one file name, one for each different set of module indicator
 /// options that a parse read. The lock is held while a thread parses.
 #[derive(Default)]
-struct Parses(Mutex<Vec<Arc<SourceFile>>>);
+struct Parses(Mutex<Vec<Weak<SourceFile>>>);
 
 /// See the head of this file.
 #[derive(Default)]
 pub struct SharedLoads {
-    /// By file name. `None` after `release_files`.
-    files: RwLock<Option<SharedMap<String, Arc<Parses>>>>,
+    /// By file name.
+    files: SharedMap<String, Arc<Parses>>,
     pub(super) stats: OfThreads<SharedStatCache>,
     package_jsons: OfThreads<SharedInfoCache>,
     scopes: OfThreads<SharedScopes>,
@@ -44,10 +45,7 @@ pub struct SharedLoads {
 impl SharedLoads {
     #[must_use]
     pub fn new() -> Arc<Self> {
-        Arc::new(SharedLoads {
-            files: RwLock::new(Some(SharedMap::default())),
-            ..SharedLoads::default()
-        })
+        Arc::default()
     }
 
     /// The OS file system of this thread, with the answers of all threads.
@@ -63,22 +61,20 @@ impl SharedLoads {
         fs: &dyn Fs,
     ) -> Option<Arc<SourceFile>> {
         let parses = {
-            let files = self.files.read().unwrap_or_else(PoisonError::into_inner);
-            let Some(files) = &*files else {
-                return self.parse(opts, script_kind, fs);
-            };
-            let mut shard = files.shard(key_hash(opts.file_name.as_str()));
+            let mut shard = self.files.shard(key_hash(opts.file_name.as_str()));
             match shard.get(&opts.file_name) {
                 Some(parses) => Arc::clone(parses),
                 None => Arc::clone(shard.entry(opts.file_name.clone()).or_default()),
             }
         };
         let mut parses = parses.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(file) = parses.iter().find(|file| file.is_parse_with(opts)) {
-            return Some(Arc::clone(file));
+        let living = parses.iter().filter_map(Weak::upgrade);
+        if let Some(file) = living.into_iter().find(|file| file.is_parse_with(opts)) {
+            return Some(file);
         }
         let file = self.parse(opts, script_kind, fs)?;
-        parses.push(Arc::clone(&file));
+        parses.retain(|file| file.strong_count() > 0);
+        parses.push(Arc::downgrade(&file));
         Some(file)
     }
 
@@ -137,15 +133,12 @@ impl SharedLoads {
         SharedResolutionCache::of_request(answers, self.scopes.clone(), self.package_jsons.clone())
     }
 
-    /// Lets go of the files: all programs are loaded. From now on a file dies with
-    /// the last program that has it.
-    pub fn release_files(&self) {
-        let files = self
-            .files
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        drop(files);
+    /// All programs are loaded: frees the answers of the module resolution. The
+    /// programs have those that they use.
+    pub fn end(&self) {
+        let modules =
+            std::mem::take(&mut *self.modules.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(modules);
     }
 }
 

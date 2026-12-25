@@ -1343,6 +1343,14 @@ impl Caches {
         self.shared.as_ref().is_some_and(|shared| shared.publish)
     }
 
+    /// The answers are for the loads of a request (`SharedLoads`): nobody reads their
+    /// lookups, which are for the build info.
+    fn shares_with_request(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|shared| shared.cache.of_request)
+    }
+
     /// Records a package.json lookup of a parse worker's resolution
     /// (`publishes`). `entry` is the package.json cache entry that the
     /// lookup read or stored.
@@ -1352,7 +1360,7 @@ impl Caches {
     /// worker made them, but Go makes them in whichever resolution of the
     /// load reads the entry first, so each one that reads it lists them.
     pub fn log_package_json(&self, entry: &Arc<InfoCacheEntry>) {
-        if self.publishes() && !log_ahead_package_json(entry) {
+        if self.publishes() && !self.shares_with_request() && !log_ahead_package_json(entry) {
             self.package_json_log.borrow_mut().push(PackageJsonLookup {
                 package_directory: entry.package_directory.clone(),
                 directory_exists: entry.directory_exists,

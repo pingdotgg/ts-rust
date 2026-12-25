@@ -3248,11 +3248,14 @@ pub fn start_default_lib_prefetch(
         }
         index += 1;
     }
-    let mut pool = PrefetchPool::new(PrefetchConfig {
-        current_directory: current_directory.to_string(),
-        use_case_sensitive_file_names,
-        default_library_path: default_library_path.clone(),
-    }, None);
+    let mut pool = PrefetchPool::new(
+        PrefetchConfig {
+            current_directory: current_directory.to_string(),
+            use_case_sensitive_file_names,
+            default_library_path: default_library_path.clone(),
+        },
+        None,
+    );
     let workers = prefetch_worker_count();
     // Set before the root jobs, so the workers resolve and parse them with
     // the program options.
@@ -5261,11 +5264,14 @@ mod stat_cache_tests {
     fn early_pool_stats_go_to_the_next_host() {
         let new_host = || LoaderStatFs::new(crate::frontend::vfs::osvfs_fs()).host;
         let before = new_host();
-        let pool = PrefetchPool::new(PrefetchConfig {
-            current_directory: "/".to_string(),
-            use_case_sensitive_file_names: true,
-            default_library_path: String::new(),
-        }, None);
+        let pool = PrefetchPool::new(
+            PrefetchConfig {
+                current_directory: "/".to_string(),
+                use_case_sensitive_file_names: true,
+                default_library_path: String::new(),
+            },
+            None,
+        );
         let stats = pool.shared.stats.clone();
         if let Some(old) = EARLY_POOL.with(|early| early.borrow_mut().replace(pool)) {
             old.discard();
