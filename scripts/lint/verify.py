@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Runs all lint checks of one binary against T3 Code, and compares with the output of the tsrs that T3 Code runs.
 
-Usage: verify.py BINARY [--tree ROOT] [--only captured|seeds|whole] [--repeat N] [--show N] [--keep DIR]
+Usage: verify.py BINARY [--tree ROOT] [--only captured|staged|seeds|whole] [--repeat N] [--show N] [--keep DIR]
        verify.py BINARY --write     makes scripts/lint/expected again (BINARY must be the reference: see README.md)
 
-The three requests:
+The requests:
   captured  the request that Oxlint sent for T3 Code (9,485 files), on the clean checkout
+  staged    8 of these files, as in a commit. The inferred program is smaller then, so not all answers are those of `captured`
   seeds     only the seed files, all 130 rules on each of them
   whole     the captured files and the seeds in one request, with the rules that Oxlint would send, after the edits of seeds/edits.txt
 ROOT: a checkout of T3 Code at 01468ea622e with node_modules (default: $T3CODE_SEED, else ~/.cache/ts-rust-t3tsrs/t3code-seed).
 verify.py writes the seeds into it and takes them out again. A lock lets one run at a time use it.
+expected/<request>.txt is the output of the reference. expected/<request>.pin.txt has files where TypeScript at our pin has another
+answer (pin.py): for these a binary may give the one or the other.
 --repeat N runs each request N times: each output must be right, and all must have the same bytes.
 --keep DIR writes the raw outputs there.
 The last line is `PASS` or `FAIL` with the counts. Exit code: 0 or 1.
@@ -28,7 +31,7 @@ import seeds
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPECTED = os.path.join(HERE, "expected")
 COMMIT = "01468ea622e"
-REQUESTS = ("captured", "seeds", "whole")
+REQUESTS = ("captured", "staged", "seeds", "whole")
 
 
 def request(name, root):
@@ -37,10 +40,32 @@ def request(name, root):
     if name == "captured":
         seeds.remove(root)
         return configs.request(root, configs.files)
+    if name == "staged":
+        seeds.remove(root)
+        return configs.request(root, {path: configs.files[path] for path in staged()})
     all_seeds = seeds.add(root, with_edits=name == "whole")
     if name == "seeds":
         return seeds.request(root, all_seeds)
     return configs.request(root, {**configs.files, **{seed.path: configs.neighbour(seed.path) for seed in all_seeds}})
+
+
+def staged():
+    """Files with findings, from all over the tree."""
+    paths = sorted(cmpframes.by_file(cmpframes.load(os.path.join(EXPECTED, "captured.txt"), "-")))
+    return paths[:: len(paths) // 7]
+
+
+def expected(name, frames):
+    """(what the binary must give, files where it gives the answer of our TypeScript pin)"""
+    want = cmpframes.by_file(cmpframes.load(os.path.join(EXPECTED, f"{name}.txt"), "-"))
+    have, as_pin = cmpframes.by_file(frames), []
+    pin = os.path.join(EXPECTED, f"{name}.pin.txt")
+    if os.path.exists(pin):
+        for file, other in cmpframes.by_file(cmpframes.load(pin, "-")).items():
+            if have.get(file) == other != want.get(file):
+                want[file] = other
+                as_pin.append(file)
+    return sum(want.values(), cmpframes.collections.Counter()), as_pin
 
 
 def run(name, args, root):
@@ -75,6 +100,8 @@ def check_seeds(frames):
         name = frame["rule"].split("/")[-1] if "rule" in frame else "types"
         found.setdefault(frame["file_path"], set()).add(name)
     problems, table = [], {rule.split("/")[-1]: 0 for rule in remap.Configs().rules}
+    kinds = cmpframes.collections.Counter((seed.rule, seed.want) for seed in seeds.load()[0])
+    problems += [f"{rule}: needs 2 bad seeds and 1 ok" for rule in table if kinds[rule, "bad"] < 2 or not kinds[rule, "ok"]]
     for seed in seeds.load()[0]:
         rules = found.get(seed.path, set())
         for rule in rules & set(table):
@@ -128,14 +155,17 @@ def main():
                 assert cmpframes.load(path, "-") == frames
                 if table:
                     write_table(table)
-            different = cmpframes.report(cmpframes.load(path, "-"), frames, ("expected", "binary"), args.show) if frames is not None else 0
+            want, as_pin = expected(name, frames) if frames is not None else (None, [])
+            different = cmpframes.report(want, frames, ("expected", "binary"), args.show) if frames is not None else 0
+            for path in as_pin:
+                print(f"  as TypeScript at our pin: {path}")
             quiet = [rule for rule, count in table.items() if not count]
             if quiet:
                 print(f"  rules that report in no seed: {' '.join(quiet)}")
             total = sum(frames.values()) if frames is not None else 0
             bad = bool(wrong or different or problems)
             failed = failed or bad
-            results.append(f"{name} {total} frames, {different} different" + (", WRONG RUN" if wrong else "") + f", {seconds:.1f} s")
+            results.append(f"{name} {total} frames, {different} different" + (f", {len(as_pin)} files as our pin" if as_pin else "") + (", WRONG RUN" if wrong else "") + f", {seconds:.1f} s")
     finally:
         seeds.remove(root)
     print(("FAIL: " if failed else "PASS: ") + "; ".join(results))

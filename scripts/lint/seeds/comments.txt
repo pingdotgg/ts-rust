@@ -111,7 +111,7 @@ export const same = (value: Mode) => value === "a" || value === 7;
 export const View = ({ id = 1, name = "a" }: { readonly id: string; readonly name: string }) => <p id={id}>{name}</p>;
 export const rows = [1].map((row = "a") => row.length);
 //// comment-crlf-and-bom any server +crlf
-﻿// The file starts with a byte order mark. Offsets count its 3 bytes.
+﻿// The file starts with a byte order mark. The offsets do not count it.
 export const now = () => Date.now();
 export const wrong: number = "ä";
 //// comment-hashbang any server.mjs

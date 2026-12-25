@@ -9,7 +9,7 @@ ROOT: the T3 Code checkout of that run. It is taken out of every frame, so two c
 Prints the count of frames, then for each rule how many are only in A and only in B, then N of them (default 20).
 Exit code: 0 = same set, 1 = different, 2 = a broken output (cut frame, error frame, wrong JSON form).
 
-As a module: decode(bytes, root) -> Counter of frames, to_text(frames), from_text(text), report(a, b).
+As a module: decode(bytes, root) -> Counter of frames, by_file(frames), to_text(frames), from_text(text), report(a, b).
 A frame is the JSON text of the message, with the root taken out.
 
 The compact text has one line for each message, and one line for each place:
@@ -107,6 +107,13 @@ def rule_of(text):
     """The rule of a frame, or the code of a type error."""
     frame = json.loads(text)
     return frame.get("rule") or frame["message"]["id"]
+
+
+def by_file(frames):
+    out = collections.defaultdict(collections.Counter)
+    for text, count in frames.items():
+        out[json.loads(text)["file_path"] or "-"][text] += count
+    return out
 
 
 def counts(frames):

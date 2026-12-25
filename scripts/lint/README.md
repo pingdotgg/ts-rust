@@ -1,0 +1,55 @@
+# Checks of `--lint headless`
+
+T3 Code runs its 130 type-aware rules through the lint mode of tsrs. tsc-rs has to give the same frames. 100 of the 130 rules
+report nothing on T3 Code, so equal output there says nothing about them. These tools put small seed files with findings and
+type errors into a real checkout of T3 Code, so that each rule has something to report.
+
+```sh
+scripts/lint/verify.py <binary>                 # all of it, 25 to 60 s. The last line is PASS or FAIL with the counts
+scripts/lint/verify.py <binary> --only seeds    # only the seeds: 1 s
+scripts/lint/verify.py <binary> --repeat 20     # the same bytes in each run
+scripts/lint/seeds.py try <tree> <binary> <word># what a binary says about the seeds with <word> in the name
+scripts/lint/cmpframes.py A ROOT_A B ROOT_B     # two outputs, by rule
+```
+
+## The checkout
+
+A worktree of T3 Code at 01468ea622e that nothing else uses: verify.py writes files into it and takes them out again.
+
+```sh
+git -C ~/t3code worktree add --detach ~/.cache/ts-rust-t3tsrs/t3code-seed 01468ea622e
+cd ~/.cache/ts-rust-t3tsrs/t3code-seed && pnpm install --frozen-lockfile --ignore-scripts
+```
+
+Another place: `--tree DIR` or `T3CODE_SEED=DIR`. The expected output has no absolute path in it.
+
+## Files
+
+| File | What |
+|---|---|
+| `seeds/*.txt` | the seeds. The head of `seeds.py` has the format. For each rule: two or more `bad` files that report it, and an `ok` file, a near miss, that does not. `types.txt`: 45 files with type errors. `comments.txt`: comments, and a type error and a finding at one place. `programs.txt`: other options and broken configs. `edits.txt`: changes of T3 Code files whose errors show in other files |
+| `expected/request.txt` | the request that Oxlint sent for T3 Code, without the root (`remap.py`) |
+| `expected/<request>.txt` | the output of the reference as text (`cmpframes.py` has the format) |
+| `expected/<request>.pin.txt` | files where TypeScript at our pin gives another answer (`pin.py`). For these files both answers are right |
+| `expected/rules.txt` | in how many seed files each rule reports |
+
+## The reference
+
+The reference is the tsrs of `@effect/tsgo` 0.76.2, which T3 Code runs. It is in the checkout:
+`node_modules/.pnpm/@effect+tsgo-linux-x64@0.76.2/node_modules/@effect/tsgo-linux-x64/artifacts/tsrs/7.1.0-beta.tsrs7/tsrs`
+(sha256 `c3c982a30056`). After a change of a seed: `verify.py <that file> --write`, then `pin.py <tree>`. `--write` runs each request
+two times and stops when the bytes differ, a `bad` seed does not report, an `ok` seed reports, or a rule seed has a type error.
+Do not make the expected files from another binary. When T3 Code gets a new `@effect/tsgo` or a new commit: capture a new
+request (`remap.py --capture`), change `COMMIT` in `verify.py`, and do the same.
+
+tsrs 7.1.0 (`@effect/tsgo` 0.80.0) gives 2 + 11 + 15 other frames (captured, seeds, whole). The Go tsc with the rules of 0.76.2 at our pin
+agrees with the reference on each Effect rule of this list, so these stay as they are:
+
+| Where | tsrs 7.1.0 |
+|---|---|
+| `process-env-in-effect` in `SpawnWorker.test.ts` | 2 less |
+| `error-payload-shadows-name` | another range |
+| `catch-tag-to-catch-reason`, `timeout-catch-tag-to-timeout-or-else` | 1 more each: `f(self, ..)` calls |
+| `missing-effect-error`, `missing-effect-context` in `CliTokenManager.ts` (whole) | 1 more each |
+| `no-array-delete` with a text key | none |
+| TS2345, TS2739, TS2375 in 4 files | TS2769, another order of names: as our pin, so both are right |

@@ -579,8 +579,8 @@ apps/server/src/lint-seeds/class-self-mismatch.bad1.ts
 apps/server/src/lint-seeds/class-self-mismatch.ok1.ts
   160-167 3ae31e
 apps/server/src/lint-seeds/comment-crlf-and-bom.any1.ts
-  96-106 eb81dc
-  122-127 2d08e2
+  98-108 eb81dc
+  124-129 2d08e2
 apps/server/src/lint-seeds/comment-disable-line.any1.ts
   88-98 eb81dc
   126-136 eb81dc
