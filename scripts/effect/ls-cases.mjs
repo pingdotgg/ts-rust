@@ -13,7 +13,7 @@
 // ported by hand (source, cursor, the label filter of the fourslash_test.go helper, the Go
 // assertions). The answer is "ok" when every assertion holds.
 // Port refactor cases (`refactors/<profile>-port`, PORT_REFACTOR_CASES) have no Go baseline either:
-// each holds its source and the answer of effect-tsgo 0.51.1, which can be an error answer.
+// each holds its source and the answer of effect-tsgo 0.76.2 (0.51.1 has a panic in them).
 //
 // usage: node scripts/effect/ls-cases.mjs --server <tsc> [--effect-repo DIR] [--kinds K,...]
 //          [--versions effect-v4,effect-v3] [--filter SUBSTR] [--out DIR] [--jobs N] [--timeout S]
@@ -1341,16 +1341,13 @@ async function runCompletion(c) {
 // Driver
 // ---------------------------------------------------------------------------
 
-// Refactor cases that the Go harness does not have ("port cases", version `<profile>-port`). In
-// each, a Go panic inside an Effect refactor reaches the LSP request recover, which answers the whole
-// codeAction request with an internal error (root decision effect-ls-go-panics-decision-2026-10-11);
-// the inventory line `(error) <code>: <message>` records it. Each `expected` text is the answer of
-// effect-tsgo 0.51.1 (`--server` its tsc, `--kinds refactors --filter <name>`), the second selection
-// shows that the server goes on after the panic.
+// Refactor cases that the Go harness does not have ("port cases", version `<profile>-port`): places
+// where effect-tsgo 0.51.1 has a panic, and answers the whole codeAction request with an error. Each
+// `expected` text is the answer of effect-tsgo 0.76.2 (`--server` its tsc, `--kinds refactors
+// --filter <name>`).
 const PORT_REFACTOR_CASES = [
   {
-    // effectGenToFn with a named import of gen: EffectModule is nil, and the printer dereferences
-    // the nil receiver of the new `.fn` access (effect_gen_to_fn.go:216).
+    // effectGenToFn with a named import of gen: there is no Effect to take from the call.
     name: "effectGenToFn_namedGenImport",
     profile: "effect-v4",
     content: `// refactor: 5:3, 2:10
@@ -1365,7 +1362,8 @@ export const program = () =>
     expected: `=== Refactor Inventory ===
 
 [R1] selection: "5:3-5:3"
-  (error) -32603: InternalError: panic handling request textDocument/codeAction: runtime error: invalid memory address or nil pointer dereference
+  Refactor 0: "Convert to Effect.fn(\\"program\\")" (refactor.rewrite.effect.effectGenToFn)
+  Refactor 1: "Toggle return type annotation" (refactor.rewrite.effect.toggleReturnTypeAnnotation)
 
 [R2] selection: "2:10-2:10"
   (no refactors)
@@ -1374,13 +1372,35 @@ export const program = () =>
   (no refactors)
 
 === Refactor Application Results ===
-(no refactors to apply)
+
+=== [R1] Refactor 0: "Convert to Effect.fn(\\"program\\")" ===
+
+--- file:///.src/effectGenToFn_namedGenImport.ts ---
+// refactor: 5:3, 2:10
+import { gen, succeed } from "effect/Effect"
+
+export const program = Effect.fn("program")(function* () {
+    const a = yield* succeed(1);
+    return a;
+});
+
+
+=== [R1] Refactor 1: "Toggle return type annotation" ===
+
+--- file:///.src/effectGenToFn_namedGenImport.ts ---
+// refactor: 5:3, 2:10
+import { gen, succeed } from "effect/Effect"
+
+export const program = (): import("effect/Effect").Effect<number, never, never> =>
+  gen(function*() {
+    const a = yield* succeed(1)
+    return a
+  })
+
 `,
   },
   {
-    // effectGenToFn with a named import of gen in a catch clause variable initializer. Go builds the
-    // nil `.fn` receiver with no panic and prints it only in ReplaceNode, so the panic of
-    // replaceExpressionViaStatement on the CatchClause parent (async_await_to_gen.go:93) comes first.
+    // effectGenToFn with a named import of gen in a catch clause variable initializer.
     name: "effectGenToFn_namedGenInCatch",
     profile: "effect-v4",
     content: `// refactor: 7:22, 2:10
@@ -1397,7 +1417,8 @@ export const handler = () => {
     expected: `=== Refactor Inventory ===
 
 [R1] selection: "7:22-7:22"
-  (error) -32603: InternalError: panic handling request textDocument/codeAction: interface conversion: ast.nodeData is *ast.CatchClause, not *ast.VariableDeclarationList
+  Refactor 0: "Convert to Effect.fn(\\"e\\")" (refactor.rewrite.effect.effectGenToFn)
+  Refactor 1: "Toggle return type annotation" (refactor.rewrite.effect.toggleReturnTypeAnnotation)
 
 [R2] selection: "2:10-2:10"
   (no refactors)
@@ -1406,12 +1427,41 @@ export const handler = () => {
   (no refactors)
 
 === Refactor Application Results ===
-(no refactors to apply)
+
+=== [R1] Refactor 0: "Convert to Effect.fn(\\"e\\")" ===
+
+--- file:///.src/effectGenToFn_namedGenInCatch.ts ---
+// refactor: 7:22, 2:10
+import { gen, succeed } from "effect/Effect"
+
+export const handler = () => {
+  try {
+    return 1
+  } catch (e = Effect.fn("e")(function* () { const a = yield* succeed(1); return a; })) {
+    return 2
+  }
+}
+
+
+=== [R1] Refactor 1: "Toggle return type annotation" ===
+
+--- file:///.src/effectGenToFn_namedGenInCatch.ts ---
+// refactor: 7:22, 2:10
+import { gen, succeed } from "effect/Effect"
+
+export const handler = () => {
+  try {
+    return 1
+  } catch (e = (): import("effect/Effect").Effect<number, never, never> => gen(function*() { const a = yield* succeed(1); return a })) {
+    return 2
+  }
+}
+
 `,
   },
   {
     // asyncAwaitToGen on an async arrow in a catch clause variable initializer under a variable
-    // statement: varDecl.Parent is the CatchClause (async_await_to_gen.go:93).
+    // statement.
     name: "asyncAwaitToGen_catchVariable",
     profile: "effect-v4",
     content: `// refactor: 7:18, 2:10
@@ -1428,7 +1478,11 @@ export const handler = () => {
     expected: `=== Refactor Inventory ===
 
 [R1] selection: "7:18-7:18"
-  (error) -32603: InternalError: panic handling request textDocument/codeAction: interface conversion: ast.nodeData is *ast.CatchClause, not *ast.VariableDeclarationList
+  Refactor 0: "Rewrite to Effect.gen" (refactor.rewrite.effect.asyncAwaitToGen)
+  Refactor 1: "Rewrite to Effect.gen with failures" (refactor.rewrite.effect.asyncAwaitToGenTryPromise)
+  Refactor 2: "Rewrite to Effect.fn" (refactor.rewrite.effect.asyncAwaitToFn)
+  Refactor 3: "Rewrite to Effect.fn with failures" (refactor.rewrite.effect.asyncAwaitToFnTryPromise)
+  Refactor 4: "Toggle return type annotation" (refactor.rewrite.effect.toggleReturnTypeAnnotation)
 
 [R2] selection: "2:10-2:10"
   (no refactors)
@@ -1437,7 +1491,89 @@ export const handler = () => {
   (no refactors)
 
 === Refactor Application Results ===
-(no refactors to apply)
+
+=== [R1] Refactor 0: "Rewrite to Effect.gen" ===
+
+--- file:///.src/asyncAwaitToGen_catchVariable.ts ---
+// refactor: 7:18, 2:10
+import { Effect } from "effect"
+
+export const handler = () => {
+  try {
+    return Effect.void
+  } catch (e = () => Effect.gen(function* () {
+    return 1;
+})) {
+    return Effect.void
+  }
+}
+
+
+=== [R1] Refactor 1: "Rewrite to Effect.gen with failures" ===
+
+--- file:///.src/asyncAwaitToGen_catchVariable.ts ---
+// refactor: 7:18, 2:10
+import { Effect } from "effect"
+
+export const handler = () => {
+  try {
+    return Effect.void
+  } catch (e = () => Effect.gen(function* () {
+    return 1;
+})) {
+    return Effect.void
+  }
+}
+
+
+=== [R1] Refactor 2: "Rewrite to Effect.fn" ===
+
+--- file:///.src/asyncAwaitToGen_catchVariable.ts ---
+// refactor: 7:18, 2:10
+import { Effect } from "effect"
+
+export const handler = () => {
+  try {
+    return Effect.void
+  } catch (e = Effect.fn("e")(function* () {
+    return 1;
+})) {
+    return Effect.void
+  }
+}
+
+
+=== [R1] Refactor 3: "Rewrite to Effect.fn with failures" ===
+
+--- file:///.src/asyncAwaitToGen_catchVariable.ts ---
+// refactor: 7:18, 2:10
+import { Effect } from "effect"
+
+export const handler = () => {
+  try {
+    return Effect.void
+  } catch (e = Effect.fn("e")(function* () {
+    return 1;
+})) {
+    return Effect.void
+  }
+}
+
+
+=== [R1] Refactor 4: "Toggle return type annotation" ===
+
+--- file:///.src/asyncAwaitToGen_catchVariable.ts ---
+// refactor: 7:18, 2:10
+import { Effect } from "effect"
+
+export const handler = () => {
+  try {
+    return Effect.void
+  } catch (e = async (): Promise<number> => 1) {
+    return Effect.void
+  }
+}
+
 `,
   },
 ];

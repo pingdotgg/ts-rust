@@ -212,11 +212,9 @@ mod tests {
     use crate::ls::{change, lsconv, lsutil};
     use crate::lsp::lsproto;
 
-    // A catch clause variable with an initializer parses (TS1197 is a
-    // checker error), and its VariableDeclaration has a CatchClause parent.
-    // Go `varDecl.Parent.AsVariableDeclarationList()` (async_await_to_gen.go:93)
-    // panics there, so the codeAction request answers an internal error
-    // with this text instead of any action.
+    // A catch clause variable with an initializer parses (TS1197 is a checker error). The
+    // name is from effect-tsgo 0.51.1, which had a panic here. Since 0.76.2 (b780f66b, #838)
+    // only the value is replaced.
     #[test]
     fn replace_expression_via_statement_panics_as_go_on_a_catch_variable() {
         let text = "export const handler = () => {\n  try {\n    return 1\n  } catch (e = async () => 1) {\n    return 2\n  }\n}\n";
@@ -237,19 +235,16 @@ mod tests {
                 &crate::gostd::context::background(),
                 &crate::options::CompilerOptions::default(),
                 lsutil::FormatCodeSettings::default(),
-                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
+                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| {
+                    Some(lsconv::compute_lsp_line_starts(text))
+                }),
             ),
         );
         let new_expr = tracker.node_factory().new_identifier("replacement");
-        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            replace_expression_via_statement(&mut tracker, async_fn, new_expr);
-        }))
-        .expect_err("Go panics");
-        assert_eq!(
-            payload
-                .downcast_ref::<crate::core::GoPanic>()
-                .map(|p| p.message.as_str()),
-            Some("Invalid node cast to VariableDeclarationList")
-        );
+        replace_expression_via_statement(&mut tracker, async_fn, new_expr);
+        let changes = tracker.get_changes();
+        let edits = &changes["/catch.ts"];
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].new_text, "replacement");
     }
 }

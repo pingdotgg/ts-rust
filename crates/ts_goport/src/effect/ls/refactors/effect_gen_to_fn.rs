@@ -238,9 +238,9 @@ mod tests {
     use crate::ls::{change, lsconv, lsutil};
     use crate::lsp::lsproto;
 
-    /// The Go panic text of the effectGenToFn edit on the function around the
-    /// first `gen(` of `text`, a named import of gen.
-    fn named_gen_panic(text: &'static str) -> Option<String> {
+    /// The text of the effectGenToFn edit on the function around the first `gen(` of
+    /// `text`, a named import of gen.
+    fn named_gen_edit(text: &'static str) -> String {
         let opts = SourceFileParseOptions {
             file_name: "/gen.ts".to_string(),
             ..Default::default()
@@ -256,45 +256,37 @@ mod tests {
                 &crate::gostd::context::background(),
                 &crate::options::CompilerOptions::default(),
                 lsutil::FormatCodeSettings::default(),
-                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
+                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| {
+                    Some(lsconv::compute_lsp_line_starts(text))
+                }),
             ),
         );
-        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // typeparser EffectGenCall gives no module for a named import.
-            replace_with_effect_fn(
-                &mut tracker,
-                call.parent(),
-                find_effect_module_reference(sf),
-                body,
-                &[],
-            );
-        }))
-        .expect_err("Go panics");
-        payload
-            .downcast_ref::<crate::core::GoPanic>()
-            .map(|p| p.message.clone())
+        let effect = find_effect_module_reference(sf);
+        replace_with_effect_fn(&mut tracker, call.parent(), effect, body, &[]);
+        let mut edits = tracker
+            .get_changes()
+            .shift_remove("/gen.ts")
+            .expect("edits");
+        assert_eq!(edits.len(), 1);
+        edits.remove(0).new_text
     }
 
-    // Go builds `<nil>.fn` for a named gen import with no panic
-    // (effect_gen_to_fn.go:216). The nil dereference comes when ReplaceNode
-    // prints the new node. In a catch clause variable,
-    // replaceExpressionViaStatement panics first (async_await_to_gen.go:93),
-    // before any print.
+    // The name is from effect-tsgo 0.51.1, which had a panic in both cases. Since 0.76.2
+    // (0dfc0be1, #837) the edit asks the imports for the module, and the value of a catch
+    // variable is replaced in its place (b780f66b, #838). The texts are the ones of its Go tsc.
     #[test]
     fn named_gen_panics_where_go_panics() {
         assert_eq!(
-            named_gen_panic(
+            named_gen_edit(
                 "import { gen } from \"effect/Effect\"\nexport const program = () => gen(function*() { return 1 })\n"
-            )
-            .as_deref(),
-            Some("runtime error: invalid memory address or nil pointer dereference")
+            ),
+            "export const program = Effect.fn(\"program\")(function* () { return 1; });"
         );
         assert_eq!(
-            named_gen_panic(
+            named_gen_edit(
                 "import { gen } from \"effect/Effect\"\nexport const handler = () => {\n  try {\n    return 1\n  } catch (e = () => gen(function*() { return 1 })) {\n    return 2\n  }\n}\n"
-            )
-            .as_deref(),
-            Some("Invalid node cast to VariableDeclarationList")
+            ),
+            "Effect.fn(\"e\")(function* () { return 1; })"
         );
     }
 }
