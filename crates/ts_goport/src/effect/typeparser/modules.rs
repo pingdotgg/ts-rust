@@ -16,15 +16,21 @@ enum Package {
     Vitest,
     VitestRunner,
     EffectVitest,
+    PlatformNode,
+    PlatformBun,
+    PlatformBrowser,
 }
 
 /// The name of each `Package`.
-static PACKAGES: [&str; 5] = [
+static PACKAGES: [&str; 8] = [
     "effect",
     "@effect/sql",
     "vitest",
     "@vitest/runner",
     "@effect/vitest",
+    "@effect/platform-node",
+    "@effect/platform-bun",
+    "@effect/platform-browser",
 ];
 
 /// A module of a package. Its file is known by what it exports.
@@ -86,7 +92,7 @@ pub static SQL_MODEL: Module = module(
 pub static CAUSE: Module = module(
     8,
     Package::Effect,
-    &[&["Cause"], &["isCause"], &["NoSuchElementError"]],
+    &[&["Cause"], &["isCause"], &["fail"], &["die"], &["empty"]],
 );
 pub static OPTION: Module = module(
     9,
@@ -105,6 +111,69 @@ pub static EFFECT_PACKAGE: Module = module(12, Package::Effect, &[]);
 pub static VITEST: Module = module(13, Package::Vitest, &[]);
 pub static VITEST_RUNNER: Module = module(14, Package::VitestRunner, &[]);
 pub static EFFECT_VITEST: Module = module(15, Package::EffectVitest, &[]);
+pub static FUNCTION: Module = module(
+    16,
+    Package::Effect,
+    &[&["identity"], &["dual"], &["pipe"], &["flow"]],
+);
+pub static METRIC: Module = module(
+    17,
+    Package::Effect,
+    &[
+        &["Metric"],
+        &["update"],
+        &["counter"],
+        &["gauge"],
+        &["withConstantInput"],
+    ],
+);
+pub static DURATION: Module = module(
+    18,
+    Package::Effect,
+    &[&["Duration"], &["zero"], &["millis"], &["isDuration"]],
+);
+/// Only in version 4.
+pub static RESULT: Module = module(
+    19,
+    Package::Effect,
+    &[
+        &["Result"],
+        &["isResult"],
+        &["isSuccess"],
+        &["isFailure"],
+        &["match"],
+    ],
+);
+/// Only before version 4.
+pub static EITHER: Module = module(
+    20,
+    Package::Effect,
+    &[&["Either"], &["right"], &["left"], &["isEither"]],
+);
+pub static EXIT: Module = module(
+    21,
+    Package::Effect,
+    &[
+        &["Exit"],
+        &["isExit"],
+        &["isFailure"],
+        &["isSuccess"],
+        &["failCause"],
+    ],
+);
+pub static PREDICATE: Module = module(
+    22,
+    Package::Effect,
+    &[
+        &["Predicate"],
+        &["Refinement"],
+        &["hasProperty"],
+        &["isTagged"],
+    ],
+);
+static PLATFORM_NODE: Module = module(23, Package::PlatformNode, &[]);
+static PLATFORM_BUN: Module = module(24, Package::PlatformBun, &[]);
+static PLATFORM_BROWSER: Module = module(25, Package::PlatformBrowser, &[]);
 
 /// `is_effect_api(node, member!("map"))`: `node` is `Effect.map`, by any name.
 macro_rules! apis {
@@ -128,6 +197,13 @@ apis! {
     is_schema_parser_api: SCHEMA_PARSER,
     is_effect_package_export: EFFECT_PACKAGE,
     is_effect_vitest_api: EFFECT_VITEST,
+    is_function_api: FUNCTION,
+    is_metric_api: METRIC,
+    is_duration_api: DURATION,
+    is_result_api: RESULT,
+    is_either_api: EITHER,
+    is_exit_api: EXIT,
+    is_predicate_api: PREDICATE,
 }
 
 impl TypeParser<'_> {
@@ -232,6 +308,10 @@ impl TypeParser<'_> {
     // Go: typeparser/module_export_reference.go IsNodeReferenceToModule
     pub fn is_in_module(&mut self, node: Node, module: &Module) -> bool {
         let symbol = self.symbol_in_package(node, module.package);
+        self.is_declared_in(symbol, module)
+    }
+
+    fn is_declared_in(&mut self, symbol: SymbolId, module: &Module) -> bool {
         symbol.is_some()
             && symbol
                 .declarations()
@@ -256,6 +336,23 @@ impl TypeParser<'_> {
                     .any(|module| self.is_in_module(node, module))
     }
 
+    /// `node` is an export of the platform package for Node, Bun or browsers, such
+    /// as `NodeRuntime.runMain`.
+    // Go: typeparser/platform_runtime_api.go IsNodeReferenceToPlatformRuntimeApi
+    pub fn is_platform_api(&mut self, node: Node, member: &ExportMember) -> bool {
+        [&PLATFORM_NODE, &PLATFORM_BUN, &PLATFORM_BROWSER]
+            .into_iter()
+            .any(|module| self.is_api(node, module, member))
+    }
+
+    /// As `is_function_api`, but not for a constant that holds the function.
+    // Go: typeparser/function_module.go IsNodeDirectReferenceToEffectFunctionModuleApi
+    pub fn is_direct_function_api(&mut self, node: Node, member: &ExportMember) -> bool {
+        let symbol = self.get_symbol_at_location(node);
+        let symbol = self.resolve_aliased_symbol(symbol);
+        self.is_declared_in(symbol, &FUNCTION) && self.is_function_api(node, member)
+    }
+
     // Go: typeparser/module_export_reference.go isSourceFileInPackage
     pub fn is_source_file_in_package(&mut self, file: Node, package: &str) -> bool {
         let name = self.package_name_of(file);
@@ -271,7 +368,15 @@ impl TypeParser<'_> {
         if let Some(known) = self.links().reference_symbol.try_get(node) {
             return known;
         }
-        let mut symbol = self.get_symbol_at_location(node);
+        let symbol = self.get_symbol_at_location(node);
+        let symbol = self.reference_symbol_from(node, symbol);
+        self.links().reference_symbol.set(node, symbol);
+        symbol
+    }
+
+    /// `reference_symbol_at_node` for a node with this symbol.
+    // Go: typeparser/module_export_reference.go referenceSymbolFrom
+    pub(super) fn reference_symbol_from(&mut self, node: Node, mut symbol: SymbolId) -> SymbolId {
         if symbol.is_nil() && node.kind() == SyntaxKind::PropertyAccessExpression {
             symbol = self.get_symbol_at_location(node.name());
         }
@@ -279,7 +384,6 @@ impl TypeParser<'_> {
         if node.kind() == SyntaxKind::Identifier && !is_declaration_name(node) {
             symbol = self.resolve_constant_alias_symbol(symbol);
         }
-        self.links().reference_symbol.set(node, symbol);
         symbol
     }
 

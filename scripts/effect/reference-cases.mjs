@@ -6,7 +6,9 @@
 // tsconfig and flags; their `--pretty false` outputs are compared line by line.
 //
 // usage: node scripts/effect/reference-cases.mjs --ours <tsc> --ref <tsc> [--effect-repo DIR]
-//          [--versions effect-v4,effect-v3] [--filter SUBSTR] [--out DIR] [--jobs N]
+//          [--versions effect-v4,effect-v3] [--filter SUBSTR] [--rules NAME,NAME] [--out DIR] [--jobs N]
+// --rules compares only the messages of these rules. Without it all messages count, and the output has one
+// line for each rule with a difference: how many messages only the reference has (missing) and only ours (extra).
 // The reference repo needs `pnpm install --filter ./testdata/tests/effect-v4 --filter ./testdata/tests/effect-v3`.
 // Writes <out>/summary.json and <out>/<version>/<case>.diff for each mismatch. Exit 1 on any mismatch.
 import { execFile } from "node:child_process";
@@ -24,6 +26,7 @@ const { values: args } = parseArgs({
     "effect-repo": { type: "string", default: path.join(os.homedir(), ".cache/repo-explorer/Effect-TS-tsgo") },
     versions: { type: "string", default: "effect-v4,effect-v3" },
     filter: { type: "string", default: "" },
+    rules: { type: "string", default: "" },
     out: { type: "string", default: "/tmp/effect-cases" },
     jobs: { type: "string", default: String(Math.max(1, os.availableParallelism() - 2)) },
     "keep-ts": { type: "boolean", default: false },
@@ -96,6 +99,19 @@ function diagnostics(out) {
 }
 
 const isEffect = (d) => / TS377\d\d\d: /.test(d);
+const ruleOf = (d) => / effect\((\w+)\)/.exec(d)?.[1] ?? "none";
+const rules = args.rules ? args.rules.split(",") : null;
+const byRule = {};
+// Counts the messages that only one side has.
+function countByRule(ours, ref) {
+  const rest = [...ref];
+  for (const d of ours) {
+    const i = rest.indexOf(d);
+    if (i >= 0) rest.splice(i, 1);
+    else (byRule[ruleOf(d)] ??= { missing: 0, extra: 0 }).extra++;
+  }
+  for (const d of rest) (byRule[ruleOf(d)] ??= { missing: 0, extra: 0 }).missing++;
+}
 
 const summary = { cases: 0, match: 0, effectMismatch: 0, tsOnlyMismatch: 0, crashes: 0, mismatches: [] };
 const work = [];
@@ -114,14 +130,17 @@ async function worker() {
     const [ours, ref] = await Promise.all([check(args.ours, c), check(args.ref, c)]);
     summary.cases++;
     const crashed = ours.code > 2 || /^panic: |unported/m.test(ours.out);
-    const od = diagnostics(ours.out);
-    const rd = diagnostics(ref.out);
+    const counts = (d) => !rules || (isEffect(d) && rules.includes(ruleOf(d)));
+    const od = diagnostics(ours.out).filter(counts);
+    const rd = diagnostics(ref.out).filter(counts);
+    countByRule(od.filter(isEffect), rd.filter(isEffect));
     const oe = od.filter(isEffect).join("\n");
     const re = rd.filter(isEffect).join("\n");
     const effectSame = oe === re;
     // tsc-rs follows its pinned TypeScript Go revision, where --noEmit with errors
     // exits 2 (outputs generated); TS 7.0.2 exits 1. Only failure vs success counts.
-    const allSame = od.join("\n") === rd.join("\n") && (ours.code === 0) === (ref.code === 0);
+    const sameExit = rules !== null || (ours.code === 0) === (ref.code === 0);
+    const allSame = od.join("\n") === rd.join("\n") && sameExit;
     if (crashed) summary.crashes++;
     if (allSame && !crashed) {
       summary.match++;
@@ -143,6 +162,7 @@ fs.rmSync(path.join(args.out, "effect-v3"), { recursive: true, force: true });
 fs.rmSync(path.join(args.out, "effect-v4"), { recursive: true, force: true });
 await Promise.all(Array.from({ length: Number(args.jobs) }, worker));
 summary.mismatches.sort((a, b) => (a.version + a.case).localeCompare(b.version + b.case));
+summary.byRule = byRule;
 fs.writeFileSync(path.join(args.out, "summary.json"), JSON.stringify(summary, null, 2));
 console.log(
   `cases ${summary.cases}, identical ${summary.match}, Effect mismatches ${summary.effectMismatch}, TS-only mismatches ${summary.tsOnlyMismatch}, crashes ${summary.crashes}`,
@@ -150,4 +170,5 @@ console.log(
 const byKind = {};
 for (const m of summary.mismatches) byKind[m.kind] = (byKind[m.kind] ?? 0) + 1;
 console.log(JSON.stringify(byKind));
+for (const [rule, { missing, extra }] of Object.entries(byRule).sort()) console.log(`  ${rule}: missing ${missing}, extra ${extra}`);
 process.exit(summary.mismatches.length ? 1 : 0);

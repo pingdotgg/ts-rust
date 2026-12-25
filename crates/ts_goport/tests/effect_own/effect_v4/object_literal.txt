@@ -1,0 +1,3 @@
+main.ts(6,18): warning TS377125: `Effect.match` expresses this non-effectful fold more directly than `Effect.matchEffect` with `Effect.succeed` handlers. effect(matchEffectToMatch)
+main.ts(12,3): error TS2783: 'onFailure' is specified more than once, so this usage will be overwritten.
+main.ts(15,18): warning TS377125: `Effect.match` expresses this non-effectful fold more directly than `Effect.matchEffect` with `Effect.succeed` handlers. effect(matchEffectToMatch)

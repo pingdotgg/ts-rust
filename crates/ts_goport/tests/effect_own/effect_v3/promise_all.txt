@@ -1,0 +1,1 @@
+main.ts(4,45): warning TS377198: `Promise.allSettled` starts every promise at once with no concurrency bound, and they keep running when the fiber is interrupted. Use `Effect.all(..., { mode: "either" })` with a concurrency option instead. effect(promiseAllInEffect)

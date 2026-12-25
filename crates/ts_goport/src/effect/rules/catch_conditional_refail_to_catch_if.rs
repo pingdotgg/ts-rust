@@ -32,7 +32,7 @@ fn refails_on_condition(
     if !tp.step_calls(step, 1, catch) || tp.strict_effect_type(step.input_type()).is_none() {
         return false;
     }
-    let Some(handler) = parse_returning_dispatch(step.args()[0]) else {
+    let Some(handler) = tp.parse_returning_dispatch(step.args()[0], false) else {
         return false;
     };
     let (&[parameter], &[branch]) = (&*handler.params, &*handler.dispatch.branches) else {

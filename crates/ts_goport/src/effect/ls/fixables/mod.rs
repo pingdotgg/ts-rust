@@ -95,6 +95,7 @@ pub static ALL: &[&Fixable] = &[
     &unnecessary_pipe_chain::UNNECESSARY_PIPE_CHAIN_FIX,
     &return_effect_in_gen::RETURN_EFFECT_IN_GEN_FIX,
     &effect_succeed_with_void::EFFECT_SUCCEED_WITH_VOID_FIX,
+    &effect_succeed_with_void::EFFECT_SUCCEED_WITH_UNDEFINED_FIX,
     &prefer_succeed_some_or_none::PREFER_SUCCEED_SOME_OR_NONE_FIX,
     &unnecessary_effect_gen::UNNECESSARY_EFFECT_GEN_FIX,
     &unnecessary_arrow_block::UNNECESSARY_ARROW_BLOCK_FIX,

@@ -1,0 +1,1 @@
+main.ts(5,1): warning TS377066: This code uses `Date.now()`, time access is represented through `Clock` from Effect. effect(globalDate)

@@ -23,6 +23,9 @@
 //! dir is `<case>` and the unpacked `node_modules` (absolute or relative to the
 //! cwd) is `<modules>`.
 //! A passing test deletes its dir; a failing one keeps it and names it.
+//!
+//! `own_cases` runs the cases that are not from that repo: small programs of our
+//! own, for what the rules of effect-tsgo 0.76.2 do.
 #![cfg(unix)]
 
 use std::collections::HashMap;
@@ -71,6 +74,8 @@ struct Case {
     fails: bool,
     out: String,
     pretty: Option<String>,
+    /// The output goes to this file, and nothing is compared.
+    update: Option<PathBuf>,
 }
 
 struct Suite {
@@ -210,8 +215,12 @@ struct Output {
     stdout: String,
 }
 
+/// Another compiler to run in place of `tsgo`, for `own_cases`.
+const REFERENCE: &str = "EFFECT_REFERENCE";
+
 fn tsgo(cwd: &Path, config: &str, pretty: bool) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_tsgo"))
+    let compiler = std::env::var_os(REFERENCE);
+    let output = Command::new(compiler.unwrap_or_else(|| env!("CARGO_BIN_EXE_tsgo").into()))
         .args([
             "-p",
             config,
@@ -317,6 +326,10 @@ fn check(suite: &str, name: &str, case: &Case) {
 
     let mut problems = Vec::new();
     let plain = tsgo(&cwd, &case.config, false);
+    if let Some(path) = &case.update {
+        write_file(path, &normalize(&plain.stdout));
+        return fs::remove_dir_all(&dir).expect("remove the project");
+    }
     if plain.fails != case.fails {
         problems.push(format!(
             "tsgo {}, the reference {}",
@@ -349,22 +362,73 @@ fn check(suite: &str, name: &str, case: &Case) {
     fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("remove {}: {e}", dir.display()));
 }
 
-/// Runs `text`, a program that Go has no case for, with the default rules.
-fn run_own(name: &str, text: &str, out: &str) {
-    let config = r#"{"compilerOptions":{"target":"esnext","module":"nodenext","strict":true,"noEmit":true,"skipLibCheck":true,"plugins":[{"name":"@effect/language-service"}]},"files":["main.ts"]}"#;
+/// A program that Go has no case for, with the Effect plugin and its `options`.
+fn own_case(text: &str, options: &str, out: &str) -> Case {
+    let config = format!(
+        r#"{{"compilerOptions":{{"target":"esnext","module":"nodenext","strict":true,"exactOptionalPropertyTypes":true,"noEmit":true,"skipLibCheck":true,"plugins":[{{"name":"@effect/language-service"{options}}}]}},"files":["main.ts"]}}"#
+    );
     let file = |path: &str, text: &str| (path.to_string(), text.to_string());
-    let case = Case {
+    Case {
         origin: "effect_cases.rs".to_string(),
         links: ["@standard-schema/spec", "effect"]
             .map(String::from)
             .to_vec(),
-        files: vec![file("main.ts", text), file("tsconfig.json", config)],
+        files: vec![file("main.ts", text), file("tsconfig.json", &config)],
         config: "tsconfig.json".to_string(),
         fails: !out.is_empty(),
         out: out.to_string(),
         ..Case::default()
-    };
-    check("effect_v4", name, &case);
+    }
+}
+
+/// Runs `text`, a program that Go has no case for, with the default rules.
+fn run_own(name: &str, text: &str, out: &str) {
+    check("effect_v4", name, &own_case(text, "", out));
+}
+
+/// The cases of our own, `effect_own/<suite>/<name>.ts`. The first line has the
+/// rules that the case is for: `// rules: globalJsonInEffect, globalDate`. The
+/// output in `<name>.txt` is the one of effect-tsgo 0.76.2. To write it:
+/// `EFFECT_REFERENCE=<tsc of effect-tsgo> cargo test -p ts_goport --test effect_cases own_cases`.
+#[test]
+fn own_cases() {
+    let mut failed = Vec::new();
+    for suite in ["effect_v3", "effect_v4"] {
+        let dir = Path::new(DIR).with_file_name("effect_own").join(suite);
+        let files = fs::read_dir(&dir).expect("the cases of our own");
+        let mut files: Vec<PathBuf> = files.map(|file| file.expect("a file").path()).collect();
+        files.retain(|file| file.extension().is_some_and(|extension| extension == "ts"));
+        files.sort();
+        for file in files {
+            let name = file.file_stem().expect("a name").to_string_lossy();
+            let text = fs::read_to_string(&file).expect("a case");
+            let rules = text
+                .lines()
+                .next()
+                .and_then(|line| line.strip_prefix("// rules: "));
+            let rules = rules.unwrap_or_else(|| panic!("no `// rules: ` in {}", file.display()));
+            let rules = rules
+                .split(", ")
+                .map(|rule| format!(r#""{rule}":"warning""#));
+            // The rules that are only suggestions stay hidden.
+            let options = format!(
+                r#","includeSuggestionsInTsc":false,"diagnosticSeverity":{{{}}}"#,
+                rules.collect::<Vec<_>>().join(",")
+            );
+            let out = file.with_extension("txt");
+            let mut case = own_case(&text, &options, "");
+            if std::env::var_os(REFERENCE).is_some() {
+                case.update = Some(out);
+            } else {
+                case.out = fs::read_to_string(&out).expect("the output of the case");
+                case.fails = !case.out.is_empty();
+            }
+            if std::panic::catch_unwind(|| check(suite, &name, &case)).is_err() {
+                failed.push(format!("{suite}/{name}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "failed: {}", failed.join(", "));
 }
 
 /// `schemaOpaqueInstanceMember` is for a class without a brand type. The

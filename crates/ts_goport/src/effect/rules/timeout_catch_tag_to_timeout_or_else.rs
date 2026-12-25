@@ -1,7 +1,7 @@
 // Go: internal/rules/timeout_catch_tag_to_timeout_or_else.go
 
-use super::prefer_succeed_some_or_none::is_option_none_call;
 use super::prelude::*;
+use super::result_dispatch::{catch_handler_ignores_error, catch_handler_returns_none};
 
 /// TimeoutCatchTagToTimeoutOrElse suggests using Effect.timeoutOrElse or
 /// Effect.timeoutOption when a catch only handles the timeout.
@@ -42,8 +42,8 @@ pub fn timeout_with_catch_tag(
     let handler = skip_parentheses(catch.args()[1]);
     if tag.kind() != SyntaxKind::StringLiteral
         || tag.text() != "TimeoutError"
-        || !timeout_ignores_error(tp, handler)
-        || option && !timeout_returns_none(tp, handler)
+        || !catch_handler_ignores_error(tp, handler)
+        || option && !catch_handler_returns_none(tp, handler)
     {
         return None;
     }
@@ -69,22 +69,6 @@ fn timeout_as_some(tp: &mut TypeParser<'_>, step: Step) -> bool {
             && tp.is_option_api(step.args()[0], member!("some"))
 }
 
-fn timeout_returns_none(tp: &mut TypeParser<'_>, handler: Node) -> bool {
-    let returned = lazy_expression(handler, LazyExpressionFlags::NONE);
-    let Some(flow) = tp.longest_piping_flow_at(returned, false) else {
-        return false;
-    };
-    match &*flow.transformations() {
-        [] => tp.is_effect_api(flow.subject_node(), member!("succeedNone")),
-        &[step] => {
-            is_option_none_call(tp, flow.subject_node())
-                && !step.has_type_arguments()
-                && tp.step_calls(step, 0, member!("succeed"))
-        }
-        _ => false,
-    }
-}
-
 /// Each member of the type has a `_tag` that is not `TimeoutError`.
 fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
     if error_type.is_nil() {
@@ -105,38 +89,4 @@ fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
                         Some(LiteralValue::String(text)) if text != "TimeoutError")
                 })
         })
-}
-
-/// `handler` is an arrow function that does not read its parameter.
-fn timeout_ignores_error(tp: &mut TypeParser<'_>, handler: Node) -> bool {
-    let parameters = handler.parameters();
-    if handler.kind() != SyntaxKind::ArrowFunction
-        || get_combined_modifier_flags(handler).intersects(ModifierFlags::ASYNC)
-        || !handler.type_parameters().is_empty()
-        || parameters.len() > 1
-    {
-        return false;
-    }
-    if parameters.is_empty() {
-        return true;
-    }
-    if !is_plain_parameter(parameters.at(0)) {
-        return false;
-    }
-    let symbol = tp.get_symbol_at_location(parameters.at(0).name());
-    symbol.is_some()
-        && !uses_parameter(tp, symbol, handler.body())
-        && !uses_parameter(tp, symbol, handler.type_())
-}
-
-fn uses_parameter(tp: &mut TypeParser<'_>, symbol: SymbolId, node: Node) -> bool {
-    match node.kind() {
-        SyntaxKind::ShorthandPropertyAssignment
-            if tp.checker.get_shorthand_assignment_value_symbol(node) == symbol =>
-        {
-            true
-        }
-        SyntaxKind::Identifier if tp.get_symbol_at_location(node) == symbol => true,
-        _ => node.is_some() && node.for_each_child(|child| uses_parameter(tp, symbol, child)),
-    }
 }

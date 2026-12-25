@@ -74,7 +74,7 @@ fn check_usage(
         }
     }
     let symbols = [
-        ctx.tp.checker.get_symbol_at_location_exported(node),
+        ctx.tp.get_symbol_at_location(node),
         ctx.tp.reference_symbol_at_node(node),
     ];
     if !symbols

@@ -8,6 +8,10 @@ history; its HEAD is not the tag, so read files with
 `git show 47cb1ed7:<path>` or from a checkout at the tag). Go package
 `internal/X` becomes `crate::effect::X`.
 
+The rules and the type parser move to `@effect/tsgo@0.76.2`
+(`5902600c2d7c690d3f5ff095236a9639d0bc93ce`), whose TypeScript is our own pin.
+See "The move to 0.76.2".
+
 The port gives the same diagnostics as Go: the same text, order and place,
 and the same quick fixes and refactors. It asks the checker for the same types
 in the same order where that can change an output. It does not copy the Go code
@@ -88,6 +92,32 @@ and "Types" sections and follow them. This file adds the Effect rules.
 - `leakingRequirements` names one service. When a requirement is `any`, Go
   names another one from run to run, because it goes over a map. The port
   names the first one.
+
+## The move to 0.76.2
+
+The rules that T3 Code has on follow 0.76.2, in lint mode and in tsc mode. The
+language service (`ls/`) and the API stability rules stay at 0.51.1, and
+`etscore::EFFECT_VERSION` says so in build info.
+
+- The messages are the ones of 0.76.2, for all of its rules
+  (`data/effect/README.md`).
+- 13 of its rules are not here: `rules/mod.rs` names them at `ALL`.
+- A rule with `Check::NotPorted` is in `ALL` and finds nothing yet.
+  `Rule::is_ported()` is false for it. A caller that gets the names of rules from
+  a user must fail for such a rule.
+- `get_symbol_at_location` is nil for `x.a` in `delete x.a`, as in Go: see "TS2790
+  with the stability rules".
+- `effectSucceedWithVoid` and `effectSucceedWithUndefined` have a code fix for
+  `Effect.succeed(undefined)`, and none for a step of a `pipe`. The other new
+  rules have no code fix.
+
+To compare with the reference: its npm package has the Go compiler for our
+TypeScript pin (`@effect/tsgo-linux-x64`, `artifacts/typescript/<version>/tsc`).
+`scripts/effect/reference-cases.mjs --rules a,b` compares the messages of single
+rules in all cases of Effect-TS/tsgo. Our own cases are in
+`tests/effect_own/<suite>/<name>.ts` (`own_cases` in `tests/effect_cases.rs`
+writes the outputs with the reference), and `tests/effect_syntax.rs` asks the
+type parser directly.
 
 ## Go shim -> Rust
 
@@ -277,32 +307,15 @@ the 3 rules on, `--pretty false` and `--pretty true`), and the fixtures
 
 ### TS2790 with the stability rules
 
-With `unstableApiUsage` or `experimentalApiUsage` on (the default), a
-`delete` of a property that an index signature gives, under
-`exactOptionalPropertyTypes`, gets TS2790 ("The operand of a 'delete'
-operator must be optional"). effect-tsgo 0.51.1 prints it too, and plain
-TypeScript-Go does not. On T3 Code `apps/server` these are the 14 TS2790
-lines (`delete process.env.X`). The cause, in rule order:
+effect-tsgo 0.51.1, and the port of it, printed TS2790 ("The operand of a
+'delete' operator must be optional") for `delete env.X` of an index signature
+under `exactOptionalPropertyTypes`, when a stability rule was on. T3 Code
+`apps/server` had 14 of them. TypeScript-Go keeps the symbol of a name that
+someone asks for (`getSymbolOfNameOrPropertyAccessExpression`), and a later check
+of the `delete` expression, which `floatingEffect` asks for, reads it as a
+property that is not optional.
 
-1. The two usage rules come before `floatingEffect` in Go `rules.All`
-   (`internal/rules/rules.go:11-14`). They call `GetSymbolAtLocation` on each
-   identifier (`stability_api_usage.go:91`).
-2. On the name of `env.X`, TypeScript-Go
-   `getSymbolOfNameOrPropertyAccessExpression` (pinned
-   `internal/checker/checker.go:32422-32431`) stores the synthetic index
-   symbol of `getApplicableIndexSymbol` (`checker.go:32639`: flags
-   `Property`, not `Optional`) as the access's `resolvedSymbol`.
-3. `floatingEffect` calls `GetTypeAtLocation` on the expression of each
-   expression statement (`floating_effect.go:109`). For `delete env.X` this
-   runs `checkExpression` again (`getTypeOfExpression`, `checker.go:7539`).
-   `checkDeleteExpression` (`checker.go:11040`) now finds the index symbol,
-   and `checkDeleteExpressionMustBeOptional` (`checker.go:11061`) reports
-   TS2790: with `exactOptionalPropertyTypes` only the `Optional` flag counts.
-
-The first check of the file found no symbol there, so plain TypeScript-Go and
-a run with the two rules off report nothing. The port makes the same calls in
-the same order (`rules/stability_api_usage.rs`, `rules/floating_effect.rs`),
-so it prints the same lines. A small case: `declare const env: { [key:
-string]: string | undefined }; delete env.FOO;` with `strict`,
-`exactOptionalPropertyTypes` and the plugin. `scripts/effect/t3-rules-off.sh`
-runs T3 Code with the rules on and off against effect-tsgo 0.51.1.
+Since 0.76.2 `GetSymbolAtLocation` of the type parser gives nil for the operand of
+`delete`, so nothing keeps this symbol and nothing is reported. The port does the
+same (`typeparser/helpers.rs`). Always ask the type parser and not the checker for
+the symbol of a node.

@@ -1,6 +1,6 @@
 // Go: internal/rules/abort_controller_in_effect.go, crypto_random_uuid.go,
-// global_console.go, global_date.go, global_fetch.go, global_random.go,
-// global_timers.go, new_promise.go, process_env.go
+// global_console.go, global_date.go, global_fetch.go, global_json.go,
+// global_random.go, global_timers.go, new_promise.go, process_env.go
 
 use super::prelude::*;
 
@@ -74,7 +74,7 @@ pub static ABORT_CONTROLLER_IN_EFFECT: Rule = Rule {
 static RANDOM_UUID: &[Global] = &[global(
     CALL,
     ["crypto", "randomUUID"],
-    [diag::This_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomUUID, diag::This_Effect_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomUUIDInEffect],
+    [diag::This_code_uses_crypto_randomUUID_prefer_SecureRandom_from_effect_Slashcrypto_instead_effect_cryptoRandomUUID, diag::This_Effect_code_uses_crypto_randomUUID_prefer_SecureRandom_from_effect_Slashcrypto_instead_effect_cryptoRandomUUIDInEffect],
     &[],
 )];
 
@@ -144,6 +144,28 @@ pub static GLOBAL_FETCH: Rule = rule("globalFetch", &[377061], |ctx| {
 
 pub static GLOBAL_FETCH_IN_EFFECT: Rule = rule("globalFetchInEffect", &[377063], |ctx| {
     report_fetch(ctx, Code::InEffect)
+});
+
+const fn json(args: &'static [&'static str]) -> Global {
+    global(CALL, ["JSON", args[0]], [diag::This_Effect_code_uses_JSON_0_which_throws_instead_of_failing_with_a_typed_error_1_effect_globalJsonInEffect; 2], args)
+}
+
+static JSON: &[Global] = &[
+    json(&["parse", JSON_ADVICE]),
+    json(&["stringify", JSON_ADVICE]),
+];
+static JSON_V3: &[Global] = &[
+    json(&["parse", JSON_ADVICE_V3]),
+    json(&["stringify", JSON_ADVICE_V3]),
+];
+
+const JSON_ADVICE: &str = "Use `Schema.fromJsonString(Schema.Unknown)` for unknown shapes, `Schema.fromJsonString(schema)` for known ones, or `Schema.toCodecJson(schema)` when working with JSON values instead of strings.";
+const JSON_ADVICE_V3: &str = "Use `Schema.parseJson(Schema.Unknown)` for unknown shapes or `Schema.parseJson(schema)` for known ones.";
+
+// PORT: no `globalJson` (377156), the rule for code outside of Effect.
+pub static GLOBAL_JSON_IN_EFFECT: Rule = rule("globalJsonInEffect", &[377157], |ctx| {
+    let is_v3 = ctx.tp.supported_effect_version() == EffectMajorVersion::V3;
+    report(ctx, if is_v3 { JSON_V3 } else { JSON }, Code::InEffect);
 });
 
 static RANDOM: &[Global] =
