@@ -1,0 +1,115 @@
+Programs with other options than those of T3 Code, and what a checker does with a config that has an error.
+A place `@name` is the folder packages/shared/lint-seeds-name, with a tsconfig.json of its own.
+
+//// file packages/shared/lint-seeds-isolated/tsconfig.json
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "types": [], "isolatedModules": true, "verbatimModuleSyntax": false, "erasableSyntaxOnly": false },
+  "include": ["*.ts"]
+}
+//// program-isolated any @isolated
+export interface Row {
+  readonly id: string;
+}
+export const id = "a";
+declare const enum Kind {
+  A = 1,
+}
+export const kind = Kind.A;
+//// program-isolated any @isolated
+import { Row, id } from "./program-isolated.any1.ts";
+export { Row, id };
+import { Row as Other } from "./program-isolated.any1.ts";
+export const other: Other = { id: 1 };
+export enum Size {
+  Small = id.length,
+  Large,
+}
+
+//// file packages/shared/lint-seeds-declarations/tsconfig.json
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "types": [], "composite": true, "declaration": true, "erasableSyntaxOnly": false },
+  "include": ["*.ts"]
+}
+//// program-declarations any @declarations
+export const Box = class {
+  private a = 1;
+  protected b = this.a;
+};
+export const wrong: string = 1;
+Effect.log("floating");
+export default function () {
+  return class {
+    private c = 1;
+    d = this.c;
+  };
+}
+
+//// file packages/shared/lint-seeds-loose/tsconfig.json
+{ "compilerOptions": { "strict": false, "module": "Preserve", "noEmit": true, "types": [], "skipLibCheck": true }, "include": ["*.ts"] }
+//// program-loose any @loose
+declare const user: { name: string };
+export const { name = "none" } = user;
+export const any = (value) => value.a;
+export const now = Effect.sync(() => Date.now());
+let none = null;
+none = 1;
+export const text: string = undefined;
+Effect.log("floating");
+
+//// file packages/shared/lint-seeds-option/tsconfig.json
+{ "compilerOptions": { "strict": true, "nope": true, "target": "ES1" }, "include": ["*.ts"] }
+//// program-option any @option
+export const notChecked: string = 1;
+
+//// file packages/shared/lint-seeds-mix/tsconfig.json
+{ "compilerOptions": { "strict": true, "module": "ESNext", "moduleResolution": "NodeNext", "resolveJsonModule": true, "types": [] }, "include": ["*.ts"] }
+//// program-mix any @mix
+export const notChecked: string = 1;
+
+//// file packages/shared/lint-seeds-nolib/tsconfig.json
+{ "compilerOptions": { "strict": true, "noLib": true, "types": [], "noEmit": true }, "include": ["*.ts"] }
+//// program-nolib any @nolib
+export const wrong: string = 1;
+
+//// file packages/shared/lint-seeds-json/tsconfig.json
+{ "compilerOptions": { "strict": true, }, "include": [
+//// program-json any @json
+export const maybe = (value) => value;
+export const wrong: string = 1;
+Effect.log("floating");
+
+//// file packages/shared/lint-seeds-files/tsconfig.json
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "types": [] },
+  "files": ["program-files.any1.ts"]
+}
+//// program-files any @files
+import { fromImport } from "./program-files.any2.ts";
+export const text: number = fromImport;
+//// program-files any @files
+// Only imported by the program of the folder, so it goes to the inferred program: no `strict`, other options.
+export const fromImport = "a";
+export const implicit = (value) => value;
+export const nullable: string = null;
+
+//// file packages/shared/lint-seeds-scripts/tsconfig.json
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "types": [], "moduleDetection": "auto", "module": "Preserve", "moduleResolution": "Bundler" },
+  "include": ["*.ts"]
+}
+//// program-scripts any @scripts
+// No import and no export: a global script. The next file sees `shared`, and `twice` is in both.
+const shared = 1;
+const twice = 1;
+interface Window {
+  readonly seed: string;
+}
+//// program-scripts any @scripts
+const twice = 2;
+const wrong: string = shared;
+declare const other: Window;
+other.seed = "a";

@@ -1,0 +1,636 @@
+Rules about catch, match and fail.
+
+//// catch-all-tag-dispatch-to-catch-tag bad server
+class SessionGone extends Schema.TaggedError<SessionGone>()("SessionGone", { id: Schema.String }) {}
+class SessionBusy extends Schema.TaggedError<SessionBusy>()("SessionBusy", {}) {}
+class Denied extends Schema.TaggedError<Denied>()("Denied", {}) {}
+declare const open: Effect.Effect<string, SessionGone | SessionBusy | Denied>;
+export const bySwitch = open.pipe(
+  Effect.catch((error) => {
+    switch (error._tag) {
+      case "SessionGone":
+        return Effect.succeed(`gone ${error.id}`);
+      case "SessionBusy":
+        return Effect.succeed("busy");
+      default:
+        return Effect.fail(error);
+    }
+  }),
+);
+//// catch-all-tag-dispatch-to-catch-tag bad client
+class Offline extends Schema.TaggedError<Offline>()("Offline", {}) {}
+class Stale extends Schema.TaggedError<Stale>()("Stale", { age: Schema.Number }) {}
+declare const load: Effect.Effect<number, Offline | Stale>;
+export const byIf = Effect.catch(load, (error) => {
+  if (error._tag === "Stale") return Effect.succeed(error.age);
+  return Effect.fail(error);
+});
+export const byConditional = load.pipe(
+  Effect.catch((error) => (error._tag === "Offline" ? Effect.succeed(0) : Effect.fail(error))),
+);
+//// catch-all-tag-dispatch-to-catch-tag ok server
+class Offline extends Schema.TaggedError<Offline>()("Offline", {}) {}
+class Stale extends Schema.TaggedError<Stale>()("Stale", { age: Schema.Number }) {}
+class Gone extends Schema.TaggedError<Gone>()("Gone", {}) {}
+declare const load: Effect.Effect<number, Offline | Stale>;
+// The other tags get a new error, so catchTag is not the same.
+export const other = load.pipe(
+  Effect.catch((error) => (error._tag === "Offline" ? Effect.succeed(0) : Effect.fail(new Gone()))),
+);
+
+//// catch-all-to-map-error bad server
+class Wrapped extends Schema.TaggedError<Wrapped>()("Wrapped", { reason: Schema.String }) {}
+declare const read: Effect.Effect<string, string>;
+export const wrapped = read.pipe(Effect.catch((reason) => Effect.fail(new Wrapped({ reason }))));
+//// catch-all-to-map-error bad shared
+import { pipe } from "effect/Function";
+declare const read: Effect.Effect<string, { readonly code: number }>;
+export const code = Effect.catch(read, (error) => {
+  return Effect.fail(error.code);
+});
+export const label = pipe(
+  read,
+  Effect.catch((error) => Effect.fail(`code ${error.code}`)),
+);
+//// catch-all-to-map-error ok server
+declare const read: Effect.Effect<string, string>;
+declare const report: (reason: string) => Effect.Effect<void>;
+export const reported = read.pipe(
+  Effect.catch((reason) => report(reason).pipe(Effect.andThen(Effect.fail(`failed: ${reason}`)))),
+);
+
+//// catch-chain-to-first-success-of bad server
+declare const fromCache: Effect.Effect<string, string>;
+declare const fromDisk: Effect.Effect<string, string>;
+declare const fromNetwork: Effect.Effect<string, string>;
+export const first = fromCache.pipe(
+  Effect.catch(() => fromDisk),
+  Effect.catch(() => fromNetwork),
+);
+//// catch-chain-to-first-success-of bad client
+declare const primary: Effect.Effect<number, "down">;
+declare const relay: (region: string) => Effect.Effect<number, "down">;
+export const first = primary.pipe(
+  Effect.catch(() => relay("eu")),
+  Effect.catch(() => relay("us")),
+  Effect.catch(() => relay("ap")),
+  Effect.map((port) => port + 1),
+);
+//// catch-chain-to-first-success-of ok server
+declare const fromCache: Effect.Effect<string, string>;
+declare const fromDisk: Effect.Effect<string, string>;
+declare const fromNetwork: (why: string) => Effect.Effect<string, string>;
+export const usesTheError = fromCache.pipe(
+  Effect.catch(() => fromDisk),
+  Effect.catch((why) => fromNetwork(why)),
+);
+
+//// catch-conditional-refail-to-catch-if bad server
+class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+class Broken extends Schema.TaggedError<Broken>()("Broken", { status: Schema.Number }) {}
+declare const load: Effect.Effect<string, Missing | Broken>;
+export const byClass = load.pipe(
+  Effect.catch((error) => (error instanceof Missing ? Effect.succeed("none") : Effect.fail(error))),
+);
+//// catch-conditional-refail-to-catch-if bad client
+declare const send: Effect.Effect<string, { readonly status: number }>;
+export const byBlock = Effect.catch(send, (error) => {
+  if (error.status === 404) {
+    return Effect.succeed("none");
+  }
+  return Effect.fail(error);
+});
+export const byCause = send.pipe(
+  Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.succeed("stopped") : Effect.failCause(cause))),
+);
+//// catch-conditional-refail-to-catch-if ok server
+declare const send: Effect.Effect<string, { readonly status: number }>;
+export const bothRecover = send.pipe(
+  Effect.catch((error) => (error.status === 404 ? Effect.succeed("none") : Effect.succeed(`status ${error.status}`))),
+);
+
+//// catch-die-to-or-die bad server
+declare const migrate: Effect.Effect<void, { readonly step: number }>;
+export const started = migrate.pipe(Effect.catch((error) => Effect.die(error)));
+//// catch-die-to-or-die bad shared
+import { pipe } from "effect/Function";
+declare const parse: Effect.Effect<number, string>;
+export const direct = Effect.catch(parse, Effect.die);
+export const inPipe = pipe(
+  parse,
+  Effect.catch(Effect.die),
+);
+//// catch-die-to-or-die ok server
+declare const migrate: Effect.Effect<void, { readonly step: number }>;
+export const started = migrate.pipe(Effect.catch((error) => Effect.die(`step ${error.step}`)));
+
+//// catch-if-tag-to-catch-tag bad server
+class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+class Broken extends Schema.TaggedError<Broken>()("Broken", {}) {}
+declare const load: Effect.Effect<string, Missing | Broken>;
+export const byTag = load.pipe(
+  Effect.catchIf(
+    (error) => error._tag === "Missing",
+    () => Effect.succeed("none"),
+  ),
+);
+//// catch-if-tag-to-catch-tag bad client
+class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+class Broken extends Schema.TaggedError<Broken>()("Broken", {}) {}
+declare const load: Effect.Effect<string, Missing | Broken>;
+export const byGuard = load.pipe(Effect.catchIf(Predicate.isTagged("Broken"), () => Effect.succeed("broken")));
+export const swapped = Effect.catchIf(
+  load,
+  (error) => "Missing" === error._tag,
+  () => Effect.succeed("none"),
+);
+//// catch-if-tag-to-catch-tag ok server
+class Missing extends Schema.TaggedError<Missing>()("Missing", { retry: Schema.Boolean }) {}
+class Broken extends Schema.TaggedError<Broken>()("Broken", {}) {}
+declare const load: Effect.Effect<string, Missing | Broken>;
+export const more = load.pipe(
+  Effect.catchIf(
+    (error) => error._tag === "Missing" && error.retry,
+    () => Effect.succeed("again"),
+  ),
+);
+
+//// catch-refail-to-tap-error bad server
+declare const save: Effect.Effect<void, string>;
+declare const undo: Effect.Effect<void>;
+export const saved = save.pipe(Effect.catch((error) => undo.pipe(Effect.andThen(Effect.fail(error)))));
+//// catch-refail-to-tap-error bad client
+declare const save: Effect.Effect<void, string>;
+declare const report: (reason: string) => Effect.Effect<void>;
+export const zeroArguments = save.pipe(
+  Effect.catch((error) => report(error).pipe(Effect.andThen(() => Effect.fail(error)))),
+);
+export const flatMapped = Effect.catch(save, (error) => Effect.flatMap(report(error), () => Effect.fail(error)));
+//// catch-refail-to-tap-error ok server
+declare const save: Effect.Effect<void, string>;
+declare const undo: Effect.Effect<void>;
+export const another = save.pipe(Effect.catch((error) => undo.pipe(Effect.andThen(Effect.fail(`undone: ${error}`)))));
+
+//// catch-tag-to-catch-reason bad server
+class Limit extends Schema.TaggedError<Limit>()("Limit", { wait: Schema.Number }) {}
+class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}
+class ModelError extends Schema.TaggedError<ModelError>()("ModelError", { reason: Schema.Union([Limit, Refused]) }) {}
+declare const ask: Effect.Effect<string, ModelError>;
+export const byIf = ask.pipe(
+  Effect.catchTag("ModelError", (error) => {
+    if (error.reason._tag === "Limit") return Effect.succeed("later");
+    return Effect.fail(error);
+  }),
+);
+//// catch-tag-to-catch-reason bad client
+class Limit {
+  readonly _tag = "Limit";
+}
+class Refused {
+  readonly _tag = "Refused";
+}
+class Unknown {
+  readonly _tag = "Unknown";
+}
+class ModelError {
+  readonly _tag = "ModelError";
+  declare readonly reason: Limit | Refused | Unknown;
+}
+declare const ask: Effect.Effect<string, ModelError>;
+export const bySwitch = ask.pipe(
+  Effect.catchTag("ModelError", (error) => {
+    switch (error.reason._tag) {
+      case "Limit":
+        return Effect.succeed("later");
+      case "Refused":
+        return Effect.succeed("no");
+      default:
+        return Effect.fail(error);
+    }
+  }),
+);
+export const byTags = Effect.catchTags(ask, {
+  ModelError: (error) => (error.reason._tag === "Limit" ? Effect.succeed("later") : Effect.fail(error)),
+});
+export const dataFirst = Effect.catchTag(ask, "ModelError", (error) =>
+  error.reason._tag === "Limit" ? Effect.succeed("later") : Effect.fail(error),
+);
+//// catch-tag-to-catch-reason ok server
+class Limit {
+  readonly _tag = "Limit";
+}
+class Refused {
+  readonly _tag = "Refused";
+}
+class ModelError {
+  readonly _tag = "ModelError";
+  declare readonly reason: Limit | Refused;
+}
+declare const ask: Effect.Effect<string, ModelError>;
+export const all = ask.pipe(
+  Effect.catchTag("ModelError", (error) =>
+    error.reason._tag === "Limit" ? Effect.succeed("later") : Effect.succeed("no"),
+  ),
+);
+
+//// catch-to-ignore bad server
+declare const flush: Effect.Effect<void, string>;
+export const quiet = flush.pipe(Effect.catch(() => Effect.void));
+//// catch-to-ignore bad web
+declare const flush: Effect.Effect<void, string>;
+export const quiet = Effect.catch(flush, () => Effect.void);
+export const quietCause = flush.pipe(Effect.catchCause((_cause) => Effect.void));
+//// catch-to-ignore ok server
+// The success is a number, so ignore would change the type.
+declare const count: Effect.Effect<number, string>;
+export const quiet = count.pipe(Effect.catch(() => Effect.void));
+
+//// catch-to-or-else-succeed bad server
+declare const port: Effect.Effect<number, string>;
+export const withDefault = port.pipe(Effect.catch(() => Effect.succeed(3773)));
+//// catch-to-or-else-succeed bad shared
+import { pipe } from "effect/Function";
+declare const names: Effect.Effect<ReadonlyArray<string>, string>;
+export const dataFirst = Effect.catch(names, () => {
+  return Effect.succeed(["main"]);
+});
+export const inPipe = pipe(
+  names,
+  Effect.map((all) => all.length),
+  Effect.catch(() => Effect.succeed(0)),
+);
+//// catch-to-or-else-succeed ok server
+declare const port: Effect.Effect<number, string>;
+declare const pick: Effect.Effect<number>;
+export const withDefault = port.pipe(Effect.catch(() => pick));
+
+//// catch-unfailable-effect bad server
+declare const now: Effect.Effect<number>;
+declare const fallback: Effect.Effect<number>;
+export const caught = now.pipe(Effect.catch(() => fallback));
+//// catch-unfailable-effect bad client
+declare const now: Effect.Effect<number>;
+export const mapped = now.pipe(
+  Effect.map((ms) => ms / 1000),
+  Effect.mapError((error) => ({ error })),
+);
+export const matched = now.pipe(Effect.catchIf(Predicate.isString, () => Effect.succeed(1)));
+export const dataFirst = Effect.catch(now, () => Effect.sync(() => 1 + 1));
+//// catch-unfailable-effect ok server
+declare const now: Effect.Effect<number, "clock">;
+declare const fallback: Effect.Effect<number>;
+export const caught = now.pipe(Effect.catch(() => fallback));
+
+//// effect-in-failure bad server
+declare const read: () => string;
+export const logged = Effect.try({ try: () => read(), catch: (error) => Effect.logError(error) });
+//// effect-in-failure bad client
+declare const report: (reason: string) => Effect.Effect<void>;
+declare const send: Effect.Effect<number, string>;
+export const direct = Effect.fail(report("lost"));
+export const mapped = send.pipe(Effect.mapError((reason) => report(reason)));
+//// effect-in-failure ok server
+declare const report: (reason: string) => Effect.Effect<void>;
+declare const send: Effect.Effect<number, string>;
+export const tapped = send.pipe(Effect.tapError((reason) => report(reason)));
+
+//// effect-try-without-catch bad server
+declare const read: () => string;
+export const text = Effect.try(() => read());
+//// effect-try-without-catch bad web
+declare const ask: (signal: AbortSignal) => Promise<string>;
+export const answer = Effect.tryPromise((signal) => ask(signal));
+export const shout = Effect.tryPromise(() => Promise.resolve("a")).pipe(Effect.map((text) => text.toUpperCase()));
+export const named = Effect.tryPromise(ask);
+//// effect-try-without-catch ok server
+class ReadFailed extends Schema.TaggedError<ReadFailed>()("ReadFailed", { cause: Schema.Defect() }) {}
+declare const read: () => string;
+export const text = Effect.try({ try: () => read(), catch: (cause) => new ReadFailed({ cause }) });
+
+//// fail-cause-to-constructor bad server
+export const crashed = Effect.failCause(Cause.die("the queue is closed"));
+//// fail-cause-to-constructor bad shared
+export const failed = Effect.failCause(Cause.fail("empty"));
+export const lazyFail = Effect.failCauseSync(() => Cause.fail({ at: 1 }));
+export const lazyDie = Effect.failCauseSync(() => {
+  return Cause.die("late");
+});
+//// fail-cause-to-constructor ok server
+declare const cause: Cause.Cause<string>;
+export const both = Effect.failCause(Cause.combine(Cause.fail("a"), Cause.die("b")));
+export const passed = Effect.failCause(cause);
+
+//// global-error-in-effect-catch bad server
+declare const read: () => Promise<string>;
+export const text = Effect.tryPromise({ try: () => read(), catch: (cause) => new Error("read failed", { cause }) });
+//// global-error-in-effect-catch bad web
+declare const parse: () => number;
+const toError = (cause: unknown): Error => new Error(String(cause));
+export const number = Effect.try({ try: parse, catch: toError });
+export const block = Effect.try({
+  try: () => parse() + 1,
+  catch(cause) {
+    return new globalThis.Error(String(cause));
+  },
+});
+//// global-error-in-effect-catch ok server
+class ReadFailed extends Schema.TaggedError<ReadFailed>()("ReadFailed", { cause: Schema.Defect() }) {}
+declare const read: () => Promise<string>;
+export const text = Effect.tryPromise({ try: () => read(), catch: (cause) => new ReadFailed({ cause }) });
+
+//// global-error-in-effect-failure bad server
+export const full = Effect.fail(new Error("the disk is full"));
+//// global-error-in-effect-failure bad client
+declare const send: Effect.Effect<number, string>;
+declare const known: Error;
+export const mapped = send.pipe(Effect.mapError((reason) => new Error(reason)));
+export const inGen = Effect.gen(function* () {
+  const sent = yield* send;
+  if (sent > 10) return yield* Effect.fail(known);
+  return sent;
+});
+//// global-error-in-effect-failure ok server
+class DiskFull extends Schema.TaggedError<DiskFull>()("DiskFull", {}) {}
+export const full = Effect.gen(function* () {
+  yield* Effect.log("full");
+  return yield* new DiskFull();
+});
+export const defect = Effect.die(new Error("a defect is not a typed failure"));
+
+//// match-boolean-to-is-success bad server
+declare const ping: Effect.Effect<number, string>;
+export const alive = Effect.match(ping, { onFailure: () => false, onSuccess: () => true });
+//// match-boolean-to-is-success bad client
+declare const ping: Effect.Effect<number, string>;
+export const dead = ping.pipe(Effect.match({ onSuccess: () => false, onFailure: () => true }));
+export const eager = ping.pipe(
+  Effect.matchEager({
+    onFailure: () => false,
+    onSuccess: () => {
+      return true;
+    },
+  }),
+);
+//// match-boolean-to-is-success ok server
+declare const ping: Effect.Effect<number, string>;
+export const fast = Effect.match(ping, { onFailure: () => false, onSuccess: (ms) => ms < 100 });
+export const same = Effect.match(ping, { onFailure: () => true, onSuccess: () => true });
+
+//// match-effect-to-map-both bad server
+declare const ping: Effect.Effect<number, string>;
+export const both = ping.pipe(
+  Effect.matchEffect({
+    onFailure: (reason) => Effect.fail(reason.length),
+    onSuccess: (ms) => Effect.succeed(ms * 2),
+  }),
+);
+//// match-effect-to-map-both bad shared
+declare const ping: Effect.Effect<number, string>;
+export const both = Effect.matchEffect(ping, {
+  onSuccess: (ms) => {
+    return Effect.succeed(`${ms} ms`);
+  },
+  onFailure: (reason) => Effect.fail({ reason }),
+});
+//// match-effect-to-map-both ok server
+declare const ping: Effect.Effect<number, string>;
+declare const report: (ms: number) => Effect.Effect<number>;
+export const both = ping.pipe(
+  Effect.matchEffect({
+    onFailure: (reason) => Effect.fail(reason.length),
+    onSuccess: (ms) => report(ms),
+  }),
+);
+
+//// match-effect-to-match bad server
+declare const ping: Effect.Effect<number, string>;
+export const text = ping.pipe(
+  Effect.matchEffect({
+    onFailure: (reason) => Effect.succeed(`failed: ${reason}`),
+    onSuccess: (ms) => Effect.succeed(`${ms} ms`),
+  }),
+);
+//// match-effect-to-match bad client
+declare const ping: Effect.Effect<number, string>;
+export const text = Effect.matchEffect(ping, {
+  onFailure: (reason) => Effect.succeed(reason.length),
+  onSuccess: (ms) => Effect.succeed(ms),
+});
+export const cause = Effect.matchCauseEffect(ping, {
+  onFailure: (why) => Effect.succeed(Cause.pretty(why)),
+  onSuccess: (ms) => Effect.succeed(`${ms}`),
+});
+//// match-effect-to-match ok server
+declare const ping: Effect.Effect<number, string>;
+declare const report: (reason: string) => Effect.Effect<string>;
+export const text = ping.pipe(
+  Effect.matchEffect({ onFailure: report, onSuccess: (ms) => Effect.succeed(`${ms} ms`) }),
+);
+
+//// match-to-result-or-option bad server
+declare const ping: Effect.Effect<number, string>;
+export const asResult = Effect.match(ping, {
+  onFailure: (reason) => Result.fail(reason),
+  onSuccess: (ms) => Result.succeed(ms),
+});
+//// match-to-result-or-option bad client
+declare const ping: Effect.Effect<number, string>;
+export const asOption = ping.pipe(Effect.match({ onFailure: () => Option.none(), onSuccess: Option.some }));
+export const inTwoSteps = ping.pipe(
+  Effect.map(Option.some),
+  Effect.catch(() => Effect.succeed(Option.none())),
+);
+//// match-to-result-or-option ok server
+declare const ping: Effect.Effect<number, string>;
+export const changed = Effect.match(ping, {
+  onFailure: (reason) => Result.fail(reason.length),
+  onSuccess: (ms) => Result.succeed(ms),
+});
+
+//// map-some-catch-no-such-element bad server
+declare const users: ReadonlyMap<string, { readonly name: string }>;
+export const find = (id: string) =>
+  Effect.fromNullishOr(users.get(id)).pipe(
+    Effect.map(Option.some),
+    Effect.catchTag("NoSuchElementError", () => Effect.succeed(Option.none())),
+  );
+//// map-some-catch-no-such-element bad shared
+declare const first: Effect.Effect<number, Cause.NoSuchElementError>;
+export const explicit = first.pipe(
+  Effect.map((value) => Option.some(value)),
+  Effect.catchTag("NoSuchElementError", () => Effect.succeedNone),
+);
+export const asSome = first.pipe(
+  Effect.asSome,
+  Effect.catchTag("NoSuchElementError", () => Effect.succeed(Option.none())),
+);
+//// map-some-catch-no-such-element ok server
+declare const first: Effect.Effect<number, Cause.NoSuchElementError>;
+export const withDefault = first.pipe(
+  Effect.map(Option.some),
+  Effect.catchTag("NoSuchElementError", () => Effect.succeed(Option.some(0))),
+);
+
+//// multiple-catch-tag bad server
+class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+class Denied extends Schema.TaggedError<Denied>()("Denied", {}) {}
+declare const load: Effect.Effect<string, Missing | Denied>;
+declare const guest: Effect.Effect<string>;
+export const two = load.pipe(
+  Effect.catchTag("Missing", () => guest),
+  Effect.catchTag("Denied", () => guest),
+);
+//// multiple-catch-tag bad client
+import { pipe } from "effect/Function";
+class Missing extends Schema.TaggedError<Missing>()("Missing", { id: Schema.String }) {}
+class Denied extends Schema.TaggedError<Denied>()("Denied", {}) {}
+class Late extends Schema.TaggedError<Late>()("Late", {}) {}
+declare const load: Effect.Effect<string, Missing | Denied | Late>;
+export const three = pipe(
+  load,
+  Effect.catchTag("Missing", (error) => Effect.succeed(error.id)),
+  Effect.catchTag("Denied", () => Effect.succeed("no")),
+  Effect.catchTag("Late", () => Effect.succeed("late")),
+);
+//// multiple-catch-tag ok server
+class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+class Denied extends Schema.TaggedError<Denied>()("Denied", {}) {}
+declare const load: Effect.Effect<string, Missing | Denied>;
+// The first handler fails with the tag of the second one: one catchTags would not catch it.
+export const order = load.pipe(
+  Effect.catchTag("Missing", () => Effect.fail(new Denied())),
+  Effect.catchTag("Denied", () => Effect.succeed("no")),
+);
+
+//// on-exit-failure-to-on-error bad server
+declare const run: Effect.Effect<number, string>;
+export const watched = run.pipe(
+  Effect.onExit((exit) => (Exit.isFailure(exit) ? Effect.logError("failed", exit.cause) : Effect.void)),
+);
+//// on-exit-failure-to-on-error bad client
+declare const run: Effect.Effect<number, string>;
+declare const report: (cause: Cause.Cause<string>) => Effect.Effect<void>;
+export const dataFirst = Effect.onExit(run, (exit) => (Exit.isSuccess(exit) ? Effect.void : report(exit.cause)));
+export const matched = run.pipe(
+  Effect.onExit(Exit.match({ onFailure: (cause) => report(cause), onSuccess: () => Effect.void })),
+);
+//// on-exit-failure-to-on-error ok server
+declare const run: Effect.Effect<number, string>;
+export const both = run.pipe(
+  Effect.onExit((exit) => (Exit.isFailure(exit) ? Effect.logError("failed") : Effect.log("done"))),
+);
+
+//// option-match-to-from-option bad server
+declare const user: Option.Option<string>;
+export const found = Option.match(user, {
+  onNone: () => Effect.fail("no user" as const),
+  onSome: (name) => Effect.succeed(name),
+});
+//// option-match-to-from-option bad shared
+declare const user: Option.Option<string>;
+export const curried = user.pipe(Option.match({ onNone: () => Effect.fail("none"), onSome: Effect.succeed }));
+export const byGuard = Option.isSome(user) ? Effect.succeed(user.value) : Effect.fail("none");
+export const byNone = Option.isNone(user) ? Effect.fail("none") : Effect.succeed(user.value);
+//// option-match-to-from-option ok server
+declare const user: Option.Option<string>;
+export const changed = Option.match(user, {
+  onNone: () => Effect.fail("none"),
+  onSome: (name) => Effect.succeed(name.length),
+});
+
+//// result-match-to-from-result bad server
+declare const port: Result.Result<number, string>;
+export const checked = Result.match(port, {
+  onFailure: (reason) => Effect.fail(reason),
+  onSuccess: (value) => Effect.succeed(value),
+});
+//// result-match-to-from-result bad shared
+declare const port: Result.Result<number, string>;
+export const curried = port.pipe(Result.match({ onFailure: Effect.fail, onSuccess: Effect.succeed }));
+export const byGuard = Result.isSuccess(port) ? Effect.succeed(port.success) : Effect.fail(port.failure);
+export const byFailure = Result.isFailure(port) ? Effect.fail(port.failure) : Effect.succeed(port.success);
+//// result-match-to-from-result ok server
+declare const port: Result.Result<number, string>;
+export const changed = Result.match(port, {
+  onFailure: (reason) => Effect.fail(reason),
+  onSuccess: (value) => Effect.succeed(value + 1),
+});
+
+//// suspend-fail-to-fail-sync bad server
+class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { input: Schema.String }) {}
+export const reject = (input: string) => Effect.suspend(() => Effect.fail(new Rejected({ input })));
+//// suspend-fail-to-fail-sync bad client
+declare const describe: () => string;
+export const crash = Effect.suspend(() => {
+  return Effect.die(describe());
+});
+export const late = Effect.suspend(() => Effect.fail({ why: describe() })).pipe(Effect.withSpan("late"));
+//// suspend-fail-to-fail-sync ok server
+declare const ready: () => boolean;
+export const check = Effect.suspend(() => (ready() ? Effect.fail("ready") : Effect.fail("not ready")));
+export const two = Effect.suspend(() => {
+  const why = ready() ? "a" : "b";
+  return Effect.fail(why);
+});
+
+//// timeout-catch-tag-to-timeout-or-else bad server
+declare const ask: Effect.Effect<string>;
+export const cached = ask.pipe(
+  Effect.timeout("5 seconds"),
+  Effect.catchTag("TimeoutError", () => Effect.succeed("cached")),
+);
+//// timeout-catch-tag-to-timeout-or-else bad client
+declare const ask: Effect.Effect<string>;
+export const maybe = ask.pipe(
+  Effect.timeout("5 seconds"),
+  Effect.asSome,
+  Effect.catchTag("TimeoutError", () => Effect.succeedNone),
+);
+export const mapped = ask.pipe(
+  Effect.timeout(Duration.seconds(2)),
+  Effect.map(Option.some),
+  Effect.catchTag("TimeoutError", () => Effect.succeed(Option.none())),
+);
+export const byHand = Effect.catchTag(Effect.timeout(ask, 500), "TimeoutError", () => Effect.succeed("late"));
+//// timeout-catch-tag-to-timeout-or-else ok server
+declare const ask: Effect.Effect<string>;
+declare const store: (text: string) => Effect.Effect<string, Cause.TimeoutError>;
+export const between = ask.pipe(
+  Effect.timeout("5 seconds"),
+  Effect.flatMap(store),
+  Effect.catchTag("TimeoutError", () => Effect.succeed("cached")),
+);
+
+//// unknown-in-effect-catch bad server
+declare const read: () => Promise<string>;
+export const text = Effect.tryPromise({ try: () => read(), catch: (cause) => cause });
+//// unknown-in-effect-catch bad client
+declare const parse: () => number;
+declare const pass: (cause: unknown) => unknown;
+declare const loose: (cause: unknown) => any;
+export const number = Effect.try({ try: parse, catch: pass });
+export const any = Effect.try({ try: parse, catch: (cause) => loose(cause) });
+//// unknown-in-effect-catch ok server
+declare const parse: () => number;
+export const number = Effect.try({ try: parse, catch: (cause) => String(cause) });
+
+//// unnecessary-fail-yieldable-error bad server
+class Closed extends Schema.TaggedError<Closed>()("Closed", {}) {}
+export const run = Effect.gen(function* () {
+  yield* Effect.log("closing");
+  return yield* Effect.fail(new Closed());
+});
+//// unnecessary-fail-yieldable-error bad shared
+class Closed extends Data.TaggedError("Closed")<{ readonly at: number }> {}
+declare const open: Effect.Effect<boolean>;
+export const run = Effect.fn("run")(function* (at: number) {
+  if (yield* open) return at;
+  const error = new Closed({ at });
+  return yield* Effect.fail(error);
+});
+//// unnecessary-fail-yieldable-error ok server
+class Closed extends Schema.TaggedError<Closed>()("Closed", {}) {}
+export const run = Effect.gen(function* () {
+  yield* Effect.log("closing");
+  return yield* Effect.fail({ reason: new Closed() });
+});

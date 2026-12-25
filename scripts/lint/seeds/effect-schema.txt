@@ -1,0 +1,186 @@
+Rules about Schema.
+
+//// instance-of-schema bad server
+class User extends Schema.Class<User>("User")({ id: Schema.String }) {}
+declare const value: unknown;
+export const known = value instanceof User;
+//// instance-of-schema bad web.tsx
+class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+class Point extends Schema.TaggedClass<Point>()("Point", { x: Schema.Number }) {}
+export const View = ({ error }: { readonly error: unknown }) => (error instanceof Missing ? <p>none</p> : null);
+export const isPoint = (value: object) => !(value instanceof Point);
+//// instance-of-schema ok server
+class User {}
+class Missing extends Data.TaggedError("Missing") {}
+export const known = (value: unknown) => value instanceof User || value instanceof Missing || value instanceof Map;
+
+//// overridden-schema-constructor bad server
+export class User extends Schema.Class<User>("User")({ id: Schema.String }) {
+  constructor(input: { readonly id: string }) {
+    super({ id: input.id.trim() });
+  }
+}
+//// overridden-schema-constructor bad contracts
+export class Missing extends Schema.TaggedError<Missing>()("Missing", { id: Schema.String }) {
+  constructor(id: string) {
+    super({ id });
+  }
+}
+class Base extends Schema.Class<Base>("Base")({ id: Schema.String }) {}
+export class Extended extends Base.extend<Extended>("Extended")({ at: Schema.Number }) {
+  constructor(at: number) {
+    super({ id: "a", at });
+  }
+}
+//// overridden-schema-constructor ok contracts
+export class User extends Schema.Class<User>("User")({ id: Schema.String }) {
+  static of(id: string) {
+    return new User({ id: id.trim() });
+  }
+}
+export class Plain {
+  constructor() {
+    void 0;
+  }
+}
+
+//// prefer-schema-type-property bad server
+const User = Schema.Struct({ id: Schema.String });
+export type User = Schema.Schema.Type<typeof User>;
+//// prefer-schema-type-property bad contracts
+const Port = Schema.NumberFromString;
+export type Encoded = Schema.Codec.Encoded<typeof Port>;
+export type Pair = readonly [Schema.Schema.Type<typeof Port>, Schema.Codec.Encoded<typeof Schema.String>];
+export const port = (value: Schema.Schema.Type<typeof Port>) => value;
+//// prefer-schema-type-property ok contracts
+const User = Schema.Struct({ id: Schema.String });
+export type User = typeof User.Type;
+export type Of<S extends Schema.Top> = Schema.Schema.Type<S>;
+
+//// prefer-typed-schema-decoder bad server
+const User = Schema.Struct({ id: Schema.String });
+export const user = Schema.decodeUnknownSync(User)({ id: "a" });
+//// prefer-typed-schema-decoder bad contracts
+const User = Schema.Struct({ id: Schema.String, port: Schema.NumberFromString });
+declare const input: { readonly id: string; readonly port: string };
+export const byEffect = Schema.decodeUnknownEffect(User)(input);
+export const byOption = Schema.decodeUnknownOption(User)(input);
+export const byExit = Schema.decodeUnknownExit(User)({ id: "a", port: "1" });
+//// prefer-typed-schema-decoder ok server
+const User = Schema.Struct({ id: Schema.String });
+declare const body: unknown;
+declare const loose: any;
+export const user = [Schema.decodeUnknownSync(User)(body), Schema.decodeUnknownSync(User)(loose)];
+export const typed = Schema.decodeSync(User)({ id: "a" });
+
+//// redundant-schema-tag-identifier bad server
+export class Point extends Schema.TaggedClass<Point>("Point")("Point", { x: Schema.Number }) {}
+//// redundant-schema-tag-identifier bad contracts
+export class Missing extends Schema.TaggedError<Missing>("Missing")("Missing", { id: Schema.String }) {}
+export class Named extends Schema.TaggedClass<Named>("app/Named")("Named", {}) {}
+//// redundant-schema-tag-identifier ok contracts
+export class Point extends Schema.TaggedClass<Point>("app/Point")("Point", { x: Schema.Number }) {}
+export class Plain extends Schema.TaggedClass<Plain>()("Plain", { x: Schema.Number }) {}
+
+//// schema-class-object-literal bad server
+class User extends Schema.Class<User, { readonly brand: unique symbol }>("User")({ id: Schema.String }) {}
+declare const user: User;
+export const copy: User = { ...user };
+//// schema-class-object-literal bad contracts
+class Point extends Schema.Class<Point>("Point")({ x: Schema.Number }) {}
+declare const draw: (point: Point) => void;
+draw({ x: 1 });
+export const all: ReadonlyArray<Point> = [{ x: 1 }, new Point({ x: 2 })];
+export const make = (): Point => ({ x: 3 });
+//// schema-class-object-literal ok contracts
+class Point extends Schema.Class<Point>("Point")({ x: Schema.Number }) {}
+const Plain = Schema.Struct({ x: Schema.Number });
+export const plain: typeof Plain.Type = { x: 1 };
+export const made: Point = new Point({ x: 1 });
+
+//// schema-literal-non-finite bad server
+export const Wrong = Schema.Literals([0, NaN]);
+//// schema-literal-non-finite bad contracts
+export const Wrong = Schema.Literal(Number.POSITIVE_INFINITY);
+export const Minus = Schema.Literals(["a", -Infinity, 1 / 0]);
+//// schema-literal-non-finite ok contracts
+export const Right = Schema.Literals([0, -1, 1e21, "NaN"]);
+
+//// schema-opaque-instance-member bad server
+export class User extends Schema.Opaque<User>()(Schema.Struct({ id: Schema.String })) {
+  label = "user";
+}
+//// schema-opaque-instance-member bad contracts
+export class User extends Schema.Opaque<User>()(Schema.Struct({ id: Schema.String })) {
+  static readonly all = [];
+  get upper() {
+    return "A";
+  }
+  greet() {
+    return "hello";
+  }
+}
+//// schema-opaque-instance-member ok contracts
+export class User extends Schema.Opaque<User>()(Schema.Struct({ id: Schema.String })) {
+  static readonly empty = { id: "" };
+}
+export class Full extends Schema.Class<Full>("Full")({ id: Schema.String }) {
+  get upper() {
+    return this.id.toUpperCase();
+  }
+}
+
+//// schema-struct-with-tag bad server
+export const Point = Schema.Struct({ _tag: Schema.Literal("Point"), x: Schema.Number });
+//// schema-struct-with-tag bad contracts
+export const Shape = Schema.Union([
+  Schema.Struct({ x: Schema.Number, _tag: Schema.Literal("Point") }),
+  Schema.Struct({ r: Schema.Number, _tag: Schema.Literal("Circle") }),
+]);
+export const Tagged = Schema.Struct({ _tag: Schema.tag("Tagged") });
+//// schema-struct-with-tag ok contracts
+export const Point = Schema.TaggedStruct("Point", { x: Schema.Number });
+export const Loose = Schema.Struct({ _tag: Schema.String, x: Schema.Number });
+export const Two = Schema.Struct({ _tag: Schema.Literals(["A", "B"]) });
+
+//// schema-sync-in-effect bad server
+const User = Schema.Struct({ id: Schema.String });
+export const load = Effect.gen(function* () {
+  yield* Effect.log("load");
+  return Schema.decodeUnknownSync(User)(yield* Effect.sync((): unknown => "a".length));
+});
+//// schema-sync-in-effect bad client
+const User = Schema.Struct({ id: Schema.String });
+declare const user: typeof User.Type;
+export const encoded = Effect.fn("encoded")(function* () {
+  yield* Effect.log("encode");
+  const encode = Schema.encodeSync(User);
+  return [encode(user), Schema.encodeUnknownSync(User)(user)];
+});
+//// schema-sync-in-effect ok server
+const User = Schema.Struct({ id: Schema.String });
+declare const body: unknown;
+export const outside = () => Schema.decodeUnknownSync(User)(body);
+export const inside = Effect.gen(function* () {
+  yield* Effect.log("load");
+  return yield* Schema.decodeUnknownEffect(User)(body);
+});
+
+//// unnecessary-typeof-type bad server
+const User = Schema.Struct({ id: Schema.String });
+type User = typeof User.Type;
+export const user: typeof User.Type = { id: "a" };
+export const same: User = user;
+//// unnecessary-typeof-type bad web
+export namespace Wire {
+  export const Port = Schema.Number;
+  export type Port = typeof Port.Type;
+}
+export interface Row {
+  readonly port: typeof Wire.Port.Type;
+  readonly all: ReadonlyArray<typeof Wire.Port.Type>;
+}
+//// unnecessary-typeof-type ok contracts
+const User = Schema.Struct({ id: Schema.String });
+export type Row = typeof User.Type;
+export const user: typeof User.Type = { id: "a" };

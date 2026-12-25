@@ -1,0 +1,268 @@
+Rules about globals of JavaScript and Node.js that have an Effect form, and about imports.
+
+//// abort-controller-in-effect bad server
+declare const ask: (signal: AbortSignal) => Promise<string>;
+export const answer = Effect.gen(function* () {
+  const controller = new AbortController();
+  return yield* Effect.promise(() => ask(controller.signal));
+});
+//// abort-controller-in-effect bad web.tsx
+declare const Row: (props: { readonly signal: AbortSignal }) => null;
+export const row = Effect.sync(() => <Row signal={new AbortController().signal} />);
+export const named = Effect.fn("named")(function* () {
+  yield* Effect.log("start");
+  return new globalThis.AbortController();
+});
+//// abort-controller-in-effect ok server
+export const outside = () => new AbortController();
+class AbortControllerLike {}
+export const own = Effect.gen(function* () {
+  yield* Effect.log("own");
+  return new AbortControllerLike();
+});
+
+//// crypto-random-uuid bad server
+export const id = () => crypto.randomUUID();
+//// crypto-random-uuid bad web.tsx
+declare const Row: (props: { readonly id: string }) => null;
+export const NewRow = () => <Row id={globalThis.crypto.randomUUID()} />;
+//// crypto-random-uuid ok server
+const crypto = { randomUUID: () => "fixed" };
+export const id = () => crypto.randomUUID();
+//// crypto-random-uuid-in-effect bad server
+export const id = Effect.sync(() => crypto.randomUUID());
+//// crypto-random-uuid-in-effect bad client
+export const ids = Effect.gen(function* () {
+  yield* Effect.log("ids");
+  const nested = [1, 2].map(() => crypto.randomUUID());
+  return [crypto.randomUUID(), ...nested];
+});
+//// crypto-random-uuid-in-effect ok server
+export const id = () => crypto.randomUUID();
+
+//// global-console bad server
+export const log = (text: string) => {
+  console.log(text);
+  console.error("failed", text);
+};
+//// global-console bad shared
+for (const level of ["warn", "info", "debug", "trace"] as const) {
+  console[level]("by element");
+}
+console.warn("top");
+globalThis.console.info("by globalThis");
+//// global-console ok server
+const console = { log: (text: string) => text };
+export const line = console.log("own");
+//// global-console-in-effect bad server
+export const run = Effect.gen(function* () {
+  yield* Effect.log("start");
+  console.log("done");
+});
+//// global-console-in-effect bad web
+declare const size: Effect.Effect<number>;
+export const mapped = size.pipe(Effect.map((n) => (console.info(n), n)));
+export const sync = Effect.sync(() => {
+  console.table([1]);
+  console.warn("sync");
+});
+//// global-console-in-effect ok server
+export const outside = () => console.log("outside");
+
+//// global-date bad server
+export const now = () => Date.now();
+export const today = () => new Date();
+export const parsed = (iso: string) => new Date(iso);
+//// global-date bad shared
+export const byGlobal = () => globalThis.Date.now();
+export const age = (from: number) => new Date().getTime() - from;
+//// global-date ok server
+export const utc = () => Date.UTC(2026, 11, 24);
+export const text = (at: Date) => at.toISOString();
+//// global-date-in-effect bad server
+export const now = Effect.sync(() => Date.now());
+//// global-date-in-effect bad client
+export const stamp = Effect.gen(function* () {
+  yield* Effect.log("stamp");
+  const at = new Date();
+  return { at, ms: Date.now() };
+});
+//// global-date-in-effect ok server
+export const parsed = Effect.gen(function* () {
+  yield* Effect.log("parse");
+  return Date.parse("2026-12-24");
+});
+
+//// global-fetch bad server
+export const page = () => fetch("https://example.com");
+//// global-fetch bad client
+export const load = async (url: string) => (await globalThis.fetch(url)).text();
+export const pass = { fetch };
+//// global-fetch ok server
+export const load = (fetch: (url: string) => Promise<string>) => fetch("https://example.com");
+export type Fetch = typeof globalThis.fetch;
+//// global-fetch-in-effect bad server
+export const page = Effect.promise(() => fetch("https://example.com"));
+//// global-fetch-in-effect bad web
+export const page = Effect.gen(function* () {
+  yield* Effect.log("load");
+  const load = (url: string) => window.fetch(url);
+  return yield* Effect.promise(() => fetch("https://example.com").then(() => load("/")));
+});
+//// global-fetch-in-effect ok server
+export const outside = () => fetch("https://example.com");
+
+//// global-json-in-effect bad server
+declare const read: Effect.Effect<string>;
+export const parsed = Effect.gen(function* () {
+  const text = yield* read;
+  return JSON.parse(text) as number;
+});
+//// global-json-in-effect bad client
+declare const read: Effect.Effect<{ readonly a: number }>;
+export const text = read.pipe(Effect.map((value) => JSON.stringify(value)));
+export const byName = Effect.sync(() => globalThis.JSON.stringify([1]));
+//// global-json-in-effect ok server
+export const outside = (value: unknown) => JSON.stringify(value);
+const JSON5 = { parse: (text: string) => text };
+export const own = Effect.sync(() => JSON5.parse("1"));
+
+//// global-random bad server
+export const dice = () => Math.floor(Math.random() * 6);
+//// global-random bad shared
+export const pick = <T,>(all: ReadonlyArray<T>) => all[Math.floor(globalThis.Math.random() * all.length)];
+//// global-random ok server
+export const floor = (n: number) => Math.floor(n);
+export const own = (Math: { readonly random: () => number }) => Math.random();
+//// global-random-in-effect bad server
+export const dice = Effect.sync(() => Math.random());
+//// global-random-in-effect bad client
+export const dice = Effect.gen(function* () {
+  yield* Effect.log("roll");
+  return [Math.random(), Math.random()];
+});
+//// global-random-in-effect ok server
+export const dice = () => Math.random();
+
+//// global-timers bad server
+export const later = (run: () => void) => setTimeout(run, 100);
+//// global-timers bad shared
+export const every = (run: () => void) => {
+  const timer = globalThis.setInterval(run, 1_000);
+  return () => clearInterval(timer);
+};
+//// global-timers ok server
+export const later = (setTimeout: (run: () => void) => void) => setTimeout(() => {});
+export const micro = (run: () => void) => queueMicrotask(run);
+//// global-timers-in-effect bad server
+export const later = Effect.sync(() => setTimeout(() => {}, 100));
+//// global-timers-in-effect bad web
+export const later = Effect.callback<void>((resume) => {
+  const timer = setInterval(() => resume(Effect.void), 100);
+  return Effect.sync(() => clearInterval(timer));
+});
+//// global-timers-in-effect ok server
+export const outside = (run: () => void) => setTimeout(run, 100);
+
+//// process-env-in-effect bad server
+export const home = Effect.sync(() => process.env.T3CODE_HOME);
+//// process-env-in-effect bad shared
+export const all = Effect.gen(function* () {
+  yield* Effect.log("env");
+  const { PATH } = process.env;
+  return [PATH, process.env["HOME"], globalThis.process.env.USER];
+});
+//// process-env-in-effect ok server
+const home = process.env.T3CODE_HOME;
+export const known = Effect.sync(() => home);
+export const platform = Effect.sync(() => process.platform);
+
+//// lazy-promise-in-effect-sync bad server
+declare const save: () => Promise<void>;
+export const saved = Effect.sync(() => save());
+//// lazy-promise-in-effect-sync bad client
+declare const save: () => Promise<number>;
+export const byName = Effect.sync(save);
+export const byAsync = Effect.sync(async () => 1);
+export const maybe = Effect.sync(() => (Math.max(1, 2) > 1 ? save() : undefined));
+//// lazy-promise-in-effect-sync ok server
+declare const save: () => Promise<void>;
+export const saved = Effect.sync(() => {
+  void save();
+});
+
+//// promise-in-effect-success bad server
+declare const save: (n: number) => Promise<void>;
+export const saved = Effect.succeed(1).pipe(Effect.map(save));
+//// promise-in-effect-success bad client
+declare const load: () => Promise<string>;
+export const loaded = Effect.succeed(load());
+export const inGen = Effect.gen(function* () {
+  yield* Effect.log("load");
+  return load();
+});
+//// promise-in-effect-success ok server
+declare const load: () => Promise<string>;
+export const loaded = Effect.succeed({ load });
+export const awaited = Effect.promise(() => load());
+
+//// node-builtin-import bad server
+import * as Path from "node:path";
+import { readFileSync } from "node:fs";
+export const read = (name: string) => readFileSync(Path.join("/tmp", name), "utf8");
+//// node-builtin-import bad shared
+import type { Stats } from "fs";
+import { spawn } from "child_process";
+export const later = () => import("node:crypto");
+export const run = (stats: Stats) => spawn(`${stats.size}`);
+//// node-builtin-import ok server
+import { EventEmitter } from "node:events";
+import * as Path from "effect/Path";
+export const emitter = new EventEmitter();
+export const path = Path.Path;
+
+//// prefer-namespace-import bad server
+import { Effect } from "effect";
+export const one = Effect.succeed(1);
+//// prefer-namespace-import bad web
+import { Layer as L, type Context } from "effect";
+import type { Scope } from "effect";
+import { pipe } from "effect/Function";
+export type Pair = [L.Layer<never>, Context.Context<never>, Scope.Scope, typeof pipe];
+//// prefer-namespace-import ok server
+import * as Effect from "effect/Effect";
+import { it } from "@effect/vitest";
+import { randomUUID } from "node:crypto";
+export const all = [Effect.void, it, randomUUID];
+
+//// obsolete-match-import bad server +types
+import * as Match from "@effect/match";
+export const match = Match;
+//// obsolete-match-import bad shared +types
+export { value } from "@effect/match/Match";
+export const later = () => import("@effect/match");
+//// obsolete-match-import ok server
+import * as Match from "effect/Match";
+export const match = Match.value(1);
+//// obsolete-schema-import bad server +types
+import * as S from "@effect/schema/Schema";
+export const text = S;
+//// obsolete-schema-import bad contracts +types
+import type { Schema } from "@effect/schema";
+export { ParseResult } from "@effect/schema";
+export type Text = Schema;
+//// obsolete-schema-import ok server
+import * as S from "effect/Schema";
+export const text = S.String;
+
+//// outdated-api bad server +types
+export const runtime = Effect.runtime();
+//// outdated-api bad client +types
+declare const load: Effect.Effect<number, string>;
+export const caught = load.pipe(Effect.catchAll(() => Effect.succeed(1)));
+export const forked = Effect.fork(load);
+export const either = Effect.either(load);
+//// outdated-api ok server
+declare const load: Effect.Effect<number, string>;
+export const caught = load.pipe(Effect.catch(() => Effect.sync(() => 1 + 1)));
+export const own = { fork: () => 1 }.fork();
