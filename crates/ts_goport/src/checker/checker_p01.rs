@@ -1075,6 +1075,7 @@ pub struct Checker {
     /// (`effect::typeparser`). None until a rule first runs.
     pub effect_links: Option<Box<crate::effect::typeparser::EffectLinks>>,
     /// Rust-only: what the enum rules of `--lint` know about types.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) lint_enums: Option<Box<crate::lint::enums::EnumTypes>>,
     /// Rust-only: the work stack of `check_binary_like_expression` (issue
     /// #99). Go checks each operand that is a BinaryExpression by
@@ -1272,6 +1273,7 @@ impl Checker {
             free_contexts: Vec::new(),
             tracer: None,
             effect_links: None,
+            #[cfg(not(target_family = "wasm"))]
             lint_enums: None,
             binary_frames: Vec::new(),
         }

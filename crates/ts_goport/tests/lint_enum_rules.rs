@@ -135,7 +135,7 @@ fn check(rule: &str, globals: &str, cases: Cases) {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let fast = output(&dir, &names, rule, "");
-    assert!(!fast.is_empty());
+    assert_ne!(fast, b"");
     assert!(fast == output(&dir, &names, rule, "slow"), "{globals}");
     fs::remove_dir_all(dir).unwrap();
 }
