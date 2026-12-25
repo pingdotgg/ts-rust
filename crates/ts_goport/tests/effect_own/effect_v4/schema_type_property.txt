@@ -1,0 +1,3 @@
+main.ts(4,17): warning TS377104: Do not use `Schema.Schema.Type<typeof X>`. Use `typeof X.Type` instead. effect(preferSchemaTypeProperty)
+main.ts(5,17): warning TS377104: Do not use `S.Codec.Encoded<typeof X>`. Use `typeof X.Encoded` instead. effect(preferSchemaTypeProperty)
+main.ts(6,23): warning TS377104: Do not use `Schema.Codec.DecodingServices<typeof X>`. Use `typeof X.DecodingServices` instead. effect(preferSchemaTypeProperty)

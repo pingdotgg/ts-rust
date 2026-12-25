@@ -1,0 +1,1 @@
+main.ts(3,39): warning TS377157: This Effect code uses `JSON.stringify`, which throws instead of failing with a typed error. Use `Schema.parseJson(Schema.Unknown)` for unknown shapes or `Schema.parseJson(schema)` for known ones. effect(globalJsonInEffect)

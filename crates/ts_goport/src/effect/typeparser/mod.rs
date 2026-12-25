@@ -1,6 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/typeparser` at `@effect/tsgo@0.51.1`
-//! (`47cb1ed7`). It recognizes Effect values, services, layers, schemas and
-//! call shapes from checker types. One file per Go file, in Go order.
+//! (`47cb1ed7`), with the changes up to 0.76.2 (`5902600c`) that the rules of T3
+//! Code need. It recognizes Effect values, services, layers, schemas and call
+//! shapes from checker types. One file per Go file, in Go order.
 //!
 //! Go `Cached(&tp.links.X, key, compute)` is `self.kept(key, compute)`.
 
