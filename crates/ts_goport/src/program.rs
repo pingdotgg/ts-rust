@@ -1240,8 +1240,13 @@ pub fn bind_all() {
             note
         };
         let notes: Vec<Option<BindNote>> = tables.source_files.iter().map(note).collect();
+        let shares_files = || {
+            loading_thread_frontend().is_some_and(|np| np.host().shared_loads().is_some())
+        };
         if files.is_empty() && early.is_none() {
             // All are bound.
+        } else if shares_files() {
+            files.iter().copied().for_each(bind_shared_file);
         } else if program.single_threaded() || cfg!(target_family = "wasm") {
             // wasm has one thread.
             // Go `core.singleThreadedWorkGroup` runs the queued binds
@@ -2193,6 +2198,15 @@ pub fn new_program_version(
     previous: Option<&'static GoProgram>,
 ) -> &'static GoProgram {
     go_frontend::new_program_version(np, previous)
+}
+
+/// Binds a file that programs on other threads can have too (`SharedLoads`).
+/// Waits when another thread binds it.
+pub(crate) fn bind_shared_file(file: Node) {
+    if BindNote::known(file).is_none() {
+        bind_source_file(file);
+        BindNote::of(file);
+    }
 }
 
 /// Go `binder.BindSourceFile` for a file that no program includes (Go

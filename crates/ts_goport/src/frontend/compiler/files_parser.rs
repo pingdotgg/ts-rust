@@ -692,7 +692,7 @@ impl FilesParser {
                 if let Some(other) = other {
                     other.discard();
                 }
-                PrefetchPool::new(config)
+                PrefetchPool::new(config, loader.host.shared_loads().cloned())
             }
         };
         pool.add_workers(workers);
@@ -2548,6 +2548,8 @@ struct PrefetchShared {
     config: PrefetchConfig,
     /// The stat cache of the workers' file systems (`WorkerFs`).
     stats: OfThreads<SharedStatCache>,
+    /// See `CompilerHost::shared_loads`.
+    loads: Option<Arc<super::shared_loads::SharedLoads>>,
     /// Set when the loader takes the workers (`FilesParser::parse`), or
     /// before the loader exists by an early pool with root jobs
     /// (`start_default_lib_prefetch`), which the loader takes only with an
@@ -2708,7 +2710,7 @@ thread_local! {
 }
 
 impl PrefetchShared {
-    fn new(config: PrefetchConfig) -> Self {
+    fn new(config: PrefetchConfig, loads: Option<Arc<super::shared_loads::SharedLoads>>) -> Self {
         let jobs = Arc::new(JobMap::default());
         Self {
             queue: Mutex::new(PrefetchQueue {
@@ -2722,7 +2724,10 @@ impl PrefetchShared {
             stopped: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
-            stats: OfThreads::new(SharedStatCache::default()),
+            stats: loads
+                .as_ref()
+                .map_or_else(OfThreads::default, |loads| loads.stats.clone()),
+            loads,
             resolve: OnceLock::new(),
             counts: crate::switch::var("GOPORT_PREFETCH_STATS").map(|_| {
                 Mutex::new(PrefetchStats {
@@ -3091,9 +3096,9 @@ struct PrefetchPool {
 
 impl PrefetchPool {
     /// A pool with no workers yet.
-    fn new(config: PrefetchConfig) -> Self {
+    fn new(config: PrefetchConfig, loads: Option<Arc<super::shared_loads::SharedLoads>>) -> Self {
         Self {
-            shared: OfThreads::new(PrefetchShared::new(config)),
+            shared: OfThreads::new(PrefetchShared::new(config, loads)),
             workers: 0,
             mapped_workers: false,
             handed: false,
@@ -3247,7 +3252,7 @@ pub fn start_default_lib_prefetch(
         current_directory: current_directory.to_string(),
         use_case_sensitive_file_names,
         default_library_path: default_library_path.clone(),
-    });
+    }, None);
     let workers = prefetch_worker_count();
     // Set before the root jobs, so the workers resolve and parse them with
     // the program options.
@@ -3596,7 +3601,19 @@ impl<'s> PrefetchWorker<'s> {
                 ),
                 ..job.opts.clone()
             });
-        let mut result = prefetch_parse(&*self.fs, job, opts.as_ref().unwrap_or(&job.opts))?;
+        let opts = opts.as_ref().unwrap_or(&job.opts);
+        let mut result = match &shared.loads {
+            Some(loads) => {
+                let file = loads.source_file(opts, job.script_kind, &*self.fs)?;
+                PrefetchResult {
+                    text: file.text.clone(),
+                    parse: Some(WorkerParse::Registered(file)),
+                    load: None,
+                    mapped: None,
+                }
+            }
+            None => prefetch_parse(&*self.fs, job, opts)?,
+        };
         WORKER_READS.fetch_add(1, AtomicOrdering::Relaxed);
         if let Some(parse) = &result.parse {
             let input = load
@@ -3614,6 +3631,11 @@ impl<'s> PrefetchWorker<'s> {
             result.load = shared.queue_references(&*self.fs, parse, resolver, input);
         }
         // Other workers have the files that this one references now.
+        if shared.loads.is_some()
+            && let Some(WorkerParse::Registered(file)) = &result.parse
+        {
+            super::shared_loads::SharedLoads::bind(file);
+        }
         if crate::program::binds_after_parse()
             && !job.freeable
             && let Some(WorkerParse::New(parse)) = result.parse.take()
@@ -5243,7 +5265,7 @@ mod stat_cache_tests {
             current_directory: "/".to_string(),
             use_case_sensitive_file_names: true,
             default_library_path: String::new(),
-        });
+        }, None);
         let stats = pool.shared.stats.clone();
         if let Some(old) = EARLY_POOL.with(|early| early.borrow_mut().replace(pool)) {
             old.discard();

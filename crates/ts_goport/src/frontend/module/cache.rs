@@ -698,7 +698,7 @@ impl Caches {
 // adds them to its own package.json cache.
 #[derive(Default)]
 pub struct SharedResolutionCache {
-    modules: SharedMap<ModuleResolutionCacheKey, SharedResolution<Arc<ResolvedModule>>>,
+    modules: OfThreads<SharedModules>,
     type_ref_directives: SharedMap<
         TypeRefDirectiveResolutionCacheKey,
         SharedResolution<Arc<ResolvedTypeReferenceDirective>>,
@@ -706,10 +706,17 @@ pub struct SharedResolutionCache {
     /// The package scopes that resolve-ahead workers found, by directory
     /// (`DefaultResolver::publish_package_scope`), or that parse workers
     /// found for the metadata of the files they parse (`store_scope`).
-    scopes: SharedMap<String, SharedResolution<Option<PackageScope>>>,
+    scopes: OfThreads<SharedScopes>,
     /// The package.json entries of the load.
     pub package_jsons: OfThreads<SharedInfoCache>,
+    /// The other tables than `type_ref_directives` live longer than the load
+    /// (`SharedLoads`).
+    pub of_request: bool,
 }
+
+pub(crate) type SharedModules =
+    SharedMap<ModuleResolutionCacheKey, SharedResolution<Arc<ResolvedModule>>>;
+pub(crate) type SharedScopes = SharedMap<String, SharedResolution<Option<PackageScope>>>;
 
 /// The shards of a `SharedMap`.
 const SHARED_MAP_SHARDS: usize = 64;
@@ -1201,6 +1208,21 @@ fn lock_shared<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl SharedResolutionCache {
+    /// The cache of one load that shares these tables with other loads.
+    pub(crate) fn of_request(
+        modules: OfThreads<SharedModules>,
+        scopes: OfThreads<SharedScopes>,
+        package_jsons: OfThreads<SharedInfoCache>,
+    ) -> Self {
+        SharedResolutionCache {
+            modules,
+            type_ref_directives: SharedMap::default(),
+            scopes,
+            package_jsons,
+            of_request: true,
+        }
+    }
+
     /// Go `moduleResolutionCache.Get`.
     #[must_use]
     pub fn get_module(&self, key: &dyn ModuleKey) -> Option<SharedResolution<Arc<ResolvedModule>>> {

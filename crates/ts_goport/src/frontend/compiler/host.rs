@@ -116,6 +116,13 @@ pub trait CompilerHost {
         FxHashMap::default()
     }
 
+    /// What the loads of this process share (`tsgo --lint`). The host then gives
+    /// the files of it, and `fs()` answers from it.
+    // PORT: not in Go.
+    fn shared_loads(&self) -> Option<&Arc<super::shared_loads::SharedLoads>> {
+        None
+    }
+
     /// Drops the data that the host keeps for its programs (for example a
     /// snapshot file system). `ls_program` calls it when the last live
     /// program that uses this host is released. The host must not read
@@ -205,6 +212,28 @@ pub struct CompilerHostImpl {
     content_mapper_project: Option<Rc<dyn Project>>,
     /// `fs` is `bundled::is_wrapped_os_fs` (maybe behind the cache).
     plain_os_fs: bool,
+    /// See `CompilerHost::shared_loads`.
+    shared_loads: Option<Arc<super::shared_loads::SharedLoads>>,
+}
+
+/// A host on the plain OS file system whose loads share what `loads` has.
+// PORT: not in Go.
+pub fn new_shared_compiler_host(
+    current_directory: &str,
+    default_library_path: &str,
+    extended_config_cache: Option<Rc<dyn ExtendedConfigCache>>,
+    loads: &Arc<super::shared_loads::SharedLoads>,
+) -> Rc<dyn CompilerHost> {
+    Rc::new(CompilerHostImpl {
+        current_directory: current_directory.to_string(),
+        fs: loads.fs(),
+        default_library_path: default_library_path.to_string(),
+        extended_config_cache,
+        trace: Rc::new(|_msg: &'static Message, _args: Vec<String>| {}),
+        content_mapper_project: None,
+        plain_os_fs: true,
+        shared_loads: Some(Arc::clone(loads)),
+    })
 }
 
 // Go: host.go:42 NewCachedFSCompilerHost
@@ -306,6 +335,7 @@ fn new_compiler_host_with(
         trace,
         content_mapper_project,
         plain_os_fs,
+        shared_loads: None,
     })
 }
 
@@ -338,6 +368,11 @@ impl CompilerHost for CompilerHostImpl {
     // until the process ends.
     fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
+        if let Some(loads) = &self.shared_loads {
+            let file = loads.source_file(opts, script_kind, &*self.fs)?;
+            super::shared_loads::SharedLoads::bind_without_workers(&file);
+            return Some(file);
+        }
         let freeable = crate::ast::freeable_path(&opts.path);
         let text: FileText = if self.plain_os_fs {
             // PERF: on the plain OS file system a worker read the same
@@ -423,6 +458,10 @@ impl CompilerHost for CompilerHostImpl {
 
     fn is_plain_os_fs(&self) -> bool {
         self.plain_os_fs
+    }
+
+    fn shared_loads(&self) -> Option<&Arc<super::shared_loads::SharedLoads>> {
+        self.shared_loads.as_ref()
     }
 }
 

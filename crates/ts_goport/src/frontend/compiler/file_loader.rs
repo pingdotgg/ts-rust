@@ -420,7 +420,11 @@ pub fn process_all_program_files(
         {
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.
-            let early = super::files_parser::early_shared_resolution(&loader);
+            let loads = loader.host.shared_loads();
+            let early = match loads {
+                Some(_) => None,
+                None => super::files_parser::early_shared_resolution(&loader),
+            };
             // A redirect of a project reference comes after Go's stat.
             roots_are_listed = early.is_some()
                 && loader
@@ -428,7 +432,10 @@ pub fn process_all_program_files(
                     .config
                     .resolved_project_reference_paths()
                     .is_empty();
-            let shared = early.unwrap_or_default();
+            let shared = early.unwrap_or_else(|| match loads {
+                Some(loads) => OfThreads::new(loads.resolutions(&compiler_options)),
+                None => OfThreads::default(),
+            });
             resolver
                 .package_json_info_cache
                 .share(shared.package_jsons.clone());
@@ -558,6 +565,7 @@ pub fn process_all_program_files(
         .resolver
         .as_ref()
         .and_then(|resolver| resolver.as_default_resolver())
+        && loader.host.shared_loads().is_none()
     {
         resolver.package_json_info_cache.end_load();
     }
