@@ -24,9 +24,6 @@ pub struct Rule {
 /// What a rule looks at, and the function that runs for each of them.
 #[derive(Clone, Copy)]
 pub enum Check {
-    /// The rule is in Go and not yet here. It finds nothing, so a caller that asks
-    /// for this rule by name must fail (`Rule::is_ported`).
-    NotPorted,
     File(fn(&mut RuleContext<'_, '_>)),
     /// The nodes of these kinds, in the order of a Go walk with `ForEachChild`.
     Nodes(&'static [SyntaxKind], fn(&mut RuleContext<'_, '_>, Node)),
@@ -49,13 +46,6 @@ pub enum Check {
         ends: fn(Node) -> bool,
         check: fn(&mut RuleContext<'_, '_>, Node) -> bool,
     },
-}
-
-impl Rule {
-    #[must_use]
-    pub fn is_ported(&self) -> bool {
-        !matches!(self.check, Check::NotPorted)
-    }
 }
 
 pub const UNUSED_DIRECTIVE_NAME: &str = "unusedDirective";
@@ -103,7 +93,6 @@ impl RuleContext<'_, '_> {
         }
         let sf = self.source_file;
         match self.rule.check {
-            Check::NotPorted => {}
             Check::File(check) => check(self),
             Check::Nodes(kinds, check) => {
                 for node in self.tp.nodes_of(sf, kinds) {

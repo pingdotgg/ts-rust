@@ -113,3 +113,26 @@ const twice = 2;
 const wrong: string = shared;
 declare const other: Window;
 other.seed = "a";
+
+//// file packages/shared/lint-seeds-early/tsconfig.json
+{ "extends": "../../../tsconfig.base.json", "compilerOptions": { "types": [] }, "include": ["*.ts"] }
+//// early-use any @early
+// This name sorts first, so the check of this file finds the errors in the other files before their own check.
+import { late, live } from "./missing-effect-error.bad3.ts";
+import { needs } from "./missing-effect-context.bad3.ts";
+import { app } from "./missing-layer-context.bad3.ts";
+export const all = [app, late, live, needs] as const;
+//// missing-effect-error bad @early +types
+class A extends Context.Service<A, { readonly run: Effect.Effect<number> }>()("A") {}
+const failing = Effect.fail("boom" as const);
+export const live = Layer.succeed(A, { run: failing });
+export const late = Layer.effect(A, Effect.sync(() => ({ run: failing })));
+//// missing-effect-context bad @early +types
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+declare const start: <A>(program: Effect.Effect<A>) => Effect.Effect<A>;
+export const needs = start(Effect.map(B, ({ b }) => b));
+//// missing-layer-context bad @early +types
+class C extends Context.Service<C, { readonly c: number }>()("C") {}
+declare const layer: Layer.Layer<never, never, C>;
+declare const launch: <A>(layer: Layer.Layer<A>) => Layer.Layer<A>;
+export const app = launch(layer);
