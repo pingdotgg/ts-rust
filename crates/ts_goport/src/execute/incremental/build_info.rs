@@ -173,12 +173,11 @@ impl Custom<Json> for BuildInfoFileId {
         Ok(())
     }
 
-    // PORT: Go `int` is 64 bits; the port keeps the low 32.
+    // PORT: Go `int` is 64 bits. An id that does not fit in 32 bits is no file
+    // of the build info: Go panics on the index, here it is an error (the
+    // reader then returns no buildinfo).
     fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut id = 0i64;
-        id.unmarshal_json_from(dec)?;
-        self.0 = id as i32;
-        Ok(())
+        self.0.unmarshal_json_from(dec)
     }
 
     fn is_zero(&self) -> bool {
@@ -264,7 +263,7 @@ json_struct!("incremental" BuildInfoFileInfoMembers {
     signature: "signature" omitzero,
     no_signature: "noSignature" omitzero,
     affects_global_scope: "affectsGlobalScope" omitzero,
-    implied_node_format: "impliedNodeFormat" omitzero goint,
+    implied_node_format: "impliedNodeFormat" omitzero,
 });
 
 impl BuildInfoFileInfo {
@@ -446,8 +445,8 @@ json_struct!("incremental" not_null BuildInfoDiagnostic {
     no_file: "noFile" omitzero,
     pos: "pos" omitzero goint,
     end: "end" omitzero goint,
-    code: "code" omitzero goint,
-    category: "category" omitzero goint,
+    code: "code" omitzero,
+    category: "category" omitzero,
     source: "source" omitzero,
     message_text: "messageText" omitzero,
     message_key: "messageKey" omitzero,
@@ -488,9 +487,9 @@ goport_cell::shape_newtype!(
     "ast.RepopulateDiagnosticKind"
 );
 json_struct!("incremental" BuildInfoRepopulateInfo {
-    kind: "kind" goint,
+    kind: "kind" plain,
     module_reference: "moduleReference" omitzero,
-    mode: "mode" omitzero goint,
+    mode: "mode" omitzero,
     package_name: "packageName" omitzero,
 });
 
@@ -711,6 +710,9 @@ impl Custom<Json> for BuildInfoEmitSignature {
             (0, b'0') => {
                 let mut id = 0f64;
                 id.unmarshal_json_from(dec)?;
+                if id.abs() > f64::from(i32::MAX) {
+                    return Err(invalid());
+                }
                 self.file_id = BuildInfoFileId(id as i32);
                 Ok(())
             }
@@ -1228,7 +1230,7 @@ mod tests {
             version: "version" omitzero,
             no_signature: "noSignature" omitzero,
             affects_global_scope: "affectsGlobalScope" omitzero,
-            implied_node_format: "impliedNodeFormat" omitzero goint,
+            implied_node_format: "impliedNodeFormat" omitzero,
         });
         // Go: incremental/buildInfo.go:91 buildInfoFileInfoWithSignature
         #[derive(Default)]
@@ -1242,7 +1244,7 @@ mod tests {
             version: "version" omitzero,
             signature: "signature" omitzero,
             affects_global_scope: "affectsGlobalScope" omitzero,
-            implied_node_format: "impliedNodeFormat" omitzero goint,
+            implied_node_format: "impliedNodeFormat" omitzero,
         });
         fn unmarshal<T: UnmarshalerFrom + Default>(data: &str) -> Option<T> {
             let mut v = T::default();
@@ -1437,6 +1439,17 @@ mod tests {
             r#""emitSignatures":[[1,"s",2]]"#,
             r#""emitSignatures":[[1,null]]"#,
             r#""resolvedRoot":[[1]]"#,
+            // Numbers that do not fit in 32 bits.
+            r#""root":[4294967297]"#,
+            r#""root":[[1,2147483648]]"#,
+            r#""fileIdsList":[[4294967297]]"#,
+            r#""changeFileSet":[2147483648]"#,
+            r#""referencedMap":[[1,4294967297]]"#,
+            r#""affectedFilesPendingEmit":[[4294967297,1]]"#,
+            r#""emitSignatures":[[4294967297,"s"]]"#,
+            r#""semanticDiagnosticsPerFile":[-4294967295]"#,
+            r#""semanticDiagnosticsPerFile":[[1,[{"code":4294967297}]]]"#,
+            r#""fileInfos":[{"version":"v","impliedNodeFormat":4294967297}]"#,
         ] {
             let data = format!("{{{list}}}");
             let mut info = BuildInfo::default();
