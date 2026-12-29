@@ -1478,9 +1478,12 @@ impl Checker {
 
     /// Keeps a relation error in `file` for the Effect rules.
     // They run in the job of the file. So it must compute the fact itself, also
-    // when nothing reports the error.
+    // when nothing reports the error. In Go only the first file that needs the
+    // fact finds the error. When that is another file, the check of `file`
+    // drops the error (`check_source_file_once`).
     pub(crate) fn add_relation_error(&mut self, file: Node, error: RelationError) {
         if !crate::program::skip_type_checking(file, false) {
+            self.note_dropped(file);
             self.only_for_job();
         }
         let errors = self.job.relation_errors.entry(lasting(file));
