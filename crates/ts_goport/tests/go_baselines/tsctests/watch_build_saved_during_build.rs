@@ -75,7 +75,63 @@ fn saved_during_build(config: &str, file: &'static str, text: &'static str, erro
     assert!(output.contains("is up to date"), "{output}");
 }
 
+/// `p2` refers to `p1`, which only passes on what `p0` exports, and the type of
+/// that changes. The declarations of `p1` stay the same, so `p2` only gets new
+/// output times (microsoft/TypeScript#66133). The new `p0/a.d.ts` starts
+/// another cycle, and there `p2` finds that it has not read it.
+fn change_through_another_project() {
+    let project = |name: &str, reference: &str, text: &str| {
+        let config =
+            format!(r#"{{"compilerOptions":{{"composite":true}},"references":[{reference}]}}"#);
+        [
+            (format!("{PROJECT}/{name}/tsconfig.json"), config.into()),
+            (format!("{PROJECT}/{name}/a.ts"), text.into()),
+        ]
+    };
+    let sys = new_in_process_test_sys(&TscInput {
+        files: [
+            project("p0", "", "export const x: number = 1;"),
+            project(
+                "p1",
+                r#"{"path":"../p0"}"#,
+                "export { x } from \"../p0/a\";",
+            ),
+            project(
+                "p2",
+                r#"{"path":"../p1"}"#,
+                "import { x } from \"../p1/a\";\nexport const n: number = x;",
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        ..Default::default()
+    });
+    let args = ["--build", "--watch", "p2"].map(String::from);
+    let mut w = command_line_in_process(&context::background(), &sys, &args)
+        .watcher
+        .expect("expected Watcher to be non-nil in watch mode");
+    let mut cycle = |name: &str| {
+        sys.clear_output();
+        sys.mock_watch_backend().send_events(vec![Event {
+            kind: EventKind::Update,
+            path: format!("{PROJECT}/{name}"),
+        }]);
+        w.do_cycle(&context::background());
+        sys.output_text()
+    };
+    sys.write_file_no_error(
+        &format!("{PROJECT}/p0/a.ts"),
+        "export const x: string = \"\";",
+    );
+    let output = cycle("p0/a.ts");
+    assert!(output.contains("Found 0 errors."), "{output}");
+    let output = cycle("p0/a.d.ts");
+    assert!(output.contains("TS2322"), "{output}");
+}
+
 tests_in_child! {
+    declarations_change_through_another_project => change_through_another_project(),
     source_saved_during_build => saved_during_build(
         CONFIG,
         "b.ts",
