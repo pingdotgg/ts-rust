@@ -211,6 +211,8 @@ pub enum FsCall<'a> {
     FileExists(&'a str),
     /// After the read.
     ReadFile(&'a str),
+    /// Before the write.
+    WriteFile(&'a str),
     /// Before the look.
     DirectoryExists(&'a str),
     /// After the look.
@@ -365,6 +367,7 @@ impl Fs for TestFs {
 
     // Go: fs.go:53 WriteFile
     fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {
+        self.observe(FsCall::WriteFile(path));
         self.remove_ignore_lib_path(path);
         lock(&self.written_files).insert(path.to_string());
         self.write_file_handling_build_info(path, data)
