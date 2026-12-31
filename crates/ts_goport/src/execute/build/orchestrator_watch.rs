@@ -484,6 +484,7 @@ impl Orchestrator {
             self.wm().borrow().unlock();
             return;
         }
+        self.cycle_start = Some(self.opts.sys.now());
 
         let mut needs_config_update = false;
         let mut needs_update = false;

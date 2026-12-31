@@ -472,6 +472,11 @@ pub struct BuildTask {
     pub result: Option<TaskResult>,
 
     pub build_info_entry: Option<BuildInfoEntry>,
+    /// PORT: not in Go. In watch mode, when the cycle began that last gave
+    /// the outputs their times (`Orchestrator::cycle_start`). A file that
+    /// was saved after that can be newer than what the build read, also
+    /// when the outputs are newer than the file.
+    pub inputs_read_from: Option<SystemTime>,
     pub package_jsons: Vec<String>, // Only set and used in watch mode
 
     pub errors: Vec<Diagnostic>,
@@ -620,6 +625,7 @@ impl BuildTask {
             other_projects_run: false,
             result: None,
             build_info_entry: None,
+            inputs_read_from: None,
             package_jsons: Vec::new(),
             errors: Vec::new(),
             held_file_versions: Vec::new(),
@@ -1591,6 +1597,13 @@ impl BuildTask {
             ok && version == compute_hash(&text, orchestrator.opts.testing.is_some())
         };
 
+        // PORT: not in Go (`inputs_read_from`). Go compares only with the
+        // outputs, so it does not see a file that was saved during the
+        // build that wrote them.
+        let read_from = self.inputs_read_from;
+        let saved_during_build =
+            |input_time: Option<SystemTime>| read_from.is_some() && input_time > read_from;
+
         let mut input_text_unchanged = false;
         let mut newest_input: (&str, Option<SystemTime>) = ("", None);
         let reader = &parts.root_info_reader;
@@ -1606,7 +1619,7 @@ impl BuildTask {
             if input_time.is_none() {
                 return UpToDateStatus::of_file(UpToDateStatusType::InputFileMissing, input_file);
             }
-            if input_time > build_info_time {
+            if input_time > build_info_time || saved_during_build(input_time) {
                 let mut same_text = false;
                 if build_info.is_incremental() {
                     let (file_id, resolved_input_path) =
@@ -1623,7 +1636,7 @@ impl BuildTask {
                         &build_info_path,
                     );
                 }
-                input_text_unchanged = true;
+                input_text_unchanged |= input_time > build_info_time;
             }
             if input_time > newest_input.1 {
                 newest_input = (input_file, input_time);
@@ -1679,7 +1692,7 @@ impl BuildTask {
                         input_file,
                     );
                 }
-                if input_time > build_info_time {
+                if input_time > build_info_time || saved_during_build(input_time) {
                     let version = file_info.get_file_info().version();
                     if version.is_empty() || !has_version(input_file, version) {
                         return UpToDateStatus::of_files(
@@ -1688,7 +1701,7 @@ impl BuildTask {
                             &build_info_path,
                         );
                     }
-                    input_text_unchanged = true;
+                    input_text_unchanged |= input_time > build_info_time;
                 }
             }
         }
@@ -1782,7 +1795,10 @@ impl BuildTask {
         }
 
         // Go: `checkInputFileTime`. Output file is older than input file
-        let is_newer = |input: &str| orchestrator.host.get_m_time(input) > oldest_output.time;
+        let is_newer = |input: &str| {
+            let input_time = orchestrator.host.get_m_time(input);
+            input_time > oldest_output.time || saved_during_build(input_time)
+        };
         if is_newer(&self.config) {
             return newer_than_output(&self.config);
         }
@@ -1954,6 +1970,7 @@ impl BuildTask {
         let resolved = self.resolved().clone();
         let build_info_name = resolved.get_build_info_file_name();
         let now = orchestrator.opts.sys.now();
+        self.inputs_read_from = orchestrator.cycle_start;
         // Go: `updateTimeStamp`
         let mut update_time_stamp = |file: &str| {
             if ctx.err().is_some() || emitted.contains(file) {
@@ -2132,6 +2149,7 @@ impl BuildTask {
                 .and_then(|entry| entry.dts_time)
         };
         self.build_info_entry = Some(entry);
+        self.inputs_read_from = orchestrator.cycle_start;
     }
 
     // Go: build/buildtask.go:1016 (*BuildTask).hasConflictingBuildInfo

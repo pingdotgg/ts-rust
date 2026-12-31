@@ -75,6 +75,7 @@ use crate::switch::{OfThreads, THREADS, Threads};
 // PORT: testing
 use crate::execute::tsc::compile::CommandLineTesting;
 use std::sync::{Arc, PoisonError};
+use std::time::SystemTime;
 
 // Go: build/orchestrator.go:27 Options
 pub struct Options {
@@ -188,6 +189,10 @@ pub struct Orchestrator {
     wm: Option<Rc<RefCell<WatchManager>>>,
     // order sorted by dependency depth, to reduce how often builders block on upstream projects
     pub(crate) schedule_order: Vec<String>,
+
+    // PORT: not in Go. In watch mode, a time before the current cycle read
+    // any file (`BuildTask::inputs_read_from`).
+    pub(crate) cycle_start: Option<SystemTime>,
 
     // PORT: not in Go (perf). The build info files that threads read ahead
     // of the up-to-date checks of this build cycle (`BuildInfoPrefetch`).
@@ -381,6 +386,7 @@ impl Orchestrator {
             let path = self.to_path(config);
             let mut task: Option<Rc<RefCell<BuildTask>>> = None;
             let mut build_info: Option<BuildInfoEntry> = None;
+            let mut inputs_read_from = None;
             if let Some(old_tasks) = old_tasks {
                 if let Some(existing) = old_tasks.get(&path) {
                     if !existing.borrow().dirty {
@@ -389,12 +395,14 @@ impl Orchestrator {
                     } else {
                         existing.borrow().close_content_mapper_project();
                         build_info = existing.borrow().build_info_entry.clone();
+                        inputs_read_from = existing.borrow().inputs_read_from;
                     }
                 }
             }
             let task = task.unwrap_or_else(|| {
                 let mut task = BuildTask::new(config.clone(), old_tasks.is_none());
                 task.build_info_entry = build_info;
+                task.inputs_read_from = inputs_read_from;
                 Rc::new(RefCell::new(task))
             });
             if self.tasks.contains_key(&path) {
@@ -667,6 +675,7 @@ impl Orchestrator {
                 // new parse is a freeable file version (watchfree1, see
                 // `Watcher::start`), and a source file keeps its parse while
                 // it does not change (`BuildHost::watch_source_file`).
+                self.cycle_start = Some(self.opts.sys.now());
                 crate::ast::set_watch_process();
                 self.host.watch_sources.replace(Some(FxHashMap::default()));
                 (self
@@ -1546,6 +1555,7 @@ pub fn new_orchestrator(opts: Options) -> Orchestrator {
         watch_status_reporter: None,
         wm: None,
         schedule_order: Vec::new(),
+        cycle_start: None,
         graph_generated: false,
         build_info_prefetch: RefCell::new(None),
         prefetch_pool: RefCell::new(None),
