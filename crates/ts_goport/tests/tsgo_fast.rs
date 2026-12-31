@@ -748,6 +748,45 @@ fn a_repeated_export_is_no_error_of_each_reader() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The Effect plugin reads the relation errors that the check of a file finds. A checker of
+/// Go does not find them again when an earlier file has asked for the value.
+#[test]
+fn only_the_first_file_that_needs_a_value_finds_its_relation_error() {
+    let types = "interface Promise<T> {}
+declare const Id: unique symbol;
+interface Effect<out A, out E = never, out R = never> { readonly [Id]: { readonly _A: (_: never) => A; readonly _E: (_: never) => E; readonly _R: (_: never) => R } }
+declare function fail<E>(error: E): Effect<never, E>;
+declare function run<A>(effect: Effect<A>): A;
+";
+    let texts = [
+        ("types.d.ts", types),
+        ("v.ts", "const x = run(fail('no'));\n"),
+        ("u.ts", "const y = x;\n"),
+        ("w.ts", "const z = x;\n"),
+    ];
+    for (order, is_first) in [
+        (&["v.ts", "u.ts"][..], true),
+        (&["u.ts", "v.ts"], false),
+        (&["v.ts", "w.ts", "u.ts"], true),
+        (&["u.ts", "v.ts", "w.ts"], false),
+    ] {
+        let config = format!(
+            r#"{{ "compilerOptions": {{ "plugins": [{{ "name": "@effect/language-service" }}] }}, "files": ["types.d.ts", "{}"] }}"#,
+            order.join(r#"", ""#)
+        );
+        let files = [&texts[..], &[("tsconfig.json", &*config)]].concat();
+        let args = ["-p", ".", "--lib", "es5", "--checkers", "1"];
+        let text = text_in_each_order("relation_error", &files, &args, "1");
+        assert_eq!(
+            text.matches("v.ts(1,15): error TS2345").count(),
+            1,
+            "{text}"
+        );
+        let count = text.matches("v.ts(1,15): error TS377003").count();
+        assert_eq!(count, usize::from(is_first), "{order:?}: {text}");
+    }
+}
+
 /// A walk from behind a `finally` block knows that `state` is open, and it keeps the
 /// type of the loop. `b.ts` walks there when it asks for the type of `open`. For the
 /// check of `a.ts`, which walks from inside of the block, that type is wrong.
